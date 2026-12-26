@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Shows the decision records of a note, and previews a draft of one.
+"""Reads decision records, looks up an alternative and previews a draft.
 
     decision_record.py show  --root DIR --as ID [--for ID]... (--note PATH [--vault V] | --find WORDS)
                              [--json | --draft [--record N]]
+    decision_record.py alternative --root DIR --as ID [--for ID]... --vault V --project DIR WORDS
     decision_record.py draft --root DIR --as ID [--for ID]... FILE
                              [--reason PART=WORDS]... [--said WHERE] [--on DATE] [--write]
 
 `show` reads with `search`, `read` and `links`. `--draft` prints one record as a draft to
 edit. `draft` checks FILE against the memory and prints the lines it would add, or what in
 it is not supported and what to do instead. Both only read.
+
+`alternative` reads the project for proposals and prints JSON. It exits 0 with
+matches, 1 for a completed search with none and 2 for unavailable data.
 
 A reason that no source gives is never taken from FILE. It is passed by the user, in
 their own words, with `--reason` and where they said it with `--said`.
@@ -28,6 +32,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import alternative  # noqa: E402
 import draft  # noqa: E402
 import record  # noqa: E402
 from run import not_the_scenario  # noqa: E402
@@ -128,7 +133,7 @@ def preview(client, args, root, a_draft, why_not, approved):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("show", "draft"):
+    for name in ("show", "draft", "alternative"):
         command = commands.add_parser(name)
         command.add_argument("--root", required=True, help="the Exograph root")
         command.add_argument("--as", dest="actor", required=True, metavar="ID", help="who is calling, as `exograph serve --as`")
@@ -136,6 +141,10 @@ def main():
                              help="who the caller acts for, in chain order")
         command.add_argument("--binary", help="default: $EXOGRAPH_BINARY, target/release/exograph, else the one on PATH")
     shown, drafted = commands.choices["show"], commands.choices["draft"]
+    lookup = commands.choices["alternative"]
+    lookup.add_argument("--vault", required=True, help="one vault ID")
+    lookup.add_argument("--project", required=True, help="directory of the project's records within the vault")
+    lookup.add_argument("words", help="words of the proposed option, including a former name")
     which = shown.add_mutually_exclusive_group(required=True)
     which.add_argument("--note", help="path of the note in its vault")
     which.add_argument("--find", metavar="WORDS", help="the decision records that hold every one of the words")
@@ -154,6 +163,15 @@ def main():
     drafted.add_argument("--model", help="your model as provider/model, recorded as client-reported")
     args = parser.parse_args()
     root = os.path.abspath(args.root)
+    if args.command == "alternative":
+        try:
+            with record.Client(record.find_binary(args.binary), root, args.chain + [args.actor]) as client:
+                answer = alternative.lookup(client, args.vault, args.project, args.words)
+        except (record.Stop, RuntimeError, OSError, ValueError, SystemExit):  # find_binary exits without a binary
+            print(record.dump({"status": "unavailable"}))
+            return 2
+        print(record.dump(answer))
+        return 0 if answer["matches"] else 1
     if args.command == "draft" and args.model and not (MODEL.match(args.model) and len(args.model) <= 200):
         parser.error("--model is provider/model, for example example/some-model")
     try:
