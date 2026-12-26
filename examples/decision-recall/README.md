@@ -225,23 +225,29 @@ raise `Incomplete` so missing data is never mistaken for a negative result.
 - **Extra calls for candidate verification.** Verifying frontmatter status and
   external disputes/supersession adds bounded `links` and frontmatter `read`
   calls on candidate notes (typically +2 calls per inspected non-source note or
-  +1 for a source note, plus bounded checks on separate endorsing/replacing
-  notes; 0 extra calls on no-match queries; e.g., mean 3.0–4.8 calls on
-  answerable development classes and 2.5–3.0 on holdout).
+  +1 for a source note, plus bounded checks on separate endorsing/replacing or
+  positively-linked notes; 0 extra calls on no-match queries, including holdout
+  `synonym` and `unavailable`; mean 3.0–4.8 calls on answerable development
+  classes and 2.5–3.0 on holdout classes with returned candidates).
 - **Not a full authority resolver.** `current_answer` stays `null`; use
   `examples/current-answer/` when you need full temporal/authority resolution.
 
 ## Measurements
 
 The [development cases](cases.tsv) are independent of
-[#393](../../eval/paraphrase/). Rules, fixtures, tests and gates were frozen at
-`1cce91653` before aggregate holdout scoring. Follow-up fixes at `15a9bca7d`
-and after independent review hardened shared-directory tokens, candidate status
-and external dispute enrichment, bounded frontmatter paging, unresolved anchor
-penalties, link checksum checks, and per-question safety gating; all holdout
-score counts (`R@1`, `R@5`, wrong first, FP, abstain) remained identical on
-replay, with answerable holdout queries taking +0.5 to +1.0 calls (+35 to +69
-bytes) for candidate status/relation checks.
+[#393](../../eval/paraphrase/). This change is a fix to existing candidate
+ranking behavior in `examples/decision-recall/` (under the `CONTRIBUTING.md`
+evaluation-rule exception for behavior fixes backed by failing regression
+tests; aggregate holdout totals do not claim an individual recovered holdout
+question). Rules, fixtures, tests and gates were frozen at `1cce91653` before
+aggregate holdout scoring. Follow-up fixes at `15a9bca7d` and after independent
+review hardened shared-directory tokens, candidate and supporting-note status
+checks, external dispute/supersession enrichment, bounded frontmatter parsing
+and paging, unresolved anchor penalties, nested checksum checks, and
+per-question safety gating; all holdout score counts (`R@1`, `R@5`, wrong
+first, FP, abstain) remained identical on replay, with 0 extra calls on
+no-match classes (`synonym`, `unavailable`) and +0.5 to +1.0 calls (+35 to +69
+bytes) on holdout classes that returned candidates.
 
 To reproduce the five-way comparison with unmodified
 [#874](https://github.com/bigthonk/exograph/pull/874) (`c49f3686a`) and
