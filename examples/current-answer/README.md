@@ -67,15 +67,15 @@ first day back, and each has its lines in the order of `--json`, the earliest fi
 **Always shown, and word for word**: the state, its reason and the day; every line under `current`,
 `upcoming`, `unconfirmed` and `undated` with its text, author, dates and citations; and each earlier line
 
-- that only an unconfirmed line replaced, with that one,
+- that was replaced only by lines that nobody confirmed, with these,
 - that is the last of its history, if the state is `previous` or `unknown`,
-- that replaced a line which holds again,
+- that replaced a line which holds all the same,
 - that contradicts a shown line, or that a shown line contradicts,
-- that is a planned change which a shown line withdrew. Of a plan changed again and again before
-  its first day, this is the last version.
+- that is a planned change which a shown line withdrew.
 
 The last two go for any line shown, also one that is there because the budget had room, or on a
-page of `--expand`. So the two sides of an old dispute come together or not at all.
+page of `--expand`. So the two sides of an old dispute come together or not at all, and so do a
+planned change and its withdrawal.
 
 **What can be left out**: other earlier lines, and leads. `contradictions` counts the objections
 among them, which are over. The state never changes, as it is settled before anything is left out.
@@ -95,7 +95,7 @@ What it does not do:
   ask without it.
 - The client reads 200 lines at most for an answer. A longer history is `unknown` with any budget.
 - No line is shortened, so many open disputes, unconfirmed lines or very long lines need a larger
-  budget. If several notes have one name, the lines above are shown for each: `--project` with a
+  budget. So does a change that is still to come and was corrected often: each version of it is `upcoming`. If several notes have one name, the lines above are shown for each: `--project` with a
   path, and `--vault`, make it one.
 - The budget is in bytes of UTF-8, at least 256, and not in tokens.
 - `resolve` ([resolve-mcp](../resolve-mcp/README.md)) has no budget. Its installer pins the bytes of

@@ -6,10 +6,12 @@
 bounded_replay.py asks a real server.
 """
 
+import collections
 import copy
 import io
 import json
 import os
+import random
 import subprocess
 import sys
 import unittest
@@ -18,8 +20,10 @@ import unittest.mock
 import bounded_answer as ba
 from cases import LISTS
 from test_current_answer import CASES, DOCUMENT, ask
+from test_properties import Line, Truth, ask as ask_model, random_vault
 
 COMMAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bounded_answer.py")
+VAULTS = 1500
 KEPT = ("current", "upcoming", "unconfirmed", "undated")   # lists of which nothing may be left out
 NAMES = {place: name for name, place in DOCUMENT["lines"].items()}
 UNICODE = "Срок 保存期間 🗂️ e\u0301 \u202eabc\x7f \u2028 "
@@ -35,10 +39,10 @@ LAST = {
     "inference-cannot-withdraw-a-replacement": ["parcels-desk", "parcels-lockers"],
     "withdrawn-change": ["rail-first"],                     # why a replaced line holds again
     "written-end-beside-a-withdrawn-change": ["desks-permanent"],
-    "planned-change-after-its-withdrawal": ["bridge-plan"],   # the same, and what withdrew it is over
+    "planned-change-after-its-withdrawal": ["bridge-plan", "bridge-off"],   # the same, with what withdrew it
     "ended": ["garage-open"],                               # nothing holds: what held last
     "withdrawn-withdrawal": ["bikes-as-planned", "bikes-no-hall", "bikes-hall"],   # the hall held last, not the plan
-    "inferred-withdrawal-of-an-old-plan": ["shuttle-half", "shuttle-stop"],
+    "inferred-withdrawal-of-an-old-plan": ["shuttle-stop"],
 }
 
 
@@ -68,6 +72,24 @@ def pages(full, omitted, limit):
         found += page[name]
         omitted = page.get("omitted", {}).get(name)
     return found
+
+
+def settled(truth, line):
+    """Whether somebody who counts replaced a line, or what replaced it."""
+    return any(truth.confirmed(x) or settled(truth, x) for x in truth.replacements(line))
+
+
+def partners(truth, line):
+    """The lines that one may not be shown without, worked out from the notes."""
+    out = truth.pointing(line, "contradiction") + (line.targets if line.category == "contradiction" else [])
+    if truth.holds(line):   # all the same
+        out += truth.pointing(line, "supersedes")
+    if not any(map(truth.confirmed, truth.replacements(line))):
+        out += truth.replacements(line)
+    if line.dated or line.category == "supersedes":   # else it has no first day
+        before = [x for x in truth.replacements(line) if truth.confirmed(x) and x.start < line.start]
+        out += truth.replacements(line) if before else []
+    return {x.key for x in out}
 
 
 def history(corrections, state="current", words=""):
@@ -116,7 +138,6 @@ class Budget(unittest.TestCase):
             for left in [x for x in whole["previous"] if x["id"] not in ids]:
                 self.assertFalse(ids & set(left["contradicts"]), "an objection to a shown line is left out")
                 self.assertFalse([x for x in shown if left["id"] in x["contradicts"]], "what a shown line objects to is left out")
-                self.assertNotEqual(left["ended"]["how"], "unconfirmed replacement")
         return short
 
     def test_every_recorded_answer_in_every_kind_of_budget(self):
@@ -140,6 +161,82 @@ class Budget(unittest.TestCase):
                     with self.assertRaises(ba.Refused):
                         ba.bounded(full, low - 1)
         self.assertGreater(len({reason for state, reason in states if state == "unknown"}), 6)   # missing data stays that
+
+    def test_random_vaults(self):
+        """The client's answers about small vaults of any lines, held to what the notes say."""
+        rng, seen = random.Random(904), collections.Counter()
+        for _ in range(VAULTS):
+            lines = random_vault(rng)
+            full, truth = ask_model(lines), Truth(lines)
+            by_key = {x.key: x for x in lines}
+            told = {x["id"]: name for name in LISTS for x in full[name]}
+            low, high = least(full), ba.size(full)
+            for limit in {low, (low + high) // 2, high}:
+                short = self.check(full, limit)
+                shown = [[x["id"] for name in LISTS for x in short[name]]]
+                if "previous" in short.get("omitted", {}):
+                    rest, reference = [], short["omitted"]["previous"]
+                    needs = max(map(ba.size, full["previous"])) * 3 + 400
+                    while reference:
+                        page = ba.expanded(full, reference["expand"], needs)
+                        rest.append([x["id"] for x in page["previous"]])
+                        reference = page.get("omitted", {}).get("previous")
+                    shown += rest
+                    self.assertCountEqual(sum(shown, []), told)
+                with self.subTest("\n".join(x.key + " " + x.text for x in lines), limit=limit):
+                    for place in shown:   # the answer, and each page
+                        for key in place:
+                            missing = {x for x in partners(truth, by_key[key]) if x in told} - set(place)
+                            self.assertFalse(missing, "%s without its partner" % key)
+                            seen["with a partner"] += bool(partners(truth, by_key[key]))
+                    for key in {x["id"] for x in full["previous"]} - set(shown[0]):
+                        line = by_key[key]
+                        seen["left out"] += 1
+                        self.assertFalse(truth.replacements(line) and not settled(truth, line), "an open question")
+                        if full["state"] in ("previous", "unknown"):
+                            self.assertTrue(truth.replacements(line), "nothing replaced %s" % key)
+        self.assertGreater(min(seen["with a partner"], seen["left out"]), 100, seen)
+
+    def test_an_expired_inference_does_not_hide_what_it_was_to_replace(self):
+        stated = Line("fact", "apple 1", "stated", "human", "2026-12-01", "2026-12-03", [])
+        inferred = Line("supersedes", "apple 2", "inferred", "ai", "2026-12-05", "2026-12-07", [stated])
+        full = ask_model([stated, inferred])
+        self.assertEqual((full["reason"], {x["ended"]["how"] for x in full["previous"]}), ("unconfirmed_replacement", {"ended"}))
+        self.assertEqual(self.check(full, least(full))["previous"], full["previous"])
+        # the same beside an open dispute, which is what the state then speaks of
+        one = Line("fact", "apple 3", "stated", "human", "2026-12-01", None, [])
+        other = Line("contradiction", "apple 4", "stated", "human", "2026-12-02", None, [one])
+        full = ask_model([stated, inferred, one, other])
+        self.assertEqual((full["state"], len(full["previous"])), ("disputed", 2))
+        self.assertEqual(self.check(full, least(full))["previous"], full["previous"])
+
+    def test_a_history_with_inferences_is_settled_once_a_human_says_so(self):
+        """By an endorsement of each, or by a stated line after it."""
+        first = Line("fact", "apple 0", "stated", "human", "2026-12-01", None, [])
+        endorsed, stated = [first], [first]
+        for n in range(1, 13):
+            day = "2026-12-%02d" % (n // 2 + 2)
+            endorsed.append(Line("supersedes", "apple %d" % n, "inferred", "ai", day, None, [endorsed[-1]]))
+            stated.append(Line("supersedes", "apple %d" % n, "inferred" if n % 2 else "stated", "ai", day, None, [stated[-1]]))
+        endorsed += [Line("endorsed", "yes", "stated", "human", "2026-12-08", None, [x]) for x in endorsed[1:]]
+        for lines in (endorsed, stated):
+            full = ask_model(lines)
+            self.assertEqual((full["state"], len(full["previous"])), ("current", 12))
+            self.assertEqual(self.check(full, least(full))["omitted"]["previous"]["count"], 12)
+            self.assertEqual(len(pages(full, self.check(full, least(full))["omitted"]["previous"], 4000)), 12)
+
+    def test_a_plan_and_its_withdrawal_come_together(self):
+        """The plan has the latest first day, and would be shown first."""
+        first = Line("fact", "apple 1", "stated", "human", "2026-12-01", None, [])
+        second = Line("supersedes", "apple 2", "stated", "human", "2026-12-02", None, [first])
+        plan = Line("supersedes", "apple 3", "stated", "human", "2026-12-09", None, [second])
+        off = Line("supersedes", "apple 4", "stated", "human", "2026-12-04", None, [plan, second])
+        last = Line("supersedes", "apple 5", "stated", "human", "2026-12-05", None, [off])
+        full, seen = ask_model([first, second, plan, off, last]), set()
+        self.assertEqual((full["state"], len(full["previous"])), ("current", 4))
+        for limit in range(least(full), ba.size(full), 40):
+            seen.add(len({plan.key, off.key} & {x["id"] for x in self.check(full, limit)["previous"]}))
+        self.assertEqual(seen, {0, 2})
 
     def test_what_the_smallest_budget_still_shows(self):
         for name, want in LAST.items():
@@ -227,26 +324,6 @@ class Budget(unittest.TestCase):
             page = ba.expanded(full, reference["expand"], limit)
             self.assertIn(len(pair & {x["id"] for x in page["previous"]}), (0, 2))
             self.assertCountEqual([x["id"] for x in pages(full, reference, limit)], [x["id"] for x in full["previous"]])
-
-    def test_what_a_shown_line_withdrew_is_shown_however_the_line_came_in(self):
-        full = history(10, "disputed")
-        plan, withdrawal = full["previous"][3], full["previous"][5]
-        plan["ended"]["how"], plan["replaced_by"] = "withdrawn", [withdrawal["id"]]
-        full["current"][1]["contradicts"].append(withdrawal["id"])
-        short = self.check(full, least(full))
-        self.assertEqual([x["id"] for x in short["previous"]], [plan["id"], withdrawal["id"]])
-
-    def test_what_nobody_confirmed_is_shown_with_what_it_replaced(self):
-        full = history(10)
-        full["previous"][4]["ended"]["how"] = "unconfirmed replacement"   # by the next, itself replaced since
-        self.assertEqual([x["line"] for x in self.check(full, least(full))["previous"]], [11, 12])
-
-    def test_a_plan_changed_many_times_before_its_first_day_does_not_fill_the_answer(self):
-        full = history(100)
-        for x in full["previous"]:
-            x["ended"]["how"] = "withdrawn"
-        full["upcoming"], full["current"] = full["current"], []
-        self.assertEqual(self.check(full, least(full))["omitted"]["previous"]["count"], 99)
 
     def test_a_reference_is_good_only_for_the_answer_it_came_from(self):
         full = history(10)

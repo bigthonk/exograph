@@ -20,6 +20,7 @@ import sys
 import current_answer
 
 LEAST = 256   # bytes: any refusal fits in them
+LISTS = ("current", "upcoming", "unconfirmed", "undated", "previous")
 REFUSED = 3   # exit code: nothing of the answer is shown
 REFERENCE = r"(previous|leads)/([0-9]{1,3})/([0-9]{1,6})/([0-9a-f]{16})"
 
@@ -41,58 +42,64 @@ def size(value):
     return len(dumps(value).encode())
 
 
-class Ties:
-    """Which previous lines a shown line brings along, so that it does not tell less than it does in
-    the whole answer. This holds for every line shown, and for those it brings along in turn:
+def confirmed(line):
+    """Whether it was stated, or endorsed by a human: the client lists no other endorsement."""
+    return line["provenance"] == "stated" or bool(line["endorsed_by"])
 
-    - what it contradicts, and what contradicts it;
-    - a planned change that it withdrew. One such change withdrawn by the next brings no more along;
-    - what replaced it, if it holds all the same, or if nobody confirmed the replacement.
+
+class Ties:
+    """Which lines are shown together, so that no one tells less than it does in the whole answer:
+
+    - a line and what it contradicts;
+    - a planned change and what withdrew it before its first day;
+    - a line and what replaced it, if it holds all the same, or if nobody confirmed the replacement.
     """
 
     def __init__(self, answer):
-        self.previous = {x["id"]: x for x in answer["previous"]}
-        lines = [x for name in ("current", "upcoming", "unconfirmed", "undated", "previous") for x in answer[name]]
-        self.to = {x["id"]: set() for x in lines}
-        for x in lines:
-            for at in x["contradicts"]:   # which ties both, whichever of them says so
-                self.to[x["id"]].add(at)
+        self.previous = {x["id"] for x in answer["previous"]}
+        # Every line that took effect, as a replacement withdrawn before its first day did not.
+        self.begun = {x["id"]: x for name in ("current", "unconfirmed", "previous") for x in answer[name]
+                      if x.get("ended", {}).get("how") != "withdrawn"}
+        self.to = {}
+        for x in [x for name in LISTS for x in answer[name]]:
+            after = self.after(x)
+            over = x.get("ended", {}).get("how") in ("replaced", "ended") and (any(map(confirmed, after)) or not after)
+            for at in x["contradicts"] + ([] if over else x["replaced_by"]):
+                self.to.setdefault(x["id"], set()).add(at)
                 self.to.setdefault(at, set()).add(x["id"])
-            how = x.get("ended", {}).get("how")
-            if how in (None, "to be withdrawn", "unconfirmed replacement"):
-                self.to[x["id"]].update(x["replaced_by"])
-            if how == "withdrawn":
-                for at in x["replaced_by"]:
-                    if self.previous.get(at, {}).get("ended", {}).get("how") != "withdrawn":
-                        self.to.setdefault(at, set()).add(x["id"])
+
+    def after(self, line):
+        """The replacements of a line that took effect."""
+        return [self.begun[at] for at in line["replaced_by"] if at in self.begun]
+
+    def unsettled(self, line):
+        """Whether a line was replaced, and nobody confirmed a replacement or any of what replaced that."""
+        after = self.after(line)
+        for other in after:   # grows as it goes
+            after += [x for x in self.after(other) if x not in after]
+        return bool(after) and not any(map(confirmed, after))
 
     def along(self, ids):
-        """The previous lines among `ids`, and all that these bring along."""
+        """The previous lines among `ids`, and all that go with any of `ids`."""
         found, todo = set(), list(ids)
         while todo:
             at = todo.pop()
             if at not in found:
                 found.add(at)
                 todo += self.to.get(at, ())
-        return found & self.previous.keys()
+        return found & self.previous
 
 
 def essential(answer, ties):
     """The ids of the previous lines that are always shown:
 
-    - a line that is, or may be, over only because of a line nobody confirmed: one side of an open question;
-    - if nothing is known to hold, the last line of each history: what held, or was said, last. A
-      replacement withdrawn before its first day never held, so the line before it is a last one too;
-    - and what these and the lines of the other lists bring along.
+    - a line whose replacement nobody confirmed: one side of an open question;
+    - if nothing is known to hold, the last line of each history: what held, or was said, last;
+    - and what goes with these or with a line of the other lists.
     """
-    others = [x["id"] for name in ("current", "upcoming", "unconfirmed", "undated") for x in answer[name]]
-    doubtful = {x["id"] for name in ("unconfirmed", "undated") for x in answer[name]}
-    begun = doubtful | {x["id"] for x in answer["current"] + answer["previous"]
-                        if x.get("ended", {}).get("how") != "withdrawn"}
-    return ties.along(others + [
-        x["id"] for x in answer["previous"]
-        if x["ended"]["how"] == "unconfirmed replacement" or doubtful & set(x["replaced_by"])
-        or answer["state"] in ("previous", "unknown") and not begun & set(x["replaced_by"])])
+    return ties.along([x["id"] for name in LISTS[:-1] for x in answer[name]] + [
+        x["id"] for x in answer["previous"] if ties.unsettled(x)
+        or answer["state"] in ("previous", "unknown") and not ties.begun.keys() & set(x["replaced_by"])])
 
 
 class Part:
@@ -103,7 +110,7 @@ class Part:
         ties, places = Ties(answer), {x["id"]: n for n, x in enumerate(answer["previous"])}
         taken = essential(answer, ties)
         # What can be left out, in the order it is shown if there is room: by its places in the
-        # answer, together with what it brings along. Earlier lines go from the latest first day back.
+        # answer, together with what goes with it. Earlier lines go from the latest first day back.
         self.rest = {"previous": [], "leads": [[n] for n in range(len(answer["leads"]))]}
         for x in reversed(answer["previous"]):
             if x["id"] not in taken:
@@ -153,8 +160,8 @@ def most(count, fits):
 
 def bounded(answer, limit):
     """`answer` as it is if it fits in `limit` bytes. Else without some earlier lines and leads, each
-    counted under `omitted`. No line is shortened, none is shown without those it brings along, and
-    no other line is left out: if the rest does not fit, nothing is shown."""
+    counted under `omitted`. No line is shortened, none is shown without those that go with it, and no
+    other line is left out: if the rest does not fit, nothing is shown."""
     top, *projects = parts = parts_of(answer)
 
     def assembled():
