@@ -58,18 +58,27 @@ was taken. Timestamps alone are never enough to claim a consistent snapshot.
 
 `version`, `mode`, `writer_stopped`, `captured_at` and `config_sha256` are
 required. `vault_heads` and `mirror_heads` are optional; unknown keys are
-rejected. In `mirror_heads`, `"HEAD"` is also accepted for a ready mirror.
+rejected. A configuration-only capture file without `vault_heads` cannot
+independently establish the expected vault inventory, so preflight reports
+`capture_metadata: "unverifiable"` and `rehearsal_ready: false` until
+`vault_heads` attests the expected vaults. In `mirror_heads`, `"HEAD"` is also
+accepted for a ready mirror.
 
 ### What preflight checks and how to read the JSON
 
 Preflight first reads only `exograph.toml` through `exograph call --as ... status`
 to determine the caller's read reach (`server.vaults`), then copies only
 `exograph.toml`, `mirrors/` and the vaults inside that reach into a private
-`/tmp/restore-preflight-*` directory. It never opens vaults outside the
-caller's reach and never reads `credentials/` or the disposable `index/`.
-It reuses `exograph sync --no-fetch`, `exograph call status`, `exograph call read`
-and `git fsck` / `git diff --cached` / `git status` / `git log` / `git cat-file`
-on the private copy.
+`/tmp/restore-preflight-*` directory. While staging Git repositories, it rejects
+unsafe repository-local configuration (`include`, `includeIf`, `filter`,
+`worktree`, hooks, monitors and external helpers) and writes a minimal
+allowlisted Git config with `filemode = false` in the staged copy. It never
+opens vaults outside the caller's reach and never reads `credentials/` or the
+disposable `index/`. It reuses `exograph sync --no-fetch`,
+`exograph call status`, `exograph call read` and `git fsck` / `git diff --cached`
+/ `git status` / `git log` / `git cat-file` / `git merge-base` on the private
+copy, corroborating redacted read-log targets against disk, write logs and Git
+history and distinguishing unreachable mirror pins from missing commit objects.
 
 The JSON omits paths, names, IDs, note text and raw diagnostics, and reports
 **consistency** and **completeness** separately:
@@ -189,13 +198,18 @@ The drill checks what the selected reader can recover through the tools.
   bind aliases, linked worktrees or external object stores. Both scripts reject
   symlinks, multiply linked files, special files, device changes, `.git`
   files and Git `commondir` or object alternate files in the staged inputs
-  (and `preflight.py` also rejects non-directory or symlinked `index/`).
-  They cannot detect concurrent replacements or same-device bind mounts.
-  Check config and remotes for embedded secrets before taking the backup.
+  (and `preflight.py` also rejects non-directory or symlinked `index/`,
+  `config.worktree`, `.git/worktrees` and unsafe repository-local Git config
+  directives such as `include`, `includeIf`, `filter` or `worktree`). Staged
+  Git checks run with `core.fileMode=false`, so file-mode changes are not
+  compared. They cannot detect concurrent replacements or same-device bind
+  mounts. Check config and remotes for embedded secrets before taking the
+  backup.
 - Preflight cannot prove that writers were stopped from file contents or
   timestamps alone. Without a valid `writer_stopped: true` capture metadata
-  file, `consistency` is at best `unverifiable` even when `completeness` is
-  `complete` and all timestamps match.
+  file that includes `vault_heads`, `consistency` is at best `unverifiable`
+  even when `completeness` is `complete` and all timestamps match. An empty
+  `vaults/` directory with no `vault_heads` inventory is also `unverifiable`.
 - Local `--as` selects a view and does not authenticate a user. The operator
   already has filesystem access to all vaults. Do not expose either command as
   a service. `preflight.py` stages and inspects only vaults inside that

@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -134,26 +135,41 @@ def start_hosted_server(binary, root):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        text=True,
     )
     deadline = time.monotonic() + 30
     addr = None
-    lines = []
-    while time.monotonic() < deadline:
-        line = proc.stderr.readline()
-        if not line:
-            if proc.poll() is not None:
+    buf = b""
+    captured = []
+    fd = proc.stderr.fileno()
+    try:
+        while time.monotonic() < deadline:
+            remaining = max(0.01, min(0.5, deadline - time.monotonic()))
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if ready:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    raw_line, buf = buf.split(b"\n", 1)
+                    line = raw_line.decode("utf-8", errors="replace")
+                    captured.append(line)
+                    if " over HTTP at http://" in line:
+                        after = line.split(" over HTTP at http://", 1)[1].strip()
+                        addr = after.removesuffix("/mcp")
+                        break
+                if addr:
+                    break
+            elif proc.poll() is not None:
                 break
-            time.sleep(0.02)
-            continue
-        lines.append(line)
-        if " over HTTP at http://" in line:
-            after = line.split(" over HTTP at http://", 1)[1].strip()
-            addr = after.removesuffix("/mcp")
-            break
+    except Exception:
+        proc.kill()
+        proc.wait()
+        raise
     if not addr:
         proc.kill()
-        raise AssertionError(f"hosted server failed to start: {''.join(lines)}")
+        proc.wait()
+        raise AssertionError(f"hosted server failed to start: {' | '.join(captured)}")
     return proc, addr
 
 
@@ -271,7 +287,7 @@ def make_hosted_fixture(binary, work):
             ),
         )
 
-        # Save a mid-way snapshot (after author 1 wrote, before author 2's append).
+        # Second author (Scout acting for Alice) reads private + shared + code and appends.
         scout = HostedClient(addr, scout_token)
         scout.initialize()
         for args in (fixture.PRIVATE, fixture.SOURCE, {"anchor": anchor}):
@@ -294,8 +310,8 @@ def make_hosted_fixture(binary, work):
     finally:
         stop_hosted_server(proc)
 
-    # Also keep an intermediate state right before Scout's append by checking out
-    # or copying a separate root so we can synthesize interrupted copies cleanly.
+    # Intermediate before/after states for interrupted-copy synthesis are built by
+    # make_two_step_roots(); this fixture returns only the final stopped hosted root.
     fixture.sync(binary, root)
     shutil.rmtree(upstream)
     return {
@@ -928,14 +944,202 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(bob_with_alice_manifest["counts"]["capture_unverifiable"], 1)
 
     def test_oversized_note_is_unverifiable_not_missing(self):
-        with (self.backup / "vaults/org/sources/recipe.md").open("ab") as f:
-            f.truncate(8 * 1024 * 1024 + 1)
-        fixture.commit(self.backup / "vaults/org")
+        with self.subTest("oversized_source_note"):
+            with (self.backup / "vaults/org/sources/recipe.md").open("ab") as f:
+                f.truncate(8 * 1024 * 1024 + 1)
+            fixture.commit(self.backup / "vaults/org")
+            report = self.run_preflight(1, capture=False)
+            self.assertEqual(report["checks"]["rebuild"], "unverifiable")
+            self.assertEqual(report["counts"]["skipped_oversize"], 1)
+            self.assertEqual(report["completeness"], "unverifiable")
+            self.assertEqual(report["consistency"], "unverifiable")
+
+        with self.subTest("oversized_logged_note_not_reported_missing"):
+            shutil.rmtree(self.backup)
+            fixture.backup(self.original, self.backup)
+            with (self.backup / "vaults/org/timing.md").open("ab") as f:
+                f.truncate(8 * 1024 * 1024 + 1)
+            fixture.commit(self.backup / "vaults/org")
+            report = self.run_preflight(1, capture=False)
+            self.assertEqual(report["counts"]["missing_logged_notes"], 0)
+            self.assertEqual(report["counts"]["unlanded_writes"], 0)
+            self.assertEqual(report["checks"]["revisions"]["write_checksums"], "unverifiable")
+            self.assertEqual(report["completeness"], "unverifiable")
+            self.assertEqual(report["consistency"], "unverifiable")
+
+    def test_missing_before_field_is_damaged_not_exit_2(self):
+        log_path = fixture.log_file(self.backup, "org", self.hosted["second_shared"]["write_id"])
+        lines = log_path.read_text().splitlines()
+        obj = json.loads(lines[-1])
+        del obj["before"]
+        lines[-1] = json.dumps(obj)
+        log_path.write_text("\n".join(lines) + "\n")
         report = self.run_preflight(1, capture=False)
-        self.assertEqual(report["checks"]["rebuild"], "unverifiable")
-        self.assertEqual(report["counts"]["skipped_oversize"], 1)
+        self.assertEqual(report["checks"]["file_copies"]["log_framing"], "incomplete")
+        self.assertEqual(report["checks"]["authority_logs"]["write_logs"], "incomplete")
+        self.assertGreaterEqual(report["counts"]["damaged_log_lines"], 1)
+
+    def test_empty_vaults_dir_without_vault_heads_not_ready(self):
+        for child in list((self.backup / "vaults").iterdir()):
+            shutil.rmtree(child)
+        minimal_cap = deepcopy(self.capture_template)
+        minimal_cap.pop("vault_heads", None)
+        self.capture_data = minimal_cap
+        report = self.run_preflight(1)
+        self.assertEqual(report["capture_metadata"], "unverifiable")
         self.assertEqual(report["completeness"], "unverifiable")
         self.assertEqual(report["consistency"], "unverifiable")
+        self.assertFalse(report["rehearsal_ready"])
+
+    def test_executable_committed_file_stays_clean(self):
+        helper = self.backup / "vaults/org/sources/helper.sh"
+        helper.write_text("#!/bin/sh\necho ok\n")
+        helper.chmod(0o755)
+        fixture.commit(self.backup / "vaults/org")
+        self.capture_data = make_capture(self.backup, mode="hosted", writer_stopped=True)
+        report = self.run_preflight(0)
+        self.assertEqual(report["checks"]["revisions"]["hosted_commits"], "ok")
+        self.assertEqual(report["counts"]["uncommitted_hosted_vaults"], 0)
+        self.assertEqual(report["consistency"], "consistent")
+        self.assertEqual(report["completeness"], "complete")
+
+    def test_deleted_tracked_source_is_incomplete_and_inconsistent(self):
+        (self.backup / "vaults/org/sources/recipe.md").unlink()
+        report = self.run_preflight(1, capture=False)
+        self.assertEqual(report["counts"]["missing_tracked_files"], 1)
+        self.assertEqual(report["checks"]["revisions"]["git_integrity"], "incomplete")
+        self.assertEqual(report["completeness"], "incomplete")
+        self.assertEqual(report["consistency"], "inconsistent")
+
+    def test_unreachable_mirror_pin_detected_separately_from_missing_object(self):
+        mirror = self.backup / "mirrors" / (fixture.REPO + ".git")
+        # Move the mirror's tracked HEAD branch back to older_commit while leaving the
+        # pinned commit intact as an unreachable object in the mirror ODB.
+        head_ref = fixture.git(mirror, "symbolic-ref", "HEAD")
+        fixture.git(mirror, "update-ref", head_ref, self.hosted["older_commit"])
+        self.assertEqual(
+            fixture.git(mirror, "cat-file", "-t", self.hosted["pin"]), "commit"
+        )
+        report = self.run_preflight(1, capture=False)
+        self.assertEqual(report["checks"]["rebuild"], "ok")
+        self.assertEqual(report["checks"]["revisions"]["mirror_pins"], "inconsistent")
+        self.assertEqual(report["counts"]["missing_mirror_pins"], 0)
+        self.assertEqual(report["counts"]["unreachable_mirror_pins"], 1)
+        self.assertEqual(report["consistency"], "inconsistent")
+
+    def test_redacted_read_corroboration_and_git_history(self):
+        read_log = fixture.log_file(
+            self.backup, "person/alice", self.hosted["second_shared"]["write_id"]
+        )
+        orig_log = read_log.read_text()
+
+        with self.subTest("fabricated_nonexistent_note_path"):
+            lines = orig_log.splitlines()
+            obj = json.loads(lines[-1])
+            obj["notes"] = [{"path": "ghost.md", "checksum": "sha256:" + "a" * 64, "at": 0}]
+            lines[-1] = json.dumps(obj)
+            read_log.write_text("\n".join(lines) + "\n")
+            fixture.commit(self.backup / "vaults/person/alice")
+            self.capture_data = make_capture(self.backup, mode="hosted", writer_stopped=True)
+            report = self.run_preflight(1)
+            self.assertEqual(report["checks"]["authority_logs"]["redacted_read_logs"], "inconsistent")
+            self.assertEqual(report["counts"]["uncorroborated_redacted_reads"], 1)
+            self.assertEqual(report["consistency"], "inconsistent")
+
+        with self.subTest("unknown_checksum_for_existing_note_is_unverifiable"):
+            shutil.rmtree(self.backup)
+            fixture.backup(self.original, self.backup)
+            read_log = fixture.log_file(
+                self.backup, "person/alice", self.hosted["second_shared"]["write_id"]
+            )
+            lines = read_log.read_text().splitlines()
+            obj = json.loads(lines[-1])
+            obj["notes"] = [{"path": "trial.md", "checksum": "sha256:" + "b" * 64, "at": 0}]
+            lines[-1] = json.dumps(obj)
+            read_log.write_text("\n".join(lines) + "\n")
+            fixture.commit(self.backup / "vaults/person/alice")
+            self.capture_data = make_capture(self.backup, mode="hosted", writer_stopped=True)
+            report = self.run_preflight(1)
+            self.assertEqual(report["checks"]["authority_logs"]["redacted_read_logs"], "unverifiable")
+            self.assertGreaterEqual(report["counts"]["unverifiable_redacted_reads"], 1)
+            self.assertEqual(report["consistency"], "unverifiable")
+
+        with self.subTest("legitimately_updated_note_corroborated_by_history"):
+            shutil.rmtree(self.backup)
+            fixture.backup(self.original, self.backup)
+            # Legitimately append to Alice's private note after Scout read the earlier version.
+            alice_token = issue_token(self.binary, self.backup, "--as", "person:alice")
+            proc, addr = start_hosted_server(self.binary, self.backup)
+            try:
+                alice = HostedClient(addr, alice_token)
+                alice.initialize()
+                cur = alice.call("read", fixture.PRIVATE)
+                alice.call(
+                    "note_append",
+                    dict(
+                        fixture.PRIVATE,
+                        expected_checksum=cur["loc"]["checksum"],
+                        observations=[
+                            {
+                                "category": "fact",
+                                "text": "Follow-up note after the earlier trial.",
+                                "provenance": "stated",
+                                "unsourced": "Personal follow-up",
+                            }
+                        ],
+                    ),
+                )
+            finally:
+                stop_hosted_server(proc)
+            shutil.rmtree(self.backup / "index", ignore_errors=True)
+            self.capture_data = make_capture(self.backup, mode="hosted", writer_stopped=True)
+            report = self.run_preflight(0)
+            self.assertEqual(report["checks"]["authority_logs"]["redacted_read_logs"], "ok")
+            self.assertEqual(report["consistency"], "consistent")
+
+    def test_git_config_escape_rejected_before_running_git(self):
+        sentinel = self.destination / "external.gitconfig"
+        sentinel.write_text("[core]\n\tbare = false\n")
+        for name, extra in [
+            ("include_path", f"[include]\n\tpath = {sentinel}\n"),
+            ("include_if", f'[includeIf "gitdir:/"]\n\tpath = {sentinel}\n'),
+            ("filter_clean", '[filter "evil"]\n\tclean = /bin/true\n'),
+            ("core_worktree", f"[core]\n\tworktree = {self.destination}\n"),
+        ]:
+            with self.subTest(name):
+                cfg = self.backup / "vaults/org/.git/config"
+                orig = cfg.read_bytes()
+                cfg.write_bytes(orig + extra.encode("utf-8"))
+                try:
+                    self.run_preflight(2, capture=False)
+                finally:
+                    cfg.write_bytes(orig)
+
+    def test_git_log_failure_is_unverifiable_not_ok(self):
+        real_git = shutil.which("git")
+        fake_dir = self.work / "fakebin"
+        fake_dir.mkdir()
+        fake_git = fake_dir / "git"
+        fake_git.write_text(
+            f"""#!/usr/bin/python3
+import os, sys
+if "log" in sys.argv[1:]:
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+"""
+        )
+        fake_git.chmod(0o700)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{fake_dir}:{old_path}"
+        try:
+            report = self.run_preflight(1)
+        finally:
+            os.environ["PATH"] = old_path
+        self.assertGreaterEqual(report["counts"]["git_inspection_errors"], 1)
+        self.assertEqual(report["checks"]["revisions"]["hosted_commits"], "unverifiable")
+        self.assertEqual(report["checks"]["revisions"]["git_integrity"], "unverifiable")
+        self.assertEqual(report["consistency"], "unverifiable")
+        self.assertFalse(report["rehearsal_ready"])
 
     def test_note_encoding_and_unclosed_frontmatter(self):
         with self.subTest("unclosed_frontmatter"):

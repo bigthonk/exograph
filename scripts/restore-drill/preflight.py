@@ -43,11 +43,120 @@ CAPTURE_ALLOWED = CAPTURE_REQUIRED | {"vault_heads", "mirror_heads"}
 GIT_SAFE_FLAGS = (
     "-c", "core.hooksPath=/dev/null",
     "-c", "core.fsmonitor=false",
+    "-c", "core.fileMode=false",
     "-c", "core.pager=cat",
     "-c", "diff.external=",
     "-c", "core.alternateRefsCommand=",
     "-c", "safe.directory=*",
 )
+
+MAX_GIT_CONFIG_BYTES = 1 << 20
+FORBIDDEN_GIT_SECTIONS = {
+    "include", "includeif", "filter", "diff", "merge", "credential",
+    "ssh", "http", "https", "uploadpack", "receivepack", "alias",
+    "protocol", "gpg", "sequence", "sendemail", "imap", "difftool",
+    "mergetool", "submodule", "worktree",
+}
+FORBIDDEN_GIT_KEYS = {
+    "path", "worktree", "gitdir", "hookspath", "fsmonitor", "sshcommand",
+    "askpass", "pager", "editor", "alternaterefscommand", "external",
+    "textconv", "clean", "smudge", "process", "driver", "excludesfile",
+    "attributesfile", "command", "program", "tool", "cmd", "proxy",
+    "sslcainfo", "sslcapath", "sslcert", "sslkey", "extcmd", "config",
+}
+SAFE_EXT_VALUE_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def sanitize_git_config(raw):
+    """Reject unsafe repo-local Git config directives and emit a minimal allowlisted config."""
+    require(len(raw) <= MAX_GIT_CONFIG_BYTES and b"\0" not in raw)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError from exc
+
+    section = None
+    repo_format_ver = "0"
+    bare = "false"
+    extensions = {}
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        # Reject backslash line continuations that could smuggle values across lines.
+        require(not line.endswith("\\"))
+        if line.startswith("["):
+            require(line.endswith("]"))
+            header = line[1:-1].strip()
+            require(header)
+            sec_name = re.split(r"[\s\".]", header, maxsplit=1)[0].lower()
+            require(sec_name and sec_name not in FORBIDDEN_GIT_SECTIONS)
+            section = sec_name
+            continue
+        require(section is not None)
+        if "=" in line:
+            key_raw, val_raw = line.split("=", 1)
+            key = key_raw.strip().lower()
+            # Strip unquoted trailing comments.
+            val = val_raw.strip()
+            if not (val.startswith('"') and val.endswith('"')):
+                for comment_ch in ("#", ";"):
+                    if comment_ch in val:
+                        val = val.split(comment_ch, 1)[0].strip()
+            val = val.strip('"')
+        else:
+            key = line.strip().lower()
+            val = "true"
+        require(key and key not in FORBIDDEN_GIT_KEYS)
+        if section == "core":
+            if key == "repositoryformatversion":
+                require(val in ("0", "1"))
+                repo_format_ver = val
+            elif key == "bare":
+                low = val.lower()
+                require(low in ("true", "false"))
+                bare = low
+        elif section == "extensions" and key in ("objectformat", "refstorage"):
+            low = val.lower()
+            require(SAFE_EXT_VALUE_RE.fullmatch(low))
+            extensions[key] = low
+
+    lines = [
+        "[core]",
+        f"\trepositoryformatversion = {repo_format_ver}",
+        "\tfilemode = false",
+        f"\tbare = {bare}",
+    ]
+    if extensions:
+        lines.append("[extensions]")
+        for key in sorted(extensions):
+            lines.append(f"\t{key} = {extensions[key]}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def parse_porcelain_status(raw):
+    """Return (dirty, missing_tracked_count) from NUL-delimited `git status --porcelain=v1 -z`."""
+    if not raw:
+        return False, 0
+    parts = raw.split(b"\0")
+    if parts and parts[-1] == b"":
+        parts.pop()
+    dirty = False
+    missing_tracked = 0
+    i = 0
+    while i < len(parts):
+        rec = parts[i]
+        if len(rec) >= 3:
+            dirty = True
+            x, y = rec[0:1], rec[1:2]
+            if x == b"D" or y == b"D":
+                missing_tracked += 1
+            if x in (b"R", b"C") or y in (b"R", b"C"):
+                i += 2
+                continue
+        i += 1
+    return dirty, missing_tracked
 
 
 def require(condition):
@@ -80,6 +189,8 @@ def stage(source, dest, device):
     info = source.lstat()
     require(info.st_dev == device)
     if stat.S_ISDIR(info.st_mode):
+        if source.parent.name.endswith(".git"):
+            require(source.name != "worktrees")
         dest.mkdir(mode=0o700)
         for child in sorted(source.iterdir(), key=lambda p: p.name):
             stage(child, dest / child.name, device)
@@ -88,7 +199,10 @@ def stage(source, dest, device):
         # Git can refer to another directory even without a filesystem symlink.
         require(source.name != ".git")
         if source.parent.name.endswith(".git"):
-            require(source.name != "commondir")
+            require(source.name not in {"commondir", "config.worktree"})
+            if source.name == "config":
+                dest.write_bytes(sanitize_git_config(source.read_bytes()))
+                return
         if source.parent.parts[-2:] == ("objects", "info"):
             require(source.name not in {"alternates", "http-alternates"})
         shutil.copyfile(source, dest)
@@ -217,7 +331,9 @@ def validate_write_entry(obj, vault_id):
         relative(note)
     except ValueError:
         return False
-    before = obj.get("before")
+    if "before" not in obj:
+        return False
+    before = obj["before"]
     if before is not None and (not isinstance(before, str) or not CHECKSUM_RE.fullmatch(before)):
         return False
     after = obj.get("after")
@@ -444,6 +560,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             "missing_authors": 0,
             "unlogged_stamped_lines": 0,
             "missing_redacted_reads": 0,
+            "uncorroborated_redacted_reads": 0,
             "unverifiable_redacted_reads": 0,
             "orphan_read_lines": 0,
             "unlanded_writes": 0,
@@ -451,12 +568,15 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             "checksum_mismatches": 0,
             "order_anomalies": 0,
             "missing_mirror_pins": 0,
+            "unreachable_mirror_pins": 0,
             "temp_files": 0,
             "git_locks": 0,
             "damaged_log_lines": 0,
             "empty_log_files": 0,
             "corrupt_git_repos": 0,
+            "git_inspection_errors": 0,
             "staged_git_vaults": 0,
+            "missing_tracked_files": 0,
             "uncommitted_hosted_vaults": 0,
             "missing_committed_writes": 0,
             "unclosed_frontmatter": 0,
@@ -469,6 +589,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         author_meta = {}
         vault_entries = {}
         vault_read_lines = {}
+        vault_note_checksums = {}
+        vault_oversize_notes = {}
         committed_writes = {}
         actual_vault_heads = {}
         vault_dirty = {}
@@ -540,7 +662,9 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                             "log",
                             "--format=%(trailers:key=Exograph-Write,valueonly=true)",
                         )
-                        if log_proc.returncode == 0:
+                        if log_proc.returncode != 0:
+                            counts["git_inspection_errors"] += 1
+                        else:
                             for line in log_proc.stdout.decode("utf-8", errors="replace").splitlines():
                                 wid = line.strip()
                                 if wid:
@@ -563,8 +687,10 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                     )
                     if st_proc.returncode != 0:
                         counts["corrupt_git_repos"] += 1
-                    elif st_proc.stdout:
-                        vault_dirty[vault_id] = True
+                    else:
+                        dirty, missing_tracked = parse_porcelain_status(st_proc.stdout)
+                        vault_dirty[vault_id] = dirty
+                        counts["missing_tracked_files"] += missing_tracked
             else:
                 counts["corrupt_git_repos"] += 1
                 actual_vault_heads[vault_id] = "corrupt"
@@ -659,6 +785,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             # Scan all markdown files in the vault (excluding .git and .exograph).
             note_checksums = {}
             note_line_sets = {}
+            oversize_notes = set()
             for dirpath, dirnames, filenames in os.walk(vdir):
                 rel_dir = Path(dirpath).relative_to(vdir)
                 if rel_dir == Path("."):
@@ -672,6 +799,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                     fpath = Path(dirpath) / fname
                     rel_note = fpath.relative_to(vdir).as_posix()
                     if fpath.stat().st_size > MAX_NOTE_BYTES:
+                        oversize_notes.add(rel_note)
                         unverifiable_notes += 1
                         continue
                     raw = fpath.read_bytes()
@@ -759,6 +887,9 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                                     counts["unlogged_stamped_lines"] += 1
                         start = end + 1
 
+            vault_note_checksums[vault_id] = note_checksums
+            vault_oversize_notes[vault_id] = oversize_notes
+
             # Verify write-log checksum chains against notes on disk.
             entries_by_note = {}
             entry_ids = set()
@@ -766,6 +897,9 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 entry_ids.add(entry["id"])
                 entries_by_note.setdefault(entry["note"], []).append(entry)
             for note_rel, entries in entries_by_note.items():
+                if note_rel in oversize_notes:
+                    unverifiable_notes += 1
+                    continue
                 actual_sum = note_checksums.get(note_rel)
                 if actual_sum is None:
                     counts["missing_logged_notes"] += 1
@@ -826,10 +960,11 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 if rl["vault"] not in visible_set:
                     counts["unverifiable_redacted_reads"] += len(rl["notes"])
                     continue
-                if key not in all_write_entries:
+                if rl["vault"] == src_vault or key not in all_write_entries:
                     counts["orphan_read_lines"] += 1
                     continue
-                found_reads.setdefault(key, []).extend(rl["notes"])
+                for note_item in rl["notes"]:
+                    found_reads.setdefault(key, []).append((src_vault, note_item))
 
         reach_cache = {}
 
@@ -856,26 +991,102 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 reach_cache[key] = set(body["server"]["vaults"])
             return reach_cache[key]
 
+        # Corroborate redacted read-line targets against disk, write logs and git history.
+        git_blob_history_cache = {}
+
+        def corroborate_read_target(src_vault, rel_path, expected_checksum):
+            if rel_path in vault_oversize_notes.get(src_vault, set()):
+                return "unverifiable"
+            # 1. Exact match on disk now.
+            current = vault_note_checksums.get(src_vault, {}).get(rel_path)
+            if current == expected_checksum:
+                return "ok"
+            # 2. Match in src_vault's write-log checksum chain.
+            for entry in vault_entries.get(src_vault, []):
+                if entry["note"] == rel_path and (
+                    entry["before"] == expected_checksum or entry["after"] == expected_checksum
+                ):
+                    return "ok"
+            # 3. Match in src_vault's Git history (handles notes edited after being read).
+            head = actual_vault_heads.get(src_vault)
+            seen_in_git = False
+            git_err = False
+            if head not in (None, "corrupt"):
+                cache_key = (src_vault, rel_path)
+                if cache_key not in git_blob_history_cache:
+                    vdir = root / "vaults" / src_vault
+                    gdir = vdir / ".git"
+                    hist = run_git(gdir, vdir, "log", "--all", "--format=%H", "--", rel_path)
+                    if hist.returncode != 0:
+                        git_blob_history_cache[cache_key] = None
+                    else:
+                        sums = set()
+                        commits = [
+                            c.strip()
+                            for c in hist.stdout.decode("utf-8", errors="replace").splitlines()
+                            if c.strip()
+                        ]
+                        for cid in commits:
+                            blob = run_git(gdir, vdir, "cat-file", "blob", f"{cid}:{rel_path}")
+                            if blob.returncode == 0:
+                                sums.add("sha256:" + hashlib.sha256(blob.stdout).hexdigest())
+                        git_blob_history_cache[cache_key] = sums
+                hist_sums = git_blob_history_cache[cache_key]
+                if hist_sums is None:
+                    git_err = True
+                else:
+                    if expected_checksum in hist_sums:
+                        return "ok"
+                    seen_in_git = bool(hist_sums)
+            if git_err or head == "corrupt":
+                return "unverifiable"
+            # If the file exists on disk (or in history) with a different checksum, an
+            # unrecorded edit could have replaced an untracked version: unverifiable.
+            if current is not None or seen_in_git:
+                return "unverifiable"
+            # Absent from disk, write logs, and Git history: uncorroborated/inconsistent.
+            return "inconsistent"
+
         for (vault_id, wid), entry in all_write_entries.items():
             served = entry.get("served", entry.get("read_set"))
             redacted = served.get("redacted", 0)
+            total_notes = len(served["notes"]) + redacted
             matched = found_reads.get((vault_id, wid), [])
-            ats = [item["at"] for item in matched]
-            if len(ats) != len(set(ats)) or len(matched) > redacted:
+            ats = [item["at"] for _, item in matched]
+            w_reach = (
+                writer_reach(vault_id, entry["author"])
+                if rejected_authors == 0
+                else None
+            )
+            if (
+                len(ats) != len(set(ats))
+                or len(matched) > redacted
+                or any(at >= total_notes for at in ats)
+            ):
                 redacted_inconsistent = True
-            elif len(matched) < redacted:
+            for src_vault, item in matched:
+                if w_reach is not None and src_vault not in w_reach:
+                    redacted_inconsistent = True
+                    continue
+                verdict = corroborate_read_target(src_vault, item["path"], item["checksum"])
+                if verdict == "inconsistent":
+                    counts["uncorroborated_redacted_reads"] += 1
+                    redacted_inconsistent = True
+                elif verdict == "unverifiable":
+                    counts["unverifiable_redacted_reads"] += 1
+            if len(matched) < redacted:
                 deficit = redacted - len(matched)
-                w_reach = (
-                    writer_reach(vault_id, entry["author"])
-                    if rejected_authors == 0
-                    else None
-                )
                 if w_reach is not None and w_reach.issubset(visible_set):
                     counts["missing_redacted_reads"] += deficit
                 else:
                     counts["unverifiable_redacted_reads"] += deficit
 
         # 7. Mirror git integrity and served mirror pins.
+        sync_repo_heads = {
+            r["repo"]: [ref["new_head"] for ref in r["refs"]]
+            for r in sync["repos"]
+            if not r["error"]
+        }
         for repo_id in repo_ids:
             mdir = root / "mirrors" / (repo_id + ".git")
             if not mdir.is_dir():
@@ -911,9 +1122,27 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             cat = run_git(mdir, None, "cat-file", "-t", commit)
             if cat.returncode != 0 or cat.stdout.decode("utf-8", errors="replace").strip() != "commit":
                 counts["missing_mirror_pins"] += 1
+                continue
+            # Also verify reachability from at least one configured tracked ref.
+            ref_heads = sync_repo_heads.get(repo_id, [])
+            reachable = False
+            reach_err = False
+            for head in ref_heads:
+                mb = run_git(mdir, None, "merge-base", "--is-ancestor", commit, head)
+                if mb.returncode == 0:
+                    reachable = True
+                    break
+                if mb.returncode != 1:
+                    reach_err = True
+            if not reachable:
+                if reach_err or not ref_heads:
+                    unverifiable_mirror_pins += 1
+                else:
+                    counts["unreachable_mirror_pins"] += 1
 
         # 8. Capture metadata verification.
         capture_missing_items = 0
+        vault_inventory_attested = False
         if capture_meta is None:
             capture_status = "absent"
         else:
@@ -922,6 +1151,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             if mode_arg != "auto" and capture_meta["mode"] != mode_arg:
                 counts["capture_mismatches"] += 1
             if "vault_heads" in capture_meta:
+                vault_inventory_attested = True
                 present_set = set(present_vaults)
                 for vid, expected_head in capture_meta["vault_heads"].items():
                     if vid not in visible_set:
@@ -935,6 +1165,9 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 for vid in present_vaults:
                     if vid not in capture_meta["vault_heads"]:
                         counts["capture_mismatches"] += 1
+            else:
+                # Without vault_heads, capture metadata cannot attest the expected vault inventory.
+                counts["capture_unverifiable"] += 1
             if "mirror_heads" in capture_meta:
                 actual_mirrors = {
                     r["repo"]: {ref["ref"]: ref["new_head"] for ref in r["refs"]}
@@ -1016,21 +1249,23 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         else:
             write_checksums_status = "ok"
 
-        if counts["corrupt_git_repos"] > 0:
+        if counts["corrupt_git_repos"] > 0 or counts["missing_tracked_files"] > 0:
             git_status = "incomplete"
         elif counts["staged_git_vaults"] > 0:
             git_status = "inconsistent"
+        elif counts["git_inspection_errors"] > 0:
+            git_status = "unverifiable"
         else:
             git_status = "ok"
 
         if counts["uncommitted_hosted_vaults"] > 0 or counts["missing_committed_writes"] > 0:
             hosted_status = "inconsistent"
-        elif counts["corrupt_git_repos"] > 0:
+        elif counts["corrupt_git_repos"] > 0 or counts["git_inspection_errors"] > 0:
             hosted_status = "unverifiable"
         else:
             hosted_status = "ok"
 
-        if counts["missing_mirror_pins"] > 0:
+        if counts["missing_mirror_pins"] > 0 or counts["unreachable_mirror_pins"] > 0:
             mirror_pins_status = "inconsistent"
         elif unverifiable_mirror_pins > 0:
             mirror_pins_status = "unverifiable"
@@ -1073,9 +1308,16 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         }
 
         # 10. Report completeness and consistency separately.
+        empty_unattested_vaults = (
+            not vaults_dir_missing
+            and not present_vaults
+            and bool(visible)
+            and not vault_inventory_attested
+        )
         if (
             vaults_dir_missing
             or counts["missing_logged_notes"] > 0
+            or counts["missing_tracked_files"] > 0
             or rebuild_status == "incomplete"
             or author_status in ("missing", "incomplete")
             or write_log_status in ("missing", "incomplete")
@@ -1089,10 +1331,12 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         ):
             completeness = "incomplete"
         elif (
-            rebuild_status == "unverifiable"
+            empty_unattested_vaults
+            or rebuild_status == "unverifiable"
             or author_status == "unverifiable"
             or write_log_status == "unverifiable"
             or redacted_status == "unverifiable"
+            or git_status == "unverifiable"
             or note_encoding_status == "unverifiable"
             or capture_status == "unverifiable"
         ):
@@ -1117,12 +1361,14 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             consistency = "inconsistent"
         elif (
             vaults_dir_missing
+            or empty_unattested_vaults
             or capture_status in ("absent", "unstopped", "unverifiable")
             or rebuild_status != "ok"
             or author_status == "unverifiable"
             or write_log_status == "unverifiable"
             or redacted_status == "unverifiable"
             or write_checksums_status == "unverifiable"
+            or git_status == "unverifiable"
             or hosted_status == "unverifiable"
             or mirror_pins_status == "unverifiable"
             or note_encoding_status == "unverifiable"
