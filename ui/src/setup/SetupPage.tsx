@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router';
 import { useReadySession } from '../app/session-context';
 import { Page } from '../components/Page';
 import { ConnectionTest } from './ConnectionTest';
+import { IdentityCheck } from './IdentityCheck';
 import { SharedCheck } from './SharedCheck';
 
 const SELECT = 'min-h-9 max-w-full rounded-md border border-line-control bg-surface-2 px-3 text-md';
@@ -212,17 +213,23 @@ export default function SetupPage() {
     <Page title="Setup" description="Connect one assistant and check what it saved.">
       <div className="max-w-3xl space-y-5 rounded-lg border border-line bg-surface p-5 text-md wrap-anywhere shadow-sm">
         {mode === 'hosted' ? (
-          <p>
-            This checklist connects a local root. For a shared server ask its owner for the MCP
-            endpoint and your own credential. Keep this tab’s token private.
-          </p>
+          <>
+            <p>
+              This checklist connects a local root. For a shared server ask its owner for the MCP
+              endpoint and your own credential. Keep this tab’s token private.
+            </p>
+            <IdentityCheck />
+          </>
         ) : !person ||
           !vaults.read.includes(`person/${person}`) ||
           !vaults.write.includes(`person/${person}`) ? (
-          <p>
-            Open the local UI as a person who can read and write their personal vault to test a
-            connection.
-          </p>
+          <>
+            <p>
+              Open the local UI as a person who can read and write their personal vault to test a
+              connection.
+            </p>
+            <IdentityCheck />
+          </>
         ) : (
           <>
             <section className="space-y-3">

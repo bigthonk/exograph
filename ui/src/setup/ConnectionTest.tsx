@@ -7,6 +7,7 @@ import { Button } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
 import { inspectLineHref, rawLine } from '../provenance';
 import { expectedWriter, savedLine, testNote } from './marker';
+import { IdentityCheck } from './IdentityCheck';
 import { Prompt } from './Prompt';
 
 function Receipt({
@@ -50,8 +51,9 @@ function Receipt({
       </p>
       <blockquote>{rawLine(data, line)}</blockquote>
       <p className="text-sm text-fg-muted">
-        This checks the saved line and its recorded identity. A local agent name comes from the
-        launch settings. It cannot prove which app made the call.
+        {author.identity_trust === 'credential'
+          ? 'This checks the saved line and its recorded identity. The server derived this chain from a bearer credential checked on each request, which proves which credential authenticated, not which app holds it.'
+          : 'This checks the saved line and its recorded identity. A local agent name comes from the launch settings. It cannot prove which app made the call.'}
       </p>
       {line.write_id ? (
         <Link className="text-accent underline" to={inspectLineHref(loc)}>
@@ -66,15 +68,18 @@ function Receipt({
 export function ConnectionTest({ person, agent }: { person: string; agent: string }) {
   const [attempt, setAttempt] = useState(0);
   return (
-    <Attempt
-      key={attempt}
-      person={person}
-      agent={agent}
-      fresh={attempt > 0}
-      restart={() => {
-        setAttempt(attempt + 1);
-      }}
-    />
+    <>
+      <Attempt
+        key={attempt}
+        person={person}
+        agent={agent}
+        fresh={attempt > 0}
+        restart={() => {
+          setAttempt(attempt + 1);
+        }}
+      />
+      <IdentityCheck />
+    </>
   );
 }
 
