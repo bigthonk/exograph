@@ -97,11 +97,12 @@ class Drill(unittest.TestCase):
                 {"kind": kind, "link": "retained", "target": "retained"}
                 for kind in ("note", "note", "code")]})
 
-    def test_symbol_and_commit(self):
+    def test_symbol_long_commit_and_long_source(self):
         upstream = self.work / "upstream"
         upstream.mkdir()
         fixture.git(upstream, "init", "-q")
-        (upstream / "timer.py").write_text("def minutes():\n    return 12\n")
+        (upstream / "timer.py").write_text("def minutes():\n    return 12\n" + "# comment\n" * 600)
+        (self.backup / "vaults/org/sources/recipe.md").write_text("Recipe step\n" * 500)
         commit = fixture.commit(upstream)
         shutil.rmtree(self.backup / "mirrors")
         fixture.sync(self.binary, self.backup, offline=False)
@@ -111,9 +112,10 @@ class Drill(unittest.TestCase):
         try:
             server.handshake()
             for args in ({"repo": fixture.REPO, "path": "timer.py", "symbol": "minutes"},
-                         {"repo": fixture.REPO, "commit": commit}):
-                ok, _, _ = server.call("read", args)
+                         {"repo": fixture.REPO, "commit": commit}, fixture.SOURCE):
+                ok, body, _ = server.call("read", args)
                 self.assertTrue(ok)
+                self.assertEqual(body["truncated"], "symbol" not in args)
             ok, _, _ = server.call("note_append", dict(note, title="Timer", observations=[{
                 "category": "fact", "text": "The timer returns twelve.",
                 "provenance": "stated", "unsourced": "Fixture",
@@ -129,7 +131,8 @@ class Drill(unittest.TestCase):
         self.plan["evidence"] = [e["to"] for e in links["edges"]]
         self.assertIn("minutes", [target.get("symbol") for target in self.plan["evidence"]])
         report = self.check(0)
-        self.assertCountEqual([item["kind"] for item in report["evidence"]], ["code", "commit"])
+        self.assertCountEqual([item["kind"] for item in report["evidence"]],
+                              ["code", "commit", "note"])
 
     def test_lost_write_log(self):
         fixture.log_file(self.backup, "org", self.plan["write_id"]).unlink()
@@ -164,6 +167,10 @@ class Drill(unittest.TestCase):
         report = self.check()
         self.assertEqual(report["rebuild"], "unverifiable")
         self.assertEqual(report["evidence"][0]["target"], "unverifiable")
+        fixture.log_file(self.backup, "org", self.plan["write_id"]).unlink()
+        partial = self.check()
+        self.assertEqual(partial["write_id"], "unverifiable")
+        self.assertTrue(all(e["link"] == "unverifiable" for e in partial["evidence"]))
 
     def test_hidden_is_not_missing(self):
         before = self.check(person="bob")
@@ -199,6 +206,7 @@ class Drill(unittest.TestCase):
                            input=pack.read_bytes(), check=True)
         (objects / blob[:2] / blob[2:]).unlink()
         report = self.check()
+        self.assertEqual(report["rebuild"], "retained")
         self.assertEqual(report["note"], "retained")
         code = report["evidence"][2]
         self.assertEqual(code["link"], "retained")
@@ -244,6 +252,12 @@ class Drill(unittest.TestCase):
                 finally:
                     path.unlink()
 
+    def test_git_names_in_ordinary_refs(self):
+        mirror = self.backup / "mirrors" / (fixture.REPO + ".git")
+        for name in ("alternates", "commondir"):
+            fixture.git(mirror, "branch", name, "HEAD")
+        self.check(0)
+
     def test_interruption_and_isolation(self):
         for name in ("credentials", "index", "lock"):
             (self.backup / name).symlink_to(self.destination)
@@ -264,16 +278,20 @@ time.sleep(30)
         wrapper.chmod(0o700)
         # Like a Cargo build, the trusted executable has a second name.
         (self.work / "second-name").hardlink_to(wrapper)
-        with self.start(binary=wrapper) as proc:
-            for _ in range(200):
-                if marker.exists() or proc.poll() is not None:
-                    break
-                time.sleep(0.02)
-            proc.send_signal(signal.SIGTERM)
-            out, err = proc.communicate(timeout=5)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertNotIn(b"synthetic", out + err)
-        self.assertFalse(Path(marker.read_text()).exists())
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(sig=sig):
+                marker.unlink(missing_ok=True)
+                with self.start(binary=wrapper) as proc:
+                    for _ in range(200):
+                        if marker.exists() or proc.poll() is not None:
+                            break
+                        time.sleep(0.02)
+                    self.assertTrue(marker.exists())
+                    proc.send_signal(sig)
+                    out, err = proc.communicate(timeout=5)
+                self.assertEqual(proc.returncode, 130)
+                self.assertNotIn(b"synthetic", out + err)
+                self.assertFalse(Path(marker.read_text()).exists())
 
 
 if __name__ == "__main__":

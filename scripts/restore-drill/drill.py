@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 UNKNOWN = "unverifiable"
+INTERRUPTS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def require(condition):
@@ -46,7 +47,11 @@ def stage(source, dest, device):
     else:
         require(regular(info))
         # Git can refer to another directory even without a filesystem symlink.
-        require(source.name not in {".git", "commondir", "alternates", "http-alternates"})
+        require(source.name != ".git")
+        if source.parent.name.endswith(".git"):
+            require(source.name != "commondir")
+        if source.parent.parts[-2:] == ("objects", "info"):
+            require(source.name not in {"alternates", "http-alternates"})
         shutil.copyfile(source, dest)
 
 
@@ -96,8 +101,10 @@ def validate(plan):
                 require(target.keys() == {"repo", "commit"})
 
 
-def result(match):
-    return "retained" if match else "missing"
+def result(match, complete=True):
+    if match:
+        return "retained"
+    return "missing" if complete else UNKNOWN
 
 
 def read_args(loc):
@@ -163,7 +170,7 @@ def inspect_copy(binary, root, person, plan):
         args = read_args(loc)
         if detailed:
             args.update(lines=loc["lines"], verbosity="detailed")
-        body = call("read", args)
+        body = call("read", dict(args, max_lines=2000))
         if "error" in body:
             reliable = vault_ok if "vault" in loc else loc["repo"] in ready
             if reliable and body["error"]["code"] == "not_found":
@@ -185,14 +192,14 @@ def inspect_copy(binary, root, person, plan):
         lines = [line for line in note.get("lines", []) if line["loc"] == loc]
         if len(lines) == 1 and not lines[0].get("cut"):
             for field in ("author", "write_id"):
-                report[field] = result(lines[0].get(field) == plan[field])
+                report[field] = result(lines[0].get(field) == plan[field], vault_ok)
             targets = links(call, loc)
 
     for target in plan["evidence"]:
         kind = "note" if "note" in target else "code" if "path" in target else "commit"
         link = UNKNOWN
         if targets is not None and (kind != "note" or target["vault"] in visible):
-            link = result(target in targets)
+            link = result(target in targets, vault_ok)
         outcome, _ = read(target)
         report["evidence"].append({"kind": kind, "link": link, "target": outcome})
     return report
@@ -229,6 +236,9 @@ def run(args):
 
 
 def interrupt(signum, frame):
+    # A second signal must not interrupt removal of the private copy.
+    for sig in INTERRUPTS:
+        signal.signal(sig, signal.SIG_IGN)
     raise KeyboardInterrupt
 
 
@@ -239,7 +249,9 @@ def main():
     parser.add_argument("--expect", type=Path, required=True)
     parser.add_argument("--as", dest="person", required=True)
     args = parser.parse_args()
-    signal.signal(signal.SIGTERM, interrupt)
+    for sig in INTERRUPTS:
+        if signal.getsignal(sig) != signal.SIG_IGN:
+            signal.signal(sig, interrupt)
     try:
         report = run(args)
     except KeyboardInterrupt:

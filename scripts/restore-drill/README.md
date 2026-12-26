@@ -14,16 +14,21 @@ can contain private text. Keep the baseline as securely as the backup.
 
 For the exercise's single observation in `org/timing.md`, run this in that
 directory (uses jq). For a longer note select the right element of `lines`.
+Choose an observation with a recorded author (`origin: "record"`) and a write
+ID. The drill needs both to compare with the restored answer.
 Check the original answers first. A short or empty list of links in the
 baseline cannot detect evidence that was already lost.
 
 ```sh
 umask 077
 jq -e --slurpfile links links.json '
-  select(.truncated == false and (.cut != true) and $links[0].more == false)
+  select(.truncated == false and .cut != true)
+  | $links[0] as $page
+  | select($page.more == false and $page.cut != true and all($page.edges[]; .cut != true))
   | .lines[0] as $line
+  | select($line.cut != true and $line.author.origin == "record" and $line.write_id)
   | $line | {loc, author, write_id,
-      evidence: [$links[0].edges[] | select(.kind == "evidence" and .from == $line.loc) | .to]}
+      evidence: [$page.edges[] | select(.kind == "evidence" and .from == $line.loc) | .to]}
 ' note.json > expected.json
 ```
 
@@ -66,7 +71,7 @@ A readable source can have lost the log tying it to the write.
 | --- | --- |
 | `retained` | The expected value matched. For the rebuild, sync succeeded offline with no missing refs or skipped vault files. |
 | `missing` | The expected value was absent or different, including a changed checksum. A visible target returned `not_found` after a successful rebuild of that part, or a complete links answer omitted the expected edge. |
-| `unverifiable` | The check couldn't establish the answer. Examples include a vault outside the reader's reach, an unavailable mirror, a truncated read or a missing observation needed to check authorship. |
+| `unverifiable` | The check couldn't establish the answer. Examples include a vault outside the reader's reach, an unavailable mirror, a truncated read or a missing observation needed to check authorship. After an incomplete vault rebuild, absent links and mismatched author or write records also get this result. |
 
 Exit 0 means every selected check passed. Exit 1 means review the report.
 Exit 2 means the drill could not run safely or complete the calls. Check
@@ -82,8 +87,8 @@ The drill checks what the selected reader can recover through the tools.
 - Run as a trusted operator on a trusted, self-contained schema-2 backup.
   Stop all writers and keep the tree stable throughout. No nested mounts,
   bind aliases, linked worktrees or external object stores. The drill rejects
-  symlinks, multiply linked files, special files, device changes and files
-  named `.git`, `commondir`, `alternates` or `http-alternates` in the staged inputs.
+  symlinks, multiply linked files, special files, device changes, `.git`
+  files and Git `commondir` or object alternate files in the staged inputs.
   It cannot detect concurrent replacements or same-device bind mounts.
   Check config and remotes for embedded secrets before taking the backup.
 - Local `--as` selects a view and does not authenticate a user. The operator
@@ -93,8 +98,10 @@ The drill checks what the selected reader can recover through the tools.
 - This checks selected locations, including the pinned revision, through the
   binary. It does not certify every object, detect extra links, compare file
   modes or check the original mirror heads. Continue the manual comparisons
-  in step 4 before resuming writes. Long targets can exceed tool limits.
-- The private copy is removed on normal exit, errors and ordinary interrupts.
+  in step 4 before resuming writes. A read can exceed the tool limits of
+  2,000 lines or 256 KiB of response JSON.
+- The drill cleans up on normal exit, errors and ordinary interrupts
+  (SIGINT, SIGTERM and SIGHUP unless already ignored).
   A crash or forced kill can leave a sensitive `restore-drill-*` directory
   in `/tmp`. Inspect your own leftover copy before removing it.
 
@@ -106,5 +113,6 @@ python3 -IB scripts/restore-drill/drill_test.py --binary rattle/rust/target/debu
 
 The tests use Git and the [public fixture](../../eval/restore/run.py) in an
 isolated home. They compare bytes and metadata of the original, backup and
-an existing directory before and after each run, including a SIGTERM during
-the rebuild.
+an existing directory before and after each run. The interruption test
+sends SIGINT, SIGTERM and SIGHUP in separate runs while a stand-in for
+`sync` holds the staged copy open.
