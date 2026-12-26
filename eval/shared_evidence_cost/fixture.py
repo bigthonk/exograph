@@ -11,9 +11,10 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from .batch_reader import DecisionCheckSpec, EvidenceRef
+from .batch_reader import DecisionCheckSpec, EvidenceRef, isolated_subprocess_env
 
 DEFAULT_EFFECTIVE_DATE = "2026-03-15"
 PRE_CORRECTION_EFFECTIVE_DATE = "2026-02-15"
@@ -165,14 +166,39 @@ def _write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def sync_root(binary: str | Path, root: Path, *, timeout: float = 120.0) -> Dict[str, Any]:
-    """Run `exograph sync --root <root> --no-fetch` and verify success."""
-    done = subprocess.run(
-        [str(binary), "sync", "--root", str(root), "--no-fetch"],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+def file_checksum(root: Path, vault: str, note: str) -> str:
+    """Compute contract `sha256:<hex>` digest directly from the fixture file on disk."""
+    path = root / "vaults" / vault / note
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sync_root(
+    binary: str | Path,
+    root: Path,
+    *,
+    timeout: float = 120.0,
+    home_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Run `exograph sync --root <root> --no-fetch` in an isolated home environment."""
+    if home_dir is not None:
+        env = isolated_subprocess_env(home_dir)
+        done = subprocess.run(
+            [str(binary), "sync", "--root", str(root), "--no-fetch"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+        )
+    else:
+        with tempfile.TemporaryDirectory(prefix="exo-sync-home-") as tmp_home:
+            env = isolated_subprocess_env(Path(tmp_home))
+            done = subprocess.run(
+                [str(binary), "sync", "--root", str(root), "--no-fetch"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=env,
+            )
     if done.returncode != 0:
         raise RuntimeError(
             f"exograph sync exited {done.returncode}: {done.stdout}{done.stderr}"
@@ -190,6 +216,7 @@ def build_fixture(
     effective_date: str = DEFAULT_EFFECTIVE_DATE,
     include_mixed_cases: bool = True,
     binary: Optional[str | Path] = None,
+    home_dir: Optional[Path] = None,
 ) -> BuiltFixture:
     """Create a synthetic fan-in Exograph root with `decision_count` decisions.
 
@@ -403,7 +430,7 @@ def build_fixture(
         )
 
     if binary is not None:
-        sync_root(binary, root)
+        sync_root(binary, root, home_dir=home_dir)
 
     return BuiltFixture(
         root=root,
@@ -427,13 +454,21 @@ def expected_fixture_outcomes(
 ) -> Dict[str, Dict[str, Any]]:
     """Independent oracle of expected outcome/confidence/reasons/citations per decision.
 
-    Computed purely from the synthetic fixture specification (never by calling
-    `evaluate_decision`) so shared evaluator bugs cannot hide behind differential
-    equality between separate and batched runs.
+    Computed purely from the synthetic fixture specification and on-disk file
+    SHA-256 checksums (never by calling `evaluate_decision`) so shared evaluator
+    bugs cannot hide behind differential equality between separate and batched runs.
     """
+    cs_pool = file_checksum(fx.root, "org", SHARED_POOL_NOTE)
+    cs_safety = file_checksum(fx.root, "org", SHARED_SAFETY_NOTE)
+    cs_cap = file_checksum(fx.root, "org", SHARED_CAPACITY_SOURCE)
+    cs_charter = file_checksum(fx.root, "org", SHARED_SAFETY_SOURCE)
+    cs_alpha = file_checksum(fx.root, "team/alpha", ALPHA_GATE_NOTE)
+
     expected: Dict[str, Dict[str, Any]] = {}
     for idx, spec in enumerate(fx.specs, start=1):
-        dec_pair = ("org", spec.decision_ref.note, spec.decision_ref.line_id)
+        dec_note = spec.decision_ref.note or ""
+        cs_dec = file_checksum(fx.root, "org", dec_note)
+        dec_tuple = ("org", dec_note, spec.decision_ref.line_id, cs_dec)
         slot = idx % 10 if (fx.include_mixed_cases and fx.decision_count >= 10) else 1
         if slot == 4:
             expected[spec.decision_id] = {
@@ -442,13 +477,13 @@ def expected_fixture_outcomes(
                 "reasons": (),
                 "citation_keys": sorted(
                     [
-                        dec_pair,
-                        ("org", SHARED_POOL_NOTE, fx.pool_inferred_id),
-                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
-                        ("org", SHARED_CAPACITY_SOURCE, None),
-                        ("org", SHARED_SAFETY_SOURCE, None),
+                        dec_tuple,
+                        ("org", SHARED_POOL_NOTE, fx.pool_inferred_id, cs_pool),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id, cs_safety),
+                        ("org", SHARED_CAPACITY_SOURCE, None, cs_cap),
+                        ("org", SHARED_SAFETY_SOURCE, None, cs_charter),
                     ],
-                    key=lambda t: (t[0], t[1], t[2] or ""),
+                    key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
                 "missing_keys": [],
@@ -460,15 +495,17 @@ def expected_fixture_outcomes(
                 "reasons": ("evidence_contradicted",),
                 "citation_keys": sorted(
                     [
-                        dec_pair,
-                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
-                        ("org", SHARED_SAFETY_NOTE, fx.safety_refuted_id),
-                        ("org", SHARED_CAPACITY_SOURCE, None),
-                        ("org", SHARED_SAFETY_SOURCE, None),
+                        dec_tuple,
+                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id, cs_pool),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_refuted_id, cs_safety),
+                        ("org", SHARED_CAPACITY_SOURCE, None, cs_cap),
+                        ("org", SHARED_SAFETY_SOURCE, None, cs_charter),
                     ],
-                    key=lambda t: (t[0], t[1], t[2] or ""),
+                    key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
-                "superseded_keys": [("org", SHARED_SAFETY_NOTE, fx.safety_contradiction_id)],
+                "superseded_keys": [
+                    ("org", SHARED_SAFETY_NOTE, fx.safety_contradiction_id, cs_safety)
+                ],
                 "missing_keys": [],
             }
         elif slot == 7:
@@ -478,13 +515,13 @@ def expected_fixture_outcomes(
                 "reasons": (),
                 "citation_keys": sorted(
                     [
-                        dec_pair,
-                        ("org", SHARED_POOL_NOTE, fx.pool_hunch_id),
-                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
-                        ("org", SHARED_CAPACITY_SOURCE, None),
-                        ("org", SHARED_SAFETY_SOURCE, None),
+                        dec_tuple,
+                        ("org", SHARED_POOL_NOTE, fx.pool_hunch_id, cs_pool),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id, cs_safety),
+                        ("org", SHARED_CAPACITY_SOURCE, None, cs_cap),
+                        ("org", SHARED_SAFETY_SOURCE, None, cs_charter),
                     ],
-                    key=lambda t: (t[0], t[1], t[2] or ""),
+                    key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
                 "missing_keys": [],
@@ -496,12 +533,12 @@ def expected_fixture_outcomes(
                 "reasons": ("missing_evidence",),
                 "citation_keys": sorted(
                     [
-                        dec_pair,
-                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
-                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
-                        ("org", SHARED_CAPACITY_SOURCE, None),
+                        dec_tuple,
+                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id, cs_pool),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id, cs_safety),
+                        ("org", SHARED_CAPACITY_SOURCE, None, cs_cap),
                     ],
-                    key=lambda t: (t[0], t[1], t[2] or ""),
+                    key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
                 "missing_keys": [("org", MISSING_SOURCE, None)],
@@ -514,13 +551,13 @@ def expected_fixture_outcomes(
                     "reasons": (),
                     "citation_keys": sorted(
                         [
-                            dec_pair,
-                            ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
-                            ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
-                            ("org", SHARED_CAPACITY_SOURCE, None),
-                            ("team/alpha", ALPHA_GATE_NOTE, fx.alpha_gate_id),
+                            dec_tuple,
+                            ("org", SHARED_POOL_NOTE, fx.pool_stated_id, cs_pool),
+                            ("org", SHARED_SAFETY_NOTE, fx.safety_active_id, cs_safety),
+                            ("org", SHARED_CAPACITY_SOURCE, None, cs_cap),
+                            ("team/alpha", ALPHA_GATE_NOTE, fx.alpha_gate_id, cs_alpha),
                         ],
-                        key=lambda t: (t[0], t[1], t[2] or ""),
+                        key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                     ),
                     "superseded_keys": [],
                     "missing_keys": [],
@@ -532,12 +569,12 @@ def expected_fixture_outcomes(
                     "reasons": ("missing_evidence",),
                     "citation_keys": sorted(
                         [
-                            dec_pair,
-                            ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
-                            ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
-                            ("org", SHARED_CAPACITY_SOURCE, None),
+                            dec_tuple,
+                            ("org", SHARED_POOL_NOTE, fx.pool_stated_id, cs_pool),
+                            ("org", SHARED_SAFETY_NOTE, fx.safety_active_id, cs_safety),
+                            ("org", SHARED_CAPACITY_SOURCE, None, cs_cap),
                         ],
-                        key=lambda t: (t[0], t[1], t[2] or ""),
+                        key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                     ),
                     "superseded_keys": [],
                     "missing_keys": [("team/alpha", ALPHA_GATE_NOTE, fx.alpha_gate_id)],
@@ -549,13 +586,13 @@ def expected_fixture_outcomes(
                 "reasons": (),
                 "citation_keys": sorted(
                     [
-                        dec_pair,
-                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
-                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
-                        ("org", SHARED_CAPACITY_SOURCE, None),
-                        ("org", SHARED_SAFETY_SOURCE, None),
+                        dec_tuple,
+                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id, cs_pool),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id, cs_safety),
+                        ("org", SHARED_CAPACITY_SOURCE, None, cs_cap),
+                        ("org", SHARED_SAFETY_SOURCE, None, cs_charter),
                     ],
-                    key=lambda t: (t[0], t[1], t[2] or ""),
+                    key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
                 "missing_keys": [],

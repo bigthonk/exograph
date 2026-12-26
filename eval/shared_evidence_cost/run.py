@@ -61,6 +61,7 @@ from eval.shared_evidence_cost.fixture import (  # noqa: E402
     WRITER_ALPHA,
     build_fixture,
     expected_fixture_outcomes,
+    file_checksum,
     pool_correction_observation,
 )
 
@@ -135,12 +136,12 @@ def _assert_matches_oracle(
     for out in outcomes:
         want = oracle[out.decision_id]
         got_cites = sorted(
-            [(c["vault"], c["note"], c.get("line_id")) for c in out.citations],
-            key=lambda t: (t[0], t[1], t[2] or ""),
+            [(c["vault"], c["note"], c.get("line_id"), c["checksum"]) for c in out.citations],
+            key=lambda t: (t[0], t[1], t[2] or "", t[3]),
         )
         got_sup = sorted(
-            [(c["vault"], c["note"], c.get("line_id")) for c in out.superseded_by],
-            key=lambda t: (t[0], t[1], t[2] or ""),
+            [(c["vault"], c["note"], c.get("line_id"), c["checksum"]) for c in out.superseded_by],
+            key=lambda t: (t[0], t[1], t[2] or "", t[3]),
         )
         got_missing = sorted(
             [(m["vault"], m["note"], m.get("line_id")) for m in out.missing_refs],
@@ -246,22 +247,31 @@ def run_fan_in_scale(
         _assert_matches_oracle(fx, snap_outcomes, can_read_alpha=True, label=f"N={size} snapshot")
         _assert_matches_oracle(fx, status_outcomes, can_read_alpha=True, label=f"N={size} status")
 
-        # Assert exact O(U) visible-read bound in BOTH modes.
+        # Assert exact O(U) visible-read bound on BOTH telemetry AND independent
+        # instrumented MCP `read` call counts in BOTH modes.
         exp_visible, exp_uncached, exp_hits = _expected_visible_read_budget(size, can_read_alpha=True)
-        for mode_name, stats in (
-            ("snapshot", snap_stats),
-            ("status_verified", status_stats),
+        expected_reads = exp_visible + exp_uncached
+        if sep_metrics.calls_by_tool.get("read", 0) != size * 5:
+            raise CheckFailed(
+                f"N={size} separate read count mismatch: "
+                f"got {sep_metrics.calls_by_tool.get('read', 0)}, expected {size * 5}"
+            )
+        for mode_name, metrics, stats in (
+            ("snapshot", snap_metrics, snap_stats),
+            ("status_verified", status_metrics, status_stats),
         ):
+            actual_reads = metrics.calls_by_tool.get("read", 0)
             if (
-                stats.cache_misses != exp_visible + exp_uncached
+                actual_reads != expected_reads
+                or stats.cache_misses != expected_reads
                 or stats.uncacheable_reads != exp_uncached
                 or stats.cache_hits != exp_hits
             ):
                 raise CheckFailed(
                     f"N={size} {mode_name} missed exact shared-read bound: "
-                    f"got misses={stats.cache_misses} uncacheable={stats.uncacheable_reads} "
-                    f"hits={stats.cache_hits}, expected misses={exp_visible + exp_uncached} "
-                    f"uncacheable={exp_uncached} hits={exp_hits}"
+                    f"actual_reads={actual_reads} misses={stats.cache_misses} "
+                    f"uncacheable={stats.uncacheable_reads} hits={stats.cache_hits}, "
+                    f"expected reads={expected_reads} uncacheable={exp_uncached} hits={exp_hits}"
                 )
 
         if size >= 10:
@@ -337,6 +347,8 @@ def run_mid_batch_correction(binary: Path, *, decision_count: int = 20) -> Dict[
             binary=binary,
         )
 
+        before_pool_cs = file_checksum(root, "org", SHARED_POOL_NOTE)
+
         # Interleave separate and batch sessions on the exact same root around
         # one live `note_append` correction so checksums and line_ids match exactly.
         with (
@@ -384,6 +396,7 @@ def run_mid_batch_correction(binary: Path, *, decision_count: int = 20) -> Dict[
                     if not ok_w:
                         raise CheckFailed(f"writer note_append failed: {write_body}")
                     correction_line_id = write_body["written"][0]["line_id"]
+                after_pool_cs = file_checksum(root, "org", SHARED_POOL_NOTE)
 
                 for spec in fx.specs[midpoint:]:
                     sep_outcomes.append(evaluate_decision(direct, spec))
@@ -397,21 +410,48 @@ def run_mid_batch_correction(binary: Path, *, decision_count: int = 20) -> Dict[
         diff = compare_outcomes(sep_outcomes, batch_outcomes)
         if diff:
             raise CheckFailed(f"mid-batch correction semantic mismatch: {diff[:3]}")
+        if before_pool_cs == after_pool_cs:
+            raise CheckFailed("expected pool note checksum to change after correction")
 
         before = batch_outcomes[:midpoint]
         after = batch_outcomes[midpoint:]
-        if not all(o.outcome == "supported" for o in before):
-            raise CheckFailed("expected all pre-correction decisions to be supported")
         if not all(
-            o.outcome == "negative" and "evidence_superseded" in o.reasons
+            o.outcome == "supported"
+            and o.confidence == "high"
+            and o.reasons == ()
+            and any(
+                c.get("note") == SHARED_POOL_NOTE
+                and c.get("line_id") == fx.pool_stated_id
+                and c.get("checksum") == before_pool_cs
+                for c in o.citations
+            )
+            for o in before
+        ):
+            raise CheckFailed(
+                "expected all pre-correction decisions to be supported/high with pre-correction checksum"
+            )
+        if not all(
+            o.outcome == "negative"
+            and o.confidence == "high"
+            and o.reasons == ("evidence_superseded",)
+            and any(
+                c.get("note") == SHARED_POOL_NOTE
+                and c.get("line_id") == fx.pool_stated_id
+                and c.get("checksum") == after_pool_cs
+                for c in o.citations
+            )
+            and any(
+                s.get("vault") == "org"
+                and s.get("note") == SHARED_POOL_NOTE
+                and s.get("line_id") == correction_line_id
+                and s.get("checksum") == after_pool_cs
+                for s in o.superseded_by
+            )
             for o in after
         ):
-            raise CheckFailed("expected all post-correction decisions to flip to negative/superseded")
-        if not all(
-            any(s.get("line_id") == correction_line_id for s in o.superseded_by)
-            for o in after
-        ):
-            raise CheckFailed("post-correction outcomes missing superseding citation")
+            raise CheckFailed(
+                "expected all post-correction decisions to flip to negative/high with post-correction checksum and superseding citation"
+            )
         if batch_stats["invalidations_by_reason"]["revision"] != 1:
             raise CheckFailed(
                 f"expected exactly 1 revision invalidation, got {batch_stats['invalidations_by_reason']}"

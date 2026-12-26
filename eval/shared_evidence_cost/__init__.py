@@ -23,6 +23,7 @@ from .batch_reader import (
     evaluate_batch,
     evaluate_decision,
     evaluate_separate,
+    isolated_subprocess_env,
 )
 
 __all__ = [
@@ -43,4 +44,5 @@ __all__ = [
     "evaluate_batch",
     "evaluate_decision",
     "evaluate_separate",
+    "isolated_subprocess_env",
 ]

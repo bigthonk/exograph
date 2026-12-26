@@ -25,7 +25,8 @@ python3 eval/shared_evidence_cost/run.py --binary rattle/rust/target/debug/exogr
 `run.py` also accepts `--out report.json` and `--revision "$(git rev-parse --short HEAD)"`.
 If `--binary` is omitted, it checks `EXOGRAPH_BINARY`, then
 `rattle/rust/target/release/exograph`, then `rattle/rust/target/debug/exograph`. Every run
-creates isolated temporary roots and removes them on exit.
+creates isolated temporary roots and isolated temporary `HOME`/XDG test homes for `sync`
+and `serve` subprocesses, and removes them on exit.
 
 ## Using `RequestBatchReader` from an existing workflow
 
@@ -52,7 +53,10 @@ with InstrumentedMcpSession("rattle/rust/target/release/exograph", root, ["--as"
         verify_revision="status",  # or "snapshot" for a single immutable request snapshot
         expected_chain=["person:alice"],
     ) as reader:
-        # Direct reference reads deduplicate identical visible MCP reads within the snapshot:
+        # Direct reference reads deduplicate identical visible MCP reads within the snapshot.
+        # In `verify_revision="status"` mode, standalone `read_ref()` probes `status` before
+        # serving cached entries; `evaluate_decision()` brackets each decision with a single
+        # post-check probe and retries automatically if the revision or identity changed.
         first = reader.read_ref(EvidenceRef(vault="org", note="policies/shared-pool-policy.md"))
         second = reader.read_ref(EvidenceRef(vault="org", note="policies/shared-pool-policy.md"))
         assert first.visible and not first.from_cache
@@ -78,10 +82,12 @@ entries immediately (`cached_count == 0`) whenever an axis changes. External cha
 detected when observed via a `status` probe or a live read: if checksum drift is detected
 during a live `read_ref()`, all prior entries are cleared, `status` is re-probed, and only
 the newly validated response is stored (`cached_count == 1`). In `verify_revision="status"`
-mode, `evaluate_decision()` brackets each decision's reads with a post-check `status`
-verification and retries cleanly if the revision or identity changed mid-decision. Returned
-dicts are deep-copied and sanitized to strip nested out-of-scope locations before caching
-and returning.
+mode, standalone `read_ref()` calls probe `status` automatically before reusing cached
+entries, and `evaluate_decision()` brackets each decision's reads with a post-check `status`
+verification plus generation tracking, retrying cleanly if the revision, identity, or
+checksum changed mid-decision. Per-spec `scope` can only narrow (never widen) the caller's
+active scope and is restored on exit. Returned dicts are deep-copied and sanitized to strip
+nested out-of-scope locations before caching and returning.
 
 ### Access boundaries and `missing_data` vs `negative`
 
@@ -100,9 +106,11 @@ and returning.
     (`#stated` -> `high`, `#inferred` or drifted anchor -> `medium`, `#hunch` / unstamped -> `low`).
   - `negative`: all required evidence is visible and affirmatively rules out the decision
     (`superseded`, `contradicted`, `expired`, `withdrawn`, or `not_yet_effective` on
-    `effective_date`), with confidence derived from the visible evidence.
-  - `missing_data`: at least one required decision/evidence reference is unavailable,
-    inaccessible, truncated/cut, undated, or has an unresolved `src:` link (`confidence: "none"`).
+    `effective_date`), with confidence derived from the weakest provenance across the
+    decision, evidence, and ruling (superseding or contradicting) observations.
+  - `missing_data`: at least one required decision/evidence/superseding/contradicting
+    reference is unavailable, inaccessible, truncated/cut, undated, or has an unresolved
+    `src:` link (`confidence: "none"`).
 
 ## Verification and measured results
 
@@ -196,6 +204,7 @@ All verified live against the portable binary:
    `[contradiction]` lines would require an additional `links(kind=["relation"])` query per
    note and is outside `read`-only batching.
 7. **Transport and billing scope.** Measurements cover local portable MCP stdio sessions on
-   synthetic public fixtures (JSON-RPC tool call counts and UTF-8 argument/response payload
-   bytes). Network latency, hosted HTTP/TLS overhead, and LLM token billing are not
-   measured here.
+   synthetic public fixtures: tool call counts plus normalized payload bytes (compact UTF-8
+   JSON of `tools/call` arguments plus UTF-8 bytes of returned `content[0]["text"]`,
+   excluding JSON-RPC framing and whitespace). Network latency, hosted HTTP/TLS overhead,
+   and LLM token billing are not measured here.
