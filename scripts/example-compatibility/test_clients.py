@@ -65,7 +65,7 @@ if sys.argv[1:] == ['--version']:
         copy = shutil.copy(old, self.base / "copy")
         rows = self.compare(
             ("old", old, "codex-workflow"), ("bad", bad, "codex-workflow"),
-            ("alias", alias, "reconcile-append,codex-workflow"),
+            ("alias", alias, "reconcile-append, codex-workflow"),
             ("missing", self.base / "missing", "codex-workflow"),
             ("copy", copy, "reconcile-append"),
         )
@@ -103,6 +103,17 @@ sys.exit('exograph: unknown command "codex-workflow"')
                                        ("changed", alias, "codex-workflow"))
         self.assertEqual(stable["results"][0]["status"], "unavailable_command")
         self.assertChanged(changed)
+
+    def test_first_copy_vanishes_before_its_group_runs(self):
+        first = self.binary("first", """sys.exit('exograph: unknown command "codex-workflow"')""")
+        sibling = shutil.copy(first, self.base / "sibling")
+        earlier = self.binary("earlier", f"Path({str(first)!r}).unlink()")
+        _, changed, stable = self.compare(("earlier", earlier, "codex-workflow"),
+                                          ("changed", first, "codex-workflow"),
+                                          ("stable", sibling, "codex-workflow"))
+        self.assertChanged(changed)
+        self.assertEqual(stable["results"][0]["status"], "unavailable_command")
+        self.assertEqual(self.calls.read_text().splitlines(), ["--version", "codex-workflow --help"] * 2)
 
     def assertChanged(self, row):
         self.assertIsNone(row["binary_sha256"])
@@ -158,11 +169,21 @@ sys.exit(f'exograph: unknown command "{sys.argv[1]}"')
     @unittest.skipUnless(os.environ.get("EXOGRAPH") and shutil.which("git"), "set EXOGRAPH and Git")
     def test_portable(self):
         binary = Path(os.environ["EXOGRAPH"]).resolve()
-        good = ("checkout", binary, "codex-workflow,client-freshness,reconcile-append")
+        good = ("checkout", binary, "codex-workflow,client-freshness,reconcile-append,"
+                "verify-citations,recorded-history,installed-handoff")
+        missing_client = next((p for p in ("claude", "codex") if not shutil.which(p)), None)
         before = set(self.base.iterdir())
-        row, = self.compare(good, code=0)
+        row, = self.compare(good, code=int(bool(missing_client)))
         self.assertEqual(set(self.base.iterdir()), before)
-        self.assertEqual([r["status"] for r in row["results"]], ["pass"] * 3)
+        self.assertEqual([r["status"] for r in row["results"][:-1]], ["pass"] * 5)
+        handoff = row["results"][-1]
+        if missing_client:
+            self.assertEqual(handoff["status"], "missing_prerequisite")
+            self.assertEqual(handoff["step"], missing_client)
+            self.assertEqual(handoff["simulated_recall"], "unknown")
+        else:
+            self.assertEqual(handoff["status"], "pass")
+            self.assertEqual(handoff["simulated_recall"], "pass")
         self.assertEqual(row["results"][0]["simulated_recall"], "pass")
         self.assertEqual(row["connection"], "unverified")
         self.assertEqual(row["observed_client_behavior"], "unverified")

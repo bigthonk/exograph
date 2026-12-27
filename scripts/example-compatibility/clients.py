@@ -79,21 +79,36 @@ def exercise(binary, names):
     return version, rows
 
 
-def probe(path, digest, names):
+def copy_verified(paths, digest, binary):
+    # An earlier group may have finished after one of these paths moved.
+    # Try another reviewed source before giving up on the whole group.
+    for path in paths:
+        try:
+            if not path.is_file() or not os.access(path, os.X_OK):
+                continue
+            binary.unlink(missing_ok=True)
+            shutil.copyfile(path, binary)
+            binary.chmod(0o500)
+            snapshot = identity(binary)
+            if snapshot and snapshot[0] == digest:
+                return snapshot
+        except OSError:
+            continue
+    return None
+
+
+def probe(paths, digest, names):
     # Never follow a changing launch path from one invocation to the next.
     # Test a private copy of the reviewed bytes, then check it too.
     try:
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp).resolve() / "exograph"
-            shutil.copyfile(path, binary)
-            binary.chmod(0o500)
-            snapshot = identity(binary)
+            snapshot = copy_verified(paths, digest, binary)
             if not snapshot:
                 return None, failure(names, "missing_prerequisite", "executable copy")
-            if snapshot[0] == digest:
-                result = exercise(binary, names)
-                if identity(binary) == snapshot:
-                    return result
+            result = exercise(binary, names)
+            if identity(binary) == snapshot:
+                return result
     except (OSError, RuntimeError):
         return None, failure(names, "missing_prerequisite", "probe setup")
     return None, failure(names, "inconclusive", "binary changed")
@@ -124,9 +139,11 @@ def compare(entries):
     groups = {}
     for _, path, names in entries:
         if key := initial[path]:
-            _, requested = groups.setdefault(key[0], (path, set()))
+            sources, requested = groups.setdefault(key[0], ([], set()))
+            if path not in sources:
+                sources.append(path)
             requested.update(names)
-    reports = {digest: probe(path, digest, names) for digest, (path, names) in groups.items()}
+    reports = {digest: probe(sources, digest, names) for digest, (sources, names) in groups.items()}
 
     current = {path: identity(path) for path in paths if initial[path]}
     clients = []
@@ -170,7 +187,7 @@ def main():
         labels.add(label)
         if not Path(path).is_absolute():
             parser.error("give an absolute path to a trusted local executable")
-        names = requested.split(",")
+        names = [name.strip() for name in requested.split(",")]
         if len(set(names)) != len(names) or not set(names).issubset(WORKFLOWS):
             parser.error("select distinct workflows from " + ", ".join(WORKFLOWS))
         entries.append((label, Path(path), names))

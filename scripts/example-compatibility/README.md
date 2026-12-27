@@ -24,10 +24,12 @@ after building and staging the release as [below](#reproduce-the-comparison),
 compare these two candidate launches.
 
 ```sh
+checkout="$PWD/rattle/rust/target/debug/exograph"
+release="$PWD/target/release-check/exograph-v0.2.0-x86_64-unknown-linux-musl/exograph"
 python3 -B scripts/example-compatibility/clients.py \
-  --client codex-dev "$EXOGRAPH" codex-workflow,client-freshness \
-  --client codex-release "$PWD"/target/release-check/*/exograph codex-workflow \
-  --client editor "$EXOGRAPH" verify-citations,reconcile-append
+  --client codex-dev "$checkout" codex-workflow,client-freshness \
+  --client codex-release "$release" codex-workflow \
+  --client editor "$checkout" verify-citations,reconcile-append
 ```
 
 Give each launch a unique public label (1–64 ASCII letters, digits, dots,
