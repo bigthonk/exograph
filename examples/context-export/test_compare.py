@@ -289,6 +289,21 @@ class Packet(unittest.TestCase):
         receipt.write_bytes(receipt.read_bytes().replace(b"\nr\n", b"\nv\n"))
         self.assertEqual(self.recheck(approved, request, *reply), "Packet unverifiable\n")
 
+    def test_correction_cannot_hide_an_unresolved_pointer(self):
+        note = ce.read_note(ce.Replay(ce.RESPONSES), "Tern")
+        old, new = note.at[16], note.at[20]
+        # Model a previous correction whose target has since disappeared.
+        old.obs.update(category="supersedes", pointers=[
+            {"type": "supersedes", "target": "Tern", "line_id": "0" * 12, "resolved": False}])
+        new.obs["sources"] = old.obs["sources"]
+        selection = ce.Selection(note, DAY)
+        current = {ce.digest(line.text.encode()): [line] for line in (old, new)}
+        item = {"hash": ce.digest(old.text.encode())}
+        revised = {"hash": ce.digest(new.text.encode()), "kind": selection.kind(new)}
+        pair = {"revision": note.checksum, "items": [revised]}
+        self.assertEqual(compare.status(revised, current, selection, True, True), "verified")
+        self.assertEqual(compare.repair_status(item, pair, current, selection), "still_unknown")
+
     @unittest.skipUnless(os.name == "posix", "POSIX directory permissions")
     def test_existing_pending_directory_must_be_private(self):
         approved = self.approved()
@@ -539,13 +554,27 @@ class Packet(unittest.TestCase):
         self.source[-1] = "person:mira"
         out = self.resolve(approved, invite, shutil.copy(request, self.home), note="Gannet")
         fixed, digest = self.export_preview(out, "Gannet")
+        # Same issuer, note and valid reply tag, but a verified next action in
+        # place of the requested decision. Only the lineage check distinguishes it.
+        self.copy = self.home / "unrelated.md"
+        self.manifest = self.home / "unrelated.md.revisions.json"
+        unrelated = self.approved("--decision", line_id(original, "[next]"), note="Gannet")
+        key = exchange.invitation_key(invite.read_bytes(), approved)
+        tag = exchange.reply_tag(exchange.reply_key(key, request.read_bytes()), asked, unrelated)
+        wrong = ["--reply", shutil.copy(self.copy, receiver[0]), shutil.copy(self.manifest, receiver[0]),
+                 unrelated, tag]
         invite.unlink()
         self.home, self.copy, self.manifest = receiver
         self.source[-1] = "person:jonas"
         reply = self.reply(out, fixed, digest)
+        self.assertEqual(self.recheck(approved, request, *wrong, note="Gannet"), "Packet unverifiable\n")
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet", code=0),
                          asked + " addressed\n")
         corrected = note.read_text()
+        # An older local root cannot establish withdrawal of the correction.
+        note.write_text(original)
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
+                         asked + " still_unknown\n")
         # The sender's preview cannot settle a second, competing correction.
         note.write_text(corrected + corrected[len(original):].replace("the drive", "a binder"))
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),

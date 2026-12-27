@@ -271,9 +271,12 @@ For each separately approved pair they may share, have them include the
 the trusted channel. Review the new copy independently. Set `NEW` to its
 trusted digest and `TAG` to the complete tag, including the ID and dot.
 
-From the requesting home, use the same root, caller chain, note and vault
-selection. Keep the **original** pair and digest on the first two lines.
+From the requesting home, use the same root and caller chain. Repeat the
+exact note argument and vault selection, even if a title and path would
+open the same note. Keep the **original** pair and digest on the first two lines.
 Use your own retained request. Repeat `--reply` for more requested items.
+The live command checks today by default. For the offline Tern example
+replace `--root "$ROOT" --as person:jonas` with `--replay --on 2026-12-01`.
 
 ```sh
 python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
@@ -288,8 +291,8 @@ verified item that no longer verifies.
 
 | Result | Meaning |
 |---|---|
-| `addressed` | The same claim or its unique direct stated correction verifies now. A correction must retain the original source targets and positions and code anchors. |
-| `still_unknown` | Confirmation is missing. Examples include a missing reply, a dropped or substituted citation, ambiguous lineage, a failed read or loss of note access. |
+| `addressed` | The same claim or its unique direct stated correction verifies now. A correction must retain the original source targets and positions and code anchors. The original line's own pointers must still resolve. |
+| `still_unknown` | Confirmation is missing. Examples include a missing reply, a local note without the correction, a dropped or substituted citation, ambiguous lineage, a failed read or loss of note access. |
 | `newly_changed` | A reply is already outdated, or a previously verified item has changed or lost confirmation, including a source that no longer resolves. This describes the check, without diagnosing access or asserting the claim is false. |
 
 Exit 0 means all reported items are addressed, 1 signals changes and 2 means
@@ -297,8 +300,7 @@ unknowns or a rejected input. An unrelated exchange, sender, damaged pair or
 duplicate reply gives `Packet unverifiable`. No result grants acceptance.
 Check different supporting material manually. The check cannot establish
 what a source says, whether a rewrite means the same thing or which revision
-is newer. In the offline Tern example above, use `--replay --on 2026-12-01`
-again. The rehearsal verifies by itself but leaves the load test's source
+is newer. In the offline example, the rehearsal verifies by itself but leaves the load test's source
 out, so the repair stays `still_unknown`.
 
 `--retain` creates a private `received-*` file under `~/.context-export/`.

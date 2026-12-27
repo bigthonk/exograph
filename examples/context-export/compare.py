@@ -241,18 +241,23 @@ def repair_status(item, pair, current, selection):
     state = status(new, current, selection, selection.note.checksum == pair["revision"], True)
     old = current.get(item["hash"], [])
     revised = current.get(new["hash"], [])
-    if len(old) == len(revised) == 1 and old != revised and (
-            len(revised[0].obs["pointers"]) != 1 or selection.replaces(revised[0]) != old):
+    # A different checksum does not tell whether this root ever saw the reply.
+    if len(old) != 1 or len(revised) != 1:
+        return "still_unknown"
+    original, = old
+    line, = revised
+    if line is not original and (len(line.obs["pointers"]) != 1 or selection.replaces(line) != old):
         raise ValueError
     if state in ("replaced", "withdrawn", "outdated"):
         return "newly_changed"
-    if state != "verified" or len(old) != 1:
+    if state != "verified":
         return "still_unknown"
     # A different source or an owner assertion can verify independently.
     # Neither demonstrates that the original references are available.
-    if old != revised and (selection.states[old[0].number] != "replaced"
-                           or exchange.corrections(old[0], selection) != revised
-                           or not references(old[0]) <= references(revised[0])):
+    if line is not original and (selection.states[original.number] != "replaced"
+                                 or exchange.corrections(original, selection) != revised
+                                 or any(p["resolved"] is not True for p in original.obs["pointers"])
+                                 or not references(original) <= references(line)):
         return "still_unknown"
     return "addressed"
 
