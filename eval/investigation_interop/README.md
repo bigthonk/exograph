@@ -145,9 +145,11 @@ Six divergences prevent direct cross-consumption without an adapter (also availa
    `ack_kept`, `stalled`). The v1 request itself does not carry a `subject` field.
 5. **Implicit hypothesis target:** the v1 request has no explicit `target_hypothesis` field,
    so receipts must preserve the exact ordered `hypotheses` array to prevent silent inversion.
-6. **Reference array limits:** `#915` has no item-count cap on `evidence_refs` gathered
-   from a scoped snapshot (bounded only by the envelope byte limit), whereas `factory#110`
-   caps `decision_refs`, `evidence_refs`, `hypotheses`, and `outcome_rules` at 32 entries.
+6. **Reference array and length limits:** `#915` accepts arbitrary non-empty opaque
+   `evidence_refs` strings with no item-count or 256-character cap (bounded only by the
+   64 KiB envelope byte limit; never opened as paths), whereas `factory#110` caps
+   `decision_refs`, `evidence_refs`, `hypotheses`, and `outcome_rules` at 32 entries and
+   individual refs at 256 characters.
 
 ## Limitations
 

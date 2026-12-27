@@ -875,7 +875,7 @@ def build_vectors() -> list[ConformanceVector]:
         expected_codes=("invalid_receipt",),
     ))
 
-    # 27. Contradictory mixed trace/saved on counts receipt (single variable: subject=None)
+    # 27. Contradictory trace on counts receipt (single variable: saved=None, subject=None)
     req = base_request(request_id="inv-mixed-trace")
     att_mixed_trace = AttemptRecord(
         result={
@@ -903,20 +903,61 @@ def build_vectors() -> list[ConformanceVector]:
             counts=[1, 1, 1],
             conditions={"ack_lost": True, "retry_performed": True, "same_checksum_retry": False},
             trace=ACK_KEPT_TRACE,
-            saved=[SAMPLE_DECISION],
+            saved=None,
         ),
     )
     vectors.append(ConformanceVector(
-        name="contradictory_mixed_trace_on_counts",
+        name="contradictory_trace_on_counts",
         category="wrong_condition",
-        description="Counts receipt carrying trace/saved fields is rejected independently of subject.",
+        description="Counts receipt carrying trace events is rejected independently of saved/subject.",
         request=req,
         attempts=[att_mixed_trace],
         expect_conformant=False,
         expected_codes=("invalid_receipt",),
     ))
 
-    # 28. Control subject on counts receipt (single variable: trace=None, saved=None)
+    # 28. Contradictory saved records on counts receipt (single variable: trace=None, subject=None)
+    req = base_request(request_id="inv-mixed-saved")
+    att_mixed_saved = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "refuted",
+            "result_refs": ["rcpt-mixed-saved-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="standalone_v1",
+            receipt_ref="rcpt-mixed-saved-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="counts",
+            request=req,
+            test_digest=PINNED_TEST_DIGEST,
+            subject=None,
+            scope="team/dock",
+            counts=[1, 1, 1],
+            conditions={"ack_lost": True, "retry_performed": True, "same_checksum_retry": False},
+            trace=None,
+            saved=[SAMPLE_DECISION],
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="contradictory_saved_on_counts",
+        category="wrong_condition",
+        description="Counts receipt carrying saved records is rejected independently of trace/subject.",
+        request=req,
+        attempts=[att_mixed_saved],
+        expect_conformant=False,
+        expected_codes=("invalid_receipt",),
+    ))
+
+    # 29. Control subject on counts receipt (single variable: trace=None, saved=None)
     req = base_request(request_id="inv-control-subject-counts")
     att_ctrl_subj = AttemptRecord(
         result={
@@ -953,6 +994,45 @@ def build_vectors() -> list[ConformanceVector]:
         description="Counts receipt carrying non-decisive control subject ack_kept is rejected.",
         request=req,
         attempts=[att_ctrl_subj],
+        expect_conformant=False,
+        expected_codes=("invalid_receipt",),
+    ))
+
+    # 30. Spoofed exograph_ledger_v1 format string without verified ledger bytes is rejected
+    req = base_request(request_id="inv-spoof-exo")
+    att_spoof = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "refuted",
+            "result_refs": ["rcpt-spoof-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="exograph_ledger_v1",
+            receipt_ref="rcpt-spoof-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="counts",
+            raw_bytes=None,
+            request=req,
+            test_digest=PINNED_TEST_DIGEST,
+            scope="team/dock",
+            counts=[1, 1, 1],
+            conditions=None,
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="spoofed_exograph_ledger_provenance",
+        category="wrong_condition",
+        description="Caller-selected exograph_ledger_v1 format cannot bypass standalone preconditions without ledger bytes.",
+        request=req,
+        attempts=[att_spoof],
         expect_conformant=False,
         expected_codes=("invalid_receipt",),
     ))

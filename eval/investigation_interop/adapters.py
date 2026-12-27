@@ -10,10 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from .conformance import (
+    EXOGRAPH_915_DECISION,
+    EXOGRAPH_915_PLAN,
+    EXOGRAPH_915_VAULT,
     AttemptRecord,
     Receipt,
     ScopeDeniedError,
     check_exchange,
+    check_exograph_producer_invariants,
+    exograph_attempt_to_result,
+    factory_evidence_to_result,
     parse_factory_evidence,
 )
 from .schema import (
@@ -24,53 +30,12 @@ from .schema import (
     extract_sha256_ref,
     is_attempt_id,
     is_exograph_ref,
-    is_sha256_hex,
     is_text,
     load_json_file,
     parse_attempt_number,
     validate_request,
     validate_result,
 )
-
-# Fixed producer invariants of examples/investigations/investigate.py (#915).
-EXOGRAPH_915_VAULT = "team/dock"
-EXOGRAPH_915_DECISION = "d1"
-EXOGRAPH_915_PLAN = {
-    "version": 1,
-    "question": "Does retrying on a fresh checksum after a lost reply duplicate the decision?",
-    "hypotheses": ["The retry saves a second copy.", "The retry leaves one copy."],
-    "test_id": "retry_after_ack_loss",
-    "outcome_rules": {"duplicate_save": "supported", "single_save": "refuted"},
-    "max_attempts": 2,
-}
-
-
-def _exograph_attempt_to_result(request: dict[str, Any], attempt: dict[str, Any]) -> dict[str, Any]:
-    """Reconstruct the exact v1 result envelope emitted by examples/investigations/investigate.py."""
-    counts = attempt["counts"]
-    error = attempt["error"]
-    limitations = ["Synthetic local note and discarded reply only."]
-    if error:
-        outcome = "failed"
-        limitations.append(error)
-    else:
-        if counts == [1, 2, 2]:
-            seen = "duplicate_save"
-        elif counts == [1, 1, 1]:
-            seen = "single_save"
-        else:
-            seen = None
-        outcome = request["outcome_rules"].get(seen, "inconclusive") if seen else "inconclusive"
-        if seen is None:
-            limitations.append("Missing or inconsistent counts.")
-    return {
-        "version": 1,
-        "request_id": request["id"],
-        "attempt_id": attempt["id"],
-        "outcome": outcome,
-        "result_refs": [attempt["ref"]],
-        "limitations": limitations,
-    }
 
 
 def _fail_report(
@@ -131,18 +96,6 @@ def _redacted_scope_report(request: Any, adapter_name: str) -> dict[str, Any]:
     }
 
 
-def _check_exograph_producer_invariants(ledger_req: dict[str, Any]) -> str | None:
-    """Verify invariants guaranteed by examples/investigations/investigate.py."""
-    if not is_sha256_hex(ledger_req["id"]):
-        return "Exograph #915 request id must be a 64-character lowercase hex sha256 digest."
-    if ledger_req["decision_refs"] != [EXOGRAPH_915_DECISION]:
-        return f"Exograph #915 only investigates decision_refs=[{EXOGRAPH_915_DECISION!r}]."
-    for key, expected in EXOGRAPH_915_PLAN.items():
-        if ledger_req[key] != expected:
-            return f"Exograph #915 ledger request field {key!r} does not match the producer's fixed plan."
-    return None
-
-
 def adapt_exograph_export(
     request_path: Path,
     result_path: Path,
@@ -154,14 +107,21 @@ def adapt_exograph_export(
 
     Reads local files only. Never executes examples/investigations/ or any test.
     Enforces known producer invariants for examples/investigations/investigate.py:
-    - Producer vault is fixed to `team/dock` (cannot be spoofed by a caller flag) and checked
-      against allowed_scopes before opening the private state ledger.
-    - Request matches the producer's fixed PLAN, decision `d1`, and 64-hex request ID.
+    - Producer vault is fixed to `team/dock` and checked against allowed_scopes BEFORE
+      taking the no-ledger fallback or opening the private state ledger.
+    - Request matches the producer's fixed PLAN, decision `d1`, 64-hex request ID,
+      and sorted competing evidence_refs invariants.
     - Ledger refs must be 32-lowercase-hex handles matching `secrets.token_hex(16)`.
     - Submitted result must canonically match the latest ledger attempt, and every prior
       attempt in a retry history must have `accepted: true`.
     """
     request, _ = load_json_file(request_path, limit=MAX_ENVELOPE_BYTES)
+
+    # Check the fixed producer vault against allowed_scopes BEFORE reading result/ledger
+    # or taking the no-ledger fallback.
+    if allowed_scopes is not None and EXOGRAPH_915_VAULT not in allowed_scopes:
+        return _redacted_scope_report(request, "exograph_915")
+
     result, _ = load_json_file(result_path, limit=MAX_ENVELOPE_BYTES)
 
     notes: list[str] = []
@@ -181,10 +141,6 @@ def adapt_exograph_export(
             "adapter_notes": notes,
         }
 
-    # Check the fixed producer vault against allowed_scopes BEFORE opening the ledger.
-    if allowed_scopes is not None and EXOGRAPH_915_VAULT not in allowed_scopes:
-        return _redacted_scope_report(request, "exograph_915")
-
     ledger, ledger_raw = load_json_file(ledger_path, limit=MAX_RECEIPT_BYTES)
     if type(ledger) is not dict or set(ledger) != {"request", "attempts"}:
         raise ValueError("Exograph ledger must be a JSON object with 'request' and 'attempts'.")
@@ -196,7 +152,7 @@ def adapt_exograph_export(
     if validate_request(ledger_req):
         raise ValueError("Exograph ledger embeds an invalid v1 request.")
 
-    producer_err = _check_exograph_producer_invariants(ledger_req)
+    producer_err = check_exograph_producer_invariants(ledger_req)
     if producer_err is not None:
         raise ValueError(producer_err)
 
@@ -249,7 +205,7 @@ def adapt_exograph_export(
             scope=EXOGRAPH_915_VAULT,
             counts=row["counts"],
         )
-        envelope = result if idx == latest_idx else _exograph_attempt_to_result(ledger_req, row)
+        envelope = result if idx == latest_idx else exograph_attempt_to_result(ledger_req, row)
         records.append(AttemptRecord(result=envelope, receipt=receipt))
         prev_ref = row["ref"]
 
@@ -269,15 +225,6 @@ def adapt_exograph_export(
             invalidate_following=True,
         )
 
-    expected_latest = _exograph_attempt_to_result(ledger_req, raw_attempts[-1])
-    if canonical_json(result) != canonical_json(expected_latest):
-        _fail_report(
-            report,
-            "result_evidence_mismatch",
-            "Submitted result does not canonically match the latest Exograph ledger attempt.",
-            latest_idx,
-        )
-
     notes.append(
         "Exograph ledger proves 3-count consistency ([first, after_retry, rebuilt]) and fixed-plan "
         "request binding for team/dock; from exported JSON alone, it cannot independently recompute "
@@ -289,18 +236,6 @@ def adapt_exograph_export(
         "adapter": "exograph_915",
         "report": report,
         "adapter_notes": notes,
-    }
-
-
-def _factory_evidence_to_result(ev: dict[str, Any], ref: str) -> dict[str, Any]:
-    req_id = ev["request"]["id"]
-    return {
-        "version": 1,
-        "request_id": req_id,
-        "attempt_id": f"{req_id}:{ev['attempt']}",
-        "outcome": ev["outcome"],
-        "result_refs": [ref],
-        "limitations": ev["limitations"],
     }
 
 
@@ -387,10 +322,6 @@ def adapt_factory_export(
     if chain[0][0]["attempt"] != 1:
         raise ValueError("Factory evidence chain does not start at attempt 1.")
 
-    latest_ev, _, latest_ref = chain[-1]
-    expected_latest = _factory_evidence_to_result(latest_ev, latest_ref)
-    envelope_diverged = canonical_json(latest_result) != canonical_json(expected_latest)
-
     # Check continuity of approved experiment identity across retries (project, queue_item,
     # test settings including timeout_seconds, approval digest, and request).
     first_identity = _approved_identity(chain[0][0])
@@ -401,7 +332,7 @@ def adapt_factory_export(
 
     records: list[AttemptRecord] = []
     for idx, (ev_data, receipt, ref) in enumerate(chain):
-        envelope = latest_result if idx == len(chain) - 1 else _factory_evidence_to_result(ev_data, ref)
+        envelope = latest_result if idx == len(chain) - 1 else factory_evidence_to_result(ev_data, ref)
         records.append(AttemptRecord(result=envelope, receipt=receipt))
 
     report = check_exchange(
@@ -417,13 +348,6 @@ def adapt_factory_export(
             "Retry attempt changed project, queue_item, test settings, or approval digest.",
             bad_idx,
             invalidate_following=True,
-        )
-    if envelope_diverged:
-        _fail_report(
-            report,
-            "result_evidence_mismatch",
-            "Exported result.json does not match the sealed evidence file.",
-            len(records),
         )
     return {
         "mode": "local_export_adapter",
@@ -519,12 +443,18 @@ def build_compatibility_report() -> dict[str, Any]:
                 ),
             },
             {
-                "area": "reference_array_limits",
-                "exograph_915": "No item-count cap on evidence_refs collected from a scoped snapshot.",
-                "factory_110": "Caps decision_refs, evidence_refs, hypotheses, and outcome_rules at 32 entries.",
+                "area": "reference_array_and_length_limits",
+                "exograph_915": (
+                    "Accepts arbitrary non-empty opaque evidence_refs strings with no item-count or "
+                    "256-char length cap (never opened as paths)."
+                ),
+                "factory_110": (
+                    "Caps decision_refs, evidence_refs, hypotheses, and outcome_rules at 32 entries "
+                    "and individual refs at 256 characters."
+                ),
                 "impact": (
-                    "An Exograph request with more than 32 evidence_refs is valid in Exograph (within "
-                    "the 64 KiB envelope size bound) but rejected at Factory intake."
+                    "An Exograph request with more than 32 evidence_refs or an evidence ID longer than "
+                    "256 chars is valid in Exograph (within the 64 KiB envelope bound) but rejected at Factory intake."
                 ),
             },
         ],

@@ -48,6 +48,7 @@ from eval.investigation_interop.vectors import (
     SAMPLE_DECISION,
     base_request,
     make_counts_attempt,
+    make_factory_trace_attempt,
     run_fixture_suite,
 )
 
@@ -145,7 +146,7 @@ class FixtureConformanceSuiteTests(unittest.TestCase):
 
         self.assertEqual(summary["mode"], "fixture_conformance")
         self.assertTrue(summary["passed"], json.dumps(summary, indent=2))
-        self.assertGreaterEqual(summary["total_vectors"], 31)
+        self.assertGreaterEqual(summary["total_vectors"], 33)
         self.assertEqual(summary["passed_vectors"], summary["total_vectors"])
 
         categories = {row["category"] for row in summary["vectors"]}
@@ -184,8 +185,9 @@ class SchemaAndSecurityTests(unittest.TestCase):
             {"hypotheses": ["Same", "Same "]},
             {"test_id": "../evil.py"},
             {"test_id": "retry_after_ack_loss && id"},
-            {"decision_refs": ["/etc/passwd"]},
-            {"evidence_refs": ["team/../secret"]},
+            {"decision_refs": [""]},
+            {"evidence_refs": ["bad\x00id"]},
+            {"evidence_refs": ["dup", "dup"]},
             {"outcome_rules": {"duplicate_save": "failed"}},
             {"outcome_rules": {"unregistered_obs": "supported"}},
             {"extra_field": 1},
@@ -208,6 +210,7 @@ class SchemaAndSecurityTests(unittest.TestCase):
             {"outcome": "unknown"},
             {"result_refs": []},
             {"result_refs": ["../secret.json"]},
+            {"result_refs": ["/etc/passwd"]},
             {"result_refs": ["a/b"]},
             {"result_refs": ["dup", "dup"]},
             {"result_refs": ["sha256:bad"]},
@@ -474,6 +477,108 @@ class SchemaAndSecurityTests(unittest.TestCase):
         self.assertFalse(rep_mut["conformant"])
         self.assertIn("receipt_digest_mismatch", {f["code"] for f in rep_mut["findings"]})
 
+        # 4. Type-confused bool/int and float/int in-memory mutations are caught (True != 1, 0 != False, 1.0 != 1)
+        for bad_counts, bad_conds, fixed_counts, fixed_conds in (
+            (
+                [True, True, True],
+                {"ack_lost": True, "retry_performed": True, "same_checksum_retry": False},
+                [1, 1, 1],
+                None,
+            ),
+            (
+                [1.0, 1.0, 1.0],
+                {"ack_lost": True, "retry_performed": True, "same_checksum_retry": False},
+                [1, 1, 1],
+                None,
+            ),
+            (
+                [1, 1, 1],
+                {"ack_lost": True, "retry_performed": True, "same_checksum_retry": 0},
+                None,
+                {"same_checksum_retry": False},
+            ),
+        ):
+            tc_doc = dict(rcpt_doc, counts=bad_counts, conditions=bad_conds)
+            tc_raw = canonical_json(tc_doc).encode("ascii")
+            tc_ref = f"sha256:{sha256_bytes(tc_raw)}"
+            tc_parsed = parse_standalone_receipt(tc_raw, expected_ref=tc_ref)
+            if fixed_counts is not None:
+                assert tc_parsed.counts is not None
+                tc_parsed.counts[:] = fixed_counts
+            if fixed_conds is not None:
+                assert tc_parsed.conditions is not None
+                tc_parsed.conditions.update(fixed_conds)
+            rep_tc = check_exchange(req, [AttemptRecord(
+                result={
+                    "version": 1,
+                    "request_id": req["id"],
+                    "attempt_id": f"{req['id']}:1",
+                    "outcome": "refuted",
+                    "result_refs": [tc_ref],
+                    "limitations": ["synthetic"],
+                },
+                receipt=tc_parsed,
+            )])
+            self.assertFalse(rep_tc["conformant"])
+            self.assertIn("receipt_digest_mismatch", {f["code"] for f in rep_tc["findings"]})
+
+    def test_direct_factory_check_exchange_rejects_mismatched_sealed_outcome_and_limitations(self):
+        req = base_request(request_id="inv-fac-direct")
+        # Sealed evidence says outcome="supported" while outer result claims "refuted"
+        att, _ = make_factory_trace_attempt(
+            req,
+            attempt_number=1,
+            subject="reconcile",
+            outcome="supported",
+            trace=RECONCILE_SINGLE_TRACE,
+            saved=[SAMPLE_DECISION],
+            claimed_observation="single_save",
+        )
+        tampered_outcome = AttemptRecord(
+            result=dict(att.result, outcome="refuted"),
+            receipt=att.receipt,
+        )
+        rep1 = check_exchange(req, [tampered_outcome])
+        self.assertFalse(rep1["conformant"])
+        self.assertIn("result_evidence_mismatch", {f["code"] for f in rep1["findings"]})
+
+        # Sealed evidence matches outcome="refuted", but outer result alters limitations
+        att_ok, _ = make_factory_trace_attempt(
+            req,
+            attempt_number=1,
+            subject="reconcile",
+            outcome="refuted",
+            trace=RECONCILE_SINGLE_TRACE,
+            saved=[SAMPLE_DECISION],
+            claimed_observation="single_save",
+        )
+        tampered_lims = AttemptRecord(
+            result=dict(att_ok.result, limitations=["altered limitation"]),
+            receipt=att_ok.receipt,
+        )
+        rep2 = check_exchange(req, [tampered_lims])
+        self.assertFalse(rep2["conformant"])
+        self.assertIn("result_evidence_mismatch", {f["code"] for f in rep2["findings"]})
+
+    def test_scope_denied_standalone_suppresses_attempt_id_in_findings_too(self):
+        req = base_request(request_id="inv-scope-findings")
+        att, _ = make_counts_attempt(
+            req,
+            attempt_number=1,
+            outcome="supported",
+            counts=[1, 2, 2],
+            receipt_scope="person/alice",
+            result_attempt_id="private-decision-42",
+        )
+        report = check_exchange(req, [att], allowed_scopes={"team/dock"})
+        self.assertFalse(report["conformant"])
+        dumped = json.dumps(report)
+        self.assertNotIn("private-decision-42", dumped)
+        self.assertNotIn("person/alice", dumped)
+        self.assertEqual([f["code"] for f in report["findings"]], ["scope_boundary_violation"])
+        self.assertIsNone(report["attempts"][0]["attempt_id"])
+        self.assertIsNone(report["attempts"][0]["receipt_present"])
+
     def test_missing_standalone_conditions_fails_even_for_inconclusive_outcome(self):
         req = base_request(request_id="inv-no-conds-inc")
         att = AttemptRecord(
@@ -506,8 +611,8 @@ class SchemaAndSecurityTests(unittest.TestCase):
         self.assertFalse(report["conformant"])
         self.assertIn("invalid_receipt", {f["code"] for f in report["findings"]})
 
-    def test_failed_execution_still_validates_supplied_evidence_structure(self):
-        req = base_request(request_id="inv-bad-fail-ev")
+    def test_failed_execution_rejects_malformed_counts_alone(self):
+        req = base_request(request_id="inv-bad-fail-counts")
         att = AttemptRecord(
             result={
                 "version": 1,
@@ -531,12 +636,158 @@ class SchemaAndSecurityTests(unittest.TestCase):
                 test_digest=PINNED_TEST_DIGEST,
                 scope="team/dock",
                 counts=[True, -1, "invalid"],
+                conditions=None,
+            ),
+        )
+        report = check_exchange(req, [att])
+        self.assertFalse(report["conformant"])
+        self.assertTrue(
+            any(f["code"] == "invalid_receipt" and "Counts" in f["message"] for f in report["findings"]),
+            report["findings"],
+        )
+
+    def test_failed_execution_rejects_malformed_conditions_alone(self):
+        req = base_request(request_id="inv-bad-fail-conds")
+        att = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "failed",
+                "result_refs": ["rcpt-1"],
+                "limitations": ["timeout: attempt 1 timed out."],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref="rcpt-1",
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="timeout",
+                evidence_kind="counts",
+                request=req,
+                test_digest=PINNED_TEST_DIGEST,
+                scope="team/dock",
+                counts=None,
                 conditions={"ack_lost": "yes", "retry_performed": 42},
             ),
         )
         report = check_exchange(req, [att])
         self.assertFalse(report["conformant"])
-        self.assertIn("invalid_receipt", {f["code"] for f in report["findings"]})
+        self.assertTrue(
+            any(f["code"] == "invalid_receipt" and "Condition" in f["message"] for f in report["findings"]),
+            report["findings"],
+        )
+
+    def test_failed_trace_execution_rejects_malformed_events_and_saved_records_but_allows_partial(self):
+        req = base_request(request_id="inv-bad-fail-trace")
+        # 1. Malformed trace events on timeout -> invalid_receipt
+        bad_trace_att = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "failed",
+                "result_refs": ["rcpt-t1"],
+                "limitations": ["timeout: attempt 1 timed out."],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref="rcpt-t1",
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="timeout",
+                evidence_kind="factory_trace",
+                request=req,
+                subject="reconcile",
+                scope="team/dock",
+                trace=[
+                    {"event": "read", "records": -1},
+                    {"event": "deliver", "number": True},
+                ],
+                saved=None,
+            ),
+        )
+        rep_trace = check_exchange(req, [bad_trace_att])
+        self.assertFalse(rep_trace["conformant"])
+        self.assertTrue(
+            any(f["code"] == "invalid_receipt" and "Trace" in f["message"] for f in rep_trace["findings"]),
+            rep_trace["findings"],
+        )
+
+        # 2. Malformed saved record ({}) on timeout -> invalid_receipt
+        bad_saved_att = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "failed",
+                "result_refs": ["rcpt-s1"],
+                "limitations": ["timeout: attempt 1 timed out."],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref="rcpt-s1",
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="timeout",
+                evidence_kind="factory_trace",
+                request=req,
+                subject="reconcile",
+                scope="team/dock",
+                trace=None,
+                saved=[{}],
+            ),
+        )
+        rep_saved = check_exchange(req, [bad_saved_att])
+        self.assertFalse(rep_saved["conformant"])
+        self.assertTrue(
+            any(f["code"] == "invalid_receipt" and "Saved" in f["message"] for f in rep_saved["findings"]),
+            rep_saved["findings"],
+        )
+
+        # 3. Valid partial trace on timeout -> passes as missing_data
+        partial_ok = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "failed",
+                "result_refs": ["rcpt-p1"],
+                "limitations": ["timeout: attempt 1 timed out after first delivery."],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref="rcpt-p1",
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="timeout",
+                evidence_kind="factory_trace",
+                request=req,
+                subject="stalled",
+                scope="team/dock",
+                trace=[
+                    {"event": "deliver", "number": 1, "record": SAMPLE_DECISION},
+                    {"event": "read", "records": 0},
+                    {"event": "saved", "record": "decision-1"},
+                ],
+                saved=[SAMPLE_DECISION],
+            ),
+        )
+        rep_partial = check_exchange(req, [partial_ok])
+        self.assertTrue(rep_partial["conformant"], rep_partial)
+        self.assertEqual(rep_partial["hypothesis_mapping"]["evidence_class"], "missing_data")
 
     def test_rejected_attempt_one_invalidates_dependent_attempt_two_classification(self):
         req = base_request(request_id="inv-dep-invalid", max_attempts=2)
@@ -874,14 +1125,62 @@ class LocalExportAdapterTests(unittest.TestCase):
             self.assertFalse(bad_fail["report"]["conformant"])
             self.assertIn("invalid_receipt", {f["code"] for f in bad_fail["report"]["findings"]})
 
-            # Swapped outcome_rules not issuable by Exograph #915 producer are rejected
+            # Swapped outcome_rules (single variable on a valid attempt-1 ledger) is rejected
             swapped_req = dict(req, outcome_rules={"duplicate_save": "refuted", "single_save": "supported"})
-            swapped_ledger = {"request": swapped_req, "attempts": [ledger["attempts"][1]]}
+            swapped_ledger = {
+                "request": swapped_req,
+                "attempts": [
+                    {
+                        "id": f"{swapped_req['id']}:1",
+                        "ref": "1" * 32,
+                        "accepted": False,
+                        "counts": [1, 2, 2],
+                        "error": None,
+                    }
+                ],
+            }
+            swapped_res = {
+                "version": 1,
+                "request_id": swapped_req["id"],
+                "attempt_id": f"{swapped_req['id']}:1",
+                "outcome": "refuted",
+                "result_refs": ["1" * 32],
+                "limitations": ["Synthetic local note and discarded reply only."],
+            }
             req_path.write_text(json.dumps(swapped_req), encoding="utf-8")
-            res_path.write_text(json.dumps(dict(result, outcome="refuted")), encoding="utf-8")
+            res_path.write_text(json.dumps(swapped_res), encoding="utf-8")
             ledger_path.write_text(json.dumps(swapped_ledger), encoding="utf-8")
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "outcome_rules"):
                 adapt_exograph_export(req_path, res_path, ledger_path=ledger_path)
+
+            # Impossible Exograph evidence_refs lists are rejected (empty, <2, unsorted, contains decision id)
+            for bad_ev_refs in ([], ["c1"], ["c2", "c1"], ["c1", "d1"]):
+                bad_ev_req = dict(req, evidence_refs=bad_ev_refs)
+                bad_ev_ledger = {
+                    "request": bad_ev_req,
+                    "attempts": [
+                        {
+                            "id": f"{bad_ev_req['id']}:1",
+                            "ref": "1" * 32,
+                            "accepted": False,
+                            "counts": [1, 2, 2],
+                            "error": None,
+                        }
+                    ],
+                }
+                bad_ev_res = {
+                    "version": 1,
+                    "request_id": bad_ev_req["id"],
+                    "attempt_id": f"{bad_ev_req['id']}:1",
+                    "outcome": "supported",
+                    "result_refs": ["1" * 32],
+                    "limitations": ["Synthetic local note and discarded reply only."],
+                }
+                req_path.write_text(json.dumps(bad_ev_req), encoding="utf-8")
+                res_path.write_text(json.dumps(bad_ev_res), encoding="utf-8")
+                ledger_path.write_text(json.dumps(bad_ev_ledger), encoding="utf-8")
+                with self.assertRaises(ValueError, msg=f"expected rejection for {bad_ev_refs}"):
+                    adapt_exograph_export(req_path, res_path, ledger_path=ledger_path)
 
             # Impossible non-32-hex ledger reference is rejected
             bad_ref_ledger = json.loads(json.dumps(ledger))
@@ -893,8 +1192,9 @@ class LocalExportAdapterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 adapt_exograph_export(req_path, res_path, ledger_path=ledger_path)
 
-            # Request with 257 evidence_refs (legitimate in Exograph #915) passes Exograph adapter
-            many_req = dict(req, evidence_refs=[f"c{i}" for i in range(257)])
+            # Lexicographically sorted 257 evidence_refs plus >256-char and '..' opaque IDs pass Exograph adapter
+            many_refs = sorted([f"c{i}" for i in range(257)] + ["a" * 257, "claim..v1"])
+            many_req = dict(req, evidence_refs=many_refs)
             many_ledger = {
                 "request": many_req,
                 "attempts": [
@@ -924,21 +1224,22 @@ class LocalExportAdapterTests(unittest.TestCase):
             )
             self.assertTrue(many_ok["report"]["conformant"], many_ok)
 
-            # Scope denial checks fixed team/dock vault BEFORE opening ledger,
+            # Scope denial checks fixed team/dock vault BEFORE opening ledger OR taking no-ledger fallback,
             # omits unvalidated attempt_id strings, and leaves receipt_present as None.
             missing_ledger = root / "never_opened_ledger"
             leaky_res = dict(many_res, attempt_id="private-decision-42: confidential observation")
             res_path.write_text(json.dumps(leaky_res), encoding="utf-8")
-            denied = adapt_exograph_export(
-                req_path, res_path, ledger_path=missing_ledger,
-                allowed_scopes={"person/alice"},
-            )
-            self.assertFalse(denied["report"]["conformant"])
-            self.assertIn("scope_boundary_violation", {f["code"] for f in denied["report"]["findings"]})
-            self.assertNotIn("private-decision-42", json.dumps(denied))
-            self.assertNotIn("confidential", json.dumps(denied))
-            self.assertIsNone(denied["report"]["attempts"][0]["attempt_id"])
-            self.assertIsNone(denied["report"]["attempts"][0]["receipt_present"])
+            for lp in (missing_ledger, None):
+                denied = adapt_exograph_export(
+                    req_path, res_path, ledger_path=lp,
+                    allowed_scopes={"person/alice"},
+                )
+                self.assertFalse(denied["report"]["conformant"])
+                self.assertIn("scope_boundary_violation", {f["code"] for f in denied["report"]["findings"]})
+                self.assertNotIn("private-decision-42", json.dumps(denied))
+                self.assertNotIn("confidential", json.dumps(denied))
+                self.assertIsNone(denied["report"]["attempts"][0]["attempt_id"])
+                self.assertIsNone(denied["report"]["attempts"][0]["receipt_present"])
 
     def test_factory_adapter_verifies_reconcile_retry_and_controls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1235,27 +1536,28 @@ class LocalExportAdapterTests(unittest.TestCase):
             self.assertIn("scope_boundary_violation", {f["code"] for f in stopped["report"]["findings"]})
             self.assertNotIn("private/secret", json.dumps(stopped))
 
-            # 11. Factory adapter enforces Factory #110's 32-reference cap
-            many_fac_req = dict(req, evidence_refs=[f"obs-{i}" for i in range(33)])
-            many_fac_req_path = root / "many_fac_req.json"
-            many_fac_req_path.write_text(json.dumps(many_fac_req), encoding="utf-8")
-            many_fac_dir = _write_factory_export(
-                root / "many_fac",
-                many_fac_req,
-                [
-                    {
-                        "subject": "reconcile",
-                        "execution": "completed",
-                        "trace": RECONCILE_SINGLE_TRACE,
-                        "saved": [SAMPLE_DECISION],
-                        "observation": "single_save",
-                        "outcome": "refuted",
-                        "limitations": ["synthetic_fixture: Disposable."],
-                    }
-                ],
-            )
-            with self.assertRaises(ValueError):
-                adapt_factory_export(many_fac_dir, request_path=many_fac_req_path)
+            # 11. Factory adapter enforces Factory #110's 32-reference count and 256-char length caps
+            for bad_refs in ([f"obs-{i}" for i in range(33)], ["x" * 257]):
+                many_fac_req = dict(req, evidence_refs=bad_refs)
+                many_fac_req_path = root / f"many_fac_req_{len(bad_refs)}.json"
+                many_fac_req_path.write_text(json.dumps(many_fac_req), encoding="utf-8")
+                many_fac_dir = _write_factory_export(
+                    root / f"many_fac_{len(bad_refs)}",
+                    many_fac_req,
+                    [
+                        {
+                            "subject": "reconcile",
+                            "execution": "completed",
+                            "trace": RECONCILE_SINGLE_TRACE,
+                            "saved": [SAMPLE_DECISION],
+                            "observation": "single_save",
+                            "outcome": "refuted",
+                            "limitations": ["synthetic_fixture: Disposable."],
+                        }
+                    ],
+                )
+                with self.assertRaises(ValueError):
+                    adapt_factory_export(many_fac_dir, request_path=many_fac_req_path)
 
             # 12. Symlink inside evidence/ is refused
             sym_dir = _write_factory_export(

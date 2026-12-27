@@ -279,8 +279,17 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
+def is_opaque_id(value: Any, max_len: int | None = None) -> bool:
+    """Opaque decision/evidence identifier: non-empty string, never opened as a path."""
+    if type(value) is not str or not value.strip() or "\x00" in value:
+        return False
+    if max_len is not None and len(value) > max_len:
+        return False
+    return True
+
+
 def is_opaque_ref(value: Any, max_len: int = MAX_REF_LEN) -> bool:
-    """Opaque reference string: non-empty, bounded, no control chars or path traversal."""
+    """Path-safe opaque reference (for scopes and handles): no control chars or path traversal."""
     if type(value) is not str or not value or len(value) > max_len:
         return False
     if value != value.strip() or _has_control_chars(value):
@@ -319,8 +328,18 @@ def _finding(code: str, field: str, message: str) -> dict[str, str]:
     return {"code": code, "field": field, "message": message}
 
 
-def validate_request(value: Any, *, max_refs: int | None = None) -> list[dict[str, str]]:
-    """Validate a documented JSON v1 investigation request."""
+def validate_request(
+    value: Any,
+    *,
+    max_refs: int | None = None,
+    max_ref_len: int | None = None,
+) -> list[dict[str, str]]:
+    """Validate a documented JSON v1 investigation request.
+
+    decision_refs and evidence_refs are treated strictly as opaque strings and are
+    never opened as filesystem paths. Factory's stricter 32-item / 256-char limits
+    are enforced via max_refs and max_ref_len in the Factory parser.
+    """
     findings: list[dict[str, str]] = []
     if type(value) is not dict:
         return [_finding("invalid_request", "$", "Request must be a JSON object.")]
@@ -352,8 +371,8 @@ def validate_request(value: Any, *, max_refs: int | None = None) -> list[dict[st
             continue
         seen: set[str] = set()
         for item in refs:
-            if not is_opaque_ref(item):
-                findings.append(_finding("invalid_request", field, f"{field} contains an invalid or path-like reference."))
+            if not is_opaque_id(item, max_len=max_ref_len):
+                findings.append(_finding("invalid_request", field, f"{field} contains an invalid opaque reference."))
                 break
             if item in seen:
                 findings.append(_finding("invalid_request", field, f"{field} contains duplicate references."))
