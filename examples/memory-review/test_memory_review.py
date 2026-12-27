@@ -681,11 +681,11 @@ class ShopTest(unittest.TestCase):
             "org", "exports.md",
             f"[decision] Two gone pins {gone_alpha} {gone_beta} #stated (by:noor 2026-09-01) "
             "src:[[Planning]] (2026-09-01)")
-        self.append_line(
+        unpaired = self.append_line(
             "org", "exports.md",
             f"[endorsed] Unpaired [[Exports#^{d_multi}]] {new_gamma} #stated (by:noor 2026-10-08) "
             "src:[[Planning]] (2026-10-08)")
-        self.append_line(
+        ambiguous = self.append_line(
             "org", "exports.md",
             f"[endorsed] Paired both on one line [[Exports#^{d_multi}]] {gone_alpha} {gone_beta} {new_gamma} {new_delta} "
             "#stated (by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
@@ -694,7 +694,23 @@ class ShopTest(unittest.TestCase):
             "org", "exports.md",
             f"[endorsed] Explicit alpha [[Exports#^{d_multi}]] {gone_alpha} {new_gamma} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual(len(open_findings(d_multi)), 2)
+        self.append_line(
+            "org", "exports.md",
+            f"[supersedes] Drop ambiguous pairs [[Exports#^{ambiguous}]] #stated (by:noor 2026-10-10) "
+            "src:[[Planning]] (2026-10-10)")
         self.assertEqual([f["cited"] for f in open_findings(d_multi)], [gone_beta])
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Explicit beta [[Exports#^{d_multi}]] {gone_beta} {new_delta} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        # The unpaired gamma review could still conflict with beta, but the explicit alpha pair cannot.
+        self.assertEqual([f["cited"] for f in open_findings(d_multi)], [gone_beta])
+        self.append_line(
+            "org", "exports.md",
+            f"[supersedes] Drop unpaired [[Exports#^{unpaired}]] #stated (by:noor 2026-10-10) "
+            "src:[[Planning]] (2026-10-10)")
+        self.assertEqual(open_findings(d_multi), [])
 
         # 4. Gone + unavailable pin on one decision: unpaired endorsement stays open; explicit pair reconciles gone only.
         d_unavail = self.append_line(
@@ -739,7 +755,7 @@ class ShopTest(unittest.TestCase):
         d_blob = self.append_line(
             "org", "exports.md",
             f"[decision] Doc file {gone_doc} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
-        self.append_line(
+        commit_review = self.append_line(
             "org", "exports.md",
             f"[endorsed] Commit only [[Exports#^{d_blob}]] {whole_commit} #stated "
             "(by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
@@ -755,7 +771,7 @@ class ShopTest(unittest.TestCase):
             f"[endorsed] Unparsed sym fallback [[Exports#^{d_sym_fallback}]] {unparsed_sym} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
         self.assertEqual([f["kind"] for f in open_findings(d_sym_fallback)], ["code_gone"])
-        self.append_line(
+        fallback_review = self.append_line(
             "org", "exports.md",
             f"[endorsed] Unparsed sym on blob [[Exports#^{d_blob}]] {unparsed_sym} #stated "
             "(by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
@@ -764,6 +780,11 @@ class ShopTest(unittest.TestCase):
             "org", "exports.md",
             f"[endorsed] Moved file [[Exports#^{d_blob}]] {new_doc} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_blob)], ["code_gone"])
+        self.append_line(
+            "org", "exports.md",
+            f"[supersedes] Drop other reviews [[Exports#^{commit_review}]] [[Exports#^{fallback_review}]] "
+            "#stated (by:noor 2026-10-10) src:[[Planning]] (2026-10-10)")
         self.assertEqual(open_findings(d_blob), [])
 
         # Positive line-span move (basis=lines) reconciles and reopens on subsequent line edit.
@@ -868,6 +889,42 @@ class ShopTest(unittest.TestCase):
             f"[endorsed] Same place at head [[Exports#^{d_unres_same}]] {new_fields} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
         self.assertEqual([f["kind"] for f in open_findings(d_unres_same)], ["code_unavailable"])
+
+    def test_readme_move_uses_the_decisions_vault(self):
+        example = (HERE / "README.md").read_text(encoding="utf-8").split("```json\n", 1)[1].split("\n```", 1)[0]
+        params = json.loads(example)
+        self.assertEqual((params["vault"], params["note"]), ("org", "exports.md"))
+        written = self.shop.call("noor")("note_append", **params)
+        self.shop.index()
+        out = report(self.shop)
+        self.assertIn((EXPORT, ["competing"]), replay.queue_of(out))
+        moved, = [finding for item in out["set_aside"]["items"] for finding in item["findings"]
+                  if "moved_to" in finding]
+        self.assertEqual(moved["rechecked_by"]["line_id"], written["written"][0]["line_id"])
+        self.assertEqual({loc["line_id"] for loc in moved["lines"]}, {"032c21a16d5f", "90718e1b3cb0"})
+
+    def test_ambiguous_reviews_still_count_alongside_a_valid_move(self):
+        old = f"code://{sample.REPO}/exports.py#columns@{sample.REVISIONS['pinned']}"
+
+        def pin(fragment):
+            return f"code://{sample.REPO}/exports.py{fragment}@{sample.REVISIONS['busy']}"
+
+        for label, other in (("two symbols", pin("#fields") + " " + pin("#separator")),
+                             ("file", pin("")), ("lines", pin("#L6-L7"))):
+            with self.subTest(other=label):
+                decision = self.shop.append("noor", "exports.md", category="decision", date="2026-09-01",
+                                            text=f"Export layout {old} case {label}")
+                pointer = f"[[Exports#^{decision}]]"
+                self.shop.append("noor", "exports.md", category="endorsed", date="2026-10-09",
+                                 text=f"Use fields {pointer} {pin('#fields')}")
+                self.assertNotIn(decision, {i["decision"]["line_id"] for i in report(self.shop)["open"]["items"]})
+                self.shop.append("sam", "exports.md", category="endorsed", date="2026-10-10",
+                                 text=f"Also review {pointer} {other}")
+                out = report(self.shop, grouped=True)
+                self.assertTrue(out["coverage"]["complete"])
+                self.assertIn(decision, {i["decision"]["line_id"] for i in out["open"]["items"]})
+                self.assertIn(decision, {m["decision"]["line_id"]
+                                         for row in out["repairs"]["items"] for m in row["decisions"]})
 
     def test_one_pair_cannot_reverse_between_two_decisions(self):
         left = "def left():\n    return 1\n"

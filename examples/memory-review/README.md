@@ -129,20 +129,34 @@ as a person. Choose category `endorsed`, provenance `stated` and a date. In the 
   named must cite that old pin. Use separate endorsements for different moves.
 
 In the print shop, `exports.py#columns` became `exports.py#fields`. Both active statements in
-`org/exports.md` cite the old pin. Noor can use this observation in `note_append`.
+`org/exports.md` cite the old pin. Noor can call `note_append` with
+these arguments in a fresh copy of the shop. First `read` the note in the `org` vault and
+check that its `loc.checksum` matches `expected_checksum`. If the note has changed, review
+the current statements and use the checksum from that read.
 
 ```json
 {
-  "category": "endorsed",
-  "provenance": "stated",
-  "date": "2026-10-09",
-  "text": "Columns became fields [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1",
-  "sources": [{"title": "Planning"}]
+  "vault": "org",
+  "note": "exports.md",
+  "expected_checksum": "sha256:dd457819da95ac0293a2b101d5f616cff6a6e89734058ac42b51f5d8a1f53c75",
+  "observations": [
+    {
+      "category": "endorsed",
+      "provenance": "stated",
+      "date": "2026-10-09",
+      "text": "Columns became fields [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1",
+      "sources": [
+        {
+          "title": "Planning"
+        }
+      ]
+    }
+  ]
 }
 ```
 
-Run the queue again. The original pin still reports `code_gone`. Its finding moves to
-`SET ASIDE` and drops out of `--grouped` repairs. The dispute between the statements stays
+After the note is indexed, run the queue again. The original pin still reports `code_gone`.
+Its finding moves to `SET ASIDE` and drops out of `--grouped` repairs. The dispute stays
 open. The queue shows the old and new locations (`cited` and `moved_to` in JSON) and the
 supporting review (`rechecked_by`). You can pass either anchor to `read`. If the queue
 shortened one at 2,000 characters (`…` in text, `cited_cut` or `moved_to_cut` in JSON), use
@@ -155,11 +169,14 @@ statements stay set aside without move information.
   endorsement has no effect. When the original symbol still exists, an endorsement
   pointing to a copy cannot clear a change to the original.
 - **Ambiguity.** A review with several possible replacements cannot establish a move.
-  If active reviews propose different replacement places for the same pin, supersede
-  the earlier endorsement or replace the decision. An unresolved or unrelated target
-  on a joint endorsement prevents reconciliation for the statements it names.
+  If active reviews suggest different places for the same pin, even at different
+  granularities, supersede the conflicting reviews or replace the decision. Separate
+  explicit pairs for different old pins can be reviewed independently. A review without
+  an old pin can conflict with any of them. An unresolved or unrelated target on a joint
+  endorsement prevents reconciliation for the statements it names.
 - **Later edits.** A change to the replacement, or its disappearance, reopens the old
-  finding. A person can endorse the new revision at the same place after checking it.
+  finding. After checking the edit, endorse the statement again with the replacement
+  at its new revision. Include the exact original pin again for a multi-pin statement.
 - **Authorship and scope.** Only dated, active `#stated` endorsements by a human count.
   Pointers stay in their vault. Each reader sees only the vaults they may read, including
   in counts, repairs and `SET ASIDE`.
@@ -198,7 +215,8 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
   Each call starts a server process. The queue never writes, endorses, supersedes, syncs or fetches.
 - It reads all endorsements, then all replacements and objections, then the decisions, at most
   2,000 lines of each of these three (`--scan`, up to 20,000). At the end it reads all but the
-  decisions a second time, to notice a line written meanwhile.
+  decisions a second time. It compares the detailed lines, including changes in
+  pointers, authorship and code drift that can occur without editing the note.
 - It shows 10 decisions (`--limit`, up to 50), and `--skip` passes over the first ones. A list
   inside an item stops at 10 and a line at 400 characters. What was left out is counted.
 - `Coverage: PARTIAL` comes with the reasons: the scan stopped, an answer was cut, a note changed

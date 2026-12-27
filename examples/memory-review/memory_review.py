@@ -438,6 +438,20 @@ def valid_replacement(old_pin, new_pin):
             and new_pin["basis"] == old_pin["basis"])
 
 
+def possible_destinations(claim, old_anchor):
+    """Count competing locations even on reviews too ambiguous to approve a move."""
+    originals = {pin["anchor"] for pin in claim.anchors}
+    original_places = {place_of(anchor) for anchor in originals}
+    destinations = set()
+    for by in claim.endorsed_by:
+        cited = {pin["anchor"] for pin in by.anchors}
+        paired = cited & originals
+        if paired and old_anchor not in paired:
+            continue  # This review explicitly names other pins of the statement.
+        destinations.update(place_of(anchor) for anchor in cited if place_of(anchor) not in original_places)
+    return destinations
+
+
 def move_evidence(claim, get_heads, moves_complete):
     """For each gone pin, show a verified move or the review whose replacement could not be checked."""
     if (claim.state != "active" or not moves_complete or not claim.endorsed_by
@@ -457,7 +471,7 @@ def move_evidence(claim, get_heads, moves_complete):
             if new_pin["drift"] == "unresolved" or not new_pin.get("head"):
                 out[anchor] = {"replacement_unavailable_at": by.loc()}
                 break
-        if len({place_of(new_pin["anchor"]) for _, new_pin in proposals}) != 1:
+        if not proposals or len(possible_destinations(claim, anchor)) != 1:
             continue
         for by, new_pin in proposals:
             if valid_replacement(pin, new_pin):
