@@ -19,6 +19,39 @@ const morning = useMorning();
 It needs the session, the router and `ThemeProvider` above it, as every view has. The hook
 and the card are apart so that the page can move between its states without a new reading.
 
+## How many runs are behind these reports?
+
+In **Briefing → While you were away**, choose **Group by receipt** when the
+recap contains reports in the [writers evaluation](../../../../eval/writers/README.md)
+format. Each claim in each vault shows its report count, distinct visible runs
+and reports of unknown origin. These totals include **Arrived late**. The four
+tiles and replay still cover the usual window.
+
+For example, seven reports that the guard was tested trace to four mentions of
+job-17 (pass), one of job-18 (fail) and two unknown origins. Both outcomes stay
+visible. Open a run to inspect its receipt source or follow **Inspect source**
+on an original report. A correction stays visible even with the run closed.
+Choose **Group by receipt** again to return to all changes and **Mark as seen**.
+Opening and closing groups leaves your seen mark and deferrals alone.
+
+- Use the same vault for [reports](../../../../eval/writers/reports.md) at
+  `sources/reports.md` and [receipts](../../../../eval/writers/runs.md) at
+  `sources/runs.md`. Use the exact headings and compact JSON shown there.
+  Each agent quotes one report as a stated observation with a resolved
+  `src:[[Reports]] @m1` citation for the first record, `@m2` for the second,
+  and so on. Other prose stays in all changes.
+- Only an exact quote at that message can lead through `run` or a chain of
+  `copy_of` IDs within the claim. Missing, inaccessible or conflicting records,
+  cycles and unverified citations leave the origin unknown. A missing receipt
+  says nothing about success or failure. The recap trusts recorded IDs. It
+  cannot authenticate a run, prove statistical independence or check that
+  different runs used comparable inputs.
+- **Read the recap again** after indexing corrections. Source reads use the
+  current viewer and require whole, checksum-matched files (up to 2,000 lines
+  each) and Web Crypto. Report citations share the detailed record budget.
+  The two source reads per reporting vault have a separate 60-call budget.
+  **Read further** raises both limits. Separate reads can see different edits.
+
 ## What still needs a decision?
 
 In **Briefing → While you were away**, choose **Unresolved only** to look through all the

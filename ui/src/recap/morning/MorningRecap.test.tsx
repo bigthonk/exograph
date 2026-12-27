@@ -6,6 +6,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import reports from '../../../../eval/writers/reports.md?raw';
+import runs from '../../../../eval/writers/runs.md?raw';
 import { ApiError } from '../../api/client';
 import type { Session } from '../../api/generated';
 import { SessionContext } from '../../app/session-context';
@@ -288,6 +290,134 @@ describe('while you were away', () => {
   });
 });
 
+/** The seven quotes and message numbers of eval/writers, in Activity and detailed read. */
+async function factory(receipts = runs, messages = reports) {
+  const memory = eveningMemory();
+  memory.viewer = { ...ALICE, vaults: { read: [HARBOR], write: [] } };
+  const source = async (note: string, text: string) => {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    const checksum =
+      'sha256:' +
+      Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
+    return { loc: { note, vault: HARBOR, checksum }, text, truncated: false };
+  };
+  const ledger = await source('sources/runs.md', receipts);
+  const quotes = await source('sources/reports.md', messages);
+  memory.override = (route, args) => {
+    if (route !== 'read' || args.vault !== HARBOR) return;
+    if (args.note === ledger.loc.note) return ledger;
+    if (args.note === quotes.loc.note) return quotes;
+  };
+  for (const [i, quote] of messages.trim().split('\n').slice(1).entries()) {
+    const at = `m${String(i + 1)}`;
+    const write = written(at, '2026-12-25T01:00:00Z', `agent:${at}`, 'berths.md', [
+      `- [fact] ${quote} #stated (by:${at}@abcdef123456 2026-12-25) src:[[Reports]] @${at}`,
+    ]);
+    for (const line of write.lines) line.category = 'fact';
+    memory.records[at + '-0'] = { sources: [{ target: 'Reports', at, resolved: true }] };
+    memory.writes.push(write);
+  }
+  return memory;
+}
+
+describe('reports by receipt', () => {
+  it('counts the seven writers once per visible run, regardless of arrival order', async () => {
+    const memory = await factory();
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    const summary = '7 reports · 2 distinct visible runs · 2 with unknown origin';
+    expect(screen.getByText(summary)).toBeVisible();
+    const pass = screen.getByText(/job-17 · pass · 4 reports/);
+    expect(pass).toBeVisible();
+    expect(screen.getByText(/job-18 · fail · 1 report/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Mark as seen' })).toBeNull();
+    expect(screen.getByText(/"copy_of":"digest"/)).not.toBeVisible();
+    await userEvent.click(pass);
+    const details = pass.closest('details');
+    if (!details) throw new Error('Missing run disclosure');
+    const links = within(details).getAllByRole('link', {
+      name: /^Inspect source: \{/,
+    });
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(
+      [1, 2, 3, 4].map(
+        (i) => `/inspect?vault=team%2Fharbor&note=berths.md&line=m${String(i)}-0#evidence`,
+      ),
+    );
+    expect(screen.getByText(/"copy_of":"digest"/)).toBeVisible();
+    for (const [i, write] of memory.writes.reverse().entries())
+      write.t = `2026-12-25T02:00:0${String(i)}Z`;
+    await userEvent.click(button('Read the recap again'));
+    await waitFor(() => expect(screen.getAllByRole('article')[0]).toHaveAccessibleName(/agent:m7/));
+    expect(screen.getByText(summary)).toBeVisible();
+    expect(screen.getByText(/job-17 · pass · 4 reports/)).toBeVisible();
+    expect(screen.getByText(/job-18 · fail · 1 report/)).toBeVisible();
+    expect(seenAt()).toBeNull();
+  });
+
+  it('keeps dissent on the same receipt visible, without grouping similar wording or a bad citation', async () => {
+    const messages = reports.replace(
+      '"report":"watch","run":"job-17","result":"pass"',
+      '"report":"watch","run":"job-17","result":"fail"',
+    );
+    const memory = await factory(runs, messages);
+    memory.records['m4-0'] = { sources: [{ target: 'Reports', at: 'm3', resolved: true }] };
+    memory.writes.push(
+      written('extra', '2026-12-25T03:00:00Z', SCOUT, 'berths.md', [
+        'Guard closes. Job-17 passed.',
+      ]),
+    );
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(
+      screen.getByText('7 reports · 2 distinct visible runs · 3 with unknown origin'),
+    ).toBeVisible();
+    expect(screen.getByText('job-17 · pass · 3 reports · Also reported fail')).toBeVisible();
+    expect(screen.getByText('Unknown origin · relay reported pass')).toBeVisible();
+    await userEvent.click(button('Group by receipt'));
+    await userEvent.click(button('Show 3 more: Agent writes'));
+    expect(screen.getByText('Guard closes. Job-17 passed.')).toBeVisible();
+  });
+
+  it('leaves copy cycles and conflicting receipt IDs unknown', async () => {
+    const memory = await factory(
+      runs +
+        runs
+          .trim()
+          .slice(runs.trim().lastIndexOf('\n') + 1)
+          .replace('fail', 'pass') +
+        '\n',
+      reports.replace('"copy_of":"bench"', '"copy_of":"relay"'),
+    );
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(
+      screen.getByText('7 reports · 1 distinct visible run · 5 with unknown origin'),
+    ).toBeVisible();
+    expect(screen.getByText('Unknown origin · rerun reported fail')).toBeVisible();
+    expect(screen.getByText('Conflicting receipts for job-18 · fail, pass')).toBeVisible();
+  });
+
+  it('keeps unavailable receipts unknown and never borrows a hidden writer or error', async () => {
+    const memory = await factory();
+    memory.writes.push(
+      written('secret', '2026-12-25T01:00:00Z', 'agent:secret', 'diary.md', ['private'], PRIVATE),
+    );
+    const read = memory.override;
+    memory.override = (route, args) =>
+      args.note === 'sources/runs.md'
+        ? new ApiError(404, 'not_found', 'agent:secret')
+        : read?.(route, args);
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(
+      screen.getByText('7 reports · 0 distinct visible runs · 7 with unknown origin'),
+    ).toBeVisible();
+    expect(text()).not.toContain('secret');
+    expect(memory.calls.some(({ args }) => JSON.stringify(args).includes(PRIVATE))).toBe(false);
+    expect(screen.getAllByText(/Unknown origin · /)).toHaveLength(7);
+  });
+});
+
 describe('unresolved only', () => {
   const toggle = async () => userEvent.click(await find('Unresolved only'));
   const decision = 'abcdef123456';
@@ -323,6 +453,34 @@ describe('unresolved only', () => {
     await userEvent.click(button('Defer'));
     expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
   }
+
+  it('shows a late correction while collapsed and preserves the seen mark and deferral on expansion', async () => {
+    const memory = await factory();
+    const evening = visit(memory, EVENING);
+    await userEvent.click(await find('Mark as seen'));
+    evening.unmount();
+    ask(memory, 'ask', 'When can we dock?');
+    visit(memory);
+    await toggle();
+    await defer();
+    const saved = localStorage.getItem(storageKey(viewerOf(memory.viewer)));
+    await userEvent.click(button('Group by receipt'));
+    memory.writes.push(
+      written('fix', '2026-12-24T20:59:00Z', SCOUT, 'berths.md', ['The guard failed on retry.']),
+    );
+    memory.replacedBy['m1-0'] = ['fix-0'];
+    await userEvent.click(button('Read the recap again'));
+    expect(
+      await screen.findByRole('link', { name: 'Open replacement: The guard failed on retry.' }),
+    ).toBeVisible();
+    const pass = screen.getByText(/job-17 · pass · 4 reports/);
+    await userEvent.click(pass);
+    await userEvent.click(pass);
+    expect(seenAt()).toBe(EVENING);
+    expect(localStorage.getItem(storageKey(viewerOf(memory.viewer)))).toBe(saved);
+    await toggle();
+    expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
+  });
 
   it('briefing-1: a deferred question survives a seen mark and restart, then returns at local midnight', async () => {
     const memory = eveningMemory();

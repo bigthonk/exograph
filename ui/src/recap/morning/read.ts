@@ -16,6 +16,7 @@ import { loadWindow, type RecapWindow, type Visit, type WriteChange } from '../w
 import { readEvidence } from './evidence';
 import { keyOf, questionsIn, type Question, type Ref } from './questions';
 import { READS, readReplaced, type Replaced } from './replaced';
+import { readReports, reportsIn } from './reports';
 import { viewerOf } from './seen';
 
 export interface Reading {
@@ -30,6 +31,7 @@ export interface Reading {
   checkedReminders: Set<string>;
   deniedVaults: Set<string>;
   evidence: Awaited<ReturnType<typeof readEvidence>>;
+  reports: Awaited<ReturnType<typeof readReports>>;
   /** What the player shows; null when there is no change, or no map to show it on. */
   play: { changes: RecapChange[]; graph: RecapGraph } | null;
 }
@@ -296,6 +298,8 @@ export async function readMorning(
         (!complete.has(vault) || listed.has(noteKey(vault, note))),
     ),
   );
+  const entries = reportsIn(writes, rowOf);
+  for (const { write } of entries) detailed.add(noteKey(write.vault, write.note));
   const replaced = await readReplaced(
     api,
     [...writes, ...carried.map(({ vault, note, line }) => ({ vault, note, lineIds: [line] }))],
@@ -309,9 +313,10 @@ export async function readMorning(
   );
   const items = [...questions.values()];
   const evidence = await readEvidence(api, items, replaced, READS * further, signal);
+  const reports = await readReports(api, entries, replaced, READS * further, signal);
   // The window reader made sure of the access before these reads. They took time as well.
   if (
-    replaced.reads > 0 &&
+    (replaced.reads > 0 || entries.length > 0) &&
     accessOf(await api.session(signal ? { signal } : {})) !== accessOf(session)
   )
     throw new Error('Recap viewer changed during the reading.');
@@ -323,6 +328,7 @@ export async function readMorning(
     checkedReminders: new Set(saved.map(keyOf)),
     deniedVaults: pages.deniedVaults,
     evidence,
+    reports,
     titleOf: (end) => map.places.get(endKey(end))?.title,
     replaced,
     play: playOf(window, map),
