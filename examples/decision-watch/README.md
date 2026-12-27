@@ -115,10 +115,11 @@ watch_dest() {
    ```
 
    This resolves the identifier live under the destination scope without editing
-   local state. It reports `action: "add"` (`requires_poll: true`) for a new
-   watch or `action: "keep"` (`requires_poll: false`) when the watch already
-   exists locally for the same organisation, and always reports
-   `transfers_ack: false`.
+   local state. It reports `action: "add"` for a new watch or `action: "keep"`
+   when the watch already exists locally for the same organisation,
+   `transfers_ack: false`, and `requires_poll: true` whenever destination review
+   is outstanding (`initial` or `changed`) or `false` when the existing watch is
+   already `quiet`.
 4. Apply the merge with the preview digest:
 
    ```sh
@@ -128,16 +129,15 @@ watch_dest() {
    A new watch returns `imported` (`requires_poll: true`) with an empty
    acknowledgement list (`seen: []`) and a fresh local `id`. Repeating the
    import—or importing into a client that already watches and acknowledged a
-   newer revision—returns `unchanged` (`requires_poll: false`) and leaves the
-   existing local `id` and `seen` list byte-identical.
-5. For any newly imported watch (and whenever checking for new corrections on an
-   existing watch), run `watch_dest poll` and then `watch_dest ack TOKEN` once
-   you have reviewed the changes. Importing never transfers acknowledgements.
-   Acknowledgement tokens bind to the destination profile, organisation and
-   watch ID, so a source token cannot be replayed on the destination without
-   polling there first; on an idempotent `unchanged` import, an already-issued
-   destination token for that unchanged local watch remains valid only if the
-   live graph has not changed.
+   newer revision—returns `unchanged` and leaves the existing local `id` and
+   `seen` list byte-identical, setting `requires_poll: true` if unacknowledged
+   changes remain and `false` only when the destination watch is already `quiet`.
+5. Whenever `requires_poll` is `true` (and whenever checking for new
+   corrections), run `watch_dest poll` and then `watch_dest ack TOKEN` once you
+   have reviewed the changes. Importing never transfers acknowledgements or
+   returns an `ack` token. Acknowledgement tokens bind to the destination
+   profile, organisation and watch ID, so a source token from another client
+   cannot be replayed on the destination.
 
 ### Access boundaries and limitations
 
@@ -167,15 +167,23 @@ watch_dest() {
   and `ack`.
 - Limitations: transfers move one selected watch definition at a time and never
   synchronize acknowledgements across clients; each machine must still `poll`
-  and `ack` its own view. Scope matching relies on `status.server.principal`
-  plus vault, note path and line ID, so two unrelated roots configured with the
-  exact same organisation, vault name, note path and identical line text cannot
-  be told apart by the definition alone. Although secrets and note bodies are
-  excluded, the file still names the organisation, vault, relative note path and
-  line ID (which lets a holder test guesses against line text); keep the file
-  private and delete it after transfer. Like `poll`, `export` and `import` use
-  two matching reads without an atomic snapshot, so concurrent edits can return
-  `unavailable`.
+  and `ack` its own view. Because `poll` is read-only and stores no poll history
+  in `watches.json`, the `ack` token is a deterministic digest of the
+  destination profile, organisation, watch ID, `seen` list and live snapshot
+  rather than a persisted one-time nonce: source tokens from another client are
+  rejected, and `ack` always re-reads the live graph twice, but a process with
+  direct access to the destination root and `watches.json` could recompute the
+  token locally (the same OS-user trust boundary as `--as`). Transfer validation
+  rejects path separators and `:` in `principal` and `note` so machine paths
+  cannot be packaged as portable identifiers. Scope matching relies on
+  `status.server.principal` plus vault, note path and line ID, so two unrelated
+  roots configured with the exact same organisation, vault name, note path and
+  identical line text cannot be told apart by the definition alone. Although
+  secrets and note bodies are excluded, the file still names the organisation,
+  vault, relative note path and line ID (which lets a holder test guesses
+  against line text); keep the file private and delete it after transfer. Like
+  `poll`, `export` and `import` use two matching reads without an atomic
+  snapshot, so concurrent edits can return `unavailable`.
 
 ## What counts as a change
 
@@ -227,8 +235,10 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/decision-watch/test_
 
 The tests replay briefing questions 1, 3 and 4 for a returning reader who follows
 a particular line. They use invented notes, isolated homes, the portable server
-and no model. They also check a deleted and rebuilt index, stale acknowledgements,
-a missing binary, a revoked team membership, a missing correction, and watch
-transfer across isolated homes (preview, idempotent re-import, preserving newer
-local acknowledgements, colliding vault names across organisations, inaccessible
-sources/destinations, and malformed or symlinked transfer files).
+and no model. They also verify the multi-client divergence recovery fix (there
+is no separate cross-client watch-transfer question in `eval/`): a deleted and
+rebuilt index, stale acknowledgements, a missing binary, a revoked team
+membership, a missing correction, and watch transfer across isolated homes
+(preview, idempotent re-import, preserving newer local acknowledgements,
+colliding vault names across organisations, inaccessible sources/destinations,
+and malformed or symlinked transfer files).

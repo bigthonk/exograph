@@ -374,22 +374,38 @@ class Replay(unittest.TestCase):
         second = self.run_cli("import", transfer, "--approve", imp_preview["digest"], root=root_b, env=env_b)
         self.assertEqual(second["status"], "unchanged")
         self.assertEqual(second["id"], first["id"])
-        self.assertFalse(second["requires_poll"])
+        self.assertTrue(second["requires_poll"])
         self.assertEqual(state_b.read_bytes(), saved_after_first)
+
+        # Even if destination acknowledged the initial state, a new correction makes re-import
+        # report requires_poll: True while leaving local state untouched.
+        first_poll = self.poll(root=root_b, env=env_b)
+        self.assertEqual(first_poll["status"], "initial")
+        self.assertEqual(self.run_cli("ack", first_poll["ack"], root=root_b, env=env_b)["status"],
+                         "acknowledged")
+        self.assertFalse(self.run_cli("import", transfer, root=root_b, env=env_b)["requires_poll"])
 
         note_b = root_b / "vaults/team/harbor/decisions/harbor-refunds.md"
         with note_b.open("a") as f:
             f.write("- [supersedes]" + self.late.rstrip() + "\n")
         self.sync(root=root_b, env=env_b)
 
+        before_changed_import = state_b.read_bytes()
+        changed_reimport = self.run_cli("import", transfer, "--approve", imp_preview["digest"],
+                                        root=root_b, env=env_b)
+        self.assertEqual(changed_reimport["status"], "unchanged")
+        self.assertTrue(changed_reimport["requires_poll"])
+        self.assertEqual(state_b.read_bytes(), before_changed_import)
+
         polled = self.poll(root=root_b, env=env_b)
         self.assertEqual(polled["id"], first["id"])
-        self.assertEqual(polled["status"], "initial")
-        self.assertCountEqual([item["kind"] for item in polled["changes"]], ["watch", "replacement"])
+        self.assertEqual(polled["status"], "changed")
+        self.assertEqual([item["kind"] for item in polled["changes"]], ["replacement"])
         self.assertEqual(self.run_cli("ack", polled["ack"], root=root_b, env=env_b)["status"], "acknowledged")
         self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
 
-        # Re-importing after destination acknowledged a newer revision keeps local state intact.
+        # Re-importing after destination acknowledged a newer revision keeps local state intact
+        # and reports requires_poll: False because destination is quiet.
         acked_state = state_b.read_bytes()
         keep_preview = self.run_cli("import", transfer, root=root_b, env=env_b)
         self.assertEqual(keep_preview["action"], "keep")
@@ -535,7 +551,20 @@ class Replay(unittest.TestCase):
                          {"status": "stale"})
         same_id_poll = self.poll(root=root_b, env=env_b)
         self.assertNotEqual(same_id_poll["ack"], source_token)
-        self.assertEqual(self.run_cli("ack", same_id_poll["ack"], root=root_b, env=env_b)["status"],
+
+        # Independently isolate watch_id binding within the same profile: remove and re-import
+        # with a new watch ID under identical profile, principal, seen list and snapshot.
+        prev_hash = same_id_poll["ack"].partition(".")[2]
+        self.assertEqual(self.run_cli("remove", source_id, root=root_b, env=env_b), {"status": "removed"})
+        reimported_id = self.run_cli("import", transfer, "--approve", digest,
+                                     root=root_b, env=env_b)["id"]
+        self.assertNotEqual(reimported_id, source_id)
+        forged_same_profile = f"{reimported_id}.{prev_hash}"
+        self.assertEqual(self.run_cli("ack", forged_same_profile, root=root_b, env=env_b, code=1),
+                         {"status": "stale"})
+        reimported_poll = self.poll(root=root_b, env=env_b)
+        self.assertNotEqual(reimported_poll["ack"], forged_same_profile)
+        self.assertEqual(self.run_cli("ack", reimported_poll["ack"], root=root_b, env=env_b)["status"],
                          "acknowledged")
         self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
 
@@ -717,6 +746,33 @@ class Replay(unittest.TestCase):
         self.assertEqual(unrelated[0].read_text(), "unrelated file at stage name")
         self.assertEqual(list((self.home / "moved-stage").iterdir()), [])
 
+        # Replacing the staging dir between mkdir and open with a pre-existing 0700 dir holding
+        # an unrelated `def` file or a 0755 dir failing validation never unlinks `def` or its dir.
+        real_mkdir = os.mkdir
+        for idx, (mode, exc_type) in enumerate(((0o700, FileExistsError), (0o755, watch.record.Stop))):
+            pre_dir = self.home / f"pre-stage-{idx}"
+            pre_dir.mkdir()
+            pre_out = pre_dir / "refunds.watch.json"
+            holder = self.home / f"victim-{idx}"
+            holder.mkdir(mode=mode)
+            victim_def = holder / "def"
+            victim_def.write_text("unrelated def")
+            os.chmod(holder, mode)
+            created_names = []
+
+            def intercept_mkdir(name, m=0o777, *, dir_fd=None):
+                real_mkdir(name, m, dir_fd=dir_fd)
+                created_names.append(name)
+                os.rmdir(pre_dir / name)
+                shutil.move(str(holder), str(pre_dir / name))
+
+            with self.subTest(mode=oct(mode)), patch.object(watch.os, "mkdir", side_effect=intercept_mkdir):
+                with self.assertRaises(exc_type):
+                    watch.write_transfer(str(pre_out), valid, self.state.parent)
+            self.assertFalse(pre_out.exists())
+            restored = pre_dir / created_names[0] / "def"
+            self.assertEqual(restored.read_text(), "unrelated def")
+
         transfer = self.home / "valid.watch.json"
         self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
 
@@ -750,7 +806,11 @@ class Replay(unittest.TestCase):
             json.dumps({**valid, "note": "../decisions/harbor-refunds.md"}),
             json.dumps({**valid, "note": "/decisions/harbor-refunds.md"}),
             json.dumps({**valid, "note": "decisions\\harbor-refunds.md"}),
+            json.dumps({**valid, "note": "C:/Users/example/private.md"}),
             json.dumps({**valid, "principal": "harbor-works\n"}),
+            json.dumps({**valid, "principal": "/home/example/private"}),
+            json.dumps({**valid, "principal": "C:\\Users\\example"}),
+            json.dumps({**valid, "principal": "C:/Users/example"}),
             '{"version":1,"version":1,"kind":"exograph-decision-watch-definition",'
             '"principal":"harbor-works","vault":"team/harbor",'
             '"note":"decisions/harbor-refunds.md","line_id":"0ca6a6b41913"}',

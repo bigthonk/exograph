@@ -47,15 +47,16 @@ def unique_object(pairs):
     return result
 
 
-def valid_text(value, limit):
-    return (isinstance(value, str) and 0 < len(value.encode()) <= limit
+def valid_principal(value):
+    return (isinstance(value, str) and 0 < len(value.encode()) <= 256
             and "\ufffd" not in value and value == value.strip()
+            and not any(ch in value for ch in ("/", "\\", ":"))
             and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in value))
 
 
 def valid_note_path(path):
     if not (isinstance(path, str) and path and "\ufffd" not in path
-            and not path.startswith("/") and "\\" not in path
+            and not path.startswith("/") and "\\" not in path and ":" not in path
             and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in path)):
         return False
     return all(part not in ("", ".", "..") for part in path.split("/"))
@@ -80,7 +81,7 @@ def validate_definition(data):
     require(type(data["version"]) is int and data["version"] == TRANSFER_VERSION)
     require(data["kind"] == TRANSFER_KIND)
     principal, vault, note, ident = data["principal"], data["vault"], data["note"], data["line_id"]
-    require(valid_text(principal, 256)
+    require(valid_principal(principal)
             and isinstance(vault, str) and isinstance(note, str) and isinstance(ident, str)
             and valid_note_path(note))
     require(parse(ref((vault, note, ident))) == (vault, note, ident))
@@ -193,13 +194,18 @@ def write_transfer(path_arg, definition, state_dir):
         stage = f".watch-export-{secrets.token_hex(8)}"
         os.mkdir(stage, 0o700, dir_fd=dir_fd)
         stage_fd = None
+        stage_info = None
+        stage_validated = False
+        created_def = False
         fd = None
         try:
             stage_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
             stage_info = os.fstat(stage_fd)
             require(stage_info.st_uid == os.getuid() and not stage_info.st_mode & 0o077)
+            stage_validated = True
             fd = os.open("def", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
                          0o600, dir_fd=stage_fd)
+            created_def = True
             with os.fdopen(fd, "wb") as f:
                 fd = None
                 f.write(payload)
@@ -210,15 +216,19 @@ def write_transfer(path_arg, definition, state_dir):
             if fd is not None:
                 os.close(fd)
             if stage_fd is not None:
-                try:
-                    os.unlink("def", dir_fd=stage_fd)
-                except FileNotFoundError:
-                    pass
+                if created_def:
+                    try:
+                        os.unlink("def", dir_fd=stage_fd)
+                    except FileNotFoundError:
+                        pass
                 os.close(stage_fd)
-            try:
-                os.rmdir(stage, dir_fd=dir_fd)
-            except OSError:
-                pass
+            if stage_validated:
+                try:
+                    cur = os.lstat(stage, dir_fd=dir_fd)
+                    if (cur.st_dev, cur.st_ino) == (stage_info.st_dev, stage_info.st_ino):
+                        os.rmdir(stage, dir_fd=dir_fd)
+                except OSError:
+                    pass
     finally:
         os.close(dir_fd)
 
@@ -241,7 +251,7 @@ def server_scope(client):
     server = server_status(client)
     principal = server.get("principal")
     vaults = server.get("vaults")
-    require(valid_text(principal, 256)
+    require(valid_principal(principal)
             and isinstance(vaults, list) and all(isinstance(v, str) for v in vaults))
     return principal, vaults
 
@@ -255,7 +265,7 @@ def find_watch(watches, principal, ref_str):
         parse(entry["ref"])
         if entry["ref"] != ref_str:
             continue
-        require(valid_text(entry.get("principal"), 256))
+        require(valid_principal(entry.get("principal")))
         if entry["principal"] == principal:
             matches.append((ident, entry))
     require(len(matches) <= 1)
@@ -376,7 +386,7 @@ def poll(client, watch_id, watch, profile=""):
     key = parse(watch["ref"])
     expected_principal = watch.get("principal")
     seen = watch.get("seen")
-    require(valid_text(expected_principal, 256)
+    require(valid_principal(expected_principal)
             and isinstance(seen, list) and all(isinstance(value, str) for value in seen))
     principal, vaults = server_scope(client)
     require(principal == expected_principal and key[0] in vaults)
@@ -474,7 +484,7 @@ def run(args, state):
         require((args.out is None) == (args.approve is None))
         entry = watches[args.id]
         require(isinstance(entry, dict) and isinstance(entry.get("ref"), str)
-                and valid_text(entry.get("principal"), 256))
+                and valid_principal(entry.get("principal")))
         key = parse(entry["ref"])
         principal = entry["principal"]
         with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
@@ -505,21 +515,22 @@ def run(args, state):
             if principal != definition["principal"]:
                 return {"status": "scope_mismatch"}
             require(key[0] in vaults)
-            poll(client, check_id, check_entry, profile=profile)
+            live_item, _ = poll(client, check_id, check_entry, profile=profile)
             principal_after, vaults_after = server_scope(client)
             if principal_after != definition["principal"]:
                 return {"status": "scope_mismatch"}
             require(key[0] in vaults_after)
         if existing_id is None:
             require(sum(map(len, state.values())) < MAX_WATCHES)
+        needs_poll = live_item["status"] != "quiet"
         if args.approve is None:
             return {"status": "preview", "action": "keep" if existing_id is not None else "add",
                     "definition": definition, "digest": token, "ref": ref_str,
                     "existing_id": existing_id, "transfers_ack": False,
-                    "requires_poll": existing_id is None}
+                    "requires_poll": needs_poll}
         if existing_id is not None:
             return {"status": "unchanged", "id": existing_id, "ref": ref_str,
-                    "digest": token, "transfers_ack": False, "requires_poll": False}
+                    "digest": token, "transfers_ack": False, "requires_poll": needs_poll}
         ident = secrets.token_hex(8)
         while ident in watches:
             ident = secrets.token_hex(8)
