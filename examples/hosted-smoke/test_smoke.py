@@ -269,14 +269,15 @@ class Remote(Case):
     def write(self, *args, **more):
         return self.check("--allow-writes", "--disposable-vault", "team/smoke", *args, **more)
 
-    def files(self):
+    def files(self, service=None):
+        service = service or self.service
         found = {}
-        for folder, folders, files in os.walk(os.path.join(self.service.root, "vaults")):
+        for folder, folders, files in os.walk(os.path.join(service.root, "vaults")):
             for name in files:
                 path = os.path.join(folder, name)
                 if "/.git/" not in path and "/.exograph/" not in path:
                     with open(path, "rb") as file:
-                        found[os.path.relpath(path, self.service.root)] = file.read()
+                        found[os.path.relpath(path, service.root)] = file.read()
         return found
 
     # ---- what is allowed ----
@@ -370,7 +371,7 @@ class Remote(Case):
         self.assertEqual(len(set(sessions)), len(sessions))
         self.assertEqual(len(sessions), sum(o["sessions_closed"] for o in verdict["observations"]))
         for private in ("localhost", "team/smoke", "rota.md", "sha256:", "agent:smoke", "person:", "Handoff",
-                        *sessions):
+                        "1.2.3", "1.2.4", "2025-06-18", "2025-03-26", "2025-11-25", *sessions):
             self.assertNotIn(private, self.output)
         return code, verdict
 
@@ -387,8 +388,9 @@ class Remote(Case):
         other_path = os.path.join(other.root, "vaults/team/smoke/rota.md")
         args = [*self.baseline(current["checksum"]), "--previous-checksum", old["checksum"]]
 
-        def route(*targets, other_checksum=old["checksum"]):
+        def route(*targets):
             pending = iter(targets)
+            before = self.files(other)
 
             def answer(seen):
                 if not seen["token"] and seen["host"] != smoke.FOREIGN_HOST:
@@ -400,8 +402,7 @@ class Remote(Case):
             self.assertEqual(len({s["session"] for s in self.proxy.tools("read")}), len(targets))
             for key in ("actor", "protocol", "version"):
                 self.assertEqual(verdict["comparison"][key], "stable")
-            with open(other_path, "rb") as note:
-                self.assertEqual("sha256:" + hashlib.sha256(note.read()).hexdigest(), other_checksum)
+            self.assertTrue(before == self.files(other))
             return code, verdict["comparison"]["revision"], verdict["observations"]
 
         code, change, observations = route(left, right, left, right, right)
@@ -415,7 +416,17 @@ class Remote(Case):
         self.assertEqual(other.process.wait(30), 0)
         shutil.copyfile(os.path.join(self.service.root, "vaults/team/smoke/rota.md"), other_path)
         left = other.serve()
-        self.assertEqual(route(left, right, left, right, other_checksum=current["checksum"])[:2], (0, "stable"))
+        self.assertEqual(route(left, right, left, right)[:2], (0, "stable"))
+
+    def test_repeat_request_budget_includes_authenticated_foreign_host_ping(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        for status, count in ((401, 30), (403, 29)):
+            self.proxy.answer = lambda s: (refused(status, {"WWW-Authenticate": "Bearer"})
+                                           if s["host"] == smoke.FOREIGN_HOST and not s["token"] else None)
+            self.assertEqual(self.repeat(2, *args)[0], 0)
+            self.assertEqual(len(self.proxy.seen), 2 * count)
+            foreign = [bool(s["token"]) for s in self.proxy.seen if s["host"] == smoke.FOREIGN_HOST]
+            self.assertEqual(foreign, [False, True] * 2 if status == 401 else [False] * 2)
 
     def test_repeat_compares_values_even_when_both_miss_the_baseline(self):
         args = self.baseline("sha256:" + "0" * 64)
@@ -432,12 +443,25 @@ class Remote(Case):
             self.assertEqual((code, verdict["comparison"][field]), (15, "changing"))
             self.assertEqual(verdict["comparison"]["revision"], "unknown")
             self.assertEqual(self.proxy.tools("read"), [])
+            changes = iter([values[0]] * 2)
+            code, verdict = self.repeat(2, *args)
+            self.assertEqual((code, verdict["comparison"][field]), (15, "persistent_mismatch"))
+            self.assertEqual(self.proxy.tools("read"), [])
         versions = iter(["2025-06-18", "2025-03-26"])
         self.proxy.change = lambda s, b: (s["method"] == "initialize" and s["token"] == self.tokens["B"]
                                            and b.update(protocolVersion=next(versions)))
         code, verdict = self.repeat(2, *args)
         self.assertEqual((code, verdict["comparison"]["protocol"]), (13, "changing"))
         self.assertEqual(self.proxy.tools("read"), [])
+        versions = iter(["2025-06-18"] * 2)
+        code, verdict = self.repeat(2, *args)
+        self.assertEqual((code, verdict["comparison"]["protocol"]), (13, "persistent_mismatch"))
+        self.assertEqual(self.proxy.tools("read"), [])
+        self.proxy.change = lambda *_: None
+        self.observation("rota.md", "decision", "Handoff is Tuesday")
+        code, verdict = self.repeat(2, *args, "--previous-checksum", "sha256:" + "1" * 64)
+        self.assertEqual((code, verdict["comparison"]["revision"]), (19, "persistent_mismatch"))
+        self.assertEqual([o["view"]["revision"] for o in verdict["observations"]], ["other_1"] * 2)
 
     def test_repeat_login_failure_and_missing_evidence(self):
         args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
@@ -478,6 +502,26 @@ class Remote(Case):
         self.assertEqual(code, 130)
         self.assertEqual([o["sessions_closed"] for o in verdict["observations"]], [2, 2])
         self.assertEqual(verdict["comparison"]["revision"], "unknown")
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        self.assertEqual(self.proxy.tools("note_append"), [])
+
+    def test_repeat_interrupt_during_cleanup_stops_after_closing_both_sessions(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        release = threading.Event()
+
+        def pause(seen):
+            if seen["http"] == "DELETE":
+                release.wait(3)
+
+        def stop(command):
+            wait_for(lambda: any(s["http"] == "DELETE" for s in self.proxy.seen))
+            command.send_signal(signal.SIGTERM)
+            release.set()
+
+        self.proxy.answer = pause
+        code, verdict = self.check("--repeat", "2", *args, meanwhile=stop)
+        self.assertEqual(code, 130)
+        self.assertEqual([o["sessions_closed"] for o in verdict["observations"]], [2])
         self.assertEqual(len(self.proxy.tools("read")), 1)
         self.assertEqual(self.proxy.tools("note_append"), [])
 

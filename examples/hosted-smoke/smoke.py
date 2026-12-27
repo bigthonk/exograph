@@ -250,7 +250,12 @@ class Run:
         except KeyboardInterrupt:
             self.failed = INTERRUPTED
         finally:
-            handlers = {n: signal.signal(n, signal.SIG_IGN) for n in (signal.SIGINT, signal.SIGTERM)}
+            # Finish closing both sessions, but never start another observation after a stop.
+            def stop_after_cleanup(*_):
+                self.failed = INTERRUPTED
+
+            handler = stop_after_cleanup if self.options.repeat else signal.SIG_IGN
+            handlers = {n: signal.signal(n, handler) for n in (signal.SIGINT, signal.SIGTERM)}
             try:
                 self.phase("cleanup")
             finally:
@@ -747,11 +752,9 @@ def compare(values):
 def repeat(first):
     options = first.options
     # Field-local labels preserve equality even between two unexpected values.
-    labels = {field: {expected: "expected"} for field, expected in (
-        ("actor", options.expect_actor), ("protocol", options.expect_protocol),
-        ("version", options.expect_version), ("revision", options.expect_checksum))}
-    if options.previous_checksum:
-        labels["revision"][options.previous_checksum] = "previous"
+    baseline = dict(actor=options.expect_actor, protocol=options.expect_protocol,
+                    version=options.expect_version, revision=options.expect_checksum)
+    alternatives = {field: {} for field in baseline}
     observations = []
     code = 0
     try:
@@ -762,10 +765,15 @@ def repeat(first):
                 run = Run(options)
                 run.connect_to(first.endpoint, {"A": first.a.token, "B": first.b.token})
             run.run()
-            view = dict.fromkeys(labels)
+            view = dict.fromkeys(baseline)
             for field, value in run.view.items():
-                names = labels[field]
-                view[field] = names.setdefault(value, "other_%d" % len(names))
+                if value == baseline[field]:
+                    view[field] = "expected"
+                elif field == "revision" and value == options.previous_checksum:
+                    view[field] = "previous"
+                else:
+                    names = alternatives[field]
+                    view[field] = names.setdefault(value, "other_%d" % (len(names) + 1))
             failures = [dict(entry["failure"], phase=entry["phase"]) for entry in run.results
                         if "failure" in entry]
             observations.append(dict(view=view, layers=run.layers, exit_code=run.failed or 0,
@@ -777,7 +785,7 @@ def repeat(first):
     except KeyboardInterrupt:
         code = INTERRUPTED
     missing = [None] * (options.repeat - len(observations))
-    comparison = {field: compare([o["view"][field] for o in observations] + missing) for field in labels}
+    comparison = {field: compare([o["view"][field] for o in observations] + missing) for field in baseline}
     return dict(schema="exograph-hosted-smoke-repeat/1", mode="read-only", requested=options.repeat,
                 verdict="fail" if code else "pass_read_only", exit_code=code,
                 comparison=comparison, observations=observations)
