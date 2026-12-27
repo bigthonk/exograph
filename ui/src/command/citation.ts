@@ -20,6 +20,7 @@ export type Resolution =
 
 export const unavailable = 'Could not verify this citation. Check access or try again later.';
 const missing = 'No exact match in this note. Check the title and line ID.';
+const maxReads = 25;
 
 // Reserve the contract's vault prefixes even when the session cannot read them.
 // Otherwise team/other/a.md could silently become a path in a different vault.
@@ -127,7 +128,7 @@ export async function resolveCitation(
   let lastDecision = 0;
   try {
     // Bound the work one paste can trigger, even on a file of short lines.
-    for (let span = 0; span < 25; span++) {
+    for (let span = 0; span < maxReads; span++) {
       const read = await api.call('read', args, { signal });
       const { loc, next } = read;
       if (signal.aborted || read.cut || !isNoteLoc(loc) || !inScope(loc, citation, session))
@@ -199,17 +200,19 @@ export async function resolveCitation(
       // Only a chosen duplicate needs a look ahead for disambiguating context.
       // A direct citation can still open as soon as the title and ID match.
       const decisionBelow = matched !== undefined && lastDecision > matched;
+      const lookingAhead =
+        citation.choice && read.truncated && !decisionBelow && !isSource(loc.note);
       if (
         titleVerified &&
         (!line || matched !== undefined) &&
-        (!citation.choice || !read.truncated || decisionBelow || isSource(loc.note))
+        (!lookingAhead || span + 1 === maxReads)
       ) {
-        const preview =
-          matched === undefined
-            ? citation.choice
-              ? `Preview · ${note}`
-              : undefined
-            : linePreview(text, decisions, matched);
+        let preview = citation.choice ? `Preview · ${note}` : undefined;
+        if (matched !== undefined) {
+          preview = linePreview(text, decisions, matched);
+          if (!preview) return { message: unavailable };
+        }
+        if (lookingAhead && preview) preview += '\nMore context may follow. Preview limit reached.';
         return { found, checksum: loc.checksum, preview };
       }
       if (!read.truncated || !next) return { message: missing };

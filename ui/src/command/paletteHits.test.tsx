@@ -396,6 +396,60 @@ describe('palette citations', () => {
     await dialog.findByRole('option', { name: /Open exact note/ });
   });
 
+  it.each([400, 10_000, 10_001])(
+    'distinguishes a verified line %i from unread context at the read limit',
+    async (at) => {
+      const client = fakeClient();
+      let calls = 0;
+      client.call = (_, args) => {
+        calls++;
+        const first = 'lines' in args ? args.lines[0] : 1;
+        const last = first + 399;
+        const rows = Array<string>(400).fill('');
+        if (first === 1) rows[0] = '# Flexible location';
+        if (first === 401) rows[0] = 'Context on the next page';
+        const match = at >= first && at <= last;
+        if (match) rows[at - first] = '- [fact] Reviewed weekly';
+        return Promise.resolve({
+          loc: { ...loc, lines: [first, last] },
+          text: rows.join('\n') + '\n',
+          lines: match
+            ? [
+                {
+                  ...NOTE.line,
+                  category: 'fact',
+                  loc: { ...loc, line_id: sharedId, lines: [at, at] },
+                },
+              ]
+            : [],
+          truncated: true,
+          next: [last + 1, 10_001],
+        } as never);
+      };
+      const result = await resolveCitation(
+        client,
+        session,
+        {
+          note: 'Flexible location',
+          vault: undefined,
+          line: sharedId,
+          choice: { vault: loc.vault, note: loc.note },
+        },
+        new AbortController().signal,
+      );
+      expect(calls).toBe(25);
+      if (at > 10_000) {
+        expect(result).toEqual({ message: unavailable });
+        return;
+      }
+      expect('found' in result && result.preview).toMatch(
+        /Reviewed weekly.*More context may follow/s,
+      );
+      if (at === 400)
+        expect('found' in result && result.preview).toContain('Context on the next page');
+    },
+  );
+
   it('uses file order for a title preview and refuses missing observation data', async () => {
     const client = fakeClient();
     const choice = { vault: loc.vault, note: loc.note };
