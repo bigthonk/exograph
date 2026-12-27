@@ -126,6 +126,15 @@ to `true`. Only current reviews affect the assessment. To reissue a
 superseded correction, preview and confirm it again. The note checksum in
 the new review gives it a distinct line ID even on the same day.
 
+If the calibration report changes, sync and read the revised report.
+Lookup shows `unknown` until the evidence can be verified. If the same
+reason and verdict still hold, preview the **same correction JSON** as
+the same writer. Check both the new citations and the `[supersedes]`
+pointer to your earlier review. Confirming appends both lines together.
+The earlier review stays visible with its original checksums. This only
+refreshes your own matching correction. Other writers, verdicts, reasons
+or source paths need separate review.
+
 The helper appends a cited `[contradiction]` pointing at the measurement.
 To contest a withdrawal, follow the same steps with `"verdict": "uphold"`,
 your reason and evidence, targeting the **original run**. This adds an
@@ -199,6 +208,6 @@ The tests use temporary homes and the binary above (or `exograph` on PATH).
 They include the [continuity crash question](../../eval/continuity/timeline.py#L52).
 Jonas saw a crash with the store off on just one phone. The reader recovers
 both reports and another writer's objection leaves the cause disputed.
-The benchmark tests withdraw one of two measurements, retry the correction,
-check conflicting reviews and hidden evidence, then compare answers after
-an index rebuild.
+The `Handoff` tests in [test_results.py](test_results.py) withdraw one of
+two measurements, retry the correction, refresh revised evidence and
+check conflicting reviews, hidden evidence and recovery after an index rebuild.

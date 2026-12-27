@@ -51,7 +51,7 @@ def validate_fields(data, fields):
 def validate_correction(data):
     validate_fields(data, {"line_id", "verdict", "reason", "sources"})
     if not isinstance(data["line_id"], str) or not re.fullmatch("[0-9a-f]{12}", data["line_id"]):
-        raise Stop("Give the measurement's 12-digit hexadecimal line ID.")
+        raise Stop("Give the measurement's line ID as 12 lowercase hexadecimal characters.")
     if not isinstance(data["verdict"], str) or data["verdict"] not in RELATIONS:
         raise Stop("Choose withdraw or uphold.")
     check_words([data["reason"]])
@@ -104,13 +104,19 @@ def draft(session, vault, note, data):
         raise Stop("A source is unavailable in this vault.")
     record = dict(data, revisions=pins)
     category = CATEGORY
+    replacements = []
     if "verdict" in data:
         category = RELATIONS[data["verdict"]]
         reviews = corrections_by_run(note["lines"])
         for line, prior, versions in reviews[data["line_id"]]:
-            if (not line.get("superseded_by") and recorded_actor(line) == session.chain[-1]
-                    and prior == data and versions == pins):
+            if (line.get("superseded_by") or recorded_actor(line) != session.chain[-1]
+                    or prior != data):
+                continue
+            if versions == pins:
                 raise Stop("Correction already recorded at " + line["loc"]["line_id"])
+            # Refresh only this writer's identical claim. The new review and
+            # its supersessions share the preview and one checksum-guarded append.
+            replacements.append(pointer(line["loc"]))
         # Even a same-day reissue needs a distinct line ID. Otherwise the old
         # supersession pointer would also resolve to the new correction (§4.4).
         record["reviewed_checksum"] = note["checksum"]
@@ -121,7 +127,11 @@ def draft(session, vault, note, data):
         raise Stop("This record exceeds the 2,000 character observation limit.")
     observation = dict(category=category, text=text, provenance="stated",
                        sources=[{"title": path} for path in data["sources"]])
-    args = dict(vault=vault, note=NOTE, observations=[observation])
+    observations = [observation]
+    for old in replacements:
+        observations.append(dict(observation, category="supersedes",
+                                 text=f"Rechecked this review against revised evidence {old}"))
+    args = dict(vault=vault, note=NOTE, observations=observations)
     if note is None:
         args["title"] = "Negative results"
     else:
@@ -302,7 +312,7 @@ def main():
             line = target(note["lines"] if note else [], data["line_id"])
             run, pins = decode(line)
             preview.update(run=run, revisions=pins, original_actor=line["author"]["actor"],
-                           by_original_writer=author_of_record(line) == args.actor, correction=data)
+                           correction=data)
         write = draft(session, args.vault, note, data)
         preview["note_append"] = write
         token = hashlib.sha256(json.dumps(preview, sort_keys=True).encode()).hexdigest()
@@ -312,7 +322,7 @@ def main():
             raise Stop("Confirmation does not match. Preview again.")
         reply = session.must("note_append", **write)
         if reply.get("unresolved"):
-            raise Stop("Correction appended with an unresolved pointer. Check the note before retrying.")
+            raise Stop("Saved with an unresolved pointer. Check the note before retrying.")
         return dict(vault=args.vault, note=NOTE, line_id=reply["written"][0]["line_id"])
 
 
