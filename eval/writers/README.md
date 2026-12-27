@@ -24,14 +24,68 @@ the same commands, such as the Rust rewrite (`cargo build --release -p exograph`
    reapply, still racing each other, until each has landed.
 2. **Two uncertain writes** in a race like that. One lands, but its writer never sees the
    answer. The other times out against a stopped server, and does not land. Neither writer
-   can tell which happened to it.
+   can tell which happened to it. These seven writers report on the same machine guard.
 3. **Seven notes, one writer each**, at once. All land on the first try.
-4. **Restart and rebuild.** A new server reads every note above. Then `index/` is deleted
-   and rebuilt, and another reads them again. Both must give the same answers.
+4. **Restart and rebuild.** Bob, another member of the floor team, reads every note above.
+   Then `index/` is deleted and rebuilt, and he reads them again through a new server.
+   Both the notes and the evidence below must give the same answers.
 5. **The control.** The writer whose answer was lost rereads for the new checksum, but
    sends again without looking whether its line is already there. The server accepts the
    line a second time, and the checks must report that and nothing else. (A repeat on the
    old checksum would only be told that it is stale.)
+
+## How many executions do seven reports establish?
+
+The usual run now grades this question separately from persistence. To try it with the
+portable binary and keep the synthetic root, run these commands from the repository root.
+Use a fresh directory for `--keep`. The evaluation uses a temporary home.
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+export EXOGRAPH=rattle/rust/target/debug/exograph
+python3 eval/writers/writers_test.py  # includes a live race when EXOGRAPH is set
+python3 eval/writers/run.py --binary "$EXOGRAPH" --notes 1 --out report.json --keep target/guard
+```
+
+| Writer | Report in [reports.md](reports.md) | Execution visible to Bob |
+|---|---|---|
+| cutting, drilling | bench and watch each cite job-17 | One pass |
+| welding, painting | digest copies bench, relay copies digest | The same pass |
+| packing | rerun cites job-18 | A separate failure |
+| assembly | rumour gives no origin | Unknown |
+| inspection | outside names a job without a visible receipt | Unknown |
+
+Welding loses the reply for the copy. Packing times out before the conflicting report
+lands. Each observation quotes a report and cites its message number in `Reports`
+(`m1` is the first JSON record). After retries, `origins.py` checks each quote against
+the cited source returned by `read`. Only landed reports enter the
+[reproduction checker](../../examples/reproduction-check/). It follows explicit links
+to [execution receipts](runs.md) within the claim. It gets no private receipt from the
+fixture builder. The evaluation checks that Bob's request for Alice's source gets
+`not_found` and never retries as Alice.
+
+In the two `independence` entries under `parts` in `report.json`, compare `authors` (7)
+and `known_authors` (5 with visible receipts) with `origins` (2). Both author counts
+overstate the number of executions. The fixture ledger in `origins.py` checks the
+attribution, copy links, results, original IDs and source locations independently.
+Follow each report's `observation` back to the race note and `loc` to its message.
+Under `comparisons`, `outcomes` cites both originals by vault, note, checksum and line.
+The same test and inputs produced a pass and a failure, so the comparison stays
+`disputed`. A missing receipt leaves `execution` null. It never supplies a failure.
+
+To inspect the original source records from the same reader's account, use the existing
+checker. It reads all supplied records, so it cannot by itself tell which writes landed.
+Expect exit 1 for the two unresolved reports. The writers evaluation expects those two
+unknowns and exits 0 when all checks pass.
+
+```sh
+python3 examples/reproduction-check/check.py --binary "$EXOGRAPH" --root target/guard/root \
+  --as person:bob --runs team/floor sources/runs.md --reports team/floor sources/reports.md
+```
+
+These synthetic IDs stand for separate executions. The exercise trusts those IDs and
+the recorded links. It cannot detect unreported copying, authenticate a runner or show
+statistical independence. Both jobs share a fixture and an assumption.
 
 ## The writer's rule
 

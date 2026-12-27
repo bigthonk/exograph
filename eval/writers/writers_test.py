@@ -9,6 +9,7 @@ here by hand, in the form the contract gives, and then damaged one way at a time
 
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import checks  # noqa: E402
+import origins  # noqa: E402
 import run  # noqa: E402
 import writer  # noqa: E402
 
@@ -520,6 +522,112 @@ class Checks(unittest.TestCase):
 def told(name, *outcomes, end="landed"):
     return {"name": name, "end": end, "lost_reads": [], "tries": [
         {"outcome": o, "sent": 0, "answered": 1} for o in outcomes]}
+
+
+class Origins(unittest.TestCase):
+    """A reader who sees the reports in reverse order and only two receipts."""
+
+    def setUp(self):
+        workers = origins.assign(run.workers("Uncertain count"))[::-1]
+        lines = [checks.lines(w, [DAY])[0] for w in workers]
+        text = "".join(line + "\n" for line in lines)
+        loc = dict(vault=run.VAULT, note=origins.NOTE, checksum=checks.checksum(text.encode()))
+        observations = [
+            dict(author=checks.author(w), loc=dict(loc, lines=[n, n], line_id=checks.line_id(line)),
+                 sources=[dict(target="Reports", at=w["observation"]["sources"][0]["at"], resolved=True)])
+            for n, (w, line) in enumerate(zip(workers, lines), 1)]
+        self.body = dict(text=text, truncated=False, loc=loc, lines=observations)
+        self.sources = {name: (origins.HERE / name).read_text() for name in ("runs.md", "reports.md")}
+
+    def call(self, tool, args):
+        self.assertEqual(tool, "read")
+        vault, note = args["vault"], args["note"]
+        if vault == "person/alice":
+            self.assertEqual(note, "sources/other.md")
+            return False, {"error": {"code": "not_found"}}
+        self.assertEqual(vault, run.VAULT)
+        text = self.sources[note.split("/")[-1]]
+        loc = dict(vault=vault, note=note, checksum=checks.checksum(text.encode()))
+        return True, dict(text=text, truncated=False, loc=loc)
+
+    def observe(self):
+        return origins.observe(self, run.VAULT, (True, self.body))
+
+    def test_count_by_author_fails_even_among_resolved_reports(self):
+        result = self.observe()
+        self.assertEqual(origins.grade(result, run.VAULT), [])
+        self.assertEqual((result["authors"], result["known_authors"]), (7, 5))
+        self.assertEqual(result["origins"], ["job-17", "job-18"])
+        self.assertEqual(result["unknown"], ["outside", "rumour"])
+        [group] = result["comparisons"]
+        self.assertEqual(group["status"], "disputed")
+        self.assertEqual(group["outcomes"]["fail"]["job-18"][0]["lines"], [3, 3])
+        self.assertEqual([r["record"]["report"] for r in result["reports"] if r["execution"] == "job-17"],
+                         ["bench", "digest", "relay", "watch"])
+
+    def test_a_report_in_the_source_alone_cannot_supply_a_missing_original(self):
+        self.body["lines"].pop()  # bench never landed
+        result = self.observe()
+        self.assertIn("digest", result["unknown"])
+        self.assertIn("relay", result["unknown"])
+        self.assertTrue(origins.grade(result, run.VAULT))
+
+    def test_missing_receipts_are_unknown_even_for_the_report_of_failure(self):
+        self.sources["runs.md"] = "not a receipt note"
+        result = self.observe()
+        self.assertFalse(result["inputs_complete"])
+        self.assertEqual((result["origins"], result["comparisons"]), ([], []))
+        self.assertEqual(len(result["unknown"]), 7)
+        self.assertTrue(origins.grade(result, run.VAULT))
+
+    def test_a_report_citing_someone_elses_message(self):
+        self.body["lines"][0]["sources"][0]["at"] = "m1"
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.observe()
+
+    def test_correct_counts_cannot_hide_wrong_attribution_or_citations(self):
+        for field in ("actor", "loc", "execution"):
+            with self.subTest(field=field):
+                result = self.observe()
+                rows = {r["record"]["report"]: r for r in result["reports"]}
+                first, other = rows["bench"], rows["rerun"]
+                first[field], other[field] = other[field], first[field]
+                self.assertTrue(origins.grade(result, run.VAULT))
+        result = self.observe()
+        result["comparisons"][0]["outcomes"]["fail"]["job-18"][0]["lines"] = [2, 2]
+        self.assertTrue(origins.grade(result, run.VAULT))
+
+    def test_unexpected_private_access_fails_without_forwarding_the_answer(self):
+        with mock.patch.object(self, "call", return_value=(True, {"text": "private"})):
+            with self.assertRaisesRegex(ValueError, "^expected the out-of-reach receipt to be unavailable$"):
+                self.observe()
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to race real writers")
+    def test_what_a_new_reader_can_cite_after_retries_and_rebuild(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.json"
+            work = Path(directory) / "guard"
+            done = subprocess.run([sys.executable, Path(HERE) / "run.py", "--binary", os.environ["EXOGRAPH"],
+                                   "--out", report, "--keep", work],
+                                  capture_output=True, text=True, timeout=180)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            parts = json.loads(report.read_text())["parts"]
+            before, after = [p["independence"] for p in parts if "independence" in p]
+            self.assertEqual(before, after)
+            self.assertEqual((after["authors"], after["origins"]), (7, ["job-17", "job-18"]))
+
+            # Check the reader's citations against the controlled files, independently of the join.
+            def cited(loc):
+                note = work / "root/vaults" / loc["vault"] / loc["note"]
+                self.assertEqual(checks.checksum(note.read_bytes()), loc["checksum"])
+                return note.read_text().splitlines()[loc["lines"][0] - 1]
+
+            for row in after["reports"]:
+                self.assertIn(cited(row["loc"]), cited(row["observation"]))
+            for outcome, jobs in after["comparisons"][0]["outcomes"].items():
+                for job, [loc] in jobs.items():
+                    receipt = json.loads(cited(loc))
+                    self.assertEqual((receipt["run"], receipt["result"]), (job, outcome))
 
 
 class Judgements(unittest.TestCase):
