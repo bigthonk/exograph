@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 EXAMPLES = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(EXAMPLES / name) for name in ("exploration", "decision-sensitivity")]
-import collect  # noqa: E402
+sys.path[:0] = [str(EXAMPLES / name) for name in
+                ("exploration", "investigations", "decision-sensitivity")]
 import investigate  # noqa: E402
 from what_if import Reader, why  # noqa: E402
 
@@ -27,6 +27,8 @@ class RegisterReader(Reader):
 
 
 def verified(server, args):
+    import collect
+
     def call(tool, params):
         ok, body, _ = server.call(tool, params)
         if not ok:

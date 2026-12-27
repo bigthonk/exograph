@@ -143,6 +143,12 @@ class Register(unittest.TestCase):
         self.assertEqual(report["finding"], self.finding)
         self.assertEqual(report["finding"]["counts"], [1, 2, 2])
         self.assertEqual(report["status"], "review proposed")
+        for view in (report, self.private):
+            self.assertTrue(view["disputed"])
+            control, = view["controls"]
+            self.assertTrue(control["conflicts"])
+            self.assertEqual(control["counts"], [1, 1, 1])
+            self.assertEqual(control["loc"]["vault"], impact.ORIGIN)
         mail, orders = report["reviews"]
         self.assertEqual([(r["project"], r["dependency"], r["status"]) for r in (mail, orders)],
                          [("team/mail", "indirect", "open"), ("team/orders", "direct", "open")])
@@ -306,3 +312,7 @@ class Register(unittest.TestCase):
         self.assertEqual(self.read([vault])["status"], "none recorded")
         self.fixture.note(vault, "extra.md", "Extra", "\n".join(lines))
         self.assertEqual(self.read([vault], code=1)["reviews"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,7 +19,9 @@ python3 -B -m unittest discover -v -s examples/result-impact
 
 The tests run the [retry investigation](../investigations/) from approval
 through acceptance in temporary homes, both with local records and with
-the [public exploration request](../exploration/). They extend the
+the [public exploration request](../exploration/). They also compare
+the private import with a [shared register](#review-from-the-shared-register-after-losing-the-executor)
+after deleting the executor home. They extend the
 [impact question](../../eval/impact/README.md) to an accepted finding
 shared by several projects. A direct-only check misses Mail. No account,
 model, network or deployed service is needed for the tests.
@@ -137,7 +139,9 @@ Only the owner can apply a change. The read starts no trial.
   give `incomplete` and no finding. A missing consumer copy or broken
   bridge can leave other supported paths visible with incomplete coverage.
 - The [collection limits](../exploration/README.md#limits-of-collection)
-  apply. The reader also searches Dock and each selected consumer for
+  apply. In register mode each tool call has a ten-second timeout,
+  including the policy reads. A timeout leaves coverage incomplete.
+  The reader also searches Dock and each selected consumer for
   unresolved `src:` citations, since a deleted premise may have no incoming
   edge. Even an unrelated broken citation or more than 100 matching lines
   in one vault can leave coverage incomplete. A removed citation with no
