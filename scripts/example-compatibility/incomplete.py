@@ -8,5 +8,7 @@ elif sys.argv[1:] == ["--help"]:
     print("Usage:\n  exograph call --root <dir> <tool>")
 elif sys.argv[1:2] == ["call"]:
     print("{}")
+elif sys.argv[1:] == ["codex-workflow", "--help"]:
+    sys.exit('exograph: unknown command "codex-workflow"')
 else:
     sys.exit(2)

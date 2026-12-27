@@ -1,4 +1,5 @@
 """Run with python3 scripts/example-compatibility/test_check.py -v."""
+import hashlib
 import io
 import json
 import os
@@ -17,8 +18,10 @@ FIXTURE = HERE / "incomplete.py"
 
 
 class Matrix(unittest.TestCase):
-    def matrix(self, *binaries, code=1, **env):
+    def matrix(self, *binaries, code=1, codex=False, **env):
         args = [arg for binary in binaries for arg in ("--binary", binary)]
+        if codex:
+            args.append("--codex-workflow")
         budget = 2 * check.PROBE_SECONDS + sum(case.seconds for case in check.CASES)
         result = subprocess.run(
             [sys.executable, "-B", HERE / "check.py", *args],
@@ -27,6 +30,103 @@ class Matrix(unittest.TestCase):
         self.assertEqual(result.returncode, code, result)
         self.assertEqual(result.stderr, b"")
         return json.loads(result.stdout)
+
+    def test_codex_missing_command_and_identity(self):
+        missing, partial = self.matrix(HERE / "missing", FIXTURE, codex=True)
+        self.assertIsNone(missing["binary_sha256"])
+        self.assertEqual(missing["results"][0]["status"], "missing_prerequisite")
+        self.assertEqual(partial["binary_sha256"], hashlib.sha256(FIXTURE.read_bytes()).hexdigest())
+        if (check.REPO / ".git").exists() and shutil.which("git"):
+            head = subprocess.check_output(["git", "-C", check.REPO, "rev-parse", "HEAD"])
+            self.assertEqual(partial["checkout_head"], head.decode().strip())
+        self.assertEqual(partial["results"], [
+            dict(workflow="codex-workflow", status="unavailable_command", step="codex-workflow")
+        ])
+
+    def test_codex_bad_help_and_registration_without_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "exograph"
+            binary.write_text(f"""#!{sys.executable}
+from pathlib import Path
+import os, sys
+assert "TOKEN" not in os.environ
+assert Path(os.environ["CODEX_HOME"]) == Path.home() / ".codex"
+if sys.argv[1:] == ["--version"]:
+    print("exograph 0.2.0")
+elif sys.argv[1:] == ["codex-workflow", "--help"] and Path({tmp!r}, "ready").exists():
+    print("  exograph codex-workflow check ROOT PERSON PROJECT")
+elif sys.argv[1] == "init" and Path({tmp!r}, "oversize").exists():
+    print("x" * 70000)
+else:
+    print("private diagnostic canary")
+""")
+            binary.chmod(0o700)
+            bad, = self.matrix(binary, codex=True, TOKEN="test")
+            self.assertEqual(bad["results"][0]["step"], "codex-workflow --help")
+            self.assertEqual(bad["results"][0]["status"], "incompatible_response")
+            (Path(tmp) / "ready").touch()
+            missing, = self.matrix(binary, codex=True, PATH=tmp)
+            self.assertIsNone(missing["checkout_head"])
+            self.assertEqual(missing["results"][0]["step"], "git")
+            self.assertEqual(missing["results"][0]["status"], "missing_prerequisite")
+            if shutil.which("git"):
+                report, = self.matrix(binary, codex=True, TOKEN="test", TMPDIR=tmp)
+                self.assertEqual(report["results"], [
+                    dict(workflow="codex-workflow", status="incompatible_response", step="registration")
+                ])
+                self.assertNotIn("canary", json.dumps([bad, report]))
+                self.assertEqual(sorted(os.listdir(tmp)), ["exograph", "ready"])
+                (Path(tmp) / "oversize").touch()
+                large, = self.matrix(binary, codex=True)
+                self.assertEqual(large["results"][0]["status"], "inconclusive")
+                self.assertTrue(large["results"][0]["step"].endswith("output limit"))
+
+    def test_codex_requires_explicit_confirmation(self):
+        with patch.object(check.shutil, "which", return_value="present"):
+            for result in [(0, ""), (1, "PASS"), (0, "recall"), (1, "recall")]:
+                with self.subTest(result=result), patch.object(check, "run", return_value=result):
+                    with self.assertRaises(check.Stop) as caught:
+                        check.smoke(check.CODEX, FIXTURE, ())
+                    self.assertEqual(caught.exception.status, "inconclusive")
+                    if result == (1, "recall"):
+                        self.assertEqual(caught.exception.step, "scripted recall unknown")
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live comparison")
+    @unittest.skipUnless(shutil.which("git"), "requires Git for the disposable project")
+    def test_codex_portable_uses_only_double_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "codex"
+            fake.write_text("#!/bin/sh\n: > \"$0.called\"\nexit 1\n")
+            fake.chmod(0o700)
+            report, = self.matrix(os.environ["EXOGRAPH"], code=0, codex=True,
+                                  HOME=tmp, CODEX_HOME=tmp, TMPDIR=tmp,
+                                  PATH=tmp + os.pathsep + os.environ["PATH"])
+            self.assertEqual(list(Path(tmp).iterdir()), [fake])
+            self.assertNotIn(tmp, json.dumps(report))
+            self.assertEqual(report["results"], [dict(workflow="codex-workflow", status="pass")])
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live comparison")
+    @unittest.skipUnless(shutil.which("git"), "requires Git for the disposable project")
+    def test_codex_unavailable_recall_is_unknown(self):
+        # Keep real init, profile, server probes and policy verification. Refuse
+        # only the scripted client's calls, which use the supplied executable.
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "refuse"
+            binary.write_text(f"""#!{sys.executable}
+import json, os, sys
+if sys.argv[1] != "serve":
+    os.execv({str(Path(os.environ["EXOGRAPH"]).resolve())!r}, sys.argv)
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" in request:
+        print(json.dumps(dict(jsonrpc="2.0", id=request["id"], result={{}})), flush=True)
+""")
+            binary.chmod(0o700)
+            report, = self.matrix(binary, codex=True, TMPDIR=tmp)
+            self.assertEqual(report["results"], [
+                dict(workflow="codex-workflow", status="inconclusive", step="scripted recall unknown")
+            ])
+            self.assertEqual(list(Path(tmp).iterdir()), [binary])
 
     def test_outer_timeout_allows_every_step_for_each_binary(self):
         done = subprocess.CompletedProcess([], 0, b"[]", b"")

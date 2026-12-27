@@ -12,7 +12,64 @@ Use a trusted checkout, Python 3.11+ on Linux or macOS and trusted executables.
 For the installed handoff, put Git, Claude Code (`claude`) and Codex (`codex`)
 on PATH. No account, model, live root or client credentials are needed. The
 client CLIs register or inspect settings in disposable homes. Python drives
-the tool calls.
+the tool calls. For [Codex project memory](../../examples/memory-workflow/clients/codex.md),
+run the separate check below even if all four default rows pass.
+
+## Can this binary set up the Codex workflow?
+
+Before choosing a policy in your own profile, run
+
+```sh
+python3 scripts/example-compatibility/check.py --codex-workflow --binary "$(command -v exograph)"
+```
+
+This selects just `codex-workflow`. It needs Git and the checkout, including
+the [offline Codex double](../../eval/codex_workflow/codex.py). The check
+gives the executable a temporary home and a PATH containing only Python,
+Exograph, Git and, for setup, the double. It never uses an installed Codex.
+Use a temporary directory with a simple path suitable for the project check.
+
+The JSON includes the executable's `binary_sha256` and the checkout's Git
+`checkout_head`. Either can be null if unavailable. HEAD identifies the
+revision, excluding local edits. Use a clean checkout and keep the binaries
+in place during the run. Version alone cannot distinguish these builds.
+
+- A separate `codex-workflow --help` probe checks the Cargo command omitted
+  from shared top-level help. An explicit unknown-command reply gives
+  `unavailable_command`. Broken or unexpected help gives `incompatible_response`.
+- An `incompatible_response` at `registration` means init or the initial
+  registration and server check failed. Later steps check the consented
+  `private policy`, project `scope` and `cleanup`. Removal must keep the
+  registration intact. The entire temporary profile is discarded after the run.
+- A pass requires the scripted [codex-workflow-1 journey](../../eval/codex_workflow/README.md).
+  Alice's Codex agent writes privately, corrects Monday to Friday and
+  recovers the exact revision in a fresh process. The journey also checks
+  refusal of a write to Bob's vault and rejects false receipts and lost writes.
+  If this sequence fails, `inconclusive` at `scripted recall unknown` means
+  the checker could not establish recall. Missing or inaccessible evidence
+  never proves a decision was absent. No broader access is tried.
+
+This tests neither real client prompt rendering nor autonomous model behavior.
+It uses the offline journey and a focused setup and removal check. The full
+evaluation also exercises policy changes, overrides and conflicting guidance.
+
+After the build and release staging steps below, compare all three in one run.
+The mixed result exits 1.
+
+```sh
+python3 scripts/example-compatibility/check.py --codex-workflow \
+  --binary "$EXOGRAPH" \
+  --binary target/release-check/exograph-v0.2.0-x86_64-unknown-linux-musl/exograph \
+  --binary scripts/example-compatibility/incomplete.py
+```
+
+| Linux x86-64 executable | Default four | Codex workflow |
+| --- | --- | --- |
+| Cargo debug 0.2.0 built from `a59db5da6` | All pass | Pass |
+| Published v0.2.0 musl | All pass | Unavailable command |
+| 0.0.0-fixture | See below | Unavailable command |
+
+Other releases and platforms were not measured for this check.
 
 ## What runs
 
@@ -32,7 +89,7 @@ An archive alone lacks the helper scripts.
 
 ## Reading the JSON
 
-Each array entry has the reported `version` (null if unavailable) and four
+Each default array entry has the reported `version` (null if unavailable) and four
 `results`. Look for your workflow and its first failing `step`. For example,
 `claude-code -> codex retrieval` means the first receiver failed to retrieve
 the expected correction. Open the linked workflow to reproduce that step.
@@ -61,7 +118,7 @@ If the checker stops a driver at the output limit, the partial output cannot
 establish which assertion failed. The report names the driver and limit.
 On systems without `waitid` and `WNOWAIT`, the checker stops the process group
 on interruption and leaves normal shutdown of descendants to the driver.
-Only PATH is inherited by the launched programs. Use absolute PATH entries.
+Only PATH is inherited by the default workflows. Use absolute PATH entries.
 Temporary homes and process group limits do not sandbox untrusted code.
 No hosted calls or configured remote repositories are tested. In particular,
 history here uses a root with no repositories.
