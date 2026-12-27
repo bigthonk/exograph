@@ -206,12 +206,40 @@ class Explanation(unittest.TestCase):
         self.assertEqual([item["reason"] for item in report["checks"]], ["missing_write"] * 2)
         self.assertEqual(report["next"], report["checks"][0]["next"])
 
+    def test_one_explicit_refusal_covers_both_roles_only_when_verified_for_each(self):
+        self.sign(self.first, "Deny")
+        self.record["rule"] = "any"
+        self.policy["principals"]["person:alice"]["roles"].append("safety")
+        self.second.update(reviewer="person:alice", receipt=self.first["receipt"])
+        report = self.explain()
+        self.assertEqual([item["reason"] for item in report["checks"]], ["denial"] * 2)
+        self.assertEqual(report["reason"], "explicit_denial")
+        self.second["expires"] = DAY
+        self.assertEqual(self.explain()["reason"], "hold")
+        self.record["rule"] = "all"
+        self.assertEqual(self.explain()["reason"], "explicit_denial")
+        kitchen.restore.log_file(self.root, "org", self.first["receipt"]["write_id"]).unlink()
+        self.assertEqual(self.explain()["reason"], "hold")
+        self.record["rule"] = "any"
+        self.assertEqual(self.explain()["reason"], "hold")
+
     def test_missing_arguments_print_only_usage(self):
         result = subprocess.run([sys.executable, "-I", "-B", HERE / "explain.py"],
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertTrue(result.stderr.startswith("usage:"))
+
+    def test_conflicting_votes_from_one_person_need_review(self):
+        self.sign(self.first)
+        self.policy["principals"]["person:alice"]["roles"].append("safety")
+        self.second["reviewer"] = "alice"
+        self.sign(self.second, "Deny")
+        for rule in ("any", "all"):
+            self.record["rule"] = rule
+            report = self.explain()
+            self.assertEqual(report["reason"], "hold")
+            self.assertIn("conflicting", report["condition"])
 
     def test_agent_roles_do_not_establish_direct_votes(self):
         self.sign(self.first)
@@ -359,6 +387,9 @@ class Explanation(unittest.TestCase):
         report = self.explain(read)
         self.assertEqual(before, files())
         shutil.rmtree(self.root / "index")
+        without_index = files()
+        self.assertEqual(self.explain(read), report)
+        self.assertEqual(without_index, files())
         self.assertEqual(self.explain(), report)
 
 

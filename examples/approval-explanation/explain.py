@@ -133,7 +133,16 @@ def current_vote(action, slot, principal, expected, today, line):
 def summarize(rule, checks, owners):
     yes = sum(item["reason"] == "approval" for item in checks)
     no = sum(item["reason"] == "denial" for item in checks)
-    if len(owners) != len(set(owners)):
+    shared = len(owners) != len(set(owners))
+    if shared and yes and no:
+        return finding("hold", "One owner has conflicting votes.",
+                       "Confirm which vote is current with the reviewer.")
+    # Independence is required for two approvals. A verified refusal only
+    # excludes the paths it covers, even when one person holds both roles.
+    if no == len(checks) or (rule == "all" and no):
+        return finding("explicit_denial", "An explicit refusal rules out each approval path.",
+                       "Check the cited refusal before reopening the decision.")
+    if shared:
         if rule == "all" and any(item["reason"] == "indirect" for item in checks):
             return finding("shared_owner", "The roles share an owner and include an agent.",
                            "Check for direct votes from two independent people.")
@@ -146,9 +155,6 @@ def summarize(rule, checks, owners):
                        "Check the surviving approval against the original proposal.")
     if yes == len(checks):
         return finding("supported", "All required approvals have matching evidence.", CONFIRM)
-    if no == len(checks) or (rule == "all" and no):
-        return finding("explicit_denial", "An explicit refusal rules out each approval path.",
-                       "Check the cited refusal before reopening the decision.")
     if yes:
         return finding("missing_second_vote", "Both votes are required. Only one can be verified.",
                        "Follow the check for the other vote.")

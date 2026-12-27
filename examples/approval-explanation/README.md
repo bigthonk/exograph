@@ -32,8 +32,9 @@ see in one authorized view. Never combine readers' answers.
    for example `delivery.md`. Actions start with a lowercase letter and use
    lowercase letters, digits and hyphens. Use a person's direct, stated
    `decision` with the exact words “Approve the delivery.” or “Deny the
-   delivery.”, substituting the action. Use the ordinary observation date
-   without an effective-date qualifier.
+   delivery.”, substituting the action. Use a full observation day
+   (`YYYY-MM-DD`) without an effective-date qualifier. A year or month
+   alone leaves validity unknown.
 2. At review time, protect each receipt **together with** the proposal
    digest it concerned. The vote text alone cannot identify a revision.
    Use the [decision-policy proposal](../decision-policy/README.md#verify-the-reviewer)
@@ -48,8 +49,10 @@ see in one authorized view. Never combine readers' answers.
    The sample below uses a stricter two-vote rule for delivery to illustrate
    the hold. The original kitchen drill uses `any` for delivery.
    Keep every required slot even when its receipt is
-   missing. Replace each available `null` receipt with its original JSON
-   object. Use one or two slots, `any` or `all`, canonical reviewer names
+   missing. Both receipts below are placeholders. Left as `null`, they
+   produce two `missing_receipt` checks on a complete read. For the lost-log
+   example, fill in **both** original receipt objects, including the one
+   whose log is now gone. Use one or two slots, `any` or `all`, canonical reviewer names
    or registered aliases, the required roles and the first UTC day each
    assignment is no longer valid. Two roles with the same owner cannot
    establish two independent votes.
@@ -127,7 +130,9 @@ both votes are required and the second log is lost, the report looks like this.
   line absent from the read, `missing_line` asks you to compare the two.
 - `supported` or `valid_alternative` describes the evidence only.
   `explicit_denial` requires an actual matching refusal on every path to
-  approval. A missing vote counts neither way. An incomplete or unreadable
+  approval. Under `any`, one person holding both roles can rule out both
+  paths only if the refusal verifies for each role. Conflicting votes by
+  that person require review. A missing vote counts neither way. An incomplete or unreadable
   view gives `unavailable` without exposing names or receipt contents.
 
 Exit 0 means a report was produced, including a hold or unavailable result.
