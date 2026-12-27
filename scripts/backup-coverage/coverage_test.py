@@ -51,7 +51,7 @@ class Coverage(unittest.TestCase):
         cls.binary = binary
         cls.original = work / "original"
         upstream = work / "upstream"
-        private, shared, anchor, head = fixture.seed(binary, cls.original, upstream)
+        private, shared, anchor, _ = fixture.seed(binary, cls.original, upstream)
         fixture.sync(binary, cls.original)
         links = fixture.call(binary, cls.original, "links", fixture.EVIDENCE)
         shutil.rmtree(upstream)
@@ -63,7 +63,6 @@ class Coverage(unittest.TestCase):
             "2026-12-20T11:30:00Z", shared, evidence=cls.shared_evidence, before_checksum=None,
         )
         cls.anchor = anchor
-        cls.head = head
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -430,6 +429,8 @@ class Coverage(unittest.TestCase):
         timing.write_text("# Timing\n")
         report_short = self.check(1)
         self.assertEqual(report_short["receipts"][1]["status"], "rewritten")
+        self.inventory_data["receipts"][1].pop("before_checksum")
+        self.assertEqual(self.check()["receipts"][1]["status"], "absent")
 
         # Pre-write backup of a note that already had ## Relations before Write 2 -> absent, not rewritten.
         live = self.work / "live_rel"
@@ -533,6 +534,14 @@ class Coverage(unittest.TestCase):
         self.assertIsNone(report["oldest_unrecovered"])
         self.inventory_data["receipts"].pop()
 
+        # A skipped source does not hide directly observed damage to a readable note.
+        timing = self.backup / "vaults/org/timing.md"
+        timing.write_text(timing.read_text().replace("earlier timer", "later timer"))
+        changed = self.check()
+        self.assertEqual(changed["rebuild"], "unverifiable")
+        self.assertEqual(changed["receipts"][1]["status"], "rewritten")
+        self.assertEqual(changed["receipts"][1]["checks"]["evidence"][0]["target"], "unverifiable")
+
         # Absent mirror makes code target unverifiable (not missing/partial).
         shutil.rmtree(self.backup)
         fixture.backup(self.original, self.backup)
@@ -597,6 +606,7 @@ class Coverage(unittest.TestCase):
         try:
             server.handshake()
             for args in ({"anchor": f"code://{fixture.REPO}/timer.py#minutes@{commit}"},
+                         {"repo": fixture.REPO, "path": "timer.py", "max_lines": 2000},
                          {"repo": fixture.REPO, "commit": commit}, fixture.SOURCE):
                 ok, _, _ = server.call("read", args)
                 self.assertTrue(ok)
@@ -625,6 +635,7 @@ class Coverage(unittest.TestCase):
         self.assertFalse(links["more"])
         ev = [e["to"] for e in links["edges"]]
         self.assertGreater(len(ev), 20)
+        self.assertIn({"repo": fixture.REPO, "path": "timer.py", "commit": commit}, ev)
         self.inventory_data = {
             "cutoff": "2026-12-20T12:00:00Z",
             "receipts": [make_receipt("2026-12-20T11:40:00Z", appended, evidence=ev)],
@@ -632,7 +643,7 @@ class Coverage(unittest.TestCase):
         report = self.check(0)
         self.assertEqual(report["counts"]["covered"], 1)
         self.assertCountEqual([e["kind"] for e in report["receipts"][0]["checks"]["evidence"]],
-                              ["code"] * 21 + ["commit", "note"])
+                              ["code"] * 22 + ["commit", "note"])
 
         # Shift line numbers by prepending a blank line -> relocated -> partial.
         long_note.write_text("\n" + long_note.read_text())
@@ -744,7 +755,7 @@ class Coverage(unittest.TestCase):
         self.check(2)
 
     def test_interruption_isolation_and_closed_stderr(self):
-        for name in ("credentials", "index", "lock"):
+        for name in ("credentials", "index", "lock", ".lock"):
             (self.backup / name).symlink_to(self.destination)
         marker = self.work / "ready"
         wrapper = self.work / "probe"

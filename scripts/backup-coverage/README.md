@@ -169,12 +169,15 @@ findings and `oldest_unrecovered` back to your private inventory.
 | --- | --- |
 | `covered` | `acknowledged_at <= cutoff`, the vault is in the caller's reach, and the note, all expected `(line, line_id)` references, full recorded author, write ID and every listed evidence link and target matched. |
 | `after_cutoff` | `acknowledged_at > cutoff`. Expected to fall outside this backup's recovery window; not queried against the backup and not counted as unrecovered. |
-| `absent` | `acknowledged_at <= cutoff`, vault rebuild succeeded, and the write is completely absent (the note is `not_found`, or none of its `line_id`s appear and the file matches its pre-write state or ends before the expected line numbers). |
+| `absent` | The vault rebuilt successfully and the in-window write is missing. The note may be missing, match the exact pre-write state or end before any observation from this write appears. An earlier write can still have the same `line_id`. |
 | `rewritten` | `acknowledged_at <= cutoff` and the note exists with altered content where the write belongs (an expected `line_id` is gone while its line position holds different non-structural content, or `before_checksum` was `null` and a different file exists at that path). |
 | `partial` | `acknowledged_at <= cutoff` and part of the write survived without in-place content rewrite, but one or more required pieces failed: missing/implicit author record, missing write ID, missing or changed essential evidence (including dropped cross-vault read logs), relocated line number, or only a subset of a multi-line write present. |
 | `unverifiable` | Missing data or access boundaries prevented a reliable verdict (for example, a vault outside the caller's reach, a missing mirror for code evidence, an incomplete vault rebuild with skipped unreadable/oversize files, or a truncated/cut read). Never treated as `absent` or `covered`. |
 
 ### Counts and `oldest_unrecovered`
+
+An incomplete rebuild prevents a clean exit. It can leave a missing target
+unverifiable even when a full read of another note directly shows a rewrite.
 
 - `counts.total == counts.in_window + counts.after_cutoff`
 - `counts.in_window == counts.covered + counts.absent + counts.partial + counts.rewritten + counts.unverifiable`
