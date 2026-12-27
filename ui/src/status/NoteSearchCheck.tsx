@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import type { Hit, ObsLine, ReadResult, SearchResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
@@ -20,6 +20,7 @@ const access =
   'Check the exact path and your access. A missing or inaccessible note can look the same. Try again after indexing.';
 const incomplete =
   'The server returned an incomplete answer. Check the note in Inspector or try a more specific phrase.';
+const unindexed = 'Notes have not been indexed yet.';
 const checksumPattern = /^sha256:[0-9a-f]{64}$/;
 
 function numbers(lines: number[]) {
@@ -31,11 +32,9 @@ function numbers(lines: number[]) {
   );
 }
 
-function explain(check: Check, read: ReadResult, checksum: string, search: Partial<SearchResult>) {
+// A null comparison means search did not supply a complete answer for this file.
+function compare(check: Check, read: ReadResult, checksum: string, search: Partial<SearchResult>) {
   const { vault, note, phrase } = check;
-  if (!search.vaults?.includes(vault)) return uncertain(access);
-  if (search.unindexed?.notes)
-    return uncertain('Notes have not been indexed yet. Try again after indexing.');
   const results: Partial<Hit>[] | undefined = search.hits;
   if (
     !results ||
@@ -45,7 +44,7 @@ function explain(check: Check, read: ReadResult, checksum: string, search: Parti
     search.skipped?.length ||
     search.match
   ) {
-    return uncertain(incomplete);
+    return null;
   }
   // A title has no span. A hit elsewhere in the same file says nothing about a paragraph.
   let title = false;
@@ -61,7 +60,7 @@ function explain(check: Check, read: ReadResult, checksum: string, search: Parti
       loc.note !== note ||
       !checksumPattern.test(loc.checksum)
     ) {
-      return uncertain(incomplete);
+      return null;
     }
     if (loc.checksum !== checksum) otherVersion = true;
     if (loc.lines) hits.add(loc.lines[0]);
@@ -69,7 +68,9 @@ function explain(check: Check, read: ReadResult, checksum: string, search: Parti
   }
 
   const text = textByLine(read);
-  const mismatch = <Mismatch check={check} checksum={checksum} />;
+  const mismatch = uncertain(
+    'The note and search results disagree. The index may be behind recent edits. Try again after indexing.',
+  );
   if (otherVersion || title !== noteTitle(text, note).includes(phrase)) return mismatch;
 
   const source = isSource(note);
@@ -160,23 +161,41 @@ function useNoteRead({ note, vault }: Check) {
   return { ...read, exact, checksum: exact && !short ? loc.checksum : undefined };
 }
 
-// Mount only after a complete search disagrees, so the reads bracket that search.
-function Mismatch({ check, checksum }: { check: Check; checksum: string }) {
+// Mount only after a complete search. Even agreeing hits can predate a save.
+function Verified({
+  check,
+  checksum,
+  children,
+}: {
+  check: Check;
+  checksum: string;
+  children: ReactNode;
+}) {
   const after = useNoteRead(check);
   if (after.loading) return <p>Checking whether the note changed…</p>;
   if (!after.checksum) {
-    return uncertain(
-      'We could not verify the note version after searching. Check the path and your access, then choose Check phrase again.',
+    const code = after.error?.code;
+    const reason =
+      code === 'not_indexed'
+        ? unindexed
+        : code === 'network' || code === 'internal'
+          ? 'Check your connection to the server.'
+          : 'Check the path and your access.';
+    return (
+      <p className="text-warning">
+        Could not verify the note version after searching. {reason} Choose Check phrase again to
+        retry.
+      </p>
     );
   }
   if (after.checksum !== checksum) {
-    return uncertain(
-      'The note changed during the check. Choose Check phrase again for the new version.',
+    return (
+      <p className="text-warning">
+        The note changed during the check. Choose Check phrase again for the new version.
+      </p>
     );
   }
-  return uncertain(
-    'The note and search results disagree. The index may be behind recent edits. Try again after indexing.',
-  );
+  return children;
 }
 
 function Result({ check }: { check: Check }) {
@@ -199,7 +218,7 @@ function Result({ check }: { check: Check }) {
 
   if (read.loading || search.loading) return <p>Checking the note and search index…</p>;
   if (read.error?.code === 'not_indexed' || search.error?.code === 'not_indexed') {
-    return uncertain('Notes have not been indexed yet. Try again after indexing.');
+    return uncertain(`${unindexed} Try again after indexing.`);
   }
   if (read.error?.code === 'network' || read.error?.code === 'internal') {
     return uncertain('The server could not return the note. Check your connection and try again.');
@@ -207,7 +226,15 @@ function Result({ check }: { check: Check }) {
   if (!read.data || !read.exact) return uncertain(access);
   if (!read.checksum) return uncertain(incomplete);
   if (!search.data) return uncertain('Search was unavailable. Check your access and try again.');
-  return explain(check, read.data, read.checksum, search.data);
+  if (!search.data.vaults?.includes(vault)) return uncertain(access);
+  if (search.data.unindexed?.notes) return uncertain(`${unindexed} Try again after indexing.`);
+  const comparison = compare(check, read.data, read.checksum, search.data);
+  if (!comparison) return uncertain(incomplete);
+  return (
+    <Verified check={check} checksum={read.checksum}>
+      {comparison}
+    </Verified>
+  );
 }
 
 const field = 'mt-1 h-9 w-full rounded-md border border-line-control bg-bg px-2 text-md text-fg';

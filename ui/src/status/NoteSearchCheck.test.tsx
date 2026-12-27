@@ -79,6 +79,7 @@ describe('Status explains the manual_edits controls', () => {
           limit: 200,
         },
       },
+      { tool: 'read', args: { vault, note, verbosity: 'detailed', max_lines: 2000 } },
     ]);
     expect(JSON.stringify([localStorage, sessionStorage, location.href])).not.toContain('marigold');
     expect(screen.getByLabelText('Exact phrase')).toHaveAttribute('autocomplete', 'off');
@@ -138,7 +139,7 @@ describe('Status explains the manual_edits controls', () => {
     fireEvent.click(button());
     expect(await screen.findByText(/No exact match.*version/)).toBeInTheDocument();
     expect(screen.getByText(/index.*behind/)).toBeInTheDocument();
-    expect(calls().map((call) => call.tool)).toEqual(['read', 'search']);
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
   });
 
   it('keeps spaces at both ends of a literal phrase', async () => {
@@ -179,36 +180,58 @@ describe('Status explains the manual_edits controls', () => {
     Object.assign(result, hits(source, 6, 10, 11));
     fireEvent.click(button());
     expect(await screen.findByText(/Source text hits.*6, 10, 11/)).toBeInTheDocument();
-    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read', 'read', 'search']);
+    expect(calls().map((call) => call.tool)).toEqual([
+      'read',
+      'search',
+      'read',
+      'read',
+      'search',
+      'read',
+    ]);
   });
 
-  it('checks the revision after a delayed search returns stale hits, then offers a fresh check', async () => {
-    let finish!: (result: SearchResult) => void;
-    const pending = new Promise<SearchResult>((resolve) => {
-      finish = resolve;
-    });
-    const current = read(note);
-    const calls = show(read(note), pending, current);
-    enter(note, 'marigold');
-    fireEvent.click(button());
-    await waitFor(() => expect(calls().map((call) => call.tool)).toEqual(['read', 'search']));
-    Object.assign(current, {
-      loc: { ...place(note), checksum: otherChecksum },
-      text: 'New text',
-      lines: [],
-    });
-    const old = hits(note, 10);
-    finish(old);
-    expect(await screen.findByText(/note changed.*Check phrase/i)).toBeInTheDocument();
-    expect(screen.queryByText(/disagree|index may be behind|No exact match/)).toBeNull();
-    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
-    expect(calls()[2]).toEqual(calls()[0]);
+  it.each([
+    ['matching hits', 'marigold', hits(note, 10, 11)],
+    ['missing hit', 'marigold', hits(note, 10)],
+    ['negative result', 'noon', hits(note)],
+  ] as const)(
+    'checks the revision after a delayed search returns a stale answer (%s)',
+    async (_, phrase, old) => {
+      let finish!: (result: SearchResult) => void;
+      const pending = new Promise<SearchResult>((resolve) => {
+        finish = resolve;
+      });
+      const current = read(note);
+      const calls = show(read(note), pending, current);
+      enter(note, phrase);
+      fireEvent.click(button());
+      await waitFor(() => expect(calls().map((call) => call.tool)).toEqual(['read', 'search']));
+      Object.assign(current, {
+        loc: { ...place(note), checksum: otherChecksum },
+        text: 'New text',
+        lines: [],
+      });
+      finish(old);
+      expect(await screen.findByText(/note changed.*Check phrase/i)).toBeInTheDocument();
+      expect(
+        screen.queryByText(/disagree|index may be behind|No exact match|Observation hits/),
+      ).toBeNull();
+      expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+      expect(calls()[2]).toEqual(calls()[0]);
 
-    Object.assign(old, empty);
-    fireEvent.click(button());
-    expect(await screen.findByText(/No exact match.*version/)).toBeInTheDocument();
-    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read', 'read', 'search']);
-  });
+      Object.assign(old, empty);
+      fireEvent.click(button());
+      expect(await screen.findByText(/No exact match.*version/)).toBeInTheDocument();
+      expect(calls().map((call) => call.tool)).toEqual([
+        'read',
+        'search',
+        'read',
+        'read',
+        'search',
+        'read',
+      ]);
+    },
+  );
 
   it('keeps a different search checksum visible when both reads agree', async () => {
     const result = hits(note, 10, 11);
@@ -225,7 +248,6 @@ describe('Status explains the manual_edits controls', () => {
   it.each([
     new ApiError(403, 'refused', 'secret'),
     new ApiError(404, 'not_found', 'secret'),
-    new ApiError(0, 'network', 'secret'),
     { ...read(note), vaults: [] },
     { ...read(note), loc: place('different.md') },
     { ...read(note), loc: { ...place(note), vault: 'eng' } },
@@ -241,6 +263,24 @@ describe('Status explains the manual_edits controls', () => {
       fireEvent.click(button());
       expect(await screen.findByText(/could not verify.*Check phrase/i)).toBeInTheDocument();
       expect(screen.queryByText(/disagree|index may be behind|No exact match|secret/)).toBeNull();
+      expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+    },
+  );
+
+  it.each([
+    [new ApiError(0, 'network', 'secret'), /could not verify.*connection.*Check phrase/i],
+    [
+      new ApiError(409, 'not_indexed', 'secret'),
+      /could not verify.*not been indexed.*Check phrase/i,
+    ],
+  ] as const)(
+    'explains verification errors without showing a negative result (%#)',
+    async (error, message) => {
+      const calls = show(read(note), empty, error);
+      enter(note, 'noon');
+      fireEvent.click(button());
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.queryByText(/No exact match|secret/)).toBeNull();
       expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
     },
   );
@@ -278,7 +318,7 @@ describe('Status explains the manual_edits controls', () => {
       finishRead(read(source));
       await pendingRead;
     });
-    expect(screen.queryByText(/Could not confirm|No exact match|Checking/)).toBeNull();
+    expect(screen.queryByText(/Could not|No exact match|Checking|note changed/)).toBeNull();
     expect(client.calls.filter((call) => call.tool !== 'status').map((call) => call.tool)).toEqual([
       'read',
       'search',
@@ -323,6 +363,7 @@ describe('Status explains the manual_edits controls', () => {
     { ...read(note), next: [12, 13] },
     { ...read(note), lines: [{ loc: place(note, 10), cut: true }] },
     { ...read(note), lines: [{ loc: { ...place(note, 10), cut: true } }] },
+    { ...read(note), truncated: undefined },
     { ...read(note), truncated: true },
     { ...read(note), cut: true },
   ])('does not send the phrase without a complete read of that path (%#)', async (answer) => {
