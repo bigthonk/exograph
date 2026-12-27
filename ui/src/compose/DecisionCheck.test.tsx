@@ -1,4 +1,12 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -7,6 +15,7 @@ import type { SearchResult } from '../api/generated';
 import { CaptureHost, requestCapture } from './capture';
 import { Composer } from './Composer';
 import { ALICE, fakeApi, fakeMemory, signedIn } from './testing';
+import { useComposer } from './useComposer';
 import { forgetVaultSources } from './useVaultSources';
 
 const words = 'Set the refund limit to $500';
@@ -115,6 +124,10 @@ it('capture-1 opens cited decisions from another topic without changing the draf
   fireEvent.keyDown(save, { key: 'Enter', ctrlKey: true });
   await screen.findByRole('dialog', { name: 'Memory saved' });
   expect(transport.appends()).toHaveLength(1);
+  expect(transport.appends()[0]?.args).toMatchObject({
+    title: 'Spending',
+    note: 'notes/spending.md',
+  });
   expect(transport.appends()[0]?.args.observations).toMatchObject([
     { text: words, unsourced: 'Budget meeting' },
   ]);
@@ -404,20 +417,37 @@ it('withdraws results when access changes and never sends an empty vault filter'
   expect(screen.queryByText('Same wording')).toBeNull();
   expect(screen.getByText(/No readable vault list/)).toBeVisible();
   expect(api.calls.filter((c) => c.tool === 'search')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('radio', { name: 'It is written in a source' }));
+  expect(screen.getByText(/source documents could not be listed/)).toBeVisible();
+  expect(screen.queryByText(/Listing the source documents/)).toBeNull();
+});
+
+it('keeps the usual save rules when no decision was opened', async () => {
+  const { switchSession, transport, sessionCheck } = await open();
+  switchSession({ ...ALICE, cut: true });
+  change('Topic', 'Spending');
+  change('Where or when was this said?', 'Budget meeting');
+  const save = screen.getByRole('button', { name: 'Save' });
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(save);
+  await screen.findByRole('dialog', { name: 'Memory saved' });
+  expect(sessionCheck).not.toHaveBeenCalled();
+  expect(transport.appends()).toHaveLength(1);
 });
 
 it('also offers the check for a new decision in the full composer', async () => {
   const { api, transport } = fakeMemory(seed);
-  render(
+  const onCancel = vi.fn();
+  const view = (session = ALICE) =>
     signedIn(
       <Composer
         request={{ kind: 'new', vault: 'person/alice', note: '', title: '', checksum: '' }}
         onDone={vi.fn()}
-        onCancel={vi.fn()}
+        onCancel={onCancel}
       />,
-      { api, transport, session: ALICE },
-    ),
-  );
+      { api, transport, session },
+    );
+  const { rerender } = render(view());
   change('Text', words);
   expect(screen.queryByRole('button', { name: 'Check related decisions' })).toBeNull();
   change('Category', 'decision');
@@ -425,6 +455,17 @@ it('also offers the check for a new decision in the full composer', async () => 
   expect(await screen.findByText('Same wording')).toBeVisible();
   change('Text', other);
   expect(screen.queryByText('Same wording')).toBeNull();
+  fireEvent.click(check());
+  const [button] = await screen.findAllByText('Open decision');
+  if (!button) throw new Error('Missing decision');
+  fireEvent.click(button);
+  expect(screen.getByRole('dialog', { name: 'Compare decisions' })).toBeVisible();
+  rerender(
+    view({ ...ALICE, caller: { ...ALICE.caller, actor: 'person:bob', chain: ['person:bob'] } }),
+  );
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(screen.queryByText(raw(other))).toBeNull();
+  expect(screen.queryByDisplayValue(other)).toBeNull();
   expect(transport.appends()).toHaveLength(0);
 });
 
@@ -441,6 +482,59 @@ async function compareInCapture() {
   fireEvent.click(button);
   return { ...memory, save, back: screen.getByRole('button', { name: 'Back to draft' }) };
 }
+
+it('rechecks the destination if an edit unmounts the open comparison', async () => {
+  const { save, sessionCheck, transport } = await compareInCapture();
+  change('What should be remembered?', other);
+  expect(screen.queryByRole('dialog', { name: 'Compare decisions' })).toBeNull();
+  await waitFor(() => expect(sessionCheck).toHaveBeenCalledOnce());
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
+  expect(screen.getByLabelText('What should be remembered?')).toHaveValue(other);
+  expect(transport.appends()).toHaveLength(0);
+});
+
+it('guards the write itself during comparison and before confirming a change', async () => {
+  const { api, transport, rival } = fakeMemory(seed);
+  vi.spyOn(api, 'session').mockResolvedValue(ALICE);
+  const vault = 'person/alice';
+  const note = 'notes/spending.md';
+  rival(vault, note, raw('Choose the budget'), 'Spending');
+  const { result } = renderHook(
+    () =>
+      useComposer({ kind: 'new', vault, note, title: 'Spending', checksum: '' }, (d) => ({
+        ...d,
+        category: 'decision',
+        text: words,
+        evidence: 'unsourced',
+        unsourced: 'Meeting',
+      })),
+    { wrapper: ({ children }) => signedIn(children, { api, transport, session: ALICE }) },
+  );
+  await waitFor(() => expect(result.current.phase).toBe('ready'));
+  act(() => {
+    result.current.decision.open();
+  });
+  await act(async () => {
+    await result.current.submit();
+  });
+  expect(transport.appends()).toHaveLength(0);
+  rival(vault, note, raw('Raise the budget'));
+  act(() => {
+    result.current.decision.back();
+  });
+  await waitFor(() => expect(result.current.decision.confirm).toBeDefined());
+  await act(async () => {
+    await result.current.submit();
+  });
+  expect(transport.appends()).toHaveLength(0);
+  act(() => {
+    result.current.decision.confirm?.();
+  });
+  await act(async () => {
+    await result.current.submit();
+  });
+  expect(transport.appends()).toHaveLength(1);
+});
 
 it('shows an intervening correction before allowing one save against the new revision', async () => {
   const { save, back, rival, transport, idOf } = await compareInCapture();

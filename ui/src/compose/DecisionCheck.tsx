@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { SearchResult } from '../api/generated';
@@ -183,6 +183,10 @@ export function DecisionCheck({
 
 function Lookup({ text, decision, field, busy }: ReviewProps & { text: string }) {
   const [index, setIndex] = useState<number>();
+  // An edit or permission change can remove this lookup while the form
+  // stays mounted. Return just as if the person had closed the dialog.
+  const onUnmount = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => onUnmount.current?.(), []);
   const api = useApi();
   const { vaults } = useReadySession();
   const [request, setRequest] = useState<{ api: typeof api; read: string[]; text: string }>();
@@ -228,6 +232,7 @@ function Lookup({ text, decision, field, busy }: ReviewProps & { text: string })
   }, [request]);
 
   const back = () => {
+    onUnmount.current = undefined;
     setIndex(undefined);
     setResult(undefined);
     setRequest(undefined);
@@ -288,6 +293,7 @@ function Lookup({ text, decision, field, busy }: ReviewProps & { text: string })
               <Button
                 disabled={busy}
                 onClick={() => {
+                  onUnmount.current = decision.back;
                   setIndex(i);
                   decision.open();
                 }}

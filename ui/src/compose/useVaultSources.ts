@@ -44,9 +44,10 @@ export function useVaultListing(
   const [tries, setTries] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const asked = JSON.stringify([vault, tries]);
+  const readable = session.vaults.read.includes(vault);
 
   useEffect(() => {
-    if (!session.vaults.read.includes(vault) || cache.get(session)?.has(vault)) return;
+    if (!readable || cache.get(session)?.has(vault)) return;
     const controller = new AbortController();
     api.get('graph', { vault }, { signal: controller.signal }).then(
       (graph) => {
@@ -68,12 +69,12 @@ export function useVaultListing(
     return () => {
       controller.abort();
     };
-  }, [api, session, vault, asked]);
+  }, [api, session, vault, asked, readable]);
 
-  const listing = cache.get(session)?.get(vault);
+  const listing = readable ? cache.get(session)?.get(vault) : undefined;
   return {
     ...(listing ?? NOTHING),
-    state: listing ? 'listed' : failed === asked ? 'failed' : 'loading',
+    state: listing ? 'listed' : !readable || failed === asked ? 'failed' : 'loading',
     retry: () => {
       setTries((n) => n + 1);
     },

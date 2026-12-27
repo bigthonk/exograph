@@ -29,7 +29,6 @@ Use **Save** or **Append** to write once, or **Cancel** to discard the draft.
 
 The draft stays in the open form for this signed-in person. Closing the
 form, switching callers, signing out or reloading the page discards it.
-Use the comparison's return control before leaving the page.
 
 ## Limits
 
@@ -52,3 +51,15 @@ Use the comparison's return control before leaving the page.
 - An incomplete check, timeout or error leaves the draft available. Try
   again with the same button. Even a completed check with no close matches
   cannot establish that the decision is unique.
+
+## Narrow-screen keyboard check
+
+After `ui/scripts/check-web.sh checks`, run this from the repository root
+with the same Chromium installation. It uses temporary local and hosted
+roots and checks focus, selection, a concurrent edit and one append at
+360 × 740.
+
+```sh
+EXOGRAPH_BIN="$PWD/target/portable/$(rustc --print host-tuple)/debug/exograph" \
+  node --experimental-strip-types ui/src/compose/decision-keyboard.mjs
+```
