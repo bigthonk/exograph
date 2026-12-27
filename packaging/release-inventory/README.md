@@ -43,8 +43,10 @@ archives, downloads files or changes installations.
 The release name and revision come from `candidate.json`. For each requested
 target the tool looks up `exograph-<name>-<target>.tar.gz` in `SHA256SUMS`.
 It takes the executable SHA-256 from `results/<target>.json` only if the
-name, revision, target and archive SHA-256 agree. These are the records
-written by [review.py](../../docs/launch/release-review/review.py).
+name, revision, target and archive SHA-256 agree.
+[review.py](../../docs/launch/release-review/review.py) reads the candidate
+and manifest and writes the per-target reports. Check its release decision
+separately. Byte equality says nothing about failed checks or release holds.
 Trust in the records comes from the operator. A checksum cannot authenticate
 its own source.
 
@@ -65,7 +67,8 @@ Exit 0 means all requested checks matched. Exit 1 flags a mismatch or a
 declared source. Exit 2 means incomplete evidence or invalid arguments and
 takes precedence over 1. Check every row. Inventory files and installer text
 must be UTF-8, at most 1 MiB each, with no links within the inventory.
-An explicitly named client symlink is followed. Use ordinary regular files.
+Explicit paths, including the inventory directory itself, can be symlinks.
+Use ordinary regular files for the components.
 
 ## Follow up
 
@@ -84,6 +87,6 @@ An explicitly named client symlink is followed. Use ordinary regular files.
   Check an already running or remote server separately through your authorized
   session. Local files cannot identify the process answering that session.
 
-Run `python3 -I packaging/release-inventory/test_reconcile.py -v` to reproduce
-the inspection with temporary homes, two synthetic local archives and no
-client installation.
+Run `python3 -I packaging/release-inventory/test_reconcile.py -v` for a
+synthetic exercise with temporary homes and local archives for all four
+targets. It requires no client installation or published assets.

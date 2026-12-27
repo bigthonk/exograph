@@ -14,6 +14,7 @@ import unittest
 COMMAND = Path(__file__).with_name("reconcile.py").resolve()
 X86 = "x86_64-unknown-linux-musl"
 ARM = "aarch64-unknown-linux-musl"
+MACS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 REV = "a" * 40
 NAME = "v1.2.3"
 
@@ -33,7 +34,7 @@ class Reconcile(unittest.TestCase):
         self.candidate.write_text(json.dumps(dict(name=NAME, revision=REV)))
         self.manifest = self.inventory / "SHA256SUMS"
         self.sums = []
-        for target in (X86, ARM):
+        for target in (X86, ARM, *MACS):
             data = f"#!/bin/sh\ntouch ran\necho exograph 1.2.3\n# {target}\n".encode()
             stem = f"exograph-{NAME}-{target}"
             archive = self.home / (stem + ".tar.gz")
@@ -89,6 +90,24 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(report["entries"][-1]["matching_assets"], [4])
         self.assertEqual(report["entries"][-1]["target"], X86)
 
+    def test_macos_targets_and_explicit_helper_link(self):
+        (self.home / "installer.py").write_text(f'REV = "{REV}"\n')
+        (self.home / "link").symlink_to("installer.py")
+        report = self.inspect(0, "--binary", MACS[0], MACS[0], "--binary", MACS[1], MACS[1],
+                              "--helper", "link")
+        self.assertEqual([r["status"] for r in report["entries"]],
+                         ["matched", "matched", "pin-match"])
+
+    def test_unknown_target_is_a_usage_error(self):
+        proc = subprocess.run(
+            [sys.executable, "-I", COMMAND, "--inventory", "review", "--binary", "../bad", X86],
+            cwd=self.home, env={"HOME": str(self.home), "PATH": os.defpath},
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("expected a release target", proc.stderr)
+        self.assertNotIn("../bad", proc.stderr)
+
     def test_absent_or_ambiguous_manifest(self):
         self.manifest.unlink()
         for text in (None, self.sums[1], self.sums[0] * 2, "invalid"):
@@ -106,6 +125,14 @@ class Reconcile(unittest.TestCase):
             path.write_text(json.dumps({**good, key: value}))
             report = self.inspect(2, "--asset", X86, X86, "--binary", ARM, ARM)
             self.assertEqual([r["status"] for r in report["entries"]], ["unknown", "matched"])
+
+    def test_duplicate_result_fields_or_oversized_record(self):
+        path = self.inventory / "results" / (X86 + ".json")
+        text = path.read_text()
+        for bad in ('{"binary_sha256":"other",' + text[1:], text + " " * 1048576):
+            path.write_text(bad)
+            report = self.inspect(2, "--binary", X86, X86)
+            self.assertEqual(report["entries"][0]["status"], "unknown")
 
     def test_declared_source_and_build(self):
         (self.home / "build").write_bytes(b"checkout build")
@@ -136,6 +163,13 @@ class Reconcile(unittest.TestCase):
                          ["unknown", "unknown", "unknown", "matched"])
 
     def test_inventory_does_not_follow_links(self):
+        for path in (self.manifest, self.inventory / "results" / (X86 + ".json")):
+            outside = self.home / path.name
+            path.rename(outside)
+            path.symlink_to(outside)
+            report = self.inspect(2, "--binary", X86, X86)
+            self.assertEqual(report["entries"][0]["status"], "unknown")
+            outside.replace(path)
         results = self.inventory / "results"
         results.rename(self.home / "outside-results")
         results.symlink_to("../outside-results")
