@@ -83,6 +83,11 @@ arguments. An empty list in a partial answer cannot rule out more paths.
   to current versions. Check dates, supersessions and code drift separately.
 - A missing or ambiguous line, missing origin, cycle, skipped inputs, changed
   checksum, failed or cut page or exhausted budget can leave an unknown.
+  `status` combines skips across all vaults the caller can read. Even a skip
+  in another readable vault leaves the result unknown because the server
+  does not identify which vault had the gap. Links omit titles, so the
+  comparison checks distinct target paths per relation and line ID.
+  Two titles for the same note can also leave a gap.
   A derived note cited as a whole must have just one observation. As in
   source lineage, hand-authored notes can cite derived reports, while
   `note_append` accepts source documents as `src` targets. The walk allows

@@ -105,11 +105,12 @@ class Graph:
         for problem in problems:
             self.gap(problem, loc)
         # Links omit titles. Two different notes can contain the same line ID.
-        # Count distinct declared targets before comparing IDs, as for endorsements.
+        # Compare distinct titles with distinct paths, ignoring repeated edges.
         pointers = {(p["type"], p["target"], p["line_id"]) for p in obs["pointers"]}
+        targets = {(e["name"], e["to"]["note"], e["to"]["line_id"]) for e in links
+                   if e.get("name") in ("endorses", "contradicts", "supersedes")}
         expected = sorted((kind, ident) for kind, _, ident in pointers)
-        actual = sorted((e["name"], e["to"]["line_id"]) for e in links
-                        if e.get("name") in ("endorses", "contradicts", "supersedes"))
+        actual = sorted((kind, ident) for kind, _, ident in targets)
         if expected != actual or any(not p["resolved"] for p in obs["pointers"]):
             self.gap("unresolved or missing pointer", loc)
 
@@ -160,7 +161,7 @@ class Graph:
             branch = path + [dict(via=via, loc=child["loc"] if child else target)]
             if child:
                 self.walk(child, branch)
-            elif via in ("src", "anchor"):
+            elif via == "anchor" or (via == "src" and target["note"].startswith("sources/")):
                 self.paths.append(branch)
             else:
                 self.gap("expected observation", loc)
@@ -169,6 +170,7 @@ class Graph:
 def compare(server, vault, decision, exclude):
     report = empty_report()
     graph = Graph(server, vault)
+    # status has no vault filter. Its skip counts cover all readable vaults.
     ok, status, _ = server.call("status", {})
     report["unknowns"] = graph.gaps
     if (not ok or why.was_cut(status) or status["server"].get("config_error")

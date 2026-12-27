@@ -25,6 +25,7 @@ class Replay(unittest.TestCase):
     def call(self, tool, args):
         self.assertIn(tool, ("status", "read", "links"))
         if tool == "status":
+            self.assertEqual(args, {})
             return True, {"server": {"vaults": ["org"]}, "vault": {"skipped": {}}}, 0
         self.assertEqual(args["vault"], "org")
         if args.get("direction") == "in":
@@ -83,6 +84,28 @@ class Replay(unittest.TestCase):
         report = self.compare()
         self.assertEqual(report["result"], "unknown")
         self.assertEqual(len(report["reviews"]), 1)
+
+        # A second edge to the same note with different metadata survives
+        # lineage's whole-edge deduplication. It cannot stand in for Twin.
+        edges.append(dict(edges[-1], by={"actor": "person:alex", "kind": "human"}))
+        self.assertEqual(self.compare()["result"], "unknown")
+        edges[-1]["to"] = dict(digest, note="twin.md")
+        self.assertEqual(self.compare()["result"], "support remains")
+
+    def test_empty_derived_read_cannot_become_a_source(self):
+        read = what_if.lineage.read
+
+        def empty_paper(server, target):
+            if target["note"] == "paper.md":
+                return None
+            return read(server, target)
+
+        with patch.object(what_if.lineage, "read", empty_paper):
+            report = self.compare()
+        self.assertEqual(report["result"], "unknown")
+        self.assertEqual(len(report["remaining"]), 2)
+        self.assertTrue(all(p[-1]["loc"]["note"].startswith("sources/")
+                            for p in report["lost"] + report["remaining"]))
 
     def test_continuity_lift_excluding_only_the_digest(self):
         report = self.compare()
@@ -218,6 +241,19 @@ class Portable(unittest.TestCase):
             self.assertIsNone(report["remaining"])
             self.assertIsNone(report["excluded"])
             self.assertEqual(len(report["reviews"]), 1)
+
+    def test_ambiguous_derived_note_is_not_an_origin(self):
+        self.seed(dispatch=("Dispatch", demo.NOTICE + "\n" + demo.VISIT))
+        report = self.run_case(1, exclude=("visit", demo.VISIT))
+        self.assertEqual(report["origins_before"], 1)
+        self.assertEqual(report["remaining"], [])
+        self.assertEqual(len(report["lost"]), 1)
+
+    def test_status_counts_skips_across_readable_vaults_only(self):
+        self.seed(**{"person/alex/large": ("Large", "x" * (8 * 1024 * 1024))})
+        report = self.run_case(1)
+        self.assertIn("index skipped inputs", {g["reason"] for g in report["unknowns"]})
+        self.assertEqual(self.run_case(actor="person:bob")["result"], "support remains")
 
     def test_only_incoming_stated_reasons_count(self):
         pointer = f"[[Route#^{demo.line_id(demo.CHOICE)}]]"
