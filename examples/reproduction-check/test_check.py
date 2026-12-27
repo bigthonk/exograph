@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock
@@ -17,6 +18,7 @@ import routes
 
 HERE = Path(__file__).resolve().parent
 CLAIM = "No steps on accessible routes"
+RETRY = "Saved copies after retry"
 
 
 def fixture(name):
@@ -25,6 +27,58 @@ def fixture(name):
 
 
 class Reproduction(unittest.TestCase):
+    def test_each_protocol_field_separates_groups_and_conflicts(self):
+        first, _ = fixture("retry.md")
+        for field in ("measurement_point", "retry_policy", "operation"):
+            with self.subTest(field=field):
+                row = first["record"]
+                self.assertFalse(check.valid(dict(row, **{field: ""}), True))
+                changed = dict(row, **{field: "other"})
+                other = dict(record=changed, loc={"note": "other.md"})
+                claims = check.group([first, other], [])
+                self.assertEqual(claims[RETRY]["conflicting_runs"], ["append"])
+                omitted = dict(row)
+                del omitted[field]
+                self.assertNotEqual(check.measurement(row), check.measurement(omitted))
+                pair = check.explain(claims, RETRY, "append", "append")
+                self.assertEqual(pair["status"], "unavailable")
+                changed.update(run="second", result="1")
+                claims = check.group([first, other], [])
+                self.assertEqual([c["status"] for c in claims[RETRY]["comparisons"]],
+                                 ["single", "single"])
+                pair = check.explain(claims, RETRY, "append", "second")
+                self.assertEqual(pair["differences"], {field: dict(left=row[field], right="other")})
+                self.assertEqual(pair["rerun"], dict(baseline="append", change_only=field,
+                                                     before=row[field], after="other"))
+                self.assertEqual(pair["left"]["locations"], [first["loc"]])
+                self.assertEqual(pair["right"]["locations"], [other["loc"]])
+
+    def test_missing_controls_do_not_become_differences(self):
+        first, second = fixture("retry.md")
+        del first["record"]["operation"]
+        del second["record"]["conditions"], second["record"]["unit"]
+        claims = check.group([first, second], [])
+        pair = check.explain(claims, RETRY, "append", "create")
+        self.assertEqual(pair["status"], "incomparable")
+        self.assertEqual(set(pair["differences"]), {"retry_policy", "measurement_point", "fixtures"})
+        self.assertEqual(pair["missing"], dict(operation=["left"], conditions=["right"],
+                                               unit=["right"]))
+        self.assertIsNone(pair["rerun"])
+        second["record"]["claim"] = "another claim"
+        pair = check.explain(check.group([first, second], []), RETRY, "append", "create")
+        self.assertEqual(pair["status"], "unavailable")
+
+    def test_one_control_at_a_time(self):
+        first, second = fixture("retry.md")
+        second["record"] = dict(first["record"], run="other", fixtures=["b", "a", "a"])
+        first["record"]["fixtures"] = ["a", "b"]
+        pair = check.explain(check.group([first, second], []), RETRY, "append", "other")
+        self.assertEqual(pair["status"], "consistent")
+        second["record"]["fixtures"] = ["z", "y"]
+        pair = check.explain(check.group([first, second], []), RETRY, "append", "other")
+        self.assertEqual(pair["rerun"], dict(baseline="append", change_only="fixtures",
+                                             before=["a", "b"], after=["b", "y"]))
+
     def test_cedar_departure(self):
         # Adapt Cedar's statements to readings of one timetable. The
         # endorsement points to a reading and supplies no new measurement.
@@ -50,6 +104,24 @@ class Reproduction(unittest.TestCase):
         self.assertEqual([r["record"]["report"] for r in group["reports"]], reviews)
         self.assertEqual(comparison["outcomes"], {
             "13:00": {"c1": [{"note": "c1"}]}, "14:00": {"c2": [{"note": "c2"}]}})
+
+        # Can the two selected readings be called a contradiction? The
+        # legacy receipts alone leave the reading protocol unspecified.
+        pair = check.explain({"Cedar": group}, "Cedar", *current)
+        self.assertEqual(pair["status"], "unknown")
+        missing = ("operation", "retry_policy", "measurement_point", "conditions")
+        self.assertEqual(pair["missing"], {field: ["left", "right"] for field in missing})
+        for row in runs.values():
+            row["record"].update(operation="read timetable", retry_policy="none",
+                                 measurement_point="published departure", conditions=[])
+        pair = check.explain(check.group(runs.values(), reports), "Cedar", *current)
+        self.assertEqual(pair["status"], expected)
+        self.assertEqual(pair["distinct_runs"], 2)
+        self.assertEqual(pair["differences"], {})
+        self.assertEqual(pair["missing"], {})
+        self.assertIsNone(pair["rerun"])
+        self.assertEqual(pair["left"], dict(run="c1", result="13:00", locations=[{"note": "c1"}]))
+        self.assertEqual(pair["right"], dict(run="c2", result="14:00", locations=[{"note": "c2"}]))
 
     def test_conflict_survives_copies_and_input_order(self):
         # Keep just the first pass, changed revision and contrary rerun.
@@ -168,6 +240,7 @@ class Reproduction(unittest.TestCase):
         # Another model reports the same job directly and disagrees.
         reports[2]["record"].update(run="job-17", model="Wren", result="fail")
         duplicate = fixture("runs.md")[0]
+        duplicate["loc"]["note"] = "mirror.md"
         duplicate["record"]["fixtures"].reverse()
         group = check.group([runs[0], duplicate], reports[:3])[CLAIM]
         self.assertEqual(group["executions"], ["job-17"])
@@ -175,6 +248,11 @@ class Reproduction(unittest.TestCase):
         self.assertEqual(group["repeated_reports"], {"job-17": ["bench", "digest", "rerun"]})
         self.assertEqual([r["agrees_with_run"] for r in group["reports"]], [True, True, False])
         self.assertEqual(group["reports"][2]["kind"], "report")
+        pair = check.explain({CLAIM: group}, CLAIM, *(r["execution"] for r in group["reports"][:2]))
+        self.assertEqual(pair["status"], "same execution")
+        self.assertEqual(pair["distinct_runs"], 1)
+        self.assertCountEqual(pair["left"]["locations"], [runs[0]["loc"], duplicate["loc"]])
+        self.assertIsNone(pair["rerun"])
 
         runs[1]["record"].update(run="job-17", result="fail")
         group = check.group(runs, reports)[CLAIM]
@@ -271,6 +349,65 @@ class Reproduction(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for portable server checks")
 class Portable(unittest.TestCase):
+    def test_retry_comparison_cites_each_side(self):
+        binary = Path(os.environ["EXOGRAPH"]).resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {"HOME": directory, "PATH": os.environ["PATH"]}
+            routes.seed(binary, root, env)
+            data = (HERE / "retry.md").read_bytes()
+            (root / "vaults/org/sources/retry.md").write_bytes(data)
+            subprocess.run([binary, "sync", "--root", root, "--no-fetch"],
+                           env=env, check=True, stdout=subprocess.DEVNULL)
+            cmd = [sys.executable, HERE / "check.py", "--binary", binary, "--root", root,
+                   "--as", "person:alex", "--runs", "org", "sources/retry.md",
+                   "--compare", RETRY, "append", "create"]
+            output = json.loads(subprocess.check_output(cmd, env=env))
+            self.assertTrue(output["complete"])
+            pair = output["pair"]
+            self.assertEqual(pair["status"], "incomparable")
+            self.assertEqual(pair["distinct_runs"], 2)
+            self.assertEqual(pair["missing"], {})
+            self.assertEqual(pair["differences"], {
+                "operation": dict(left="note_append", right="exclusive file create"),
+                "retry_policy": dict(left="refresh checksum then retry once",
+                                     right="retry same create once"),
+                "measurement_point": dict(left="after index rebuild",
+                                          right="after closing and reopening the file"),
+                "fixtures": dict(left=["disposable note v1"], right=["disposable file v1"])})
+            self.assertEqual(pair["rerun"], dict(
+                baseline="append", change_only="measurement_point", before="after index rebuild",
+                after="after closing and reopening the file"))
+            for side, run, result, line in [("left", "append", "2", 3), ("right", "create", "1", 4)]:
+                loc = dict(vault="org", note="sources/retry.md", lines=[line, line],
+                           checksum="sha256:" + hashlib.sha256(data).hexdigest())
+                self.assertEqual(pair[side], dict(run=run, result=result, locations=[loc]))
+                receipt = json.loads(data.splitlines()[line - 1])
+                for field, values in pair["differences"].items():
+                    self.assertEqual(values[side], receipt[field])
+
+            # A missing selection alone makes the answer partial.
+            result = subprocess.run(cmd[:-1] + ["absent"], capture_output=True, env=env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            partial = json.loads(result.stdout)
+            self.assertTrue(partial["inputs_complete"])
+            self.assertFalse(partial["complete"])
+            self.assertEqual(partial["pair"]["status"], "unavailable")
+
+            # The notes can be readable and both IDs resolved but one control missing.
+            incomplete = data.replace(b'"operation":"note_append",', b'')
+            (root / "vaults/org/sources/retry.md").write_bytes(incomplete)
+            subprocess.run([binary, "sync", "--root", root, "--no-fetch"],
+                           env=env, check=True, stdout=subprocess.DEVNULL)
+            result = subprocess.run(cmd, capture_output=True, env=env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            partial = json.loads(result.stdout)
+            self.assertTrue(partial["inputs_complete"])
+            self.assertFalse(partial["complete"])
+            self.assertEqual(partial["pair"]["missing"], {"operation": ["left"]})
+            self.assertEqual(partial["pair"]["status"], "incomparable")
+            self.assertIsNone(partial["pair"]["rerun"])
+
     def test_dispute_requires_visible_receipts(self):
         binary = Path(os.environ["EXOGRAPH"]).resolve()
         with tempfile.TemporaryDirectory() as directory:
@@ -280,12 +417,15 @@ class Portable(unittest.TestCase):
 
             def read(actor):
                 cmd = routes.command(binary, root, actor, conflict=True)
+                cmd.extend(["--compare", CLAIM, "job-17", "job-20"])
                 result = subprocess.run(cmd, capture_output=True, text=True, env=env)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(result.stderr, "")
                 return result.stdout
 
             full, hidden = read("person:alex"), read("person:bob")
+            self.assertEqual(json.loads(full)["pair"]["status"], "unknown")
+            self.assertEqual(json.loads(hidden)["pair"]["status"], "unavailable")
             group = json.loads(full)["claims"][CLAIM]
             disputed, revised = group["comparisons"]
             self.assertEqual(disputed["status"], "disputed")
