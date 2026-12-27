@@ -26,11 +26,36 @@ def require(condition):
         raise why.CannotInspect("incomplete evidence")
 
 
+def imported(state, view):
+    """The importer binds the request, public premises and build before reporting."""
+    require(view["status"] == "complete")
+    finding, = view["observations"]
+    request = view["request"]
+    receipt = finding["result"]
+    ref, = receipt["result_refs"]
+    require(re.fullmatch("[0-9a-f]{32}", ref)
+            and receipt["request_id"] == request["id"]
+            and receipt["attempt_id"] == request["id"] + ":1"
+            and receipt["outcome"] in investigate.ASSESSMENTS)
+
+    # The report treats acceptance as truthy. Require the exact persisted grant
+    # and one successful attempt, including a literal true and a null error.
+    path = state / ("import-" + investigate.digest(request["id"]))
+    ledger = json.loads(path.read_bytes(), object_pairs_hook=investigate.unique)
+    attempt = dict(id=receipt["attempt_id"], ref=ref, counts=finding["counts"],
+                   accepted=True, error=None)
+    expected = dict(request=request, approval=view["proposal"], attempts=[attempt])
+    require(investigate.canonical(ledger) == investigate.canonical(expected))
+    return finding
+
+
 def accepted(args):
-    """Resolve the opaque reference against the same locked ledger as investigate read."""
+    """Resolve the result against the same locked ledger as investigate read."""
     with (args.state / ".lock").open("r") as lock:
         fcntl.flock(lock, fcntl.LOCK_SH)
         view = investigate.cycle(args, None)
+        if args.import_request is not None:
+            return imported(args.state, view)
     require(view["status"] == "human review")
     history = view["observations"]
     last = history[-1]
@@ -89,12 +114,21 @@ def control(obs, text, counts):
     return dict(loc=obs["loc"], counts=measured, conflicts=measured != counts)
 
 
-def premise(server, obs, today):
+def premise(server, obs, today, report):
     """Follow historical premises too. A correction does not retire their consumers."""
     loc = obs["loc"]
     note = {k: loc[k] for k in ("vault", "note", "checksum")}
-    # A citation to a whole derived note must identify just this observation.
-    require(lineage.read(server, note) == obs)
+    body = why.page(server, "read", dict(vault=loc["vault"], note=loc["note"],
+                                         verbosity="detailed", max_lines=2000))
+    require(not body["truncated"] and all(body["loc"][k] == v for k, v in note.items())
+            and obs in body["lines"])
+    if len(body["lines"]) != 1:
+        # A whole-note citation may refer to another line. Imported requests
+        # keep possible consumers visible for review without claiming certainty.
+        require("ambiguous_premises" in report)
+        report["status"] = "incomplete"
+        if loc not in report["ambiguous_premises"]:
+            report["ambiguous_premises"].append(loc)
     changes = []
     if not lineage.current(obs, today):
         for replacement in obs.get("superseded_by", []):
@@ -149,7 +183,7 @@ def dependencies(server, root, report, today):
                     if lineage.current(obs, today):
                         report["controls"].append(control(obs, text, report["finding"]["counts"]))
                 elif vault != ORIGIN and kind == "premise":
-                    note, updates = premise(server, obs, today)
+                    note, updates = premise(server, obs, today, report)
                     todo.append((note, path + [loc], changes + updates))
                 elif (vault != ORIGIN and kind == "decision" and obs["provenance"] == "stated"
                       and lineage.current(obs, today)):
@@ -175,6 +209,8 @@ def trace(server, args):
         today = date.today().isoformat()
         report = dict(finding=finding, reviews=[], controls=[], withdrawals=[],
                       status="incomplete" if skipped else "complete")
+        if args.import_request is not None:
+            report["ambiguous_premises"] = []
         report["origin"] = source(server, ORIGIN, finding)
         for vault in [ORIGIN, *sorted(set(args.project))]:
             try:
@@ -199,6 +235,9 @@ def trace(server, args):
         steps = ["Ask the owner to recheck the cited assumptions before relying on this policy."]
         if incomplete:
             steps.append("Resolve missing evidence before drawing a conclusion.")
+        if any(loc in path for loc in report.get("ambiguous_premises", [])
+               for path in [review["path"], *review["other_paths"]]):
+            steps.append("Confirm which line the ambiguous premise citation refers to.")
         if report["revoked"] or review["project"] in withdrawals:
             steps.append("Seek independent support for the withdrawn finding.")
         if report["disputed"]:
@@ -212,20 +251,28 @@ def trace(server, args):
 def investigation_args(parser):
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
-    parser.add_argument("--records", type=Path, default=EXAMPLES / "investigations/records.json")
-    parser.add_argument("--result", required=True)
+    parser.add_argument("--records", type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--result", help="accepted local result reference")
+    source.add_argument("--import-request", type=Path, metavar="FILE",
+                        help="resolve the accepted result of the public exploration request")
     parser.set_defaults(command="read")
+    args = parser.parse_args()
+    args.binary = args.binary.absolute()
+    if args.import_request is not None and args.records is not None:
+        parser.error("--records requires --result")
+    if args.result is not None and args.records is None:
+        args.records = EXAMPLES / "investigations/records.json"
+    return args
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    investigation_args(parser)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="parents", action="append", default=[])
     parser.add_argument("--project", action="append", required=True, metavar="VAULT")
-    args = parser.parse_args()
-    args.binary = args.binary.absolute()
+    args = investigation_args(parser)
     if ORIGIN in args.project or len(args.project) > MAX_PROJECTS:
         parser.error("choose up to eight consumer vaults outside team/dock")
     report = trace(Reader(args), args)

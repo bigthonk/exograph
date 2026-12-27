@@ -82,10 +82,8 @@ class Fixture:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    impact.investigation_args(parser)
     parser.add_argument("--revoke", action="store_true")
-    args = parser.parse_args()
-    args.binary = args.binary.absolute()
+    args = impact.investigation_args(parser)
     try:
         finding = impact.accepted(args)
     except impact.UNAVAILABLE:
@@ -99,8 +97,12 @@ def main():
         subprocess.run([args.binary, "sync", "--root", home, "--no-fetch"],
                        env=env, check=True, stdout=subprocess.DEVNULL)
         command = [sys.executable, "-B", Path(__file__).with_name("impact.py"),
-                   "--binary", args.binary, "--state", args.state, "--records", args.records,
-                   "--result", args.result, "--root", home, "--as", "person:alex"]
+                   "--binary", args.binary, "--state", args.state, "--root", home,
+                   "--as", "person:alex"]
+        if args.import_request is not None:
+            command.extend(["--import-request", args.import_request])
+        else:
+            command.extend(["--records", args.records, "--result", args.result])
         for project in PROJECTS:
             command.extend(["--project", project])
         return subprocess.run(command, env=env).returncode
