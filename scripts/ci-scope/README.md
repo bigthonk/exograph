@@ -89,19 +89,27 @@ the workflow, its outputs or the required checks.
   those tests still skips its unit tests and other full-suite consumers.
 - It recognizes `include!`, `include_str!` and `include_bytes!` with
   source-relative literal or raw strings, and
-  `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`. The two UI asset modules
+  `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`. The scan follows nested
+  `include!` code even outside those directories. The other two macros
+  embed data, so their inputs are checked without parsing them as Rust.
+  The two UI asset modules
   include a generated `ui/dist/embed.rs` supplied by both Web paths.
 - In `build.rs` or a script named by `package.build`, it checks literal
   `cargo:rerun-if-changed=` and `cargo::rerun-if-changed=` strings,
   `read`, `read_to_string`, `File::open`, `read_dir` and `glob` calls.
+  This includes code brought into the script by `include!` and file
+  modules such as `mod helper;` (`helper.rs` or `helper/mod.rs`) or
+  `#[path = "tools/helper.rs"] mod helper;`. Cargo directives can be
+  separated by newlines or by `\n` in a regular string.
   Paths start at the package directory. Directories include all tracked
   descendants. Globs match tracked files component by component using
   case-sensitive Python `fnmatch` rules, including dotfiles. A whole
   `**` matches zero or more components.
 
 This is a static scan. It can count disabled code or unused files. It does
-not resolve the module graph, nested comments, macro expansion, arbitrary
-Rust expressions, build helpers, runtime reads, Cargo packaging patterns,
+not resolve the full module graph (including inline module scopes),
+nested comments, macro expansion, arbitrary Rust expressions, build
+dependencies in other crates, runtime reads, Cargo packaging patterns,
 Bazel or Web dependencies. Recognized calls with computed or escaped paths
 give incomplete results. Other spellings can go undetected. Review new
 build mechanisms and changes to package or job layout separately.

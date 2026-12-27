@@ -117,6 +117,7 @@ class Audit(unittest.TestCase):
             fn main() {
                 File::open("input.txt").unwrap().read_to_string(&mut String::new()).unwrap();
                 let _ = File::open("input.txt").unwrap().read(&mut [0; 4]);
+                let _ = Read::read(&mut File::open("input.txt").unwrap(), &mut [0; 4]);
             }
         ''')
         self.commit()
@@ -171,6 +172,58 @@ cargo::rerun-if-changed=README.md");
         self.commit()
         self.assertIn("cargo/helper.rs", self.audit(1))
 
+    def test_nested_includes_outside_source_roots(self):
+        self.write("src/lib.rs", '''
+            include!("../share/blob.rs");
+            const DATA: &str = include_str!("../share/data.rs");
+        ''')
+        self.write("share/data.rs", 'include!("missing.rs");')
+        self.write("share/blob.rs", 'include!("inner/code.rs");')
+        self.write("share/inner/code.rs", '''
+            const A: &str = include_str!(/* copy */ "../../README.md");
+            const B: &[u8] = include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"), "/site/text",
+            ));
+        ''')
+        self.write("site/text", "example")
+        self.commit()
+        report = self.audit(1)
+        for name in ("README.md", "site/text", "share/inner/code.rs"):
+            self.assertIn(name, report)
+
+    def test_build_helper_modules_and_included_code(self):
+        self.write("build.rs", 'mod helper;\nfn main() { helper::watch(); }')
+        self.write("helper.rs", '''
+            mod inner;
+            pub fn watch() {
+                inner::watch();
+                let _ = std::fs::read_to_string("README.md");
+            }
+        ''')
+        self.write("helper/inner/mod.rs", 'include!("../../shared.rs");')
+        self.write("shared.rs", r'''pub fn watch() {
+            println!("cargo:rerun-if-env-changed=FOO\ncargo:rerun-if-changed=docs/GUIDE.md");
+            let _ = std::path::Path::new("site").read_dir();
+        }''')
+        self.write("docs/GUIDE.md", "example")
+        self.write("site/page", "example")
+        self.commit()
+        report = self.audit(1)
+        for name in ("README.md", "helper.rs", "shared.rs", "docs/GUIDE.md", "site/page"):
+            self.assertIn(name, report)
+        self.git("rm", "-q", "helper/inner/mod.rs")
+        self.commit()
+        self.assertIn("inner", self.audit(2))
+
+    def test_build_context_follows_path_attribute_and_is_separate_from_library(self):
+        self.write("build.rs", '#[path = "src/common.rs"] mod helper;\nfn main() {}')
+        self.write("src/common.rs", 'fn run() { let _ = std::fs::read("README.md"); }')
+        self.commit()
+        self.assertIn("README.md", self.audit(1))
+        self.write("build.rs", 'fn main() {}')
+        self.commit()
+        self.audit(0)
+
     def test_custom_script_uses_package_not_script_directory(self):
         package = "docs/audits/harness/2026-12-p1-props"
         self.write(f"{package}/Cargo.toml", '[package]\nname = "props"\nbuild = "tools/gen.rs"')
@@ -185,6 +238,16 @@ cargo::rerun-if-changed=README.md");
         self.assertIn("consumer props", report)
         self.assertIn("tools/gen.rs", report)
         self.assertIn("README.md", report)
+        self.write(f"{package}/tools/gen.rs", "mod helper;\nfn main() { helper::run(); }")
+        self.write(f"{package}/tools/helper.rs", '''
+            pub fn run() {
+                println!("cargo:rerun-if-changed=../../../../README.md");
+            }
+        ''')
+        self.commit()
+        report = self.audit(1)
+        self.assertIn("consumer props", report)
+        self.assertIn("tools/helper.rs", report)
 
     def test_partial_results_keep_known_gaps(self):
         self.write("build.rs", '''

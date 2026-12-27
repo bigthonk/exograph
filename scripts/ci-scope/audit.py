@@ -1,6 +1,7 @@
 """Check which Cargo inputs could change alone without running their consumer."""
 
 import argparse
+from collections import deque
 from fnmatch import fnmatchcase
 import io
 import os
@@ -112,13 +113,23 @@ def consumers(files):
 
 # Skip comments and strings containing sample code. Scan only the small set of
 # expressions below, without running build scripts or expanding arbitrary macros.
-STRING = r'r(?P<hashes>#{0,255})".*?"(?P=hashes)|"(?:[^"\\]|\\.)*"'
+def string_pattern(group):
+    # Each raw string needs a distinct backreference for the matching hashes.
+    return rf'r(?P<{group}>#{{0,255}})".*?"(?P={group})|"(?:[^"\\]|\\.)*"'
+
+
+STRING = string_pattern("hashes")
+COMMENT = r'//[^\n]*|/\*.*?\*/'
 TOKEN = re.compile(
-    rf'//[^\n]*|/\*.*?\*/|{STRING}|'
+    rf'{COMMENT}|{STRING}|'
     r"""'(?:\\.|[^'\\\n])'|"""
-    r'(?P<embed>\binclude(?:_str|_bytes)?\s*!\s*[\[({])|'
-    r'\.\s*read(?:_to_string)?\s*\(|'  # Read methods take buffers, not paths.
-    r'(?P<call>\b(?:glob|read_dir|read_to_string|read|File::open)\s*\()',
+    r'(?P<embed>\binclude(?:_str|_bytes)?)\s*!\s*[\[({]|'
+    rf'(?:#\s*\[\s*path\s*=\s*(?P<attr>{string_pattern("attr_hash")})\s*\]'
+    r'\s*(?:pub(?:\([^)]*\))?\s+)?)?\bmod\s+(?:r#)?(?P<module>\w+)\s*;|'
+    rf'\bPath::new\s*\(\s*(?P<directory>{string_pattern("dir_hash")})'
+    r'\s*\)\s*\.\s*read_dir\s*\(\s*\)|'
+    r'(?:\.|\bRead::)\s*read(?:_to_string)?\s*\(|'  # Buffer methods.
+    r'(?P<call>\b(?:glob|read_dir|read_to_string|read|File::open))\s*\(',
     re.S,
 )
 LITERAL = re.compile(STRING, re.S)
@@ -135,7 +146,7 @@ def literal(token):
 
 
 def argument(code, start):
-    expr = code[start:].lstrip()
+    expr = re.sub(rf'^(?:\s|{COMMENT})*', '', code[start:], count=1, flags=re.S)
     prefix = MANIFEST.match(expr)
     path = LITERAL.match(expr, prefix.end() if prefix else 0)
     if not path:
@@ -152,17 +163,25 @@ def argument(code, start):
     return value, bool(prefix)
 
 
-def dependencies(token, source, package, build):
+def dependencies(token, source, package, build, module_dir):
     if token["embed"]:
         path, manifest = argument(token.string, token.end())
-        yield package if manifest else posixpath.dirname(source), path, "file"
+        kind = "code" if token["embed"] == "include" else "file"
+        yield package if manifest else posixpath.dirname(source), path, kind
+    elif build and token["module"]:
+        if token["attr"]:
+            yield posixpath.dirname(source), literal(token["attr"]), "code"
+        else:
+            yield module_dir, token["module"], "module"
+    elif build and token["directory"]:
+        yield package, literal(token["directory"]), "tree"
     elif build and token["call"]:
         path, _ = argument(token.string, token.end())
-        call = token[0].split("(")[0].strip()
-        yield package, path, {"glob": "glob", "read_dir": "tree"}.get(call, "file")
+        yield package, path, {"glob": "glob", "read_dir": "tree"}.get(token["call"], "file")
     elif build and token[0].startswith(('"', 'r')) and "rerun-if-changed" in token[0]:
         computed = False
-        for line in literal(token[0]).splitlines():
+        text = token[0] if token[0].startswith("r") else token[0].replace("\\n", "\n")
+        for line in literal(text).splitlines():
             if "rerun-if-changed" in line:
                 rerun = RERUN.fullmatch(line)
                 if not rerun or "{" in line or "}" in line:
@@ -194,6 +213,10 @@ def expand(files, source, base, path, kind):
         found = [p for p in files if matches(p.split("/"), pattern)]
     elif kind == "tree":
         found = [p for p in files if name == "." or p == name or p.startswith(name + "/")]
+    elif kind == "module":
+        found = [p for p in (name + ".rs", name + "/mod.rs") if p in files]
+        if len(found) > 1:
+            raise ValueError(f"ambiguous module {ascii(name)}")
     elif name in files:
         found = [name]
     elif name == "ui/dist/embed.rs" and source in {
@@ -206,6 +229,15 @@ def expand(files, source, base, path, kind):
     if not found:
         raise ValueError(f"no tracked input for {ascii(name)}")
     return found
+
+
+def scan(text, context, errors):
+    source, _, package, build, module_dir = context
+    for token in TOKEN.finditer(text):
+        try:
+            yield from dependencies(token, source, package, build, module_dir)
+        except ValueError as error:
+            errors.append(f"{ascii(source)}: {error}")
 
 
 def audit(files):
@@ -221,27 +253,40 @@ def audit(files):
         if route != "full":
             gaps.add((name, route, job, source))
 
-    for source, text in read_blobs(files, sources):
-        job, package, build = sources[source]
+    code = dict(read_blobs(files, sources))
+    pending = deque()
+    for source, (job, package, build) in sources.items():
         check(source, job, posixpath.join(package, "Cargo.toml"))
-        for token in TOKEN.finditer(text):
+        pending.append((source, job, package, build, posixpath.dirname(source)))
+
+    # One file can be both a library module and part of a build script. Keep
+    # its package and role when following source edges, even across crates.
+    seen = set()
+    while pending:
+        context = pending.popleft()
+        if context in seen:
+            continue
+        seen.add(context)
+        source, job, package, build, _ = context
+        if source not in code:
+            code.update(read_blobs(files, [source]))
+        for base, path, kind in scan(code[source], context, errors):
             try:
-                for item in dependencies(token, source, package, build):
-                    try:
-                        names = expand(files, source, *item)
-                    except ValueError as error:
-                        errors.append(f"{ascii(source)}: {error}")
-                        continue
-                    count += len(names)
-                    for name in names:
-                        check(name, job, source)
+                names = expand(files, source, base, path, kind)
             except ValueError as error:
                 errors.append(f"{ascii(source)}: {error}")
+                continue
+            count += len(names)
+            for name in names:
+                check(name, job, source)
+                if kind in ("code", "module"):
+                    child = local(base, path) if kind == "module" else posixpath.dirname(name)
+                    pending.append((name, job, package, build, child))
     for name, route, job, source in sorted(gaps):
         print(f"{ascii(name)} selects {route}, consumer {job} ({ascii(source)}) requires full")
     for error in errors:
         print(f"incomplete: {error}", file=sys.stderr)
-    print(f"{len(sources)} Rust sources, {count} tracked input references, {len(gaps)} route gaps")
+    print(f"{len(code)} Rust sources, {count} tracked input references, {len(gaps)} route gaps")
     return 2 if errors else int(bool(gaps))
 
 
