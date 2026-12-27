@@ -70,6 +70,7 @@ import {
   recordingText,
   replacedNames,
   replaces,
+  stampedBy,
   stampText,
   unmarked,
   unnamedChanges,
@@ -405,12 +406,13 @@ function cites(target: string, quote: Quote): boolean {
   return typeof known === 'string' && (known === source || known === path);
 }
 
-/** How many replacements in other notes are read at once. */
+/** Limit concurrent span reads for each list of replacements or endorsements. */
 const ELSEWHERE_AT_ONCE = 4;
 
-/** A replacement read from its own note: the line, or why it is not there. */
+/** A replacement or endorsement read from its own span, or why it is missing. */
 interface Fetched {
   side?: Side;
+  incomplete?: boolean;
   error?: ApiError | Error;
 }
 const NONE_FETCHED: ReadonlyMap<string, Fetched> = new Map();
@@ -477,7 +479,16 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
               const line = answer.lines?.find(
                 (l) => l.loc.vault === vault && l.loc.note === note && l.loc.line_id === id,
               );
-              put(line ? { side: sideOf(answer, line) } : {});
+              const matches =
+                line &&
+                'note' in answer.loc &&
+                answer.loc.vault === vault &&
+                answer.loc.note === note &&
+                answer.loc.checksum === line.loc.checksum;
+              put({
+                ...(matches ? { side: sideOf(answer, line) } : {}),
+                incomplete: !!answer.cut || answer.truncated,
+              });
             },
             (error: unknown) => {
               put({ error: error as ApiError });
@@ -655,6 +666,265 @@ interface SideProps {
   onSource: (target: string | null, cite: string) => void;
 }
 
+function Citations({
+  line,
+  role,
+  asOf,
+  inline,
+}: {
+  line: ObsLine;
+  role: string;
+  asOf: string | null;
+  inline?: Pick<SideProps, 'quote' | 'onSource'>;
+}) {
+  const nothing =
+    line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
+  return (
+    <>
+      {line.cut ? (
+        <p className="text-fg-muted">
+          The server cut some details of this line, so what it cites may not all be listed.
+        </p>
+      ) : nothing ? (
+        <p className="text-fg-muted">This line cites no source and no code.</p>
+      ) : null}
+      {line.sources.length > 0 ? (
+        <ul className="flex flex-col gap-2" aria-label={`Sources of the ${role}`}>
+          {line.sources.map((source, i) => {
+            const open =
+              inline && source.resolved && !source.cut && cites(source.target, inline.quote);
+            return (
+              <li key={`${source.target}-${String(i)}`}>
+                <span className="text-fg-muted">Cites </span>
+                {source.resolved && !source.cut ? (
+                  inline ? (
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      data-source={source.target}
+                      data-cite={`${role}:${String(i)}`}
+                      className={`min-h-6 text-left ${LINK}`}
+                      onClick={() => {
+                        inline.onSource(open ? null : source.target, `${role}:${String(i)}`);
+                      }}
+                    >
+                      {source.target}
+                    </button>
+                  ) : (
+                    <Link
+                      className={LINK}
+                      to={inspectHref({
+                        vault: line.loc.vault,
+                        note: source.target,
+                        as_of: asOf ?? undefined,
+                      })}
+                    >
+                      {source.target}
+                      {source.at ? ` · ${locatorText(source.at)}` : ''}
+                    </Link>
+                  )
+                ) : (
+                  <span>
+                    {source.target}{' '}
+                    <span className="font-medium text-warning">Source unavailable</span>
+                  </span>
+                )}
+                {source.at && (inline || !source.resolved) ? (
+                  <span className="text-fg-muted"> · {locatorText(source.at)}</span>
+                ) : null}
+                {open ? (
+                  <div className="mt-2 border-l-2 border-edge-citation pl-3">
+                    <QuoteText
+                      quote={inline.quote}
+                      vault={line.loc.vault}
+                      at={source.at}
+                      asOf={asOf}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {line.unsourced !== undefined ? (
+        <p>
+          <span className="text-fg-muted">Marked as the owner’s own call: </span>
+          {line.unsourced}
+        </p>
+      ) : null}
+      {line.anchors.map((a, i) => {
+        const ref = describeAnchor(a.anchor);
+        return (
+          <p key={`${a.anchor}-${String(i)}`} className="flex flex-wrap items-center gap-1">
+            <span className="text-fg-muted">Anchors to</span>
+            <Link
+              className={`${LINK} break-all`}
+              title={a.anchor}
+              to={codeReaderHref(a.anchor, asOf ?? undefined)}
+            >
+              {ref
+                ? `${ref.place}${ref.fragment ? `#${ref.fragment}` : ''}@${ref.commit.slice(0, 12)}`
+                : a.anchor}
+            </Link>
+            <DriftChip drift={a.drift} compact />
+          </p>
+        );
+      })}
+    </>
+  );
+}
+
+/** Compare the lines carrying citations, never the source title, meeting date or validity. */
+function EvidenceByDay({
+  side,
+  day,
+  asOf,
+  children,
+}: {
+  side: Side;
+  day: string | null;
+  asOf: string | null;
+  children: ReactNode;
+}) {
+  const { line } = side;
+  const { vault, note, line_id } = line.loc;
+  const cutoff = day !== null && isDay(day) ? day : null;
+  const links = useToolQuery(
+    'links',
+    line_id && cutoff
+      ? {
+          vault,
+          note,
+          line_id,
+          direction: 'in',
+          kind: ['relation'],
+          limit: 20,
+        }
+      : null,
+  );
+  const page = links.loading ? undefined : links.data;
+  let partial = page?.more || page?.cut;
+  const locations: NoteLoc[] = [];
+  for (const edge of page?.edges ?? []) {
+    if (edge.cut) partial = true;
+    if (edge.kind !== 'relation' || edge.name !== 'endorses') continue;
+    const { from, to } = edge;
+    if (
+      edge.cut ||
+      !('note' in to) ||
+      !sameLine(to, line.loc) ||
+      to.checksum !== line.loc.checksum ||
+      !('note' in from) ||
+      from.vault !== vault ||
+      !from.line_id ||
+      !from.lines ||
+      from.cut ||
+      to.cut
+    ) {
+      partial = true;
+      continue;
+    }
+    locations.push(from);
+  }
+  // Reset the span reads when returning to Now, even if we later reopen the same day.
+  const reviews = useElsewhere(vault, page ? line.loc.checksum : '', locations);
+  const groups = { by: [] as Side[], after: [] as Side[], unknown: [] as Side[] };
+  const labels = {
+    by: `Stamped by ${cutoff ?? ''}`,
+    after: 'Stamped later',
+    unknown: 'Timing unknown',
+  };
+  function groupOf(item: ObsLine) {
+    const when = cutoff ? stampedBy(item, cutoff) : 'unknown';
+    return when === 'unclear' ? 'unknown' : when;
+  }
+  const direct = line.sources.length > 0 || line.anchors.length > 0 || line.unsourced !== undefined;
+  if (direct) groups[groupOf(line)].push(side);
+  let pending = links.loading;
+  let unavailable = cutoff !== null && (!line_id || !!links.error);
+  for (const loc of locations) {
+    const result = reviews.got.get(locKey(loc));
+    if (!result) {
+      pending = true;
+      continue;
+    }
+    if (result.incomplete || result.side?.line.cut) partial = true;
+    const review = result.side;
+    if (
+      !review ||
+      review.line.loc.checksum !== loc.checksum ||
+      review.line.loc.lines?.[0] !== loc.lines?.[0] ||
+      !review.line.pointers.some(
+        (p) => !p.cut && p.type === 'endorses' && p.resolved && p.line_id === line_id,
+      )
+    ) {
+      unavailable = true;
+      continue;
+    }
+    groups[groupOf(review.line)].push(review);
+  }
+
+  return (
+    <>
+      {!direct ? children : null}
+      {(['by', 'after', 'unknown'] as const).map((group) => {
+        const items = groups[group];
+        if (!items.length) return null;
+        const title = cutoff ? labels[group] : undefined;
+        // Keep the citation button mounted through date changes so Escape and Back
+        // can return focus to the very button that opened the quote.
+        return (
+          <div
+            key={items.includes(side) ? 'direct' : group}
+            role={title ? 'group' : undefined}
+            aria-label={title}
+            className="flex flex-col gap-2"
+          >
+            {title ? <h6 className="font-medium">{title}</h6> : null}
+            {items.map((item) =>
+              item === side ? (
+                <div key="direct" className="flex flex-col gap-2">
+                  {children}
+                </div>
+              ) : (
+                <Endorsement key={locKey(item.line.loc)} side={item} asOf={asOf} />
+              ),
+            )}
+          </div>
+        );
+      })}
+      {pending ? <p role="status">Checking endorsements…</p> : null}
+      {partial ? (
+        <p className="text-fg-muted">
+          Only part of the list or its supporting details could be read.
+        </p>
+      ) : null}
+      {unavailable ? (
+        <p className="text-fg-muted">Supporting lines may be unavailable or have changed.</p>
+      ) : null}
+    </>
+  );
+}
+
+function Endorsement({ side, asOf }: { side: Side; asOf: string | null }) {
+  const { line, raw } = side;
+  const { loc } = line;
+  return (
+    <div className="flex flex-col gap-1 border-l-2 border-edge-citation pl-3">
+      <p>Endorsement · {decisionText(side)}</p>
+      <p className="text-fg-muted tabular-nums">
+        Stamp {line.written ?? 'unknown'} · Applies{' '}
+        {rangeText({ ...line, raw }) ?? 'on unknown dates'}
+      </p>
+      <Link className={LINK} to={inspectLineHref(loc, asOf ?? undefined)}>
+        {loc.note} · line {loc.lines?.[0]}
+      </Link>
+      <Citations line={line} role="endorsement" asOf={asOf} />
+    </div>
+  );
+}
+
 function SideCard({
   label,
   role,
@@ -672,8 +942,6 @@ function SideCard({
   const heading = useId();
   const { line, raw } = side;
   const effective = raw === undefined ? undefined : parseLine(raw).effective;
-  const nothing =
-    line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
   return (
     <article
       aria-labelledby={heading}
@@ -728,76 +996,9 @@ function SideCard({
       </Facts>
       <div className="flex flex-col gap-2">
         <h5 className="text-xs text-fg-subtle uppercase">Evidence</h5>
-        {line.cut ? (
-          <p className="text-fg-muted">
-            The server cut some details of this line, so what it cites may not all be listed.
-          </p>
-        ) : nothing ? (
-          <p className="text-fg-muted">This line cites no source and no code.</p>
-        ) : null}
-        {line.sources.length > 0 ? (
-          <ul className="flex flex-col gap-2" aria-label={`Sources of the ${role}`}>
-            {line.sources.map((source, i) => {
-              const open = source.resolved && cites(source.target, quote);
-              return (
-                <li key={`${source.target}-${String(i)}`}>
-                  <span className="text-fg-muted">Cites </span>
-                  {source.resolved ? (
-                    <button
-                      type="button"
-                      aria-expanded={open}
-                      data-source={source.target}
-                      data-cite={`${role}:${String(i)}`}
-                      className={`min-h-6 text-left ${LINK}`}
-                      onClick={() => {
-                        onSource(open ? null : source.target, `${role}:${String(i)}`);
-                      }}
-                    >
-                      {source.target}
-                    </button>
-                  ) : (
-                    <span>
-                      {source.target}{' '}
-                      <span className="font-medium text-warning">Source unavailable</span>
-                    </span>
-                  )}
-                  {source.at ? (
-                    <span className="text-fg-muted"> · {locatorText(source.at)}</span>
-                  ) : null}
-                  {open ? (
-                    <div className="mt-2 border-l-2 border-edge-citation pl-3">
-                      <QuoteText quote={quote} vault={line.loc.vault} at={source.at} asOf={asOf} />
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
-        {line.unsourced !== undefined ? (
-          <p>
-            <span className="text-fg-muted">Marked as the owner’s own call: </span>
-            {line.unsourced}
-          </p>
-        ) : null}
-        {line.anchors.map((a, i) => {
-          const ref = describeAnchor(a.anchor);
-          return (
-            <p key={`${a.anchor}-${String(i)}`} className="flex flex-wrap items-center gap-1">
-              <span className="text-fg-muted">Anchors to</span>
-              <Link
-                className={`${LINK} break-all`}
-                title={a.anchor}
-                to={codeReaderHref(a.anchor, asOf ?? undefined)}
-              >
-                {ref
-                  ? `${ref.place}${ref.fragment ? `#${ref.fragment}` : ''}@${ref.commit.slice(0, 12)}`
-                  : a.anchor}
-              </Link>
-              <DriftChip drift={a.drift} compact />
-            </p>
-          );
-        })}
+        <EvidenceByDay key={locKey(line.loc)} side={side} day={day} asOf={asOf}>
+          <Citations line={line} role={role} asOf={asOf} inline={{ quote, onSource }} />
+        </EvidenceByDay>
       </div>
       <p>
         <Link className={LINK} to={inspectLineHref(line.loc, asOf ?? undefined)}>
@@ -912,7 +1113,7 @@ function OpenComparison({
   const names = useMemo(() => {
     const sides = [change?.before, change ? after : alone];
     const targets = sides.flatMap((side) => side?.line.sources ?? []);
-    return [...new Set(targets.filter((s) => s.resolved).map((s) => s.target))];
+    return [...new Set(targets.filter((s) => s.resolved && !s.cut).map((s) => s.target))];
   }, [change, after, alone]);
   const unasked = names.filter((name) => name !== at.source);
   const { paths, learn, retry } = usePaths(vault, scope, unasked, at.source !== null);
@@ -1365,6 +1566,13 @@ function OpenComparison({
           Close
         </Button>
       </div>
+      {day !== null && isDay(day) && (change || alone) ? (
+        <p className="text-fg-muted">
+          Evidence follows the stamp on the citing line or endorsement. Only records you can read
+          now appear here. A missing citation cannot tell us what someone knew or how carefully they
+          decided.
+        </p>
+      ) : null}
       {body}
       {data && finding ? (
         <p role="status" className="text-fg-muted">
@@ -1387,6 +1595,11 @@ function OpenComparison({
           >
             Try again
           </Button>
+        </p>
+      ) : null}
+      {data?.cut ? (
+        <p className="text-fg-muted">
+          The server shortened this note. Some evidence may be missing.
         </p>
       ) : null}
       {data?.truncated ? (

@@ -8,7 +8,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it } from 'vitest';
 
-import type { ReadResult } from '../api/generated';
+import type { LinksArgs, LinksResult, ReadResult } from '../api/generated';
 import { quietCanvas, renderApp } from '../atlas/test-helpers';
 import { HARBOR_LINES, HARBOR_NOTE, HARBOR_READ } from './harbor';
 import { ApiError } from '../api/client';
@@ -402,6 +402,153 @@ function lateLine() {
   if (!line) throw new Error('the fixture has no late line');
   return line;
 }
+
+// A review of the original decision, effective in February and added in March.
+const REVIEW = 'reviews/harbor.md';
+const reviewLoc = {
+  ...lateLine().loc,
+  note: REVIEW,
+  lines: [7, 7] as [number, number],
+  line_id: 'abcdefabcdef',
+};
+const endorsement = {
+  ...lateLine(),
+  loc: reviewLoc,
+  category: 'endorsed',
+  pointers: [
+    {
+      type: 'endorses' as const,
+      target: 'Harbor refunds',
+      line_id: HARBOR_LINES.first,
+      resolved: true,
+    },
+  ],
+};
+const review: ReadResult = {
+  loc: reviewLoc,
+  text: '- [endorsed] @effective:2026-02-16 Checked the original limit [[Harbor refunds#^0ca6a6b41913]] #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)\n',
+  lines: [endorsement],
+  truncated: false,
+};
+const support = {
+  from: reviewLoc,
+  to: { ...lateLine().loc, line_id: HARBOR_LINES.first, lines: [12, 12] as [number, number] },
+  name: 'endorses',
+  kind: 'relation' as const,
+  depth: 1,
+};
+
+function withReview(
+  answer: ReadResult | Error,
+  page: LinksResult = { more: false, edges: [support] },
+) {
+  const client = harborClient(HARBOR_READ, { [REVIEW]: answer });
+  const call = client.call.bind(client);
+  client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) =>
+    tool === 'links' &&
+    args.direction === 'in' &&
+    args.line_id === HARBOR_LINES.first &&
+    args.note === HARBOR_NOTE &&
+    args.vault === 'team/harbor'
+      ? Promise.resolve(page)
+      : (call as (...all: unknown[]) => unknown)(tool, args, ...rest)) as typeof client.call;
+  return client;
+}
+
+it('separates a later endorsement from the original citation until its stamp day', async () => {
+  const user = userEvent.setup();
+  const client = withReview(review);
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
+  const before = await side(/^Before/);
+  const by = within(await before.findByRole('group', { name: 'Stamped by 2026-02-20' }));
+  expect(by.getByRole('button', { name: 'Harbor sync 2026-02-02' })).toBeVisible();
+  const later = within(await before.findByRole('group', { name: 'Stamped later' }));
+  expect(later.getByText(/Checked the original limit/)).toBeVisible();
+  expect(later.getByText(/Stamp 2026-03-10/)).toHaveTextContent('Applies from 2026-02-16');
+  const location = later.getByRole('link', { name: /reviews\/harbor.md.*7/ });
+  expect(location).toHaveAttribute(
+    'href',
+    '/inspect?vault=team%2Fharbor&note=reviews%2Fharbor.md&line=abcdefabcdef&as_of=2026-02-20',
+  );
+  location.focus();
+  await user.tab();
+  expect(later.getByRole('link', { name: /Harbor call 2026-02-13.*message 1/ })).toHaveFocus();
+  expect(client.asked).toContainEqual({
+    vault: 'team/harbor',
+    note: REVIEW,
+    lines: [7, 7],
+    verbosity: 'detailed',
+  });
+  expect((await side(/^After/)).queryByText(/Checked the original limit/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: '2026-03-10 stamp of the replacement' }));
+  const march = within(await before.findByRole('group', { name: 'Stamped by 2026-03-10' }));
+  expect(march.getByText(/Checked the original limit/)).toBeVisible();
+  expect(before.queryByRole('group', { name: 'Stamped later' })).toBeNull();
+});
+
+it('separates imprecise and absent stamps from incomplete pages and unavailable sources', async () => {
+  const client = withReview(
+    {
+      ...review,
+      lines: [
+        { ...endorsement, written: '2026-02', sources: [{ target: 'Missing', resolved: false }] },
+      ],
+    },
+    { more: true, edges: [support] },
+  );
+  const router = renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
+  const before = await side(/^Before/);
+  const unknown = within(await before.findByRole('group', { name: 'Timing unknown' }));
+  expect(unknown.getByText(/Stamp 2026-02/)).toBeVisible();
+  expect(unknown.getByText('Source unavailable')).toBeVisible();
+  expect(before.getByText(/Only part of the list/)).toBeVisible();
+  expect(before.queryByRole('group', { name: 'Stamped later' })).toBeNull();
+  await router.navigate(`/atlas?${NOTE}&compare=${HARBOR_LINES.unstamped}&as_of=2026-02-20`);
+  const single = await side(/^The selected line/);
+  expect(single.getByRole('group', { name: 'Timing unknown' })).toHaveTextContent('Harbor sync');
+  expect(single.queryByText(/Checked the original limit/)).toBeNull();
+});
+
+it('withholds inaccessible endorsements without naming them or treating them as later', async () => {
+  const client = withReview(new ApiError(404, 'not_found', 'private review'), {
+    more: false,
+    edges: [support, { ...support, from: { ...reviewLoc, vault: QUAY_VAULT, note: 'hidden.md' } }],
+  });
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
+  const before = await side(/^Before/);
+  expect(await before.findByText(/Supporting lines may be unavailable/)).toBeVisible();
+  expect(before.queryByRole('group', { name: 'Stamped later' })).toBeNull();
+  expect(before.queryByText(/private review|hidden.md|reviews\/harbor.md/)).toBeNull();
+  expect(client.reads).not.toContain('hidden.md');
+  expect(client.asked.map((a) => a.vault)).not.toContain(QUAY_VAULT);
+});
+
+it('does not attach a different note’s support or a changed review to this decision', async () => {
+  const changed = { ...reviewLoc, checksum: `sha256:${'9'.repeat(64)}` };
+  const client = withReview(
+    { ...review, loc: changed, lines: [{ ...endorsement, loc: changed }] },
+    {
+      more: false,
+      cut: true,
+      edges: [
+        support,
+        { ...support, name: 'contradicts', from: { ...reviewLoc, note: 'dispute.md' } },
+        {
+          ...support,
+          from: { ...reviewLoc, note: 'other.md' },
+          to: { ...support.to, note: SHIPPING_NOTE },
+        },
+      ],
+    },
+  );
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
+  const before = await side(/^Before/);
+  expect(await before.findByText(/Supporting lines may be unavailable/)).toBeVisible();
+  expect(before.getByText(/Only part of the list/)).toBeVisible();
+  expect(before.queryByText(/Checked the original limit/)).toBeNull();
+  expect(client.reads).not.toContain('dispute.md');
+  expect(client.reads).not.toContain('other.md');
+});
 
 it('steps through the changes of a note that records several', async () => {
   const user = userEvent.setup();
