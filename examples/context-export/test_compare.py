@@ -1,5 +1,6 @@
 """Offline checks plus a round trip with EXOGRAPH set to the portable binary."""
 
+from functools import partial
 import hashlib
 import io
 import json
@@ -297,6 +298,39 @@ class Packet(unittest.TestCase):
         receipt.write_bytes(receipt.read_bytes().replace(b"r", b"v", 1))
         self.assertEqual(self.recheck(approved, request, *replies), "Packet unverifiable\n")
 
+    def replay_recheck(self, approved, request, replies, code):
+        argv = ["--replay", "--on", DAY, "Tern", "--copy", self.copy, "--manifest", self.manifest,
+                "--approved", approved, "--recipient", "--recheck", request, *replies]
+        with mock.patch.dict(os.environ, HOME=str(self.home)), \
+                mock.patch("sys.stdout", io.StringIO()) as out, \
+                mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(compare.main(list(map(str, argv))), code)
+        self.assertEqual(err.getvalue(), "")
+        return out.getvalue()
+
+    def test_recheck_loses_a_source_between_recorded_pages(self):
+        approved, request, replies, ids = self.two_replies(0)
+        read = ce.Replay.call
+        removed = False
+
+        def interleave(client, tool, args):
+            nonlocal removed
+            ok, page = read(client, tool, args)
+            # L15 cites the source. Lose it as the reader moves on to L16.
+            if page["loc"]["lines"][0] == 16:
+                removed = True
+            if removed:
+                for obs in page["lines"]:
+                    for source in obs["sources"]:
+                        if source["target"] == "Tern kickoff":
+                            source["resolved"] = False
+            return ok, page
+
+        with mock.patch.object(ce, "read_note", partial(ce.read_note, page=5)), \
+                mock.patch.object(ce.Replay, "call", interleave):
+            result = self.replay_recheck(approved, request, replies, 2)
+        self.assertEqual(result, f"{ids[0]} addressed\n{ids[5]} still_unknown\n")
+
     def test_recheck_pins_the_compared_code_revision(self):
         approved, request, replies, ids = self.two_replies(4)
         # Both passes would independently say "addressed". A different
@@ -309,14 +343,10 @@ class Packet(unittest.TestCase):
             anchor.update(drift="none", head=head * 40)
             page["drift"] = []
             pages.append((True, page))
-        argv = ["--replay", "--on", DAY, "Tern", "--copy", self.copy, "--manifest", self.manifest,
-                "--approved", approved, "--recipient", "--recheck", request, *replies]
         for initial, code, state in ((pages[1], 0, "addressed"), (pages[0], 2, "still_unknown")):
-            with mock.patch.dict(os.environ, HOME=str(self.home)), \
-                    mock.patch.object(ce.Replay, "call", side_effect=[initial, pages[1]]), \
-                    mock.patch("sys.stdout", io.StringIO()) as out:
-                self.assertEqual(compare.main(list(map(str, argv))), code)
-            self.assertEqual(out.getvalue(), f"{ids[4]} {state}\n{ids[5]} addressed\n")
+            with mock.patch.object(ce.Replay, "call", side_effect=[initial, pages[1]]):
+                result = self.replay_recheck(approved, request, replies, code)
+            self.assertEqual(result, f"{ids[4]} {state}\n{ids[5]} addressed\n")
 
     def test_correction_cannot_hide_an_unresolved_pointer(self):
         note = ce.read_note(ce.Replay(ce.RESPONSES), "Tern")
@@ -690,6 +720,7 @@ class Packet(unittest.TestCase):
         unknown = first + " still_unknown\n" + asked + " still_unknown\n"
         check(3, lambda: config.write_text(denied), 2, unknown)
         check(3, lambda: note.write_text(long_note + later), 2, unknown)
+        check(3, lambda: note.write_text(long_note + "Unrelated prose.\n"), 2, unknown)
         check(1, lambda: note.write_text(note.read_text() + "More.\n"), 2, unknown, repeat=True)
 
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")

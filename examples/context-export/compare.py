@@ -304,7 +304,7 @@ def support_digest(claims, current, note):
         successors = [loc["line_id"] if note.holds(loc) else loc
                       for loc in obs.get("superseded_by") or []]
         anchors = [{k: v for k, v in anchor.items() if k != "line"} for anchor in obs["anchors"]]
-        refs.append([claim["hash"], obs["sources"], obs["pointers"], anchors, successors])
+        refs.append([claim["hash"], obs["sources"], obs.get("unsourced"), obs["pointers"], anchors, successors])
     return ce.digest(json.dumps(refs, sort_keys=True).encode())
 
 
