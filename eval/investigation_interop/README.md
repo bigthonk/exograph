@@ -48,11 +48,11 @@ code:
 
 ```sh
 # Exograph #915 export (request.json, result.json, and private state ledger)
+# Producer vault is fixed to team/dock and checked against --allowed-scope before reading the ledger.
 python3 -B eval/investigation_interop/run.py adapt --format exograph \
   --request WORK/request.json \
   --result WORK/result.json \
   --ledger "WORK/state/$REQUEST_ID" \
-  --scope-label team/dock \
   --allowed-scope team/dock
 
 # Factory #110 export directory (result.json + evidence/<sha256>.json)
@@ -145,9 +145,9 @@ Six divergences prevent direct cross-consumption without an adapter (also availa
    `ack_kept`, `stalled`). The v1 request itself does not carry a `subject` field.
 5. **Implicit hypothesis target:** the v1 request has no explicit `target_hypothesis` field,
    so receipts must preserve the exact ordered `hypotheses` array to prevent silent inversion.
-6. **Reference array limits:** `#915` has no 32-item limit on `evidence_refs` gathered from
-   a scoped snapshot, whereas `factory#110` caps `decision_refs`, `evidence_refs`,
-   `hypotheses`, and `outcome_rules` at 32 entries.
+6. **Reference array limits:** `#915` has no item-count cap on `evidence_refs` gathered
+   from a scoped snapshot (bounded only by the envelope byte limit), whereas `factory#110`
+   caps `decision_refs`, `evidence_refs`, `hypotheses`, and `outcome_rules` at 32 entries.
 
 ## Limitations
 
@@ -155,8 +155,11 @@ Six divergences prevent direct cross-consumption without an adapter (also availa
   to a live Exograph server, network transport, or Factory dispatcher.
 - Content digests prove internal consistency between a result and its receipt, not who
   produced the export. Receive exports over a trusted channel.
-- An Exograph `#915` ledger records counts rather than a raw event trace, so verifying the
-  dropped-reply precondition for `#915` still depends on trusting the local binary/executor.
+- An Exograph `#915` ledger records counts rather than a raw event trace, and the adapter
+  cannot independently recompute `request.id` (which hashes the live scoped snapshot and
+  executable binary) or verify live snapshot/binary freshness from the exported JSON files
+  alone; verifying the discarded-reply precondition for `#915` still depends on trusting the
+  local binary/executor.
 - Standalone `check --receipt-dir` looks up `<hex>.json` for a `sha256:<hex>` reference on
   content-addressed standalone receipts (which omit `receipt_ref` so the file hash matches
   `result_refs[0]`). Use `adapt --format factory` for Factory's sealed

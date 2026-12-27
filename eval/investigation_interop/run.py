@@ -197,11 +197,10 @@ def _cmd_adapt(args: argparse.Namespace) -> int:
             args.result,
             ledger_path=args.ledger,
             allowed_scopes=allowed,
-            scope_label=args.scope_label,
         )
     elif args.format == "factory":
-        if args.result is not None or args.ledger is not None or args.scope_label is not None:
-            raise ValueError("--result, --ledger, and --scope-label are not supported with --format factory.")
+        if args.result is not None or args.ledger is not None:
+            raise ValueError("--result and --ledger are not supported with --format factory.")
         if args.export_dir is None or args.request is None:
             raise ValueError("factory adapter requires both --export-dir and --request.")
         expected_sources: dict[str, str] | None = None
@@ -290,7 +289,6 @@ def _cmd_e2e_exograph(args: argparse.Namespace) -> int:
             res_path,
             ledger_path=ledger_path,
             allowed_scopes={"team/dock"},
-            scope_label=before.get("vault"),
         )
         payload = {
             "mode": "end_to_end_execution",
@@ -340,7 +338,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_adapt.add_argument("--request", type=Path, help="Path to v1 request JSON.")
     p_adapt.add_argument("--result", type=Path, help="Path to v1 result JSON (exograph format).")
     p_adapt.add_argument("--ledger", type=Path, help="Path to Exograph private state ledger file.")
-    p_adapt.add_argument("--scope-label", help="Scope/vault label for an Exograph ledger check.")
     p_adapt.add_argument("--export-dir", type=Path, help="Path to Factory export directory.")
     p_adapt.add_argument("--expected-sources", type=Path, help="JSON map of expected source digests.")
     p_adapt.add_argument("--allowed-scope", action="append", help="Allowed vault/project scope.")

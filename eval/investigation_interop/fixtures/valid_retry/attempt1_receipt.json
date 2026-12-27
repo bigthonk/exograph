@@ -30,6 +30,7 @@
   "counts": null,
   "conditions": {
     "ack_lost": true,
-    "retry_performed": false
+    "retry_performed": false,
+    "same_checksum_retry": false
   }
 }

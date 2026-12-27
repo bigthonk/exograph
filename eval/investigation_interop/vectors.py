@@ -9,8 +9,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .conformance import AttemptRecord, Receipt, check_exchange, parse_standalone_receipt
-from .schema import canonical_json, sha256_bytes
+from .conformance import (
+    AttemptRecord,
+    Receipt,
+    check_exchange,
+    parse_factory_evidence,
+    parse_standalone_receipt,
+)
+from .schema import canonical_json, sha256_bytes, sha256_canonical
 
 PINNED_TEST_DIGEST = "a" * 64
 CHANGED_TEST_DIGEST = "b" * 64
@@ -119,7 +125,7 @@ def make_counts_attempt(
         "conditions": (
             conditions
             if conditions is not None
-            else {"ack_lost": True, "retry_performed": True}
+            else {"ack_lost": True, "retry_performed": True, "same_checksum_retry": False}
         ),
     }
     if receipt_hypotheses is not None:
@@ -154,19 +160,6 @@ def make_factory_trace_attempt(
 ) -> tuple[AttemptRecord, str]:
     req_id = request["id"]
     att_id = f"{req_id}:{attempt_number}"
-    body = {
-        "version": 1,
-        "request_id": req_id,
-        "attempt_id": att_id,
-        "subject": subject,
-        "execution": execution,
-        "trace": trace,
-        "saved": saved,
-        "previous_ref": previous_ref,
-    }
-    raw = canonical_json(body).encode("ascii")
-    ref = f"sha256:{sha256_bytes(raw)}"
-    stored_raw = raw + b" " if tamper_digest else raw
     lims = (
         limitations
         if limitations is not None
@@ -175,6 +168,32 @@ def make_factory_trace_attempt(
             f"subject: Only the {subject} variant was tested.",
         ]
     )
+    test_block = {"id": request["test_id"], "subject": subject, "timeout_seconds": 30}
+    approved_content = {
+        "project": scope,
+        "queue_item": "settle-retry-question",
+        "request": request,
+        "test": test_block,
+    }
+    ev_doc = {
+        "version": 1,
+        "project": scope,
+        "queue_item": "settle-retry-question",
+        "request": request,
+        "test": test_block,
+        "approval": {"id": "approval-1", "digest": sha256_canonical(approved_content)},
+        "attempt": attempt_number,
+        "previous": previous_ref,
+        "sources": sources if sources is not None else dict(PINNED_SOURCES),
+        "execution": execution,
+        "trace": trace,
+        "saved": saved,
+        "observation": claimed_observation,
+        "outcome": outcome,
+        "limitations": lims,
+    }
+    raw = canonical_json(ev_doc).encode("ascii")
+    ref = f"sha256:{sha256_bytes(raw)}"
     result = {
         "version": 1,
         "request_id": req_id,
@@ -183,25 +202,13 @@ def make_factory_trace_attempt(
         "result_refs": [ref],
         "limitations": lims,
     }
-    receipt = Receipt(
-        format="factory_evidence_v1",
-        receipt_ref=ref,
-        request_id=req_id,
-        attempt_id=att_id,
-        attempt_number=attempt_number,
-        previous_ref=previous_ref,
-        test_id=request["test_id"],
-        execution=execution,
-        evidence_kind="factory_trace",
-        raw_bytes=stored_raw,
-        request=request,
-        source_digests=sources if sources is not None else PINNED_SOURCES,
-        subject=subject,
-        scope=scope,
-        claimed_observation=claimed_observation,
-        trace=trace,
-        saved=saved,
-    )
+    _, parsed_receipt = parse_factory_evidence(raw, ref)
+    if tamper_digest:
+        receipt = Receipt(
+            **{**parsed_receipt.__dict__, "raw_bytes": raw + b" "}
+        )
+    else:
+        receipt = parsed_receipt
     return AttemptRecord(result=result, receipt=receipt), ref
 
 
@@ -415,7 +422,7 @@ def build_vectors() -> list[ConformanceVector]:
         attempt_number=1,
         outcome="refuted",
         counts=[1, 1, 1],
-        conditions={"ack_lost": False, "retry_performed": True},
+        conditions={"ack_lost": False, "retry_performed": True, "same_checksum_retry": False},
     )
     vectors.append(ConformanceVector(
         name="wrong_condition_fault_not_observed",
@@ -737,7 +744,7 @@ def build_vectors() -> list[ConformanceVector]:
             test_digest=PINNED_TEST_DIGEST,
             scope="team/dock",
             counts=[1, 2, 2],
-            conditions={"ack_lost": True, "retry_performed": True},
+            conditions={"ack_lost": True, "retry_performed": True, "same_checksum_retry": False},
         ),
     )
     vectors.append(ConformanceVector(
@@ -830,20 +837,99 @@ def build_vectors() -> list[ConformanceVector]:
         expected_codes=("invalid_receipt",),
     ))
 
-    # 26. Contradictory mixed evidence (counts claiming ack_lost alongside ack_kept trace) is rejected
-    req = base_request(request_id="inv-mixed-evidence")
-    att_mixed = AttemptRecord(
+    # 26. Missing checksum-freshness flag (same_checksum_retry omitted) cannot refute
+    req = base_request(request_id="inv-missing-checksum-flag")
+    att_no_cs = AttemptRecord(
         result={
             "version": 1,
             "request_id": req["id"],
             "attempt_id": f"{req['id']}:1",
             "outcome": "refuted",
-            "result_refs": ["rcpt-mixed-1"],
+            "result_refs": ["rcpt-no-cs-1"],
             "limitations": ["synthetic_fixture: Disposable local note only."],
         },
         receipt=Receipt(
             format="standalone_v1",
-            receipt_ref="rcpt-mixed-1",
+            receipt_ref="rcpt-no-cs-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="counts",
+            request=req,
+            test_digest=PINNED_TEST_DIGEST,
+            scope="team/dock",
+            counts=[1, 1, 1],
+            conditions={"ack_lost": True, "retry_performed": True},
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="standalone_counts_missing_checksum_freshness",
+        category="wrong_condition",
+        description="Standalone counts receipt omitting same_checksum_retry cannot establish fresh-checksum retry.",
+        request=req,
+        attempts=[att_no_cs],
+        expect_conformant=False,
+        expected_codes=("invalid_receipt",),
+    ))
+
+    # 27. Contradictory mixed trace/saved on counts receipt (single variable: subject=None)
+    req = base_request(request_id="inv-mixed-trace")
+    att_mixed_trace = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "refuted",
+            "result_refs": ["rcpt-mixed-trace-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="standalone_v1",
+            receipt_ref="rcpt-mixed-trace-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="counts",
+            request=req,
+            test_digest=PINNED_TEST_DIGEST,
+            subject=None,
+            scope="team/dock",
+            counts=[1, 1, 1],
+            conditions={"ack_lost": True, "retry_performed": True, "same_checksum_retry": False},
+            trace=ACK_KEPT_TRACE,
+            saved=[SAMPLE_DECISION],
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="contradictory_mixed_trace_on_counts",
+        category="wrong_condition",
+        description="Counts receipt carrying trace/saved fields is rejected independently of subject.",
+        request=req,
+        attempts=[att_mixed_trace],
+        expect_conformant=False,
+        expected_codes=("invalid_receipt",),
+    ))
+
+    # 28. Control subject on counts receipt (single variable: trace=None, saved=None)
+    req = base_request(request_id="inv-control-subject-counts")
+    att_ctrl_subj = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "refuted",
+            "result_refs": ["rcpt-ctrl-subj-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="standalone_v1",
+            receipt_ref="rcpt-ctrl-subj-1",
             request_id=req["id"],
             attempt_id=f"{req['id']}:1",
             attempt_number=1,
@@ -856,22 +942,22 @@ def build_vectors() -> list[ConformanceVector]:
             subject="ack_kept",
             scope="team/dock",
             counts=[1, 1, 1],
-            conditions={"ack_lost": True, "retry_performed": True},
-            trace=ACK_KEPT_TRACE,
-            saved=[SAMPLE_DECISION],
+            conditions={"ack_lost": True, "retry_performed": True, "same_checksum_retry": False},
+            trace=None,
+            saved=None,
         ),
     )
     vectors.append(ConformanceVector(
-        name="contradictory_mixed_evidence",
+        name="contradictory_control_subject_on_counts",
         category="wrong_condition",
-        description="Receipt mixing counts with contradictory trace/saved evidence is rejected.",
+        description="Counts receipt carrying non-decisive control subject ack_kept is rejected.",
         request=req,
-        attempts=[att_mixed],
+        attempts=[att_ctrl_subj],
         expect_conformant=False,
         expected_codes=("invalid_receipt",),
     ))
 
-    # 27. Extra unverified receipt reference in result_refs is rejected
+    # 29. Extra unverified receipt reference in result_refs is rejected
     req = base_request(request_id="inv-extra-refs")
     att_base, _ = make_counts_attempt(req, attempt_number=1, outcome="supported", counts=[1, 2, 2])
     att_extra = AttemptRecord(
@@ -888,7 +974,7 @@ def build_vectors() -> list[ConformanceVector]:
         expected_codes=("unverified_extra_receipt_refs",),
     ))
 
-    # 28. Valid retry after unmapped observation (missing_data -> decisive_support)
+    # 30. Valid retry after unmapped observation (missing_data -> decisive_support)
     req = base_request(
         request_id="inv-retry-after-unmapped",
         max_attempts=2,
@@ -922,6 +1008,32 @@ def build_vectors() -> list[ConformanceVector]:
         allowed_scopes={"team/dock"},
     ))
 
+    # 31. Valid explicit inconclusive outcome rule preserves applied_rule
+    req = base_request(
+        request_id="inv-explicit-inconclusive-rule",
+        outcome_rules={"duplicate_save": "supported", "single_save": "inconclusive"},
+    )
+    att_inc_rule, _ = make_counts_attempt(
+        req,
+        attempt_number=1,
+        outcome="inconclusive",
+        counts=[1, 1, 1],
+        limitations=["rule_inconclusive: Request maps single_save to inconclusive."],
+    )
+    vectors.append(ConformanceVector(
+        name="valid_explicit_inconclusive_rule",
+        category="inconclusive_evidence",
+        description="Observation explicitly mapped to inconclusive passes as missing_data with applied_rule.",
+        request=req,
+        attempts=[att_inc_rule],
+        expect_conformant=True,
+        expected_evidence_class="missing_data",
+        expected_negative=False,
+        expected_applied_rule="single_save -> inconclusive",
+        expected_test_digest=PINNED_TEST_DIGEST,
+        allowed_scopes={"team/dock"},
+    ))
+
     return vectors
 
 
@@ -948,12 +1060,14 @@ def run_fixture_suite() -> dict[str, Any]:
                 if code not in got_codes:
                     matched = False
                     break
-            # Every rejected attempt must never be classified as decisive or negative.
-            failed_indices = {
+            # Every rejected attempt AND every dependent retry after it must never be
+            # classified as decisive or negative.
+            failed_indices = [
                 f["attempt_index"] for f in report["findings"] if "attempt_index" in f
-            }
+            ]
+            first_failed = min(failed_indices) if failed_indices else 1
             for att_row in report["attempts"]:
-                if att_row["index"] in failed_indices:
+                if att_row["index"] >= first_failed:
                     if att_row.get("is_negative_result") is True:
                         matched = False
                     if att_row.get("evidence_class") in ("decisive_support", "decisive_refutation"):
@@ -967,10 +1081,12 @@ def run_fixture_suite() -> dict[str, Any]:
                     matched = False
                 if hm.get("competing_hypotheses") != vec.request["hypotheses"][1:]:
                     matched = False
-                if vec.expected_applied_rule is not None and hm.get("applied_rule") != vec.expected_applied_rule:
-                    matched = False
-                if vec.expected_evidence_class == "missing_data" and hm.get("applied_rule") is not None:
-                    matched = False
+                if vec.expected_applied_rule is not None:
+                    if hm.get("applied_rule") != vec.expected_applied_rule:
+                        matched = False
+                elif vec.expected_evidence_class == "missing_data":
+                    if hm.get("applied_rule") is not None:
+                        matched = False
                 if vec.expected_evidence_class is not None and hm["evidence_class"] != vec.expected_evidence_class:
                     matched = False
                 if vec.expected_negative is not None and hm["is_negative_result"] != vec.expected_negative:

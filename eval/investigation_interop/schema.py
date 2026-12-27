@@ -17,9 +17,8 @@ from typing import Any
 MAX_ENVELOPE_BYTES = 64 * 1024
 MAX_RECEIPT_BYTES = 1024 * 1024
 MAX_ATTEMPTS = 100
-# Bounded DoS cap generous enough for Exograph #915 snapshots (which have no 32-ref cap).
-# Factory #110's stricter 32-entry cap is enforced separately in the Factory adapter.
-MAX_REFS = 256
+# Shared v1 schema imposes no artificial reference-array count cap beyond MAX_ENVELOPE_BYTES,
+# matching Exograph #915. Factory #110's stricter 32-entry cap is enforced in the Factory adapter.
 FACTORY_MAX_REFS = 32
 MAX_TEXT_LEN = 1000
 MAX_REF_LEN = 256
@@ -320,7 +319,7 @@ def _finding(code: str, field: str, message: str) -> dict[str, str]:
     return {"code": code, "field": field, "message": message}
 
 
-def validate_request(value: Any, *, max_refs: int = MAX_REFS) -> list[dict[str, str]]:
+def validate_request(value: Any, *, max_refs: int | None = None) -> list[dict[str, str]]:
     """Validate a documented JSON v1 investigation request."""
     findings: list[dict[str, str]] = []
     if type(value) is not dict:
@@ -347,8 +346,9 @@ def validate_request(value: Any, *, max_refs: int = MAX_REFS) -> list[dict[str, 
         if field not in value:
             continue
         refs = value[field]
-        if type(refs) is not list or len(refs) > max_refs:
-            findings.append(_finding("invalid_request", field, f"{field} must be an array of at most {max_refs} strings."))
+        if type(refs) is not list or (max_refs is not None and len(refs) > max_refs):
+            limit_msg = f" of at most {max_refs} strings" if max_refs is not None else " of strings"
+            findings.append(_finding("invalid_request", field, f"{field} must be an array{limit_msg}."))
             continue
         seen: set[str] = set()
         for item in refs:
@@ -362,7 +362,7 @@ def validate_request(value: Any, *, max_refs: int = MAX_REFS) -> list[dict[str, 
 
     if "hypotheses" in value:
         hyps = value["hypotheses"]
-        if type(hyps) is not list or not (1 <= len(hyps) <= max_refs):
+        if type(hyps) is not list or len(hyps) < 1 or (max_refs is not None and len(hyps) > max_refs):
             findings.append(_finding("invalid_request", "hypotheses", "hypotheses must be a non-empty array of strings."))
         else:
             seen_hyps: set[str] = set()
@@ -382,7 +382,7 @@ def validate_request(value: Any, *, max_refs: int = MAX_REFS) -> list[dict[str, 
 
     if "outcome_rules" in value:
         rules = value["outcome_rules"]
-        if type(rules) is not dict or not (1 <= len(rules) <= max_refs):
+        if type(rules) is not dict or len(rules) < 1 or (max_refs is not None and len(rules) > max_refs):
             findings.append(_finding("invalid_request", "outcome_rules", "outcome_rules must be a non-empty object."))
         else:
             known_obs = KNOWN_TEST_OBSERVATIONS.get(test_id) if is_id(test_id) else None
@@ -417,7 +417,7 @@ def validate_request(value: Any, *, max_refs: int = MAX_REFS) -> list[dict[str, 
     return findings
 
 
-def validate_result(value: Any) -> list[dict[str, str]]:
+def validate_result(value: Any, *, max_refs: int | None = None) -> list[dict[str, str]]:
     """Validate a documented JSON v1 investigation result envelope."""
     findings: list[dict[str, str]] = []
     if type(value) is not dict:
@@ -453,8 +453,8 @@ def validate_result(value: Any) -> list[dict[str, str]]:
             findings.append(_finding("invalid_result", "result_refs", "result_refs must be an array of opaque receipt handles."))
         elif len(refs) == 0:
             findings.append(_finding("missing_receipt", "result_refs", "Result has no supporting receipt reference."))
-        elif len(refs) > MAX_REFS:
-            findings.append(_finding("invalid_result", "result_refs", f"result_refs exceeds limit of {MAX_REFS}."))
+        elif max_refs is not None and len(refs) > max_refs:
+            findings.append(_finding("invalid_result", "result_refs", f"result_refs exceeds limit of {max_refs}."))
         else:
             seen: set[str] = set()
             for ref in refs:
@@ -474,7 +474,11 @@ def validate_result(value: Any) -> list[dict[str, str]]:
 
     if "limitations" in value:
         lims = value["limitations"]
-        if type(lims) is not list or len(lims) > MAX_REFS or not all(is_text(item) for item in lims):
+        if (
+            type(lims) is not list
+            or (max_refs is not None and len(lims) > max_refs)
+            or not all(is_text(item) for item in lims)
+        ):
             findings.append(_finding("invalid_result", "limitations", "limitations must be an array of non-empty strings."))
 
     return findings

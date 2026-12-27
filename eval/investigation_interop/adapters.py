@@ -9,9 +9,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .conformance import AttemptRecord, Receipt, check_exchange
+from .conformance import (
+    AttemptRecord,
+    Receipt,
+    ScopeDeniedError,
+    check_exchange,
+    parse_factory_evidence,
+)
 from .schema import (
-    FACTORY_MAX_REFS,
     MAX_ATTEMPTS,
     MAX_ENVELOPE_BYTES,
     MAX_RECEIPT_BYTES,
@@ -19,18 +24,25 @@ from .schema import (
     extract_sha256_ref,
     is_attempt_id,
     is_exograph_ref,
-    is_id,
-    is_opaque_ref,
     is_sha256_hex,
     is_text,
     load_json_file,
     parse_attempt_number,
-    parse_json_bytes,
-    sha256_bytes,
-    sha256_canonical,
     validate_request,
     validate_result,
 )
+
+# Fixed producer invariants of examples/investigations/investigate.py (#915).
+EXOGRAPH_915_VAULT = "team/dock"
+EXOGRAPH_915_DECISION = "d1"
+EXOGRAPH_915_PLAN = {
+    "version": 1,
+    "question": "Does retrying on a fresh checksum after a lost reply duplicate the decision?",
+    "hypotheses": ["The retry saves a second copy.", "The retry leaves one copy."],
+    "test_id": "retry_after_ack_loss",
+    "outcome_rules": {"duplicate_save": "supported", "single_save": "refuted"},
+    "max_attempts": 2,
+}
 
 
 def _exograph_attempt_to_result(request: dict[str, Any], attempt: dict[str, Any]) -> dict[str, Any]:
@@ -84,11 +96,8 @@ def _fail_report(
                 att["is_negative_result"] = False
 
 
-def _redacted_scope_report(
-    request: Any,
-    adapter_name: str,
-    attempt_id: str | None = None,
-) -> dict[str, Any]:
+def _redacted_scope_report(request: Any, adapter_name: str) -> dict[str, Any]:
+    """Emit a redacted scope-denial report without copying unvalidated result strings."""
     return {
         "mode": "local_export_adapter",
         "adapter": adapter_name,
@@ -100,19 +109,19 @@ def _redacted_scope_report(
             "findings": [
                 {
                     "code": "scope_boundary_violation",
-                    "message": "Export scope is missing or outside the allowed access boundary; evidence redacted.",
+                    "message": "Export scope is outside the allowed access boundary; evidence redacted.",
                     "attempt_index": 1,
                 }
             ],
             "attempts": [
                 {
                     "index": 1,
-                    "attempt_id": attempt_id,
+                    "attempt_id": None,
                     "outcome": None,
                     "recomputed_observation": None,
                     "evidence_class": "redacted",
                     "is_negative_result": False,
-                    "receipt_present": True,
+                    "receipt_present": None,
                     "redacted": True,
                 }
             ],
@@ -122,22 +131,35 @@ def _redacted_scope_report(
     }
 
 
+def _check_exograph_producer_invariants(ledger_req: dict[str, Any]) -> str | None:
+    """Verify invariants guaranteed by examples/investigations/investigate.py."""
+    if not is_sha256_hex(ledger_req["id"]):
+        return "Exograph #915 request id must be a 64-character lowercase hex sha256 digest."
+    if ledger_req["decision_refs"] != [EXOGRAPH_915_DECISION]:
+        return f"Exograph #915 only investigates decision_refs=[{EXOGRAPH_915_DECISION!r}]."
+    for key, expected in EXOGRAPH_915_PLAN.items():
+        if ledger_req[key] != expected:
+            return f"Exograph #915 ledger request field {key!r} does not match the producer's fixed plan."
+    return None
+
+
 def adapt_exograph_export(
     request_path: Path,
     result_path: Path,
     *,
     ledger_path: Path | None = None,
     allowed_scopes: set[str] | None = None,
-    scope_label: str | None = None,
 ) -> dict[str, Any]:
     """Verify a local Exograph #915 export (request.json, result.json, optional state ledger).
 
     Reads local files only. Never executes examples/investigations/ or any test.
-    Matches Exograph's own acceptance semantics:
-    - Enforces allowed_scopes before opening the private state ledger.
-    - Requires 32-lowercase-hex ledger refs matching secrets.token_hex(16).
-    - The submitted result must canonically match the latest attempt in the ledger.
-    - Every preceding attempt in a retry history must have `accepted: true`.
+    Enforces known producer invariants for examples/investigations/investigate.py:
+    - Producer vault is fixed to `team/dock` (cannot be spoofed by a caller flag) and checked
+      against allowed_scopes before opening the private state ledger.
+    - Request matches the producer's fixed PLAN, decision `d1`, and 64-hex request ID.
+    - Ledger refs must be 32-lowercase-hex handles matching `secrets.token_hex(16)`.
+    - Submitted result must canonically match the latest ledger attempt, and every prior
+      attempt in a retry history must have `accepted: true`.
     """
     request, _ = load_json_file(request_path, limit=MAX_ENVELOPE_BYTES)
     result, _ = load_json_file(result_path, limit=MAX_ENVELOPE_BYTES)
@@ -159,10 +181,9 @@ def adapt_exograph_export(
             "adapter_notes": notes,
         }
 
-    # Check scope authorization before opening or parsing the private state ledger.
-    if allowed_scopes is not None and (scope_label is None or scope_label not in allowed_scopes):
-        att_id = result.get("attempt_id") if type(result) is dict and type(result.get("attempt_id")) is str else None
-        return _redacted_scope_report(request, "exograph_915", attempt_id=att_id)
+    # Check the fixed producer vault against allowed_scopes BEFORE opening the ledger.
+    if allowed_scopes is not None and EXOGRAPH_915_VAULT not in allowed_scopes:
+        return _redacted_scope_report(request, "exograph_915")
 
     ledger, ledger_raw = load_json_file(ledger_path, limit=MAX_RECEIPT_BYTES)
     if type(ledger) is not dict or set(ledger) != {"request", "attempts"}:
@@ -174,6 +195,10 @@ def adapt_exograph_export(
 
     if validate_request(ledger_req):
         raise ValueError("Exograph ledger embeds an invalid v1 request.")
+
+    producer_err = _check_exograph_producer_invariants(ledger_req)
+    if producer_err is not None:
+        raise ValueError(producer_err)
 
     if validate_result(result):
         report = check_exchange(
@@ -221,7 +246,7 @@ def adapt_exograph_export(
             evidence_kind="counts",
             raw_bytes=ledger_raw,
             request=ledger_req,
-            scope=scope_label,
+            scope=EXOGRAPH_915_VAULT,
             counts=row["counts"],
         )
         envelope = result if idx == latest_idx else _exograph_attempt_to_result(ledger_req, row)
@@ -254,8 +279,10 @@ def adapt_exograph_export(
         )
 
     notes.append(
-        "Exograph ledger proves 3-count consistency ([first, after_retry, rebuilt]) and request binding; "
-        "unlike Factory exports, it does not embed an inspectable event trace of the dropped reply."
+        "Exograph ledger proves 3-count consistency ([first, after_retry, rebuilt]) and fixed-plan "
+        "request binding for team/dock; from exported JSON alone, it cannot independently recompute "
+        "the snapshot+binary request fingerprint, verify live snapshot/binary freshness, or inspect "
+        "a dropped-reply event trace."
     )
     return {
         "mode": "local_export_adapter",
@@ -263,148 +290,6 @@ def adapt_exograph_export(
         "report": report,
         "adapter_notes": notes,
     }
-
-
-FACTORY_EVIDENCE_FIELDS = frozenset({
-    "version",
-    "project",
-    "queue_item",
-    "request",
-    "test",
-    "approval",
-    "attempt",
-    "previous",
-    "sources",
-    "execution",
-    "trace",
-    "saved",
-    "observation",
-    "outcome",
-    "limitations",
-})
-
-
-class _ScopeDeniedError(Exception):
-    """Internal signal to abort Factory chain traversal immediately upon scope rejection."""
-
-
-def _parse_factory_evidence(
-    raw: bytes,
-    expected_ref: str,
-    *,
-    allowed_scopes: set[str] | None = None,
-) -> tuple[dict[str, Any], Receipt]:
-    """Validate Factory #110 evidence file structure, content digest, and approval digest.
-
-    Checks allowed_scopes immediately after verifying the content hash and parsing JSON,
-    before validating any other fields or following previous links.
-    """
-    expected_sha = extract_sha256_ref(expected_ref)
-    if expected_sha is None:
-        raise ValueError("Factory result_ref must use sha256:<64-hex>.")
-    actual_sha = sha256_bytes(raw)
-    if actual_sha != expected_sha:
-        raise ValueError("Factory evidence bytes do not match sha256 result_ref.")
-
-    data = parse_json_bytes(raw)
-    if type(data) is not dict:
-        raise ValueError("Factory evidence must be a JSON object.")
-
-    if allowed_scopes is not None:
-        project = data.get("project")
-        if type(project) is not str or project not in allowed_scopes:
-            raise _ScopeDeniedError()
-
-    if set(data) != FACTORY_EVIDENCE_FIELDS:
-        raise ValueError("Factory evidence object does not match the documented field set.")
-    if not (type(data["version"]) is int and data["version"] == 1):
-        raise ValueError("Factory evidence version must be integer 1.")
-    if not is_opaque_ref(data["project"], 128) or not is_text(data["queue_item"], 256):
-        raise ValueError("Factory evidence has invalid project or queue_item.")
-
-    req = data["request"]
-    if validate_request(req, max_refs=FACTORY_MAX_REFS):
-        raise ValueError("Factory evidence embeds an invalid v1 request.")
-
-    test = data["test"]
-    if type(test) is not dict or set(test) != {"id", "subject", "timeout_seconds"}:
-        raise ValueError("Factory evidence test block is malformed.")
-    if not is_id(test["id"]) or not is_id(test["subject"]):
-        raise ValueError("Factory evidence test id or subject is invalid.")
-    if not (type(test["timeout_seconds"]) is int and 1 <= test["timeout_seconds"] <= 600):
-        raise ValueError("Factory evidence timeout_seconds is out of range.")
-
-    approval = data["approval"]
-    if type(approval) is not dict or set(approval) != {"id", "digest"}:
-        raise ValueError("Factory evidence approval block is malformed.")
-    if not is_id(approval["id"]) or not is_sha256_hex(approval["digest"]):
-        raise ValueError("Factory evidence approval id or digest is invalid.")
-    approved_content = {
-        "project": data["project"],
-        "queue_item": data["queue_item"],
-        "request": req,
-        "test": test,
-    }
-    if approval["digest"] != sha256_canonical(approved_content):
-        raise ValueError("Factory approval digest does not cover the exported content.")
-
-    attempt_num = data["attempt"]
-    if not (type(attempt_num) is int and 1 <= attempt_num <= req["max_attempts"]):
-        raise ValueError("Factory evidence attempt number is out of range.")
-
-    prev = data["previous"]
-    if (prev is None) != (attempt_num == 1):
-        raise ValueError("Factory evidence previous link disagrees with attempt number.")
-    if prev is not None and extract_sha256_ref(prev) is None:
-        raise ValueError("Factory evidence previous link must be sha256:<64-hex>.")
-
-    sources = data["sources"]
-    if (
-        type(sources) is not dict
-        or not sources
-        or not all(is_text(k, 256) and is_sha256_hex(v) for k, v in sources.items())
-    ):
-        raise ValueError("Factory evidence sources must map file paths to sha256 hex digests.")
-
-    execution = data["execution"]
-    if execution not in ("completed", "not_started", "timeout", "error", "interrupted"):
-        raise ValueError("Factory evidence execution status is invalid.")
-
-    trace = data["trace"]
-    saved = data["saved"]
-    if trace is not None and (type(trace) is not list or not all(type(r) is dict for r in trace)):
-        raise ValueError("Factory evidence trace must be null or an array of objects.")
-    if saved is not None and (type(saved) is not list or not all(type(r) is dict for r in saved)):
-        raise ValueError("Factory evidence saved records must be null or an array of objects.")
-
-    obs = data["observation"]
-    if obs is not None and not is_id(obs):
-        raise ValueError("Factory evidence observation must be null or an identifier.")
-
-    # Verify canonical byte seal matches raw bytes (guards against non-canonical rewrites).
-    if raw != canonical_json(data).encode("ascii"):
-        raise ValueError("Factory evidence bytes are not in canonical sealed form.")
-
-    receipt = Receipt(
-        format="factory_evidence_v1",
-        receipt_ref=expected_ref,
-        request_id=req["id"],
-        attempt_id=f"{req['id']}:{attempt_num}",
-        attempt_number=attempt_num,
-        previous_ref=prev,
-        test_id=test["id"],
-        execution=execution,
-        evidence_kind="factory_trace",
-        raw_bytes=raw,
-        request=req,
-        source_digests=sources,
-        subject=test["subject"],
-        scope=data["project"],
-        claimed_observation=obs,
-        trace=trace,
-        saved=saved,
-    )
-    return data, receipt
 
 
 def _factory_evidence_to_result(ev: dict[str, Any], ref: str) -> dict[str, Any]:
@@ -486,15 +371,11 @@ def adapt_factory_export(
         ev_path = evidence_dir / f"{digest_hex}.json"
         _, raw = load_json_file(ev_path, limit=MAX_RECEIPT_BYTES, base_dir=export_dir)
         try:
-            ev_data, receipt = _parse_factory_evidence(
+            ev_data, receipt = parse_factory_evidence(
                 raw, wanted_ref, allowed_scopes=allowed_scopes
             )
-        except _ScopeDeniedError:
-            return _redacted_scope_report(
-                caller_request,
-                "factory_110",
-                attempt_id=latest_result["attempt_id"],
-            )
+        except ScopeDeniedError:
+            return _redacted_scope_report(caller_request, "factory_110")
 
         if expected_attempt is not None and ev_data["attempt"] != expected_attempt:
             raise ValueError("Factory evidence attempt numbers are not contiguous.")
@@ -639,11 +520,11 @@ def build_compatibility_report() -> dict[str, Any]:
             },
             {
                 "area": "reference_array_limits",
-                "exograph_915": "No 32-item limit on evidence_refs collected from a scoped snapshot.",
+                "exograph_915": "No item-count cap on evidence_refs collected from a scoped snapshot.",
                 "factory_110": "Caps decision_refs, evidence_refs, hypotheses, and outcome_rules at 32 entries.",
                 "impact": (
-                    "An Exograph request with more than 32 evidence_refs is valid in Exograph but "
-                    "rejected at Factory intake."
+                    "An Exograph request with more than 32 evidence_refs is valid in Exograph (within "
+                    "the 64 KiB envelope size bound) but rejected at Factory intake."
                 ),
             },
         ],
