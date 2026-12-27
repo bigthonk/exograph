@@ -1,8 +1,11 @@
 """Exercise a stopped hosted upgrade and a separate restore on synthetic data."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from copy import copy
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,6 +23,9 @@ import fixture
 import host
 import judge
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hosted_writers"))
+from relay import whole_request
+
 WRITER, OWNER, READER, OUTSIDER = "builder", "assistant for alice", "reviewer", "dana"
 TEAM, PRIVATE = "team/platform", "person/alice"
 NOTE, SOURCE = "retry.md", "sources/review.md"
@@ -34,9 +40,82 @@ class Failure(Exception):
     """A fixed diagnostic safe to show without server output or credentials."""
 
 
+class Unsupported(Failure):
+    """A complete tools/list did not advertise a required operation."""
+
+
 def require(condition, message):
     if not condition:
         raise Failure(message)
+
+
+class Session(client.Session):
+    attempts = 0
+
+    def post(self, message, token=None):
+        if message.get("params", {}).get("name") == "note_append":
+            self.attempts += 1  # even a refused retry counts
+        answer = super().post(message, token)
+        if answer.status == 200 and message["method"] in ("tools/list", "tools/call"):
+            require(answer.body.endswith("\n\n"), "incomplete event stream")
+        return answer
+
+    def check_tools(self):
+        answer = self.post(self.message("tools/list", {}))
+        require(answer.status == 200, "incomplete tool list")
+        reply, = [client.parse(data) for _, _, data in client.frames(answer.body) if data]
+        require(reply["jsonrpc"] == "2.0" and reply["id"] == self.number and "error" not in reply
+                and "nextCursor" not in reply["result"] and isinstance(reply["result"]["tools"], list),
+                "incomplete tool list")
+        names = {tool["name"] for tool in reply["result"]["tools"]}
+        require(names and all(isinstance(name, str) and name for name in names), "invalid tool list")
+        for tool in ("status", "read", "search", "note_append"):
+            if tool not in names:
+                raise Unsupported("missing operation " + tool)
+
+
+def intercept(peer, oracle):
+    """Forward one POST unchanged. Only the test oracle sees the finished reply."""
+    with peer:
+        request = whole_request(peer)
+        message = client.parse(request.partition(b"\r\n\r\n")[2])
+        require(message["params"]["name"] == "note_append", "wrong request intercepted")
+        connection = client.connect(oracle.address)
+        try:
+            connection.connect()
+            connection.sock.sendall(request)
+            with http.client.HTTPResponse(connection.sock) as response:
+                response.begin()
+                body = response.read().decode()
+                client.look("intercepted append", body, response.getheaders())
+                require(response.headers.get_content_type() == "text/event-stream"
+                        and body.endswith("\n\n"), "incomplete upstream acknowledgement")
+                answer = client.Answer(response.status, {}, body, 0, 0, 0)
+                ok, receipt = oracle.result(answer, message["id"])
+                require(ok and not receipt.get("cut"), "append not accepted")
+                return receipt
+        finally:
+            connection.close()
+
+
+def interrupted_append(session, args):
+    session.reconnect()
+    writer, peer = socket.socketpair()
+    with writer, peer, ThreadPoolExecutor(1) as pool:
+        writer.settimeout(client.DEADLINE)
+        peer.settimeout(client.DEADLINE)
+        session.connection.sock = writer
+        session.used = time.monotonic()
+        task = pool.submit(intercept, peer, copy(session))
+        try:
+            session.call("note_append", dict(args, verbosity="detailed"))
+        except http.client.RemoteDisconnected:
+            pass
+        else:
+            raise Failure("writer received acknowledgement")
+        receipt = task.result()
+    print("accepted, writer outcome unknown")
+    return receipt
 
 
 def check_wire(route, token, status, sent, received):
@@ -58,7 +137,7 @@ def call(session, tool, **args):
         return body
     require(ok, tool + " failed")
     if tool == "read":
-        require(body["truncated"] is False, "incomplete read")
+        require(body["truncated"] is False and "next" not in body, "incomplete read")
     return body
 
 
@@ -68,31 +147,37 @@ def search(session, query):
             and set(page.get("vaults", [])) == session.token.reach
             and not any(page.get(key) for key in ("partial", "unindexed", "match", "skipped", "cursor"))
             and not any(hit.get("cut") for hit in page["hits"]), "incomplete search")
+    if session.token.label == OUTSIDER:
+        require(set(page) == {"more", "hits", "vaults"}, "restricted search metadata")
     return page["hits"]
 
 
-def append(session, vault, category, text, **extra):
+def append(session, vault, category, text, interrupt=False, **extra):
     line = dict(category=category, text=text, provenance="stated")
     if category == "supersedes":
         line["sources"] = [dict(title="Retry review", at="m2")]
     else:
         line["unsourced"] = "fixture"
-    receipt = call(session, "note_append", vault=vault, note=NOTE, observations=[line], **extra)
+    args = dict(vault=vault, note=NOTE, observations=[line], **extra)
+    receipt = interrupted_append(session, args) if interrupt else call(session, "note_append", **args)
     require(not receipt.get("unresolved") and receipt["vault"] == vault and receipt["note"] == NOTE
-            and len(receipt["written"]) == 1 and text in receipt["text"][0]
+            and re.fullmatch(r"[a-f0-9]{12}\.[1-9][0-9]*", receipt["write_id"])
+            and len(receipt["written"]) == len(receipt["text"]) == 1 and text in receipt["text"][0]
             and not judge.author_problems("", session.token.label, receipt["author"]), "write receipt")
     return receipt
 
 
-def seed(sessions):
+def seed(sessions, interrupt=False):
     owner = sessions[OWNER]
     first = append(sessions[WRITER], TEAM, "decision", FIRST, title="Retry policy")
     before = call(owner, "read", vault=TEAM, note=NOTE)
     require(before["loc"]["checksum"] == first["checksum"], "original decision missing")
     target = first["written"][0]["line_id"]
-    current = append(owner, TEAM, "supersedes", f"{CURRENT} [[{NOTE}#^{target}]]",
-                     expected_checksum=first["checksum"])
     private = append(owner, PRIVATE, "decision", f"Keep the {PROBE} key under {SECRET}", title="Keys")
+    current = append(owner, TEAM, "supersedes", f"{CURRENT} [[{NOTE}#^{target}]]",
+                     interrupt=interrupt, expected_checksum=first["checksum"])
+    if interrupt:
+        return first, current, private  # no read-back on the old service
     # Only the initial writes have to propagate. Never retry a negative access check.
     deadline = time.monotonic() + 30
     while len(search(owner, TOPIC)) < 2 or not search(owner, PROBE):
@@ -104,10 +189,12 @@ def seed(sessions):
 def check_line(note, line, receipt):
     written, = receipt["written"]
     loc = dict(note["loc"], line_id=written["line_id"], lines=[written["line"]] * 2)
+    text, = receipt["text"]
     require(note["loc"]["checksum"] == "sha256:" + hashlib.sha256(note["text"].encode()).hexdigest()
             and line["loc"] == loc and line["write_id"] == receipt["write_id"]
-            and line["provenance"] == "stated"
-            and note["text"].splitlines()[written["line"] - 1] == receipt["text"][0], "saved line")
+            and line["provenance"] == "stated" and written["line"] > 0
+            and text.startswith("- ") and note["text"].splitlines()[written["line"] - 1] == text
+            and hashlib.sha256(text[2:].rstrip().encode()).hexdigest()[:12] == loc["line_id"], "saved line")
     require(line["author"] == receipt["author"], "saved author chain")
 
 
@@ -194,12 +281,15 @@ def serving(service, binary, root, tokens, version):
             require(service.process.poll() is None and time.monotonic() < deadline, "server startup")
             time.sleep(0.02)
         for name, token in tokens.items():
-            session = sessions[name] = client.Session(address.group(1).decode(), token)
+            session = sessions[name] = Session(address.group(1).decode(), token)
             cleanup.callback(session.reconnect)
             session.open()
+            session.check_tools()
             reply = call(session, "status")
             status, vault = reply["server"], reply["vault"]
             require(status["version"] == version, "unexpected hosted version")
+            if name == OUTSIDER:
+                require(vault["lines"] == vault["notes"] == 0, "hidden counts")
             require(vault["skipped"] == dict(oversize=0, unreadable=0)
                     and vault["rejected_authors"] == 0, "incomplete vault")
             require(status["identity_trust"] == "credential" and status["chain"] == fixture.CALLERS[name]
@@ -208,7 +298,73 @@ def serving(service, binary, root, tokens, version):
         yield sessions
 
 
-def drill(work, old, new, versions):
+def durable(root, receipts, token):
+    """Count the correction in both stores, independently of the serving index."""
+    first, current, _ = receipts
+    vaults = root / "vaults"
+    note = (vaults / TEAM / NOTE).read_bytes()
+    copies = sum(path.read_bytes().count(CURRENT.encode()) for path in vaults.rglob("*.md"))
+    entries = []
+    for path in vaults.glob("**/.exograph/writes/*/*.jsonl"):
+        for line in path.read_bytes().splitlines():
+            entry = client.parse(line)
+            if entry.get("id") == current["write_id"] or any(CURRENT in text for text in entry.get("lines", [])):
+                entries.append((path, entry))
+    print("  durable copies: note", copies, "log", len(entries))
+    require(copies == len(entries) == 1, "missing or duplicate correction")
+    path, entry = entries[0]
+    require(path.parent.parent == vaults / TEAM / ".exograph/writes"
+            and entry["vault"] == TEAM and entry["note"] == NOTE
+            and entry["id"] == current["write_id"] and entry["author"] == current["author"]["id"]
+            and entry["credential"] == judge.reference(token.text)
+            and entry["before"] == first["checksum"] and entry["lines"] == current["text"]
+            and entry["after"] == current["checksum"] == "sha256:" + hashlib.sha256(note).hexdigest(),
+            "durable write identity")
+
+
+def recover(work, service, old, new, versions, tokens, receipts):
+    original = Path(service.root)
+    backup = shutil.copytree(original, work / "backup")
+    first, current, private = receipts
+
+    def hidden(route, token, status, sent, received):
+        for receipt in (first, current, private):
+            if token and receipt["vault"] not in token.reach:
+                for value in (receipt["write_id"], receipt["written"][0]["line_id"], receipt["checksum"]):
+                    require(value not in received, "hidden write identity")
+
+    def verify(phase, binary, version, root):
+        print(phase, version)
+        with serving(service, binary, root, tokens, version) as sessions:
+            evidence = observe(sessions, receipts)
+            require(not any(s.attempts for s in sessions.values()), "unexpected retry")
+        durable(root, receipts, tokens[OWNER])
+        return evidence
+
+    client.readers.append(hidden)
+    recovered = None
+    try:
+        try:
+            durable(original, receipts, tokens[OWNER])
+            replacement = shutil.copytree(original, work / "replacement")
+            recovered = verify("replacement", new, versions[1], replacement)
+            shutil.rmtree(replacement / "index")
+            sync = subprocess.run([new, "sync", "--root", replacement, "--no-fetch"],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=120,
+                                  env=service.env, cwd=service.env["HOME"], check=True)
+            client.look("rebuild", (sync.stdout + sync.stderr).decode())
+            require(verify("rebuilt", new, versions[1], replacement) == recovered, "changed after rebuild")
+            print("replacement OK, no retry")
+        finally:
+            restored = shutil.copytree(backup, work / "restored")
+            rollback = verify("rollback", old, versions[0], restored)
+            require(recovered is None or rollback == recovered, "changed after rollback")
+            print("rollback OK")
+    finally:
+        client.readers.remove(hidden)
+
+
+def drill(work, old, new, versions, interrupt=False):
     service = host.Host(str(old), work)
     root = Path(service.root)
     source = root / "vaults" / TEAM / SOURCE
@@ -219,8 +375,12 @@ def drill(work, old, new, versions):
               for name in (WRITER, OWNER, READER, OUTSIDER)}
     print("baseline", versions[0])
     with serving(service, old, root, tokens, versions[0]) as sessions:
-        receipts = seed(sessions)
-        baseline = observe(sessions, receipts)
+        receipts = seed(sessions, interrupt)
+        require(sum(s.attempts for s in sessions.values()) == 3, "unexpected retry")
+        if not interrupt:
+            baseline = observe(sessions, receipts)
+    if interrupt:
+        return recover(work, service, old, new, versions, tokens, receipts)
     backup = shutil.copytree(root, work / "backup")
     print("baseline OK, stopped and backed up")
     try:
@@ -247,6 +407,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--old", required=True, type=Path)
     parser.add_argument("--new", required=True, type=Path)
+    parser.add_argument("--interrupt", action="store_true", help="lose the accepted correction's reply")
     args = parser.parse_args(argv)
     try:
         binaries = (args.old.resolve(), args.new.resolve())
@@ -263,14 +424,23 @@ def main(argv=None):
                 print("UNSUPPORTED release combination")
                 return 3
             print("CONTROL" if before == after else "UPGRADE", *versions)
-            drill(work, *binaries, versions)
+            known = len(client.known)
+            try:
+                drill(work, *binaries, versions, args.interrupt)
+            finally:
+                del client.known[known:]
     except Exception as error:
         # Shutdown and recovery can fail while handling an earlier failure.
         # Only our fixed diagnostics are safe to print. Other messages may hold tokens.
         problems = []
+        unsupported = True
         while error is not None:
+            unsupported = unsupported and isinstance(error, Unsupported)
             problems.append(str(error) if isinstance(error, Failure) else type(error).__name__)
             error = error.__context__
+        if unsupported:
+            print("UNSUPPORTED", " then ".join(reversed(problems)))
+            return 3
         print("FAIL", " then ".join(reversed(problems)))
         return 1
     print("PASS")
