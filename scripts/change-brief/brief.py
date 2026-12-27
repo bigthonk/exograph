@@ -306,10 +306,35 @@ def pair_occurrences(rows, lookup):
     return pairs
 
 
-def compare(prior, result, lookup):
+def changed_fields(row, old):
+    return [k for k in ("loc", "via", "sources", "source_versions", "conflicts", "statement", "reason")
+            if k in old and old[k] != row[k]]
+
+
+def recheck(prior, result, lookup, limit):
+    """Rank the patch first. Revisit every remaining proposal, even one with no previous pin."""
+    patch = set(lookup.matches)
+    untouched = sorted(set(prior["paths"]).difference(result["paths"]))
+    lookup.visit(result["base"], untouched)
+    previous = pair_occurrences(prior["decisions"], lookup)
+    extra = []
+    for _, line, via in sorted(lookup.matches.values()):
+        k = key(line["loc"])
+        if k in patch:
+            continue
+        row = lookup.describe(line, via)
+        if k in previous and not changed_fields(row, previous[k]):
+            continue
+        if len(extra) == limit:
+            lookup.gaps.add("Untouched decisions omitted")
+            break
+        extra.append(row)
+    return previous, extra
+
+
+def compare(prior, result, lookup, previous, extra):
     """Only emit citations from this lookup."""
     proposed, touched = set(prior["paths"]), set(result["paths"])
-    previous = pair_occurrences(prior["decisions"], lookup)
     gaps = lookup.gaps
     if prior["omitted"] or prior["gaps"]:
         gaps.add("Prior brief incomplete")
@@ -327,17 +352,17 @@ def compare(prior, result, lookup):
             gaps.add("Unresolved source citation")
 
     new, changed = [], []
-    for row in result["decisions"]:
+    for row in result["decisions"] + extra:
         old = previous.get(key(row["loc"]))
         if not old:
             new.append(row["loc"])
             continue
-        fields = [k for k in ("loc", "via", "sources", "source_versions", "conflicts")
-                  if k in old and old[k] != row[k]]
+        fields = changed_fields(row, old)
         if fields:
             changed.append({"loc": row["loc"], "fields": fields})
     result["comparison"] = {"new_paths": sorted(touched - proposed),
                             "untouched_paths": sorted(proposed - touched),
+                            "untouched_decisions": extra,
                             "new_decisions": new, "changed_evidence": changed, "superseded": superseded}
     result["gaps"] = sorted(gaps)
 
@@ -365,16 +390,18 @@ def main():
             lookup = Lookup(memory, datetime.date.today().isoformat())
             result = lookup.run(base, paths, args.limit)
             if prior is not None:
-                # Check saved references on untouched paths only after ranking the diff.
-                cited = {row["via"]["path"] for row in prior["decisions"]}
-                lookup.visit(base, sorted(cited.difference(paths)))
+                previous, extra = recheck(prior, result, lookup, args.limit)
         while True:
             if prior is not None:
-                compare(prior, result, lookup)
+                compare(prior, result, lookup, previous, extra)
             answer = json.dumps(result, separators=(",", ":"))
             if len(answer) + 1 <= MAX_BYTES:
                 print(answer)
                 return
+            if prior is not None and extra:
+                extra.pop()
+                lookup.gaps.add("Untouched decisions omitted")
+                continue
             if not result["decisions"]:
                 raise Stop("Brief metadata exceeds 64 KiB. Narrow the path list.")
             result["decisions"].pop()

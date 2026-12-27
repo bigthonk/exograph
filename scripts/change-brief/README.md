@@ -51,6 +51,11 @@ Read `comparison` alongside the current `decisions` and `gaps`.
 - `new_paths` and `untouched_paths` compare exact names. Reverted edits,
   untracked files and edits outside this diff are invisible. A rename
   touches both names.
+- `decisions` still ranks the Git diff alone. The command then checks every
+  untouched proposal under the same lookup budget, including paths with no
+  previous pin. `comparison.untouched_decisions` shows new or changed rows
+  found only on those paths, even when the diff is empty. Both lists supply
+  the citations in `new_decisions` and `changed_evidence`.
 - `new_decisions` cites current rows absent from the saved answer. This
   includes corrections and can reflect changes in visibility or ranking.
   Repeated lines are paired one to one, matching exact locations first
@@ -59,16 +64,13 @@ Read `comparison` alongside the current `decisions` and `gaps`.
   replaced. Inspect the current rows to see what holds now.
 - `changed_evidence` names the fields that changed for the same vault, note
   and line ID. Check for moved lines, different routes or pin drift, conflicts
-  and citation changes. `source_versions` records each resolved source's
-  `vault`, note path (`note`) and `checksum`. A change can be anywhere in that
-  note. The command does not verify the cited passage.
+  and citation changes. Editing a statement normally changes its line ID,
+  so expect a new row and a gap if the old reference disappeared.
 - `gaps` flags incomplete briefs, missing source versions in older snapshots
-  and prior references the current walk couldn't see. After ranking the
-  diff, the command also checks proposed paths with saved citations under
-  the same lookup budget. Untouched paths cannot add rows to `decisions`.
-  The row and byte limits also apply to comparisons. Raise `--limit` on
-  both runs or narrow the change if rows were omitted. An empty comparison
-  never establishes compliance.
+  and prior references the current walk couldn't see. Each list of decisions
+  gets up to `--limit` rows. The shared byte cap drops untouched rows first.
+  Raise `--limit` on both runs or narrow the change if rows were omitted.
+  An empty comparison never establishes compliance.
 
 ## Read the JSON
 
@@ -77,6 +79,9 @@ Read `comparison` alongside the current `decisions` and `gaps`.
   and rules, including the development memory `replaces … as rule` and
   `as decision` forms. A null `reason` means no inline reason was recorded.
   Check the cited note and its sources before relying on it.
+- `source_versions` records each resolved source's `vault`, note path
+  (`note`) and `checksum`. A change can be anywhere in that note. The
+  command does not verify the cited passage.
 - `via` shows the best route to each line. A direct pin belongs to that line.
   A replacement inherits a link from an older line. An indirect route follows
   one explicit note link, including a reviewed code link. Incoming mentions can
