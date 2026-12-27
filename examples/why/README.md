@@ -86,8 +86,12 @@ path and line ID order, regardless of date or author.
   has no file diff. No head or successor is substituted.
 - A note target includes the vault, path and cited place. Titles resolve
   today. Only checksums served to that particular write at the same vault
-  and path enter the comparison. These describe versions shown to the
-  session. They cannot establish which text the writer used.
+  and path enter the comparison. Position writes are compared with
+  position writes and stated reasons with stated reasons. Each write
+  keeps its own set of checksums. If only a reason on one side and a
+  position on the other have known versions, the report labels that
+  comparison. Missing histories stay unknown. A served version cannot
+  establish which text the writer used.
 - **First visible divergence** follows sorted code targets, then note
   targets. It can be a unique citation or a different set of revisions.
   When the visible inputs match, compare the stated reason records and
@@ -95,9 +99,10 @@ path and line ID order, regardless of date or author.
   and pointers. It cannot establish why people differ or whether they agree.
 - Both reads use one caller. An unavailable position looks the same
   whether missing or restricted. A partial report can exit successfully.
-  Unknown means the comparison cannot establish an answer. Missing
-  citations, failed reads and exceeded limits leave gaps. A shared pin
-  can still be visible when uniqueness is unknown.
+  A readable line can have no citations. Failed reads and exceeded
+  limits leave gaps instead. A shared pin can still be visible when
+  uniqueness is unknown. A reason visible on only one side leaves the
+  other motive open.
 
 Use `--markdown` for either mode. Run `--then-and-now` separately to
 inspect current targets or a saved copy. Each position allows 20 incoming

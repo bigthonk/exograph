@@ -460,7 +460,8 @@ class Position:
     rows: list = field(default_factory=list)
     quote: str = ""
     reasons: set = field(default_factory=set)
-    # Code target or (vault, path, marker) -> revision -> pinned read or None.
+    # A code target maps commits to reads. A note target maps each role
+    # (position or reason) to the distinct checksum sets seen per write.
     premises: dict = field(default_factory=dict)
     missing_versions: set = field(default_factory=set)
     incomplete: bool = False
@@ -471,7 +472,7 @@ class Position:
         self.incomplete = True
 
 
-def collect_premises(server, position, obs):
+def collect_premises(server, position, obs, role):
     """Keep each write's served versions with its own citations, including on reasons."""
     pins = obs["anchors"][:position.remaining]
     position.remaining -= len(pins)
@@ -505,16 +506,17 @@ def collect_premises(server, position, obs):
             continue
         note = body["loc"]["note"]
         key = ("note", vault, note, source.get("at", ""))
-        revisions = position.premises.setdefault(key, {})
+        histories = position.premises.setdefault(key, {})
         seen = sorted({s["checksum"] for s in served
                        if (s.get("vault"), s.get("note")) == (vault, note)})
         position.rows.append("Cited  " + premise_name(key))
         if not seen:
             position.rows.append("Served revision unknown.")
             position.missing_versions.add(key)
+        else:
+            histories.setdefault(role, set()).add(tuple(seen[:MAX_ITEMS]))
         for checksum in seen[:MAX_ITEMS]:
             position.rows.append("Served  " + checksum)
-            revisions[checksum] = None
         if len(seen) > MAX_ITEMS:
             position.gap("Further served revisions unknown. Inspection limit reached.")
 
@@ -530,7 +532,7 @@ def position_at(server, ref):
     position.quote = quote
     position.rows.extend(observation_rows(obs, quote))
     position.rows.extend("Replaced by  " + location(s) for s in obs.get("superseded_by", []))
-    collect_premises(server, position, obs)
+    collect_premises(server, position, obs, "position")
     try:
         incoming = [edge["from"] for edge in edges(server, obs, incoming=True)
                     if edge["name"] == "mentions" and "line_id" in edge["from"]]
@@ -541,7 +543,10 @@ def position_at(server, ref):
         position.gap("Further linked lines unknown. Inspection limit reached.")
     for loc in sorted(incoming, key=location)[:MAX_ITEMS]:
         try:
-            reason, quote = observation(server, dict(vault=vault, note=loc["note"]), loc["line_id"])
+            if loc["vault"] != vault:
+                raise CannotInspect("Pointer outside this vault.")
+            target = dict(vault=loc["vault"], note=loc["note"])
+            reason, quote = observation(server, target, loc["line_id"])
             if reason["loc"] != loc:
                 raise CannotInspect("Changed pointer.")
         except CannotInspect:
@@ -557,7 +562,7 @@ def position_at(server, ref):
         position.rows.extend("Replaced by  " + location(s) for s in reason.get("superseded_by", []))
         if provenance == "stated":
             position.reasons.add(quote)
-            collect_premises(server, position, reason)
+            collect_premises(server, position, reason, "reason")
     if not position.reasons:
         position.rows.append("No direct stated reason returned. Motive unknown.")
     return position
@@ -570,17 +575,40 @@ def premise_name(key):
     return note_path(vault, note) + marker(at)
 
 
+def compare_served(rows, name, left, right, incomplete):
+    """Match like roles first. Never add a reason's history to a position's."""
+    pairs = [(role, role) for role in sorted(left.keys() & right.keys())]
+    if not pairs and left and right:
+        # Only two roles, so disjoint nonempty sides have exactly one each.
+        pairs = [(next(iter(left)), next(iter(right)))]
+    different = False
+    for a, b in pairs:
+        common = set().union(*left[a]) & set().union(*right[b])
+        for revision in sorted(common):
+            rows.append(f"Shared served revision  {name}  {revision} (A {a}, B {b})")
+        if left[a] == right[b]:
+            continue
+        if incomplete:
+            rows.append("Revision comparison unknown  " + name)
+            continue
+        different = True
+        rows.append("Different served revisions  " + name)
+        for side, role, histories in (("A", a, left[a]), ("B", b, right[b])):
+            for history in sorted(histories):
+                rows.append(f"{side} {role}  " + ", ".join(history))
+    return different
+
+
 def align(a, b):
     """Compare sets, never pairing revisions according to link order or recency."""
     rows = ["Only visible citations are compared. Shared evidence does not imply agreement.",
             "A src citation pins no revision. Served locations do not prove use."]
     first = None
-    incomplete = a.incomplete or b.incomplete or not a.premises or not b.premises
+    incomplete = a.incomplete or b.incomplete
     missing = a.missing_versions | b.missing_versions
     for key in sorted(a.premises.keys() | b.premises.keys()):
         name = premise_name(key)
         left, right = a.premises.get(key), b.premises.get(key)
-        code = key[0] == "code"
         if left is None or right is None:
             side = "A" if left is not None else "B"
             if incomplete:
@@ -589,19 +617,22 @@ def align(a, b):
                 rows.append(f"Unique to {side}  {name}")
                 first = first or name
             continue
+        if key[0] == "note":
+            if key in missing:
+                rows.append("Shared citation, served revision unknown  " + name)
+            if compare_served(rows, name, left, right, incomplete):
+                first = first or name
+            continue
         for revision in sorted(left.keys() & right.keys()):
-            rows.append("Shared revision  " + name + "@" + revision if code else
-                        "Shared served revision  " + name + "  " + revision)
-        if key in missing:
-            rows.append("Shared citation, served revision unknown  " + name)
-        elif incomplete and left.keys() != right.keys():
+            rows.append("Shared revision  " + name + "@" + revision)
+        if incomplete and left.keys() != right.keys():
             rows.append("Revision comparison unknown  " + name)
         elif left.keys() != right.keys():
             first = first or name
-            rows.append(("Changed revisions  " if code else "Different served revisions  ") + name)
+            rows.append("Changed revisions  " + name)
             for side, versions in (("A", left), ("B", right)):
                 rows.append(side + "  " + ", ".join(sorted(versions)))
-            if code and len(left) == len(right) == 1:
+            if len(left) == len(right) == 1:
                 before, after = next(iter(left.values())), next(iter(right.values()))
                 if "path" in before["loc"]:
                     rows.append("Pinned lines (- A, + B)")
@@ -609,7 +640,9 @@ def align(a, b):
     if incomplete or missing:
         rows.append("Incomplete comparison. Other premises or revisions remain unknown.")
     elif not first:
-        if a.reasons and b.reasons and a.reasons != b.reasons:
+        if bool(a.reasons) != bool(b.reasons):
+            first = "Stated reason returned only for " + ("A." if a.reasons else "B.")
+        elif a.reasons != b.reasons:
             first = "The stated reason records differ."
         elif a.quote != b.quote:
             first = "The position lines differ."

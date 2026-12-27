@@ -35,8 +35,9 @@ class Incomplete(unittest.TestCase):
                 loc = dict(vault="org", note=note, checksum=checksum(quote))
                 author = dict(actor="person:alex", kind="human", chain=[], id="12345678",
                               identity_trust="local", origin="record")
+                sources = [dict(target="Radio", resolved=True)] if cut == note else []
                 obs = dict(loc=dict(loc, lines=[1, 1], line_id=line_id(quote[2:])),
-                           author=author, provenance="stated", sources=[],
+                           author=author, provenance="stated", sources=sources,
                            anchors=[dict(anchor=pin if note == "a.md" else other)])
                 return True, dict(loc=loc, text=quote, lines=[obs], truncated=False), 0
             commit = args["anchor"].split("@")[1]
@@ -49,6 +50,9 @@ class Incomplete(unittest.TestCase):
                 report = why.compare(Mock(call=call), a, b)
                 self.assertIn("Plan a", report)
                 self.assertIn("Plan b", report)
+                if cut == "a.md":
+                    self.assertIn("Source links unknown", report)
+                    self.assertIn("Linked reasons unknown", report)
                 self.assertIn("First visible divergence  Unknown", report)
                 for text in ("Unique to", "Changed revisions", "partial", "Pinned lines"):
                     self.assertNotIn(text, report)
@@ -92,6 +96,7 @@ class Positions(unittest.TestCase):
         claims = fixtures.seed(self.root)["Alder"]["current"]
         self.sync()
         refs = [(c["loc"]["vault"], c["loc"]["note"], c["loc"]["line_id"]) for c in claims]
+        self.assertEqual([ref[2] for ref in refs], ["ef2f9be4a739", "aba751323ff6"])  # README
         report = self.compare("person:dee", *refs)
         for claim in claims:
             self.assertIn(claim["quote"], report)
@@ -119,11 +124,12 @@ class Positions(unittest.TestCase):
         old, new = (history[key]["anchor"] for key in ("decision", "correction"))
         shared = old.replace("#retry_delay", "#L1")
         unique = old.replace("#retry_delay", "#L6-L7")
+        guess = old.replace("#retry_delay", "#L3")
         a = f"[decision] Retry at fixed intervals. {shared} #stated"
         b = f"[decision] Increase the delay. {shared} {unique} #stated"
         lines = [a, b, f"[reason] Predictable [[Plans#^{line_id(a)}]] {old} #stated",
                  f"[reason] Reduce load [[Plans#^{line_id(b)}]] {new} #stated",
-                 f"[reason] Guess [[Plans#^{line_id(b)}]] {old} #hunch"]
+                 f"[reason] Guess [[Plans#^{line_id(b)}]] {guess} #hunch"]
         path = self.root / "vaults/org/plans.md"
         path.write_text("# Plans\n\n" + "".join(f"- {line}\n" for line in lines))
         self.sync()
@@ -133,6 +139,7 @@ class Positions(unittest.TestCase):
             self.assertIn("    - " + line, report)
         self.assertIn("Stated reason (unverified)", report)
         self.assertIn("Guess (hunch)", report)
+        self.assertNotIn("#L3", report.split("## Recorded premises")[1])
         self.assertIn("Shared revision  " + shared, report)
         self.assertIn("Changed revisions  " + old.split("@")[0], report)
         self.assertIn("Unique to ", report)
@@ -155,6 +162,63 @@ class Positions(unittest.TestCase):
         self.assertIn("First visible divergence  The stated reason records differ.", report)
         self.assertNotIn("Unique to", report)
         self.assertNotIn("Changed revisions", report)
+
+    def test_unsourced_and_one_sided_reason(self):
+        self.root.mkdir()
+        demo.seed(self.binary, self.root)
+        vault = self.root / "vaults/org"
+        line = "[decision] Pause. #stated (unsourced - meeting)"
+        other = "[decision] Continue. #stated (unsourced - meeting)"
+        reason = f"[reason] Budget. [[Pause#^{line_id(line)}]] #stated"
+        (vault / "a.md").write_text(f"# Pause\n\n- {line}\n")
+        (vault / "b.md").write_text(f"# Next\n\n- {other}\n- {line}\n")
+        self.sync()
+        a = ("org", "a.md", line_id(line))
+        b = ("org", "b.md", line_id(other))
+        report = self.compare("person:bob", a, b)
+        self.assertIn("The position lines differ.", report)
+        self.assertNotIn("Incomplete comparison", report)
+        (vault / "reason.md").write_text(f"# Limits\n\n- {reason}\n")
+        self.sync()
+        report = self.compare("person:bob", a, ("org", "b.md", line_id(line)))
+        self.assertIn("Stated reason returned only for A", report)
+        self.assertNotIn("None found", report)
+
+    def test_position_and_reason_have_separate_histories(self):
+        self.root.mkdir()
+        demo.seed(self.binary, self.root)
+        vault = self.root / "vaults/org"
+
+        def write(note, category, text, source):
+            (vault / demo.SOURCE).write_bytes(source.encode())
+            with why.connect(self.binary, self.root, ["--as", "person:bob"]) as server:
+                ok, _, _ = server.call("read", dict(vault="org", note=demo.SOURCE))
+                self.assertTrue(ok)
+                ok, body, _ = server.call("note_append", dict(
+                    vault="org", note=note + ".md", title=note, observations=[dict(
+                        category=category, text=text, provenance="stated", date="2026-02-06",
+                        sources=[dict(title="Garden walk", at="m1")])]))
+                self.assertTrue(ok, body)
+                return "org", note + ".md", body["written"][0]["line_id"]
+
+        a = write("Early", "decision", "Before seven.", demo.FIRST)
+        b = write("Late", "decision", "After seven.", demo.FIRST)
+        write("Light", "reason", f"Sunrise. [[Early#^{a[2]}]]", demo.SECOND)
+        report = self.compare("person:bob", a, b)
+        self.assertIn("Shared served revision  org:sources/walk.md @m1  " +
+                      checksum(demo.FIRST), report)
+        self.assertNotIn("Different served revisions", report)
+        self.assertIn("Stated reason returned only for A", report)
+
+        manual = "[decision] At dawn. #stated src:[[Garden walk]] @m1"
+        (vault / "Dawn.md").write_text(f"# Dawn\n\n- {manual}\n")
+        self.sync()
+        write("Heat", "reason", f"Cool air. [[Dawn#^{line_id(manual)}]]", demo.SECOND)
+        report = self.compare("person:bob", ("org", "Dawn.md", line_id(manual)), b)
+        self.assertIn("Served revision unknown", report)
+        self.assertIn("Different served revisions  org:sources/walk.md @m1", report)
+        self.assertIn("A reason  " + checksum(demo.SECOND), report)
+        self.assertIn("B position  " + checksum(demo.FIRST), report)
 
     def test_restricted_position_and_served_history(self):
         self.root.mkdir()
