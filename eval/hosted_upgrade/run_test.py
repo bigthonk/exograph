@@ -76,7 +76,8 @@ BINARY = os.getenv("EXOGRAPH")
 class StaleRollback(unittest.TestCase):
     def test_first_read_and_no_repairs(self):
         serving, post = run.serving, run.Session.post
-        roots, writes, reads = [], [], []
+        roots, writes = [], []
+        queries = {3: [], 4: [], 5: []}
 
         @contextlib.contextmanager
         def track(service, binary, root, tokens, version):
@@ -90,9 +91,10 @@ class StaleRollback(unittest.TestCase):
             params = message.get("params", {})
             if params.get("name") == "note_append":
                 writes.append(len(roots))
-            if len(roots) == 4 and params.get("name") == "read":
+            if len(roots) in queries and params.get("name") in ("read", "search"):
                 args = params["arguments"]
-                reads.append((session.token.label, args["vault"], args["note"]))
+                queries[len(roots)].append((params["name"], session.token.label,
+                                            args.get("vault"), args.get("note")))
             return post(session, message, token)
 
         with patch.object(run, "serving", track), patch.object(run.Session, "post", record):
@@ -104,9 +106,11 @@ class StaleRollback(unittest.TestCase):
         self.assertEqual(len({baseline, replacement, rollback}), 3)
         self.assertFalse(any(root.exists() for root in roots))
         self.assertEqual(writes, [1, 1, 2])
-        decision = (run.READER, run.TEAM, run.NOTE)
-        self.assertEqual(reads[0], decision)
-        self.assertEqual(reads.count(decision), 1)
+        decision = ("read", run.READER, run.TEAM, run.NOTE)
+        for start, calls in queries.items():
+            with self.subTest(start=start):
+                self.assertEqual(calls[:1], [decision])
+                self.assertEqual(calls.count(decision), 1)
         self.assertLess(report.index("rollback status OK"), report.index("PAUSE historical"))
         self.assertLess(report.index("PAUSE historical"), report.index("recovery matches receipt"))
         self.assertIn("PAUSE denied", report)
