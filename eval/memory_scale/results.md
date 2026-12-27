@@ -12,11 +12,14 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 eval/memory_scale/run.py --revision 74ddd63ca4d222e76985edec8782ccef2149f732 --notes 1000 10000 --samples 3
 ```
 
-Every trial compared both readers to each other and to a clean rebuild (`rm -rf
-index` + `sync --no-fetch`) for search (new and original observations),
-outgoing references (`links`), full note `read` and checksums, verified zero
-skipped/defective notes via `status`, and confirmed `person:bob` cannot access
-`team/dispatch`. All comparisons matched.
+Every trial began from a freshly seeded temporary root so settled and immediate
+cases had identical edit histories, write logs and author records. Every trial
+compared both readers to each other and to a clean rebuild (`rm -rf index` +
+`sync --no-fetch`) for search (new and original observations), outgoing
+references (`links`), full note `read`, checksums and normalized `status`,
+verified zero skipped/defective notes, and confirmed `person:bob` cannot access
+`team/dispatch`. All comparisons matched. Stored-index usability itself is not
+verified directly through public MCP tools (see [Limitations](README.md#limitations)).
 
 ### Read activity per persistent process (20% sources, 80% authored)
 
@@ -27,49 +30,50 @@ Do not infer wall-time savings from fewer read calls or bytes.
 
 | Notes | Start | Reader `changed` calls (min–max, p50) | Reader `changed` bytes (min–max, p50) | Reader `changed` ms (p50 / p95) | Peak KiB P / F (`changed`) |
 |---:|---|---:|---:|---:|---:|
-| 1,000 | settled | 19–30 (22) | 3,401–8,065 (5,508) | 29.80 / 31.78 | 13,480 / 11,840 |
-| 1,000 | immediate | 2,013–2,022 (2,013) | 436,881–441,756 (437,597) | 31.91 / 35.11 | 13,992 / 12,568 |
-| 10,000 | settled | 22–31 (28) | 6,095–8,862 (7,564) | 328.73 / 336.61 | 59,964 / 51,180 |
-| 10,000 | immediate | 20,013–20,023 (20,013) | 4,381,751–4,389,478 (4,386,198) | 350.15 / 353.02 | 65,640 / 53,004 |
+| 1,000 | settled | 13–22 (13) | 1,932–6,087 (1,932) | 31.17 / 32.68 | 13,612 / 12,148 |
+| 1,000 | immediate | 2,013–2,022 (2,013) | 436,592–440,751 (438,602) | 31.66 / 33.36 | 14,044 / 12,676 |
+| 10,000 | settled | 13–22 (13) | 1,932–6,095 (1,932) | 334.40 / 338.17 | 59,760 / 51,148 |
+| 10,000 | immediate | 20,013–20,023 (20,013) | 4,379,689–4,397,671 (4,392,783) | 349.33 / 361.90 | 65,148 / 52,848 |
 
 At 10,000 notes, settled refreshes cut per-reader `changed` read calls from
-20,013 to 28 and bytes from ~4.39 MB to ~7.56 KiB, while median wall time moved
-only slightly (350.15 ms to 328.73 ms) because readers still walk the vault,
-open each note to verify access and identity, reload logs and author records,
-and rebuild the in-memory index.
+20,013 to 13 and median bytes from 4,392,783 bytes (4.19 MiB) to 1,932 bytes
+(1.89 KiB), while median wall time moved only slightly (349.33 ms to 334.40 ms)
+because readers still walk the vault, open each note to verify access and
+identity, reload logs and author records, and rebuild the in-memory index.
 
 ### All phases (20% sources, 80% authored, 3 trial pairs per case)
 
 In every row `p95` is the maximum (`n < 20`). Memory and index columns list
-persistent (P) then fresh (F). `fresh` and `rebuild` I/O counters are
-unsupported (`null` in JSON).
+persistent (P) then fresh (F). `index_bytes` is measured after each phase
+(including runtime files such as `events-v1.rattle`). `fresh` and `rebuild` I/O
+counters are unsupported (`null` in JSON).
 
 | Notes | Start | Phase | n each | Persistent ms p50 / p95 | Fresh ms p50 / p95 | Peak KiB P / F | Index bytes P / F |
 |---:|---|---|---:|---:|---:|---:|---:|
-| 1,000 | settled | first | 6 | 21.83 / 27.26 | 25.57 / 26.28 | 10,132 / 9,712 | 314,261 / 314,598 |
-| 1,000 | settled | repeat | 6 | 7.98 / 8.41 | 25.28 / 25.76 | 11,036 / 9,792 | 314,261 / 314,598 |
-| 1,000 | settled | append | 3 | 28.54 / 34.48 | 31.39 / 59.87 | 6,936 / 5,932 | 314,261 / 314,598 |
-| 1,000 | settled | changed | 6 | 29.80 / 31.78 | 35.99 / 37.01 | 13,480 / 11,840 | 314,261 / 314,598 |
-| 1,000 | settled | repeat_changed | 6 | 7.77 / 8.67 | 35.86 / 37.22 | 13,508 / 12,080 | 314,261 / 314,598 |
-| 1,000 | settled | rebuild | 3 | 38.77 / 39.45 | 41.19 / 41.30 | 10,560 / 10,756 | 314,910 / 315,247 |
-| 1,000 | immediate | first | 6 | 28.94 / 29.34 | 34.20 / 34.81 | 11,004 / 10,264 | 448,860 / 448,860 |
-| 1,000 | immediate | repeat | 6 | 14.73 / 15.03 | 32.93 / 33.51 | 11,276 / 10,256 | 448,860 / 448,860 |
-| 1,000 | immediate | append | 3 | 33.91 / 47.86 | 30.61 / 54.67 | 7,084 / 5,444 | 448,860 / 448,860 |
-| 1,000 | immediate | changed | 6 | 31.91 / 35.11 | 36.83 / 41.53 | 13,992 / 12,568 | 448,860 / 448,860 |
-| 1,000 | immediate | repeat_changed | 6 | 14.79 / 15.21 | 35.73 / 36.60 | 14,000 / 12,668 | 448,860 / 448,860 |
-| 1,000 | immediate | rebuild | 3 | 45.60 / 51.77 | 42.54 / 45.11 | 10,640 / 10,616 | 450,130 / 450,109 |
-| 10,000 | settled | first | 6 | 225.40 / 228.61 | 231.31 / 237.71 | 32,416 / 32,408 | 3,136,243 / 3,136,582 |
-| 10,000 | settled | repeat | 6 | 92.11 / 93.07 | 227.59 / 231.47 | 33,928 / 32,332 | 3,136,243 / 3,136,582 |
-| 10,000 | settled | append | 3 | 39.09 / 42.07 | 40.07 / 73.96 | 7,804 / 7,136 | 3,136,243 / 3,136,582 |
-| 10,000 | settled | changed | 6 | 328.73 / 336.61 | 349.24 / 360.32 | 59,964 / 51,180 | 3,136,243 / 3,136,582 |
-| 10,000 | settled | repeat_changed | 6 | 80.20 / 83.72 | 357.76 / 372.50 | 59,964 / 51,184 | 3,136,243 / 3,136,582 |
-| 10,000 | settled | rebuild | 3 | 326.12 / 328.96 | 326.28 / 332.88 | 49,032 / 49,008 | 3,136,894 / 3,136,921 |
-| 10,000 | immediate | first | 6 | 307.79 / 314.44 | 311.64 / 319.02 | 34,908 / 34,408 | 4,492,461 / 4,492,459 |
-| 10,000 | immediate | repeat | 6 | 165.39 / 168.48 | 313.66 / 318.51 | 36,264 / 34,460 | 4,492,461 / 4,492,459 |
-| 10,000 | immediate | append | 3 | 76.54 / 77.56 | 69.91 / 77.28 | 7,708 / 7,396 | 4,492,461 / 4,492,459 |
-| 10,000 | immediate | changed | 6 | 350.15 / 353.02 | 354.76 / 371.51 | 65,640 / 53,004 | 4,492,461 / 4,492,459 |
-| 10,000 | immediate | repeat_changed | 6 | 160.41 / 164.84 | 361.71 / 367.07 | 65,640 / 52,900 | 4,492,461 / 4,492,459 |
-| 10,000 | immediate | rebuild | 3 | 335.55 / 390.63 | 332.13 / 336.88 | 50,456 / 48,952 | 3,988,509 / 3,137,850 |
+| 1,000 | settled | first | 6 | 22.37 / 23.36 | 25.85 / 26.35 | 10,240 / 9,760 | 313,691 / 314,265 |
+| 1,000 | settled | repeat | 6 | 7.89 / 8.68 | 25.13 / 26.20 | 11,144 / 9,712 | 314,476 / 314,265 |
+| 1,000 | settled | append | 3 | 27.21 / 29.15 | 38.26 / 40.65 | 6,996 / 6,024 | 316,959 / 314,265 |
+| 1,000 | settled | changed | 6 | 31.17 / 32.68 | 37.05 / 39.12 | 13,612 / 12,148 | 315,745 / 314,265 |
+| 1,000 | settled | repeat_changed | 6 | 7.84 / 9.06 | 36.65 / 37.96 | 13,612 / 11,900 | 316,532 / 314,265 |
+| 1,000 | settled | rebuild | 3 | 34.93 / 35.67 | 40.48 / 41.04 | 10,552 / 10,604 | 314,672 / 315,656 |
+| 1,000 | immediate | first | 6 | 29.24 / 30.29 | 33.46 / 35.61 | 10,996 / 9,776 | 450,689 / 449,865 |
+| 1,000 | immediate | repeat | 6 | 14.93 / 15.99 | 33.45 / 34.67 | 11,280 / 9,716 | 451,082 / 449,865 |
+| 1,000 | immediate | append | 3 | 35.70 / 41.73 | 38.50 / 60.54 | 7,132 / 6,504 | 453,568 / 449,865 |
+| 1,000 | immediate | changed | 6 | 31.66 / 33.36 | 35.80 / 42.16 | 14,044 / 12,676 | 454,445 / 449,865 |
+| 1,000 | immediate | repeat_changed | 6 | 14.95 / 15.12 | 36.07 / 37.57 | 14,048 / 12,564 | 456,021 / 449,865 |
+| 1,000 | immediate | rebuild | 3 | 42.39 / 44.94 | 42.41 / 47.89 | 10,664 / 10,776 | 451,141 / 451,120 |
+| 10,000 | settled | first | 6 | 228.90 / 232.76 | 235.19 / 242.39 | 32,916 / 32,400 | 3,146,638 / 3,144,988 |
+| 10,000 | settled | repeat | 6 | 91.47 / 94.60 | 231.35 / 241.57 | 33,464 / 32,420 | 3,147,031 / 3,144,988 |
+| 10,000 | settled | append | 3 | 53.82 / 60.19 | 63.46 / 73.27 | 7,684 / 6,900 | 3,147,424 / 3,144,988 |
+| 10,000 | settled | changed | 6 | 334.40 / 338.17 | 358.06 / 366.84 | 59,760 / 51,148 | 3,148,302 / 3,144,988 |
+| 10,000 | settled | repeat_changed | 6 | 81.85 / 84.94 | 358.14 / 362.24 | 59,760 / 51,212 | 3,150,391 / 3,144,988 |
+| 10,000 | settled | rebuild | 3 | 335.74 / 356.24 | 335.49 / 337.52 | 49,036 / 49,040 | 3,147,224 / 3,146,379 |
+| 10,000 | immediate | first | 6 | 313.83 / 316.46 | 316.79 / 321.14 | 34,504 / 34,732 | 4,499,767 / 4,489,120 |
+| 10,000 | immediate | repeat | 6 | 165.42 / 171.05 | 315.71 / 319.85 | 35,864 / 34,456 | 4,501,381 / 4,489,120 |
+| 10,000 | immediate | append | 3 | 51.42 / 55.07 | 63.17 / 66.94 | 7,736 / 6,972 | 4,503,478 / 4,489,120 |
+| 10,000 | immediate | changed | 6 | 349.33 / 361.90 | 363.52 / 367.37 | 65,148 / 52,848 | 4,502,259 / 4,489,120 |
+| 10,000 | immediate | repeat_changed | 6 | 159.84 / 163.54 | 355.98 / 364.55 | 65,148 / 53,036 | 4,503,444 / 4,489,120 |
+| 10,000 | immediate | rebuild | 3 | 352.71 / 407.01 | 330.79 / 336.12 | 51,120 / 49,188 | 4,483,056 / 3,134,045 |
 
 Unverified in this run: 100,000-note scale, 80% source mix, non-Linux hosts,
 physical disk I/O, network filesystems and native Rattle builds.

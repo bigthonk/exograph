@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import date
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -31,6 +32,8 @@ BINARY = HERE.parents[1] / "rattle/rust/target/release/exograph"
 VAULT = "team/dispatch"
 CALLER = ["--as", "person:alice"]
 OUTSIDER = ["--as", "person:bob"]
+ALICE_VAULTS = ["org", "person/alice", VAULT]
+ALICE_WRITE_VAULTS = {"org", "person/alice", VAULT}
 STARTS = ("settled", "immediate")
 SETTLE_SECONDS = 3
 GNU_TIME = Path("/usr/bin/time")
@@ -173,10 +176,38 @@ def probe_proc_hwm(pid):
     return None, f"VmHWM missing from {path}"
 
 
+@lru_cache(maxsize=8)
+def _probe_gnu_time_executable(path_str):
+    path = Path(path_str)
+    if not (path.is_file() and os.access(path, os.X_OK)):
+        return False, f"{path} unavailable"
+    try:
+        proc = subprocess.run(
+            [path_str, "-f", "%M", sys.executable, "-c", ""],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, f"{path} probe failed ({error.__class__.__name__})"
+    if proc.returncode != 0:
+        return False, f"{path} does not support GNU -f %M (exit {proc.returncode})"
+    lines = proc.stderr.decode(errors="replace").splitlines()
+    if not lines:
+        return False, f"{path} -f %M produced no RSS line"
+    try:
+        value = int(lines[-1].strip())
+    except ValueError:
+        return False, f"{path} -f %M produced non-integer RSS: {lines[-1]!r}"
+    if value <= 0:
+        return False, f"{path} -f %M produced non-positive RSS: {value}"
+    return True, None
+
+
 def probe_gnu_time():
-    if GNU_TIME.is_file() and os.access(GNU_TIME, os.X_OK):
-        return True, None
-    return False, f"{GNU_TIME} unavailable"
+    """Verify GNU time exists and supports -f %M peak RSS reporting."""
+    return _probe_gnu_time_executable(os.fspath(GNU_TIME))
 
 
 def counter_support(require_counters):
@@ -365,16 +396,16 @@ def wait_until_settled(root):
     require(int(time.time()) > newest_after + SETTLE_SECONDS, "vault files did not settle")
 
 
-def check_start_timing(root, start):
+def check_start_timing(root, start, *, stage="before first search"):
     """Verify public vault file timestamps match the requested settled or immediate regime."""
     oldest, newest = vault_time_bounds(root)
     now_sec = int(time.time())
     if start == "settled":
         require(newest + SETTLE_SECONDS < now_sec,
-                f"expected settled vault files (newest={newest}, now={now_sec})")
+                f"expected settled vault files {stage} (newest={newest}, now={now_sec})")
     elif start == "immediate":
         require(oldest + SETTLE_SECONDS >= now_sec,
-                f"vault files already settled before immediate refresh "
+                f"vault files already settled {stage} in immediate refresh "
                 f"(oldest={oldest}, now={now_sec}, settle_seconds={SETTLE_SECONDS})")
     else:
         raise ValueError(f"unknown start mode: {start}")
@@ -448,11 +479,23 @@ def cut(value):
     return False
 
 
-def check_hit(body, path, token, data, source, at):
+def check_search_complete(body, label):
+    """Reject truncated, partial, unindexed or skipped search answers."""
     require(not body["more"] and not body.get("partial") and body.get("match") != "partial"
-            and not cut(body) and not body.get("unindexed") and not body.get("skipped")
-            and len(body["hits"]) == 1,
-            f"expected one complete hit for {token}: {body}")
+            and not cut(body) and not body.get("unindexed") and not body.get("skipped"),
+            f"incomplete search response for {label}: {body}")
+
+
+def check_negative_search(body, token, excluded_vault):
+    """Verify a negative search result is complete and excludes the protected vault."""
+    check_search_complete(body, token)
+    require(not body["hits"] and excluded_vault not in body.get("vaults", []),
+            f"negative search leaked {token} or vault {excluded_vault}: {body}")
+
+
+def check_hit(body, path, token, data, source, at):
+    check_search_complete(body, token)
+    require(len(body["hits"]) == 1, f"expected one complete hit for {token}: {body}")
     hit = body["hits"][0]
     loc = hit["loc"]
     require(loc["checksum"] == checksum(data), f"wrong checksum for {token}")
@@ -527,13 +570,36 @@ def check_read(body, path, data, expected_line_ids):
             f"wrong observation line IDs in read for {path}: {actual_ids} != {list(expected_line_ids)}")
 
 
+def normalize_status(body):
+    """Return comparable status fields across readers and clean rebuilds.
+
+    Excludes session-specific clientInfo harness fields and the harness-derived
+    author id, which legitimately differ between MCP `serve` and one-shot `call`.
+    """
+    server = dict(body["server"])
+    server["write_vaults"] = sorted(server.get("write_vaults", []))
+    author = None
+    if isinstance(body.get("author"), dict):
+        author = {k: v for k, v in body["author"].items()
+                  if k not in ("id", "harness", "harness_trust")}
+    return dict(
+        server=server,
+        totals=body.get("totals"),
+        repos=body.get("repos"),
+        vault=body.get("vault"),
+        author=author,
+    )
+
+
 def check_status(body, count, expected_lines, expected_role="reader"):
     require(not cut(body), f"cut status response: {body}")
     server = body["server"]
     require(server["role"] == expected_role,
             f"unexpected server role {server['role']!r}, expected {expected_role!r}")
-    require(VAULT in server["vaults"] and VAULT in server["write_vaults"],
-            f"vault {VAULT} missing from status server reach: {server}")
+    require(server["vaults"] == ALICE_VAULTS
+            and set(server["write_vaults"]) == ALICE_WRITE_VAULTS
+            and len(server["write_vaults"]) == len(ALICE_WRITE_VAULTS),
+            f"unexpected vault reach in status: {server}")
     vault = body["vault"]
     skipped = vault["skipped"]
     require(skipped["oversize"] == 0 and skipped["unreadable"] == 0,
@@ -560,10 +626,7 @@ def check_access_boundary(binary, root, path, token, *, expected_role=None, requ
                 f"outsider saw unexpected vault counts: {st['vault']}")
         res, _ = search(binary, root, outsider, token, caller=OUTSIDER,
                         require_counters=require_counters)
-        require(not res["hits"] and not res["more"] and not cut(res)
-                and not res.get("unindexed") and not res.get("skipped")
-                and VAULT not in res.get("vaults", []),
-                f"outsider search leaked {token}: {res}")
+        check_negative_search(res, token, VAULT)
         for tool, args in (
             ("links", dict(vault=VAULT, note=path, direction="out", kind=["relation"],
                            verbosity="detailed")),
@@ -609,9 +672,8 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
     src_bytes = src_file.read_bytes()
     old, new = f"parcel{i:06}", f"receipt{i:06}"
     source = f"Dispatch {i % sources}"
-    size = index_bytes(root)
     unchanged = other_notes(root, path, count)
-    lines_after = (count - sources + i + 1) if expected_lines is None else expected_lines
+    lines_after = (count - sources + 1) if expected_lines is None else expected_lines
 
     def query(phase, token, data):
         # Both readers issue a request against the same version of the vault.
@@ -621,11 +683,13 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
             barrier.wait()
             return search(binary, root, client, token, require_counters=require_counters)
 
+        results = list(pool.map(read, readers))
+        phase_index_size = index_bytes(root)
         answers = []
-        for body, sample in pool.map(read, readers):
+        for body, sample in results:
             check_hit(body, path, token, data, source, "m1" if token == old else "m2")
             if phase:
-                rows[phase].append(dict(sample, index_bytes=size))
+                rows[phase].append(dict(sample, index_bytes=phase_index_size))
             answers.append(body)
         require(answers[0] == answers[1], f"readers disagree at {phase}")
         return answers
@@ -640,8 +704,11 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         if mode == "persistent":
             readers = [stack.enter_context(session(binary, root)) for _ in range(2)]
             writer = stack.enter_context(session(binary, root))
-        check_start_timing(root, start)
+        check_start_timing(root, start, stage="before first search")
         first_answers = query("first", old, before)
+        if start == "immediate":
+            # Confirm every vault file stayed unsettled through both readers' initial searches.
+            check_start_timing(root, start, stage="after first search")
         first = first_answers[0]
         repeat_answers = query("repeat", old, before)
         require(repeat_answers[0] == first, "repeat changed the answer")
@@ -653,6 +720,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
                             dict(vault=VAULT, note=path, expected_checksum=checksum(before),
                                  observations=[obs], verbosity="detailed"),
                             require_counters=require_counters)
+        append_index_size = index_bytes(root)
         dates = {start_day, date.today().isoformat()}
         after = file.read_bytes()
         written = check_append(body, path, before, after, new, source, dates)
@@ -662,7 +730,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         log_matches = list(logs.glob(f"*/{write_id.split('.')[0]}.jsonl"))
         require(len(log_matches) == 1, f"expected one session write log for {write_id}")
         require(json.loads(log_matches[0].read_bytes())["id"] == write_id, "wrong write in log")
-        rows["append"].append(dict(sample, index_bytes=size))
+        rows["append"].append(dict(sample, index_bytes=append_index_size))
 
         changed_answers = query("changed", new, after)
         changed = changed_answers[0]
@@ -689,6 +757,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         expected_ids = [old_line_id, new_line_id]
         reader_links = []
         reader_reads = []
+        reader_statuses = []
         for idx, client in enumerate(readers):
             lk, _ = links(binary, root, client, path, require_counters=require_counters)
             check_links(lk, path, after, src_path, src_bytes, expected_ids)
@@ -698,8 +767,10 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
             reader_reads.append(rd)
             st, _ = status(binary, root, client, require_counters=require_counters)
             check_status(st, count, lines_after, expected_role="reader")
+            reader_statuses.append(normalize_status(st))
         require(reader_links[0] == reader_links[1], "readers disagree on references")
         require(reader_reads[0] == reader_reads[1], "readers disagree on note read")
+        require(reader_statuses[0] == reader_statuses[1], "readers disagree on status")
         check_access_boundary(binary, root, path, new,
                               expected_role="reader", require_counters=require_counters)
 
@@ -712,6 +783,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
     rebuilt_read, _ = read_note(binary, root, None, path, require_counters=require_counters)
     rebuilt_status, _ = status(binary, root, None, require_counters=require_counters)
     check_status(rebuilt_status, count, lines_after, expected_role="reader")
+    rebuilt_status_norm = normalize_status(rebuilt_status)
     for idx in range(2):
         require(original_answers[idx] == rebuilt_old,
                 f"reader {idx + 1} disagreed with clean rebuild for {old}")
@@ -721,6 +793,8 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
                 f"reader {idx + 1} disagreed with clean rebuild on references")
         require(reader_reads[idx] == rebuilt_read,
                 f"reader {idx + 1} disagreed with clean rebuild on note read/checksum")
+        require(reader_statuses[idx] == rebuilt_status_norm,
+                f"reader {idx + 1} disagreed with clean rebuild on status")
     rows["rebuild"].append(dict(sample, index_bytes=index_bytes(root)))
 
 
@@ -779,38 +853,21 @@ def measure(binary, count, percent, samples, *, start="settled", require_counter
     modes = ["persistent", "fresh"]
     rows = {mode: defaultdict(list) for mode in modes}
     with isolated_home(), ThreadPoolExecutor(2) as pool:
-        if start == "settled":
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                seed(root, count, percent)
-                wait_until_settled(root)
-                sync(binary, root, count, count - sources, require_counters=require_counters)
-                for pair in range(samples):
-                    for j, mode in enumerate(modes):
-                        if pair > 0 or j > 0:
-                            wait_until_settled(root)
-                            # Refresh the stored index after the prior trial's edit settles so
-                            # every settled trial begins from the same settled starting state.
-                            shutil.rmtree(root / "index")
-                            sync(binary, root, count, count - sources + 2 * pair + j,
-                                 require_counters=require_counters)
-                        trial(binary, root, pool, mode, 2 * pair + j, count, sources, rows[mode],
-                              start=start, require_counters=require_counters)
-                    modes.reverse()
-        else:
-            # Each immediate trial gets a newly seeded root so prior trials cannot age
-            # the vault files past SETTLE_SECONDS before readers open them.
-            for pair in range(samples):
-                for j, mode in enumerate(modes):
-                    with tempfile.TemporaryDirectory() as tmp:
-                        root = Path(tmp)
-                        seed(root, count, percent)
-                        sync(binary, root, count, count - sources,
-                             require_counters=require_counters)
-                        trial(binary, root, pool, mode, 2 * pair + j, count, sources, rows[mode],
-                              start=start, expected_lines=count - sources + 1,
-                              require_counters=require_counters)
-                modes.reverse()
+        # Use a freshly seeded root for every trial in both settled and immediate regimes so
+        # both start from identical edit histories, log counts and author records.
+        for pair in range(samples):
+            for j, mode in enumerate(modes):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    seed(root, count, percent)
+                    if start == "settled":
+                        wait_until_settled(root)
+                    sync(binary, root, count, count - sources,
+                         require_counters=require_counters)
+                    trial(binary, root, pool, mode, 2 * pair + j, count, sources, rows[mode],
+                          start=start, expected_lines=count - sources + 1,
+                          require_counters=require_counters)
+            modes.reverse()
     for mode, phases in rows.items():
         result[mode] = {name: summary(values) for name, values in phases.items()}
     return result

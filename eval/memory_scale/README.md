@@ -53,19 +53,21 @@ and IDs.
 
 ## Settled and immediate refreshes
 
-Both regimes use public observable operations (file creation, wall-clock
+Both regimes use a freshly seeded temporary root per trial so settled and
+immediate runs start from identical edit histories, write logs and author
+records. Both use public observable operations (file creation, wall-clock
 waiting, `sync --no-fetch`, and MCP tool calls) and never parse private
 `vault/stamp` bytes:
 
 - **settled** waits by wall clock until every file under `vaults/` has aged past
-  the 3-second settle window (`max(mtime, ctime) + 3 < now`) and builds a clean
-  stored index via `sync --no-fetch` before the first trial and before each
-  subsequent trial on the shared root. Connected readers therefore open settled
-  note bodies against a settled index before the separate writer appends.
-- **immediate** creates a fresh temporary root per trial and runs `sync
-  --no-fetch` and the first search right away, asserting via public file
-  timestamps that the vault files have not yet settled before the readers open
-  them.
+  the 3-second settle window (`max(mtime, ctime) + 3 < now`) and runs `sync
+  --no-fetch` before starting the readers. Connected readers therefore open
+  settled note bodies against a settled index before the separate writer
+  appends.
+- **immediate** runs `sync --no-fetch` and the first search right after seeding,
+  asserting via public file timestamps both before and after the readers'
+  initial searches that no vault file settled before both readers finished
+  `first`.
 
 ## What a sample measures
 
@@ -77,11 +79,12 @@ through its JSON response; fresh calls include GNU time, process startup and
 exit. Each search phase contributes two observations per trial, one per reader
 launched from a barrier.
 
-1. **first** starts from a synced index. Both readers must find the one parcel
-   token in the right note, with its on-disk checksum, exact line, source and
-   message number. Every response is checked against the contract v2 shapes
-   (`eval/mcp.py`), including locations, category, provenance, date, author and
-   computed line ID. Partial, cut, unindexed and skipped results fail.
+1. **first** starts after `sync --no-fetch` produces a non-empty `index/`. Both
+   readers must find the one parcel token in the right note, with its on-disk
+   checksum, exact line, source and message number. Every response is checked
+   against the contract v2 shapes (`eval/mcp.py`), including locations,
+   category, provenance, date, author and computed line ID. Partial, cut,
+   unindexed and skipped results fail.
 2. **repeat** asks the identical question and requires identical answers.
 3. **append** calls `note_append` from the separate writer session (or fresh
    process) with the old checksum and one new receipt. Checks verify that the
@@ -91,7 +94,9 @@ launched from a barrier.
    rollover) and citation, and that the write ID appears in the session log.
 4. **changed** searches for the new receipt from both readers. Both must return
    the new line ID, write ID, author, date, new checksum and resolved source.
-   **repeat_changed** must give identical answers again.
+   **repeat_changed** must give identical answers again. Logical `index/` size
+   is measured after each phase outside timing (so it reflects both the stored
+   index and any runtime files written under `index/`, such as event logs).
 5. **Untimed reader verification (before rebuild)** checks both readers for:
    - original observation search (`parcel*`) with only its note checksum
      updated;
@@ -99,20 +104,22 @@ launched from a barrier.
      `kind: ["relation"]`), requiring both the original and appended citation
      edges with matching note and source checksums and line IDs;
    - full note `read`, requiring exact text, checksum and both observations;
-   - `status`, confirming `server.role == "reader"`, vault reach and zero
-     `vault.skipped` / `defects` / `rejected_authors` (distinguishing missing or
-     skipped data from a negative result);
+   - `status`, confirming `server.role == "reader"`, exact expected vault and
+     write-vault reach, and zero `vault.skipped` / `defects` /
+     `rejected_authors` (distinguishing missing or skipped data from a negative
+     result), and comparing normalized status identically across both readers;
    - access boundary check using `person:bob` (not a member of `dispatch`),
-     confirming zero search hits, no `team/dispatch` in `vaults` or
-     `write_vaults`, and `not_found`/`refused` on `links` and `read`.
+     confirming a complete negative search (`hits == []`, not partial/cut/
+     unindexed/skipped), no `team/dispatch` in `vaults` or `write_vaults`, and
+     `not_found`/`refused` on `links` and `read`.
 6. **rebuild** closes all sessions, releases the lease, removes only the
    temporary root's `index/` and times `sync --no-fetch`. Verifies exact note
    and observation counts with no skips or defects, compares a public filesystem
    snapshot of all other Markdown files under `vaults/` (paths, sizes, mtime,
    ctime, device and inode, excluding `.exograph/`) to ensure no collateral edit
    occurred, and compares **both readers'** answers for `search` (old and new),
-   `links` (references) and `read` (checksums and text) identically against
-   fresh calls on the clean rebuild.
+   `links` (references), `read` (checksums and text) and normalized `status`
+   identically against fresh calls on the clean rebuild.
 
 Each trial edits a distinct authored note; there must be at least twice as many
 authored notes as trial pairs. Any failed check exits nonzero without emitting a
@@ -170,15 +177,21 @@ the same paths:
   measure physical disk I/O. One-shot commands (`fresh` and `rebuild`) exit
   before `/proc/<pid>/io` can be polled, so their I/O counters are always
   reported as unsupported (`null`).
+- **Stored-index usability is not directly observable via public MCP tools:**
+  Because the runner avoids parsing private `vault/stamp` bytes or spoofing
+  file metadata, and public MCP tools transparently rebuild in memory if a
+  stored index is corrupt or incompatible, a passing run verifies `sync
+  --no-fetch` succeeded and wrote a non-empty `index/` but does not prove
+  readers loaded `vault/index` rather than falling back to an in-memory build.
 - **Indexer lease:** The runner holds `flock` on `index/rattle-v1/sync.lock`
   during each trial to prevent background sync from rewriting the index mid-trial
   and checks `status.server.role == "reader"` via MCP. It does not read or parse
   any stamp bytes.
-- **Immediate timing on very large vaults:** If seeding and initial sync take
-  longer than the 3-second settle window (for example at 100,000 notes or on
-  slow storage), `--start immediate` fails its young-file check rather than
-  silently reporting settled runs as immediate. Use `--start settled` for those
-  sizes.
+- **Immediate timing on very large vaults:** If seeding, initial sync and the
+  first concurrent searches take longer than the 3-second settle window (for
+  example at 100,000 notes or on slow storage), `--start immediate` fails its
+  young-file check rather than silently reporting settled runs as immediate.
+  Use `--start settled` for those sizes.
 - **Workload scope:** Synthetic single-hit note searches on short Markdown files
   with warm OS caches, no code repositories, no network filesystems, no HTTP
   clients and no overlapping concurrent writes. Non-Linux hosts cannot verify

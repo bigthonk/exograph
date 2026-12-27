@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -103,6 +104,31 @@ class Scale(unittest.TestCase):
             self.assertIsNone(sample["read_bytes"])
             self.assertEqual(sample["unsupported"]["peak_rss_kib"], "/usr/bin/time unavailable")
 
+    def test_incompatible_time_executable_triggers_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_time = Path(tmp) / "bsd-time"
+            fake_time.write_text("#!/bin/sh\necho 'usage: time [-l] command' >&2\nexit 1\n")
+            fake_time.chmod(fake_time.stat().st_mode | stat.S_IXUSR)
+            run._probe_gnu_time_executable.cache_clear()
+            try:
+                with patch.object(run, "GNU_TIME", fake_time):
+                    ok, reason = run.probe_gnu_time()
+                    self.assertFalse(ok)
+                    self.assertIn("GNU -f %M", reason)
+                    with self.assertRaisesRegex(ValueError, "missing counter peak_rss_kib"):
+                        run.one_shot([sys.executable, "-c", "print('{}')"], require_counters=True)
+                    body, sample = run.one_shot(
+                        [sys.executable, "-c", "print('{\"ok\": true}')"],
+                        require_counters=False,
+                    )
+                    self.assertEqual(body, {"ok": True})
+                    self.assertIsNone(sample["rss"])
+                    self.assertIsNone(sample["read_calls"])
+                    self.assertIsNone(sample["read_bytes"])
+                    self.assertIn("GNU -f %M", sample["unsupported"]["peak_rss_kib"])
+            finally:
+                run._probe_gnu_time_executable.cache_clear()
+
     def test_missing_counter_fails_during_measure(self):
         missing = (dict(read_calls=None, read_bytes=None),
                    dict(read_calls="syscr missing", read_bytes="rchar missing"))
@@ -136,9 +162,10 @@ class Scale(unittest.TestCase):
         body = dict(hits=[hit], more=False)
         args = run.note(0), "receipt000000", data, "Dispatch 0", "m2"
         run.check_hit(body, *args)
-        for incomplete in (dict(match="partial"), dict(cut=True), dict(hits=[dict(hit, cut=True)]),
+        for incomplete in (dict(match="partial"), dict(partial=[{"repo": "r"}]),
+                           dict(cut=True), dict(hits=[dict(hit, cut=True)]),
                            dict(unindexed={"notes": True}), dict(skipped=[{"scope": "notes"}])):
-            with self.assertRaisesRegex(ValueError, "complete hit"):
+            with self.assertRaisesRegex(ValueError, "incomplete search"):
                 run.check_hit(dict(body, **incomplete), *args)
         hit["line"]["loc"] = dict(loc, checksum="old")
         with self.assertRaisesRegex(ValueError, "conflicting locations"):
@@ -148,6 +175,23 @@ class Scale(unittest.TestCase):
             hit["line"]["sources"] = [wrong]
             with self.assertRaisesRegex(ValueError, "evidence"):
                 run.check_hit(body, *args)
+
+    def test_negative_search_rejects_incomplete_responses(self):
+        good = dict(hits=[], more=False, vaults=["org", "person/bob"])
+        run.check_negative_search(good, "receipt000000", run.VAULT)
+        for incomplete in (
+            dict(match="partial"),
+            dict(partial=[{"repo": "r"}]),
+            dict(more=True),
+            dict(cut=True),
+            dict(unindexed={"notes": True}),
+            dict(skipped=[{"scope": "notes"}]),
+        ):
+            with self.assertRaisesRegex(ValueError, "incomplete search"):
+                run.check_negative_search(dict(good, **incomplete), "receipt000000", run.VAULT)
+        with self.assertRaisesRegex(ValueError, "leaked"):
+            run.check_negative_search(dict(good, vaults=["org", run.VAULT]),
+                                      "receipt000000", run.VAULT)
 
     def test_original_observation_cannot_inherit_the_new_write(self):
         data = b"parcel000000 arrived\n"
@@ -228,9 +272,13 @@ class Scale(unittest.TestCase):
             run.check_read(dict(good_read, truncated=True), run.note(0), note_bytes,
                            ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
 
-    def test_status_distinguishes_missing_data_from_negative_result(self):
+    def test_status_distinguishes_missing_data_and_checks_exact_vault_reach(self):
         good = {
-            "server": {"role": "reader", "vaults": [run.VAULT], "write_vaults": [run.VAULT]},
+            "server": {
+                "role": "reader",
+                "vaults": list(run.ALICE_VAULTS),
+                "write_vaults": ["person/alice", "org", run.VAULT],
+            },
             "vault": {
                 "notes": 20, "lines": 17, "defects": 0, "rejected_authors": 0,
                 "skipped": {"oversize": 0, "unreadable": 0},
@@ -246,6 +294,10 @@ class Scale(unittest.TestCase):
         bad_role["server"]["role"] = "indexer"
         with self.assertRaisesRegex(ValueError, "unexpected server role"):
             run.check_status(bad_role, 20, 17)
+        extra_vault = copy.deepcopy(good)
+        extra_vault["server"]["vaults"].append("person/bob")
+        with self.assertRaisesRegex(ValueError, "unexpected vault reach"):
+            run.check_status(extra_vault, 20, 17)
 
     def test_writer_cannot_confirm_its_own_wrong_line(self):
         line = ("- [fact] receipt000000 issued #stated (by:alice@12345678 2026-12-01) "
@@ -295,9 +347,11 @@ class Scale(unittest.TestCase):
              self.assertRaisesRegex(ValueError, "inactive writer"):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
-    def test_stale_reader_fails_on_search_links_or_rebuild_mismatch(self):
+    def test_stale_reader_fails_on_search_links_read_or_status_mismatch(self):
         real_search = run.search
         real_links = run.links
+        real_read = run.read_note
+        real_status = run.status
 
         # 1) One reader returns stale search hits after append.
         seen_changed = 0
@@ -349,8 +403,6 @@ class Scale(unittest.TestCase):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
         # 4) Both readers agree with each other on read, but disagree with clean rebuild.
-        real_read = run.read_note
-
         def altered_rebuild_read(binary, root, client, path, **kwargs):
             body, sample = real_read(binary, root, client, path, **kwargs)
             if client is None:
@@ -362,6 +414,36 @@ class Scale(unittest.TestCase):
         with patch.object(run, "read_note", altered_rebuild_read), \
              self.assertRaisesRegex(ValueError, "disagreed with clean rebuild on note read/checksum"):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # 5) Both readers agree on status, but disagree with clean rebuild on status.
+        def altered_rebuild_status(binary, root, client, **kwargs):
+            body, sample = real_status(binary, root, client, **kwargs)
+            if client is None and kwargs.get("caller", run.CALLER) == run.CALLER:
+                changed = copy.deepcopy(body)
+                changed["server"]["version"] = "0.0.0-mismatch"
+                return changed, sample
+            return body, sample
+
+        with patch.object(run, "status", altered_rebuild_status), \
+             self.assertRaisesRegex(ValueError, "disagreed with clean rebuild on status"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+    def test_phase_index_bytes_reflects_actual_index_growth(self):
+        real_call = run.call
+        extra = 4096
+
+        def grow_index(binary, root, client, tool, args, **kwargs):
+            result = real_call(binary, root, client, tool, args, **kwargs)
+            if tool == "note_append":
+                (root / "index/rattle-v1/extra-growth").write_bytes(b"x" * extra)
+            return result
+
+        with patch.object(run, "call", grow_index):
+            case = run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+        self.assertGreaterEqual(
+            case["persistent"]["append"]["index_bytes"] - case["persistent"]["repeat"]["index_bytes"],
+            extra,
+        )
 
     def test_collateral_edit_fails_and_no_private_stamp_is_parsed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -391,6 +473,20 @@ class Scale(unittest.TestCase):
             run.sync(BINARY.resolve(), root, 20, 16)
             run.check_access_boundary(BINARY.resolve(), root, run.note(0), "parcel000000")
 
+            # Injecting a partial search answer into outsider search must fail rather than
+            # being accepted as a negative result.
+            real_search = run.search
+
+            def partial_outsider(binary, root_arg, client, token, **kwargs):
+                body, sample = real_search(binary, root_arg, client, token, **kwargs)
+                if kwargs.get("caller") == run.OUTSIDER:
+                    body = dict(body, match="partial", words=1)
+                return body, sample
+
+            with patch.object(run, "search", partial_outsider), \
+                 self.assertRaisesRegex(ValueError, "incomplete search"):
+                run.check_access_boundary(BINARY.resolve(), root, run.note(0), "parcel000000")
+
             bob_vault = root / "vaults/person/bob"
             (bob_vault / "sources").mkdir(parents=True)
             (bob_vault / "notes").mkdir()
@@ -404,20 +500,19 @@ class Scale(unittest.TestCase):
                 "src:[[Bob Dispatch]] @m1 (2026-12-01)\n"
             )
             run.sync(BINARY.resolve(), root, 22, 17)
-            # Alice must never see Bob's private vault token.
+            # Alice must receive a complete negative search for Bob's private vault token.
             alice_res, _ = run.search(BINARY.resolve(), root, None, "secretbobtoken999")
-            self.assertEqual(alice_res["hits"], [])
-            self.assertNotIn("person/bob", alice_res["vaults"])
+            run.check_negative_search(alice_res, "secretbobtoken999", "person/bob")
             # Bob CAN see his own private note, proving the negative result for Alice is
             # an access boundary rather than missing data, while dispatch stays hidden.
             bob_res, _ = run.search(BINARY.resolve(), root, None, "secretbobtoken999",
                                     caller=run.OUTSIDER)
+            run.check_search_complete(bob_res, "secretbobtoken999")
             self.assertEqual(len(bob_res["hits"]), 1)
             self.assertEqual(bob_res["hits"][0]["loc"]["vault"], "person/bob")
             bob_dispatch, _ = run.search(BINARY.resolve(), root, None, "parcel000000",
                                          caller=run.OUTSIDER)
-            self.assertEqual(bob_dispatch["hits"], [])
-            self.assertNotIn(run.VAULT, bob_dispatch["vaults"])
+            run.check_negative_search(bob_dispatch, "parcel000000", run.VAULT)
 
     def test_start_timing_checks_settled_and_immediate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,21 +524,25 @@ class Scale(unittest.TestCase):
             now = int(time.time())
             with patch.object(run, "vault_time_bounds", return_value=(now - 10, now - 10)):
                 run.check_start_timing(root, "settled")
-                with self.assertRaisesRegex(ValueError, "already settled before immediate"):
+                with self.assertRaisesRegex(ValueError, "already settled"):
                     run.check_start_timing(root, "immediate")
+
+    def test_immediate_fails_if_files_settle_during_first_search(self):
+        now = int(time.time())
+        bounds = iter([(now, now), (now - run.SETTLE_SECONDS - 1, now - run.SETTLE_SECONDS - 1)])
+        with patch.object(run, "vault_time_bounds", side_effect=lambda _root: next(bounds)):
+            with self.assertRaisesRegex(ValueError, "after first search"):
+                run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
     def test_isolated_home_restores_environment(self):
         orig_home = os.environ.get("HOME")
-        os.environ["EXOGRAPH_ROOT"] = "/should/not/leak"
-        try:
+        with patch.dict(os.environ, {"EXOGRAPH_ROOT": "/should/not/leak"}, clear=False):
             with run.isolated_home() as temp_home:
                 self.assertEqual(os.environ.get("HOME"), str(temp_home))
                 self.assertNotIn("EXOGRAPH_ROOT", os.environ)
                 self.assertTrue(temp_home.is_dir())
             self.assertEqual(os.environ.get("HOME"), orig_home)
             self.assertEqual(os.environ.get("EXOGRAPH_ROOT"), "/should/not/leak")
-        finally:
-            os.environ.pop("EXOGRAPH_ROOT", None)
 
     def test_smoke_settled_and_immediate(self):
         result = subprocess.check_output([sys.executable, str(Path(run.__file__)),
