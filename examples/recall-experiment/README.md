@@ -29,8 +29,8 @@ Support means pager duty by “weekly rotation”. The keys team means changing 
 keys. [Their questions and targets](scopes/) are separate tables for each caller on
 the same invented root. Each target names a readable vault, path, line and evidence
 to check before searching. The runner loads [the practice glossary](glossary.json)
-once. Every comparison must exercise just the same pair, “weekly rotation” →
-“on-call rota”. It compares direct `words` with the client's merged hits, five places
+once and selects just “weekly rotation” → “on-call rota” in memory. Every comparison
+must exercise that pair. It compares direct `words` with the client's merged hits, five places
 each. The JSON gives the expected source and the actual first hit on each side.
 
 | Case | Target rank, direct → expanded | Precision, direct → expanded | Missed correction, direct → expanded |
@@ -51,8 +51,8 @@ run with an error. An ordinary partial word match counts.
 The proposal flags `cross_project_conflict` when a gain and a displacement occurred
 in different projects and lists the supporting cases. It recommends the pair only
 in projects with at least one improvement and no displacement, here **support**.
-For keys, five pager rules crowd out the correction. The audit answer slips even
-though precision stays the same. The proposal is fixed before running
+For keys, four pager rules and a staffing review crowd out the correction. The audit
+answer slips even though precision stays the same. The proposal is fixed before running
 [paraphrase question 01](../../eval/paraphrase/), so this policy would forgo a real
 gain there. That public question was already known. It tests the fallback on another
 project and gives no estimate of how often this happens elsewhere.

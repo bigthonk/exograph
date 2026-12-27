@@ -15,6 +15,17 @@ BINARY = None
 
 
 class Comparison(unittest.TestCase):
+    def test_other_glossary_entries_cannot_change_the_pair_under_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "glossary.json"
+            path.write_text(json.dumps({"audit log": "checklist",
+                                        "weekly rotation": ["shift plan", "on-call rota"]}))
+            self.assertEqual(scopes.rotation_pair(path),
+                             {("weekly", "rotation"): ("weekly rotation", ["on-call rota"])})
+            path.write_text(json.dumps({"weekly rotation": "shift plan"}))
+            with self.assertRaises(run.Broken):
+                scopes.rotation_pair(path)
+
     def test_same_project_with_a_loss_is_not_recommended(self):
         cases = [{"project": name, "id": ident, "effect": effect}
                  for name, ident, effect in [
@@ -78,17 +89,17 @@ class Comparison(unittest.TestCase):
                                             ("keys", "handoff", 1, None),
                                             ("keys", "audit", 1, 2),
                                             ("paraphrase", "01", None, 1)])
-        support, keys, audit, withheld = cases
-        self.assertIsNone(support["direct"]["precision"])
-        self.assertTrue(support["direct"]["missed_correction"])
-        self.assertFalse(support["expanded"]["missed_correction"])
-        self.assertEqual(keys["direct"]["precision"], 1)
-        self.assertEqual(keys["expanded"]["precision"], 0)
-        self.assertEqual(keys["expanded"]["hits"], recall.LIMIT)
-        self.assertTrue(keys["expanded"]["missed_correction"])
-        self.assertIsNone(audit["expanded"]["missed_correction"])
-        self.assertEqual(withheld["proposed"], "direct")
-        self.assertEqual(withheld["expanded"]["precision"], 1 / 3)
+
+        def scores(way):
+            return [(c[way]["hits"], c[way]["precision"], c[way]["missed_correction"])
+                    for c in cases]
+
+        self.assertEqual(scores("direct"), [(0, None, True), (1, 1, False),
+                                            (2, 1 / 2, None), (2, 0, None)])
+        self.assertEqual(scores("expanded"), [(1, 1, False), (5, 0, True),
+                                              (2, 1 / 2, None), (3, 1 / 3, None)])
+        self.assertEqual([c["proposed"] for c in cases],
+                         ["expanded", "direct", "direct", "direct"])
         for case in cases:
             vault = case["target"][0]
             for way in ("direct", "expanded"):

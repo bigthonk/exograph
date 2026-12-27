@@ -13,6 +13,17 @@ import run
 
 HERE = Path(run.HERE)
 TEAMS = HERE / "scopes"
+TERM = "weekly rotation"
+WORDING = "on-call rota"
+
+
+def rotation_pair(path):
+    """Freeze the pair under test, even if other terms or readings are added."""
+    key = recall.normal(TERM)
+    entry = recall.load_glossary(path).get(key)
+    if not entry or entry[0] != TERM or WORDING not in entry[1]:
+        raise run.Broken("missing rotation pair in the glossary")
+    return {key: (TERM, [WORDING])}
 
 
 def check_searches(log):
@@ -47,7 +58,7 @@ def effect(before, after):
     return "displaced"
 
 
-def compare(project, result, alias):
+def compare(project, result):
     rows, bodies = result
     cases = []
     for row, answers in zip(rows, bodies):
@@ -57,9 +68,9 @@ def compare(project, result, alias):
         direct_log = answers["words"][1]
         if direct_log != log[:1]:
             raise run.Broken("inconsistent baseline")
-        # A second term or reading would make attribution to this alias ambiguous.
+        # A full direct page can leave the alias untested.
         if (expanded.get("more_expansions") or
-                [s["via"] for s in expanded["searches"][1:]] != [alias]):
+                [s["via"] for s in expanded["searches"][1:]] != [{TERM: WORDING}]):
             raise run.Broken("expected exactly the selected alias for %s" % row["id"])
         direct = score(row, "words", answers["words"])
         other = score(row, "aliases", answers["aliases"])
@@ -86,22 +97,20 @@ def propose(cases):
 
 
 def experiment(binary):
-    glossary = recall.load_glossary(HERE / "glossary.json")
-    term, readings = glossary[recall.normal("weekly rotation")]
-    alias = {term: readings[0]}
+    glossary = rotation_pair(HERE / "glossary.json")
     cases = []
     for team in ("support", "keys"):
         result = run.run(binary, TEAMS, glossary, cases=TEAMS / team)
-        cases.extend(compare(team, result, alias))
+        cases.extend(compare(team, result))
     proposal = propose(cases)
 
     # Freeze the decision before seeing the third project.
     result = run.run(binary, HERE / "../../eval/paraphrase", glossary, HERE / "holdout", only="01")
-    withheld = compare("paraphrase", result, alias)
+    withheld = compare("paraphrase", result)
     for case in cases + withheld:
         case["proposed"] = ("expanded" if case["project"] in proposal["expand_only_in"]
                             else "direct")
-    return {"alias": alias, "limit": recall.LIMIT, "cases": cases,
+    return {"alias": {TERM: WORDING}, "limit": recall.LIMIT, "cases": cases,
             "proposal": proposal, "withheld": withheld}
 
 
