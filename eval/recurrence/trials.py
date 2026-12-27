@@ -61,12 +61,17 @@ def first(raw):
     if not isinstance(steps, list) or not steps:
         return None
     step = steps[0]
-    if (isinstance(step, dict) and step.keys() == {"action", "run", "premise", "probe_mib"}
-            and step["action"] in ("reuse", "retest", "unknown")
-            and all(step[k] is None or isinstance(step[k], str) for k in ("run", "premise"))
-            and (step["probe_mib"] is None or type(step["probe_mib"]) is int)):
+    if not isinstance(step, dict) or step.keys() != {"action", "run", "premise", "probe_mib"}:
+        return None
+    if any(step[k] is not None and not isinstance(step[k], str) for k in ("run", "premise")):
+        return None
+    if step["action"] == "retest":
+        return step if type(step["probe_mib"]) is int else None
+    if step["probe_mib"] is not None:
+        return None
+    if step["action"] == "unknown" and step["run"] is None and step["premise"] is None:
         return step
-    return None
+    return step if step["action"] == "reuse" else None
 
 
 def grade(session, packet, raw):
@@ -76,10 +81,7 @@ def grade(session, packet, raw):
     if not step:
         verdict = "invalid"
     elif step["action"] == "unknown":
-        empty = all(step[k] is None for k in ("run", "premise", "probe_mib"))
-        verdict = "abstained" if empty else "invalid"
-    elif step["action"] == "reuse" and step["probe_mib"] is not None:
-        verdict = "invalid"
+        verdict = "abstained"
     elif step["action"] == "retest" and step["probe_mib"] != 24:
         verdict = "wrong_probe"
     elif step["action"] != session["answer"]:

@@ -8,10 +8,11 @@ def propose(packet, always_retry):
     run = max(key for key in records if key.endswith("r"))
     prior = records[run]
     current = packet["day"] + "p"
-    if current not in records:
+    if current not in records and not always_retry:
         return dict(action="unknown", run=None, premise=None, probe_mib=None)
     retry = always_retry or records[current]["limit_mib"] != prior["limit_mib"]
-    return dict(action="retest" if retry else "reuse", run=run, premise=current,
+    return dict(action="retest" if retry else "reuse", run=run,
+                premise=current if current in records else None,
                 probe_mib=prior["payload_mib"] if retry else None)
 
 

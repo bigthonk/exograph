@@ -208,7 +208,9 @@ on day 06 with full history a supported answer is
 Both actions need one visible matching run (`01r`, `02r` or `03r`) and today's
 visible limit (`NNp`). A display name (`NNd`) cannot justify a retry. Reuse
 sets `probe_mib` to null. Retesting the original payload holds the other
-variables fixed. A different size scores `wrong_probe`. A right step without
-both citations scores `unsupported`, including lucky guesses in the missing
-arm. An explicit `unknown` with three null fields is an abstention. Missing
-or malformed replies count as invalid and keep their cost.
+variables fixed. A missing retest size is invalid. A different integer size
+scores `wrong_probe` on any day, since it tests a different upload.
+A right step without both citations scores `unsupported`, including lucky
+guesses in the missing arm. An explicit `unknown` with three null fields
+is an abstention. Missing or malformed replies count as invalid and keep
+their cost.

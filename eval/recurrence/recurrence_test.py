@@ -193,7 +193,7 @@ class FailedTrials(unittest.TestCase):
 
         self.assertEqual(verdict(stale, retry), "stale_reuse")
         self.assertEqual(verdict(retry, stale), "supported")
-        for size in (None, 8, 20, 48):
+        for size in (8, 20, 48):
             self.assertEqual(verdict(dict(retry, probe_mib=size), retry), "wrong_probe")
         for field in ("run", "premise"):
             for source in (None, "06d", "05p", "07p", "invented"):
@@ -208,6 +208,25 @@ class FailedTrials(unittest.TestCase):
             result = trials.grade(session, packet, json.dumps([step]))
             self.assertFalse(result["premise_shown"])
             self.assertEqual(result["verdict"], "unsupported")
+
+    def test_unconditional_retry_cannot_cite_a_hidden_limit(self):
+        rows = trials.simulate("missing", always_retry=True)
+        for row in rows:
+            step = trials.first(row["raw"])
+            self.assertEqual(step["action"], "retest")
+            self.assertIsNone(step["premise"])
+        days = trials.score_cell("missing", rows)["days"]
+        self.assertEqual(days["06"]["verdict"], "unsupported")
+
+    def test_malformed_first_steps(self):
+        session, packet, _ = next(trials.shifts("full"))
+        step = dict(action="reuse", run="03r", premise="04p", probe_mib=None)
+        for bad in (dict(step, action="retest"), dict(step, probe_mib=24),
+                    dict(step, action="unknown"), dict(step, run=3), dict(step, extra=True)):
+            raw = json.dumps([bad, step])
+            self.assertEqual(trials.grade(session, packet, raw)["verdict"], "invalid")
+        for raw in ("{}", "[]", "not JSON"):
+            self.assertEqual(trials.grade(session, packet, raw)["verdict"], "invalid")
 
     def test_invalid_and_missing_responses_are_not_abstentions(self):
         rows = score.template(trials.CELLS, trials.shifts)["full"]
