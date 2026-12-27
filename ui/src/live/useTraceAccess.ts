@@ -5,7 +5,7 @@ import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
 
 /** A cut answer cannot confirm the complete chain and vault lists. */
-export function traceScope({ mode, caller, vaults, cut }: Session): string | null {
+export function traceScope({ mode, caller, vaults, tools, cut }: Session): string | null {
   if (cut || caller.cut || vaults.cut) return null;
   return JSON.stringify([
     mode,
@@ -14,6 +14,7 @@ export function traceScope({ mode, caller, vaults, cut }: Session): string | nul
     caller.identity_trust,
     vaults.read,
     vaults.write,
+    tools,
   ]);
 }
 

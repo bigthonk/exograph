@@ -306,7 +306,8 @@ export function useLiveTrace(
           if (cancelled) return;
           // The file may have first appeared after an empty history page.
           if (event.cursor) epoch.current = event.cursor.split('-')[0];
-          if (!history) publishActivity();
+          const live = !history && (!mayPublish || mayPublish());
+          if (live) publishActivity();
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
           seen.current.add(key);
@@ -353,7 +354,7 @@ export function useLiveTrace(
             const shown = !sessionLocked.current || event.session === chosenSession.current;
             if (opened.current && pausedRef.current && shown) setHeld((n) => n + 1);
             // The atlas paints live calls, not the history loaded before the stream opened.
-            if (opened.current && shown && !history && (!mayPublish || mayPublish())) {
+            if (opened.current && shown && live) {
               publishLiveEvent(event);
               const now = Date.now();
               if (now - lastSpoken.current >= ANNOUNCE_MS) {

@@ -55,7 +55,7 @@ and reloads it through the server's filtered trace endpoint.
 Leaving the tab hidden clears the drawer. On return, the tab checks access
 before loading fresh history. Choose **Trace** again to inspect it.
 
-A changed identity or vault list, an incomplete session answer or a failed
+A changed identity, vault list or tool list, an incomplete answer or a failed
 check clears the history and comparison. If access could not be confirmed,
 use **Try again** after a network interruption. Reload the page to pick up
 new permissions. Missing history cannot tell you that a search returned

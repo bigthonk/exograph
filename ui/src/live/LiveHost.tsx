@@ -7,7 +7,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
-import { useAtlasFiring, type FiringPlace } from '../atlas/firing';
+import { useAtlasFiring } from '../atlas/firing';
 import { TRACE_STEP_STATE, eventPlaces } from '../atlas/live/pulse';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
@@ -151,7 +151,7 @@ function ViewerTrace({
   // step opens it first, and the places are focused once the atlas is listening.
   const navigate = useNavigate();
   const { focus, isListening } = useAtlasFiring();
-  const pending = useRef<readonly FiringPlace[] | null>(null);
+  const pending = useRef<LiveEvent | null>(null);
   const reachedAtlas = useRef(false);
   const [pendingAt, setPendingAt] = useState(0);
   const select = useCallback(
@@ -163,7 +163,7 @@ function ViewerTrace({
         focus(places);
         return;
       }
-      pending.current = places;
+      pending.current = event;
       reachedAtlas.current = onAtlas;
       setPendingAt(performance.now());
       if (!onAtlas) void navigate('/atlas', { state: TRACE_STEP_STATE });
@@ -172,7 +172,9 @@ function ViewerTrace({
   );
   const { events, stopReplay } = trace;
   useLayoutEffect(() => {
-    if (verifying || events.length === 0) pending.current = null;
+    // A successful check can resume the click, but never for an evicted or
+    // replaced step, even if its sequence number was reused.
+    if (pending.current && !events.includes(pending.current)) pending.current = null;
     if (verifying) stopReplay();
   }, [verifying, events, stopReplay]);
 
@@ -187,16 +189,16 @@ function ViewerTrace({
     reachedAtlas.current = true;
     let frame = 0;
     const attempt = () => {
-      const places = pending.current;
-      if (!places || !mayPublish()) return;
+      const step = pending.current;
+      if (!step) return;
       // The atlas loads lazily; give up after a while rather than focus much later.
       if (performance.now() - pendingAt > PENDING_FOCUS_MS) {
         pending.current = null;
         return;
       }
-      if (isListening()) {
+      if (mayPublish() && isListening()) {
         pending.current = null;
-        focus(places);
+        focus(eventPlaces(step));
         return;
       }
       frame = requestAnimationFrame(attempt);

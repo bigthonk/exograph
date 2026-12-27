@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { subscribeAtlas } from '../atlas/firing';
+import { subscribeActivity } from '../atlas/presentation/stream';
 import { KeyboardContext } from '../keyboard/context';
 import { fakeClient, SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
@@ -122,22 +123,23 @@ afterEach(() => {
 });
 
 describe('the trace access boundary', () => {
-  it.each([other, narrow])(
-    'discards an open comparison when the frame grants less access to $caller.actor',
-    async (next) => {
-      const { change, signal, old, signOut } = await comparing();
-      change(next);
-      expectClear();
-      expect(signal.aborted).toBe(true);
-      act(() => {
-        old.onOpen();
-        old.onEvent({ ...first, seq: 43 });
-        old.onDenied('old refusal');
-      });
-      expectClear();
-      expect(signOut).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    { changeTo: 'another viewer', next: other },
+    { changeTo: 'fewer vaults', next: narrow },
+    { changeTo: 'fewer tools', next: { ...SESSION, tools: ['read'] } },
+  ])('discards an open comparison when the frame switches to $changeTo', async ({ next }) => {
+    const { change, signal, old, signOut } = await comparing();
+    change(next);
+    expectClear();
+    expect(signal.aborted).toBe(true);
+    act(() => {
+      old.onOpen();
+      old.onEvent({ ...first, seq: 43 });
+      old.onDenied('old refusal');
+    });
+    expectClear();
+    expect(signOut).not.toHaveBeenCalled();
+  });
 
   it('hides the comparison on return and drops it if the same caller lost a vault', async () => {
     const { session, signal } = await comparing();
@@ -161,6 +163,7 @@ describe('the trace access boundary', () => {
     const heard = vi.fn();
     const unsubscribe = subscribeAtlas(heard);
     const release = subscribeLiveEvents(heard);
+    const stopActivity = subscribeActivity(heard);
     try {
       act(() => old.onEvent({ ...second, seq: 43 }));
       await new Promise((done) => requestAnimationFrame(done));
@@ -170,6 +173,31 @@ describe('the trace access boundary', () => {
     } finally {
       unsubscribe();
       release();
+      stopActivity();
+    }
+  });
+
+  it('focuses a pending step only after the same access is confirmed', async () => {
+    const { session } = await comparing();
+    click('Clear comparison');
+    const pending = deferred<Session>();
+    session.mockReturnValueOnce(pending.promise);
+    click(/private timetable/);
+    fireEvent(window, new Event('focus'));
+    const heard = vi.fn();
+    const unsubscribe = subscribeAtlas(heard);
+    try {
+      await new Promise((done) => requestAnimationFrame(done));
+      expect(heard).not.toHaveBeenCalled();
+      await pending.settle(SESSION);
+      await vi.waitFor(() => {
+        expect(heard).toHaveBeenCalledWith({
+          type: 'focus',
+          places: [{ vault: 'eng', note: 'timetable.md' }],
+        });
+      });
+    } finally {
+      unsubscribe();
     }
   });
 
