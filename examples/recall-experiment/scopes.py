@@ -26,13 +26,19 @@ def rotation_pair(path):
     return {key: (TERM, [WORDING])}
 
 
+def was_cut(value):
+    """Any object of an answer may report truncation (contract 3.2)."""
+    if isinstance(value, dict):
+        return value.get("cut") or any(was_cut(v) for v in value.values())
+    return isinstance(value, list) and any(was_cut(v) for v in value)
+
+
 def check_searches(log):
     for args, body in log:
         if args != {"scope": ["notes"], "limit": recall.LIMIT, "query": args["query"]}:
             raise run.Broken("inconsistent scope or limit")
         # match: partial describes word overlap. partial describes an unfinished scan.
-        if (any(body.get(k) for k in ("partial", "unindexed", "skipped"))
-                or any(h.get("cut") for h in body["hits"])):
+        if was_cut(body) or any(body.get(k) for k in ("partial", "unindexed", "skipped")):
             raise run.Broken("incomplete notes search")
 
 

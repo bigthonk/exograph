@@ -23,6 +23,7 @@ built above.
 ```sh
 python3 examples/recall-experiment/scopes.py --binary rattle/rust/target/release/exograph
 python3 examples/recall-experiment/scopes_test.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/recall_test.py --binary rattle/rust/target/release/exograph
 ```
 
 Support means pager duty by “weekly rotation”. The keys team means changing signing
@@ -57,12 +58,14 @@ answer slips even though precision stays the same. The proposal is fixed before 
 gain there. That public question was already known. It tests the fallback on another
 project and gives no estimate of how often this happens elsewhere.
 
-This is a suggestion for a person reviewing these synthetic fixtures. Nothing edits
-the glossary or changes how the client chooses one. For direct search, omit
-`--glossary` from the opening command, keeping the same caller and filters. To try the
-pair in a chosen project, pass a glossary with just that pair. The check runs in a
-temporary home and reuses the runner's index rebuild and hidden-vault checks below.
-It prints public case locations, so keep the inputs synthetic.
+The check runs as `person:lee` (support) and `person:jo` (keys) on temporary copies
+of [scopes/](scopes/) in an isolated home. It repeats each search after rebuilding
+the index and after removing hidden vaults. It prints public case locations, so keep
+the inputs synthetic.
+
+The proposal leaves the glossary and the client's defaults alone. For direct search
+on your own root, omit `--glossary` from the opening command, keeping your caller and
+filters. To try the pair in a chosen project, pass a glossary with just that pair.
 
 ## The glossary
 

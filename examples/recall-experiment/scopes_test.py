@@ -46,11 +46,13 @@ class Comparison(unittest.TestCase):
     def test_incomplete_search_is_not_a_miss(self):
         args = {"scope": ["notes"], "limit": recall.LIMIT, "query": "rotation"}
         empty = {"hits": []}
-        for flag in ("partial", "skipped", "unindexed"):
+        for flag in ("partial", "skipped", "unindexed", "cut"):
             with self.assertRaises(run.Broken):
                 scopes.check_searches([(args, empty), (args, {flag: True, "hits": []})])
         with self.assertRaises(run.Broken):
             scopes.check_searches([(args, {"hits": [{"cut": True}]})])
+        with self.assertRaises(run.Broken):
+            scopes.check_searches([(args, {"hits": [{"loc": {"cut": True}}]})])
         for changed in (dict(args, limit=6), dict(args, scope=["code"])):
             with self.assertRaises(run.Broken):
                 scopes.check_searches([(args, empty), (changed, empty)])
@@ -100,6 +102,9 @@ class Comparison(unittest.TestCase):
                                               (2, 1 / 2, None), (3, 1 / 3, None)])
         self.assertEqual([c["proposed"] for c in cases],
                          ["expanded", "direct", "direct", "direct"])
+        self.assertEqual([c["expanded"]["first"] for c in cases if c["effect"] == "displaced"],
+                         [["team/keys", "sources/pager.md", 2],
+                          ["team/keys", "sources/review.md", 2]])
         for case in cases:
             vault = case["target"][0]
             for way in ("direct", "expanded"):
