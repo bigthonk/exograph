@@ -59,6 +59,57 @@ test a repeat with the original checksum.
 | Missing or inconsistent counts | Inconclusive |
 | Executor error, timeout or interruption | Failed |
 
+## Lose a real HTTP reply
+
+After accepting the local `[1, 2, 2]` result above, keep the same binary,
+state and records. Run this separate follow-up from the repository root
+(repeat `--records FILE` if you used it). It reads the ledger under its lock
+and leaves the investigation and adopted choice unchanged.
+
+```sh
+python3 -B examples/investigations/hosted.py --state "$work/state" --binary "$EXOGRAPH_BIN"
+```
+
+Each case starts a disposable [hosted smoke](../hosted-smoke/) server on
+loopback with its own home and temporary credentials. A writes the accepted
+attempt ID and counts to a synthetic team note, records its checksum and
+line and write IDs, then sends a decision through a one-request relay.
+The relay checks the server's successful MCP append result before closing
+the connection without sending a byte back. The sender must see a disconnect.
+In the **before** control the relay drops the request before forwarding it.
+
+A closes its session. B opens a fresh session with a different credential
+and checks its scope. The blind control uses only the latest checksum.
+The guided receiver checks the finding and every line in a detailed read
+against the pre-send snapshot. One new matching decision with the next
+write ID in A's session settles the question. Only an unchanged, complete
+note permits B to save the decision under B's own identity on the original
+checksum. Missing access, incomplete reads and ambiguous changes leave B
+without a conclusion. B never gets the relay's receipt.
+
+| Case | Copies before recovery, after recovery, after rebuild | B's action |
+| --- | --- | --- |
+| blind | 1, 2, 2 | Repeated the decision |
+| lost | 1, 1, 1 | Found A's write |
+| before | 0, 1, 1 | Saved once |
+| identical | 2, 2, 2 | Found the new write beside an older identical one |
+| ambiguous | 2, 2, 2 | Abstained on two new matches |
+| denied | 1, 1, 1 | Abstained after losing team access |
+
+The counts come from independent authorized reads by the fixture, including
+the denied case. They exclude the finding. The last read follows a clean
+stop, deletion of `index/`, offline `sync --no-fetch` and restart. The
+fixture checks the checksum and all citations across the rebuild. A citation
+names the vault, note, line ID and write ID. Identical lines can share a
+line ID. A null citation means unknown, never evidence of zero copies.
+An unverified measurement or missing accepted result exits nonzero.
+
+This tests one fixed observation format, sequential writes and trusted
+synthetic inputs. Keep this example separate from real vaults. It has no
+remote endpoint option. It does not test concurrent writers, hand edits,
+power loss, TLS or a deployment proxy. An append acknowledgement does
+not establish when the hosted server makes its periodic Git commit.
+
 ## From the memory workflow
 
 1. Follow the [workflow](../memory-workflow/WORKFLOW.md) through checking
