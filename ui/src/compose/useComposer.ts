@@ -7,7 +7,7 @@
 // the checksum it is sent with. Until then there is nothing to save to. What that text
 // holds beyond the one the person last answered for is shown before they can save.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
 import type { AppendResult, Lines, NoteLoc, ReadResult } from '../api/generated';
@@ -26,6 +26,7 @@ import {
   type NoteChange,
 } from './note-change';
 import { useWriteTransport } from './transport';
+import { decisionUpdate, type DecisionRevision, type DecisionUpdate } from './decision-revision';
 
 /** A session idle this long is opened again before a write: the server ends it at five minutes. */
 export const SESSION_REFRESH_MS = 4 * 60 * 1000;
@@ -396,7 +397,10 @@ export interface Composer {
   /** Reading a possible duplicate suspends submission until the destination is checked again. */
   decision: {
     comparing: boolean;
-    open: () => void;
+    selected: boolean;
+    open: (selected?: DecisionRevision) => void;
+    update: DecisionUpdate | undefined;
+    accept: () => void;
     back: () => void;
     blocked: string | undefined;
     confirm: (() => void) | undefined;
@@ -424,6 +428,11 @@ export function useComposer(
   const current = useReadySession();
   const owner = draftOwner(current);
   const [comparing, setComparing] = useState(false);
+  const [reviewed, setReviewed] = useState<DecisionRevision>();
+  const [update, setUpdate] = useState<DecisionUpdate>();
+  const checking = useRef<AbortController | null>(null);
+  const access = JSON.stringify([owner, current.cut, current.vaults]);
+  useLayoutEffect(() => () => checking.current?.abort(), [access, reviewed]);
   // Once a comparison has opened, even a retry must check access. Remember
   // what the typed path actually resolved to, so a missing note or a new
   // title match cannot silently turn it into a different destination.
@@ -763,7 +772,10 @@ export function useComposer(
       .catch(() => undefined);
   }, [readAfresh, ensureSession, readNote, applyDraft]);
 
-  const openDecision = () => {
+  const openDecision = (selected?: DecisionRevision) => {
+    if (saving.current) return;
+    setReviewed(selected);
+    setUpdate(undefined);
     const before = seen.current;
     if (before && before.at === placeOf(draftRef.current)) {
       destinations.current.set(before.at, { of: before.of, checksum: before.checksum });
@@ -783,17 +795,30 @@ export function useComposer(
     setComparing(false);
     setCompared(true);
     retry();
-  }, [retry]);
+  }, [retry, setComparing, setCompared]);
 
   const accessLost = compared && !destinationVisible(current, draft.vault);
+  const hidden = reviewed && (accessLost || !current.vaults.read.includes(reviewed.loc.vault));
+  const accept = () => {
+    if (!update || hidden) return;
+    setReviewed(update.current);
+    setUpdate(undefined);
+  };
   const submit = useCallback(
     async (mayWrite?: () => boolean): Promise<AppendResult | undefined> => {
       // What the person confirmed: this draft, for this note as they saw it, is sent or
       // nothing is.
       const confirmed = draftRef.current;
       const shown = seen.current;
-      if (comparing || accessLost || shown?.change?.when === 'returned') return undefined;
-      if (saving.current || !shown || shown.at !== placeOf(confirmed) || shown.gone) {
+      if (comparing || accessLost || hidden || update || shown?.change?.when === 'returned')
+        return undefined;
+      if (
+        finished.current ||
+        saving.current ||
+        !shown ||
+        shown.at !== placeOf(confirmed) ||
+        shown.gone
+      ) {
         return undefined;
       }
       const { at, of } = shown;
@@ -828,8 +853,11 @@ export function useComposer(
         return undefined;
       }
       saving.current = true;
+      // Cover the entire wait, including refreshing an expired write session.
+      const controller = reviewed ? new AbortController() : null;
+      checking.current = controller;
       // Asked again after every wait: the person may have cancelled meanwhile.
-      const left = () => finished.current;
+      const left = () => finished.current || controller?.signal.aborted;
       let sent = false;
       setPhase('appending');
       setTold(undefined);
@@ -849,6 +877,39 @@ export function useComposer(
           now = read;
         }
         if (now.gone || now.checksum !== shown.checksum) return undefined;
+        if (reviewed && controller) {
+          const { signal } = controller;
+          const stale = () => left() || seen.current !== now;
+          try {
+            const fresh = await api.session({ signal });
+            if (stale()) return undefined;
+            if (!fresh.cut && !fresh.caller.cut && draftOwner(fresh) !== owner) {
+              refreshSession();
+              return undefined;
+            }
+            if (
+              !Array.isArray(fresh.vaults.read) ||
+              !Array.isArray(fresh.vaults.write) ||
+              !destinationVisible(fresh, confirmed.vault) ||
+              !fresh.vaults.read.includes(reviewed.loc.vault)
+            ) {
+              throw new Error('Access changed');
+            }
+            const changed = await decisionUpdate(api, reviewed, signal);
+            if (stale()) return undefined;
+            if (changed) {
+              setUpdate(changed);
+              return undefined;
+            }
+          } catch {
+            if (!stale())
+              tell({
+                summary: 'Could not verify the compared decision. Your draft is kept.',
+                message: 'Check your access and try again, or open another related decision.',
+              });
+            return undefined;
+          }
+        }
         if (mayWrite?.() === false) return undefined;
         setTold(undefined);
         // What the person saw, now answered for, is no news any more.
@@ -913,18 +974,35 @@ export function useComposer(
         retry();
         return undefined;
       } finally {
+        checking.current = null;
         saving.current = false;
         sending.current = false;
         setSent(false);
         setPhase((p) => (p === 'appending' ? 'ready' : p));
       }
     },
-    [dropSession, ensureSession, readNote, retry, transport, comparing, accessLost],
+    [
+      dropSession,
+      ensureSession,
+      readNote,
+      retry,
+      transport,
+      comparing,
+      accessLost,
+      hidden,
+      update,
+      reviewed,
+      setUpdate,
+      api,
+      owner,
+      refreshSession,
+    ],
   );
 
   const cancel = useCallback(() => {
     if (sending.current) return false;
     finished.current = true;
+    checking.current?.abort();
     lookup.current?.abort();
     dropSession(true);
     return true;
@@ -958,11 +1036,24 @@ export function useComposer(
     ? 'Return to the draft before saving.'
     : accessLost
       ? 'Read and write access to the destination is required.'
-      : change?.when === 'returned'
-        ? 'Review what changed before saving.'
-        : undefined;
+      : hidden
+        ? 'Read access to the compared decision is required.'
+        : update
+          ? 'Review the updated comparison before saving.'
+          : change?.when === 'returned'
+            ? 'Review what changed before saving.'
+            : undefined;
   return {
-    decision: { comparing, open: openDecision, back, blocked, confirm },
+    decision: {
+      comparing,
+      selected: !!reviewed,
+      open: openDecision,
+      back,
+      blocked,
+      confirm,
+      update: hidden ? undefined : update,
+      accept,
+    },
     draft,
     setDraft,
     phase,
