@@ -1,0 +1,215 @@
+"""Propose questions from one reader's current, explicitly selected exploration notes."""
+
+import argparse
+from datetime import date
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import explore
+from explore import require
+
+
+def checked(value):
+    """Cuts can occur at any level, including inside a link or observation."""
+    if isinstance(value, dict):
+        require("cut" not in value)
+        for child in value.values():
+            checked(child)
+    elif isinstance(value, list):
+        for child in value:
+            checked(child)
+    return value
+
+
+def reference(loc):
+    return f'{loc["vault"]}/{loc["note"]}#^{loc["line_id"]}'
+
+
+def read_note(call, vault, name):
+    """Match every physical entry to exactly one indexed hit and one detailed line."""
+    path = f"exploration/{name}.md"
+    target = dict(vault=vault, note=path)
+    search = checked(call("search", dict(vault=[vault], scope=["notes"], path=path,
+                                         mode="literal", query="- [", verbosity="detailed",
+                                         limit=100)))
+    require(search["vaults"] == [vault] and search["more"] is False)
+    require(not {"partial", "unindexed", "skipped", "cursor", "match"} & search.keys())
+    # read also accepts titles. Do not try it without an exact path match.
+    hits = {}
+    for hit in search["hits"]:
+        require(hit["scope"] == "notes" and not hit.get("superseded_by"))
+        require(hit["loc"]["vault"] == vault and hit["loc"]["note"] == path)
+        number = hit["loc"]["lines"][0]
+        require(number not in hits)
+        hits[number] = hit
+    require(0 < len(hits) <= 100)
+
+    read = checked(call("read", dict(target, verbosity="detailed", max_lines=200)))
+    require(read["vaults"] == [vault] and read["truncated"] is False and "next" not in read)
+    require(not read.get("superseded") and not read.get("drift"))
+    digest = sha256(read["text"].encode()).hexdigest()
+    note = dict(target, checksum="sha256:" + digest)
+    require(read["loc"] == note)
+    raw = read["text"].split("\n")
+    require(raw[0] == "# " + name)
+    entries = [(i, s) for i, s in enumerate(raw, 1) if i > 1 and s]
+    require(len(entries) == len(hits) == len(read["lines"]))
+    result = []
+    for (i, quote), line in zip(entries, read["lines"]):
+        hit = hits[i]
+        loc = dict(note, lines=[i, i], line_id=sha256(quote[2:].encode()).hexdigest()[:12])
+        require(hit["loc"] == loc == line["loc"] and hit["line"] == line and hit["text"] == [quote])
+        require(not line.get("superseded_by") and line["provenance"] == "stated")
+        require(line["sources"] == [] and line["anchors"] == [])
+        require(line["valid"] == {"from": line["date"]})
+        require(date.fromisoformat(line["date"]) <= date.today())
+        prefix = f'- [{line["category"]}] '
+        suffix = f' #stated ({line["date"]})'
+        require(quote.startswith(prefix) and quote.endswith(suffix))
+        result.append((loc, line["category"], quote[len(prefix):-len(suffix)], line["pointers"]))
+    return note["checksum"], result
+
+
+def check_links(call, vault, paths, locations, copies):
+    """Every repeat needs a resolved pointer and the same exact edge from links."""
+    for path in paths:
+        expected = {(start, end) for start, end in copies.items()
+                    if path in (locations[start]["note"], locations[end]["note"])}
+        reply = checked(call("links", dict(vault=vault, note=path, direction="both",
+                                            kind=["relation"], depth=1, limit=100)))
+        require(isinstance(reply["vaults"], list) and vault in reply["vaults"])
+        require(reply["more"] is False and "cursor" not in reply)
+        # Ungrouped replies must include the list even when empty (eval/mcp.py).
+        require(isinstance(reply["edges"], list))
+        for edge in reply["edges"]:
+            require(edge["kind"] == "relation" and edge["name"] == "endorses" and edge["depth"] == 1)
+            start, end = edge["from"], edge["to"]
+            require(start == locations[reference(start)] and end == locations[reference(end)])
+            expected.remove((reference(start), reference(end)))
+        require(not expected)
+
+
+def history(entries, projects):
+    """An explicit scope entry distinguishes an empty register from missing history."""
+    requests = {}
+    for i, (_, kind, data, pointers) in enumerate(entries):
+        require(pointers == [])
+        if i == 0:
+            require(kind == "scope" and sorted(data.split()) == sorted(projects))
+            continue
+        item = json.loads(data, object_pairs_hook=explore.unique_object)
+        if kind == "request":
+            require(item["id"] not in requests)
+            requests[item["id"]] = {"request": item}
+        else:
+            require(kind == "closed" and set(item) == {"closed_seq", "result"})
+            entry = requests[item["result"]["request_id"]]
+            require("result" not in entry)
+            entry.update(item)
+    return list(requests.values())
+
+
+def _snapshot(call, vault, chain, policy):
+    status = checked(call("status", {}))
+    server = status["server"]
+    require(server["chain"] == chain and "config_error" not in server)
+    require(isinstance(server["vaults"], list) and vault in server["vaults"])
+    require(status["vault"]["skipped"] == {"oversize": 0, "unreadable": 0})
+    projects = policy["projects"]
+    revision, register = read_note(call, vault, "history")
+    prior = history(register, projects)
+    revisions = [revision]
+    records, context, locations, copies = [], [], {}, {}
+    for project in projects:
+        revision, entries = read_note(call, vault, project)
+        revisions.append(revision)
+        for i, (loc, kind, data, pointers) in enumerate(entries):
+            ref = reference(loc)
+            require(ref not in locations)
+            locations[ref] = loc
+            if i == 0:
+                require(kind == "project" and data == project and pointers == [])
+            elif kind == "endorsed":
+                pointer, = pointers
+                require(pointer["type"] == "endorses" and pointer["resolved"] is True)
+                target = f'{pointer["target"]}#^{pointer["line_id"]}'
+                require(data == f"repeats [[{target}]]")
+                copies[ref] = f"{vault}/{target}"
+                records.append(dict(ref=ref, repeats=copies[ref]))
+            elif kind == "context":
+                require(pointers == [] and data.strip())
+                context.append(ref)
+            else:
+                require(kind == "finding" and pointers == [])
+                seq, trigger, symptom = data.split()
+                require(re.fullmatch(r"[0-9]+", seq))
+                records.append(dict(ref=ref, project=project, seq=int(seq),
+                                    trigger=trigger, symptom=symptom))
+    paths = [f"exploration/{p}.md" for p in ["history", *projects]]
+    check_links(call, vault, paths, locations, copies)
+    refs = [row["ref"] for row in records]
+    return revisions, dict(policy=policy, complete=True, records=records, history=prior,
+                           readable_refs=refs, readable_context_refs=context + refs)
+
+
+def collect(call, vault, chain, policy, *, allow_cross_project=False):
+    """Run two bounded passes. A changed answer invalidates the entire proposal."""
+    try:
+        projects = policy["projects"]
+        require(0 < len(explore.strings(projects)) == len(projects) <= 8)
+        require(len(projects) == 1 or allow_cross_project is True)
+        require(all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", p)
+                    and p.lower() != "history" for p in projects))
+        require(re.fullmatch(r"org|(?:person|agent|team)/[a-z0-9][a-z0-9-]*", vault))
+        revisions, data = _snapshot(call, vault, chain, policy)
+        require(_snapshot(call, vault, chain, policy) == (revisions, data))
+        return explore.propose(data)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError,
+            OSError, subprocess.SubprocessError):
+        return explore.propose({"complete": False})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--as", dest="actor", required=True)
+    parser.add_argument("--for", dest="chain", action="append", default=[])
+    parser.add_argument("--vault", required=True)
+    parser.add_argument("--project", action="append", required=True)
+    parser.add_argument("--allow-cross-project", action="store_true")
+    parser.add_argument("--topic", action="append", required=True)
+    parser.add_argument("--minutes", type=int, required=True)
+    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--per-topic", type=int, default=1)
+    args = parser.parse_args()
+    command = [args.binary, "call", "--root", args.root, "--as", args.actor]
+    for identity in args.chain:
+        command.extend(["--for", identity])
+
+    def call(tool, params):
+        try:
+            run = subprocess.run([*command, tool, json.dumps(params)], stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=10, check=True)
+        except (OSError, subprocess.SubprocessError):
+            print(f"Exograph {tool} failed. Check the binary, root and caller.", file=sys.stderr)
+            raise
+        return json.loads(run.stdout, object_pairs_hook=explore.unique_object)
+
+    policy = dict(projects=args.project, topics=args.topic, minutes=args.minutes,
+                  limit=args.limit, per_topic=args.per_topic)
+    report = collect(call, args.vault, args.chain + [args.actor], policy,
+                     allow_cross_project=args.allow_cross_project)
+    print(json.dumps(report, indent=2))
+    return 0 if report["coverage"] == "complete" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
