@@ -22,6 +22,52 @@ Python 3.9 and Git 2.29 or later (run so far on Python 3.12). No model, no netwo
 temporary, and the people, the company and the sources are invented. `--binary PATH` or
 `EXOGRAPH_BINARY` names another binary.
 
+## Before acting on a decision and an endorsement
+
+After `decision_record.py show`, look at the current decision and the submitted
+`[endorsed]` line. An approval under “Also tied” can belong to an **earlier**
+revision. Copy each vault-relative note path and twelve-digit hexadecimal line
+ID from the text view or a detailed `read`. Set `ROOT` to your Exograph root
+and substitute your own references for the invented Alder example below.
+
+```sh
+python3 examples/decision-record/preflight.py --root "$ROOT" --as person:pat --vault org \
+    --decision 'rule.md#^7510e126390d' --endorsement 'review.md#^b3b9490c7595' --on 2026-12-02
+```
+
+The companion opens a fresh read-only session with the same `--as`, optional
+repeated `--for` and binary options as `show`. Use your own identity chain.
+`--on` defaults to today locally. It checks the dates in the evidence visible
+now, including future changes and explicit periods (start inclusive, end
+exclusive). It cannot reconstruct what a reader saw on a past date.
+
+The JSON answer gives `on`, `status` and `usable`. Only exit 0 passes.
+
+| Status | Exit | What the reader established |
+|---|---|---|
+| `usable` | 0 | Both lines hold on that day and the stated endorsement points to this exact decision revision. |
+| `orphaned_endorsement` | 1 | The endorsement is active but names another revision, or the supplied decision is outside its period or superseded. |
+| `pending_reapproval` | 1 | The submitted endorsement was superseded or is outside its period. Supply a new endorsement explicitly, even if another one is visible. |
+| `missing_evidence` | 2 | The pair could not be checked. This includes unreadable, missing, incomplete, ambiguous or changing evidence. It says nothing about whether anyone refused approval. |
+
+The check follows one resolved pointer per endorsement or correction, matching
+the directed relation at both ends by vault, path, line ID, position and note
+checksum. A corrected decision must trace back to a `[decision]`. Only a
+single chain is supported. Duplicate IDs in one note, forks and results that
+exceed one detailed read per note or one page of 200 relations per line
+yield `missing_evidence`. The reader uses only `read` and `links` in the
+requested vault. As with `show`, normal server indexing and logging apply.
+
+The reader checks the notes again for changes. These calls share no atomic
+snapshot or lock. Check again after a write. The result covers the submitted
+pair only. It cannot establish who may approve, settle objections, or verify
+the truth of the decision.
+
+Run `python3 examples/decision-record/preflight_test.py -v` to replay both
+[Alder update orders](../../eval/freshness/README.md#can-a-worker-act-between-two-writes)
+with temporary homes. Only the initial pair and the explicitly re-endorsed
+replacement pass at the four steps of each order.
+
 ## The convention in brief
 
 | Part | Line | Tied by |
