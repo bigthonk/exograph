@@ -130,15 +130,24 @@ interface Selection {
 }
 
 // Keep the ordinary Why panel mounted. No reads until the person asks.
-export function CorrectionComparison({ stale, ...selection }: Selection & { stale?: boolean }) {
+export function CorrectionComparison({
+  stale,
+  unavailable,
+  ...selection
+}: Selection & { stale?: boolean; unavailable?: boolean }) {
   const { selected } = selection;
   const key = identity(selected);
   const id = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<string>();
   if (open && open !== key) setOpen(undefined);
-  if (!correction(selected) && !selected.line.superseded_by?.length) return null;
   const expanded = open === key;
+  useEffect(() => {
+    // The picker may have held the focus when access was lost.
+    if (expanded && unavailable && document.activeElement === document.body)
+      toggle.current?.focus();
+  }, [expanded, unavailable]);
+  if (!correction(selected) && !selected.line.superseded_by?.length) return null;
   return (
     <div>
       <Button
@@ -150,12 +159,14 @@ export function CorrectionComparison({ stale, ...selection }: Selection & { stal
         Compare corrections
       </Button>
       <div id={id}>
-        {expanded && stale ? (
+        {expanded && stale && !unavailable ? (
           <p role="status" className="text-sm text-fg-muted">
             The note could not refresh. The last complete reading may be out of date.
           </p>
         ) : null}
-        {expanded ? (
+        {expanded && unavailable ? (
+          <p role="status">Comparison unavailable. The note could not be read.</p>
+        ) : expanded ? (
           <Picker
             key={selection.asOf}
             {...selection}

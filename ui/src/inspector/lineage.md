@@ -3,8 +3,8 @@
 Select a correction or the line where the replacements split. Below 1100 pixels,
 press Enter on the selected line or choose **Why this line**. In the panel or
 drawer, open **Compare corrections**. Tab through **First correction** and
-**Second correction** and choose a different line in each. The selected
-correction starts in the first box.
+**Second correction** and choose a different line in each. If you selected a
+correction, it starts in the first box. At an original observation, choose both.
 
 The choices include visible corrections in this note and replacements of the
 selected line, including further corrections in other readable notes of the same
@@ -29,6 +29,8 @@ An unresolved pointer, an unreadable or changed note, a cycle or a limit leaves
 the question open. Finding choices and tracing a pair each follow at most 32
 replacement links and make at most 32 reads, including pages. When some choices
 are missing, you can still compare two available lines. Close and reopen to
-retry. A network failure leaves the last complete reading on screen with a
-warning. A fresh reading checks the choices and traces the pair again. The
-comparison cannot account for unlinked edits or changes after a read.
+retry. If a refresh fails because of a network error, rate limit or server
+error, the last complete reading stays on screen with a warning. If the server
+refuses the read or cannot find the note, the comparison becomes unavailable
+until the note can be read again. A fresh reading checks the choices again.
+The comparison cannot account for unlinked edits or changes after a read.
