@@ -547,6 +547,57 @@ describe('palette citations', () => {
     await dialog.findByRole('option', { name: /Open exact note/ });
   });
 
+  it('opens a unique line without attributing it to a shortened author', async () => {
+    const client = fakeClient(
+      {
+        read: {
+          ...answer,
+          lines: answer.lines.map((row) => ({
+            ...row,
+            author: { ...row.author, actor: 'partial actor', cut: true },
+          })),
+        },
+      },
+      session,
+    );
+    const { user, dialog, router } = await paste(citation, client);
+    const row = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(row).toHaveTextContent('Author unavailable');
+    expect(row).not.toHaveTextContent('partial actor');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(line_id);
+  });
+
+  it('withholds both links when a match is still uncertain after 25 reads', async () => {
+    const client = fakeClient({}, session);
+    const inner = client.call.bind(client);
+    let reads = 0;
+    client.call = (tool, args, options) => {
+      if (tool !== 'read') return inner(tool, args, options);
+      reads++;
+      const n = 'lines' in args ? args.lines[0] : 1;
+      return Promise.resolve({
+        loc: { ...loc, lines: [n, n] },
+        text: n === 2 ? '- [supersedes] Three days' : 'Context',
+        lines: n === 2 ? answer.lines : [],
+        truncated: true,
+        next: [n + 1, 26],
+      } as never);
+    };
+    const { user, dialog, router } = await paste(citation, client);
+    await dialog.findByRole('option', { name: /Could not verify uniqueness within 25 reads/ });
+    expect(dialog.queryByRole('option', { name: /Open/ })).toBeNull();
+    await user.keyboard('{Enter}{End}{Enter}');
+    const preview = dialog.getByRole('option', { name: /Occurrence 1.*Three days/ });
+    expect(preview).toHaveAttribute('aria-disabled', 'true');
+    expect(dialog.getByRole('combobox')).toHaveFocus();
+    expect(dialog.getByRole('combobox')).toHaveAttribute('aria-activedescendant', preview.id);
+    expect(reads).toBe(25);
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+  });
+
   it.each([400, 10_000, 10_001])(
     'distinguishes a verified line %i from unread context at the read limit',
     async (at) => {

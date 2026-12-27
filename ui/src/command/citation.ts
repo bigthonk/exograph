@@ -112,7 +112,7 @@ function linePreview(
 function provenance(row: ObsLine): string {
   return [
     row.write_id ? 'Write ID ' + row.write_id : 'Write ID unavailable',
-    row.author.actor || 'Author unknown',
+    row.author.cut ? 'Author unavailable' : row.author.actor || 'Author unknown',
     row.written,
     row.provenance ?? 'No provenance tag',
   ]
@@ -216,7 +216,7 @@ export async function resolveCitation(
           if (!at || at[0] !== at[1] || !Number.isSafeInteger(at[0]) || !page.get(at[0])?.trim())
             return { message: unavailable };
           if (target) {
-            if (matches.has(at[0]) || (line && row.author.cut)) return { message: unavailable };
+            if (matches.has(at[0])) return { message: unavailable };
             matches.set(at[0], row);
             earliest = Math.min(earliest ?? at[0], at[0]);
           }

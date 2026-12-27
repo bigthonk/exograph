@@ -1,10 +1,11 @@
 # Open a citation from the command palette
 
-Press Cmd+K (Ctrl+K outside macOS) and paste one reference. Wait for **Open exact
-line** or **Open exact note**, check the vault and path, then press Enter. Escape
-returns focus without leaving the page. After opening, use browser Back to return.
-For a line ID, the palette checks up to 25 pages of the note for other
-occurrences. A unique line still takes one Enter to open.
+Press Cmd+K (Ctrl+K outside macOS) and paste one reference. Check the vault
+and path. For a unique match, press Enter on **Open exact line** or **Open
+exact note**. If the line ID repeats, [compare the occurrences](#compare-repeated-lines-in-one-note)
+before opening the note. The palette makes up to 25 read requests per check.
+Escape returns focus without leaving the page. After opening, use browser Back
+to return.
 
 | Example                                           | What it checks                           |
 | ------------------------------------------------- | ---------------------------------------- |
@@ -46,8 +47,9 @@ a vault, even if there is a folder with that name.
 
 Identical observations can share a line ID, even across separate writes.
 When the ID repeats, use the arrow keys to compare **Occurrence** rows in
-file order. Each shows the vault, path, file line number, nearby text up to
-the next copy, and available write ID, actor, stamp date and provenance.
+file order. Each shows the vault, path, file line number and available write ID,
+actor, stamp date and provenance. On each side, the preview looks for the
+nearest nonblank line and decision, stopping if it reaches another copy.
 **Write ID unavailable** means the read supplied no ID. Neither a date nor a
 shared write ID proves which copy the sender meant.
 
@@ -59,19 +61,20 @@ those details if the context is inconclusive. If the order, provenance or note
 version changes during the recheck, paste the citation again. A later edit
 can still change what the Inspector reads.
 
-If the note continues after 25 reads, the palette shows any occurrences found
-so far and cannot verify uniqueness. It offers no link for that citation.
-Remove the anchor to open the note itself.
+If the note continues after 25 reads and the palette found a match,
+**Could not verify uniqueness** appears above the occurrences found so far.
+The palette offers no link for that citation. Remove the anchor to open the
+note itself.
 
 ## Access and history
 
 The palette reads the current note with your session.
 It opens a unique line even if another line replaced it. **No exact match** means the title
 differed or the note has no such observation. Files in `sources/` have no
-observation IDs. Omit the anchor to open one. **Could not verify** includes
-unavailable notes, lost access, changed previews, incomplete replies and checks
-that could not verify the title or cited line within 25 read requests. It
-says nothing about whether a private note exists.
+observation IDs. Omit the anchor to open one. **Could not verify this
+citation** includes unavailable notes, lost access, changed previews,
+incomplete replies and reaching the read limit without finding a match.
+It says nothing about whether a private note exists.
 
 Use ordinary words or search facets for general search. The palette does not
 follow URLs, expand aliases or run pasted code. Previews leave the current page
