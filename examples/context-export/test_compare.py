@@ -87,6 +87,106 @@ class Packet(unittest.TestCase):
         self.assertEqual(self.compare(approved), ["L20 unchanged"])
         self.assertEqual(self.compare(approved, code=2, day="2026-11-11"), ["L20 unverifiable"])
 
+    def recipient(self, approved, *args, note="Tern", **kwargs):
+        return self.command("compare.py", note, "--copy", self.copy, "--manifest", self.manifest,
+                            "--approved", approved, "--recipient", *args, **kwargs)
+
+    def report(self, approved, expected, **kwargs):
+        before = snapshot(self.folder)
+        rows = self.recipient(approved, **kwargs).splitlines()
+        self.assertEqual(snapshot(self.folder), before)
+        self.assertEqual(rows[0], "PREVIEW")
+        self.assertEqual(len(rows), len(expected) + 1)
+        ids = []
+        for row, status in zip(rows[1:], expected):
+            self.assertRegex(row, r"^[0-9a-f]{24} " + status + "$")
+            ids.append(row.split()[0])
+        self.assertEqual(len(set(ids)), len(ids))
+        return ids
+
+    def test_recipient_rechecks_evidence_and_previews_only_requested_ids(self):
+        approved = self.approved()
+        missing = "missing_confirmation"
+        ids = self.report(approved, ["verified", missing, missing, missing, missing, "verified", missing],
+                          code=2)
+        self.assertEqual(self.report(approved, [missing] * 7, note="projects/gannet.md", code=2), ids)
+        self.assertEqual(self.report(approved, ["withheld"] * 7, note="projects/petrel.md", code=2), ids)
+        request = self.home / "request.txt"
+        for unknown in ("private/path", "0" * 24, ids[0], ids[1]):
+            self.assertEqual(self.recipient(approved, "--refresh", ids[1], "--refresh", unknown,
+                                            "--out", request, answer="export\n", code=2),
+                             "Invalid refresh selection\n")
+            self.assertFalse(request.exists())
+        args = ["--refresh", ids[4], "--refresh", ids[1], "--out", request]
+        exact = "refresh %s\nrefresh %s\n" % (ids[1], ids[4])
+        preview = self.recipient(approved, *args, answer="no\n", code=1)
+        self.assertTrue(preview.startswith("PREVIEW\n" + exact))
+        self.assertFalse(request.exists())
+        self.recipient(approved, *args, answer="export\n")
+        self.assertEqual(request.read_text(), exact)
+        self.assertEqual(request.stat().st_mode & 0o777, 0o600)
+        self.recipient(approved, "--refresh", ids[2], "--out", request, answer="export\n", code=2)
+        self.assertEqual(request.read_text(), exact)
+
+    def test_recipient_binds_ids_to_approved_subset_before_read(self):
+        approved = self.approved("--decision", "aea5d5944a75")
+        ids = self.report(approved, ["verified"])
+        self.assertEqual(self.report(approved, ["missing_confirmation"], day="2026-11-11", code=2), ids)
+        self.assertNotIn(ids[0], self.manifest.read_text())
+        with mock.patch.object(compare.LocalRead, "call") as read:
+            for path in (self.copy, self.manifest):
+                original = path.read_bytes()
+                path.write_bytes(original + b" ")
+                with mock.patch("sys.stdout", io.StringIO()) as out:
+                    self.assertEqual(compare.main(self.live_args(approved) + ["--recipient"]), 2)
+                self.assertEqual(out.getvalue(), "Packet unverifiable\n")
+                path.write_bytes(original)
+            read.assert_not_called()
+        self.copy.unlink()
+        self.manifest.unlink()
+        other = self.approved()
+        self.assertNotIn(ids[0], self.recipient(other, code=2))
+        self.assertEqual(self.recipient(other, "--refresh", ids[0], code=2),
+                         "Invalid refresh selection\n")
+
+    def test_recipient_uses_only_scoped_read_and_checks_code_drift(self):
+        approved = self.approved("--decision", "29d845d197ca")
+        chain = ["--for", "person:mira", "--for", "agent:assistant"]
+        args = self.live_args(approved) + ["--recipient", *chain, "--on", DAY]
+        args[args.index("person:jonas")] = "agent:wren"
+        read = {"note": "Tern", "verbosity": "detailed", "max_lines": ce.PAGE}
+        _, body = ce.Replay(ce.RESPONSES).call("read", read)
+        obs = next(item for item in body["lines"] if item["category"] == "file")
+        for drift, state, code in (("none", "verified", 0), ("changed", "outdated", 1),
+                                   ("gone", "outdated", 1), ("unresolved", "missing_confirmation", 2)):
+            obs["anchors"][0]["drift"] = drift
+            with mock.patch.object(subprocess, "run") as run, mock.patch("sys.stdout", io.StringIO()) as out:
+                run.return_value = subprocess.CompletedProcess([], 0, json.dumps(body))
+                self.assertEqual(compare.main(args), code)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], [
+                    "exograph", "call", "--root", str(self.home), "--as", "agent:wren",
+                    *chain, "read", json.dumps(read)])
+                self.assertRegex(out.getvalue(), r"^PREVIEW\n[0-9a-f]{24} " + state + r"\n\Z")
+        report = self.home / "report.txt"
+        preview = self.recipient(approved, "--out", report, code=1)
+        self.assertFalse(report.exists())
+        self.assertIn("Cancelled", preview)
+        self.recipient(approved, "--out", report, answer="export\n", code=2)
+        self.assertEqual(report.read_text(), preview.splitlines()[1] + "\n")
+
+    def test_recipient_requires_evidence_even_for_a_stated_line(self):
+        approved = self.approved("--decision", "aea5d5944a75")
+        args = self.live_args(approved) + ["--recipient", "--on", DAY]
+        _, body = ce.Replay(ce.RESPONSES).call("read", {
+            "note": "Tern", "verbosity": "detailed", "max_lines": ce.PAGE})
+        obs = next(item for item in body["lines"] if item["category"] == "supersedes")
+        del obs["unsourced"]
+        with mock.patch.object(subprocess, "run") as run, mock.patch("sys.stdout", io.StringIO()) as out:
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(body))
+            self.assertEqual(compare.main(args), 2)
+            self.assertRegex(out.getvalue(), r"^PREVIEW\n[0-9a-f]{24} missing_confirmation\n\Z")
+
     def test_sidecar_is_never_overwritten(self):
         self.manifest.write_text("mine")
         self.export("--out", self.copy, answer="export\n", code=2)
@@ -132,7 +232,7 @@ class Packet(unittest.TestCase):
         for fields in ({"text": text}, {"text": "", "lines": []}):
             body = {"loc": loc, "truncated": False, **fields}
             with mock.patch.object(subprocess, "run") as run, mock.patch("sys.stdout", io.StringIO()) as out:
-                run.return_value.stdout = json.dumps(body)
+                run.return_value = subprocess.CompletedProcess([], 0, json.dumps(body))
                 self.assertEqual(compare.main(args), 2)
                 self.assertEqual(out.getvalue(), "L20 unverifiable\n")
 
@@ -169,6 +269,56 @@ class Packet(unittest.TestCase):
                 self.manifest.write_text(json.dumps(data))
                 digest = ce.digest(self.manifest.read_bytes())
                 self.assertEqual(self.compare(digest, code=2), ["Packet unverifiable"])
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")
+    def test_recipient_round_trip(self):
+        binary = str(Path(os.environ["EXOGRAPH"]).resolve())
+        root = self.folder / "root"
+        shutil.copytree(FIXTURE, root)
+        config = root / "exograph.toml"
+        config.write_text(config.read_text() +
+                          '\n[agents.assistant]\nowner = "person:jonas"\nceiling = ["org"]\n'
+                          '\n[agents.checker]\nowner = "person:jonas"\n')
+        note = (root / NOTE).with_name("gannet.md")
+        question = "- [question] Who checks? #stated (by:jonas 2026-11-09) src:[[Gannet plan]] @m2 (2026-11-09)\n"
+        text = (note.read_text() + question +
+                "- [rejected] Count twice #stated (by:mira 2026-11-10) "
+                "(unsourced - owner fiat, standup 2026-11-10) (2026-11-10)\n"
+                "- [todo] Check again #inferred (by:wren 2026-11-10) src:[[Gannet plan]] @m1 (2026-11-10)\n"
+                "- [fact] Omitted label #stated (by:mira 2026-11-10) src:[[Hidden source]] (2026-11-10)\n")
+        note.write_text(text)
+        self.source = ["--binary", binary, "--root", root, "--as", "person:mira"]
+        approved = self.approved(note="Gannet")
+        self.assertNotIn("Omitted label", self.copy.read_text())
+        self.home = self.folder / "recipient"
+        self.home.mkdir()
+        self.copy = Path(shutil.copy(self.copy, self.home))
+        self.manifest = Path(shutil.copy(self.manifest, self.home))
+        self.source[-1] = "person:jonas"
+        missing = "missing_confirmation"
+        initial = ["verified", "verified", missing, "verified", missing]
+        ids = self.report(approved, initial, note="Gannet", code=2)
+        direct = self.source
+        self.source = [*direct[:-1], "agent:checker", "--for", "person:jonas"]
+        self.assertEqual(self.report(approved, initial, note="Gannet", code=2), ids)
+        self.source += ["--for", "agent:assistant"]
+        self.assertEqual(self.report(approved, ["withheld"] * 5, note="Gannet", code=2), ids)
+        self.source = direct
+        correction = ("- [supersedes] New private label [[Gannet#^%s]] #stated "
+                      "(by:mira 2026-11-20) (unsourced - owner fiat, standup 2026-11-20)\n"
+                      % line_id(text, "[decision]"))
+        note.write_text(text.replace(question, "") + correction)
+        (note.parent.parent / "sources/gannet-plan.md").unlink()
+        changed = ["withheld", "outdated", "outdated", "verified", missing]
+        self.assertEqual(self.report(approved, changed, note="Gannet", code=2), ids)
+        self.assertEqual(self.recipient(approved, "--refresh", ids[1], note="Gannet"),
+                         "PREVIEW\nrefresh %s\n" % ids[1])
+        config.write_text(config.read_text().replace('[people.jonas]\nteams = ["survey"]', '[people.jonas]'))
+        self.assertEqual(self.report(approved, ["withheld"] * 5, note="Gannet", code=2), ids)
+        self.source[-1] = "person:mira"
+        self.assertEqual(self.report(approved, changed, note="Gannet", code=2), ids)
+        note.unlink()
+        self.assertEqual(self.report(approved, ["withheld"] * 5, note="Gannet", code=2), ids)
 
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")
     def test_round_trip(self):

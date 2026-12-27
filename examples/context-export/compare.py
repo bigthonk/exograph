@@ -18,21 +18,33 @@ if __name__ == "__main__":
 import context_export as ce
 
 
+class Withheld(ce.ExportError):
+    """The first read found no note in this scope. It might not exist."""
+
+
 class LocalRead:
     """One-shot read. Starting a stdio server would also start its indexer and event log."""
 
     def __init__(self, args):
+        self.replay = ce.Replay(ce.RESPONSES) if args.replay else None
         self.who = args.who
         self.command = [args.binary, "call", "--root", args.root, "--as", args.who]
-        if args.principal:
-            self.command += ["--for", args.principal]
+        for identity in args.chain:
+            self.command += ["--for", identity]
 
     def call(self, tool, args):
         if tool != "read":
             raise ValueError("only read is supported")
-        result = subprocess.run(self.command + ["read", json.dumps(args)], capture_output=True,
-                                stdin=subprocess.DEVNULL, check=True, timeout=30)
-        body = json.loads(result.stdout)
+        if self.replay:
+            ok, body = self.replay.call(tool, args)
+        else:
+            result = subprocess.run(self.command + ["read", json.dumps(args)], capture_output=True,
+                                    stdin=subprocess.DEVNULL, timeout=30)
+            ok, body = result.returncode == 0, json.loads(result.stdout)
+        if not ok:
+            if "lines" not in args and body.get("error", {}).get("code") == "not_found":
+                raise Withheld
+            raise ValueError
         if ce.is_cut(body):
             return True, body  # read_note retries from the beginning with smaller pages.
         if not isinstance(body.get("lines"), list) or type(body["truncated"]) is not bool:
@@ -77,7 +89,24 @@ def packet(args):
     return data
 
 
-def status(item, current, selection, same_revision):
+def evidence(line, kind):
+    """Check only the reference metadata in this caller's detailed read."""
+    obs = line.obs
+    if kind in ce.UNRESOLVED:
+        return "missing_confirmation"
+    drift = [anchor["drift"] for anchor in obs["anchors"]]
+    if any(state in ("changed", "gone") for state in drift):
+        return "outdated"
+    if any(source["resolved"] is False for source in obs["sources"]):
+        return "withheld"
+    if (any(state != "none" for state in drift)
+            or any(ref["resolved"] is not True for ref in obs["sources"] + obs["pointers"])
+            or not (obs["sources"] or drift or obs.get("unsourced"))):
+        return "missing_confirmation"
+    return "verified"
+
+
+def status(item, current, selection, same_revision, recipient):
     matches = current.get(item["hash"], [])
     if not matches:
         # Only a complete new revision of this very note can establish removal.
@@ -91,13 +120,12 @@ def status(item, current, selection, same_revision):
     if state == "ended" and line.own_end:
         return "withdrawn"
     if state == "holds" and selection.kind(line) == item["kind"]:
-        return "unchanged"
+        return evidence(line, item["kind"]) if recipient else "unchanged"
     return "unverifiable"
 
 
 def compare(args, data):
-    client = ce.Replay(ce.RESPONSES) if args.replay else LocalRead(args)
-    note = ce.read_note(client, args.note, args.vault)
+    note = ce.read_note(LocalRead(args), args.note, args.vault)
     if (ce.location(note) != data["location"]
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", note.checksum)):
         raise ValueError
@@ -112,8 +140,49 @@ def compare(args, data):
     selection = ce.Selection(note, args.on)
     original = Counter(item["hash"] for item in data["items"])
     return ["unverifiable" if original[item["hash"]] > 1 else
-            status(item, current, selection, note.checksum == data["revision"])
+            status(item, current, selection, note.checksum == data["revision"], args.recipient)
             for item in data["items"]]
+
+
+def recipient_report(args, results):
+    # Bind positions to the approved pair. Neither current content nor raw
+    # line numbers, names or hashes go into the report or refresh request.
+    states = {"verified": "verified", "withheld": "withheld", "outdated": "outdated",
+              "replaced": "outdated", "withdrawn": "outdated"}
+    rows = {}
+    for index, result in enumerate(results):
+        key = f"context-export:item:{args.approved}:{index}"
+        item_id = hashlib.sha256(key.encode()).hexdigest()[:24]
+        rows[item_id] = states.get(result, "missing_confirmation")
+    if args.refresh:
+        requested = set(args.refresh)
+        if len(requested) != len(args.refresh) or any(
+                key not in rows or rows[key] == "verified" for key in requested):
+            print("Invalid refresh selection")
+            return 2
+        text = "".join(f"refresh {key}\n" for key in rows if key in requested)
+    else:
+        text = "".join(f"{key} {state}\n" for key, state in rows.items())
+    print("PREVIEW")
+    print(text, end="")
+    if args.out is not None:
+        try:
+            print('Type "export" to write this preview. Anything else cancels.', flush=True)
+            if sys.stdin.readline().strip() != "export":
+                print("Cancelled")
+                return 1
+            ce.write(args.out, text)
+            print("Exported")
+        except KeyboardInterrupt:
+            return 1
+        except (ce.ExportError, OSError, ValueError):
+            print("Export failed")
+            return 2
+    if args.refresh:
+        return 0
+    if "withheld" in rows.values() or "missing_confirmation" in rows.values():
+        return 2
+    return int("outdated" in rows.values())
 
 
 def main(argv=None):
@@ -123,15 +192,22 @@ def main(argv=None):
     parser.add_argument("--copy", required=True, metavar="FILE")
     parser.add_argument("--manifest", required=True, metavar="FILE")
     parser.add_argument("--approved", required=True, help="digest of the pair kept from the preview")
+    parser.add_argument("--recipient", action="store_true", help="preview an ID-only evidence report")
+    parser.add_argument("--refresh", action="append", metavar="ID",
+                        help="preview a request for this unverified item instead (repeatable)")
+    parser.add_argument("--out", metavar="FILE", help="ask before writing the recipient preview")
     parser.add_argument("--on", type=ce.day_of, default=datetime.date.today().isoformat())
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--replay", action="store_true", help="use the Tern recording")
     source.add_argument("--root")
     parser.add_argument("--as", dest="who", metavar="IDENTITY")
-    parser.add_argument("--for", dest="principal", metavar="PERSON")
+    parser.add_argument("--for", dest="chain", action="append", default=[], metavar="IDENTITY",
+                        help="earlier caller, in chain order (repeatable)")
     parser.add_argument("--binary", default="exograph")
     args = parser.parse_args(argv)
-    if args.replay and (args.who or args.principal):
+    if (args.refresh or args.out is not None) and not args.recipient:
+        parser.error("--refresh and --out require --recipient")
+    if args.replay and (args.who or args.chain):
         parser.error("the replay has a fixed caller")
     if not args.replay and not (args.root and args.who):
         parser.error("give --root and --as")
@@ -142,10 +218,14 @@ def main(argv=None):
         return 2
     try:
         results = compare(args, data)
+    except Withheld:
+        results = ["withheld" if args.recipient else "unverifiable"] * len(data["items"])
     except (ce.ExportError, OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError,
             AttributeError, RecursionError):
-        # A missing note and one outside this caller's reach must look the same.
+        # Never include diagnostics from a scoped read in either report.
         results = ["unverifiable"] * len(data["items"])
+    if args.recipient:
+        return recipient_report(args, results)
     for item, result in zip(data["items"], results):
         print("L%d %s" % (item["line"], result))
     if "unverifiable" in results:
