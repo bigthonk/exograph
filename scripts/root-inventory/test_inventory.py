@@ -3,11 +3,14 @@
 import json
 import os
 from pathlib import Path
+import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "eval/launch_upgrade"))
@@ -57,8 +60,15 @@ class Inventory(unittest.TestCase):
             [sys.executable, "-IB", HERE / "inventory.py", *args], capture_output=True,
             text=True, cwd=self.home, env={"HOME": str(self.home)}, timeout=8)
         self.assertEqual(result.returncode, code, result.stderr)
+        output = result.stdout
+        if "--snapshot" in args:
+            for digit in "abcde":
+                self.assertNotIn(digit * 64, output)
+            # An opaque capture ID or fingerprint can contain a short hex
+            # canary by chance. Still reject raw IDs, paths and checksums.
+            output = re.sub(r'"(?:[a-f0-9]{32}|[a-f0-9]{64})"', '""', output)
         for secret in (SECRET, SESSION, "fedcba98", "sha256:", "Traceback"):
-            self.assertNotIn(secret, result.stdout + result.stderr)
+            self.assertNotIn(secret, output + result.stderr)
         if code == 2:
             self.assertFalse(result.stdout)
             return
@@ -69,6 +79,156 @@ class Inventory(unittest.TestCase):
         return self.run_cli("--vault", "org",
                             *(arg for root in roots for arg in ("--root", root)),
                             *(arg for path in exports for arg in ("--client", path)), **kwargs)
+
+    def snapshot(self, name, roots, exports=(), code=0):
+        data = self.run_cli("--snapshot", "--vault", "org",
+                            *(arg for root in roots for arg in ("--root", root)),
+                            *(arg for path in exports for arg in ("--client", path)), code=code)
+        return self.export(name, data)
+
+    def changes(self, before, after, code=0, vault="org"):
+        return self.run_cli("--compare", before, after, "--vault", vault,
+                            "--old", "1", "--current", "2", code=code)
+
+    def test_stranded_after_switch(self):
+        """Can an unchanged registration check miss a write stranded after upgrade?"""
+        old = self.home / "old"
+        shutil.copytree(self.main, old)
+        alias = self.home / "alias"
+        alias.symlink_to(old)
+        cursor = self.export(".cursor/mcp.json", {"mcpServers": {"exograph": launcher(alias)}})
+        claude = self.export(".claude.json", {"mcpServers": {"exograph": launcher(self.main)}})
+        exports = [claude, cursor]
+        settings = clients.registrations(self.home)
+        write(old, 2, "a", "b")  # Already exclusive.
+        before = self.snapshot("before", [self.main, alias], exports)
+        write(self.main, 2, "a", "c")  # Same ID and second, different outcome.
+        write(old, 2, "a", "d")
+        write(old, 2, "a", "d")  # Duplicate.
+        for root in (old, self.main):
+            write(root, 3, None, "e")  # New but shared.
+        self.assertEqual(clients.changed_clients(settings, clients.registrations(self.home)), [])
+
+        def trees():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for root in (old, self.main) for p in [root, *root.rglob("*")]}
+
+        unchanged = trees()
+        after = self.snapshot("after", [old, self.main, alias], exports)
+        report = self.changes(before, after)
+        self.assertEqual(report["relation"], "distinct")
+        self.assertEqual(report["old"]["roots"], [1, 3])
+        self.assertEqual(report["old"]["clients"], [2])
+        self.assertEqual(report["current"]["clients"], [1])
+        self.assertEqual(report["old"]["new_only"], [3])
+        self.assertEqual(report["current"]["new_only"], [2])
+        self.assertEqual(report["old"]["missing_from_peer"], [])
+        self.assertEqual(trees(), unchanged)
+
+    def test_attempt_order_is_independent_of_directory_listing(self):
+        earlier = self.log.parent.with_name("2026-11")
+        earlier.mkdir()
+        for folder, session in ((earlier, "cccccccccccc"), (self.log.parent, "aaaaaaaaaaaa")):
+            (folder / (session + ".jsonl")).write_text(self.log.read_text().replace(SESSION, session))
+        module = runpy.run_path(str(HERE / "inventory.py"))
+        listing = os.listdir
+        with patch("os.listdir", lambda fd: sorted(listing(fd), reverse=True)):
+            with module["directory"](self.main) as root:
+                attempts = module["history"](root, "org")
+        self.assertEqual([w.id for w in attempts],
+                         ["cccccccccccc.1", SESSION + ".1", "aaaaaaaaaaaa.1"])
+
+    def test_alias_change_and_retargeted_export(self):
+        alias = self.home / "alias"
+        alias.symlink_to(self.main)
+        entry = self.export("client.json", launcher(alias))
+        before = self.snapshot("before", [alias], [entry])
+        after = self.snapshot("after", [alias, self.main], [entry])
+        same = self.changes(before, after)
+        self.assertEqual(same["relation"], "alias")
+        self.assertEqual(same["old"], same["current"])
+        self.assertEqual(same["old"]["new_only"], [])
+
+        clone = self.home / "clone"
+        shutil.copytree(self.main, clone)
+        before = self.snapshot("both", [self.main, alias, clone], [entry])
+        alias.unlink()
+        alias.symlink_to(clone)
+        after = self.snapshot("switched", [self.main, alias, clone], [entry])
+        # Compare the saved evidence even after all live inputs go away.
+        entry.unlink()
+        alias.unlink()
+        shutil.rmtree(self.main)
+        shutil.rmtree(clone)
+        switched = self.changes(before, after)
+        self.assertEqual(switched["relation"], "distinct")
+        self.assertEqual(switched["old"]["before_roots"], [1, 2])
+        self.assertEqual(switched["current"]["before_roots"], [3])
+        self.assertEqual(switched["old"]["clients"], [])
+        self.assertEqual(switched["current"]["clients"], [1])
+        self.assertEqual(switched["old"]["new_only"], [])
+
+    def test_lost_log_and_replaced_attempt_at_equal_counts(self):
+        clone = self.home / "clone"
+        shutil.copytree(self.main, clone)
+        roots = [self.main, clone]
+        original = self.inventory(roots)
+        before = self.snapshot("before", roots)
+        self.log.unlink()
+        write(self.main, 1, None, "b")
+        after = self.snapshot("after", roots)
+        report = self.changes(before, after)
+        self.assertEqual(report["old"]["new_only"], [1])
+        self.assertEqual(report["current"]["new_only"], [])
+        self.assertEqual(report["current"]["missing_from_peer"], [1])
+        self.assertIsNone(report["old"]["clients"])
+        self.assertEqual(self.inventory(roots)["groups"], original["groups"])
+
+    def test_disconnected_unknown_or_replaced(self):
+        media = self.home / "media"
+        shutil.copytree(self.main, media)
+        entry = self.export("client.json", launcher(media))
+        roots = [media, self.main]
+        before = self.snapshot("before", roots)
+        media.rename(self.home / "detached")
+        offline = self.snapshot("offline", roots, [entry], code=1)
+        report = self.changes(before, offline, code=1)
+        self.assertEqual(report["relation"], "unknown")
+        self.assertEqual(report["old"]["state"], "unavailable")
+        self.assertEqual(report["old"]["clients"], [1])
+        self.assertIsNone(report["old"]["new_only"])
+        self.assertIsNone(report["current"]["missing_from_peer"])
+        self.assertFalse(media.exists())
+
+        media.mkdir()
+        broken = self.snapshot("broken", roots, code=1)
+        write(media, 1, None, "b")
+        restored = self.snapshot("restored", roots, [self.home / "missing"], code=1)
+        for snapshot, state in ((before, "unmatched"), (offline, "unmatched"), (broken, "unknown")):
+            report = self.changes(snapshot, restored, code=1)
+            self.assertEqual(report["old"]["before_state"], state)
+            self.assertIsNone(report["old"]["new_only"])
+            self.assertEqual(report["unmatched"], [dict(client=1, state="unknown")])
+
+    def test_compare_rejects_unusable_or_mixed_inputs(self):
+        roots = [self.main, self.main]
+        before = self.snapshot("before", roots)
+        after = self.snapshot("after", roots)
+        self.changes(before, after, vault="team/red", code=2)
+        self.changes(before, before, code=2)
+        self.run_cli("--compare", before, after, "--root", self.main, "--old", "1",
+                     "--current", "2", "--vault", "org", code=2)
+        link = self.home / "link"
+        link.symlink_to(before)
+        self.changes(link, after, code=2)
+        fifo = self.home / "fifo"
+        os.mkfifo(fifo)
+        self.changes(before, fifo, code=2)
+        for change in (dict(attempts=None), dict(attempts=[SECRET]), dict(clients=[True]),
+                       dict(state=SECRET), dict(roots=[1, 1]), dict(directory=None)):
+            doc = json.loads(after.read_text())
+            doc["groups"][0].update(change)
+            self.changes(before, self.export("invalid", doc), code=2)
 
     def test_upgrade_clients(self):
         """Do all exported registrations still point at the upgraded memory?"""
@@ -254,6 +414,19 @@ class Inventory(unittest.TestCase):
         group, = self.inventory([root])["groups"]
         self.assertEqual(group["writes"], 1)
         self.assertIsNotNone(group["last_logged_utc"])
+
+        clone = self.home / "intended"
+        shutil.copytree(root, clone)
+        before = self.snapshot("before", [root, clone])
+        args.update(note="later.md", title="Later")
+        args["observations"][0]["text"] = SECRET + " after switch"
+        subprocess.run([binary, "call", "--root", root, "--as", "person:alice",
+                        "note_append", json.dumps(args)], env=env, cwd=self.home,
+                       capture_output=True, check=True)
+        after = self.snapshot("after", [root, clone])
+        report = self.changes(before, after)
+        self.assertEqual(len(report["old"]["new_only"]), 1)
+        self.assertEqual(report["current"]["new_only"], [])
 
 
 if __name__ == "__main__":
