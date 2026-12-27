@@ -247,7 +247,14 @@ class Trial(Run):
                 client = Client(self, name, name, self.now() + OPERATION_TIMEOUT)
                 self.clients[name] = client
                 stack.callback(client.close)
-            if self.roles() != "ana":
+                if name == "ana":
+                    # Establish the lease before the other sessions can contend for it.
+                    deadline = self.now() + OPERATION_TIMEOUT
+                    while client.status(deadline) != "indexer":
+                        if self.now() >= deadline:
+                            raise TimeoutError("Ana did not acquire the indexer lease")
+            self.report["indexer"] = self.roles()
+            if self.report["indexer"] != "ana":
                 raise ValueError("expected Ana to hold the lease and Pat to be a reader")
             self.write("original")
             self.write("approve")

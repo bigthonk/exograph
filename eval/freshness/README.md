@@ -30,7 +30,10 @@ EXOGRAPH=exograph python3 eval/freshness/interleave_test.py
 Without `EXOGRAPH`, the last command runs just the offline controls.
 Each schedule gets a temporary home and a new synthetic root. Ana writes
 `org/rule.md`, Ben writes `org/review.md`, and Pat keeps one reader open
-from before the first write. A second Pat starts a fresh `call` process
+from before the first write. The runner waits up to 15 seconds for Ana
+to report `indexer` through `status` before starting the others. It checks
+that Ana still holds the lease and that Ben and Pat are readers before
+the first write. A second Pat starts a fresh `call` process
 for each question. Both have exactly the same access. All questions name
 the shared vault. No credentials, repositories, network or model are needed.
 

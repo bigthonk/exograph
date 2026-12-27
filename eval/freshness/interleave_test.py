@@ -7,8 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from interleave import QUESTIONS, REVIEW, RULE, SCHEDULES, assess, complete, verdict
+from interleave import QUESTIONS, REVIEW, RULE, SCHEDULES, Trial, assess, complete, verdict
 
 
 class Controls(unittest.TestCase):
@@ -66,6 +67,22 @@ class Controls(unittest.TestCase):
         edge["to"] = dict(dst, checksum="old")
         self.assertEqual(assess("links", REVIEW, event, {}, {}, expected), "mismatch")
 
+    def test_waits_for_ana_before_starting_other_sessions(self):
+        with tempfile.TemporaryDirectory() as directory, patch("interleave.Client") as client:
+            trial = Trial("unused", Path(directory), 12)
+
+            def status(deadline):
+                self.assertEqual(list(trial.clients), ["ana"])
+                return "reader" if client.return_value.status.call_count == 1 else "indexer"
+
+            client.return_value.status.side_effect = status
+            with patch.object(trial, "roles", return_value="ana"), patch.object(
+                    trial, "write", side_effect=RuntimeError("reached first write")):
+                with self.assertRaisesRegex(RuntimeError, "reached first write"):
+                    trial.exercise("withdraw-first")
+            self.assertEqual(client.return_value.status.call_count, 2)
+            self.assertEqual(trial.report["indexer"], "ana")
+
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run the live schedules")
     def test_release(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -75,6 +92,7 @@ class Controls(unittest.TestCase):
             trials = json.loads(out.read_text())["trials"]
         self.assertEqual([t["schedule"] for t in trials], list(SCHEDULES))
         for trial in trials:
+            self.assertEqual(trial["indexer"], "ana")
             phases = trial["phases"]
             order = (["withdraw", "replace"] if trial["schedule"] == "withdraw-first"
                      else ["replace", "withdraw"])
@@ -99,6 +117,15 @@ class Controls(unittest.TestCase):
         for reader in ("open", "fresh"):
             self.assertEqual(split["before_replace"][0][reader], "exact")
             self.assertEqual(split["checks"][0][reader], "mismatch")
+        # The index may lag the write. Check that the split sweep only credits
+        # answers that match the confirmed post-replacement versions.
+        for reader, calls in (("open", paused["processes"]["pat"]["calls"]),
+                              ("fresh", paused["control_calls"])):
+            replies = {c["answered"]: c["body"] for c in calls}
+            for first, settled in zip(split["checks"][2:], sweeps[-1]["checks"][2:]):
+                key = reader + "_at"
+                self.assertEqual(first[reader] == "exact",
+                                 replies[first[key]] == replies[settled[key]])
         self.assertLess(paused["paused"], split["start"])
         ack = paused["writes"][2]["ack"]
         self.assertLess(split["checks"][1]["fresh_at"], ack)
