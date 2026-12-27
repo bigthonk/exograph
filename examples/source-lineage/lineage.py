@@ -218,7 +218,9 @@ def assess(server, groups, as_of):
 
 
 def walk(server, vault, note, line_id, as_of=None, *, markers=None):
+    """Return the walk and the starting location confirmed by read, if available."""
     start = dict(vault=vault, note=note, line_id=line_id)
+    confirmed = None
     groups, served, gaps = {}, {}, []
     cache, failures = {}, {}
     visits = 0
@@ -238,7 +240,7 @@ def walk(server, vault, note, line_id, as_of=None, *, markers=None):
         group["paths"].append(path)
 
     def visit(target, via, path):
-        nonlocal visits
+        nonlocal visits, confirmed
         visits += 1
         hop = dict(via=via, loc=target)
         path = path + [hop]
@@ -257,6 +259,8 @@ def walk(server, vault, note, line_id, as_of=None, *, markers=None):
                     raise why.CannotInspect("expected an observation")
                 if as_of and obs and not current(obs, as_of):
                     raise why.CannotInspect("observation outside as-of date")
+                if via == "claim":
+                    confirmed = obs["loc"]
                 cache[identity] = expand(server, obs, served) if obs else None
             except why.CannotInspect as error:
                 failures[identity] = str(error)
@@ -294,12 +298,12 @@ def walk(server, vault, note, line_id, as_of=None, *, markers=None):
         count = sum(g["status"] == "supported" for g in origins)
         report.update(as_of=as_of, complete=complete,
                       supported_origin_count=count if complete else None)
-    return report
+    return report, confirmed
 
 
 def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
     markers = {} if reports else None
-    report = walk(server, vault, note, line_id, as_of, markers=markers)
+    report, _ = walk(server, vault, note, line_id, as_of, markers=markers)
     if reports:
         view = receipts.inspect(server, report["origins"], markers, reports, runs)
         report["receipts"] = view

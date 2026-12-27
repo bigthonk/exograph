@@ -48,7 +48,7 @@ def trace_reports(group, paths, problems):
 def impact(server, decision, selected, runs, sources, complete):
     vault, note, line_id, expected = decision
     markers = {}
-    walk = lineage.walk(server, vault, note, line_id, markers=markers)
+    walk, loc = lineage.walk(server, vault, note, line_id, markers=markers)
     documents = [g for g in walk["origins"] if "note" in g["source"]]
     # A changed document cannot supply intermediate links on this walk.
     sources = sources.copy()
@@ -62,9 +62,6 @@ def impact(server, decision, selected, runs, sources, complete):
         problems.append("incomplete receipt or report inputs")
     if not reached and not unknown and not problems:
         problems.append("no matching report citations")
-    # Only expose a decision location confirmed by the reader, never the query
-    # coordinates of a missing or inaccessible observation.
-    loc = next((path[0]["loc"] for doc in documents for path in doc["paths"]), None)
     removed = reached.pop(selected["run"], [])
     support, dissent, other = [], [], []
     for run, reports in sorted(reached.items()):
@@ -122,6 +119,8 @@ def main():
         parser.add_argument(flag, nargs=2, metavar=("VAULT", "NOTE"),
                             action="append", required=True)
     args = parser.parse_args()
+    if not all(map(reproduction.label, args.withdraw)):
+        parser.error("expected exact nonempty claim and run labels without surrounding whitespace")
     for _, _, line_id, result in args.decision:
         if not re.fullmatch("[0-9a-f]{12}", line_id) or not reproduction.label(result):
             parser.error("expected a 12-digit lowercase hex line ID and an exact result label")

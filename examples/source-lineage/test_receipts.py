@@ -1,6 +1,6 @@
 """Which executions can a reader trace back from the adopted decision?"""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 from io import StringIO
 import json
@@ -156,7 +156,58 @@ class Receipts(unittest.TestCase):
             self.assertTrue(decision["affected"])
             self.assertEqual([len(r["paths"]) for r in decision["removed_reports"]], [3] * 4)
         self.assertIsNone(missing["affected"])
+        self.assertIsNone(missing["decision"])
         self.assertNotIn("secret", json.dumps(answer))
+
+    def test_readable_decision_without_a_matching_catalog_or_reachable_source(self):
+        self.source("uncited", REPORTS)
+        obs = next(body["lines"][0] for tool, args, body in self.server.rows
+                   if tool == "read" and args["note"] == "digest.md")
+        target = ("org", "digest.md", obs["loc"]["line_id"], "pass")
+        for missing in (False, True):
+            if missing:
+                self.server.rows = [row for row in self.server.rows
+                                    if row[1]["note"] != "sources/notice.md"]
+            answer = withdraw.inspect(self.server, "Guard closes", "job-17", [target],
+                                      [("org", "sources/uncited.md")], [("org", "sources/runs.md")])
+            decision, = answer["decisions"]
+            self.assertEqual(decision["decision"], obs["loc"])
+            self.assertIsNone(decision["affected"])
+            self.assertEqual(decision["status"], "partial access")
+            if not missing:
+                self.assertEqual(decision["problems"], ["no matching report citations"])
+
+    def test_withdrawal_cli_selection_and_redaction(self):
+        digest = next(body["lines"][0] for tool, args, body in self.server.rows
+                      if tool == "read" and args["note"] == "digest.md")
+        source, = digest["sources"]
+        digest["sources"] = [dict(source, at="m3"), dict(source, at="m6")]
+        argv = ["withdraw.py", "--root", "demo", "--as", "person:bob",
+                "--decision", "org", "digest.md", digest["loc"]["line_id"], "pass",
+                "--reports", "org", "sources/notice.md", "--runs", "org", "sources/runs.md"]
+
+        def preview(note, code):
+            args = argv + ["--runs", "org", note, "--withdraw", "Guard closes", "job-17"]
+            with patch.object(sys, "argv", args), redirect_stdout(StringIO()) as output:
+                self.assertEqual(withdraw.main(), code)
+            return json.loads(output.getvalue())
+
+        with patch.object(lineage.why, "connect") as connect:
+            connect.return_value.__enter__.return_value = self.server
+            for claim, run in [("", "job-17"), ("Guard closes", " job-17")]:
+                with patch.object(sys, "argv", argv + ["--withdraw", claim, run]):
+                    with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                        withdraw.main()
+                    self.assertEqual(error.exception.code, 2)
+            connect.assert_not_called()
+            self.source("other", "# Executions\n" + RUNS.splitlines()[1].replace("17", "19"))
+            full = preview("sources/other.md", 0)
+            self.assertEqual(full["decisions"][0]["status"], "surviving support")
+            self.server.rows.pop()  # Replay now denies the request for that receipt.
+            redacted = preview("sources/other.md", 1)
+            self.assertEqual(redacted, preview("sources/absent.md", 1))
+            self.assertNotIn("job-19", json.dumps(redacted))
+            self.assertEqual(redacted["decisions"][0]["status"], "partial access")
 
     def test_shortest_path_and_dispute(self):
         self.source("copy", RUNS)

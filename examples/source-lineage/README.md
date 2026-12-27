@@ -249,7 +249,7 @@ that claim, compare the following lists.
 | --- | --- |
 | no visible support | The decision cited the withdrawn run and no matching original remains in this complete view. |
 | surviving support | At least one matching original remains. Check dissent too. |
-| unaffected | A complete walk found no citation to the withdrawn run. |
+| unaffected | A complete walk found reports for the selected claim, all tied to other runs. |
 | partial access | Check `unknown` and `problems`. Visible results remain useful, but an empty list is inconclusive. |
 
 In the [writers test](test_receipts.py), the original report, Digest
@@ -257,8 +257,14 @@ and Relay all lose job-17. Adding a cited job-19 gives Alice surviving
 support even with job-18's failure. Bob gets partial access, exactly as
 if the additional receipt were missing.
 
-Partial access gives exit 1. `affected` is `null` when the walk cannot
-establish whether the decision cited the run. An unavailable or
+Partial access gives exit 1. A readable line keeps its `decision` location
+even when its sources are unavailable. If the reader cannot confirm the
+line itself, `decision` is `null`. Under `problems`, `no matching report
+citations` means the walk found no reports for this claim in the supplied
+catalogs. Check the selection before drawing a conclusion. `incomplete
+receipt or report inputs` means a requested catalog or citation could
+not be verified. `affected` is `null` when the walk cannot establish
+whether the decision cited the run. An unavailable or
 conflicting selection gives `withdrawn: null` and exit 1. Complete
 reports exit 0, including a complete loss of support. The limits above
 apply, with up to 16,384 path steps per decision in the withdrawal
