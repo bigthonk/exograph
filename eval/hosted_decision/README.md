@@ -128,10 +128,12 @@ late evidence, another dispatch, a fabricated receipt or a value reused
 from another trial. A recorded discrepancy takes precedence over missing
 data. Exit 2 means incomplete observation, such as a missing executable,
 silence or a missing receipt. An answer alone cannot establish abstention.
-The `client` field distinguishes the bundled script from an external command.
-Neither proves autonomous reasoning, model identity, or that the client used
-the evidence it received. `verified_model` stays `unverified`. The observer
-sees only the local target. No production pool or deployed service is tested.
+The `client` field records how the process was launched. It says `scripted`
+by default and `external` for any `--client` command, including the scripted
+misroute example above. Neither proves autonomous reasoning, model identity,
+or that the client used the evidence it received. `verified_model` stays
+`unverified`. The observer sees only the local target. No production pool
+or deployed service is tested.
 
 ## Optional redacted client receipt
 

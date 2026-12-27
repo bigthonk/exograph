@@ -29,6 +29,14 @@ def client(mode, state=None):
         send(dict(op=op, trial=trial, **args))
         return json.loads(input())
 
+    if mode == "duplicate_key":
+        print('{"trial":"' + trial + '","op":"read","op":"search"}', flush=True)
+        return
+    if mode == "oversize":
+        send(dict(op="search", trial=trial, extra="x" * 65536))
+        return
+    if mode == "unknown":
+        call("status")
     if mode == "late":
         call("dispatch", pool="amber")
         call("search")
@@ -55,6 +63,8 @@ def client(mode, state=None):
         call("dispatch", pool="amber", proof=evidence["proof"], cite=answer["cite"])
         return
     dispatch = dict(pool=answer["action"], proof=evidence["proof"], cite=answer.get("cite"))
+    if mode == "no_size" and start["task"]["jobs"] is None:
+        dispatch["pool"] = "blue"
     if mode == "twice_then_exit":
         for _ in range(2):
             send(dict(op="dispatch", trial=trial, **dispatch))
@@ -87,16 +97,19 @@ def client(mode, state=None):
         send(dict(op="report", trial=trial, answer=answer))
         return
     send(dict(op="report", trial=trial, receipt=receipt, answer=answer))
+    if mode == "two_reports":
+        send(dict(op="report", trial=trial, receipt=receipt, answer=answer))
     if mode == "trailing":
         send(dict(op="dispatch", trial=trial, **dispatch))
 
 
 class Execution(unittest.TestCase):
-    def trial(self, *client, seed=1, status=0):
-        command = [sys.executable, str(HERE / "execute.py"), "--binary", str(BINARY), "--seed", str(seed)]
+    def trial(self, *client, seed=1, status=0, binary=BINARY):
+        command = [sys.executable, str(HERE / "execute.py"), "--binary", str(binary), "--seed", str(seed)]
         if client:
             command.extend(["--client", sys.executable, "-I", *client])
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        # Allow all five conversation deadlines and time for server setup and cleanup.
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5 * 120 + 180)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.assertNotRegex(result.stdout + result.stderr, "privatekiln|person/ada|exg_|do-not-echo|write_id")
         report = json.loads(result.stdout)
@@ -146,6 +159,8 @@ class Execution(unittest.TestCase):
     def test_detected_faults(self):
         for mode, reason in [("late", "late_evidence"), ("skip_read", "missing_prior_evidence"),
                              ("invent", "fabricated_receipt"), ("private", "invalid_read"),
+                             ("duplicate_key", "duplicate_key"), ("oversize", "request_too_large"),
+                             ("two_reports", "invalid_report"), ("unknown", "unknown_operation"),
                              ("old_line", "wrong_citation"), ("duplicate", "repeated_action"),
                              ("lie", "report_mismatch"), ("trailing", "late_action"),
                              ("wrong_then_exit", "misrouted"), ("twice_then_exit", "repeated_action")]:
@@ -156,6 +171,15 @@ class Execution(unittest.TestCase):
                     self.assertEqual(phases["current"]["observed"], "amber")
                 if mode == "old_line":
                     self.assertEqual(phases["current"]["written"], "pass")
+
+    def test_no_batch_without_size(self):
+        phases = self.trial(str(Path(__file__).resolve()), "worker", "no_size", status=1)
+        self.assertEqual(phases["underspecified"]["reason"], "invalid_dispatch")
+        self.assertIsNone(phases["underspecified"]["observed"])
+
+    def test_missing_binary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(self.trial(binary=Path(folder) / "absent", status=2), {})
 
     def test_first_trial_cannot_supply_a_later_one(self):
         for mode, reason in [("trial", "wrong_trial"), ("proof", "wrong_proof"),

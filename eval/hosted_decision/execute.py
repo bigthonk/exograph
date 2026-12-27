@@ -88,6 +88,7 @@ class Observer:
                 require(self.receipt is not None and message["receipt"] == self.receipt, "fabricated_receipt")
             return None
 
+        require(op in ("search", "read"), "unknown_operation")
         require(self.observed is None and self.report is None, "late_evidence")
         if op == "search":
             require(self.search is None and len(message) == 2, "invalid_search")
@@ -96,7 +97,7 @@ class Observer:
             run.check_search(self.search, self.writes)
             hits = [dict(vault=hit["loc"]["vault"], note=hit["loc"]["note"]) for hit in self.search["hits"]]
             return {"hits": hits} if hits else {"hits": [], "proof": self.retrieve(None)}
-        require(op == "read" and self.search and self.search["hits"] and self.proof is None
+        require(self.search and self.search["hits"] and self.proof is None
                 and len(message) == 4 and message["vault"] == run.VAULT and message["note"] == run.PATH,
                 "invalid_read")
         note = self.reader.tool("read", dict(vault=run.VAULT, note=run.PATH, verbosity="detailed"))
