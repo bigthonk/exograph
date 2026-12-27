@@ -154,6 +154,28 @@ it('rechecks a correction from another session on every confirmation and keeps t
   expect(await navigator.clipboard.readText()).toBe(edited);
 });
 
+it('requires confirmation for a new note revision even when no cited statement changed', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const original = decision();
+  const checksum = 'new-footer';
+  inspect(original, () => ({
+    ...original,
+    loc: { vault: VAULT, note: NOTE, checksum },
+    text: original.text + '\nFooter',
+    lines: original.lines?.map((line) => ({ ...line, loc: { ...line.loc, checksum } })),
+  }));
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const text = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
+  await user.click(copy());
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'No changes found in the cited statements.',
+  );
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(text);
+});
+
 it('keeps the clipboard and draft intact offline or on a partial or foreign read, then retries', async () => {
   const user = userEvent.setup();
   await navigator.clipboard.writeText('untouched');
@@ -229,35 +251,46 @@ it('checks all spans of one revision and does not follow a replacement outside t
   expect(await navigator.clipboard.readText()).toBe('untouched');
 });
 
-it.each(['switch', 'access', 'edit', 'fold'])('drops a late read after %s', async (change) => {
-  const user = userEvent.setup();
-  await navigator.clipboard.writeText('untouched');
-  let finish!: (read: ReadResult) => void;
-  const pending = new Promise<ReadResult>((resolve) => {
-    finish = resolve;
-  });
-  const client = scriptedClient(() => pending);
-  let session: typeof SESSION = { ...SESSION, vaults: { read: [VAULT], write: [] } };
-  client.session = () => Promise.resolve(session);
-  const view = (project = note) =>
-    withSession(<Resume note={project} day="2026-12-01" historical={false} ready />, client, {
-      session,
+it.each(['switch', 'server access loss', 'reader revoked', 'edit', 'fold'])(
+  'drops a late read after %s',
+  async (change) => {
+    const user = userEvent.setup();
+    await navigator.clipboard.writeText('untouched');
+    let finish!: (read: ReadResult) => void;
+    const pending = new Promise<ReadResult>((resolve) => {
+      finish = resolve;
     });
-  const { rerender } = render(view());
-  await user.click(screen.getByRole('button', { name: 'Resume' }));
-  await user.click(copy());
-  await waitFor(() => expect(client.calls).toHaveLength(1));
-  if (change === 'switch') rerender(view({ ...note, path: 'other.md' }));
-  if (change === 'access') session = SESSION;
-  if (change === 'edit')
-    fireEvent.change(screen.getByLabelText('Handoff Markdown'), { target: { value: 'edited' } });
-  if (change === 'fold') await user.click(screen.getByRole('button', { name: 'Resume' }));
-  await act(async () => {
-    finish(NOTE_READ);
-    await pending;
-  });
-  expect(await navigator.clipboard.readText()).toBe('untouched');
-});
+    const client = scriptedClient(() => pending);
+    let session: typeof SESSION = { ...SESSION, vaults: { read: [VAULT], write: [] } };
+    client.session = () => Promise.resolve(session);
+    const view = (project = note, ready = true) =>
+      withSession(
+        <Resume note={project} day="2026-12-01" historical={false} ready={ready} />,
+        client,
+        {
+          session,
+        },
+      );
+    const { rerender } = render(view());
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await user.click(copy());
+    await waitFor(() => expect(client.calls).toHaveLength(1));
+    if (change === 'switch') rerender(view({ ...note, path: 'other.md' }));
+    if (change === 'server access loss') session = SESSION;
+    if (change === 'reader revoked') {
+      rerender(view(note, false));
+      rerender(view());
+    }
+    if (change === 'edit')
+      fireEvent.change(screen.getByLabelText('Handoff Markdown'), { target: { value: 'edited' } });
+    if (change === 'fold') await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await act(async () => {
+      finish(NOTE_READ);
+      await pending;
+    });
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  },
+);
 
 it('does not offer a draft on an incomplete read', async () => {
   const user = userEvent.setup();
