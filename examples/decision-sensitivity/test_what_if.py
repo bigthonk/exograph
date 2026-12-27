@@ -257,10 +257,15 @@ class Portable(unittest.TestCase):
         self.assertEqual(joint["remaining"], [])
         self.assertEqual((joint["origins_before"], joint["origins_remaining"]), (2, 0))
         self.assertEqual(len(joint["lost"]), 5)
+        objection, = joint["reviews"]
+        self.assertEqual(objection["name"], "contradicts")
+        self.assertEqual(objection["from"]["line_id"], demo.line_id(demo.OBJECTION))
         self.assertEqual(joint, self.run_case(exclude=visit, extra_excludes=[dispatch]))
-        for index, pair in enumerate((dispatch, visit)):
+        for index, (pair, paths_left) in enumerate(((dispatch, 1), (visit, 4))):
             single = self.run_case(exclude=pair)
             self.assertEqual(single["result"], "support remains")
+            self.assertEqual(len(single["remaining"]), paths_left)
+            self.assertEqual(single["origins_remaining"], 1)
             self.assertEqual(joint["excluded"][index], single["excluded"])
             self.assertEqual(joint["single_omissions"][index], dict(
                 excluded=single["excluded"], paths_remaining=len(single["remaining"]),
@@ -268,7 +273,7 @@ class Portable(unittest.TestCase):
             self.assertEqual(joint["reviews"], single["reviews"])
             self.assertCountEqual(joint["lost"], single["lost"] + single["remaining"])
 
-    def test_copies_share_one_origin_and_a_single_can_already_remove_it(self):
+    def test_copies_share_one_origin_and_dispatch_alone_removes_it(self):
         choice = "- [decision] Use the ramp. #stated src:[[Digest]] src:[[Paper]] (2026-03-20)"
         self.seed(copies=("Copies", choice))
         digest = ("digest", demo.report("Dispatch"))
@@ -278,9 +283,11 @@ class Portable(unittest.TestCase):
         self.assertEqual(report["origins_before"], 1)
         self.assertEqual(len(report["lost"]), 2)
         self.assertEqual([row["origins_remaining"] for row in report["single_omissions"]], [1, 1])
-        alone = self.run_case(decision=("copies", choice), extra_excludes=[digest])
-        self.assertEqual(alone["result"], "no remaining paths")
-        self.assertIs(alone["joint_loss"], False)
+        overlap = self.run_case(decision=("copies", choice), exclude=("dispatch", demo.NOTICE),
+                                extra_excludes=[digest])
+        self.assertEqual(overlap["result"], "no remaining paths")
+        self.assertIs(overlap["joint_loss"], False)
+        self.assertEqual([s["paths_remaining"] for s in overlap["single_omissions"]], [1, 0])
 
     def test_eight_unrelated_observations_with_the_dispatch_id(self):
         copies = {f"twin{i}": (f"Twin {i}", demo.NOTICE) for i in range(8)}

@@ -28,8 +28,9 @@ the Digest also breaks Scout's path, leaving three paths to **both** origins.
 [The demo](demo.py) makes the operator's dispatch a separate observation so
 that you can instead exclude it and lose **all** routes to the bulletin.
 
-With `--joint`, the demo also excludes Priya's visit. The same five paths
-give three answers. The objection remains visible in all three.
+With `--joint`, the demo also excludes Priya's visit. One report shows
+which paths survive both exclusions in `remaining`, summarizes each
+omission separately in `single_omissions` and keeps the objection in `reviews`.
 
 | Excluded observations | Paths left | Distinct origins left |
 | --- | ---: | ---: |
