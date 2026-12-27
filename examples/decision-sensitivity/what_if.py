@@ -1,4 +1,4 @@
-"""Show which visible support paths a decision would lose without one observation."""
+"""Show which visible support paths a decision would lose without selected observations."""
 
 import argparse
 import json
@@ -10,6 +10,12 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source-lineage"))
 import lineage  # noqa: E402
 from lineage import why  # noqa: E402
+
+MAX_EXCLUSIONS = 8
+
+
+class InvalidSelection(ValueError):
+    """An invalid scenario can be rejected before any server calls."""
 
 
 class Reader:
@@ -41,12 +47,15 @@ def origin_count(paths):
     return len({origin(path) for path in paths})
 
 
-def empty_report():
-    return dict(hypothetical=True, result="unknown", decision=None, excluded=None,
-                lost=None, remaining=None, origins_before=None, origins_remaining=None,
-                reviews=[], unknowns=[],
-                limits="Visible explicit paths only. Counts establish neither independence, "
-                       "causation nor truth. Reviews are preserved from the original record.")
+def empty_report(joint):
+    report = dict(hypothetical=True, result="unknown", decision=None, excluded=None,
+                  lost=None, remaining=None, origins_before=None, origins_remaining=None,
+                  reviews=[], unknowns=[],
+                  limits="Visible explicit paths only. Counts establish neither independence, "
+                         "causation nor truth. Reviews are preserved from the original record.")
+    if joint:
+        report.update(single_omissions=None, joint_loss=None)
+    return report
 
 
 class Graph:
@@ -92,7 +101,7 @@ class Graph:
 
     def expand(self, obs, decision):
         loc = obs["loc"]
-        links, gap = lineage.edges(self.server, obs, ["relation", "anchor"])
+        links, gap = lineage.edges(self.server, loc, ["relation", "anchor"])
         if gap:
             self.gap(gap, loc)
         for edge in links:
@@ -171,8 +180,27 @@ class Graph:
                 self.gap("expected observation", loc)
 
 
-def compare(server, vault, decision, exclude):
-    report = empty_report()
+def split_paths(paths, removed):
+    lost, remaining = [], []
+    for path in paths:
+        affected = any(hop["loc"] in removed for hop in path)
+        (lost if affected else remaining).append(path)
+    return lost, remaining
+
+
+def compare(server, vault, decision, exclude, *others):
+    if len(others) >= MAX_EXCLUSIONS:
+        raise InvalidSelection(f"choose at most {MAX_EXCLUSIONS} observations")
+    pairs = sorted(tuple(pair) for pair in (exclude, *others))
+    for _, ident in (decision, *pairs):
+        if not re.fullmatch("[0-9a-f]{12}", ident):
+            raise InvalidSelection("expected a 12-digit lowercase hex line ID")
+    if tuple(decision) in pairs:
+        raise InvalidSelection("choose a different observation to exclude")
+    if len(set(pairs)) != len(pairs):
+        raise InvalidSelection("choose each observation only once")
+
+    report = empty_report(bool(others))
     graph = Graph(server, vault)
     # status has no vault filter. Its skip counts cover all readable vaults.
     ok, status, _ = server.call("status", {})
@@ -190,16 +218,25 @@ def compare(server, vault, decision, exclude):
     graph.walk(start, [dict(via="decision", loc=start["loc"])])
     report["reviews"] = [graph.reviews[k] for k in sorted(graph.reviews)]
     report["origins_before"] = origin_count(graph.paths)
-    removed = graph.select(exclude, "observation")
-    if not removed:
-        return report
-    report["excluded"] = removed["loc"]
-    # Deleting a vertex removes exactly the paths containing it.
-    lost, remaining = [], []
-    for path in graph.paths:
-        affected = any(hop["loc"] == removed["loc"] for hop in path)
-        (lost if affected else remaining).append(path)
+    removed = []
+    for pair in pairs:
+        obs = graph.select(pair, "observation")
+        if not obs:
+            return report
+        removed.append(obs["loc"])
+    report["excluded"] = removed if others else removed[0]
+    lost, remaining = split_paths(graph.paths, removed)
     report.update(lost=lost, remaining=remaining, origins_remaining=origin_count(remaining))
+    if others:
+        # Compare every omission against the same original walk, even for shared paths.
+        singles = []
+        for loc in removed:
+            _, survivors = split_paths(graph.paths, [loc])
+            singles.append(dict(excluded=loc, paths_remaining=len(survivors),
+                                origins_remaining=origin_count(survivors)))
+        report["single_omissions"] = singles
+        if not graph.gaps:
+            report["joint_loss"] = not remaining and all(s["paths_remaining"] for s in singles)
     if not graph.gaps:
         report["result"] = ("unchanged" if not lost else
                             "support remains" if remaining else "no remaining paths")
@@ -214,17 +251,16 @@ def main():
     parser.add_argument("--for", dest="parents", action="append", default=[])
     parser.add_argument("--vault", required=True)
     parser.add_argument("--decision", required=True, nargs=2, metavar=("NOTE", "LINE_ID"))
-    parser.add_argument("--exclude", required=True, nargs=2, metavar=("NOTE", "LINE_ID"))
+    parser.add_argument("--exclude", required=True, nargs=2, metavar=("NOTE", "LINE_ID"),
+                        action="append",
+                        help=f"repeat for up to {MAX_EXCLUSIONS} distinct observations")
     args = parser.parse_args()
-    for _, ident in (args.decision, args.exclude):
-        if not re.fullmatch("[0-9a-f]{12}", ident):
-            parser.error("expected a 12-digit lowercase hex line ID")
-    if args.decision == args.exclude:
-        parser.error("choose a different observation to exclude")
     try:
-        report = compare(Reader(args), args.vault, args.decision, args.exclude)
+        report = compare(Reader(args), args.vault, args.decision, *args.exclude)
+    except InvalidSelection as error:
+        parser.error(str(error))
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError):
-        report = empty_report()
+        report = empty_report(len(args.exclude) > 1)
         report["unknowns"].append(dict(reason="server or response unavailable", at=None))
     print(json.dumps(report, sort_keys=True, indent=2))
     return int(report["result"] == "unknown")
