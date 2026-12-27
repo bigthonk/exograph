@@ -41,6 +41,60 @@ to the recording command below and omit the pipe to `diff`. The server's
 stamp date and write ID can change. Use the new line ID from the first
 reply when replaying a replacement recording.
 
+## Which origins still support the claim?
+
+Add `--as-of YYYY-MM-DD` to a replay or live inspection. Omit it to keep
+the original citation count and skip the withdrawal checks.
+
+```sh
+python3 examples/source-lineage/lineage.py --replay --vault org --note claims.md \
+  --line-id 41dd9bed37a1 --as-of 2026-03-22
+```
+
+| As of | Recorded | Supported | What changed in the extended example |
+| --- | --- | --- | --- |
+| March 20 | 2 | 2 | Five reports trace to the notice and visit. |
+| March 21 | 2 | 2 | A new report about the stairs cites the visit. |
+| March 22 | 2 | 1 | City Lifts withdraws the notice in `corrections.md#^3993e03a299c`. |
+| March 25 | 2 | 0 | Priya corrects the March 20 visit in `field.md#^5c14001a81eb`. |
+
+On March 22, look under `sources/notice.md` for the withdrawal and all four
+paths it affects. The direct citation, Digest, Scout via Digest and the
+evening paper all lose support together. Priya's visit still counts. In
+`--json`, each origin's `status` and `withdrawals` apply to all its `paths`.
+Each withdrawal includes the exact observation location and dates.
+
+To record a withdrawal, use the existing `note_append` workflow in the
+source's vault. Use category `withdrawal`, provenance `stated` and a single
+whole-document source. This example uses the following convention.
+
+```md
+- [withdrawal] City Lifts withdraws the notice. #stated (by:alex 2026-03-22) src:[[Notice]] (2026-03-22)
+```
+
+The inspector checks incoming `src` links to each primary document. It reads
+each citing observation and confirms a withdrawal's outgoing link against
+the same vault, path and checksum. A newer report, prose, a mention or an
+unrelated replacement cannot withdraw a source. The example trusts the
+tag and dates. It cannot authenticate the writer or discover a withdrawal
+with no resolved link to the source.
+
+The day includes its write stamps. Both reports and withdrawals must have
+been written by then and fall within the validity interval returned today
+(start inclusive, end exclusive). This keeps Priya's backdated correction
+out of the March 22 answer. Edits, deletions, later changes to validity and
+today's permissions can change a past answer. No old vault is reconstructed.
+
+An origin needs a fully stated path and a successful check to count as
+supported. Uncertain provenance, unavailable paths and ambiguous withdrawals
+make the view incomplete. Check `gaps` and each origin's `problems`. A confirmed
+withdrawal stays visible even if another check fails. `origin_count` counts
+the origins reached. On an incomplete walk `supported_origin_count` is
+`null` (unknown), distinct from a complete zero. The extra pass checks up
+to 128 distinct citing observations, with the same page limits as below.
+Code pins, mixed source versions and the Garden replay without incoming
+links cannot establish dated support.
+
 ## Inspect a real observation
 
 Use a stable, synced root and copy the exact vault, note path and line ID
