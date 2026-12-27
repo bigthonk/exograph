@@ -401,6 +401,7 @@ class Works(unittest.TestCase):
                     c.identify(ALICE)
                     c.remember(dict(self.item, asked=False))
                 self.assertNotIn(self.tmp.name, str(caught.exception))
+                self.assertIsNone(c.scope)
                 self.assertEqual([x["tool"] for x in c.log], ["status"])
         self.assertEqual(replay.on_disk(self.root), before)
 
@@ -436,6 +437,8 @@ class Works(unittest.TestCase):
                 ({"mode": "connection-only"}, "connection only"),
                 ({"mode": "unknown"}, "unverified"),
                 ({"root": None}, "unverified"),
+                ({"root": "relative"}, "unverified"),
+                ({"other": "second-policy"}, "unverified"),
                 ({"chain": BOB}, "caller"),
                 ({"chain": ALICE + ["agent:other"]}, "caller"),
                 ({"vault": "person/bob"}, "private vault"),
@@ -469,6 +472,15 @@ class Works(unittest.TestCase):
             with self.assertRaisesRegex(replay.Stop, "policy root"):
                 c.remember(dict(self.item, asked=False))
             self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        os.unlink(link)
+        os.symlink(self.root, link)
+        with self.project_client(self.policy, launch=link) as c:
+            c.identify(ALICE)
+            os.unlink(link)
+            os.symlink(self.decoy, link)
+            with self.assertRaisesRegex(replay.Stop, "launch root"):
+                c.remember(self.item)
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
         with self.project_client(self.policy) as c:
             c.identify(ALICE)
             call = c.server.call
@@ -484,6 +496,19 @@ class Works(unittest.TestCase):
                 c.remember(self.item)
             self.assertNotIn("note_append", [x["tool"] for x in c.log])
         self.assertEqual(replay.on_disk(self.root), before)
+
+    def test_project_approved_write_after_disconnect(self):
+        self.project()
+        with self.project_client(self.policy, fallback=self.root) as c:
+            c.identify(ALICE)
+            c.answer("Juniper rollback rehearsal")
+            self.disconnect(c)
+            saved = c.remember(self.item)
+            self.assertTrue(c.local)
+            self.assertEqual(saved["outcome"], "written to person/alice")
+        with self.project_client(self.policy) as fresh:
+            fresh.identify(ALICE)
+            self.assertEqual(fresh.read_line(saved["loc"])["loc"], saved["loc"])
 
     def test_project_correction_alias_and_fresh_recall(self):
         before = self.project()

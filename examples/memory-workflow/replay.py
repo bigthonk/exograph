@@ -81,13 +81,13 @@ class Project:
     vault: str
     note: str
 
-    def check(self, client):
+    def check(self, client, scope):
         policy = self.policy
         if not isinstance(policy, dict) or policy.get("mode") not in ("connection-only", "ask", "private"):
             raise Stop("project policy unverified")
         if policy["mode"] == "connection-only":
             raise Stop("connection only, no consent for project capture")
-        if (set(policy) != {"mode", "root", "chain", "vault", "note"} or client.scope is None
+        if (set(policy) != {"mode", "root", "chain", "vault", "note"} or scope is None
                 or not policy["chain"] or not policy["vault"] or not policy["note"]
                 or not self.vault or not self.note):
             raise Stop("project policy or caller unverified")
@@ -98,14 +98,14 @@ class Project:
                 raise Stop("%s root unverified" % label) from None
             if current != client.launch:
                 raise Stop("%s root conflicts with the original launch" % label)
-        chain = client.scope["chain"]
+        chain = scope["chain"]
         if chain != policy["chain"] or not chain[0].startswith("person:"):
             raise Stop("project policy conflicts with the active caller")
         private = chain[0].replace(":", "/")
         if (not isinstance(self.note, str) or not re.fullmatch(r"projects/[a-z0-9-]{1,64}\.md", self.note)
                 or self.note != policy["note"] or self.vault != policy["vault"] or self.vault != private):
             raise Stop("project policy conflicts with the intended private vault or note")
-        if client.scope["write_vaults"][:1] != [private] or private not in client.scope["vaults"]:
+        if scope["write_vaults"][:1] != [private] or private not in scope["vaults"]:
             raise Stop("private project vault is not the verified writable default")
 
 
@@ -206,7 +206,7 @@ class Client:
         if self.project is not None and tool == "note_append":
             self.check_capture(args)
         elif self.project is not None and tool != "status":
-            self.project.check(self)
+            self.project.check(self, self.scope)
             expected = [self.project.vault] if tool == "search" else self.project.vault
             if tool == "search":
                 args.setdefault("vault", expected)
@@ -276,14 +276,15 @@ class Client:
             if self.project is not None:
                 raise Stop("active caller differs from expected launch")
             raise Stop("connected as %s, not %s" % (" > ".join(me.get("chain") or []), " > ".join(expected)))
-        self.scope = self.access(me)
-        self.write_vaults = list(me["write_vaults"])
+        scope = self.access(me)
         if self.project is not None:
-            self.project.check(self)
+            self.project.check(self, scope)
+        self.scope = scope
+        self.write_vaults = list(me["write_vaults"])
 
     def check_capture(self, item):
         """Repeat the check before a proposal and again at the actual append."""
-        self.project.check(self)
+        self.project.check(self, self.scope)
         if item.get("vault") != self.project.vault or item.get("note") != self.project.note:
             raise Stop("draft conflicts with the intended private vault or note")
         if self.access(self.status()) != self.scope:

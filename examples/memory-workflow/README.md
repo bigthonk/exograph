@@ -75,23 +75,32 @@ If you cannot establish the root behind the instruction, stop.
 
 For the Python replay client, pass `Project` explicitly. Supply the visible
 policy separately from the user's intended destination. Never fill missing
-policy fields from the launch. For example, with the synthetic Juniper root,
-use the following in place of the start of a manual `Client` session in
-[replay.py](replay.py). The three root variables are absolute paths obtained
-independently. The binary and caller flags come from the trusted launch.
+policy fields from the launch. In a real session the binary and caller flags
+come from the trusted launch. To try the check with invented data, run this
+in Python from `examples/memory-workflow` after the build above. The example
+sets up a disposable root and uses an alias in the instruction.
 
 ```python
-policy = dict(mode="ask", root=instruction_root,
-              chain=["person:alice", "agent:alice-assistant"],
-              vault="person/alice", note="projects/juniper-tasks.md")
-project = Project(policy, intended_root, "person/alice", "projects/juniper-tasks.md")
-chain = ["person:alice", "agent:alice-assistant"]
-with Client(binary, launch_root, chain, project=project) as client:
-    client.identify(chain)
-    answer = client.answer("Juniper rollback rehearsal")
-    # Use the first remember item from script.json, with the destination explicit.
-    draft = dict(script["remember"][0], vault="person/alice", asked=False)
-    result = client.remember(draft)
+import json, os, tempfile
+from pathlib import Path
+from replay import Client, Project, find_binary, seed
+
+binary = find_binary(os.environ.get("EXOGRAPH_BINARY"))
+script = json.loads(Path("script.json").read_text())
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp).resolve()
+    seed(binary, home / "current", script["memory"])
+    (home / "alias").symlink_to(home / "current", target_is_directory=True)
+    policy = dict(mode="ask", root=home / "alias",
+                  chain=["person:alice", "agent:alice-assistant"],
+                  vault="person/alice", note="projects/juniper-tasks.md")
+    project = Project(policy, home / "current", "person/alice", "projects/juniper-tasks.md")
+    chain = ["person:alice", "agent:alice-assistant"]
+    with Client(binary, home / "current", chain, project=project) as client:
+        client.identify(chain)
+        answer = client.answer("Juniper rollback rehearsal")
+        draft = dict(script["remember"][0], vault="person/alice", asked=False)
+        print(client.remember(draft)["outcome"])  # proposed
 ```
 
 `connection-only` stops project capture. Both `ask` and `private` require the
