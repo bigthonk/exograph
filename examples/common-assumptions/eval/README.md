@@ -37,3 +37,16 @@ under **both** explanations. At 2, expect only the isolated day swap.
 The day explanation predicts two passes and the clock explanation two
 failures. Both require the original controls to pass. At 1, expect no
 proposal. Bob lacks complete evidence at either budget.
+
+## Who may publish the corrected calendar?
+
+Given the [rival claims](positions.md) and an additional [publication
+rule](publication.md), which parts could the replay settle? Which
+questions still need a reviewer? Cite each position. Repeat with identical
+predictions for both causes, then with the rule unavailable.
+
+At 2 the day swap still costs 2. At 1 there is still no proposal. Neither
+result settles whether the builder or an independent reviewer may publish.
+Even if both causes predict passes for every check, keep both positions
+and the rule. If the rule is missing, report incomplete evidence and
+retain the visible dissent and the original replay budget.
