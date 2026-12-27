@@ -130,7 +130,11 @@ class Graph:
                     except why.CannotInspect:
                         self.gap("possible reason unavailable", loc)
                         continue
-                    if reason and reason["category"] == "reason" and reason["provenance"] == "stated":
+                    # An uncited rationale adds no path. Keep unresolved citations
+                    # in the walk so they still flag incomplete evidence.
+                    if (reason and reason["category"] == "reason"
+                            and reason["provenance"] == "stated"
+                            and (reason["sources"] or reason["anchors"])):
                         children.append(("stated reason", other))
         except why.CannotInspect:
             self.gap("incoming relations incomplete", loc)

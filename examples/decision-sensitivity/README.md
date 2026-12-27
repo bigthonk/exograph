@@ -63,9 +63,11 @@ arguments. An empty list in a partial answer cannot rule out more paths.
 
 - The named line defines the scope, including when it is an older choice
   or a claim. The command follows explicit outgoing `src`, `endorses` and
-  resolved code anchors. It also follows a direct incoming pointer from
-  a `[reason]` labelled `#stated` to the choice, per the
+  resolved code anchors. A `[reason]` labelled `#stated` that points directly
+  to the choice can also contribute its citations under the
   [decision record convention](../decision-record/CONVENTION.md).
+  An uncited reason adds no path and leaves the comparison unchanged.
+  A declared citation that cannot be resolved still makes the result unknown.
   Check the wording yourself. Other mentions, served context and guessed
   reasons supply no support. Contradictions in prose are outside this walk.
 - Removing an observation loses exactly those paths containing its location.

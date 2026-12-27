@@ -265,6 +265,25 @@ class Portable(unittest.TestCase):
         self.assertEqual(len(report["remaining"]), 5)
         self.assertEqual(report["origins_remaining"], 2)
 
+    def test_unsourced_stated_reason_leaves_cited_support_intact(self):
+        pointer = f"[[Route#^{demo.line_id(demo.CHOICE)}]]"
+        reason = f"- [reason] Avoid steps. {pointer} #stated (2026-03-20)"
+        self.seed(reasons=("Reasons", reason))
+        report = self.run_case()
+        self.assertEqual(report["result"], "support remains")
+        self.assertEqual(len(report["lost"]), 4)
+        path, = report["remaining"]
+        self.assertEqual(path[-1]["loc"]["note"], "sources/visit.md")
+        self.assertEqual(self.run_case(exclude=("reasons", reason))["result"], "unchanged")
+
+    def test_stated_reason_with_unresolved_source_still_reports_a_gap(self):
+        pointer = f"[[Route#^{demo.line_id(demo.CHOICE)}]]"
+        reason = f"- [reason] Avoid steps. {pointer} #stated src:[[Missing]] (2026-03-20)"
+        self.seed(reasons=("Reasons", reason))
+        report = self.run_case(1)
+        self.assertIn("unresolved citation", {gap["reason"] for gap in report["unknowns"]})
+        self.assertEqual(len(report["remaining"]), 1)
+
     def test_decision_mention_of_a_question_is_neither_support_nor_a_review(self):
         question = "- [question] Which route? #stated src:[[Bulletin]] (2026-03-20)"
         choice = (f"- [decision] Use the ramp. [[Plan#^{demo.line_id(question)}]] "
