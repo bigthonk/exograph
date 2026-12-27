@@ -205,19 +205,29 @@ SPAN = re.compile(r"L([0-9]+)(?:-L([0-9]+))?")
 
 def predicate(entry):
     """A plain file, line or symbol pin and two independent expectations."""
-    if (not isinstance(entry, dict) or entry.keys() != {"anchor", "symbol", "quote"}
-            or not all(isinstance(s, str) and s.strip() for s in entry.values())):
+    return (isinstance(entry, dict) and entry.keys() == {"anchor", "symbol", "quote"}
+            and isinstance(entry["symbol"], str) and entry["symbol"].strip() != ""
+            and entry["symbol"].isprintable() and literal(entry["quote"])
+            and pinned(entry["anchor"]))
+
+
+def literal(text):
+    if not isinstance(text, str) or not text.strip() or "\0" in text:
         return False
-    anchor = entry["anchor"]
+    text.encode("utf-8")  # Reject lone surrogates even in escaped JSON.
+    return True
+
+
+def pinned(anchor):
+    if not isinstance(anchor, str) or len(anchor) > 4096 or not anchor.isprintable():
+        return False
     pin = PIN.fullmatch(anchor)
-    if (not pin or len(anchor) > 4096 or not anchor.isprintable()
-            or not entry["symbol"].isprintable() or "\0" in entry["quote"]):
+    if not pin:
         return False
     place = unquote(pin[1], errors="strict")
     if "/" not in place or any(p in ("", ".", "..") for p in place.split("/")):
         return False
     unquote(pin[2] or "", errors="strict")  # Validate escaped UTF-8 before any reads.
-    entry["quote"].encode("utf-8")  # Reject lone surrogates even in escaped JSON.
     span = SPAN.fullmatch(pin[2] or "")
     return not span or 1 <= int(span[1]) <= int(span[2] or span[1]) <= 2**32 - 1
 
@@ -284,6 +294,13 @@ def symbol_spans(body, name, first, last):
     return symbols
 
 
+def occurrences(text, first, lines):
+    quote = code_lines(text)
+    size = len(quote)
+    return [(first + i, first + i + size - 1)
+            for i in range(len(lines) - size + 1) if lines[i:i + size] == quote]
+
+
 def evidence(body, entry, first, lines):
     """Only complete, verbatim lines inside the requested symbol can match."""
     symbols = symbol_spans(body, entry["symbol"], first, first + len(lines) - 1)
@@ -292,17 +309,15 @@ def evidence(body, entry, first, lines):
     if len(symbols) > 1:
         return dict(support="ambiguous", reason="symbol")
     start, end = symbols[0]
-    quote = code_lines(entry["quote"])
-    size = len(quote)
-    hits = [first + i for i in range(len(lines) - size + 1) if lines[i:i + size] == quote]
+    hits = occurrences(entry["quote"], first, lines)
     if not hits:
         return dict(support="mismatch", reason="quote")
     if len(hits) > 1:
         return dict(support="ambiguous", reason="quote")
-    last = hits[0] + size - 1
-    if hits[0] < start or last > end:
+    left, right = hits[0]
+    if left < start or right > end:
         return dict(support="mismatch", reason="outside_symbol")
-    return dict(support="matched", lines=[hits[0], last])
+    return dict(support="matched", lines=[left, right])
 
 
 def check_code(command, entry):
@@ -314,6 +329,86 @@ def check_code(command, entry):
         return dict(address=address, **evidence(body, entry, first, lines))
     except (Invalid, *UNAVAILABLE):
         return dict(address=address, support="incomplete")
+
+
+def comparison(entries, candidates):
+    """Only the trusted CLI supplies the reviewed location. One predicate for both."""
+    if len(entries) != 1 or len(candidates) != 1 or not pinned(candidates[0]):
+        return False
+    entry = entries[0]
+    return (isinstance(entry, dict) and literal(entry.get("condition"))
+            and predicate({k: v for k, v in entry.items() if k != "condition"}))
+
+
+def was_cut(value):
+    if isinstance(value, dict):
+        return value.get("cut") is True or any(map(was_cut, value.values()))
+    return isinstance(value, list) and any(map(was_cut, value))
+
+
+def context(command, anchor):
+    """Check the exact pin first. A symbol pin alone can hide a second definition."""
+    def fetch(pin):
+        body = call(command, "read", dict(anchor=pin, verbosity="detailed", max_lines=2000))
+        if was_cut(body):
+            raise Incomplete
+        first, lines = code_span(body, pin)
+        return body, first, lines
+
+    body, first, lines = fetch(anchor)
+    place, fragment, commit = PIN.fullmatch(anchor).groups()
+    if fragment is None:
+        return body, lines, body["loc"], lines
+    file, _, whole = fetch(f"code://{place}@{commit}")
+    loc = body["loc"]
+    if (any(file["loc"][key] != loc[key] for key in ("repo", "path", "commit"))
+            or whole[first - 1:first - 1 + len(lines)] != lines):
+        raise Incomplete
+    if "symbol" in loc:
+        for reply in (body, file):
+            if not any(item["loc"] == loc for item in reply["outline"]):
+                raise Incomplete
+    return file, whole, loc, lines
+
+
+def unique_span(spans):
+    if not spans:
+        return dict(status="mismatch")
+    if len(spans) > 1:
+        return dict(status="ambiguous")
+    return dict(status="matched", lines=list(spans[0]))
+
+
+def compare_at(command, anchor, entry):
+    unknown = dict(status="incomplete")
+    try:
+        file, whole, loc, lines = context(command, anchor)
+    except (Invalid, *UNAVAILABLE):
+        return dict(address="incomplete", support="incomplete", symbol=unknown,
+                    quote=unknown, condition=unknown)
+
+    first, last = loc.get("lines", [1, len(lines)])
+    quote = unique_span(occurrences(entry["quote"], first, lines))
+    condition = unique_span(occurrences(entry["condition"], 1, whole))
+    try:
+        spans = symbol_spans(file, entry["symbol"], 1, len(whole))
+        if (loc.get("symbol", entry["symbol"]) != entry["symbol"]
+                or not any(start <= last and end >= first for start, end in spans)):
+            spans = []
+        symbol = unique_span(spans)
+    except UNAVAILABLE:
+        symbol = unknown
+    result = dict(anchor=anchor, address="verified", symbol=symbol, quote=quote, condition=condition)
+    statuses = {item["status"] for item in (symbol, quote, condition)}
+    for status in ("incomplete", "ambiguous", "mismatch"):
+        if status in statuses:
+            return dict(result, support=status)
+    start, end = quote["lines"]
+    if start < symbol["lines"][0] or end > symbol["lines"][1]:
+        return dict(result, support="mismatch", reason="outside_symbol")
+    if condition["lines"][1] + 1 != start:
+        return dict(result, support="mismatch", reason="not_adjacent")
+    return dict(result, support="matched")
 
 
 class Parser(argparse.ArgumentParser):
@@ -330,9 +425,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--support", action="store_true",
                       help="check exact symbol and quoted lines at each code anchor")
+    mode.add_argument("--reviewed-candidate", action="append", metavar="PIN",
+                      help="compare one original predicate with a manually reviewed code pin")
     mode.add_argument("--on", default=datetime.now(timezone.utc).date().isoformat(),
                       help="effective day YYYY-MM-DD (default today UTC)")
     check = "predicates" if "--support" in sys.argv[1:] else "structure"
+    if any(arg.split("=", 1)[0] == "--reviewed-candidate" for arg in sys.argv[1:]):
+        check = "comparison"
     try:
         args = parser.parse_args()
         on = day(args.on)
@@ -342,8 +441,12 @@ def main():
         if len(raw) > MAX_BYTES:
             raise ValueError
         citations = decode(raw)
-        if (not isinstance(citations, list) or not 1 <= len(citations) <= MAX_CITATIONS
-                or not all(map(predicate if args.support else location, citations))):
+        if not isinstance(citations, list) or not 1 <= len(citations) <= MAX_CITATIONS:
+            raise ValueError
+        if args.reviewed_candidate:
+            if not comparison(citations, args.reviewed_candidate):
+                raise ValueError
+        elif not all(map(predicate if args.support else location, citations)):
             raise ValueError
     except (OSError, ValueError, RecursionError):
         print(json.dumps({"ok": False, "check": check, "error": "invalid_input"}))
@@ -352,6 +455,14 @@ def main():
     command = [args.binary, "call", "--root", args.root, "--as", args.actor]
     for owner in args.owners:
         command.extend(["--for", owner])
+    if args.reviewed_candidate:
+        entry = citations[0]
+        before = compare_at(command, entry["anchor"], entry)
+        after = compare_at(command, args.reviewed_candidate[0], entry)
+        ok = before["support"] == after["support"] == "matched"
+        print(json.dumps(dict(ok=ok, check=check, semantic_support="not_checked",
+                              before=before, after=after)))
+        return 0 if ok else 1
     if args.support:
         results = [check_code(command, entry) for entry in citations]
         ok = all(result["support"] == "matched" for result in results)
