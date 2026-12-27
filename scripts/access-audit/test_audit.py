@@ -198,7 +198,14 @@ class Audit(test_smoke.Case):
         self.assertFalse(self.audit(2, save=self.before)["observation_saved"])
         self.assertEqual(self.before.read_text(), original)
         self.audit(1, save=self.after)
-        self.assertEqual(self.compare(1)["unexpected_writes"], 3)
+        unchanged = self.compare(1)
+        self.assertEqual(unchanged["unexpected_writes"], 3)
+        self.assertEqual(unchanged["drift"], {
+            "new_writes": 0, "removed_writes": 0, "new_writes_outside_policy": 0,
+            "new_allowed_writes": [], "new_writable_reads": [],
+            "lost_required_reads": [], "lost_current_reads": [],
+            "added_reads": 0, "removed_reads": 0, "policy_changes": {},
+        })
         self.after.chmod(0o644)
         self.assertIsNone(self.compare(3)["drift"])
         self.after.chmod(0o600)

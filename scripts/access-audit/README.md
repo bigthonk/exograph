@@ -116,8 +116,8 @@ For example, widening the allowlist alone changes `policy_changes` and leaves
 Exit 1 means **any** reach or policy change, or a continuing mismatch.
 Exit 0 requires unchanged reach and policy and a match. Check warnings as
 usual. Exit 3 with `drift: null` means no comparison. Check both files, the
-exact HTTPS URL, organisation and ordered chain. Two copies of one capture
-are refused. Keep shared entries in each policy list in their original
+exact HTTPS URL, organisation and ordered chain. The command refuses files
+with the same capture ID. Keep shared entries in each policy list in their original
 relative order, even when adding or removing entries. The comparison uses
 sets of vault IDs for server reach and ignores server list order and default
 write selection.
@@ -125,9 +125,10 @@ write selection.
 **Keep the observations private.** They contain the URL, identity, policy
 and exact vault names in clear text. They omit tokens, sessions and raw
 responses. Only compare your own trusted, unedited captures. The command
-checks file ownership, private permissions and evidence shape, and rejects
-a symlink as the observation file. It cannot detect forgery by the owner, establish time
-order, detect a service replaced behind the same URL, or say why a subject's
+checks file ownership, private file permissions and evidence shape, and rejects
+a symlink as the observation file. You must secure the directory yourself.
+The command cannot detect forgery by the owner, establish time order,
+detect a service replaced behind the same URL, or say why a subject's
 reach changed. A replacement credential for the same chain can be compared.
 Keep files within the original review audience and delete them when done.
 
