@@ -18,21 +18,25 @@ export function queueOf(reading: Reading, saved: Reminder[], today: string, part
       if (!open.has(key) || incomplete.has(key)) continue;
       const revision = revisionOf(question, replaced, evidence.digests, day);
       if (revision) revisions.set(key, revision);
-      else uncertain = true;
+      // Without reminders these checks only determine whether to offer Defer.
+      else if (saved.length) uncertain = true;
     }
   }
   const byKey = new Map(questions.map((question) => [keyOf(question), question]));
   const deferred = saved.map((reminder) => {
     const key = keyOf(reminder);
     const question = byKey.get(key);
-    if (!question) uncertain = true;
-    return { key, reminder, question, resolved: !!question && !open.has(key) };
+    const record = replaced.recordOf(reminder.vault, reminder.note, reminder.line);
+    const words = question?.activity.text ?? (record?.line.cut ? undefined : record?.raw);
+    if (words === undefined) uncertain = true;
+    return { key, reminder, words, open: open.has(key) };
   });
   const hidden = new Set<string>();
   const notices = new Map<string, string>();
-  for (const { key, reminder, question, resolved } of deferred) {
-    if (!question) notices.set(key, 'Question unavailable');
-    else if (resolved) notices.set(key, 'No longer open');
+  for (const { key, reminder, words } of deferred) {
+    if (words === undefined) notices.set(key, 'Question unavailable');
+    else if (!byKey.has(key)) notices.set(key, 'Line changed');
+    else if (!open.has(key)) notices.set(key, 'No longer open');
     else if (!revisions.has(key))
       notices.set(key, 'Deferral paused until the evidence can be checked');
     else if (today >= reminder.until)

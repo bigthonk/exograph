@@ -28,6 +28,7 @@ export interface Reading {
   replaced: Replaced;
   questions: Question[];
   checkedReminders: Set<string>;
+  deniedVaults: Set<string>;
   evidence: Awaited<ReturnType<typeof readEvidence>>;
   /** What the player shows; null when there is no change, or no map to show it on. */
   play: { changes: RecapChange[]; graph: RecapGraph } | null;
@@ -68,6 +69,7 @@ const edgeKey = ({ kind, name, from, to }: GraphEdge) =>
 /** `api`, keeping the pages it answers. */
 function recorded(api: Pick<ApiClient, 'get' | 'session'>) {
   const graphs = new Map<string, Graph[]>();
+  const deniedVaults = new Set<string>();
   const writes = new Map<string, ActivityWrite>();
   const get: ApiClient['get'] = async (route, query, options) => {
     const vault = (query as { vault?: string } | undefined)?.vault ?? '';
@@ -84,12 +86,18 @@ function recorded(api: Pick<ApiClient, 'get' | 'session'>) {
       return page;
     } catch (error) {
       // Refused halfway: what was read of that vault is no longer this viewer's to see.
-      if (route === 'graph' && error instanceof ApiError && [401, 403, 404].includes(error.status))
+      if (
+        route === 'graph' &&
+        error instanceof ApiError &&
+        [401, 403, 404].includes(error.status)
+      ) {
         graphs.delete(vault);
+        deniedVaults.add(vault);
+      }
       throw error;
     }
   };
-  return { api: { get, session: api.session.bind(api) }, graphs, writes };
+  return { api: { get, session: api.session.bind(api) }, graphs, writes, deniedVaults };
 }
 
 /** The pages of one vault as one listing, each note and source once. */
@@ -254,8 +262,13 @@ export async function readMorning(
     rowOf,
     window.coverage.graph === 'complete' ? listed.values() : [],
     window.since,
+    // An incomplete graph can omit an accessible note. Ask read for the saved
+    // path directly, still matching the returned vault, path and line exactly.
     saved.filter(
-      ({ vault, note }) => session.vaults.read.includes(vault) && listed.has(noteKey(vault, note)),
+      ({ vault, note }) =>
+        session.vaults.read.includes(vault) &&
+        !pages.deniedVaults.has(vault) &&
+        (window.coverage.graph !== 'complete' || listed.has(noteKey(vault, note))),
     ),
   );
   const replaced = await readReplaced(
@@ -283,6 +296,7 @@ export async function readMorning(
     rowOf,
     questions: items,
     checkedReminders: new Set(saved.map(keyOf)),
+    deniedVaults: pages.deniedVaults,
     evidence,
     titleOf: (end) => map.places.get(endKey(end))?.title,
     replaced,

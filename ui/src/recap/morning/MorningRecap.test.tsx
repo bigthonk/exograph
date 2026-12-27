@@ -389,6 +389,161 @@ describe('unresolved only', () => {
     expect(seenAt()).toBeNull();
   });
 
+  it('brings a deferred item back when linked validity ends at midnight without a fetch', async () => {
+    const memory = eveningMemory();
+    dispute(memory);
+    memory.records[decision] = { valid: { from: '2026-12-20', to: '2026-12-27' } };
+    visit(memory);
+    await toggle();
+    await defer();
+    const calls = memory.calls.length;
+    vi.setSystemTime(new Date(2026, 11, 27));
+    fireEvent(document, new Event('visibilitychange'));
+    expect(screen.getByText('Evidence changed')).toBeVisible();
+    expect(screen.getByText('Disagreement')).toBeVisible();
+    expect(memory.calls).toHaveLength(calls);
+  });
+
+  it('checks a carried line directly when a partial graph omits its note', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    first.unmount();
+    memory.override = (tool, args) =>
+      tool === 'graph' && args['vault'] === HARBOR
+        ? {
+            vaults: [{ id: HARBOR, notes: 3, folders: [] }],
+            edges: [],
+            reefs: [],
+            ticks: [],
+            cut: true,
+            more: false,
+          }
+        : undefined;
+    visit(memory, new Date(2026, 11, 27).getTime());
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(text()).not.toContain('Question unavailable');
+    const active = screen.getByRole('region', { name: /^What still needs a decision/ });
+    expect(within(active).getByRole('link')).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fharbor&note=tides.md&line=ask-0#evidence',
+    );
+    expect(button('Undo defer')).toBeVisible();
+    expect(memory.calls.some(({ tool }) => tool === 'note_append')).toBe(false);
+  });
+
+  it('keeps a readable reminder inspectable when a different vault denies access', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    first.unmount();
+    memory.override = (tool, args) =>
+      tool === 'graph' && args['vault'] === PRIVATE
+        ? new ApiError(404, 'not_found', 'not readable')
+        : undefined;
+    visit(memory, new Date(2026, 11, 27).getTime());
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(text()).toContain('When can we dock?');
+    expect(button('Undo defer')).toBeVisible();
+  });
+
+  it('does not try a saved path after the graph denies its vault', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    first.unmount();
+    memory.calls.length = 0;
+    memory.override = (tool, args) =>
+      tool === 'graph' && args['vault'] === HARBOR
+        ? new ApiError(404, 'not_found', 'not readable')
+        : undefined;
+    visit(memory, new Date(2026, 11, 27).getTime());
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(text()).not.toMatch(/When can we dock|Undo defer|Question unavailable/);
+    expect(memory.calls.some(({ tool }) => tool === 'read' || tool === 'links')).toBe(false);
+  });
+
+  it('keeps a verified deferral through an unrelated gap in detailed records', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    first.unmount();
+    ask(memory, 'other', 'Which crane?').note = 'cranes/east.md';
+    memory.override = (tool, args) =>
+      tool === 'read' && args['note'] === 'cranes/east.md'
+        ? new ApiError(503, 'network', 'try again')
+        : undefined;
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(screen.getByText('Resolution not checked')).toBeVisible();
+    expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
+    expect(screen.queryByText('Unanswered question')).toBeNull();
+  });
+
+  it('keeps a complete question list when only a prospective deferral check fails', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    memory.override = (tool) => (tool === 'links' ? { more: true, edges: [] } : undefined);
+    visit(memory);
+    await toggle();
+    expect(text()).not.toContain('The list may be incomplete');
+    expect(screen.getByText('Unanswered question')).toBeVisible();
+    expect(text()).toContain('Cannot defer until the evidence can be checked');
+    expect(screen.queryByRole('button', { name: 'Defer' })).toBeNull();
+  });
+
+  it('shows the current record when a carried line no longer has a question category', async () => {
+    const memory = eveningMemory();
+    const original = ask(memory, 'ask', 'When can we dock?');
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    first.unmount();
+    for (const line of original.lines) {
+      line.category = 'fact';
+      line.text = 'Dock at noon.';
+    }
+    visit(memory, new Date(2026, 11, 27).getTime());
+    await toggle();
+    expect(text()).not.toMatch(/Question unavailable|When can we dock|Unanswered question/);
+    expect(screen.getByText('Line changed')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Inspect source: Dock at noon.' })).toBeVisible();
+  });
+
+  it('reports a failed Briefing forget and retries removing the deferrals', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    visit(memory);
+    await toggle();
+    await defer();
+    const viewer = viewerOf(ALICE);
+    vi.spyOn(Storage.prototype, 'removeItem')
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => {
+        throw new Error('refused');
+      });
+    act(() => {
+      expect(forgetBriefingRecap(viewer)).toBe(false);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('could not clear your deferrals');
+    expect(localStorage.getItem(storageKey(viewer))).not.toBeNull();
+    await userEvent.click(button('Clear deferrals'));
+    expect(localStorage.getItem(storageKey(viewer))).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps another project separate and never restores a revoked question from storage', async () => {
     const memory = eveningMemory();
     const hidden = ask(memory, 'secret', 'Private question?');
@@ -603,7 +758,9 @@ describe('unresolved only', () => {
     expect(text()).toContain('The list may be incomplete');
     expect(text()).not.toMatch(/When can we dock|No open questions/);
     expect(screen.getByText('Question unavailable')).toBeVisible();
-    act(() => forgetBriefingRecap(viewerOf(ALICE)));
+    act(() => {
+      expect(forgetBriefingRecap(viewerOf(ALICE))).toBe(true);
+    });
     expect(screen.queryByRole('button', { name: 'Undo defer' })).toBeNull();
     expect(localStorage).toHaveLength(0);
   });

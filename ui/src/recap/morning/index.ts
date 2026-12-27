@@ -11,5 +11,5 @@ export type { DiscoveryCard, DiscoveryProps } from './slot';
 /** Briefing's "Forget what this browser keeps" covers both independent entries. */
 export function forgetSeen(viewer: string) {
   forgetVisit(viewer);
-  clearReminders(viewer);
+  return clearReminders(viewer);
 }

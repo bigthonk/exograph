@@ -65,11 +65,16 @@ all changes. It neither marks anything seen nor changes the shared memory.
   status. An unrelated write in the same note leaves the question deferred.
   There is no background job. Changes appear after indexing and a fresh reading
   (live refresh, reopening the page or **Read the recap again**). Edits that
-  change a line ID and moves cannot be followed automatically.
-- An incomplete recap window pauses deferrals. An unchecked record or link
-  pauses only the questions that need it. A confirmed missing source or a
-  code anchor reported gone counts as a change. Missing records stay unavailable, with
-  no saved words to display. The recap skips vaults you can no longer read.
+  change a line ID and moves cannot be followed automatically. If the same
+  reference now returns a line outside the question and contradiction
+  categories, **Line changed** links to it.
+- A gap in Activity or the graph pauses all deferrals. The recap can still
+  check a saved line directly when an incomplete graph omits its note.
+  A gap in detailed records, replacement checks or links pauses only the
+  questions that depend on them. A confirmed missing source or a code anchor
+  reported gone counts as a change. Missing records stay unavailable, with
+  no saved words to display. Losing access hides a vault’s reminders. They
+  stay in the browser and are checked again if access returns.
   **Read further** increases the budgets for detailed records and relation
   checks (60 calls each to start). A relation answer with more than one page
   (up to 100 edges per line), a cut answer or missing Web Crypto prevents
@@ -77,8 +82,9 @@ all changes. It neither marks anything seen nor changes the shared memory.
 - The browser keeps `exograph.recap.deferred:<viewer>` separately from the seen
   mark. It contains references, days and revision fingerprints, with the same
   viewer and origin limits as the mark below. Clearing browser storage or using
-  **Forget what this browser keeps** in Briefing removes both. **Forget the last
-  recap** alone leaves deferrals in place.
+  **Forget what this browser keeps** in Briefing removes both. If the browser
+  refuses to remove deferrals, the recap reports this and offers **Clear deferrals**
+  to try again. **Forget the last recap** alone leaves deferrals in place.
 
 ## How it is put together
 

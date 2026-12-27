@@ -31,7 +31,13 @@ import {
 import { useTheme } from '../../theme/theme-context';
 import { RecapPlayer } from '../player';
 import type { RecapChange, RecapWindow, WriteChange } from '../window';
-import { clearReminders, updateReminder, useReminders } from './deferred';
+import {
+  clearReminders,
+  updateReminder,
+  useClearFailed,
+  useReminders,
+  type Reminder,
+} from './deferred';
 import { queueOf } from './queue';
 import { keyOf, type Ref } from './questions';
 import { isCut, type Reading } from './read';
@@ -424,6 +430,8 @@ function Questions({
                           loading={loading}
                           save={(until) => change(item, { until, revision })}
                         />
+                      ) : !notices.has(key) ? (
+                        <span>Cannot defer until the evidence can be checked.</span>
                       ) : null}
                     </li>
                   );
@@ -434,28 +442,28 @@ function Questions({
         }}
       </Rows>
       <Rows title="Your deferrals" items={deferred} keyOf={({ key }) => key}>
-        {({ key, reminder, question, resolved }) => (
+        {({ key, reminder, words, open }) => (
           <article className="rounded-md border border-line p-3">
             <p className="text-sm text-fg-muted">
               {notices.has(key)
                 ? `Originally deferred until ${reminder.until}`
                 : `Deferred until ${reminder.until}`}
             </p>
-            {question ? (
+            {words !== undefined ? (
               <>
-                <LineText text={parseLine(question.activity.text).body || question.activity.text} />
+                <LineText text={parseLine(words).body || words} />
                 <p className="text-sm text-fg-muted">
-                  {reading.titleOf(question) ?? noteName(question.note)} ({question.vault}){' '}
+                  {reading.titleOf(reminder) ?? noteName(reminder.note)} ({reminder.vault}){' '}
                   <Source
-                    of={question.activity.text}
-                    vault={question.vault}
-                    note={question.note}
-                    line={question.line}
+                    of={words}
+                    vault={reminder.vault}
+                    note={reminder.note}
+                    line={reminder.line}
                   />
                 </p>
               </>
             ) : null}
-            {!question || resolved ? <p>{notices.get(key)}</p> : null}
+            {!open ? <p>{notices.get(key)}</p> : null}
             <Button className="mt-2" onClick={() => change(reminder)}>
               Undo defer
             </Button>
@@ -557,7 +565,15 @@ function Replay({ play }: { play: NonNullable<Reading['play']> }) {
   );
 }
 
-function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
+function Recap({
+  morning,
+  reading,
+  saved,
+}: {
+  morning: Morning;
+  reading: Reading;
+  saved: Reminder[] | null;
+}) {
   const { window, play } = reading;
   const { counts, coverage, candidate } = window;
   const { session } = morning;
@@ -577,10 +593,8 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const gaps = gapsOf(window);
   const unchecked = reading.replaced.gap;
   const today = useLocalDay();
-  const saved = useReminders(viewer);
-  const [clearFailed, setClearFailed] = useState(false);
   const available = (saved ?? []).filter(
-    ({ vault }) => session.vaults.read.includes(vault) && coverage.graph !== 'denied',
+    ({ vault }) => session.vaults.read.includes(vault) && !reading.deniedVaults.has(vault),
   );
   // Another tab can add a reminder that our last reading did not yet know to check.
   const known = new Set([...reading.checkedReminders, ...reading.questions.map(keyOf)]);
@@ -768,13 +782,6 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
           Deferred items need attention. Choose Unresolved only to review them.
         </p>
       ) : null}
-      {!saved ? (
-        <p role="alert">
-          This browser could not read your deferrals.{' '}
-          <Button onClick={() => setClearFailed(!clearReminders(viewer))}>Clear deferrals</Button>
-          {clearFailed ? ' This browser could not clear your deferrals.' : null}
-        </p>
-      ) : null}
       {reading.evidence.limited && !furtherHelps && unchecked !== 'budget' ? (
         <div className="mt-2 text-sm text-fg-muted">
           The recap reached its limit on checking question links. {further}
@@ -860,6 +867,9 @@ function Failure({
 
 export function MorningRecap({ morning }: { morning: Morning }) {
   const heading = useId();
+  const viewer = viewerOf(morning.session);
+  const saved = useReminders(viewer);
+  const clearFailed = useClearFailed(viewer);
   const { reading, error, loading, reload } = morning;
   const title = useRef<HTMLHeadingElement>(null);
   // The failure goes away with its buttons, so the focus goes to the heading above it.
@@ -876,6 +886,14 @@ export function MorningRecap({ morning }: { morning: Morning }) {
       <h2 ref={title} id={heading} tabIndex={-1} className="text-lg text-fg">
         While you were away
       </h2>
+      {!saved || clearFailed ? (
+        <p role="alert">
+          {clearFailed
+            ? 'This browser could not clear your deferrals.'
+            : 'This browser could not read your deferrals.'}{' '}
+          <Button onClick={() => clearReminders(viewer)}>Clear deferrals</Button>
+        </p>
+      ) : null}
       {error ? (
         <div className="mt-3">
           <Failure
@@ -896,7 +914,7 @@ export function MorningRecap({ morning }: { morning: Morning }) {
               Reading the recap again…
             </p>
           ) : null}
-          <Recap morning={morning} reading={reading} />
+          <Recap morning={morning} reading={reading} saved={saved} />
         </>
       ) : loading ? (
         <div className="mt-3">

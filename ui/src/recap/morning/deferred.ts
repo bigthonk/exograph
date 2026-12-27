@@ -10,6 +10,8 @@ export interface Reminder extends Ref {
 
 export const storageKey = (viewer: string) => 'exograph.recap.deferred:' + viewer;
 const changed = 'exograph:deferred';
+// Briefing can ask to forget the reminders from outside the recap.
+const failedClears = new Set<string>();
 
 function snapshot(viewer: string) {
   try {
@@ -54,6 +56,7 @@ function store(viewer: string, rows: Reminder[]) {
   try {
     if (rows.length) localStorage.setItem(storageKey(viewer), JSON.stringify(rows));
     else localStorage.removeItem(storageKey(viewer));
+    failedClears.delete(viewer);
     window.dispatchEvent(new Event(changed));
     return true;
   } catch {
@@ -61,7 +64,12 @@ function store(viewer: string, rows: Reminder[]) {
   }
 }
 
-export const clearReminders = (viewer: string) => store(viewer, []);
+export function clearReminders(viewer: string) {
+  if (store(viewer, [])) return true;
+  failedClears.add(viewer);
+  window.dispatchEvent(new Event(changed));
+  return false;
+}
 
 export function updateReminder(
   viewer: string,
@@ -88,4 +96,11 @@ function subscribe(listener: () => void) {
 
 export function useReminders(viewer: string) {
   return parse(useSyncExternalStore(subscribe, () => snapshot(viewer)));
+}
+
+export function useClearFailed(viewer: string) {
+  return useSyncExternalStore(
+    subscribe,
+    () => failedClears.has(viewer) && snapshot(viewer) !== '[]',
+  );
 }
