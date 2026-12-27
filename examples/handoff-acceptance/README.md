@@ -170,6 +170,58 @@ counts and allows guesses about its inputs, so keep it private. It is
 unsigned. Anyone who can replace it can change the comparison baseline.
 It cannot grant access or substitute for the fresh checks.
 
+## Tell the sender what needs revision
+
+Keep the report and receipt private. To preview a reply, check the sender's
+original, unedited checklist again with the same caller. Include the same
+`--compare` option if you were resuming. Omit it for a first check.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --preview --compare "$PRIVATE/booking.json" handoff.json
+```
+
+Exit 1 prints only the proposed reply. For example, if the rehearsal in the
+sample checklist could not be verified, the sender might see
+
+```json
+{
+  "withheld_for": "sha256:7512ffbc863680c6a0c1a2872ec01d801b64ed9a7c2291f3ab07778b1b9ada10",
+  "issues": {
+    "evidence[0]": {"reason": "unverified", "repair": "Check the evidence pin."}
+  }
+}
+```
+
+Review that exact output. Share it manually only with the original sender
+if policy allows. Nothing is sent or saved for you. A fresh check can give
+a different result. Exit 2 means there is no reply to share, including
+`no_rejection` when the handoff now passes. Preview cannot save a receipt.
+
+Positions refer to the supplied checklist. An unreadable, missing or
+inconclusive record gives `unverified`. Only an explicit negative test gives
+`failed`. A changed pin or a newly added or changed term that passes on
+recheck can give `changed`. The deadline can be `expired` and questions
+`unresolved`. Repairs are fixed suggestions. Approval details, receiver
+identity and scope, and positions found only in a private receipt stay out.
+An empty `issues` still means stop. There may be no public repair to suggest.
+
+As the sender, save the reply as `response.json` and check it offline
+against your own copy of the checklist you sent.
+
+```sh
+python3 examples/handoff-acceptance/review.py handoff.json response.json
+```
+
+Exit 1 displays a matching refusal. Exit 2 rejects a different manifest,
+unexpected fields, positions or wording. The fingerprint covers the entire
+manifest, including questions and approvals. Key order and indentation do
+not matter. It allows guesses about the checklist, so keep the reply between
+the parties. It cannot authenticate the sender or receiver, detect a forged
+reply or distinguish two uses of an identical checklist. Neither command
+grants approval. Resolve the issues, send a revised checklist and have the
+receiver check it again.
+
 ## Limits
 
 - The manifest is unsigned. The sender defines the checklist and can omit

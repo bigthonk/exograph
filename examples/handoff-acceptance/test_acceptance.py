@@ -114,6 +114,109 @@ with patch.object(check, "datetime") as clock:
         self.assertEqual(report["changes"], changes)
         return report["checks"]
 
+    def preview(self, issues, *options, caller=RECEIVER):
+        result = self.run_cli(json.dumps(self.manifest), caller, 1, "--preview", *options)
+        canonical = json.dumps(self.manifest, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(result, {
+            "withheld_for": "sha256:" + hashlib.sha256(canonical.encode()).hexdigest(),
+            "issues": issues,
+        })
+        return result
+
+    def review(self, response, code=1):
+        with tempfile.TemporaryDirectory() as home:
+            manifest = Path(home) / "sent.json"
+            reply = Path(home) / "response.json"
+            manifest.write_text(json.dumps(self.manifest, sort_keys=True, indent=2))
+            reply.write_text(response if isinstance(response, str) else json.dumps(response))
+            proc = subprocess.run([sys.executable, HERE / "review.py", manifest, reply],
+                                  capture_output=True, text=True,
+                                  env=dict(os.environ, HOME=home, XDG_CONFIG_HOME=home))
+            self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
+            self.assertEqual(proc.stderr, "")
+            expected = response if code == 1 else {"error": "invalid_manifest_or_response"}
+            self.assertEqual(json.loads(proc.stdout), expected)
+
+    def test_preview_two_receivers(self):
+        # eval/resolution_cases/vault-out-of-reach: Omar cannot read team/quay.
+        # In the other home Omar can read that vault, but the notes are absent.
+        issues = {"requirement": {"reason": "unverified", "repair": "Review the requirement."},
+                  "evidence[0]": {"reason": "unverified", "repair": "Check the evidence pin."}}
+        cases = EVAL / "resolution_cases"
+        questions = json.loads((cases / "cases.json").read_text())["cases"]
+        case = next(q for q in questions if q["id"] == "vault-out-of-reach")
+        self.assertEqual(case["vault"], TEAM)
+        caller = ["--as", case["as"]]
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+                os.environ, HOME=home, XDG_CONFIG_HOME=home):
+            with patch.object(self, "root", Path(home) / "root"):
+                self.root.mkdir()
+                shutil.copytree(self.vault, self.root / "vaults" / TEAM)
+                shutil.copyfile(cases / "root/exograph.toml", self.root / "exograph.toml")
+                hidden = self.preview(issues, caller=caller)
+        self.receive(True, caller)
+        shutil.rmtree(self.vault / "projects")
+        missing = self.preview(issues, caller=caller)
+        self.assertEqual(hidden, missing)
+        self.review(hidden)
+        self.review(missing)
+        self.manifest["approvals"][0]["person"] = "person:omar"
+        self.review(hidden, 2)
+
+    def test_preview_only_sender_terms(self):
+        self.save()
+        saved = self.receipt.read_bytes()
+        # A change to the receiver alone cannot suggest any sender repair.
+        moved = self.root.parent / "moved"
+        shutil.copytree(self.root, moved)
+        with patch.object(self, "root", moved):
+            self.review(self.preview({}, "--compare", self.receipt))
+        self.manifest["approvals"] = [self.approval("Declined", verb="Reject")]
+        self.review(self.preview({}))
+        self.manifest["questions"] = ["Private details?"]
+        self.manifest["expires"] = "2020-01-01"
+        failed = self.write("Backup", "test", f"Fail backup for booking {self.rule}",
+                            sources=[{"title": "Rehearsal log", "at": "m2"}])
+        self.manifest["evidence"].append(dict(failed, name="backup"))
+        reply = self.preview({
+            "expires": {"reason": "expired", "repair": "Review the deadline."},
+            "evidence[1]": {"reason": "failed", "repair": "Repeat the check after repair."},
+            "questions[0]": {"reason": "unresolved", "repair": "Resolve the question."},
+        }, "--compare", self.receipt)
+        self.review(reply)
+        self.manifest["questions"][0] = "Later revision?"
+        self.review(reply, 2)
+        self.assertEqual(self.receipt.read_bytes(), saved)
+
+    def test_preview_after_checklist_revision(self):
+        evidence = self.write("Backup", "test", f"Pass backup for booking {self.rule}",
+                              sources=[{"title": "Rehearsal log", "at": "m1"}])
+        self.manifest["evidence"].append(dict(evidence, name="backup"))
+        self.save()
+        self.manifest["evidence"].pop()
+        self.manifest["expires"] = "2098-01-01"
+        reply = self.preview({"expires": {"reason": "changed", "repair": "Review the deadline."}},
+                             "--compare", self.receipt)
+        self.review(reply)
+        self.receipt.write_text(json.dumps(reply))
+        self.run_cli(json.dumps(self.manifest), RECEIVER, 2, "--compare", self.receipt)
+
+    def test_preview_requires_rejection(self):
+        result = self.run_cli(json.dumps(self.manifest), RECEIVER, 2, "--preview")
+        self.assertEqual(result, {"error": "no_rejection"})
+        self.review(result, 2)
+
+    def test_preview_rejects_private_or_forged_details(self):
+        self.manifest["questions"] = ["Pending"]
+        issue = {"reason": "unresolved", "repair": "Resolve the question."}
+        reply = self.preview({"questions[0]": issue})
+        self.review(dict(reply, accepted=True), 2)
+        for key in ("approvals[0]", "scope", "questions[1]", "evidence[0]"):
+            self.review(dict(reply, issues={key: issue}), 2)
+        for forged in (dict(issue, repair="private"), dict(issue, reason="approved"), None):
+            self.review(dict(reply, issues={"questions[0]": forged}), 2)
+        self.review('{"issues": {},' + json.dumps(reply)[1:], 2)
+
     def test_receipt_after_restart_and_withdrawal(self):
         saved = self.save()
         self.assertEqual(self.receipt.stat().st_mode & 0o077, 0)
