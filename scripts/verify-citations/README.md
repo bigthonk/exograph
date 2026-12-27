@@ -1,10 +1,11 @@
 # Check citations before a job acts
 
 Run `verify.py` with Python 3.9+, the portable Exograph binary and a local
-schema-2 root. It checks whether each cited observation still exists at
+schema-2 root. By default it checks whether each cited observation still exists at
 the expected revision and is effective on the requested day. **A pass says
 nothing about whether the text supports the agent's claim.** Two conflicting
-observations can both pass.
+observations can both pass. Use [`--support`](#check-a-code-quotation) separately
+to check a specific symbol and quotation against a code anchor.
 
 ## From an agent answer
 
@@ -33,7 +34,7 @@ python3 scripts/verify-citations/verify.py --binary "$EXOGRAPH" --root "$ROOT" \
 # Continue with the job's other checks here.
 ```
 
-The script only invokes `exograph call` with `status` and scoped, one-line
+The default check only invokes `exograph call` with `status` and scoped, one-line
 `read`. It never syncs, writes notes, changes caller, or retries without a
 vault. Local identity assumes a trusted host. Hosted credentials are
 unsupported. Protect the JSON like the notes, since it can include
@@ -70,8 +71,8 @@ lowercase ASCII letters, digits and hyphens, starting with a letter or digit),
 a relative printable `.md` path up to 1,024 characters without empty or
 dot-prefixed components, colons or backslashes, one positive line number twice,
 a 12-digit lowercase hex line ID and a full lowercase SHA-256 checksum.
-Only observation lines are supported. Code anchors and raw source passages
-need separate checks.
+This mode accepts only observation lines. Neither mode checks raw vault
+source passages.
 
 The verifier checks up to 16 distinct observations per citation, with a
 10-second timeout per call. Set a timeout on the whole job as well, since
@@ -94,10 +95,74 @@ surface linked contradictions or unlinked corrections, reconstruct deleted
 history, authenticate authors, or check source contents. See the
 [contract](../../docs/CONTRACT.md) §§3.2, 4.2, 4.4 and 7.6.
 
+## Check a code quotation
+
+After the observation check, take the original `lines[].anchors[].anchor`
+from the detailed read. Keep the job's root and caller. Specify the exact
+qualified symbol and the complete lines you expect to find there. For
+example, [Mara's decision](../../demo/decision/README.md) cites this function.
+
+```json
+[{
+  "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@d4766c6a894fea84c36f78a5288e369542cdf78d",
+  "symbol": "retry_delay",
+  "quote": "    return 30"
+}]
+```
+
+Save the array as `predicates.json`. Supply exactly these three nonblank
+strings per entry, with the same 1–16 entry and 64 KiB limits. Have the
+job check that the pins and expectations correspond to the claim before
+acting. An agent can pick a true but irrelevant quotation.
+
+```sh
+python3 scripts/verify-citations/verify.py --support --binary "$EXOGRAPH" \
+  --root "$ROOT" --as person:ines < predicates.json || exit 1
+```
+
+Each entry makes one detailed `read` of that exact anchor through Exograph
+with the supplied identity, including any `--for` flags. The verifier never
+opens a repository directly, follows a move or substitutes the head.
+The commit selects the revision, so omit `--on`. Use a plain file, line
+(`#L6` or `#L6-L7`) or symbol anchor with a full 40- or 64-digit lowercase
+commit ID. The script accepts up to 4,096 printable characters, without
+whitespace, percent escapes or extra `#` or `@` characters.
+
+The example returns exit 0 and the following JSON.
+
+```json
+{"ok":true,"check":"predicates","semantic_support":"not_checked",
+ "results":[{"address":"verified","support":"matched","lines":[7,7]}]}
+```
+
+`address` is `verified` when the complete pinned target was served. Missing,
+refused, cut or inconsistent reads leave both fields `incomplete`. This
+includes a line range clipped at the end of a file and replies truncated at
+the default 400 lines. A verified address can still yield any of these
+`support` results.
+
+| Result | What to inspect |
+| --- | --- |
+| `matched` | The quoted lines occur once in the returned span, inside the exact symbol in its outline. `lines` gives their inclusive file coordinates. |
+| `mismatch` | The named symbol differs or is absent from a populated outline (`symbol`), the quote is absent (`quote`), or it lies outside that symbol (`outside_symbol`). |
+| `ambiguous` | Multiple matching symbols or quotations in the span. Inspect the source and narrow the pin or extend the quote. |
+| `incomplete` | Symbol context is unavailable or inconsistent. Inspect the source manually. |
+
+Only `matched` for every entry yields 0. Any other result yields 1.
+Malformed input yields 2. Match case and indentation exactly, with LF
+between lines and an optional final LF. A prefix like `    return 30`
+cannot match `    return 30 * 2 ** (attempt - 1)`. Uniqueness is local
+to the returned span. A symbol anchor selects the first definition by
+file order under [§4.3](../../docs/CONTRACT.md#43-code-anchors). Use a
+file anchor to check for duplicates across the file. A parser's outline
+can be imperfect, and even an exact match could be in a comment, a nested
+function or dead code. Review the meaning and current relevance separately.
+
 ## Offline shell job
 
 Run from the repository root. This exercise uses a temporary home and the
-public fixture. No model, account or network is needed with a built binary.
+public fixtures. The code tests use Git 2.29+ to create a local mirror.
+No model, account or network is needed with a built binary.
 
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
