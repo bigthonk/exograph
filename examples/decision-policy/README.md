@@ -116,7 +116,8 @@ port, expected organisation, policy or expected digest from a submission.
    command with this trusted policy and the proposed decision. Retain its
    `proposal` value separately at review time. This SHA-256 covers the
    policy, full case and full decision as a JSON array with sorted keys,
-   ASCII escapes and compact separators. Unlike `snapshot`, it includes
+   ASCII escapes and compact separators. Keep all 64 lowercase hex digits.
+   Unlike `snapshot`, it includes
    the option and rationale. Recomputing it from an incoming packet as
    part of verification would defeat the check.
 3. From this example directory, use the trusted port and retained digest.
@@ -135,8 +136,9 @@ credential chain and its author and owner against policy. It sends no case
 content and prints no evidence, owners, session IDs or other vaults.
 
 - Exit 0 means `eligible` for the returned proposal only, with
-  `identity_trust: credential` and `verified_delegation` for a mapped agent
-  or `verified_caller` for a person. It never adopts, writes or grants access.
+  `identity_trust: credential` and `verified_delegation` for an agent acting
+  for its owner or `verified_caller` for a person or agent acting directly.
+  It never adopts, writes or grants access.
 - Exit 1 means stop. A different caller, overlapping owner or missing role
   is `ineligible`. Missing data, unavailable access, stale inputs or
   conflicting ownership give `hold`. Team ownership and longer chains
@@ -144,6 +146,7 @@ content and prints no evidence, owners, session IDs or other vaults.
   A blocked route ends the check before choice validation. For example,
   a correction still reopens review if the choice changed too. Only
   `eligible` confirms a matching proposal digest.
+- Exit 2 means invalid command syntax. Usage goes to stderr without JSON.
 - Human-only decisions always require separate trusted evidence of the
   person's approval of that exact proposal. Even a direct person credential
   gives `human_required` on an otherwise eligible route. This command
@@ -188,9 +191,9 @@ identities, ownership, roles, decision class, completeness and actual human
 approval separately. [Verify the reviewer](#verify-the-reviewer) adds live
 caller, owner and access checks. The snapshot detects changed inputs and
 provides no authentication.
-Anyone who controls the files can fabricate assertions. There is no discovery
-of hidden dependencies, live permission check, access grant, automatic write
-or monitoring for later changes.
+Anyone who controls the files can fabricate assertions. Neither command
+discovers hidden dependencies, grants access, writes to a vault or monitors
+later changes.
 
 To compare the example with a freshly rebuilt public fixture, from the
 repository root run

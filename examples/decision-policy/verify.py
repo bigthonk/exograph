@@ -4,15 +4,16 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import sys
 
 # Allow isolated execution (-I). Import only from this trusted checkout.
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "hosted-smoke")]
-from evaluate import Hold, check_choice, digest, evaluate, load, names, require, valid_name
+from evaluate import Hold, check_choice, digest, directory, load, names, require, route_case, valid_name
 from mcp_http import Client, Endpoint, Failure, TOKEN
-from smoke import IDENTITY, Parser
+from smoke import IDENTITY, STATUS_VAULT, Parser
 
 
 def caller(port, organisation, vault):
@@ -43,12 +44,16 @@ def caller(port, organisation, vault):
 
 
 def verify(policy, case, decision, expected, port, organisation):
+    aliases = directory(policy)
+    require(STATUS_VAULT.fullmatch(policy["vault"]), "invalid_policy")
+    require(all(IDENTITY.fullmatch(name) and IDENTITY.fullmatch(row["owner"])
+                for name, row in policy["principals"].items()), "invalid_identity")
+    require(re.fullmatch("[0-9a-f]{64}", expected), "invalid_pin")
+
     # No proposal, evidence or policy data goes to the server. Check access
     # before reporting even a negative result about the case.
     author = caller(port, organisation, policy["vault"])
-    route = evaluate(policy, case, None)
-    require(all(IDENTITY.fullmatch(name) and IDENTITY.fullmatch(row["owner"])
-                for name, row in policy["principals"].items()), "invalid_identity")
+    route = route_case(policy, case, aliases)
     actor = route["reviewer"]
     if author["actor"] != actor:
         return dict(status="ineligible", reason="different_caller")
@@ -68,7 +73,7 @@ def verify(policy, case, decision, expected, port, organisation):
     if route["human_only"]:
         return dict(status="human_required", reason="independent_human_proof_required")
     return dict(status="eligible", identity_trust="credential", proposal=expected,
-                reason="verified_delegation" if owners else "verified_caller")
+                reason="verified_delegation" if len(author["chain"]) == 2 else "verified_caller")
 
 
 def main():

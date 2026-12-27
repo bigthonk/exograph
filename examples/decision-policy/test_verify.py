@@ -67,7 +67,7 @@ class VerifiedTest(unittest.TestCase):
         return json.loads(run.stdout)["token"]
 
     def repin(self, actor="agent:reader"):
-        self.decision.update(by=actor, snapshot=pin(self.policy, self.case))
+        self.decision.update(by=actor, snapshot=pin(self.policy, dict(self.case, corrections={})))
         self.expected = pin(self.policy, self.case, self.decision)
 
     def files(self):
@@ -98,7 +98,7 @@ class VerifiedTest(unittest.TestCase):
     def test_independent_delegate_and_fresh_session_after_revocation(self):
         self.check("eligible", "verified_delegation")
         token = self.direct("agent:reader")
-        self.check("eligible", "verified_delegation", token)
+        self.check("eligible", "verified_caller", token)
         subprocess.run([self.host.binary, "credential", "revoke", "--root", self.root,
                         token.split("_")[1]], env=self.host.env, capture_output=True,
                        check=True, timeout=10)
@@ -136,6 +136,24 @@ class VerifiedTest(unittest.TestCase):
         self.policy["principals"]["agent:reed"]["owner"] = None
         self.check("hold", "unknown_owner")
 
+    @patch.object(verify, "Client")
+    def test_invalid_policy_or_pin_stops_before_connecting(self, client):
+        for policy in ({}, {"vault": "org"}, dict(self.policy, vault=" org"), dict(self.policy, vault=1)):
+            with patch.dict(os.environ, dict(self.host.env, EXOGRAPH_TOKEN=self.reader), clear=True):
+                with self.subTest(policy=policy), self.assertRaisesRegex(verify.Hold, "^invalid_policy$"):
+                    verify.verify(policy, self.case, self.decision, self.expected, self.port, "ferries")
+        client.assert_not_called()
+        self.expected = "deadbeef"
+        self.check("hold", "invalid_pin", token="")
+
+    def test_usage_does_not_echo_bad_arguments(self):
+        run = subprocess.run([sys.executable, "-I", "-B", HERE / "verify.py", "--bogus", "secret"],
+                             cwd=self.home, env=self.host.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("usage:", run.stderr)
+        self.assertNotIn("secret", run.stderr)
+
     def test_local_incomplete_or_conflicting_status_is_not_authority(self):
         with patch.dict(os.environ, dict(self.host.env, EXOGRAPH_TOKEN=self.reader), clear=True), \
                 patch.object(verify, "Client") as client:
@@ -144,14 +162,18 @@ class VerifiedTest(unittest.TestCase):
             author = dict(chain=["agent:reader"], actor="agent:reader", kind="ai",
                           identity_trust="credential", owners={"agent:reader": "person:dee"})
             longer = ["person:dee", "agent:relay", "agent:reader"]
-            for change, by in [({"identity_trust": "local"}, {}), ({"cut": True}, {}),
-                               ({"config_error": "bad"}, {}), ({}, {"identity_trust": "local"}),
-                               ({}, {"owners": {"agent:reader": "team:desk"}}),
-                               ({"chain": longer}, {"chain": longer}),
-                               ({}, {"chain": ["agent:reed"]}), ({}, {"owners": {}})]:
+            for change, by, reason in [
+                    ({"identity_trust": "local"}, {}, "unverified_caller"),
+                    ({"cut": True}, {}, "unavailable"),
+                    ({"config_error": "bad"}, {}, "unavailable"),
+                    ({}, {"identity_trust": "local"}, "unverified_caller"),
+                    ({}, {"owners": {"agent:reader": "team:desk"}}, "unverified_owner"),
+                    ({"chain": longer}, {"chain": longer}, "unverified_owner"),
+                    ({}, {"chain": ["agent:reed"]}, "unverified_caller"),
+                    ({}, {"owners": {}}, "unverified_owner")]:
                 client.return_value.tool.return_value = dict(server=dict(server, **change),
                                                             author=dict(author, **by))
-                with self.subTest(change=change, by=by), self.assertRaises(verify.Hold):
+                with self.subTest(change=change, by=by), self.assertRaisesRegex(verify.Hold, f"^{reason}$"):
                     verify.verify(self.policy, self.case, self.decision, self.expected, self.port, "ferries")
 
     def test_no_human_approval_from_typed_name_or_person_credential(self):

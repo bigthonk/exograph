@@ -129,8 +129,7 @@ def digest(*records):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def evaluate(policy, case, decision):
-    aliases = directory(policy)
+def route_case(policy, case, aliases):
     fields(case, "vault scope class complete participants reviewer observations claims corrections",
            "invalid_case")
     require(case["vault"] == policy["vault"], "wrong_vault")
@@ -163,7 +162,12 @@ def evaluate(policy, case, decision):
                   reason="independent_owner_and_authorized_role")
     if case["corrections"]:
         result.update(status="reconsider", reason="corrected_evidence")
-    if decision is None:
+    return result
+
+
+def evaluate(policy, case, decision):
+    result = route_case(policy, case, directory(policy))
+    if decision is None or result["status"] not in ("eligible", "reconsider"):
         return result
 
     choice = check_choice(result, decision)
