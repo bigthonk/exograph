@@ -34,6 +34,97 @@ When the trace alone identifies a receiver without confirming its kind, the row 
 receiver** and omits its session. The detector leaves out unverified authors and inaccessible
 lines. Open **What the records can show** for gaps in this reading.
 
+## Inspect a reviewed receipt locally
+
+To compare external evidence from outside the reader session against one visible transfer,
+expand **Show handoff** (or **Explain transfer**) in **Activity → Knowledge reuse** and choose
+**Inspect reviewed receipt**.
+
+1. Check the **Visible source**, **Expected revision** checksum, and **Visible destination**
+   shown for that row.
+2. Enter the **Expected task** you are assessing (exact match, trimmed).
+3. Paste a reviewed receipt JSON object (`schema: "exograph-review-receipt/1"`) and choose
+   **Inspect receipt**.
+
+```json
+{
+  "schema": "exograph-review-receipt/1",
+  "task": "Rehearse the rollback with the engineer on call",
+  "citation": {
+    "vault": "team/juniper",
+    "note": "decisions/juniper-launch.md",
+    "line_id": "aaaaaaaaaaa2",
+    "checksum": "sha256:...",
+    "destination": {
+      "vault": "team/juniper",
+      "note": "work/log.md",
+      "line_id": "bbbbbbbbbbb1"
+    }
+  },
+  "provenance": {
+    "reviewed_by": "person:alice",
+    "reviewed_at": "2026-12-03T11:00:00Z",
+    "source": "desk-audit",
+    "receipt_id": "rcpt-juniper-01"
+  },
+  "reported_action": {
+    "actor": "agent:second-assistant",
+    "status": "completed",
+    "summary": "Rehearsed the rollback with the engineer on call.",
+    "at": "2026-12-03T10:15:00Z"
+  },
+  "independent_check": {
+    "checker": "person:oncall-reviewer",
+    "criterion": "Staging restore completed within five minutes",
+    "outcome": "failed",
+    "at": "2026-12-03T10:40:00Z",
+    "summary": "Restore aborted on a migration lock timeout."
+  },
+  "contradictory_outcome": {
+    "observer": "person:ops-lead",
+    "at": "2026-12-03T11:30:00Z",
+    "summary": "Staging logs show no restore run."
+  }
+}
+```
+
+### What the local inspector enforces
+
+- **Exact citation revision and task.** The source `vault`, `note`, `line_id`, and `checksum`
+  must match the visible transfer, along with `destination` and `transfer_id` when supplied,
+  and `task` must match the entered expected task. For citations with a recorded `read-set`
+  edge, the expected checksum is the exact revision served to the receiver; otherwise it falls
+  back to the loaded note checksum when available. Missing live checksums or blank expected
+  tasks stay unverified.
+- **Provenance and separate evidence.** The panel displays `reviewed_by`, `reviewed_at`,
+  `source`, and optional `receipt_id` as a local import, and keeps **Reported action
+  (self-report)**, **Independent check**, and **Contradictory outcome** in separate sections.
+- **Unverified until corroborated, and self-attestation rejected.** Arbitrary JSON or unknown
+  fields are rejected. A self-report alone stays unverified (**Missing independent check**,
+  distinct from a failing check). If `independent_check.checker` or `provenance.reviewed_by`
+  matches the reporting actor or transfer receiver, it is rejected as self-attestation.
+- **Missing data vs. negative result.** Omitting `independent_check` or recording
+  `inconclusive` is shown as missing/undetermined data. Recording `outcome: "failed"` or a
+  `contradictory_outcome` is shown as a negative or contradicted result; a completed
+  self-report alongside a failed independent check is also surfaced as a contradiction.
+- **No live elevation, no uploads, and access boundaries preserved.** Inspection happens
+  purely in browser memory with no network calls, uploads, or storage. It never elevates the
+  row’s **Strongest evidence** stage or changes live transfer counts or metrics. Any receipt
+  referencing a vault outside the current viewer’s readable scope (or a `sources/` or
+  non-vault path) is rejected without echoing hidden details. Switching viewers, losing vault
+  access, changing the transfer or revision, or closing the row clears all local receipt state
+  immediately.
+
+### Limitations of local receipt inspection
+
+- External receipts are not stored by Exograph, not shared across tabs, and not
+  cryptographically signed or verified by the server; corroboration here means only that the
+  pasted JSON matches the visible transfer revision, expected task, and independence rules.
+- Transfers with an opaque trace-only receiver (**Unknown receiver**) or without a recorded
+  note checksum cannot be corroborated locally.
+- Receipts do not prove that an unrecorded edit happened outside Exograph, and a receipt that
+  matches a superseded source line still carries the live replacement warning.
+
 ```ts
 import { classifyTransfers, explainGap, explainTransfer, loadTransferInput } from './transfers';
 

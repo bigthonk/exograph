@@ -1,14 +1,21 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router';
 import { expect, it } from 'vitest';
 
-import type { ReadArgs } from '../../api/generated';
+import type { LinksArgs, ReadArgs } from '../../api/generated';
+import { SessionProvider } from '../../app/session';
+import { useSession } from '../../app/session-context';
 import { ALICE, fakeApi, signedIn } from '../../compose/testing';
+import { publishMemoryChange } from '../../live/changes';
 import { ThemeProvider } from '../../theme/theme';
+import ActivityPage from '../ActivityPage';
 import { loadImpact } from '../impact/report';
 import { TransferRow } from '../impact/TransferRow';
 import { classifyTransfers } from './classify';
 import { FIRST_AGENT, HANDOFF, IDS, LAUNCH, LOG, SECOND_AGENT, story, VAULT } from './fixture';
+import { liveSourceChecksum, RECEIPT_SCHEMA, type ReviewedReceipt } from './receipt';
+import { ReceiptInspector } from './ReceiptInspector';
 import { TransferStages } from './TransferStages';
 
 const source = {
@@ -161,4 +168,309 @@ it('distinguishes the Juniper rehearsal report from an independently checked res
     expect(stages).toHaveTextContent('Strongest evidence · Independently checked outcome');
     expect(stages).toHaveTextContent(`${passed ? 'Passed' : 'Failed'} · ${criterion}`);
   }
+});
+
+function ReadyActivity() {
+  return useSession().state.status === 'ready' ? <ActivityPage /> : null;
+}
+
+function renderKnowledgeReuse(data = story([source, { ...citation, served: [LAUNCH] }])) {
+  let viewer = { ...ALICE, vaults: { read: [VAULT, 'org'], write: [] } };
+  const api = fakeApi((route, args) => {
+    switch (route) {
+      case 'activity':
+        return { writes: data.writes, more: false };
+      case 'trace':
+        return { events: data.calls };
+      case 'links':
+        return {
+          more: false,
+          edges: data.links?.filter(
+            ({ from }) => 'note' in from && from.line_id === (args as LinksArgs).line_id,
+          ),
+        };
+      case 'read':
+        return data.reads?.find(({ loc }) => 'note' in loc && loc.note === (args as ReadArgs).note);
+      default:
+        throw new Error(route);
+    }
+  });
+  api.session = () => Promise.resolve(viewer);
+  render(
+    signedIn(
+      <ThemeProvider>
+        <Routes>
+          <Route
+            path="/activity"
+            element={
+              <SessionProvider client={api}>
+                <ReadyActivity />
+              </SessionProvider>
+            }
+          />
+        </Routes>
+      </ThemeProvider>,
+      { api, path: '/activity?view=reuse', session: viewer },
+    ),
+  );
+  return {
+    user: userEvent.setup(),
+    api,
+    setViewer: (next: typeof viewer) => {
+      viewer = next;
+    },
+  };
+}
+
+function sourceChecksumOf(data: ReturnType<typeof story>): string {
+  const found = data.reads?.find(({ loc }) => 'note' in loc && loc.note === LAUNCH);
+  if (!found || !('note' in found.loc)) throw new Error('Expected source checksum');
+  return found.loc.checksum;
+}
+
+function receiptFor(checksum: string, overrides: Partial<ReviewedReceipt> = {}): ReviewedReceipt {
+  return {
+    schema: RECEIPT_SCHEMA,
+    task: source.text,
+    citation: {
+      vault: VAULT,
+      note: LAUNCH,
+      line_id: source.id,
+      checksum,
+      destination: { vault: VAULT, note: LOG, line_id: citation.id },
+    },
+    provenance: {
+      reviewed_by: 'person:alice',
+      reviewed_at: '2025-12-02T11:00:00Z',
+      source: 'desk-audit',
+      receipt_id: 'rcpt-01',
+    },
+    reported_action: {
+      actor: SECOND_AGENT.actor,
+      status: 'completed',
+      summary: 'Rehearsed the rollback with the on-call engineer.',
+      at: '2025-12-02T10:15:00Z',
+    },
+    independent_check: {
+      checker: 'person:oncall-reviewer',
+      criterion: 'Staging restore completed within five minutes',
+      outcome: 'failed',
+      at: '2025-12-02T10:40:00Z',
+      summary: 'Staging restore failed on a migration lock.',
+    },
+    ...overrides,
+  };
+}
+
+it('inspects a valid action with a failing independent check while leaving live stages and counts unchanged', async () => {
+  const data = story(
+    [source, { ...citation, served: [LAUNCH] }],
+    [{ by: SECOND_AGENT.actor, t: '2025-12-02T09:00:00.000Z', names: [source.id] }],
+  );
+  const checksum = sourceChecksumOf(data);
+
+  const { user, api } = renderKnowledgeReuse(data);
+  await screen.findByRole('list', { name: 'Knowledge transfers' });
+
+  const countsLine = () => screen.getByText(/Citations \d+/).textContent;
+  const usedMetric = () =>
+    screen.getByRole('article', { name: 'Used by another agent' }).textContent;
+  const countsBefore = countsLine();
+  const metricBefore = usedMetric();
+  expect(countsBefore).toBe('Citations 1 · Linked actions 0 · Recorded reads 1');
+
+  await user.selectOptions(screen.getByLabelText('Evidence type'), 'citation');
+  await user.click(screen.getByRole('button', { name: /Show handoff/ }));
+  const stages = screen.getByRole('region', { name: 'Transfer stages' });
+  expect(stages).toHaveTextContent('Strongest evidence · Explicit citation');
+
+  const callsBefore = api.calls.length;
+  await user.click(screen.getByRole('button', { name: /Inspect reviewed receipt/ }));
+  const inspector = screen.getByRole('region', { name: 'Reviewed receipt inspection' });
+
+  await user.type(within(inspector).getByLabelText('Expected task'), source.text);
+  const jsonField = within(inspector).getByLabelText('Reviewed receipt JSON');
+  await user.click(jsonField);
+  await user.paste(JSON.stringify(receiptFor(checksum)));
+  await user.click(within(inspector).getByRole('button', { name: 'Inspect receipt' }));
+
+  const result = within(inspector).getByRole('region', { name: 'Receipt inspection result' });
+  expect(result).toHaveTextContent('Contradicted · Outcome contradicts reported action');
+  expect(result).toHaveTextContent('person:alice');
+  expect(result).toHaveTextContent('desk-audit');
+  expect(result).toHaveTextContent('Self-report (completed)');
+  expect(result).toHaveTextContent('Negative result (Failed)');
+  expect(result).toHaveTextContent('Staging restore failed on a migration lock.');
+  expect(result).toHaveTextContent('Contradicts self-report');
+
+  // Even a passing external receipt must never elevate live stages or alter live counts.
+  await user.click(within(inspector).getByRole('button', { name: 'Clear receipt' }));
+  await user.type(within(inspector).getByLabelText('Expected task'), source.text);
+  await user.click(jsonField);
+  await user.paste(
+    JSON.stringify(
+      receiptFor(checksum, {
+        independent_check: {
+          checker: 'person:oncall-reviewer',
+          criterion: 'Staging restore completed within five minutes',
+          outcome: 'passed',
+          at: '2025-12-02T10:40:00Z',
+        },
+      }),
+    ),
+  );
+  await user.click(within(inspector).getByRole('button', { name: 'Inspect receipt' }));
+  expect(
+    within(inspector).getByRole('region', { name: 'Receipt inspection result' }),
+  ).toHaveTextContent('Corroborated locally · External receipt (live stage unchanged)');
+
+  // Arbitrary JSON is rejected and leaves live stages untouched.
+  await user.clear(jsonField);
+  await user.click(jsonField);
+  await user.paste('{"stage":"Independently checked outcome","passed":true}');
+  await user.click(within(inspector).getByRole('button', { name: 'Inspect receipt' }));
+  expect(inspector).toHaveTextContent('Not inspected · Invalid receipt JSON');
+
+  // Live stages, live counts, and server calls are completely unchanged.
+  expect(stages).toHaveTextContent('Strongest evidence · Explicit citation');
+  expect(stages).toHaveTextContent('Reported use Unavailable');
+  expect(stages).toHaveTextContent('Independent check Unavailable');
+  expect(countsLine()).toBe(countsBefore);
+  expect(usedMetric()).toBe(metricBefore);
+  expect(api.calls).toHaveLength(callsBefore);
+});
+
+it('rejects mismatched revisions, self-attestation, and hidden source references in the inspector', async () => {
+  const transfer = classifyTransfers(HANDOFF).transfers.find(
+    (t) => t.destination?.line_id === IDS.rehearsed,
+  );
+  if (!transfer) throw new Error('Expected rollback citation');
+  const expected = liveSourceChecksum(transfer);
+  if (!expected) throw new Error('Expected live checksum');
+  const task = 'Rehearse the rollback with the engineer on call';
+
+  const user = userEvent.setup();
+  render(<ReceiptInspector transfer={transfer} readable={[VAULT]} expectedTask={task} />);
+  await user.click(screen.getByRole('button', { name: /Inspect reviewed receipt/ }));
+  const inspector = screen.getByRole('region', { name: 'Reviewed receipt inspection' });
+  const jsonField = within(inspector).getByLabelText('Reviewed receipt JSON');
+  const inspectBtn = within(inspector).getByRole('button', { name: 'Inspect receipt' });
+
+  // 1. Mismatched revision checksum.
+  const stale = receiptFor('sha256:' + '0'.repeat(64), { task });
+  await user.click(jsonField);
+  await user.paste(JSON.stringify(stale));
+  await user.click(inspectBtn);
+  expect(inspector).toHaveTextContent('Not corroborated · Citation revision or task mismatch');
+  expect(inspector).toHaveTextContent('Source revision mismatch');
+
+  // 2. Self-attestation (receiver checking its own action).
+  await user.clear(jsonField);
+  await user.click(jsonField);
+  await user.paste(
+    JSON.stringify(
+      receiptFor(expected.checksum, {
+        task,
+        independent_check: {
+          checker: SECOND_AGENT.actor,
+          criterion: 'Staging restore completed',
+          outcome: 'passed',
+          at: '2026-12-03T10:40:00Z',
+        },
+      }),
+    ),
+  );
+  await user.click(inspectBtn);
+  expect(inspector).toHaveTextContent('Unverified · Self-attestation cannot corroborate');
+  expect(inspector).toHaveTextContent('Rejected as independent check (self-attestation)');
+
+  // 3. Self-report only (missing independent check vs negative result).
+  const selfOnly = receiptFor(expected.checksum, { task });
+  delete selfOnly.independent_check;
+  await user.clear(jsonField);
+  await user.click(jsonField);
+  await user.paste(JSON.stringify(selfOnly));
+  await user.click(inspectBtn);
+  expect(inspector).toHaveTextContent(
+    'Unverified · Missing independent check (not a negative result)',
+  );
+
+  // 4. Hidden source reference is rejected without echoing hidden vault details.
+  const hidden = receiptFor(expected.checksum, {
+    task,
+    references: [{ vault: 'team/secret', note: 'private.md', line_id: 'ffffffffffff' }],
+  });
+  await user.clear(jsonField);
+  await user.click(jsonField);
+  await user.paste(JSON.stringify(hidden));
+  await user.click(inspectBtn);
+  const alert = within(inspector).getByRole('alert');
+  expect(alert).toHaveTextContent('Rejected · Hidden or inaccessible source reference');
+  expect(alert).not.toHaveTextContent('team/secret');
+  expect(alert).not.toHaveTextContent('private.md');
+  expect(within(inspector).queryByRole('region', { name: 'Receipt inspection result' })).toBeNull();
+});
+
+it('clears local receipt state on switched viewers and context changes', async () => {
+  const data = story([source, { ...citation, served: [LAUNCH] }]);
+  const checksum = sourceChecksumOf(data);
+
+  // 1. Live viewer switch in Knowledge reuse clears and withdraws the inspected receipt.
+  const { user, setViewer } = renderKnowledgeReuse(data);
+  await user.click(await screen.findByRole('button', { name: /Show handoff/ }));
+  await user.click(screen.getByRole('button', { name: /Inspect reviewed receipt/ }));
+  const inspector = screen.getByRole('region', { name: 'Reviewed receipt inspection' });
+  await user.type(within(inspector).getByLabelText('Expected task'), source.text);
+  const jsonField = within(inspector).getByLabelText('Reviewed receipt JSON');
+  await user.click(jsonField);
+  await user.paste(JSON.stringify(receiptFor(checksum)));
+  await user.click(within(inspector).getByRole('button', { name: 'Inspect receipt' }));
+  expect(document.body).toHaveTextContent('Staging restore failed on a migration lock.');
+
+  setViewer({
+    ...ALICE,
+    caller: { ...ALICE.caller, actor: 'person:bob', chain: ['person:bob'] },
+    vaults: { read: ['org'], write: [] },
+  });
+  publishMemoryChange('look');
+  await screen.findByRole('alert', {}, { timeout: 3000 });
+  expect(document.body).not.toHaveTextContent('Staging restore failed on a migration lock.');
+  expect(screen.queryByRole('region', { name: 'Reviewed receipt inspection' })).toBeNull();
+
+  // 2. Switching transfer or readable scope on a mounted ReceiptInspector clears state immediately.
+  const transfers = classifyTransfers(HANDOFF).transfers;
+  const first = transfers.find((t) => t.destination?.line_id === IDS.rehearsed);
+  const second = transfers.find((t) => t.destination?.line_id === IDS.endorsed);
+  if (!first || !second) throw new Error('Expected two handoff transfers');
+  const firstChecksum = liveSourceChecksum(first)?.checksum;
+  if (!firstChecksum) throw new Error('Expected first checksum');
+
+  const standalone = render(
+    <ReceiptInspector transfer={first} readable={[VAULT, 'org']} expectedTask={source.text} />,
+  );
+  await user.click(standalone.getByRole('button', { name: /Inspect reviewed receipt/ }));
+  const standaloneJson = standalone.getByLabelText('Reviewed receipt JSON');
+  await user.click(standaloneJson);
+  await user.paste(JSON.stringify(receiptFor(firstChecksum)));
+  await user.click(standalone.getByRole('button', { name: 'Inspect receipt' }));
+  expect(standalone.container).toHaveTextContent('Staging restore failed on a migration lock.');
+
+  standalone.rerender(
+    <ReceiptInspector transfer={second} readable={[VAULT, 'org']} expectedTask={source.text} />,
+  );
+  expect(standalone.container).not.toHaveTextContent('Staging restore failed on a migration lock.');
+  expect(standalone.queryByRole('region', { name: 'Reviewed receipt inspection' })).toBeNull();
+
+  standalone.rerender(
+    <ReceiptInspector transfer={first} readable={['org']} expectedTask={source.text} />,
+  );
+  await user.click(standalone.getByRole('button', { name: /Inspect reviewed receipt/ }));
+  const switchedJson = standalone.getByLabelText('Reviewed receipt JSON');
+  expect(switchedJson).toHaveValue('');
+  await user.click(switchedJson);
+  await user.paste(JSON.stringify(receiptFor(firstChecksum)));
+  await user.click(standalone.getByRole('button', { name: 'Inspect receipt' }));
+  expect(within(standalone.container).getByRole('alert')).toHaveTextContent(
+    'Rejected · Hidden or inaccessible source reference',
+  );
 });

@@ -12,7 +12,13 @@ import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createClient } from '../../api/client';
-import { classifyTransfers, loadTransferInput } from '.';
+import {
+  classifyTransfers,
+  inspectReceipt,
+  liveSourceChecksum,
+  loadTransferInput,
+  RECEIPT_SCHEMA,
+} from '.';
 import { TransferStages } from './TransferStages';
 
 // Without a binary named the test is skipped; a binary named but missing is a failure,
@@ -217,6 +223,80 @@ describe.skipIf(BIN === '')('against a real server', () => {
       expect(container).toHaveTextContent('Independent check Unavailable');
       unmount();
     }
+
+    // Local receipt inspection against a real server citation: valid action + failing check,
+    // mismatched revision, self-attestation, and hidden vault rejection for Bob.
+    const citation = transfers.find((t) => t.kind === 'citation' && t.source.line_id === task);
+    expect(citation).toBeDefined();
+    const expectedChecksum = liveSourceChecksum(citation);
+    expect(expectedChecksum?.basis).toBe('served-revision');
+    const baseReceipt = {
+      schema: RECEIPT_SCHEMA,
+      task: 'Rehearse the rollback',
+      citation: {
+        vault: VAULT,
+        note: LAUNCH,
+        line_id: task,
+        checksum: expectedChecksum.checksum,
+        destination: { vault: VAULT, note: 'work/log.md', line_id: done },
+      },
+      provenance: {
+        reviewed_by: 'person:alice',
+        reviewed_at: '2026-12-03T11:00:00Z',
+        source: 'desk-audit',
+      },
+      reported_action: {
+        actor: 'agent:second',
+        status: 'completed',
+        summary: 'Rehearsed the rollback.',
+        at: '2026-12-03T10:15:00Z',
+      },
+      independent_check: {
+        checker: 'person:reviewer',
+        criterion: 'Staging restore succeeded',
+        outcome: 'failed',
+        at: '2026-12-03T10:30:00Z',
+      },
+    };
+    const failing = inspectReceipt(JSON.stringify(baseReceipt), {
+      transfer: citation,
+      readable: input.readable,
+      expectedTask: 'Rehearse the rollback',
+    });
+    expect(failing.status).toBe('evaluated');
+    expect(failing.verdict).toBe('contradicted');
+    expect(failing.independentCheck.state).toBe('negative');
+
+    const mismatched = inspectReceipt(
+      JSON.stringify({
+        ...baseReceipt,
+        citation: { ...baseReceipt.citation, checksum: `sha256:${'0'.repeat(64)}` },
+      }),
+      { transfer: citation, readable: input.readable, expectedTask: 'Rehearse the rollback' },
+    );
+    expect(mismatched.status).toBe('evaluated');
+    expect(mismatched.verdict).toBe('mismatch');
+
+    const selfAttested = inspectReceipt(
+      JSON.stringify({
+        ...baseReceipt,
+        independent_check: {
+          ...baseReceipt.independent_check,
+          checker: 'agent:second',
+          outcome: 'passed',
+        },
+      }),
+      { transfer: citation, readable: input.readable, expectedTask: 'Rehearse the rollback' },
+    );
+    expect(selfAttested.status).toBe('evaluated');
+    expect(selfAttested.verdict).toBe('self-attested');
+
+    const bobRejected = inspectReceipt(JSON.stringify(baseReceipt), {
+      transfer: citation,
+      readable: [],
+      expectedTask: 'Rehearse the rollback',
+    });
+    expect(bobRejected.status).toBe('rejected');
     expect(input.missing).toEqual([]);
     const [silent, ...others] = gaps.filter((gap) => gap.reason === 'served-not-asked');
     expect(others).toEqual([]);
