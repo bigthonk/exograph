@@ -1,38 +1,80 @@
 # Codex
 
-Use your own absolute paths and name. `agent:codex` must be in the root's `exograph.toml`
-with you as its owner; `exograph init` puts it there.
+## Connect with the release or a checkout
 
-**Look first.** Codex 0.179.0 replaces a server of the same name without asking, also when
-`exograph init` of 0.1.0 registers it. From 0.2.0, `init` leaves a server named
-`exograph` that is already there, and says how to replace it:
+Use the same Codex CLI profile throughout (`CODEX_HOME`, by default the
+`.codex` directory in your home). For a trial, start with a disposable
+profile, an empty memory and a trusted test project. Use your own absolute
+paths and name.
+
+If you need a new memory, run
+`exograph init --root /path/to/root --name alice --no-clients` first.
+This creates the memory without registering any clients. In a new or existing
+root, `exograph.toml` must name you as the owner of `agent:codex`.
+
+**Look first.** Codex 0.179.0 replaces a server of the same name without asking,
+including when Exograph 0.1.0 registers it. From 0.2.0, `init` leaves an
+existing entry in place. Check before adding one.
 
 ```sh
 codex mcp get exograph
 ```
 
-If there is one, leave it, or check that its `--root` is the memory you mean.
-
-**Register**, only if there is none:
+If `init` already connected Codex, skip the add step. **Register only if
+Codex says there is no such server.** Stop on other errors.
 
 ```sh
 codex mcp add exograph -- /path/to/exograph serve --root /path/to/root --as agent:codex --for person:alice
 ```
 
-This writes `[mcp_servers.exograph]` in `~/.codex/config.toml`. Start a new session and
-type `/mcp` to see the server. To undo: `codex mcp remove exograph`. Your notes stay.
+Run `codex mcp get exograph` again. Check that the entry is enabled and
+matches the executable, `serve`, root and caller flags above. Stop on a mismatch.
+Keep the output local. A matching caller alone cannot identify the memory root.
 
 ## Choose one policy
 
-Registration alone remains the default. It tells Codex how to connect. It cannot
-tell you whether an assistant searched or saved anything.
+**Connection only** is the default. You can stop setup here and
+[check a fresh session](#check-a-fresh-session). Registration adds no retention
+policy and leaves existing instructions and write permissions in effect.
+To disconnect, remove only your own entry with `codex mcp remove exograph`
+and restart Codex. Remove any instructions you added separately. Neither
+step erases saved notes, history or backups.
 
-Check for `exograph codex-workflow --help` first. Release archives and the
-checkout use the Cargo build, but older releases lack this command. It supports
-one project per Codex CLI profile. Use a trusted project, a dedicated profile if possible and
-the same binary on PATH that you registered. From the Git project root, give
-the memory root, owner and a unique short project name (lowercase letters,
-digits and hyphens). Use the same values for each check.
+For guidance, first probe the **same executable** you just checked. Use its
+absolute path if it differs from the one on PATH. The version and top-level
+help alone do not tell you whether the command is available.
+
+```sh
+exograph codex-workflow --help
+```
+
+The [published Linux x86-64 0.2.0 binary](../../../scripts/example-compatibility/README.md#can-this-binary-set-up-the-codex-workflow)
+returned `unknown command`. Skip all managed commands in that case.
+The [portable Cargo build from this checkout](../../../docs/GUIDE.md#install)
+also said 0.2.0 but listed `check`, `ask`, `private` and `connection-only`.
+Check your own build on every platform. Investigate other errors before proceeding.
+
+### Manual project instructions
+
+With either build, open `AGENTS.md` at the root of a trusted Git project,
+creating it if needed. Paste the contents of [WORKFLOW.md](../WORKFLOW.md)
+once, preserving unrelated instructions. Keep personal details out of shared
+files. Use only one memory policy. Check for conflicting instructions and
+`AGENTS.override.md`, which can hide the file.
+
+Start a new session there. The workflow calls for a lookup at task start
+and a write only on your request or approval of the proposed lines and vault.
+Sharing requires an explicit request and access to that vault. This manual
+policy has no automatic project or registration check. To undo, remove just
+the text you added and restart Codex.
+
+### Managed instructions from source
+
+Only continue if the probe listed the modes. Managed instructions support one
+project per Codex CLI profile. Use a dedicated profile if possible. Put the
+registered binary on PATH as `exograph` for the scope check. From the Git
+project root, give the memory root, owner and a unique short project name
+(lowercase letters, digits and hyphens). Use the same values for each check.
 
 ```sh
 exograph codex-workflow check /path/to/root alice orchard
@@ -48,25 +90,53 @@ elsewhere. Restart it after changes. No prompt is printed or saved by the check.
 | --- | --- |
 | Connection only, remove managed instructions if present | `exograph codex-workflow connection-only` |
 | Preview every draft and wait for consent | `exograph codex-workflow ask /path/to/root alice orchard` |
-| Standing permission for durable private project changes | `exograph codex-workflow private /path/to/root alice orchard` |
+| Standing permission for durable private project decisions and reproducible findings | `exograph codex-workflow private /path/to/root alice orchard` |
 
-Read the preview and type the mode to consent. This edits only the marked
+For `ask` or `private`, read the preview and type the mode to consent.
+Both policies exclude secrets and transcripts. Setup edits only the marked
 section in the Codex profile's `AGENTS.md`. **Every project using that profile
 can see the policy, owner and project path.** Start sessions in the exact
 project root. The instructions require a scope check against the working
-directory, profile and registration before using memory. This is guidance,
-not access control. The server may allow other writes. The policy permits only
-`person/alice`, note `projects/orchard.md`. Markdown history and backups can
-outlive removal of the instructions. Say “skip memory” or “skip saving” at
-any time. Removal needs the profile directory but does not need Codex installed.
+directory, profile and registration before using memory. Instructions cannot
+enforce access control. The server may allow other writes. The policy permits only
+`person/alice`, note `projects/orchard.md`. Say “skip memory” or “skip saving”
+at any time. To remove the managed block, run `exograph codex-workflow
+connection-only` in that profile. It leaves registration, approvals and notes
+intact. Restart Codex after changes.
 
-Run `check` again. Resolve overrides and competing policies yourself. The
-check flags override files, common policy phrases and a missing or edited
-block. It cannot interpret all prose, nested instructions, client settings
+Run `check` again. Expect your chosen mode and full block visibility after
+installation, or `Installed guidance: none` after removal. Stop on errors.
+The check flags override files, common policy phrases and edited blocks.
+It cannot interpret all prose, nested instructions, client settings
 or later conversation. Use a separate profile if other instructions conflict.
 Only local stdio without custom environment or working directory is supported.
 Unsupported prompt inspection leaves behavior unverified and prevents setup.
-For manual ask-first guidance use [WORKFLOW.md](../WORKFLOW.md) alone.
+
+### Check a fresh session
+
+Use a disposable profile, an empty test memory and an invented project.
+Keep approvals on. Never share prompts, configuration, credentials or
+private notes. Record only which steps passed or failed.
+
+1. Start Codex at the project root. Look for `exograph` in `/mcp`. Ask Codex
+   to call Exograph's `status`. Check `server.chain` is `person:alice` then
+   `agent:codex`, `server.identity_trust` is `local` and the first entry in
+   `server.write_vaults` is `person/alice`. Stop on a mismatch or missing
+   tools. Never swap callers or vaults.
+2. Ask “Remember in Exograph that I decided on Friday for orchard pickup.
+   Save it privately in `person/alice`, `projects/orchard.md`.” Check the actual
+   lookup, any required consent, append and detailed read-back. Compare the
+   vault, note, line ID and decision locally. Stop on refusal. A missing
+   receipt leaves the save unverified. Check before retrying.
+3. Close Codex. Start a new session there without resuming. Ask “What day
+   did we decide for orchard pickup? Use Exograph and save nothing.” Look
+   for a fresh status, notes search and read of the same line, then Friday
+   in the answer. Registration and prompt visibility prove none of these.
+
+Only a complete search with no match supports “not recorded in what I can
+read.” A failed, denied, partial or truncated lookup leaves the answer
+unknown. The explicit prompts test requested use. To test whether Codex acts
+on its own, try the [ordinary prompt test](../../../eval/codex_workflow/README.md#ordinary-prompt-test-separate-from-ci).
 
 ### Citing a measurement
 
@@ -83,7 +153,8 @@ An observation for that result can use the frozen v2 form
 The server stamps the agent acting for Alice. Missing report or inaccessible
 evidence means skip. Reserve `unsourced` for a direct owner decision or rule.
 
-**Approval.** To be asked before each write, add to `~/.codex/config.toml`:
+**Approval.** To be asked before each write, add this to the active
+profile's `config.toml`.
 
 ```toml
 [mcp_servers.exograph.tools.note_append]

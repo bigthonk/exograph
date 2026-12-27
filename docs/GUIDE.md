@@ -92,11 +92,19 @@ agent acting for you. Restart the client and name Exograph when you ask it to re
 something ("Remember in Exograph: ..."): some clients have a memory of their own and may
 use that instead. The line is stamped with the client's agent and with you.
 
-For Codex CLI, try `exograph codex-workflow --help` to see if your installed
-binary includes the separate
-[workflow check and policy choice](../examples/memory-workflow/clients/codex.md).
-Registration alone leaves guidance unchanged. Choose ask-before-saving or
-private project capture explicitly, then test recall in a fresh session.
+**Codex CLI.** Registration alone adds no instructions to search or save.
+Run `codex mcp get exograph` and check the executable, root and caller. With
+that executable, run `exograph codex-workflow --help`. The published Linux
+x86-64 0.2.0 archive reported `unknown command` even with working registration.
+The checkout's Cargo build reported the same version and had the command.
+
+- **Unknown command?** Keep the connection or
+  [add instructions to one project by hand](../examples/memory-workflow/clients/codex.md#manual-project-instructions).
+- **Workflow help lists the modes?** You can also
+  [opt into ask-before-saving or private project capture](../examples/memory-workflow/clients/codex.md#managed-instructions-from-source).
+
+Either way, [check a fresh session](../examples/memory-workflow/clients/codex.md#check-a-fresh-session)
+with an invented decision before relying on recall.
 
 ### Add your code
 
