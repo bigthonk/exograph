@@ -213,7 +213,7 @@ function Editor({
       setResult({
         draft,
         message:
-          'Could not verify this note, its corrections or your access. Nothing copied. Retry or narrow the selection.',
+          'Could not verify this note, its corrections or your access. Nothing copied. Retry, or save any edits before resetting the draft to narrow the selection.',
       });
       return;
     }

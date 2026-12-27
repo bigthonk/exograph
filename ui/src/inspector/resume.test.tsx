@@ -695,6 +695,7 @@ it('fits whole citations including the report, or returns an empty draft with a 
   expect(short.report).toContain('1 over budget');
   expect(handoff(note, '2026-12-10', 'unknown subject', 4096).markdown).toBe('');
 });
+
 const original = { ...noteLoc(1, 'a'), checksum: 'original' };
 const change = noteLoc(8, 'x', VAULT, 'changes.md');
 const withdrawal = noteLoc(4, 'y', VAULT, 'plans.md');
@@ -819,9 +820,14 @@ it('withholds the entire result for incomplete, foreign or unverifiable links an
   );
   render(view());
   await user.click(screen.getByRole('button', { name: 'Resume' }));
+  const editor = screen.getByLabelText('Handoff Markdown');
+  fireEvent.change(editor, { target: { value: 'Keep this edit' } });
   async function refused() {
     await user.click(copy());
-    expect(screen.getByText(/Could not verify/)).toBeVisible();
+    const message = screen.getByText(/Could not verify/);
+    expect(message).toBeVisible();
+    expect(message).toHaveTextContent(/save any edits before resetting/i);
+    expect(editor).toHaveValue('Keep this edit');
     expect(screen.queryByText(/Saturday/)).toBeNull();
     expect(await navigator.clipboard.readText()).toBe('untouched');
   }
