@@ -146,7 +146,18 @@ export function ValueView({
 }
 
 /** The records of a window, measured and shown. */
-export function ActivityValue({ input, wordsOf }: { input: ValueInput; wordsOf?: WordsOf }) {
-  const report = useMemo(() => measureValue(input), [input]);
+export function ActivityValue({
+  input,
+  wordsOf,
+  onlyRecallAndCitations = false,
+}: {
+  input: ValueInput;
+  wordsOf?: WordsOf;
+  onlyRecallAndCitations?: boolean;
+}) {
+  const report = useMemo(
+    () => measureValue(input, onlyRecallAndCitations),
+    [input, onlyRecallAndCitations],
+  );
   return <ValueView report={report} {...(wordsOf ? { wordsOf } : {})} />;
 }
