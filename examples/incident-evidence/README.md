@@ -1,6 +1,6 @@
 # How many failures are holding up the queue?
 
-A runner reports a quota hold on twenty scans. Three workers cite the
+A runner reports a quota hold on twenty polls for a build. Three workers cite the
 same meter while waiting for different actions. A policy check refuses
 publication at the same time. Which failures need investigating, and
 what is still blocked?
@@ -47,7 +47,7 @@ It checks counting without a model.
 {"kind":"blocked","component":"runner","cause":"quota","start":44,"at":45,"origin":"meter-8","decision":"scan"}
 ```
 
-3. On a stable, synced local root, select each log by its exact vault
+3. Set `ROOT` to your stable, synced local root. Select each log by its exact vault
    and path. Repeat `--source VAULT NOTE` as needed. Pass `--for` in chain
    order for an agent, for example `--for person:alex --as agent:scout`.
    Local stdio trusts the asserted identity. Use a trusted binary and root.
@@ -82,7 +82,8 @@ python3 -B examples/incident-evidence/incidents.py --binary "$EXOGRAPH" \
   verified recovery appears. Silence and estimates cannot clear a hold.
   Overlapping intervals for one component and cause, conflicting recovery
   times, orphan recoveries and blocks at or after their own recovery give
-  `ambiguous`. Keep those decisions under review. With complete input,
+  `ambiguous`. A late block cannot extend an interval beyond its last
+  verified recovery. Keep ambiguous decisions under review. With complete input,
   `blocked` lists decisions from unambiguous open incidents only.
 - Exit 0 means all selected notes were available and unambiguous. A log
   with just the heading records no incidents. Exit 1 means ambiguity or

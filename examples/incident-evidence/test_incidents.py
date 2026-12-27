@@ -1,6 +1,7 @@
 """Offline checks of incident grouping and scoped source reads."""
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import demo
 import incidents
@@ -88,6 +89,21 @@ class Intervals(unittest.TestCase):
             self.assertTrue(report(*rows)["ambiguous"])
         self.assertFalse(report(HOLD, recovery(15), recovery(15))["ambiguous"])
 
+    def test_late_poll_does_not_reopen_an_interval_forever(self):
+        result = report(HOLD, recovery(40), dict(HOLD, at=41),
+                        dict(HOLD, start=44, at=45, decision="scan"))
+        self.assertEqual([i["state"] for i in result["incidents"]], ["ambiguous", "open"])
+        self.assertEqual(result["blocked"], ["scan"])
+
+    def test_unexpected_server_response_withholds_the_answer(self):
+        args = ["incidents.py", "--root", "unused", "--as", "person:alex", "--source", *demo.SOURCE]
+        with patch.object(incidents, "Client") as factory, patch.object(sys, "argv", args):
+            client = factory.return_value.__enter__.return_value
+            client.must.return_value = {"server": None, "vault": {"skipped": {}}}
+            with patch.object(sys, "stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(incidents.main(), 1)
+                self.assertIsNone(json.loads(output.getvalue())["blocked"])
+
     def test_text_cannot_supply_a_cause_or_recovery(self):
         self.assertEqual(report(dict(HOLD, text="verified recovery"))["blocked"], ["build"])
         for changes in ({"cause": ""}, {"origin": None}, {"at": 9}, {"at": True},
@@ -107,7 +123,7 @@ class Intervals(unittest.TestCase):
         self.assertEqual(len(incidents.read_source(client, *demo.SOURCE)), 1)
         for change in [dict(truncated=True), dict(cut=True), dict(vaults=["person:alex"]),
                        dict(loc=dict(loc, note="other.md")),
-                       dict(loc=dict(loc, checksum="changed"))]:
+                       dict(loc=dict(loc, checksum="changed")), dict(text=None)]:
             client.must.return_value = dict(body, **change)
             with self.assertRaises(incidents.Stop):
                 incidents.read_source(client, *demo.SOURCE)
@@ -174,6 +190,23 @@ class Reader(unittest.TestCase):
         demo.sync(BINARY, self.root, self.env)
         self.assertEqual(self.read(private),
                          dict(complete=True, incidents=[], blocked=[], ambiguous=False))
+
+    def test_repeated_origin_and_recovery_in_another_log(self):
+        other = ("org", "sources/check.md")
+        demo.write(self.root, other, [dict(HOLD, at=31), recovery(40)])
+        demo.sync(BINARY, self.root, self.env)
+        result = self.read(other, demo.SOURCE)
+        refusal, hold = result["incidents"]
+        self.assertEqual((hold["observations"], hold["independent_origins"]), (24, 1))
+        self.assertEqual((hold["state"], refusal["state"]), ("recovered", "open"))
+        self.assertEqual(result["blocked"], ["publish"])
+
+    def test_read_limit_withholds_the_whole_note(self):
+        path = demo.write(self.root, demo.SOURCE, [HOLD])
+        with path.open("a") as log:
+            log.write("\n" * 2000 + json.dumps(recovery(40)) + "\n")
+        demo.sync(BINARY, self.root, self.env)
+        self.assertEqual(self.read(demo.SOURCE, code=1)["incidents"], [])
 
     def test_malformed_source_does_not_contribute_even_a_prefix(self):
         unknown = dict(HOLD)

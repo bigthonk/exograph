@@ -48,6 +48,7 @@ def read_source(client, vault, note):
     require(not was_cut(body) and body["truncated"] is False and "next" not in body
             and body["vaults"] == [vault])
     text = body["text"]
+    require(isinstance(text, str))
     checksum = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
     loc = dict(vault=vault, note=note, checksum=checksum)
     require(all(body["loc"].get(k) == v for k, v in loc.items()))
@@ -82,7 +83,8 @@ def summarize(rows, complete=True):
         # The interval reaching furthest overlaps every later start before
         # its end, even if a shorter intervening incident has already closed.
         pair = component, cause
-        end = ends[-1] if ends and last < ends[-1] else float("inf")
+        # A late poll disputes its own interval but cannot undo a verified close.
+        end = ends[-1] if ends else float("inf")
         if pair != previous_pair or start >= until:
             furthest, until = item, end
         else:
@@ -124,7 +126,7 @@ def main():
         chain = args.owners + [args.actor]
         with Client(args.binary, args.root, chain, name="incident-evidence") as client:
             result = inspect(client, args.source)
-    except (Stop, OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
+    except (Stop, OSError, RuntimeError, ValueError, LookupError, TypeError, AttributeError):
         result = summarize([], complete=False)
     print(json.dumps(result, indent=2))
     return 0 if result["complete"] and not result["ambiguous"] else 1
