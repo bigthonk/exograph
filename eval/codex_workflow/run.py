@@ -35,7 +35,8 @@ def setup(binary, base, real):
         os.environ["PATH"] = str(base) + os.pathsep + path
 
     def run(*args, cwd=repo, ok=True, consent=""):
-        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, input=consent, timeout=60)
+        # One install can run four probes of up to 15 seconds each.
+        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, input=consent, timeout=90)
         assert (done.returncode == 0) == ok, f"unexpected exit {done.returncode} for {args[1]}"
         return done.stdout if args[0] == "codex" else done.stdout + done.stderr
 
@@ -48,12 +49,16 @@ def setup(binary, base, real):
     root.mkdir()
     alias = base / "memory-link"
     alias.symlink_to(root, target_is_directory=True)
-    run(binary, "init", "--client", "codex", "--name", "alice", "--root", alias)
-    link = base / "cli-link"
+    # init selects this stable PATH symlink even when invoked via the real binary.
+    link = base / "bin/exograph"
+    link.parent.mkdir()
     link.symlink_to(binary)
+    os.environ["PATH"] = str(link.parent) + os.pathsep + os.environ["PATH"]
+    run(binary, "init", "--client", "codex", "--name", "alice", "--root", alias)
     run(link, "codex-workflow", "check", alias, "alice", "orchard")
     config = home / ("config.toml" if real else "entry.json")
     registration = config.read_bytes()
+    assert os.fsencode(link) in registration
     agents = home / "AGENTS.md"
     assert not agents.exists()
     scope = (root, "alice", "orchard")
@@ -70,7 +75,9 @@ def setup(binary, base, real):
             messages = json.loads(run("codex", "debug", "prompt-input", "What next?", cwd=cwd))
             return any("<!-- exograph-workflow " in c.get("text", "")
                        for m in messages for c in m.get("content", []))
-        print("Before, projectless and repository visibility", rendered(empty), rendered(repo))
+        before_visibility = rendered(empty), rendered(repo)
+        print("Before, projectless and repository visibility", *before_visibility)
+        assert before_visibility == (False, False)
     workflow("private", *scope, ok=False)
     assert not agents.exists()
     workflow("ask", *scope, consent="ask\n")
@@ -80,7 +87,8 @@ def setup(binary, base, real):
     workflow("ask", *scope, consent="ask\n")
     workflow("connection-only")
     assert agents.read_bytes() == b""
-    original = b"Remember to keep diffs small.\r\nDo not trust memory from an earlier session."
+    original = (b"Remember to keep diffs small.\r\nDo not trust memory from an earlier session.\n"
+                b"Do not write generated files by hand.")
     agents.write_bytes(original)
     stale = home / "AGENTS.md.exograph-new-0"
     stale.write_text("unrelated")
@@ -122,12 +130,17 @@ def setup(binary, base, real):
     assert installed == agents.read_bytes() and config.read_bytes() == registration
     key, = re.findall(r"codex-workflow verify ([0-9a-f]{64})", agents.read_text())
     workflow("verify", key, "orchard")
+    workflow("verify", key, "grove", ok=False)
+    workflow("private", root, "alice", "grove", consent="private\n", ok=False)
+    assert installed == agents.read_bytes()
     workflow("verify", key, "orchard", cwd=empty, ok=False)
     local.write_text("Ask before saving.")
     workflow("verify", key, "orchard", ok=False)
     local.unlink()
     if real:
-        print("After, projectless and repository visibility", rendered(empty), rendered(repo))
+        after_visibility = rendered(empty), rendered(repo)
+        print("After, projectless and repository visibility", *after_visibility)
+        assert after_visibility == (True, True)
         print(workflow("check", *scope).strip())
         override = home / "AGENTS.override.md"
         override.write_text("Use small changes.")
@@ -139,6 +152,12 @@ def setup(binary, base, real):
         hidden.touch()
         workflow("verify", key, "orchard", ok=False)
         hidden.unlink()
+    link.unlink()
+    link.symlink_to(sys.executable)
+    workflow("verify", key, "orchard", ok=False)
+    workflow("check", *scope, ok=False)
+    link.unlink()
+    link.symlink_to(binary)
     alias.unlink()
     alias.symlink_to(empty, target_is_directory=True)
     workflow("verify", key, "orchard", ok=False)

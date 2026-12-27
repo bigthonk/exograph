@@ -127,13 +127,16 @@ fn output(command: &mut Command, input: &'static [u8], limit: Duration) -> Resul
         .spawn()
         .map_err(|_| "probe executable unavailable")?;
     let start = Instant::now();
-    let stdin = child.stdin.take();
+    if let Some(mut stdin) = child.stdin.take()
+        && !input.is_empty()
+    {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input);
+        });
+    }
     let stdout = child.stdout.take();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        if let Some(mut pipe) = stdin {
-            let _ = pipe.write_all(input);
-        }
         let mut bytes = Vec::new();
         if let Some(pipe) = stdout
             && pipe.take(MAX + 1).read_to_end(&mut bytes).is_ok()
@@ -182,6 +185,20 @@ fn oversized_probe_is_refused() {
         LIMIT,
     );
     assert_eq!(result, Err("probe output unavailable or too large"));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn probe_drains_output_while_sending_input() {
+    const DATA: &[u8] = &[b'x'; 256 * 1024];
+    let program = "import sys; sys.stdout.buffer.write(b'x' * 262144); sys.stdout.flush(); assert len(sys.stdin.buffer.read()) == 262144";
+    let out = output(
+        Command::new("python3").args(["-I", "-c", program]),
+        DATA,
+        LIMIT,
+    )
+    .unwrap();
+    assert_eq!(out.len(), DATA.len());
 }
 
 fn codex(args: &[&str]) -> Result<Value> {
@@ -333,6 +350,17 @@ fn competing(text: &str) -> bool {
     }) {
         return true;
     }
+    // Keep general file-editing rules distinct from rules about notes.
+    if lower.lines().any(|line| {
+        ["never write", "do not write"]
+            .iter()
+            .any(|rule| line.contains(rule))
+            && ["note", "decision", "memory", "memories", "finding"]
+                .iter()
+                .any(|object| line.contains(object))
+    }) {
+        return true;
+    }
     [
         "note_append",
         "use memory",
@@ -342,9 +370,7 @@ fn competing(text: &str) -> bool {
         "automatic capture",
         "skip memory",
         "never save",
-        "never write",
         "do not save",
-        "do not write",
         "ask before saving",
         "always save",
     ]
