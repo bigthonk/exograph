@@ -8,6 +8,8 @@ import re
 import sys
 from typing import NamedTuple
 
+import snapshots
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
 import mcp  # noqa: E402
 
@@ -106,7 +108,7 @@ def refinements(server, search, body, vaults):
 
 
 def date_hint(body, day):
-    valid = next((row["valid"] for row in body.get("lines", []) if "valid" in row), None)
+    valid = snapshots.validity(body)
     if not valid:
         return "This line has no recorded validity interval for the as_of filter."
     if day < valid["from"]:
@@ -116,11 +118,28 @@ def date_hint(body, day):
     return "The requested date falls within the recorded validity interval."
 
 
-def explain(server, search, ref, *, refine=False, checksum=None):
+def observe(server, search, ref, checksum):
     body = read_line(server, ref)
     if checksum is not None and body["loc"]["checksum"] != checksum:
         raise Unavailable
-    scan = locate(server, search, body["loc"])
+    return body, locate(server, search, body["loc"])
+
+
+def snapshot_report(server, search, ref, args, flags):
+    context = dict(root=str(Path(args.root).resolve()), caller=flags, ref=ref, query=args.query)
+    before = snapshots.load(args.compare, context) if args.compare else None
+    body, scan = observe(server, search, ref, args.checksum)
+    if read_line(server, ref) != body:
+        raise Unavailable
+    if args.snapshot:
+        now = snapshots.capture(search, body, scan)
+        snapshots.save(args.snapshot, context, now)
+        return now["observation"]
+    return snapshots.compare(before, search, body, scan)
+
+
+def explain(server, search, ref, *, refine=False, checksum=None):
+    body, scan = observe(server, search, ref, checksum)
     if scan.rank is None and scan.more:
         raise Unavailable
 
@@ -134,8 +153,7 @@ def explain(server, search, ref, *, refine=False, checksum=None):
         report.append("Search returned partial matches. Clients requiring all words drop them.")
     if ref["vault"] not in scan.vaults:
         report.append("The reference is outside the searched vaults.")
-    path = search.get("path")
-    if path and ref["note"] != path and not ref["note"].startswith(path + "/"):
+    if snapshots.outside_path(ref["note"], search.get("path")):
         report.append("The reference is outside the search path.")
     if "as_of" in search:
         report.append(date_hint(body, search["as_of"]))
@@ -191,8 +209,13 @@ def main():
     parser.add_argument("--note", required=True, help="exact vault-relative path")
     parser.add_argument("--line", type=int, required=True, help="one-based line number")
     parser.add_argument("--checksum", help="require the cited note revision (sha256:...)")
-    parser.add_argument("--refine", action="store_true",
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--refine", action="store_true",
                         help="test up to two queries, including words from the readable line")
+    action.add_argument("--snapshot", type=Path, metavar="FILE",
+                        help="save private comparison metadata to a new file outside the root")
+    action.add_argument("--compare", type=Path, metavar="FILE",
+                        help="compare a saved snapshot with this search")
     parser.add_argument("--mode", choices=("words", "literal"), default="words")
     parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD")
     parser.add_argument("--search-vault", help="limit search to a vault or pattern")
@@ -219,7 +242,10 @@ def main():
         server = mcp.Server(args.binary, args.root, flags)
         try:
             server.handshake("search-explain", "1")
-            result = explain(server, search, ref, refine=args.refine, checksum=args.checksum)
+            if args.snapshot or args.compare:
+                result = json.dumps(snapshot_report(server, search, ref, args, flags))
+            else:
+                result = explain(server, search, ref, refine=args.refine, checksum=args.checksum)
         finally:
             server.close()
             server.proc.stdout.close()
