@@ -210,6 +210,11 @@ class Lift(unittest.TestCase):
         self.assertEqual(result["origins"][0]["versions"], ["a" * 40, "b" * 40])
         self.assertNotIn("other", json.dumps(result["origins"]))
         self.assertEqual(len(result["served"]), 1)
+        partial = dated(self.server)
+        self.assertFalse(partial["complete"])
+        self.assertIsNone(partial["supported_origin_count"])
+        self.assertEqual(partial["origins"][0]["status"], "unknown")
+        self.assertIn("single source document", partial["origins"][0]["problems"][0])
         for pin in pins:
             del pin["to"]["path"]
             pin["drift"]["anchor"] = pin["drift"]["anchor"].replace("/main.rs", "")
@@ -272,7 +277,9 @@ class Withdrawals(unittest.TestCase):
                 self.assertEqual(len(result["origins"][0]["paths"]), 4)
 
     def test_uncertain_withdrawal_and_copy(self):
-        for change in [dict(provenance="inferred"), dict(written=None), dict(sources=[])]:
+        passage = dict(target="Notice", at="p.1", resolved=True)
+        for change in [dict(provenance="inferred"), dict(written=None), dict(sources=[]),
+                       dict(sources=[passage])]:
             server = lineage.Replay()
             for tool, args, body in server.rows:
                 if tool == "read" and args["note"] == "corrections.md":
@@ -288,6 +295,33 @@ class Withdrawals(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertEqual(len(result["gaps"]), 2)
         self.assertEqual(result["origins"][0]["status"], "withdrawn")
+
+    def test_no_stated_path(self):
+        for tool, args, body in self.server.rows:
+            if tool == "read" and args["note"] == "claims.md":
+                body["lines"][1]["provenance"] = "hunch"
+        result = dated(self.server, "2026-03-20")
+        self.assertEqual(result["origin_count"], 2)
+        self.assertEqual([g["status"] for g in result["origins"]], ["unknown", "unknown"])
+        self.assertEqual(result["gaps"][0]["reason"], "uncertain provenance")
+        self.assertIsNone(result["supported_origin_count"])
+
+    def test_withdrawal_end_is_exclusive(self):
+        for tool, args, body in self.server.rows:
+            if tool == "read" and args["note"] == "corrections.md":
+                body["lines"][0]["valid"]["to"] = "2026-03-23"
+        self.assertEqual(dated(self.server)["supported_origin_count"], 1)
+        self.assertEqual(dated(self.server, "2026-03-23")["supported_origin_count"], 2)
+
+    def test_withdrawal_check_limit(self):
+        # Two visits reach the notice from the paper but cannot check all its readers.
+        with patch.object(lineage, "MAX_VISITS", 2):
+            result = lineage.trace(self.server, "org", "paper.md", "db64faaa580c",
+                                   as_of="2026-03-22")
+        self.assertEqual(result["gaps"], [])
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["supported_origin_count"])
+        self.assertIn("withdrawal check limit", result["origins"][0]["problems"])
 
     def test_incoming_pages_and_visibility(self):
         args, page = next((a, b) for _, a, b in self.server.rows
