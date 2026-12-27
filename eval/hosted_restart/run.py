@@ -1,6 +1,7 @@
 """Can a returning reader verify the same cited decision after losing a hosted session?"""
 
 import argparse
+from copy import copy
 import hashlib
 import http.client
 from pathlib import Path
@@ -61,9 +62,14 @@ def verified(wire, label, token, old=None):
 
 def read(client, target):
     answer = client.tool("read", dict(target, verbosity="detailed"))
-    require(answer["truncated"] is False and not answer.get("cut"), "incomplete read")
+    loc = answer["loc"]
+    require(answer["truncated"] is False and "next" not in answer and "cut" not in answer
+            and "cut" not in loc, "incomplete read")
+    if "lines" in loc:
+        require(loc["lines"] == [1, len(answer["text"].splitlines())], "incomplete read span")
     checksum = "sha256:" + hashlib.sha256(answer["text"].encode()).hexdigest()
-    require(answer["loc"] == dict(target, checksum=checksum), "read location or checksum changed")
+    require(all(loc[k] == v for k, v in dict(target, checksum=checksum).items()),
+            "read location or checksum changed")
     return answer
 
 
@@ -81,7 +87,7 @@ def evidence(reader):
                 ("cut", "partial", "unindexed", "skipped")), "incomplete search")
         return answer["hits"] or None
 
-    hits, _ = until(10, find)
+    hits, _ = until(30, find)
     require(hits and len(hits) == 1, "unknown or ambiguous decision")
     note = read(reader, NOTE)
     require(len(note["lines"]) == 1, "unknown or duplicate decision")
@@ -95,7 +101,7 @@ def evidence(reader):
     require(line["sources"] == [{"target": SOURCE["note"], "at": "m1", "resolved": True}]
             and read(reader, SOURCE)["text"] == PLAN, "changed citation")
     loc = line["loc"]
-    require(loc == hits[0]["loc"] and all(loc[k] == v for k, v in note["loc"].items()),
+    require(loc == hits[0]["loc"] and all(loc[k] == note["loc"][k] for k in ("vault", "note", "checksum")),
             "search and read disagree")
     first, last = loc["lines"]
     require(1 <= first == last, "invalid decision location")
@@ -125,7 +131,11 @@ def exercise(host, case):
     print("  initial status verified")
     require(read(writer, PRIVATE)["text"] == SECRET and read(writer, SOURCE)["text"] == PLAN,
             "missing source fixture")
-    with Run.standing_stream(reader) as stream:
+    # The GET spans several requests, index lag and shutdown. Give only this
+    # exchange a longer deadline, leaving the reader's tool timeouts intact.
+    listener = copy(reader)
+    listener.seconds = 180
+    with Run.standing_stream(listener) as stream:
         receipt = None
         if case == "incomplete-stream":
             before.interrupt(writer, "note_append", APPEND)
@@ -142,8 +152,14 @@ def exercise(host, case):
                        env=host.env, capture_output=True, stdin=subprocess.DEVNULL, timeout=30, check=True)
         refused(writer, before)
 
+        pending = bytearray()
+
         def stop():
-            require(not select.select([stream.sock], [], [], 0)[0], "standing stream ended early")
+            # Readability can mean an idle comment or EOF. Only EOF is fatal.
+            while select.select([stream.sock], [], [], 0)[0]:
+                chunk = stream.chunk()
+                require(chunk, "standing stream ended early")
+                pending.extend(chunk)
             require(host.process.poll() is None, "server exited early")
             host.process.terminate()
             require(host.process.wait(STOP) == 0, "unclean shutdown")
@@ -153,7 +169,8 @@ def exercise(host, case):
             print("  read incomplete, evidence unknown")
         else:
             stop()
-        require(stream.chunk() == b"", "standing stream did not end")
+        pending.extend(stream.body())  # through EOF, including any split keepalive
+        require(not pending.replace(b":\n\n", b""), "unexpected standing stream data")
         print("  standing stream ended")
 
     after = Wire(host.serve())

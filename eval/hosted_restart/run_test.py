@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,7 @@ class Restart(unittest.TestCase):
                 result = subprocess.run(
                     [sys.executable, run.__file__, "--binary", BINARY, "--case", case],
                     env={"HOME": home, "TMPDIR": home, "PATH": os.environ["PATH"]},
-                    text=True, capture_output=True, timeout=120)
+                    text=True, capture_output=True, timeout=300)
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(list(Path(home).iterdir()), [])
@@ -32,6 +33,36 @@ class Restart(unittest.TestCase):
                 for expected in (phase, "old session refused", "revoked credential refused",
                                  "fresh status verified", "same evidence", "one append", "PASS"):
                     self.assertIn(expected, result.stdout)
+
+    def test_standing_stream_survives_an_idle_keepalive(self):
+        standing = run.Run.standing_stream
+        idle_streams = []
+
+        def idle(client):
+            stream = standing(client)
+            # Leave the server's first idle comment queued for the shutdown check.
+            if select.select([stream.sock], [], [], 25)[0]:
+                idle_streams.append(stream.seconds)
+            return stream
+
+        output = io.StringIO()
+        with patch.object(run.Run, "standing_stream", idle), contextlib.redirect_stdout(output):
+            self.assertTrue(run.check(BINARY, "orderly"), output.getvalue())
+        self.assertEqual(len(idle_streams), 1, "no keepalive received")
+        self.assertGreater(idle_streams[0], 60 + run.STOP)
+
+    def test_full_note_span_does_not_replace_the_decision_span(self):
+        tool = run.Client.tool
+
+        def span(client, name, args, *extra):
+            answer = tool(client, name, args, *extra)
+            if name == "read":
+                answer["loc"]["lines"] = [1, len(answer["text"].splitlines())]
+            return answer
+
+        output = io.StringIO()
+        with patch.object(run.Client, "tool", span), contextlib.redirect_stdout(output):
+            self.assertTrue(run.check(BINARY, "orderly"), output.getvalue())
 
     def reject(self, change, reason, case="orderly"):
         tool = run.Client.tool
@@ -42,7 +73,7 @@ class Restart(unittest.TestCase):
 
         with patch.object(run.Client, "tool", changed), contextlib.redirect_stdout(output):
             self.assertFalse(run.check(BINARY, case))
-        self.assertIn(reason, output.getvalue())
+        self.assertIn(reason, output.getvalue().splitlines()[-1])
         self.assertNotIn("PASS", output.getvalue())
 
     def test_cached_status_cannot_verify_a_new_session(self):
@@ -55,7 +86,10 @@ class Restart(unittest.TestCase):
                 return cached[0]
             return call()
 
-        self.reject(reuse, "fresh handshake")
+        for case in run.CASES:
+            with self.subTest(case=case):
+                cached.clear()
+                self.reject(reuse, "fresh handshake", case)
 
     def test_stale_and_revoked_sessions_must_stay_refused(self):
         post = run.Wire.post
@@ -93,7 +127,8 @@ class Restart(unittest.TestCase):
 
     def test_changed_evidence_and_incomplete_answers(self):
         for field, reason in (("author", "author"), ("source", "citation"), ("id", "disagree"),
-                              ("truncated", "incomplete"), ("missing", "unknown")):
+                              ("truncated", "incomplete"), ("missing", "unknown"),
+                              ("span", "incomplete"), ("next", "incomplete")):
             with self.subTest(field=field):
                 seen = []
 
@@ -110,11 +145,18 @@ class Restart(unittest.TestCase):
                                 answer["lines"][0]["loc"]["line_id"] = "wrong"
                             elif field == "missing":
                                 raise run.ToolError("not_found")
+                            elif field == "span":
+                                answer["loc"]["lines"] = [1, 2]
+                            elif field == "next":
+                                answer["next"] = [3, 4]
                             else:
                                 answer["truncated"] = True
                     return answer
 
-                self.reject(change, reason)
+                for case in run.CASES:
+                    with self.subTest(case=case):
+                        seen.clear()
+                        self.reject(change, reason, case)
 
     def test_even_a_refused_retry_counts(self):
         def retry(call, client, name, args):
