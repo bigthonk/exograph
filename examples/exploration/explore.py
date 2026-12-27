@@ -198,7 +198,7 @@ def candidate(key, rows, previous):
     }
 
 
-def select(snapshot):
+def select(snapshot, *, reviews=None):
     require(snapshot["complete"] is True)
     policy = snapshot["policy"]
     projects = strings(policy["projects"])
@@ -235,7 +235,10 @@ def select(snapshot):
         topic = TESTS[key].topic
         if len(candidates) >= limit or used[topic] >= per_topic or cost > minutes:
             continue
-        proposal = candidate(key, rows, prior[key])
+        if reviews is not None and key in reviews:
+            proposal = reviews[key]
+        else:
+            proposal = candidate(key, rows, prior[key])
         if proposal:
             candidates.append(proposal)
             minutes -= cost
