@@ -3,9 +3,10 @@
 When an organization checks dozens or hundreds of decisions that all cite a small set of
 common policies and source records, reading each shared reference again for every decision
 multiplies MCP calls and payload bytes linearly (`O(N * K)`). This package provides an
-importable, request-local batch reader (`RequestBatchReader`) that bounds repeated visible
-reads to unique references within a compatible snapshot (`O(U)`), plus a benchmark and test
-suite against real portable Exograph MCP sessions.
+importable, request-local batch reader (`RequestBatchReader`) and a benchmark against real
+portable Exograph MCP sessions. On a stable session, each compatible snapshot requires
+`O(U)` reads for `U` unique, visible, cacheable references. Missing or partial responses
+and tokenless transports require fresh reads.
 
 No global cache is used. No paid model calls, network access, credentials, or private data
 are required.
@@ -71,9 +72,9 @@ with InstrumentedMcpSession("rattle/rust/target/release/exograph", root, ["--as"
         assert second.visible and second.from_cache
 ```
 
-Note: standalone `evaluate_decision(reader, spec)` restores any temporary per-spec
-`scope`/`revision` override on exit so it cannot escape into subsequent direct `read_ref()`
-calls; use `evaluate_batch()` when many decisions share the same per-spec narrowed scope.
+Standalone `evaluate_decision(reader, spec)` restores the caller's scope, revision
+and effective date on exit. Use `evaluate_batch()` when many decisions
+share the same narrowed scope.
 `RequestBatchReader` is strictly read-only; if your workflow writes via the underlying MCP
 session (`session.call("note_append", ...)`), call `reader.invalidate(reason="revision")`
 or use `verify_revision="status"`.
@@ -95,11 +96,14 @@ detected when observed via a `status` probe or a live read: if checksum drift is
 during a live `read_ref()`, all prior entries are cleared, `status` is re-probed, and only
 the newly validated response is stored (`cached_count == 1`). In `verify_revision="status"`
 mode, standalone `read_ref()` calls probe `status` automatically before reusing cached
-entries, and `evaluate_decision()` brackets each decision's reads with a post-check `status`
-verification plus generation tracking, retrying cleanly if the revision, identity, or
-checksum changed mid-decision. Per-spec `scope` can only narrow (never widen) the caller's
+entries, even with `probe_status=False`. After reading a decision and its evidence,
+`evaluate_decision()` checks `status` and the cache generation. It retries if the revision,
+identity or checksum changed mid-decision. Per-spec `scope` can only narrow (never widen) the caller's
 active scope and is restored on exit. Returned dicts are deep-copied and sanitized to strip
-nested out-of-scope locations before caching and returning.
+nested out-of-scope locations before caching and returning. A failed probe leaves caller
+defaults unchanged and blocks reads until successful verification. If retries run out,
+the reader raises `RuntimeError` for an unstable decision. A persistent superseder checksum
+mismatch yields `missing_data` only after consecutive identical results on a stable snapshot.
 
 ### Access boundaries and `missing_data` vs `negative`
 
@@ -112,6 +116,10 @@ nested out-of-scope locations before caching and returning.
   or leaking cached entries from another user. When `ScopeSpec.vaults` narrows visibility
   below the caller's readable vaults, `superseded_by` citations from out-of-scope vaults are
   also excluded.
+- **Qualify paths in narrowed scopes.** If a narrowed scope permits one readable vault,
+  the reader supplies it for an unqualified path. If it permits several but excludes others,
+  pass an explicit `vault`. Otherwise the reader returns `unavailable` without asking the
+  server to resolve the path across excluded vaults.
 - **`missing_data` is distinct from `negative`.**
   - `supported`: all required evidence is visible, resolved, active on `effective_date`, and
     neither superseded nor contradicted. Confidence derives from the weakest provenance
@@ -120,9 +128,11 @@ nested out-of-scope locations before caching and returning.
     (`superseded`, `contradicted`, `expired`, `withdrawn`, or `not_yet_effective` on
     `effective_date`), with confidence derived from the weakest provenance across the
     decision, evidence, and ruling (superseding or contradicting) observations.
-  - `missing_data`: at least one required decision/evidence/superseding/contradicting
-    reference is unavailable, inaccessible, truncated/cut, undated, or has an unresolved
-    `src:` link (`confidence: "none"`).
+  - `missing_data` covers unavailable, inaccessible or incomplete required references,
+    undated decision, evidence or superseding observations, and unresolved sources on
+    required or ruling observations (`confidence: "none"`). Only dated contradictions
+    active on the requested date can rule against a decision. Undated contradictions
+    are ignored.
 
 ## Verification and measured results
 
@@ -199,7 +209,11 @@ All verified live against the portable binary:
 3. **Stdio identity pinning.** A single local stdio `exograph serve` process fixes caller
    identity and team membership at process startup (`follow.rs` reloads `[[repo]]` only on
    stdio; hosted HTTP sessions re-check credentials and `exograph.toml` per request). Never
-   share a `RequestBatchReader` across different users or sessions.
+   share a `RequestBatchReader` across different users or sessions. Tokenless clients
+   confirm identity with consecutive status probes before a read and recheck it before
+   returning the response. This catches observable identity changes. A transport that
+   silently switches users and switches back between probes cannot be verified through
+   `status` alone. Use a dedicated session with a stable token for such environments.
 4. **MCP write-log `served` provenance.** Exograph records served locations per MCP session
    from real tool calls. Binding one `RequestBatchReader` to one MCP session preserves
    `served` provenance because any cached hit was already served to that same session on its

@@ -12,6 +12,7 @@ synthetic fixtures with no network or paid model calls.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -494,6 +495,94 @@ class BatchReaderUnitTests(unittest.TestCase):
         self.assertEqual(bat[1].outcome, "supported")
         self.assertGreaterEqual(stats.invalidations_by_reason["scope"], 2)
 
+        for token in (client.session_token, None):
+            client.session_token = token
+            for mode in ("status", "snapshot"):
+                with self.subTest(mode=mode, token=token):
+                    checks = [replace(spec_narrow, revision="temporary"), spec_default]
+                    actual, stats = evaluate_batch(client, checks, revision="default", verify_revision=mode)
+                    self.assertEqual(compare_outcomes(sep, actual), [])
+                    self.assertEqual(stats.invalidations_by_reason["revision"], 2)
+
+    def test_failed_probe_preserves_defaults_and_redacts_status(self) -> None:
+        scoped = ScopeSpec(vaults=("org",))
+        for cls in (DirectEvidenceReader, RequestBatchReader):
+            with self.subTest(reader=cls):
+                client = FakeMcpClient()
+                client.put_note("team/alpha", "p.md", "restricted")
+                reader = cls(client, scope=scoped, effective_date="2026-03-15", revision="old")
+                before = reader.snapshot
+                client.next_status_cut = True
+                with self.assertRaises(RuntimeError) as error:
+                    reader.update_context(scope=None, effective_date="2026-07-01",
+                                          revision="new", probe_status=True)
+                self.assertNotIn("person:alice", str(error.exception))
+                self.assertNotIn("team/alpha", str(error.exception))
+                self.assertFalse(reader.is_verified)
+                self.assertEqual((reader.caller_scope, reader.caller_revision), (scoped, "old"))
+                reader.update_context(probe_status=True)
+                self.assertEqual(reader.snapshot, before)
+                self.assertFalse(reader.read_ref(EvidenceRef(vault="team/alpha", note="p.md")).visible)
+
+    def test_standalone_date_restored_for_code_reads(self) -> None:
+        decision = EvidenceRef(vault="org", note="d.md", line_id="aaaaaaaaaaaa")
+        spec = DecisionCheckSpec("TEMP", decision, (decision,), "2026-07-01")
+        for cls in (DirectEvidenceReader, RequestBatchReader):
+            with self.subTest(reader=cls):
+                client = FakeMcpClient()
+                reader = cls(client, effective_date="2026-03-15", scope=ScopeSpec(kinds=("notes", "code")))
+                evaluate_decision(reader, spec)
+                reader.read_ref(EvidenceRef(kind="code", repo="github.com/example/ferry", path="p.rs"))
+                self.assertEqual(client.calls[-1][1]["as_of"], "2026-03-15")
+
+    def test_scoped_lookup_resolves_inside_one_vault_only(self) -> None:
+        client = FakeMcpClient()
+        client.put_note("org", "p.md", "public")
+        client.put_note("team/alpha", "p.md", "restricted")
+        for cls in (DirectEvidenceReader, RequestBatchReader):
+            with self.subTest(reader=cls):
+                reader = cls(client, scope=ScopeSpec(vaults=("org",)))
+                result = reader.read_ref(EvidenceRef(note="p.md"))
+                self.assertTrue(result.visible)
+                self.assertEqual(result.body["text"], "public")
+                self.assertEqual(client.calls[-1][1]["vault"], "org")
+                reader.update_context(scope=ScopeSpec(vaults=("org", "person/alice")))
+                before = len(client.calls)
+                self.assertFalse(reader.read_ref(EvidenceRef(note="p.md")).visible)
+                self.assertEqual(len(client.calls), before)
+
+    def test_superseders_within_windows_and_unrelated_contradiction(self) -> None:
+        client = FakeMcpClient()
+        window = {"from": "2026-01-01", "to": "2026-06-01"}
+        text = "# Policy"
+        cs = _sha256(text)
+        ref = EvidenceRef(vault="org", note="p.md", line_id="111111111111")
+        decision = EvidenceRef(vault="org", note="d.md", line_id="aaaaaaaaaaaa")
+        client.put_note("org", "d.md", "decision", lines=[
+            _obs("org", "d.md", _sha256("decision"), 1, decision.line_id, valid=window)
+        ])
+        spec = DecisionCheckSpec("WINDOW", decision, (ref,), "2026-03-15")
+        base = _obs("org", "p.md", cs, 1, ref.line_id, valid=window)
+        replacement = _obs("org", "p.md", cs, 2, "222222222222", category="supersedes",
+                           valid={"from": "2026-03-10"})
+        target = {"type": "contradicts", "resolved": True, "target": "p.md", "line_id": ref.line_id}
+        contradiction = _obs("org", "p.md", cs, 3, "333333333333", category="contradiction",
+                             valid=window, pointers=[target], superseded_by=[replacement["loc"]])
+        unrelated = dict(contradiction, valid={"from": "2026-01-01"}, pointers=[dict(target, line_id="444444444444")],
+                         superseded_by=[dict(replacement["loc"], note="missing.md")])
+        cases = [
+            ([dict(base, superseded_by=[replacement["loc"]]), replacement], "negative", ("evidence_superseded",)),
+            ([base, contradiction, replacement], "supported", ()),
+            ([base, unrelated], "supported", ()),
+        ]
+        for lines, outcome, reasons in cases:
+            with self.subTest(lines=len(lines), outcome=outcome):
+                client.put_note("org", "p.md", text, lines=lines)
+                sep = evaluate_separate(client, [spec])
+                bat, _ = evaluate_batch(client, [spec])
+                self.assertEqual(compare_outcomes(sep, bat), [])
+                self.assertEqual((bat[0].outcome, bat[0].reasons), (outcome, reasons))
+
     def test_outcomes_confidence_missing_vs_negative_and_scope_superseded_filtering(self) -> None:
         client = FakeMcpClient()
         d_text = "# D\n- [decision] check\n"
@@ -862,6 +951,42 @@ class BatchReaderUnitTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             direct.read_ref(org_ref)
 
+        for cls in (DirectEvidenceReader, RequestBatchReader):
+            for hook in ("on_status_hook", "on_read_hook"):
+                with self.subTest(reader=cls, hook=hook):
+                    proxy = _TokenlessProxy(alice)
+                    bound = cls(proxy, expected_chain=["person:alice"])
+                    setattr(alice, hook, lambda args: setattr(proxy, "target", bob))
+                    try:
+                        with self.assertRaises(PermissionError):
+                            bound.read_ref(org_ref)
+                        self.assertFalse(bound.is_verified)
+                    finally:
+                        setattr(alice, hook, None)
+
+        # Swap after the last pre-read status. The response really is Bob's,
+        # so only the post-read identity check can prevent disclosure.
+        for cls in (DirectEvidenceReader, RequestBatchReader):
+            proxy = _TokenlessProxy(alice)
+            bound = cls(proxy, expected_chain=["person:alice"])
+            probes = 0
+
+            def switch_after_confirmation(args: Dict[str, Any]) -> None:
+                nonlocal probes
+                probes += 1
+                if probes == 2:
+                    proxy.target = bob
+
+            alice.on_status_hook = switch_after_confirmation
+            before = len(bob.calls)
+            try:
+                with self.assertRaises(PermissionError):
+                    bound.read_ref(org_ref)
+                self.assertFalse(bound.is_verified)
+                self.assertEqual([tool for tool, _ in bob.calls[before:]], ["read", "status"])
+            finally:
+                alice.on_status_hook = None
+
     def test_transport_swap_during_status_or_read_and_cut_status_and_atomic_update_context(self) -> None:
         """B4, S6, S8 (R4): swap during status/read fails closed; cut status rejected; update_context is atomic."""
         alice = FakeMcpClient(chain=("person:alice",), readable_vaults=("org", "person/alice", "team/alpha"))
@@ -998,6 +1123,10 @@ class BatchReaderUnitTests(unittest.TestCase):
         direct_out = evaluate_decision(DirectEvidenceReader(client, effective_date="2026-03-15"), mismatch_spec)
         self.assertEqual(direct_out.outcome, "missing_data")
         self.assertEqual(compare_outcomes([direct_out], [batch_out]), [])
+
+        with RequestBatchReader(client) as reader:
+            with self.assertRaisesRegex(RuntimeError, "snapshot changed"):
+                evaluate_decision(reader, mismatch_spec, max_status_retries=0)
 
         # S1 (R4): expired superseder (valid [2026-03-10, 2026-03-12)) with unresolved source is excluded on 2026-03-15.
         pe_text = "# Expired Sup\n"
@@ -1314,6 +1443,31 @@ class BatchReaderUnitTests(unittest.TestCase):
             self.assertEqual(len(pool_cites), 2, msg=mode)
             self.assertEqual({c["checksum"] for c in pool_cites}, {p_v2_cs}, msg=mode)
 
+        missing = EvidenceRef(vault="org", note="missing.md")
+        incomplete = replace(spec, evidence_refs=(*spec.evidence_refs, missing))
+        for token in (client.session_token, None):
+            client.session_token = token
+            for mode in ("snapshot", "status"):
+                for retries in (0, 1):
+                    with self.subTest(token=token, mode=mode, retries=retries):
+                        put_pool(p_v1, p_v1_cs)
+                        swapped["done"] = False
+                        client.on_read_hook = swap_between_reads
+                        with RequestBatchReader(client, verify_revision=mode) as reader:
+                            if not retries:
+                                with self.assertRaisesRegex(RuntimeError, "snapshot changed"):
+                                    evaluate_decision(reader, incomplete, max_status_retries=0)
+                            else:
+                                out = evaluate_decision(reader, incomplete, max_status_retries=1)
+                                self.assertEqual(out.outcome, "missing_data")
+                                self.assertEqual({c["checksum"] for c in out.citations
+                                                  if c["note"] == "policies/pool.md"}, {p_v2_cs})
+
+        put_pool(p_v1, p_v1_cs)
+        swapped["done"] = False
+        with self.assertRaisesRegex(RuntimeError, "snapshot changed"):
+            evaluate_decision(DirectEvidenceReader(client), incomplete)
+
     def test_reauth_after_identity_switch_clears_cache(self) -> None:
         """Read-only batch reader rejects reads after transport swap to Bob."""
         alice = FakeMcpClient(chain=("person:alice",), readable_vaults=("org", "person/alice"))
@@ -1404,6 +1558,12 @@ class BatchReaderUnitTests(unittest.TestCase):
             client.readable_vaults = ["org", "person/alice"]
             r2 = reader.read_ref(alpha_ref)
             self.assertFalse(r2.visible)
+            self.assertEqual(reader.cached_count, 0)
+
+            client.readable_vaults.append("team/alpha")
+            self.assertTrue(reader.read_ref(alpha_ref).visible)
+            client.readable_vaults.remove("team/alpha")
+            self.assertFalse(reader.read_ref(alpha_ref, probe_status=False).visible)
             self.assertEqual(reader.cached_count, 0)
 
         # Token-bearing -> tokenless transport replacement must also invalidate.
@@ -1974,6 +2134,20 @@ class PortableMcpIntegrationTests(unittest.TestCase):
                 f"portable exograph binary not found at {cls.binary}; "
                 "build with cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph"
             )
+
+    def test_temporal_oracle_with_live_sessions(self) -> None:
+        from eval.shared_evidence_cost.fixture import READER_ALPHA, READER_BETA, build_fixture
+        from eval.shared_evidence_cost.run import _assert_matches_oracle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = build_fixture(Path(tmp) / "root", decision_count=10, binary=self.binary)
+            for args in (READER_ALPHA, READER_BETA):
+                with InstrumentedMcpSession(self.binary, fx.root, args) as session:
+                    for day in ("2025-12-31", "2026-01-02", "2026-01-04", "2026-06-01", "2026-07-01"):
+                        with self.subTest(reader=args, day=day):
+                            dated = replace(fx, specs=tuple(replace(s, effective_date=day) for s in fx.specs))
+                            actual, _ = evaluate_batch(session, dated.specs)
+                            _assert_matches_oracle(dated, actual, can_read_alpha=args == READER_ALPHA, label=day)
 
     def test_full_verification_suite_and_report_hygiene(self) -> None:
         report = run_all(self.binary, [1, 10, 100], revision="test")

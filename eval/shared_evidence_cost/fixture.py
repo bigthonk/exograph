@@ -603,6 +603,26 @@ def expected_fixture_outcomes(
                 "superseded_keys": [],
                 "missing_refs": [],
             }
+
+        # These are the fixture's literal ISO dates, independent of the
+        # evaluator's parsing and handling of temporal windows.
+        day = spec.effective_date
+        row = expected[spec.decision_id]
+        reasons = set(row["reasons"])
+        if day < "2026-01-10":
+            reasons.add("decision_not_yet_effective")
+        if slot == 5:
+            if day < "2026-01-04":
+                reasons.discard("evidence_contradicted")
+                reasons.add("evidence_not_yet_effective")
+                row["superseded_keys"] = []
+        elif day < "2026-01-01":
+            reasons.add("evidence_not_yet_effective")
+        elif day >= "2026-06-01":
+            reasons.add("evidence_expired")
+        if reasons and not row["missing_refs"]:
+            row["outcome"] = "negative"
+        row["reasons"] = tuple(sorted(reasons))
     return expected
 
 
