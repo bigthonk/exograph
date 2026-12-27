@@ -152,7 +152,22 @@ class PolicyTest(unittest.TestCase):
             self.assertNotIn("decision", self.run_case(status="hold"))
         self.policy = fixture("policy.json")
         self.policy["principals"]["agent:reader"]["aliases"].append("reed-alt")
-        self.run_case(status="hold")
+        self.assertEqual(self.run_case(status="hold")["reason"], "ambiguous_alias")
+        self.policy["principals"]["agent:reader"]["aliases"] = ["Desk"]
+        self.assertEqual(self.run_case(status="hold")["reason"], "invalid_alias")
+
+    def test_padded_record_ids_hold_even_without_references(self):
+        for group, reason in (("observations", "missing_observation"),
+                              ("claims", "invalid_claim"),
+                              ("corrections", "invalid_correction")):
+            with self.subTest(group=group):
+                self.case = fixture("cedar.json")
+                self.case["corrections"]["sources/radio.md@m12"] = {
+                    "corrects": "sources/radio.md@m6", "text": "Wrong ferry."}
+                records = self.case[group]
+                key = " " + next(iter(records)) + " "
+                records[key] = next(iter(records.values()))
+                self.assertEqual(self.run_case(status="hold")["reason"], reason)
 
     def test_unknown_is_not_a_denial(self):
         for key, value in (("class", "unknown"), ("reviewer", "unknown"),

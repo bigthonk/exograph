@@ -46,7 +46,8 @@ through 14:00 covers both reports. Nothing establishes the actual sailing time.
    anyone receiving the artifact may see **all** of it, including dissent.
 2. Prepare a small [case](cedar.json) by hand. Supply the scope, decision
    class, proposed reviewer and all participants, including reviewers who
-   already influenced the outcome. Use distinct IDs within each collection.
+   already influenced the outcome. Use distinct IDs within each collection
+   and omit leading and trailing whitespace from record IDs and role names.
    Use a location including the span if a line ID repeats. Copy source text
    separately from your interpretation. Every claim needs a known participant,
    an option, text and a direct or inherited source. Use `depends_on` for

@@ -71,11 +71,12 @@ def directory(policy):
         else:
             require(row["kind"] == "ai" and re.fullmatch(r"agent:[a-z0-9_-]+", actor),
                     "invalid_agent")
-        require(names(row["roles"]) and names(row["aliases"]), "invalid_principal")
+        require(names(row["roles"]), "invalid_principal")
+        require(isinstance(row["aliases"], list), "invalid_alias")
         aliases[actor] = actor
         for alias in row["aliases"]:
-            require(re.fullmatch(r"[a-z0-9_-]+", alias) and alias not in aliases,
-                    "ambiguous_alias")
+            require(text(alias) and re.fullmatch(r"[a-z0-9_-]+", alias), "invalid_alias")
+            require(alias not in aliases, "ambiguous_alias")
             aliases[alias] = actor
     return aliases
 
@@ -83,12 +84,12 @@ def directory(policy):
 def evidence(case, aliases, participants):
     observations, claims = case["observations"], case["claims"]
     require(isinstance(observations, dict) and observations and
-            all(text(k) and text(v) for k, v in observations.items()), "missing_observation")
+            all(valid_name(k) and text(v) for k, v in observations.items()), "missing_observation")
     require(isinstance(claims, dict) and 2 <= len(claims) <= 256, "invalid_claims")
     authors, options = set(), set()
     for key, claim in claims.items():
         fields(claim, "by option text sources depends_on", "invalid_claim")
-        require(text(key) and text(claim["text"]) and text(claim["option"]), "invalid_claim")
+        require(valid_name(key) and text(claim["text"]) and text(claim["option"]), "invalid_claim")
         require(text(claim["by"]) and aliases.get(claim["by"]) in participants,
                 "unlisted_author")
         authors.add(aliases[claim["by"]])
@@ -117,7 +118,7 @@ def evidence(case, aliases, participants):
     require(isinstance(corrections, dict), "invalid_corrections")
     for key, change in corrections.items():
         fields(change, "corrects text", "invalid_correction")
-        require(text(key) and key not in observations and text(change["text"])
+        require(valid_name(key) and key not in observations and text(change["text"])
                 and text(change["corrects"]) and change["corrects"] in cited_by,
                 "invalid_correction")
     return {k: sorted(v) for k, v in cited_by.items() if len(v) > 1}
