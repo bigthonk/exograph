@@ -54,14 +54,17 @@ The trace uses the approval rules below. It rebuilds both endpoints and
 each distinct write day of the related observations between them, including
 reviews in other notes. Read `points` in order. Each point gives the answer
 for the same effective day, whether the selected line alone is supported
-(`supported`), and the citations. Follow `endorsed_by` and `replaced_by` IDs
-into `reviews` for the approval and its withdrawal. Check the note, line
-number, quote, `written` and effective range together.
+(`supported`), and the citations. Follow `endorsed_by` to the approval in
+`reviews`. At a later cutoff, find that approval's `replaced_by` IDs in
+the same point. A pure withdrawal appears in `reviews`. One that also
+replaces a choice appears with the decisions, for example in `current`
+if it sets a new limit. Check the note, line number, quote, `written`
+and effective range together.
 
 | Trace state | What the day-end records establish |
 | --- | --- |
 | `first_supported` | The first qualifying cutoff falls in `(first.after, first.through]`. |
-| `by_start` | Already supported at the opening cutoff. The earlier boundary is untested. |
+| `by_start` | Already supported at the opening cutoff (`first.through`). The earlier boundary is untested, so `first.after` is null. |
 | `not_supported` | The line was found, but no day-end view in the window supported it as the sole answer. |
 | `unknown` | Check `reason`. Missing lines, sources, dates or access, incomplete reads and unresolved disputes can prevent a conclusion. |
 

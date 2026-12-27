@@ -333,7 +333,9 @@ class History(unittest.TestCase):
         self.assertEqual(closing["recorded_through"], "2026-03-15")
         self.assertEqual(closing["current"], change["current"])
         self.assertEqual(self.trace(target, on="2026-02-15")["state"], "not_supported")
-        self.assertEqual(self.trace(target, start="2026-03-11")["state"], "by_start")
+        later = self.trace(target, start="2026-03-11")
+        self.assertEqual(later["state"], "by_start")
+        self.assertEqual(later["first"], {"after": None, "through": "2026-03-11"})
 
     def test_trace_later_links_cannot_add_earlier_cutoffs(self):
         target = CASE["lines"]["late"]["line_id"]
@@ -390,6 +392,23 @@ class History(unittest.TestCase):
         self.assertEqual(result["state"], "not_supported")
         self.assertTrue(all(p["supported"] is False for p in result["points"]))
 
+    def test_trace_mixed_withdrawal_is_cited_as_the_new_choice(self):
+        target, yes, _ = self.delayed()
+        (self.vault / "reviews.md").write_text(f"# Reviews\n{yes}\n")
+        approval = history.resolver.line_id(yes)
+        old = CASE["lines"]["first"]["line_id"]
+        self.choice("supersedes", f"Set 60 euros [[Reviews#^{approval}]] [[Harbor refunds#^{old}]]",
+                    written="2026-03-15", span="@effective:2026-02-18 ")
+        result = self.trace(target)
+        self.assertEqual(result["first"]["through"], "2026-03-12")
+        closing = result["points"][-1]
+        self.assertFalse(closing["supported"])
+        review, = closing["reviews"]
+        replacement, = closing["current"]
+        self.assertEqual(review["quote"], yes)
+        self.assertEqual(review["replaced_by"], [replacement["id"]])
+        self.assertIn("60 euros", replacement["quote"])
+
     def test_trace_same_day_bounds_and_no_tie_break(self):
         target, _, _ = self.delayed(approval_day="2026-03-10")
         result = self.trace(target)
@@ -405,6 +424,7 @@ class History(unittest.TestCase):
         target, yes, stop = self.delayed(withdrawal_day="2026-03-12")
         result = self.trace(target, start="2026-03-12", end="2026-03-12")
         point, = result["points"]
+        self.assertEqual(result["state"], "not_supported")
         self.assertFalse(point["supported"])
         self.assertIsNone(result["first"])
         self.assertIn("same_day_order_unknown", point["warnings"])
