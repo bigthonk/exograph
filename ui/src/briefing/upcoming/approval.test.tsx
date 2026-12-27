@@ -171,7 +171,45 @@ it('withholds a gap when a shortened reading could hide a renewal', async () => 
   const panel = await preview();
   expect(panel).toHaveTextContent('Approval coverage unknown');
   expect(panel).not.toHaveTextContent('Approval gap');
+  expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
 });
+
+it.each(['unresolved pointer', 'cut pointer', 'empty period', 'reversed period'])(
+  'keeps the visible endorsement link for unknown coverage (%s)',
+  async (reason) => {
+    const { approval, open } = fixture();
+    const pointer = approval.pointers[0];
+    if (!pointer) throw new Error('Missing endorsement pointer');
+    if (reason === 'unresolved pointer') pointer.resolved = false;
+    if (reason === 'cut pointer') pointer.cut = true;
+    if (reason === 'empty period') approval.valid = { from: TODAY, to: TODAY };
+    if (reason === 'reversed period') approval.valid = { from: TODAY, to: '2026-03-10' };
+    open();
+    const panel = await preview();
+    expect(panel).toHaveTextContent('Approval coverage unknown');
+    expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toBeVisible();
+  },
+);
+
+it('never assigns a mistyped note to an unrelated start by id alone', async () => {
+  const { approval, open } = fixture();
+  approval.pointers = approval.pointers.map((p) => ({ ...p, resolved: false, target: 'Other' }));
+  open();
+  expect(await preview()).not.toHaveTextContent(/approval|aaaaaaaaaaaa/i);
+});
+
+it.each(['2026-03-10', start])(
+  'shows the exact withdrawal on %s even when it cancels the approval',
+  async (from) => {
+    const { approval, append, open } = fixture();
+    append('bbbbbbbbbbbb', { from }, approval);
+    open();
+    const panel = await preview();
+    expect(panel).toHaveTextContent('Approval gap');
+    expect(panel).toHaveTextContent('withdrawn on ' + from);
+    expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
+  },
+);
 
 it('shows when the only approval starts too late', async () => {
   const { approval, open } = fixture();
@@ -219,7 +257,7 @@ it('briefing-3: withholds the result and never fetches or names a hidden withdra
   );
 });
 
-it.each(['inference', 'future stamp', 'AI', 'mixed', 'changed code'])(
+it.each(['inference', 'future stamp', 'AI', 'mixed', 'unknown author', 'changed code'])(
   'requests confirmation for %s',
   async (reason) => {
     const { approval, open } = fixture();
@@ -227,6 +265,7 @@ it.each(['inference', 'future stamp', 'AI', 'mixed', 'changed code'])(
     if (reason === 'future stamp') approval.written = start;
     if (reason === 'AI') approval.author.kind = 'ai';
     if (reason === 'mixed') approval.author.kind = 'mixed';
+    if (reason === 'unknown author') approval.author.kind = 'unknown';
     if (reason === 'changed code')
       approval.anchors = [{ anchor: 'code://demo', line: 1, basis: 'lines', drift: 'changed' }];
     approval.valid = { from: TODAY };

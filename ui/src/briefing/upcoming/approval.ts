@@ -77,10 +77,14 @@ function checkPeriod(
     end = period.from;
     withdrawal = other;
   }
-  if (end && end <= valid.from) return { status: 'confirm', approval };
-  if (valid.from > day) return { status: 'late', approval, from: valid.from };
+  // A dated withdrawal can cancel the approval before it ever takes effect.
+  // Without that evidence, an empty or reversed period is not usable.
+  if (end && end <= valid.from && (!withdrawal || end > day)) {
+    return { status: 'unknown', approval };
+  }
   if (end && end <= day)
     return { status: 'gap', approval, end, ...(withdrawal ? { withdrawal } : {}) };
+  if (valid.from > day) return { status: 'late', approval, from: valid.from };
   return { status: 'covered', approval };
 }
 
@@ -150,11 +154,6 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
     }
   }
 
-  // Missing notes can hide all evidence, or just a renewal. A complete
-  // endorsement that covers the start still establishes recorded coverage.
-  if (incomplete) {
-    for (const change of starts.values()) checks.set(change, { status: 'unknown' });
-  }
   // Pointer targets are vault-local. An id alone can also occur in a copy.
   for (const approval of index.values()) {
     if (approval.record.category !== 'endorsed') continue;
@@ -166,9 +165,20 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
         if (!change) continue;
         const result: Check =
           !p.resolved || p.cut || matches.length > 1
-            ? { status: 'unknown' }
+            ? { status: 'unknown', approval }
             : checkPeriod(approval, index, today, change.day);
         checks.set(change, combine(checks.get(change), result));
+      }
+    }
+  }
+  // Missing notes can hide all evidence, or just a renewal. Keep a
+  // readable review link even when we cannot establish coverage.
+  if (incomplete) {
+    for (const change of starts.values()) {
+      const result = checks.get(change);
+      if (!result) checks.set(change, { status: 'unknown' });
+      else if (result.status !== 'covered' && result.status !== 'unknown') {
+        checks.set(change, { status: 'unknown', approval: result.approval });
       }
     }
   }
