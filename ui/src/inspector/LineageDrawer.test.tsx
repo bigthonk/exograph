@@ -22,80 +22,87 @@ const supplies = paint.responses.find((r) => 'max_lines' in r.args && r.args.max
 const href = '/inspect?vault=org&note=policies%2Fsupplies.md&line=';
 const day = '&as_of=2026-04-20';
 
-it('competing-replacements: traces Birch and Cedar back to Alder from the keyboard', async () => {
-  setViewportWidth(900);
-  const user = userEvent.setup();
-  let failure: ApiError | undefined;
-  const client = scriptedClient((tool, args) => {
-    if (tool !== 'read') return { edges: [], more: false };
-    if (failure) return failure;
-    if (!args['lines']) return supplies;
-    return paint.responses.find(
-      (r) => 'lines' in r.args && JSON.stringify(r.args.lines) === JSON.stringify(args['lines']),
-    )?.body;
-  });
-  client.session = () => Promise.resolve({ ...SESSION, vaults: { read: ['org'], write: [] } });
-  const router = createMemoryRouter(ROUTES, { initialEntries: [href + '49a6b7a52d64' + day] });
-  render(
-    <ThemeProvider>
-      <SessionProvider client={client}>
-        <RouterProvider router={router} />
-      </SessionProvider>
-    </ThemeProvider>,
-  );
-  const opener = await screen.findByRole('button', { name: 'Why this line' });
-  await user.click(opener);
-  const drawer = within(await screen.findByRole('dialog', { name: 'Why this line' }));
-  await drawer.findByRole('list', { name: /Replacement chain/ });
-  const compare = drawer.getByRole('button', { name: 'Compare corrections' });
-  compare.focus();
-  await user.keyboard('{Enter}');
-  await drawer.findByRole('combobox', { name: 'First correction' });
-  expect(drawer.queryByText(/choices may be missing/)).not.toBeInTheDocument();
-  await user.tab();
-  expect(drawer.getByRole('combobox', { name: 'First correction' })).toHaveFocus();
-  await user.tab();
-  const second = drawer.getByRole('combobox', { name: 'Second correction' });
-  expect(second).toHaveFocus();
-  expect(drawer.queryAllByRole('option', { name: /Birch is the spare/ })).toHaveLength(0);
-  await user.selectOptions(second, within(second).getByRole('option', { name: /Cedar/ }));
-  const result = within(await drawer.findByRole('region', { name: 'Correction comparison' }));
-  await result.findByText('Last shared observation');
-  expect(result.getByRole('link', { name: /Alder/ })).toHaveAttribute(
-    'href',
-    href + 'ea26b164dfdb',
-  );
-  expect(result.getByRole('link', { name: /Birch/ })).toHaveAttribute(
-    'href',
-    href + '49a6b7a52d64' + day,
-  );
-  const cedar = result.getByRole('link', { name: /Cedar/ });
-  expect(cedar).toHaveAttribute('href', href + '9d3e148a117a' + day);
-  expect(second).toHaveFocus();
-  failure = new ApiError(0, 'network', 'Offline');
-  publishMemoryChange('look');
-  await drawer.findByText(/last complete reading/i, {}, { timeout: 3000 });
-  expect(second).toHaveFocus();
-  expect(result.getByText('Last shared observation')).toBeInTheDocument();
-  failure = undefined;
-  cedar.focus();
-  await user.keyboard('{Enter}');
-  expect(router.state.location.search).toContain('line=9d3e148a117a');
-  expect(compare).toHaveFocus();
-  await user.keyboard('{Enter}');
-  const other = await drawer.findByRole('combobox', { name: 'Second correction' });
-  await user.selectOptions(other, within(other).getByRole('option', { name: /Birch/ }));
-  await drawer.findByText('Last shared observation');
-  failure = new ApiError(404, 'not_found', 'Restricted note');
-  publishMemoryChange('look');
-  await drawer.findByText(/Comparison unavailable/, {}, { timeout: 3000 });
-  expect(drawer.queryByRole('region', { name: 'Correction comparison' })).not.toBeInTheDocument();
-  expect(drawer.queryByRole('combobox')).not.toBeInTheDocument();
-  expect(drawer.queryByText(/Restricted note/)).not.toBeInTheDocument();
-  expect(compare).toHaveFocus();
-  await user.keyboard('{Escape}');
-  expect(opener).toHaveFocus();
-});
+it.each([
+  new ApiError(0, 'network', 'Offline'),
+  new ApiError(429, 'internal', 'Rate limited'),
+  new ApiError(503, 'internal', 'Unavailable'),
+])(
+  'competing-replacements: traces Birch and Cedar back to Alder through a $status refresh failure',
+  async (transient) => {
+    setViewportWidth(900);
+    const user = userEvent.setup();
+    let failure: ApiError | undefined;
+    const client = scriptedClient((tool, args) => {
+      if (tool !== 'read') return { edges: [], more: false };
+      if (failure) return failure;
+      if (!args['lines']) return supplies;
+      return paint.responses.find(
+        (r) => 'lines' in r.args && JSON.stringify(r.args.lines) === JSON.stringify(args['lines']),
+      )?.body;
+    });
+    client.session = () => Promise.resolve({ ...SESSION, vaults: { read: ['org'], write: [] } });
+    const router = createMemoryRouter(ROUTES, { initialEntries: [href + '49a6b7a52d64' + day] });
+    render(
+      <ThemeProvider>
+        <SessionProvider client={client}>
+          <RouterProvider router={router} />
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+    const opener = await screen.findByRole('button', { name: 'Why this line' });
+    await user.click(opener);
+    const drawer = within(await screen.findByRole('dialog', { name: 'Why this line' }));
+    await drawer.findByRole('list', { name: /Replacement chain/ });
+    const compare = drawer.getByRole('button', { name: 'Compare corrections' });
+    compare.focus();
+    await user.keyboard('{Enter}');
+    await drawer.findByRole('combobox', { name: 'First correction' });
+    expect(drawer.queryByText(/choices may be missing/)).not.toBeInTheDocument();
+    await user.tab();
+    expect(drawer.getByRole('combobox', { name: 'First correction' })).toHaveFocus();
+    await user.tab();
+    const second = drawer.getByRole('combobox', { name: 'Second correction' });
+    expect(second).toHaveFocus();
+    expect(drawer.queryAllByRole('option', { name: /Birch is the spare/ })).toHaveLength(0);
+    await user.selectOptions(second, within(second).getByRole('option', { name: /Cedar/ }));
+    const result = within(await drawer.findByRole('region', { name: 'Correction comparison' }));
+    await result.findByText('Last shared observation');
+    expect(result.getByRole('link', { name: /Alder.*open at Now/ })).toHaveAttribute(
+      'href',
+      href + 'ea26b164dfdb',
+    );
+    expect(result.getByRole('link', { name: /Birch/ })).toHaveAttribute(
+      'href',
+      href + '49a6b7a52d64' + day,
+    );
+    const cedar = result.getByRole('link', { name: /Cedar/ });
+    expect(cedar).toHaveAttribute('href', href + '9d3e148a117a' + day);
+    expect(second).toHaveFocus();
+    failure = transient;
+    publishMemoryChange('look');
+    await drawer.findByText(/last complete reading/i, {}, { timeout: 3000 });
+    expect(second).toHaveFocus();
+    expect(result.getByText('Last shared observation')).toBeInTheDocument();
+    failure = undefined;
+    cedar.focus();
+    await user.keyboard('{Enter}');
+    expect(router.state.location.search).toContain('line=9d3e148a117a');
+    expect(compare).toHaveFocus();
+    await user.keyboard('{Enter}');
+    const other = await drawer.findByRole('combobox', { name: 'Second correction' });
+    await user.selectOptions(other, within(other).getByRole('option', { name: /Birch/ }));
+    await drawer.findByText('Last shared observation');
+    failure = new ApiError(404, 'not_found', 'Restricted note');
+    publishMemoryChange('look');
+    await drawer.findByText(/Comparison unavailable/, {}, { timeout: 3000 });
+    expect(drawer.queryByRole('region', { name: 'Correction comparison' })).not.toBeInTheDocument();
+    expect(drawer.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(drawer.queryByText(/Restricted note/)).not.toBeInTheDocument();
+    expect(compare).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(opener).toHaveFocus();
+  },
+);
 
 it('keeps both tips available without echoing a restricted parent or calling it unrelated', async () => {
   const user = userEvent.setup();
@@ -161,4 +168,67 @@ it('keeps the pair across fresh reads of the selected line and retraces the curr
   await screen.findByText('Last shared observation');
   expect(client.calls.length).toBeGreaterThan(count);
   expect(second).toHaveFocus();
+});
+
+it.each([
+  ['cycle', 'The replacement chain loops.'],
+  ['limit', 'The trace reached its limit.'],
+  ['multiple', 'Several shared observations. No single last one.'],
+  ['separate', 'No shared observation in these chains.'],
+])('shows a distinct comparison for %s', async (scenario, message) => {
+  const user = userEvent.setup();
+  const front = noteLoc(1, '111111111111');
+  const back = noteLoc(2, '222222222222');
+  const left = noteLoc(3, '333333333333');
+  const right = noteLoc(4, '444444444444');
+  function tip(loc: typeof left, raw: string, parents: (typeof left)[]) {
+    return {
+      raw,
+      line: obsLine({
+        loc,
+        category: 'supersedes',
+        pointers: parents.map((parent) => ({
+          type: 'supersedes',
+          target: 'Supplies',
+          line_id: parent.line_id ?? '',
+          resolved: true,
+        })),
+      }),
+    };
+  }
+  const first = tip(
+    left,
+    'Birch',
+    scenario === 'cycle'
+      ? [left]
+      : scenario === 'limit'
+        ? Array<typeof front>(33).fill(front)
+        : scenario === 'multiple'
+          ? [front, back]
+          : [front],
+  );
+  const second = tip(right, 'Cedar', scenario === 'separate' ? [back] : [front, back]);
+  const client = scriptedClient(() => ({
+    loc: front,
+    text: 'Original A\nOriginal B\nBirch\nCedar',
+    lines: [obsLine({ loc: front }), obsLine({ loc: back }), first.line, second.line],
+    truncated: false,
+  }));
+  render(
+    withSession(
+      <CorrectionComparison ready selected={first} visible={[first, second]} asOf={undefined} />,
+      client,
+    ),
+  );
+  await user.click(screen.getByRole('button', { name: 'Compare corrections' }));
+  const other = await screen.findByRole('combobox', { name: 'Second correction' });
+  await user.selectOptions(other, within(other).getByRole('option', { name: /Cedar/ }));
+  const result = await screen.findByRole('region', { name: 'Correction comparison' });
+  await within(result).findByText(message, { exact: false });
+  if (scenario !== 'separate')
+    expect(result).not.toHaveTextContent('No shared observation in these chains.');
+  if (scenario === 'multiple') {
+    expect(result).toHaveTextContent('multiple roots');
+    expect(within(result).getAllByRole('link', { name: /Original/ })).toHaveLength(2);
+  }
 });

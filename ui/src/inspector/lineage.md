@@ -6,10 +6,12 @@ drawer, open **Compare corrections**. Tab through **First correction** and
 **Second correction** and choose a different line in each. If you selected a
 correction, it starts in the first box. At an original observation, choose both.
 
-The choices include visible corrections in this note and replacements of the
-selected line, including further corrections in other readable notes of the same
-vault. For a fork across notes, start at the fork. To see lines that held on a
-particular day, set **As of** before comparing. **Now** lists the whole history.
+The choices include visible corrections in this note and corrections connected
+to the selected line in readable notes of the same vault. For a fork across
+notes, start at the fork or on either branch. To see lines that held on a
+particular day, set **As of** before comparing. The search can pass through
+an ended observation to find a competing correction that still held that day.
+**Now** lists the whole history.
 
 **Last shared observation** links to the most recent common line by replacement
 order. Each side links to the correction and any intermediate lines leading back

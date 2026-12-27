@@ -167,7 +167,7 @@ export function NoteInspector({
   // Never reuse a reading after a refusal, even while another refresh is in
   // flight. A successful read supplies a new snapshot.
   const [unavailable, setUnavailable] = useState<typeof query.reads>();
-  const failure = query.refreshError;
+  const failure = query.refreshError ?? query.error;
   const denied =
     failure && failure.code !== 'network' && failure.status !== 429 && failure.status < 500;
   if (unavailable !== query.reads && (denied || unavailable)) {
@@ -709,7 +709,7 @@ export function NoteInspector({
                   selected={current}
                   visible={observations}
                   asOf={asOf}
-                  ready={whole && complete(note, query.reads)}
+                  ready={complete(note, query.reads)}
                   unavailable={unavailable === query.reads}
                   stale={!!failure}
                 />

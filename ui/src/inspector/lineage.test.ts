@@ -99,14 +99,15 @@ it('does not read unresolved pointers or disclose failed choices, and keeps read
   const selected = row('root');
   const visible = row('visible', 'root');
   selected.line.superseded_by = [row('hidden').line.loc, visible.line.loc];
-  const api = server(visible);
+  const api = server(visible, selected);
   const choicesRead = await choices(api, selected, [selected], undefined, signal);
   expect(choicesRead.stopped).toBe('incomplete');
   expect([...choicesRead.found.keys()]).toEqual([identity(visible)]);
+  expect(api.calls.map((call) => call.args['note'])).toEqual(['hidden', 'visible', 'root']);
   const missing = row('other', 'hidden');
   for (const pointer of missing.line.pointers) pointer.resolved = false;
   expect(await compare(api, missing, visible, signal)).toEqual({ stopped: 'incomplete' });
-  expect(api.calls).toHaveLength(2);
+  expect(api.calls).toHaveLength(3);
 });
 
 it('does not infer a negative answer from a denied, stale, partial or wrong-vault read', async () => {
@@ -150,4 +151,29 @@ it('cancels choice discovery without reporting a traversal limit', async () => {
   const result = await choices(api, first, [first], undefined, controller.signal);
   expect(result.stopped).toBe('incomplete');
   expect(api.calls).toHaveLength(0);
+});
+
+it('discovers a sibling across notes through an ended fork and an ended intermediate', async () => {
+  const fork = row('Alder');
+  const earlier = row('Earlier', 'Alder');
+  const first = row('Birch', 'Earlier');
+  const second = row('Cedar', 'Alder');
+  const later = row('Later', 'Birch');
+  fork.line.valid = { from: '2026-01-12', to: '2026-04-06' };
+  earlier.line.valid = { from: '2026-04-06', to: '2026-04-07' };
+  first.line.valid = { from: '2026-04-07', to: '2026-06-01' };
+  second.line.valid = { from: '2026-04-06' };
+  later.line.valid = { from: '2026-06-01' };
+  fork.line.superseded_by = [earlier.line.loc, second.line.loc];
+  earlier.line.superseded_by = [first.line.loc];
+  first.line.superseded_by = [later.line.loc];
+  const api = server(fork, earlier, first, second, later);
+  const result = await choices(api, first, [first], '2026-04-20', signal);
+  expect(result.stopped).toBeUndefined();
+  expect([...result.found.keys()]).toEqual([identity(first), identity(second)]);
+  expect(await compare(api, first, second, signal)).toMatchObject({
+    shared: [fork],
+    left: [earlier],
+    right: [],
+  });
 });

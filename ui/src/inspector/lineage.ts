@@ -1,7 +1,7 @@
 // One comparison, never a cache across viewers or revisions. A pointer is a
 // title in the writer's vault. Only read can turn that title into a note path.
 import type { ApiClient } from '../api/client';
-import type { NoteLoc, ReadArgs, ReadResult } from '../api/generated';
+import type { NoteLoc, ObsLine, Pointer, ReadArgs, ReadResult } from '../api/generated';
 import { holdsOn, rawLine, type NoteRow } from '../provenance';
 
 export type Observation = Pick<Extract<NoteRow, { kind: 'observation' }>, 'line' | 'raw'>;
@@ -35,9 +35,17 @@ function reader(api: ApiClient, start: Observation, signal: AbortSignal, other?:
   let requests = 0;
 
   // Bound both wide forks (including duplicate pointers) and long notes.
-  return async (target: string, id: string, exact?: NoteLoc): Promise<Observation> => {
+  return async (edge: Pointer | NoteLoc): Promise<Observation> => {
     if (++edges > LIMIT) throw new Stopped('limit');
-    if (!id || !target || (exact && (exact.cut || exact.vault !== vault))) {
+    const exact = 'note' in edge ? edge : undefined;
+    const target = 'target' in edge ? edge.target : edge.note;
+    const id = edge.line_id;
+    if (
+      !id ||
+      !target ||
+      edge.cut ||
+      ('resolved' in edge ? !edge.resolved : edge.vault !== vault)
+    ) {
       throw new Stopped('incomplete');
     }
     let path = exact?.note;
@@ -104,8 +112,15 @@ export function visibleCorrections(visible: Observation[]) {
   return found;
 }
 
-// Include a fork whose replacements are in other notes. Do not offer a
-// superseded_by location until the caller has read the observation itself.
+// A fork can already have ended on the day shown. Walk both ways for
+// discovery only. The trace itself goes exclusively from child to parent.
+function* neighbors(line: ObsLine) {
+  for (const p of line.pointers) {
+    if (p.type === 'supersedes') yield p;
+  }
+  yield* line.superseded_by ?? [];
+}
+
 export async function choices(
   api: ApiClient,
   selected: Observation,
@@ -118,13 +133,14 @@ export async function choices(
   const queue = new Map([[identity(selected), selected]]);
   let stopped: Stop | undefined;
   for (const { line } of queue.values()) {
-    for (const loc of line.superseded_by ?? []) {
+    for (const edge of neighbors(line)) {
       try {
-        const next = await load(loc.note, loc.line_id ?? '', loc);
-        if (!correction(next)) throw new Stopped('incomplete');
+        const next = await load(edge);
+        if ('note' in edge && !correction(next)) throw new Stopped('incomplete');
         const key = identity(next);
+        if (queue.has(key)) continue;
         queue.set(key, next);
-        if (!asOf || holdsOn(next.line, asOf)) found.set(key, next);
+        if (correction(next) && (!asOf || holdsOn(next.line, asOf))) found.set(key, next);
       } catch (error) {
         if (signal.aborted) return { found, stopped: 'incomplete' as const };
         if (error instanceof Stopped && error.reason === 'limit') {
@@ -171,8 +187,7 @@ export async function compare(
     for (const p of row.line.pointers) {
       if (p.cut) throw new Stopped('incomplete');
       if (p.type !== 'supersedes') continue;
-      if (!p.resolved) throw new Stopped('incomplete');
-      const parent = await load(p.target, p.line_id);
+      const parent = await load(p);
       above.add(await visit(parent));
     }
     if (!above.size && correction(row)) throw new Stopped('incomplete');
