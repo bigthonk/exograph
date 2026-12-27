@@ -321,7 +321,7 @@ it('keeps a backup citation, restores shared support and omits only affected obs
   expect(preview()).not.toMatch(/private|会議|page 42|cursor|ada|By |\[2\]/);
   await user.click(shared);
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(preview()).not.toContain('Evidence omitted');
+  expect(preview()).not.toMatch(/evidence omitted/i);
   await user.click(shared);
   await user.click(omit());
   expect(second).not.toBeChecked();
@@ -351,7 +351,7 @@ it.each([
   expect(screen.getByRole('checkbox', { name: /Check the volume/ })).toBeChecked();
   expect(screen.getByText(summary)).toBeVisible();
   expect(preview()).toContain(summary);
-  expect(preview()).not.toMatch(/Evidence omitted|private|scout|missing.md|Rehearse/);
+  expect(preview()).not.toMatch(/evidence omitted|private|scout|missing.md|Rehearse/i);
 });
 
 it('does not report a change when the server could not be reached to check the copy', async () => {

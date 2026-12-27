@@ -22,9 +22,10 @@ none of those details. To send selected observations as text instead, use the sa
    byte count update with each choice. A line you keep says **Some evidence omitted** if
    another reference remains, or **Evidence omitted · No citation included** if you removed
    the last one. Both labels travel with the copy and name no excluded source.
-   **Apply changes** updates the selection. **Cancel changes** restores the exact preview
-   from before the review. Neither copies anything. To drop all lines that lost their last
-   citation at once, use **Omit unsupported observations** outside the review.
+   **Copy handoff** stays disabled during review. **Apply changes** updates the selection.
+   **Cancel changes** restores the exact preview from before the review. Neither copies
+   anything. To drop all lines that lost their last citation at once, use
+   **Omit unsupported observations** outside the review.
 5. Read the entire plain text and press **Copy handoff**. The button rechecks the project, note
    and access, then passes the exact preview string to the clipboard. If the browser refuses the
    clipboard, the text can be selected by hand. **Back to pictures** discards the draft.
