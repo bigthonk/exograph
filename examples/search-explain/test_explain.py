@@ -120,16 +120,21 @@ class Incomplete(unittest.TestCase):
                 with self.assertRaises(explain.Unavailable):
                     explain.explain(server, search, self.ref, refine=True)
 
-    def test_hit_before_page_end_is_ambiguous(self):
+    def test_first_hit_is_ambiguous_with_more_hits_on_this_or_the_next_page(self):
         hit = dict(loc=self.loc, scope="notes", score=1)
-        more = dict(self.page, hits=[hit], more=True, cursor="next")
-        server = Mock()
-        server.call.side_effect = [(True, b, 0) for b in [self.read, self.page, more, self.read]]
-        report = explain.explain(server, dict(self.search, query="blue?"), self.ref,
-                                 refine=True, checksum=self.loc["checksum"])
-        row, = retries(report)
-        self.assertEqual(row["rank"], 1)
-        self.assertTrue(row["ambiguous"])
+        other = dict(hit, loc=dict(self.loc, lines=[2, 2]))
+        for page in [dict(self.page, hits=[hit], more=True, cursor="next"),
+                     dict(self.page, hits=[hit, other])]:
+            with self.subTest(page=page):
+                server = Mock()
+                server.call.side_effect = [(True, b, 0) for b in
+                                           [self.read, self.page, page, self.read]]
+                report = explain.explain(server, dict(self.search, query="blue?"), self.ref,
+                                         refine=True, checksum=self.loc["checksum"])
+                row, = retries(report)
+                self.assertEqual(row["rank"], 1)
+                self.assertEqual(row["hits_seen"], len(page["hits"]))
+                self.assertTrue(row["ambiguous"])
 
 
 class Workflow(unittest.TestCase):

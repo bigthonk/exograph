@@ -69,9 +69,9 @@ date. It never writes a vocabulary entry.
   check. Both `miss` and `unknown` have a null rank. `page` is the last
   page checked and `hits_seen` counts hits through that page.
 
-The script tries up to eight word fragments from the original query with
-punctuation replaced by spaces, then up to four opening words from the
-readable line, skipping a simple category and effective date. It considers
+The script joins up to eight runs of letters, digits and underscores from
+the original query with spaces. It then tries up to four opening words from
+the readable line, skipping a simple category and effective date. It considers
 only the first 240 characters of each input and skips empty, identical and
 repeated queries. This can split names or miss useful wording. Each of the two
 retries gets at most two pages. Including ten original pages and two reads,
