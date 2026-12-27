@@ -1,6 +1,63 @@
 # Architecture: the system as built
 
-This file describes Exograph as the code stands. `docs/CONTRACT.md` and the files in
+## Portable Rust storage
+
+**Exograph 0.2.0 uses file-based indexes under `index/rattle-v1/`.** Both
+implementations are Rust. Check `exograph --version` on the executable your
+client starts, then match it to the [release build](../.github/workflows/release.yml).
+
+| Implementation | Where to look | Role |
+|---|---|---|
+| Portable Rust | [Cargo workspace](../rattle/rust/Cargo.toml) | Builds the distributed 0.2.0 binary |
+| Original Rust | [Root manifest](../Cargo.toml) and [source](../src/) | Frozen comparison implementation with bundled SQLite |
+| Native Rattle | [Native sources](../rattle/rt/) | Separate implementation for verification and comparison |
+
+The portable engine reads Markdown vaults and repository mirrors. Its
+[store](../rattle/rust/crates/exo_tools/src/store.rs) maintains these files
+relative to the root.
+
+| Path | Purpose |
+|---|---|
+| `index/rattle-v1/vault/index` and `index/rattle-v1/vault/stamp` | Encoded notes and the file metadata and digests used to check freshness |
+| `index/rattle-v1/repos/` | Repository state, cached facts, per-ref graph, history and text search data |
+| `index/rattle-v1/sync.lock` | Local indexer lease |
+| `index/events-v1.rattle` | [Recent activity](../rattle/rust/crates/exo_cli/src/events/store.rs), separate from vault history |
+
+A [session](../rattle/rust/crates/exo_tools/src/notes.rs) checks the notes
+against the saved index and can rebuild in memory. A new session still reads
+the notes to verify checksums. Copying an index alone cannot restore a vault.
+Leave the index directory in place while the server runs. Removing it can
+remove a live lease and discard recent activity.
+Keep the vault files, author records, write logs, Git history and configuration
+when moving a root. See the [upgrade instructions](GUIDE.md#install).
+
+The [write path](../rattle/rust/crates/exo_write/NOTES.md) uses a separate
+root write lock. It records the write in the log before replacing the note
+by rename. [Hosted Git commits](../rattle/rust/crates/exo_tools/src/commits.rs)
+batch writes on a timer. A Git commit can lag behind the note on disk.
+
+An upgraded root may still contain `index/catalog-v1.sqlite` and `index/shards/`.
+The [portable store](../rattle/rust/crates/exo_tools/NOTES.md) leaves those
+files alone. Their presence cannot tell you which binary is running. To check
+the current layout, use an empty temporary root with the 0.2.0 binary.
+
+```sh
+example=$(mktemp -d) || exit 1
+exograph init --root "$example/root" --name sample --org sample --no-clients
+exograph sync --root "$example/root"
+find "$example/root/index" -type f
+```
+
+Expect `rattle-v1/sync.lock`, `rattle-v1/vault/index` and `rattle-v1/vault/stamp`
+under `index/`. This example leaves the temporary root for inspection.
+
+## Frozen original Rust implementation
+
+**All sections below describe the original root package.** Its SQL tables,
+module paths and lock names are historical reference material for comparisons.
+For the distributed 0.2.0 build use [portable Rust storage](#portable-rust-storage).
+
+For the original, `docs/CONTRACT.md` and the files in
 `docs/contract/` are the specification, cited below as "contract 7.3"; where this file
 and the contract differ, the contract holds. The research behind the design, written
 before the build, is archived in `docs/archive/2026-11-design-research.md`.
@@ -28,7 +85,7 @@ A root is a directory with an `exograph.toml` (contract 1 and 7.2).
 │           └── writes/<YYYY-MM>/<session>.jsonl    the write log, append-only
 ├── credentials/      STATE. One file per credential, holding a hash of its token
 ├── mirrors/          TRUTH, re-fetchable. One bare repository per [[repo]] of the config
-└── index/            DERIVED. `rm -rf index/` is always safe
+└── index/            DERIVED. Original engine layout only
     ├── lease.lock                                  held by the one process that indexes
     ├── catalog-v1.sqlite                           one per root
     └── shards/<repository id>-v1.sqlite            one per repository
@@ -148,7 +205,7 @@ client cannot add to it.
 
 ## The index
 
-Apart from the lease file, everything under `index/` is SQLite, built by
+In the frozen original, apart from the lease file, everything under `index/` is SQLite, built by
 `src/store/indexer.rs` (contract 0 and 2; the DDL is in `docs/contract/`).
 
 | File | Holds | Built from |

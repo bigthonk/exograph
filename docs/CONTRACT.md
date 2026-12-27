@@ -1,5 +1,13 @@
 # Exograph contract, version 2
 
+> **Implementation note for 0.2.0.** The SQL files and physical index layout
+> below describe the original Rust engine. The portable release uses
+> [file-based indexes](ARCHITECTURE.md#portable-rust-storage) and implements
+> [hosted commits](../rattle/rust/crates/exo_tools/src/commits.rs).
+> Keep the index directory in place while a portable server runs. It contains
+> the active indexer lock and recent activity.
+> This [clarification](decisions/2026-12-27-portable-storage.md) changes no contract rule.
+
 **Status: frozen at version 2 on 2026-12-05** (`docs/decisions/2026-12-05-contract-v2-frozen.md`).
 The contract is this file together with the files in `docs/contract/`. Any change
 needs a decision note in `docs/decisions/`. `KICKOFF.md` governs. The reasons behind each
