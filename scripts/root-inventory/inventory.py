@@ -211,12 +211,10 @@ def read_text(folder, name):
 def derived_notes(folder, prefix=""):
     # Walk the selected vault, never a path supplied by a log or a wiki link.
     for name in sorted(os.listdir(folder)):
-        if not prefix and name == "sources":
-            continue
         info = os.stat(name, dir_fd=folder, follow_symlinks=False)
         require(not stat.S_ISLNK(info.st_mode))
         if stat.S_ISDIR(info.st_mode):
-            if name.startswith("."):
+            if name.startswith(".") or (not prefix and name == "sources"):
                 continue
             require("\\" not in name)
             with directory(name, folder) as child:

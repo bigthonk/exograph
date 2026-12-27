@@ -112,13 +112,13 @@ class Inventory(unittest.TestCase):
         self.log.unlink()
         return old, self.main, alias
 
-    def append(self, root, n, note, line, interrupted=False):
+    def append(self, root, n, note, line, interrupted=False, author="8f5c015b"):
         path = root / "vaults/org" / note
         before = path.read_bytes() if path.exists() else b""
         lines = [line] if isinstance(line, str) else line
         after = before + ("\n".join(lines) + "\n").encode()
         entry = dict(v=1, vault="org", id=f"{SESSION}.{n}", session=SESSION,
-                     author="8f5c015b", time=f"2026-12-11T00:00:{n:02}Z",
+                     author=author, time=f"2026-12-11T00:00:{n:02}Z",
                      note=note, lines=lines, served={"notes": [SECRET + "-unrelated"]},
                      before="sha256:" + hashlib.sha256(before).hexdigest() if before else None,
                      after="sha256:" + hashlib.sha256(after).hexdigest())
@@ -168,6 +168,32 @@ class Inventory(unittest.TestCase):
                     plan.unlink()
                 self.assertFalse(plan.exists())
         self.assertEqual(trees(), unchanged)
+
+    def test_preview_legacy_author_and_citation_dates(self):
+        old, current, alias = roots = self.recovery_pair()
+        # The v1 record and independently published ID from contract 5.1.
+        record = old / "vaults/org/.exograph/authors/015ee0e9.md"
+        record.write_text("---\ntype: author\nid: 015ee0e9\nkind: ai\nprincipal: alex\n"
+                          "agent: claude-code\nmodel: anthropic/claude-fable-5-2\n"
+                          "model_trust: client-reported\nharness: claude-code 2.1.332\n"
+                          "harness_trust: client-reported\ncreated: 2026-11-30\n---\n")
+        stamp = STAMP.replace("alice@8f5c015b", "claude-code@015ee0e9")
+        for n, at in enumerate(("2026", "2026-11", "2026-11-30", "2026-13"), 1):
+            line = "- [fact] ferry" + stamp.replace("m2", at)
+            self.append(old, n, f"trip{n}.md", line, author="015ee0e9")
+            after = self.snapshot("after", roots, notes=True)
+            if n == 4:
+                self.assertEqual(self.preview(after, alias, current, n, code=1)["state"],
+                                 "incomplete_provenance")
+            else:
+                self.assertEqual(self.preview(after, alias, current, n)["state"], "missing")
+                plan = self.home / "plan"
+                self.assertEqual(json.loads(plan.read_text())["source"]["lines"], [line])
+                plan.unlink()
+        record.write_text(record.read_text().replace("alex", "bob"))
+        after = self.snapshot("broken", roots, notes=True)
+        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"],
+                         "incomplete_provenance")
 
     def test_preview_blocks_drift_and_incomplete_inputs(self):
         old, current, alias = roots = self.recovery_pair()
@@ -266,6 +292,10 @@ class Inventory(unittest.TestCase):
                      "--current", "2", "--root", old, "--root", current,
                      "--attempt", "1", "--plan", alias / "plan", code=2)
         self.assertFalse((old / "plan").exists())
+        sources = current / "vaults/org/sources"
+        sources.symlink_to(outside)
+        self.snapshot("linked-sources", roots, notes=True, code=1)
+        sources.unlink()
         link = current / "vaults/org/bad.md"
         link.symlink_to(outside / "ignored.md")
         self.snapshot("unsafe", roots, notes=True, code=1)
@@ -605,9 +635,9 @@ class Inventory(unittest.TestCase):
         before = self.snapshot("before", [root, clone])
         args.update(note="later.md", title="Later")
         args["observations"][0]["text"] = SECRET + " after switch"
-        subprocess.run([binary, "call", "--root", root, "--as", "person:alice",
-                        "note_append", json.dumps(args)], env=env, cwd=self.home,
-                       capture_output=True, check=True)
+        receipt = subprocess.run([binary, "call", "--root", root, "--as", "person:alice",
+                                  "note_append", json.dumps(args)], env=env, cwd=self.home,
+                                 capture_output=True, check=True)
         after = self.snapshot("after", [root, clone])
         report = self.changes(before, after)
         self.assertEqual(len(report["old"]["new_only"]), 1)
@@ -618,6 +648,17 @@ class Inventory(unittest.TestCase):
         source = json.loads((self.home / "plan").read_text())["source"]
         self.assertIn(SECRET + " after switch", source["lines"][0])
         self.assertIn("unsourced - owner fiat, Test fixture", source["lines"][0])
+        pointer = json.loads(receipt.stdout)["written"][0]["line_id"]
+        self.assertEqual(source["line_ids"], [pointer])
+        (self.home / "plan").unlink()
+        args.update(note="correction.md", title="Correction")
+        args["observations"][0].update(category="supersedes", text=f"Updated [[Later#^{pointer}]]")
+        subprocess.run([binary, "call", "--root", clone, "--as", "person:alice",
+                        "note_append", json.dumps(args)], env=env, cwd=self.home,
+                       capture_output=True, check=True)
+        corrected = self.snapshot("corrected", [root, clone], notes=True)
+        self.assertEqual(self.preview(corrected, root, clone, attempt)["state"], "contradicted")
+        self.assertFalse((self.home / "plan").exists())
 
 
 if __name__ == "__main__":

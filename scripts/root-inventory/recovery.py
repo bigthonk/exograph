@@ -14,7 +14,7 @@ def checksum(text):
 
 
 def author_name(record, identifier):
-    """Check the simple, server-written v2 author form (contract 7.5)."""
+    """Check simple server-written author records (contract 5.1 and 7.5)."""
     lines = record.splitlines()
     if not lines or lines[0] != "---" or lines[-1] != "---":
         return None
@@ -24,8 +24,26 @@ def author_name(record, identifier):
         if not separator or key in fields:
             return None
         fields[key] = value
-    keys = ["kind", "chain", "owners", "identity_trust", "model", "model_trust",
-            "harness", "harness_trust"]
+    if (fields.get("type") != "author" or fields.get("id") != identifier
+            or fields.get("kind") not in ("human", "ai", "mixed", "unknown")):
+        return None
+    if "chain" in fields:
+        actor = fields.get("actor", "")
+        if ("principal" in fields or "agent" in fields
+                or fields.get("identity_trust") not in ("local", "credential")
+                or fields["chain"].split(" > ")[-1] != actor
+                or not actor.startswith(("agent:", "person:"))):
+            return None
+        name = actor.partition(":")[2]
+        version = 2
+        keys = ["kind", "chain", "owners", "identity_trust"]
+    else:
+        if not fields.get("principal") or not fields.get("agent") or "salt" in fields:
+            return None
+        name = fields["agent"]
+        version = 1
+        keys = ["kind", "principal", "agent"]
+    keys.extend(["model", "model_trust", "harness", "harness_trust"])
     if "salt" in fields:
         if not re.fullmatch("[a-f0-9]{16}", fields["salt"]):
             return None
@@ -33,19 +51,12 @@ def author_name(record, identifier):
     for key in ("model", "harness"):
         if key in fields and fields.get(key + "_trust") not in ("configured", "client-reported"):
             return None
-    block = "exograph-author/2\n" + "".join(f"{k}={fields.get(k, '')}\n" for k in keys)
-    actor = fields.get("actor", "")
-    if (fields.get("type") == "author" and fields.get("id") == identifier == sha(block)[:8]
-            and fields.get("identity_trust") in ("local", "credential")
-            and fields.get("kind") in ("human", "ai", "mixed", "unknown")
-            and fields.get("chain", "").split(" > ")[-1] == actor
-            and actor.startswith(("agent:", "person:"))):
-        return actor.partition(":")[2]
-    return None
+    block = f"exograph-author/{version}\n" + "".join(f"{k}={fields.get(k, '')}\n" for k in keys)
+    return name if sha(block)[:8] == identifier else None
 
 
 def observations(text):
-    """Exclude frontmatter and fenced examples as in exo_vault::parse."""
+    """Select observation candidates outside frontmatter and fenced examples."""
     lines = text.split("\n")
     if lines[0].lstrip("\ufeff").rstrip() == "---":
         for i, line in enumerate(lines[1:], 1):
@@ -68,9 +79,14 @@ def observations(text):
 
 STAMP = re.compile(r" #(stated|inferred|hunch) \(by:([a-z0-9][a-zA-Z0-9-]*)@"
                    r"([a-f0-9]{8}) (\d{4}-\d\d-\d\d)\)")
-SOURCE = re.compile(r" src:\[\[([^\[\]|]+)\]\](?: @m[0-9]+| @(\d{4}-\d\d-\d\d)| p\.[0-9]+)?")
+SOURCE = re.compile(r" src:\[\[([^\[\]|]+)\]\](?: @m[0-9]+| @(\d{4}(?:-\d\d){0,2})| p\.[0-9]+)?")
 ANCHOR = re.compile(r"(?:^|\s)code://[^\s@]+@(?:[0-9a-f]{40}|[0-9a-f]{64})(?=\s|$)")
 POINTER = re.compile(r"#\^([0-9a-f]{12})\s*(?:\||\]\])")
+
+
+def check_date(value):
+    # Fill only the absent components of a year or month for calendar validation.
+    date.fromisoformat((value + "-01-01")[:10])
 
 
 def complete(line, name, identifier):
@@ -89,7 +105,7 @@ def complete(line, name, identifier):
     try:
         date.fromisoformat(stamp[4])
         if observed := re.search(r" \((\d{4}(?:-\d\d){0,2})\)$", evidence):
-            date.fromisoformat((observed[1] + "-01-01")[:10])
+            check_date(observed[1])
             evidence = evidence[:observed.start()]
         if not evidence:
             return bool(ANCHOR.search(text))
@@ -100,7 +116,7 @@ def complete(line, name, identifier):
             if not match[1].strip():
                 return False
             if match[2]:
-                date.fromisoformat(match[2])
+                check_date(match[2])
             pos = match.end()
         return pos == len(evidence)
     except ValueError:

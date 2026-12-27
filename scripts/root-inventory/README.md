@@ -206,9 +206,10 @@ The preview is deliberately narrow.
   and code fences. An absent source file, ambiguous retry, mixed relation
   write or missing destination file with logged history can withhold a plan.
 - It supports canonical observation lines and simple server-written version
-  2 author records. It checks the author ID against the record, a matching
+  1 and 2 author records. It checks the author ID against the record, a matching
   stamp and provenance, and a source citation, full code pin or explicit
-  owner-fiat explanation. It neither opens nor verifies citation targets.
+  owner-fiat explanation. Citation dates may specify a year, month or day.
+  It neither opens nor verifies citation targets.
   It omits read sets, credentials and client settings from the plan.
 - It compares literal claims before their attribution. It checks explicit
   correction pointers by ID across derived notes regardless of title or
