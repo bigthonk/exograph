@@ -23,6 +23,14 @@ from mcp_http import Client, Exchange, Failure  # noqa: E402
 NOTE = {"vault": VAULT, "note": "decisions/berth.md"}
 DECISION = "Assign the ferry to berth nine."
 WAIT = 15
+EXPECTED = {
+    "blind": ("duplicate", [1, 2, 2]),
+    "lost": ("found", [1, 1, 1]),
+    "before": ("saved", [0, 1, 1]),
+    "identical": ("found", [2, 2, 2]),
+    "ambiguous": ("abstain", [2, 2, 2]),
+    "denied": ("abstain", [1, 1, 1]),
+}
 
 
 def require(condition):
@@ -174,9 +182,13 @@ def recover(client, prior, blind):
         return "abstain", None
 
 
-def rebuild(root):
+def stop(root):
     root.process.terminate()
     require(root.process.wait(STOP) == 0)
+
+
+def rebuild(root):
+    stop(root)
     shutil.rmtree(Path(root.root, "index"))
     subprocess.run([root.binary, "sync", "--root", root.root, "--no-fetch"],
                    env=root.env, capture_output=True, check=True, timeout=WAIT)
@@ -200,9 +212,11 @@ def scenario(binary, case, finding):
                 writer.tool("note_append", append(DECISION, expected_checksum=current))
 
         if case == "denied":
+            stop(root)
             config = Path(root.root, "exograph.toml")
             config.write_text(config.read_text().replace(
                 '[people.ben]\nteams = ["smoke"]', '[people.ben]\nteams = []'))
+            endpoint = root.serve()
 
         # Only the fixture sees the measurements. Do not give B a handoff out of scope.
         with session(endpoint, tokens, "A") as (observer, _):
@@ -248,12 +262,18 @@ def main():
         attempt = evidence(args)
         finding = f"Investigation {attempt} counted 1, 2, 2. Check before retrying."
         report = {"evidence": attempt}
-        for case in ("blind", "lost", "before", "identical", "ambiguous", "denied"):
+        for case, expected in EXPECTED.items():
             day = datetime.now(UTC).date()
-            report[case] = scenario(args.binary.resolve(), case, finding)
+            row = scenario(args.binary.resolve(), case, finding)
             if case == "identical" and day != datetime.now(UTC).date():
                 # The server stamps each line with its UTC day. Repeat on a new root.
-                report[case] = scenario(args.binary.resolve(), case, finding)
+                row = scenario(args.binary.resolve(), case, finding)
+            require((row["action"], row["counts"]) == expected)
+            require((row["citation"] is None) == (row["action"] == "abstain"))
+            if case == "identical":
+                require(row["prior"]["line_id"] == row["citation"]["line_id"]
+                        and row["prior"]["write_id"] != row["citation"]["write_id"])
+            report[case] = row
         print(json.dumps(report, indent=2))
     except (Failure, OSError, ValueError, KeyError, TypeError, IndexError,
             AttributeError, subprocess.SubprocessError, http.client.HTTPException):

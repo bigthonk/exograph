@@ -96,13 +96,19 @@ without a conclusion. B never gets the relay's receipt.
 | ambiguous | 2, 2, 2 | Abstained on two new matches |
 | denied | 1, 1, 1 | Abstained after losing team access |
 
-The counts come from independent authorized reads by the fixture, including
-the denied case. They exclude the finding. The last read follows a clean
+The counts come from independent authorized reads by the fixture and
+exclude the finding. For the denied case, the fixture stops the server,
+removes B from the team and restarts it before B connects. The last read follows a clean
 stop, deletion of `index/`, offline `sync --no-fetch` and restart. The
 fixture checks the checksum and all citations across the rebuild. A citation
 names the vault, note, line ID and write ID. Identical lines can share a
 line ID. A null citation means unknown, never evidence of zero copies.
-An unverified measurement or missing accepted result exits nonzero.
+An unverified measurement, missing accepted result or any difference from
+the table exits nonzero.
+
+Run `python3 -B examples/investigations/test_hosted.py` to check all six
+cases. Without `EXOGRAPH_BIN`, the tests build the portable binary with
+Cargo, which may need network access to download build dependencies.
 
 This tests one fixed observation format, sequential writes and trusted
 synthetic inputs. Keep this example separate from real vaults. It has no

@@ -1,5 +1,6 @@
 """Controls for the hosted follow-up to an accepted investigation."""
 
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -14,11 +15,35 @@ import hosted
 import investigate
 from mcp_http import ToolError
 
-BINARY = os.environ.get("EXOGRAPH_BIN")
 HERE = Path(__file__).resolve().parent
 
 
+@cache
+def binary():
+    if supplied := os.environ.get("EXOGRAPH_BIN"):
+        return Path(supplied).resolve()
+    build = subprocess.run(
+        ["cargo", "build", "--manifest-path", "rattle/rust/Cargo.toml", "--locked",
+         "-p", "exograph", "--message-format=json-render-diagnostics"],
+        cwd=HERE.parents[1], stdout=subprocess.PIPE, text=True, check=True)
+    for artifact in map(json.loads, build.stdout.splitlines()):
+        if artifact.get("executable") and artifact["target"]["name"] == "exograph":
+            return Path(artifact["executable"])
+    raise RuntimeError("Cargo did not report the portable binary")
+
+
 class Recovery(unittest.TestCase):
+    def test_command_rejects_unexpected_action_or_counts(self):
+        for action, counts in (("abstain", [1, 2, 2]), ("duplicate", [1, 1, 1])):
+            row = dict(action=action, counts=counts, citation=None if action == "abstain" else {})
+            with (patch.object(sys, "argv", ["hosted.py", "--state", ".", "--binary", "test"]),
+                  patch.dict(hosted.EXPECTED, {"blind": ("duplicate", [1, 2, 2])}, clear=True),
+                  patch.object(hosted, "evidence", return_value="attempt"),
+                  patch.object(hosted, "scenario", return_value=row),
+                  patch("sys.stderr"), patch("sys.stdout"), self.assertRaises(SystemExit) as error):
+                hosted.main()
+            self.assertEqual(error.exception.code, 1)
+
     def test_incomplete_or_inaccessible_is_not_zero(self):
         for body in ({}, {"truncated": True}, {"loc": hosted.NOTE, "lines": []}):
             client = Mock()
@@ -47,10 +72,12 @@ class Recovery(unittest.TestCase):
         new = {"write_id": "111111111111.3"}
         with patch.object(hosted, "inspect", return_value=("changed", old + [new])):
             self.assertEqual(hosted.recover(Mock(), prior, False), ("found", new))
+        skipped = {"write_id": "111111111111.4"}
+        with patch.object(hosted, "inspect", return_value=("changed", old + [skipped])):
+            self.assertEqual(hosted.recover(Mock(), prior, False), ("abstain", None))
 
-    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for the hosted fixture")
     def test_refused_write_and_incomplete_reads(self):
-        root = hosted.LocalRoot(BINARY)
+        root = hosted.LocalRoot(str(binary()))
         self.addCleanup(root.remove)
         endpoint, tokens = root.start()
         with hosted.session(endpoint, tokens, "A") as (writer, _):
@@ -69,11 +96,10 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(hosted.recover(client, prior, False), ("abstain", None))
                 client.tool.assert_called_once_with("read", dict(hosted.NOTE, verbosity="detailed"))
 
-    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for the hosted fixture")
     def test_fresh_receiver(self):
         with tempfile.TemporaryDirectory() as home:
             (Path(home) / ".lock").touch()
-            args = SimpleNamespace(state=Path(home), binary=Path(BINARY).resolve(),
+            args = SimpleNamespace(state=Path(home), binary=binary(),
                                    records=HERE / "records.json", command="read")
 
             def run():
