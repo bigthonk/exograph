@@ -41,6 +41,14 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(before, {p: p.read_bytes() for p in self.home.iterdir()})
         return result
 
+    def test_invalid_flag_is_a_usage_error(self):
+        run = subprocess.run([sys.executable, "-I", HERE / "evaluate.py", "--bogus"],
+                             cwd=self.home, env={"HOME": str(self.home)},
+                             text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("--bogus", run.stderr)
+
     def test_cedar(self):
         result = self.run_case()
         self.assertEqual(result["reviewer"], "agent:reader")
@@ -133,6 +141,10 @@ class PolicyTest(unittest.TestCase):
         self.case["participants"].pop()
         self.policy["principals"]["person:dee"]["roles"] = []
         self.assertEqual(self.run_case(status="ineligible")["reason"], "missing_role")
+
+    def test_malformed_required_role_is_not_a_denial(self):
+        self.policy["classes"]["draft"]["role"] = " editor "
+        self.assertEqual(self.run_case(status="hold")["reason"], "invalid_rule")
 
     def test_missing_or_ambiguous_policy(self):
         for bad in (None, {}, "not json", '{"version":"a","version":"b"}'):

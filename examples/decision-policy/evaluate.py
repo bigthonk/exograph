@@ -38,8 +38,12 @@ def text(value):
     return isinstance(value, str) and bool(value.strip()) and not re.search(r"[\ud800-\udfff]", value)
 
 
+def valid_name(value):
+    return text(value) and value == value.strip()
+
+
 def names(values):
-    return (isinstance(values, list) and all(text(v) and v == v.strip() for v in values)
+    return (isinstance(values, list) and all(valid_name(v) for v in values)
             and len(set(values)) == len(values))
 
 
@@ -53,7 +57,7 @@ def directory(policy):
     require(isinstance(policy["classes"], dict), "invalid_classes")
     for name, rule in policy["classes"].items():
         fields(rule, "role human_only", "invalid_rule")
-        require(text(name) and text(rule["role"]) and isinstance(rule["human_only"], bool),
+        require(text(name) and valid_name(rule["role"]) and isinstance(rule["human_only"], bool),
                 "invalid_rule")
 
     require(isinstance(policy["principals"], dict), "invalid_principals")
