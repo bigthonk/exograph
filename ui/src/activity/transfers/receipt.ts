@@ -666,7 +666,7 @@ function parseReceiptObject(
   }
 
   let reported_action: ReportedAction | undefined;
-  if (parsed.reported_action !== undefined && parsed.reported_action !== null) {
+  if (parsed.reported_action !== undefined) {
     if (!isRecord(parsed.reported_action)) {
       return { ok: false, message: '"reported_action" must be an object when provided.' };
     }
@@ -692,7 +692,7 @@ function parseReceiptObject(
   }
 
   let independent_check: IndependentCheck | undefined;
-  if (parsed.independent_check !== undefined && parsed.independent_check !== null) {
+  if (parsed.independent_check !== undefined) {
     if (!isRecord(parsed.independent_check)) {
       return { ok: false, message: '"independent_check" must be an object when provided.' };
     }
@@ -734,7 +734,7 @@ function parseReceiptObject(
   }
 
   let contradictory_outcome: ContradictoryOutcome | undefined;
-  if (parsed.contradictory_outcome !== undefined && parsed.contradictory_outcome !== null) {
+  if (parsed.contradictory_outcome !== undefined) {
     if (!isRecord(parsed.contradictory_outcome)) {
       return { ok: false, message: '"contradictory_outcome" must be an object when provided.' };
     }
@@ -842,7 +842,7 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
   if (UTF8.encode(rawJson).byteLength > MAX_RECEIPT_BYTES) {
     return {
       status: 'invalid',
-      message: 'Receipt JSON exceeds the 64 KB UTF-8 local inspection limit.',
+      message: 'Receipt JSON exceeds the 64 KiB UTF-8 local inspection limit.',
     };
   }
 
@@ -884,7 +884,7 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     return {
       status: 'rejected',
       reason: 'hidden-reference',
-      message: 'Receipt rejected: contains a source reference outside your readable vaults.',
+      message: 'Receipt rejected because a source reference is hidden or inaccessible.',
     };
   }
 

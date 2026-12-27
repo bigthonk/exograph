@@ -114,7 +114,8 @@ receipt.
   `skipped`, or `declined` action stays distinct from full corroboration.
 - **Unverified until corroborated, and self-attestation rejected.** Arbitrary JSON, duplicate
   object keys, invalid calendar dates, invisible formatting characters in identities, or
-  unknown fields are rejected. A self-report alone stays unverified (**Missing independent
+  unknown fields are rejected. Omit absent evidence objects. An explicit `null` is invalid.
+  A self-report alone stays unverified (**Missing independent
   check**, distinct from a failing check). If `independent_check.checker` or
   `provenance.reviewed_by` matches the reporting actor or confirmed transfer receiver
   (including the actor recorded before alias resolution), the overall verdict stays
@@ -125,7 +126,7 @@ receipt.
   was genuinely performed. Explicit `contradictory_outcome` entries are shown in their own
   **Contradictory outcome** section and yield a **Contradicted** verdict.
 - **No live elevation, no uploads, and access boundaries preserved.** Inspection happens
-  purely in browser memory (up to 64 KB UTF-8) with no network calls, uploads, or storage. It
+  purely in browser memory (up to 64 KiB UTF-8) with no network calls, uploads, or storage. It
   never elevates the row’s **Strongest evidence** stage or changes live transfer counts or
   metrics. Unauthorized transfers render no transfer metadata and fail closed. Any receipt
   referencing a vault outside the current viewer’s readable scope is rejected without echoing
@@ -149,13 +150,28 @@ receipt.
   matches a superseded source line still carries the live replacement warning.
 
 ```ts
-import { classifyTransfers, explainGap, explainTransfer, loadTransferInput } from './transfers';
+import {
+  classifyTransfers,
+  explainGap,
+  explainTransfer,
+  inspectReceipt,
+  loadTransferInput,
+} from './transfers';
 
 const input = await loadTransferInput(api, { signal });
 const { transfers, gaps } = classifyTransfers(input, { asOf: '2026-12-03' });
 transfers.map(explainTransfer);
 // "second-assistant cited a line by first-assistant at 2026-12-03T10:05:00Z. This agent had …"
 gaps.map(explainGap);
+
+// On explicit inspection, use the selected transfer and the viewer’s loaded records.
+// The expected task comes from the reviewer. Never take expected values from the receipt.
+const inspection = inspectReceipt(pastedJson, {
+  transfer: selectedTransfer,
+  readable: input.readable,
+  expectedTask,
+  expectedRevision: { sourceLine: sourceLineLocation, destinationChecksum },
+});
 ```
 
 `HANDOFF` in [`fixture.ts`](fixture.ts) is a made-up example to build against, and `story()` there

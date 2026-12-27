@@ -505,15 +505,28 @@ describe('inspectReceipt', () => {
 
   it('flags mismatched line IDs, mismatched checksums, mismatched destinations, and mismatched tasks', () => {
     const transfer = handoffAction();
-
-    const wrongLine = makeReceipt(transfer);
-    wrongLine.citation.line_id = IDS.thursday;
-    const rLine = inspectReceipt(JSON.stringify(wrongLine), {
+    const context = {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
-      expectedRevision,
+      expectedRevision: {
+        sourceLine: HANDOFF.reads
+          ?.flatMap((r) => r.lines ?? [])
+          .find(
+            ({ loc }) =>
+              loc.vault === transfer.source.vault &&
+              loc.note === transfer.source.note &&
+              loc.line_id === transfer.source.line_id,
+          )?.loc,
+      },
+    };
+    expect(inspectReceipt(JSON.stringify(makeReceipt(transfer)), context)).toMatchObject({
+      verdict: 'corroborated',
     });
+
+    const wrongLine = makeReceipt(transfer);
+    wrongLine.citation.line_id = IDS.thursday;
+    const rLine = inspectReceipt(JSON.stringify(wrongLine), context);
     expect(rLine.status).toBe('evaluated');
     if (rLine.status === 'evaluated') {
       expect(rLine.verdict).toBe('mismatch');
@@ -522,12 +535,7 @@ describe('inspectReceipt', () => {
 
     const wrongChecksum = makeReceipt(transfer);
     wrongChecksum.citation.checksum = 'sha256:' + '0'.repeat(64);
-    const rChecksum = inspectReceipt(JSON.stringify(wrongChecksum), {
-      transfer,
-      readable: [VAULT],
-      expectedTask: TASK,
-      expectedRevision,
-    });
+    const rChecksum = inspectReceipt(JSON.stringify(wrongChecksum), context);
     expect(rChecksum.status).toBe('evaluated');
     if (rChecksum.status === 'evaluated') {
       expect(rChecksum.verdict).toBe('mismatch');
@@ -536,12 +544,7 @@ describe('inspectReceipt', () => {
 
     const wrongDest = makeReceipt(transfer);
     if (wrongDest.citation.destination) wrongDest.citation.destination.line_id = IDS.rehearsed;
-    const rDest = inspectReceipt(JSON.stringify(wrongDest), {
-      transfer,
-      readable: [VAULT],
-      expectedTask: TASK,
-      expectedRevision,
-    });
+    const rDest = inspectReceipt(JSON.stringify(wrongDest), context);
     expect(rDest.status).toBe('evaluated');
     if (rDest.status === 'evaluated') {
       expect(rDest.verdict).toBe('mismatch');
@@ -549,12 +552,7 @@ describe('inspectReceipt', () => {
     }
 
     const wrongTask = makeReceipt(transfer, { task: 'Announce Thursday launch' });
-    const rTask = inspectReceipt(JSON.stringify(wrongTask), {
-      transfer,
-      readable: [VAULT],
-      expectedTask: TASK,
-      expectedRevision,
-    });
+    const rTask = inspectReceipt(JSON.stringify(wrongTask), context);
     expect(rTask.status).toBe('evaluated');
     if (rTask.status === 'evaluated') {
       expect(rTask.verdict).toBe('mismatch');
@@ -725,6 +723,7 @@ describe('inspectReceipt', () => {
       expect(result.status).toBe('rejected');
       if (result.status === 'rejected') {
         expect(result.reason).toBe('hidden-reference');
+        expect(result.message).toContain('hidden or inaccessible');
         expect(result.message).not.toContain('team/secret');
         expect(result.message).not.toContain('private.md');
         expect(result.message).not.toContain('private-interview.md');
@@ -760,6 +759,9 @@ describe('inspectReceipt', () => {
 
     const samples = [
       '{not json',
+      ...['reported_action', 'independent_check', 'contradictory_outcome'].map((field) =>
+        JSON.stringify({ ...makeReceipt(transfer), [field]: null }),
+      ),
       '[]',
       JSON.stringify({ stage: 'Independently checked outcome', passed: true }),
       JSON.stringify({ ...makeReceipt(transfer), verified: true }),
