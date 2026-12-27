@@ -37,6 +37,7 @@ def recorded(author):
                 return None
     chain = author.get("chain")
     owners = author.get("owners")
+    record_id = author.get("id")
     if (isinstance(chain, list) and chain and chain[-1] == author.get("actor")
             and all(isinstance(name, str) and name for name in chain)
             and isinstance(owners, dict)
@@ -44,7 +45,7 @@ def recorded(author):
             and all(name in owners for name in chain if name.startswith("agent:"))
             and author.get("kind") in ("human", "ai", "mixed", "unknown")
             and author.get("identity_trust") in ("local", "credential")
-            and re.fullmatch("[a-f0-9]{8}", author.get("id", ""))):
+            and isinstance(record_id, str) and re.fullmatch("[a-f0-9]{8}", record_id)):
         return author
     return None
 

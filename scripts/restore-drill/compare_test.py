@@ -118,11 +118,14 @@ class Comparison(unittest.TestCase):
 
     def test_unusable_records_never_establish_ancestry(self):
         for change in (dict(write_id="bad"), dict(author=None),
+                       dict(author=dict(self.shared["author"], id=12345678)),
                        dict(author=dict(self.shared["author"], origin="implicit")),
                        dict(author=dict(self.shared["author"], owners={}))):
             self.left["lines"][0].update(change)
             self.right = deepcopy(self.left)
-            self.assertEqual(self.check()["preview"][0]["classification"], "incomplete_lineage")
+            results = [w["classification"] for w in self.check()["preview"]]
+            self.assertEqual(results[0], "incomplete_lineage")
+            self.assertEqual(results[1], "shared_history")
             self.left = deepcopy(self.reads[0])
 
     def test_write_id_reused_for_another_payload(self):
@@ -165,6 +168,10 @@ class Comparison(unittest.TestCase):
         link.symlink_to(self.b)
         for path in (link, self.a, self.home, self.home / "missing"):
             self.assertEqual(self.check(2, path), {"error": "incomplete_lineage"})
+        alias = self.home / "alias"
+        alias.hardlink_to(self.b)
+        self.addCleanup(alias.unlink)
+        self.assertEqual(self.check(2, alias), {"error": "incomplete_lineage"})
 
     def test_damaged_exports(self):
         damaged = self.home / "damaged.json"
