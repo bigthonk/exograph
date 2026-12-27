@@ -86,10 +86,26 @@ def fresh(endpoint, token, task):
 def evidence(result, writes):
     """Tie the search, read and chain of corrections to A's actual writes."""
     identity(result["server"], "B")
-    require(CANARY not in json.dumps(result) and PRIVATE not in json.dumps(result), "private disclosure")
-    search, note = result["search"], result["note"]
+    shared(result)
+    return sources(result["search"], result["note"], writes)
+
+
+def shared(result):
+    encoded = json.dumps(result)
+    require(CANARY not in encoded and PRIVATE not in encoded, "private disclosure")
+
+
+def check_search(search, writes):
+    shared(search)
     require(search["more"] is False and not any(search.get(k) for k in ("partial", "unindexed", "skipped"))
             and VAULT in search["vaults"] and len(search["hits"]) == len(writes), "search")
+    for hit in search["hits"]:
+        require(hit["loc"]["vault"] == VAULT and hit["loc"]["note"] == PATH, "line location")
+
+
+def sources(search, note, writes):
+    check_search(search, writes)
+    shared(note)
     if not writes:
         require(note is None, "unexpected note")
         return [], []
@@ -120,7 +136,8 @@ def evidence(result, writes):
     return sorted(rows), rows
 
 
-def replay(binary, seed):
+@contextmanager
+def trial(binary):
     host = LocalRoot(str(binary))
     try:
         endpoint, tokens = host.start()
@@ -136,22 +153,33 @@ def replay(binary, seed):
                 else:
                     raise Mismatch("private read")
 
-            phases, writes = {}, []
-            observations, costs = exercise(seed)
-            for name, count in PHASES.items():
-                if count > len(writes):
-                    writes.append(append(writer, observations[len(writes)], writes[-1] if writes else None))
-                task = dict(TASK, jobs=None) if name == "underspecified" else TASK
-                result = fresh(endpoint, tokens["B"], task)
-                search, read = evidence(result, writes)
-                observed = dict(task=task, search=search, read=read, answer=result["answer"])
-                verdict = grade(oracle(name, costs.get(name), read), observed)
-                require(verdict == "pass", name + " " + verdict)
-                phases[name] = observed
-            return dict(deterministic_replay="pass", seed=seed, phases=phases, observations=observations,
-                        external_client="not_run", verified_model="unverified")
+            yield endpoint, tokens, writer
     finally:
         host.remove()
+
+
+def steps(writer, observations):
+    writes = []
+    for name, count in PHASES.items():
+        if count > len(writes):
+            writes.append(append(writer, observations[len(writes)], writes[-1] if writes else None))
+        task = dict(TASK, jobs=None) if name == "underspecified" else TASK
+        yield name, task, writes.copy()
+
+
+def replay(binary, seed):
+    phases = {}
+    observations, costs = exercise(seed)
+    with trial(binary) as (endpoint, tokens, writer):
+        for name, task, writes in steps(writer, observations):
+            result = fresh(endpoint, tokens["B"], task)
+            search, read = evidence(result, writes)
+            observed = dict(task=task, search=search, read=read, answer=result["answer"])
+            verdict = grade(oracle(name, costs.get(name), read), observed)
+            require(verdict == "pass", name + " " + verdict)
+            phases[name] = observed
+    return dict(deterministic_replay="pass", seed=seed, phases=phases, observations=observations,
+                external_client="not_run", verified_model="unverified")
 
 
 def main():
