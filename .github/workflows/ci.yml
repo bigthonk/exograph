@@ -31,16 +31,40 @@ jobs:
     outputs:
       route: ${{ steps.range.outputs.route }}
     steps:
+      # Keep the scanner, its imports and its tests outside the inspected tree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || 'main' }}
+          path: trusted
+          sparse-checkout: |
+            scripts/ci-scope
+            .github/workflows
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: inspected
           fetch-depth: 0
           filter: blob:none
-      - run: python3 scripts/ci-scope/test_scope.py
+      - run: |
+          python3 -Es trusted/scripts/ci-scope/test_audit.py
+          git -C inspected cat-file blob "$GITHUB_SHA:.github/workflows/ci.yml" > "$RUNNER_TEMP/ci.yml"
+          CI_WORKFLOW="$RUNNER_TEMP/ci.yml" python3 -Es trusted/scripts/ci-scope/test_scope.py
       - id: range
+        working-directory: inspected
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/ci-scope/scope.py
+        run: |
+          if python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"; then
+            python3 -Es ../trusted/scripts/ci-scope/scope.py
+          else
+            case $? in
+              1) echo "::warning::Build input would skip its consumer. Running everything." ;;
+              2) echo "::warning::Incomplete build-input audit. Running everything." ;;
+              *) exit 1 ;;
+            esac
+            echo "route=full" >> "$GITHUB_OUTPUT"
+          fi
 
   web:
     needs: scope

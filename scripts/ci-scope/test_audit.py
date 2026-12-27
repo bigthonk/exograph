@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 import scope
@@ -47,6 +48,67 @@ class Audit(unittest.TestCase):
         if code == 2:
             self.assertIn("incomplete", result.stderr)
         return result.stdout + result.stderr
+
+    def select(self, base, expected, shallow=False):
+        # Replay the actual range step from this trusted checkout. Only Git
+        # objects in the temporary repository supply the candidate inputs.
+        root = AUDIT.parents[2]
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        step = workflow.split("      - id: range\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("working-directory: inspected", step)
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        home = self.repo.parent
+        if not (home / "trusted").exists():
+            (home / "trusted").symlink_to(root)
+        head = self.commit()
+        merge = self.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                         "commit-tree", head + "^{tree}", "-p", base, "-p", head,
+                         "-m", "test merge").decode().strip()
+        if shallow:
+            (self.repo / ".git/shallow").write_text(merge + "\n")
+        output = home / "output"
+        output.write_text("")
+        result = subprocess.run(
+            ["bash", "-e", "-c", script], cwd=self.repo, capture_output=True, text=True,
+            env=dict(self.env, PYTHONPATH=str(self.repo),
+                     GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/1/merge",
+                     BASE=base, GITHUB_SHA=merge, GITHUB_OUTPUT=str(output)))
+        report = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, report)
+        self.assertEqual(output.read_text(), f"route={expected}\n", report)
+        return report
+
+    def test_guard_copy_and_new_embed(self):
+        base = self.commit()
+        self.write("README.md", "safe copy")
+        self.assertIn("0 route gaps", self.select(base, "editorial"))
+        base = self.git("rev-parse", "HEAD").decode().strip()
+        self.write("src/lib.rs", 'include_str!("../README.md");')
+        report = self.select(base, "full")
+        self.assertIn("'README.md' selects editorial, consumer rust ('src/lib.rs')", report)
+        base = self.git("rev-parse", "HEAD").decode().strip()
+        self.write("README.md", "now embedded")
+        self.assertIn("requires full", self.select(base, "full"))
+
+    def test_guard_rename_and_missing_input(self):
+        base = self.commit()
+        (self.repo / "site").mkdir()
+        self.git("mv", "input.txt", "site/copy.txt")
+        self.write("src/lib.rs", 'include_bytes!("../site/copy.txt");')
+        self.assertIn("'site/copy.txt' selects editorial, consumer rust", self.select(base, "full"))
+        base = self.git("rev-parse", "HEAD").decode().strip()
+        self.git("rm", "site/copy.txt")
+        self.assertIn("Incomplete build-input audit", self.select(base, "full"))
+
+    def test_guard_uses_trusted_scripts_and_handles_shallow_history(self):
+        base = self.commit()
+        for name in ("audit.py", "scope.py"):
+            self.write("scripts/ci-scope/" + name, 'raise SystemExit("candidate executed")')
+        self.write("sitecustomize.py", 'raise SystemExit("candidate imported")')
+        self.assertIn("0 route gaps", self.select(base, "full"))
+        base = self.git("rev-parse", "HEAD").decode().strip()
+        self.write("README.md", "safe copy")
+        self.assertIn("0 route gaps", self.select(base, "full", shallow=True))
 
     def test_copy_edit_then_new_dependency(self):
         self.commit()

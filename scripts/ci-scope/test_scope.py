@@ -95,10 +95,22 @@ class Routing(unittest.TestCase):
 
 class Required(unittest.TestCase):
     def setUp(self):
-        ci = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
-        jobs = ci.read_text().split("\njobs:\n", 1)[1]
+        default = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        self.workflow = Path(os.environ.get("CI_WORKFLOW", default)).read_text()
+        jobs = self.workflow.split("\njobs:\n", 1)[1]
         parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)
         self.jobs = dict(zip(parts[1::2], parts[2::2]))
+
+    def test_scope_keeps_the_inspected_tree_separate(self):
+        job = self.jobs["scope"]
+        self.assertEqual(job.count("persist-credentials: false"), 2)
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha || 'main' }}\n"
+                      "          path: trusted\n", job)
+        self.assertIn("path: inspected\n          fetch-depth: 0\n", job)
+        self.assertIn('python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"', job)
+        self.assertIn("python3 -Es ../trusted/scripts/ci-scope/scope.py", job)
+        self.assertIn("python3 -Es trusted/scripts/ci-scope/test_audit.py", job)
+        self.assertIn("python3 -Es trusted/scripts/ci-scope/test_scope.py", job)
 
     def test_workflow_selects_the_required_jobs(self):
         # Workflow edits always take the full route. Pin the other routes too.
@@ -127,8 +139,7 @@ class Required(unittest.TestCase):
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
 
     def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
-        ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
-        block = ci.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        block = self.workflow.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
         self.assertEqual(block + chr(10), (
             "  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && "
             "github.event_name == 'pull_request' && "
