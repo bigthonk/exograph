@@ -133,6 +133,66 @@ route each and can miss other uses. This comparison considers one replay
 at a time and deterministic predictions only. It never schedules or
 performs a replay.
 
+## Who may publish the corrected calendar?
+
+Wren says the builder can publish after a passing replay. A separate
+rule requires an independent reviewer. Even if the day swap fixes both
+failures, who can approve publication? Try the [claims](eval/positions.md)
+and [rule](eval/publication.md) with the same replay budget.
+
+```sh
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --as person:alex --budget 2 --publication
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --as person:alex --budget 1 --publication
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --as person:bob --budget 2 --publication
+```
+
+At 2 Alex gets the day swap. At 1 both explanations predict the same
+result for the only affordable replay. Both answers keep all three
+positions under `disagreement.propositions`. Bob sees the two public
+claims. His evidence is incomplete.
+
+For step 3 on a synced example root, use the same reader and scope
+for receipts, reports and propositions.
+
+```sh
+python3 -B examples/common-assumptions/discover.py --binary "$EXOGRAPH" \
+  --root "$ROOT" --as person:alex \
+  --runs org sources/runs.md --runs person/alex sources/bridge.md \
+  --reports org sources/reports.md --failed pay --failed garden \
+  --control pay-ok --control garden-ok --limit 32 \
+  --propositions org sources/positions.md \
+  --propositions person/alex sources/publication.md \
+  --budget 2 < examples/common-assumptions/eval/replays.json
+```
+
+Repeat `--propositions VAULT NOTE` for the sources you selected with the
+same reader. Start each note with `# Propositions`. Give one JSON object
+per nonblank line with a `claim` and the fields below. Use nonempty strings
+without surrounding whitespace. Include dissent even when everyone
+predicts the same outcome.
+
+| Other fields | Classification | Example |
+| --- | --- | --- |
+| `prediction` | Observable prediction | Reed points to the `day` predictions. |
+| `question` | Policy condition | Who qualifies as an independent reviewer? |
+| Both | Unresolved mixture | Wren points to `clock` and asks who may approve. |
+
+Use the exact cause key in `prediction` to refer to that column of the
+replay file. Check that its predictions match the claim. The reader
+classifies the supplied fields and cannot interpret prose or verify
+the rule's authority. Each position includes its source location for
+`read`. Check replacements and take open questions to the
+[reviewer workflow](../decision-policy/README.md#from-a-disputed-result).
+Neither a proposal nor a passing test authorizes execution or publication.
+
+The top-level `status` describes the replay alone. Propositions cannot
+change its inputs, cost or budget. Check `disagreement.status` separately.
+`open` means an authority question remains. `predictions only` means no
+question was supplied in the selected notes. An unavailable, empty,
+invalid or incomplete note (including an unknown cause key) is omitted
+whole and gives `incomplete`. This also returns exit 1 even if the replay
+is `proposed`. A missing rule gives no evidence for or against permission.
+
 ## How to interpret the ranking
 
 A candidate needs at least two distinct failed receipts. The first sort
