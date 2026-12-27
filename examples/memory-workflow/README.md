@@ -65,6 +65,62 @@ The answers, and the whole text of every note and source in the vaults, are comp
 script.json expects. The files are read directly, not through the server. The author ids
 and days it stamps are left out, and so are its own records under `.exograph/`.
 
+## Check a private project after a switch
+
+An old instruction and a fresh server can agree on the caller and every grant
+while referring to different memories. Follow the [project check](WORKFLOW.md#check-private-project-memory-including-after-a-switch)
+even if registration appears unchanged. For [managed Codex instructions](clients/codex.md)
+keep using the installed `verify` command and the check of the live session.
+If you cannot establish the root behind the instruction, stop.
+
+For the Python replay client, pass `Project` explicitly. Supply the visible
+policy separately from the user's intended destination. Never fill missing
+policy fields from the launch. In a real session the binary and caller flags
+come from the trusted launch. To try the check with invented data, run this
+in Python from `examples/memory-workflow` after the build above. The example
+sets up a disposable root and uses an alias in the instruction.
+
+```python
+import json, os, tempfile
+from pathlib import Path
+from replay import Client, Project, find_binary, seed
+
+binary = find_binary(os.environ.get("EXOGRAPH_BINARY"))
+script = json.loads(Path("script.json").read_text())
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp).resolve()
+    seed(binary, home / "current", script["memory"])
+    (home / "alias").symlink_to(home / "current", target_is_directory=True)
+    policy = dict(mode="ask", root=home / "alias",
+                  chain=["person:alice", "agent:alice-assistant"],
+                  vault="person/alice", note="projects/juniper-tasks.md")
+    project = Project(policy, home / "current", "person/alice", "projects/juniper-tasks.md")
+    chain = ["person:alice", "agent:alice-assistant"]
+    with Client(binary, home / "current", chain, project=project) as client:
+        client.identify(chain)
+        answer = client.answer("Juniper rollback rehearsal")
+        draft = dict(script["remember"][0], vault="person/alice", asked=False)
+        print(client.remember(draft)["outcome"])  # proposed
+```
+
+`connection-only` skips automated project lookup and capture. An explicitly
+requested manual lookup remains available through the ordinary workflow.
+Both `ask` and `private` require an explicit vault and note on the draft.
+The manual replay still requires `asked=True` for an
+approved draft. It never infers approval from a policy name. Keep the normal
+approval and evidence checks. A `Stop` means skip the operation. Only an empty
+answer with `complete=True` supports saying nothing was found in that vault.
+
+This checks supplied values in a local session the replay starts itself. It
+does not parse prose, inspect a running editor, edit settings or enable CLI
+fallback. Starting the server may update its index. The filesystem limits
+below apply, including changes made before launch that leave no evidence.
+Omit `project` only for the ordinary manual workflow without a project policy.
+
+Run `python3 examples/memory-workflow/replay_test.py -k test_project` with the
+binary built above. Disposable homes exercise stale roots, an alias, a changed
+private target and fresh recall after explicit correction.
+
 ## Recover a closed local connection
 
 Use the [interruption steps](WORKFLOW.md#if-the-connection-closes-mid-task) with the
