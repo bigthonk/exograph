@@ -62,14 +62,19 @@ all changes. It neither marks anything seen nor changes the shared memory.
 - On each reading, including after **Mark as seen**, the recap checks the exact
   vault, path and line again. It checks explicit line citations, replacements,
   incoming reviews (including rebuttals), linked source checksums and code drift
-  status. An unrelated write in the same note leaves the question deferred.
+  status. An unrelated write or a link between whole notes, without a
+  reference to the line, leaves the question deferred.
   There is no background job. Changes appear after indexing and a fresh reading
   (live refresh, reopening the page or **Read the recap again**). Edits that
   change a line ID and moves cannot be followed automatically. If the same
   reference now returns a line outside the question and contradiction
   categories, **Line changed** links to it.
-- A gap in Activity or the graph pauses all deferrals. The recap can still
-  check a saved line directly when an incomplete graph omits its note.
+- A gap in Activity or the graph pauses all deferrals, including unknown
+  observation counts and late writes with no line IDs. So do a change in
+  readable vaults since the last seen mark, a failed reading or unreadable
+  deferral storage. The recap can still check a saved line directly when an
+  incomplete graph omits its note. It resolves decision titles only in
+  vaults whose note listings are complete.
   A gap in detailed records, replacement checks or links pauses only the
   questions that depend on them. A confirmed missing source or a code anchor
   reported gone counts as a change. Missing records stay unavailable, with

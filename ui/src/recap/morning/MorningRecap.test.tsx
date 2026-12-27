@@ -26,6 +26,7 @@ import {
   THURSDAY,
   corrected,
   eveningMemory,
+  graphOf,
   overnight,
   written,
   type NightMemory,
@@ -330,7 +331,9 @@ describe('unresolved only', () => {
     await toggle();
     await defer();
     expect(seenAt()).toBeNull();
-    expect(JSON.stringify(localStorage)).not.toContain('When can we dock?');
+    const entry = localStorage.getItem(storageKey(viewerOf(ALICE)));
+    expect(entry).toContain('ask-0');
+    expect(entry).not.toContain('When can we dock?');
     expect(screen.queryByText('Unanswered question')).toBeNull();
     await toggle();
     await userEvent.click(button('Mark as seen'));
@@ -437,7 +440,7 @@ describe('unresolved only', () => {
 
   it('keeps a readable reminder inspectable when a different vault denies access', async () => {
     const memory = eveningMemory();
-    ask(memory, 'ask', 'When can we dock?');
+    dispute(memory);
     const first = visit(memory);
     await toggle();
     await defer();
@@ -449,8 +452,24 @@ describe('unresolved only', () => {
     visit(memory, new Date(2026, 11, 27).getTime());
     await toggle();
     expect(text()).toContain('The list may be incomplete');
-    expect(text()).toContain('When can we dock?');
+    expect(screen.getByRole('heading', { name: 'Use the east berth.' })).toBeVisible();
+    expect(screen.getByText('Disagreement')).toBeVisible();
+    expect(text()).not.toMatch(/No verified decision link|Resolution not checked/);
     expect(button('Undo defer')).toBeVisible();
+  });
+
+  it('never resolves a decision title from a cut listing of that vault', async () => {
+    const memory = eveningMemory();
+    dispute(memory);
+    memory.override = (route, { vault }) =>
+      route === 'graph' && vault === HARBOR
+        ? { ...graphOf(memory, { vault: HARBOR }), cut: true }
+        : undefined;
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('No verified decision link');
+    expect(text()).toContain('Resolution not checked');
+    expect(text()).not.toContain('Use the east berth.');
   });
 
   it('does not try a saved path after the graph denies its vault', async () => {
@@ -556,11 +575,18 @@ describe('unresolved only', () => {
     ask(memory, 'other', 'Public question?');
     memory.viewer = { ...ALICE, vaults: { read: [HARBOR], write: [] } };
     memory.calls.length = 0;
-    visit(memory);
+    const second = visit(memory);
     await toggle();
     expect(text()).toContain('Public question?');
     expect(text()).not.toMatch(/Private question|diary|Deferred until|Undo defer/);
     expect(JSON.stringify(memory.calls)).not.toContain('diary');
+    second.unmount();
+    memory.viewer = ALICE;
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('Private question?');
+    expect(button('Undo defer')).toBeVisible();
+    expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
   });
 
   it('keeps the item visible when the evidence check is partial', async () => {

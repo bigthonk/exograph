@@ -128,6 +128,26 @@ function merged(id: string, pages: readonly Graph[]): LoadedVault {
   };
 }
 
+/** A title can only identify a note if we saw all the titles in its own vault.
+ * Another vault's missing pages do not make this one ambiguous. */
+function hasAllTitles({ id, folders }: LoadedVault, pages: readonly Graph[]) {
+  if (pages.at(-1)?.more !== false) return false;
+  const count = folders.reduce((n, folder) => n + folder.notes.length, 0);
+  return pages.every(({ cut, resolved, vaults }) => {
+    const listing = vaults[0];
+    return (
+      !cut &&
+      !resolved &&
+      listing?.id === id &&
+      !listing.cut &&
+      listing.notes === count &&
+      !listing.folders?.some(
+        (folder) => folder.cut || folder.notes.some((note) => note.cut || note.vault !== id),
+      )
+    );
+  });
+}
+
 interface RecapMap {
   /** Everything with a place: notes, sources and repositories. */
   places: ReadonlyMap<string, RecapPlace>;
@@ -247,6 +267,11 @@ export async function readMorning(
     ...(signal ? { signal } : {}),
   });
   const loaded = [...pages.graphs].map(([id, answers]) => merged(id, answers));
+  const complete = new Set(
+    loaded
+      .filter((vault) => hasAllTitles(vault, pages.graphs.get(vault.id) ?? []))
+      .map(({ id }) => id),
+  );
   const map = mapOf(loaded, pages.graphs);
   // The notes in the order of the page, so that a limit leaves out what is shown last.
   const listed = new Map(
@@ -260,7 +285,7 @@ export async function readMorning(
   const { questions, citationsOf, detailed, carried } = questionsIn(
     writes,
     rowOf,
-    window.coverage.graph === 'complete' ? listed.values() : [],
+    [...listed.values()].filter(({ vault }) => complete.has(vault)),
     window.since,
     // An incomplete graph can omit an accessible note. Ask read for the saved
     // path directly, still matching the returned vault, path and line exactly.
@@ -268,7 +293,7 @@ export async function readMorning(
       ({ vault, note }) =>
         session.vaults.read.includes(vault) &&
         !pages.deniedVaults.has(vault) &&
-        (window.coverage.graph !== 'complete' || listed.has(noteKey(vault, note))),
+        (!complete.has(vault) || listed.has(noteKey(vault, note))),
     ),
   );
   const replaced = await readReplaced(
