@@ -12,11 +12,23 @@ spacing and code anchors. **Possible overlap** means the lines share
 words. They may agree, disagree or concern different things. Compare
 amounts, dates and context yourself.
 
-Each result cites its vault, note and line ID. **Open decision** expands
-the original line, author and provenance in place. Edit the draft and
-check again, cancel, or continue with **Save** or **Append**. The check
-never merges lines or writes anything. The destination note's existing
-checks still apply.
+Each result cites its vault, note and line ID. Select **Open decision**
+to compare the original line, author and provenance with your draft.
+The comparison shows the search snapshot. It does not follow corrections.
+Press **Escape** or choose **Back to draft** to return to the text and
+selection you left. The topic or note, vault, sources and other fields stay
+in the form. Run **Check related decisions** again for a fresh search.
+
+On return, **Save** or **Append** waits while the app checks your access
+and reads the destination again. If the note changed, review **What
+changed** and select **Keep this destination** or choose another. If an
+existing note is missing, inaccessible or points somewhere else, check the
+path and permissions and try again. A new note can still be created at an
+unused path. No comparison or confirmation writes or merges anything.
+Use **Save** or **Append** to write once, or **Cancel** to discard the draft.
+
+The draft stays in the open form for this signed-in person. Closing the
+form, switching callers, signing out or reloading the page discards it.
 
 ## Limits
 
@@ -39,3 +51,15 @@ checks still apply.
 - An incomplete check, timeout or error leaves the draft available. Try
   again with the same button. Even a completed check with no close matches
   cannot establish that the decision is unique.
+
+## Narrow-screen keyboard check
+
+After `ui/scripts/check-web.sh checks`, run this from the repository root
+with the same Chromium installation. It uses temporary local and hosted
+roots and checks focus, selection, a concurrent edit and one append at
+360 × 740.
+
+```sh
+EXOGRAPH_BIN="$PWD/target/portable/$(rustc --print host-tuple)/debug/exograph" \
+  node --experimental-strip-types ui/src/compose/decision-keyboard.mjs
+```

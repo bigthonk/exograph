@@ -11,6 +11,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from '../api/client';
 import type { AppendResult, Lines, NoteLoc, ReadResult } from '../api/generated';
+import { useSession, useReadySession } from '../app/session-context';
+import { destinationVisible, draftOwner } from './access';
 import { CONFIG_UNREADABLE } from '../components/states';
 import { noteTitle, type ComposeRequest } from '../provenance';
 import { appendArgs, initialDraft, withNoteChange, type Draft, type DraftField } from './draft';
@@ -48,9 +50,9 @@ export interface DraftChange extends NoteChange {
   /**
    * `opened`: the note as first read already holds a replacement of the line, or these
    * words; `stale`: it changed since the person last answered for it; `lost`: it changed
-   * since a save that got no answer.
+   * since a save that got no answer. `returned`: it changed during a comparison.
    */
-  when: 'opened' | 'stale' | 'lost';
+  when: 'opened' | 'stale' | 'lost' | 'returned';
 }
 
 /** Where the target note stands. Only `existing` and `create` can be saved to. */
@@ -145,8 +147,15 @@ function configText(reason: string): string {
     : `${CONFIG_UNREADABLE}.`;
 }
 
-/** Why nothing can be saved: the note could not be read, or not to its end. */
+class DestinationError extends Error {}
+
+/** Why nothing can be saved: the destination or its contents could not be verified. */
 function describeReadError(error: unknown, vault: string): ServerProblem {
+  if (error instanceof DestinationError)
+    return {
+      summary: 'Could not verify the destination. Your draft is kept.',
+      message: error.message,
+    };
   const { summary, message, code } = describeWriteError(error, vault);
   if (code === 'not_found') return { summary, message, code };
   const why =
@@ -299,12 +308,12 @@ interface Seen {
   change?: DraftChange | undefined;
 }
 
-/** A note as the person last answered for it, by pressing Save with it before them. */
+/** The note before a comparison or a save. */
 interface Answered {
   checksum: string | null;
   text: string;
   /** What became of that save, for as long as nothing else is known. */
-  when: 'stale' | 'lost';
+  when: 'stale' | 'lost' | 'returned';
 }
 
 const place = (vault: string, note: string) => JSON.stringify([vault, note]);
@@ -348,6 +357,10 @@ const CHANGED = { message: 'The note changed since it was read.', code: 'stale_c
 
 /** What the note, now that it was read again, says about the save before. */
 const AFTER = {
+  returned: {
+    summary: 'The destination changed while you compared decisions. Review the changes below.',
+    message: 'Keep this destination or choose another. Nothing has been written.',
+  },
   stale: describeWriteError(new ApiError(409, CHANGED.code, CHANGED.message), ''),
   lost: {
     ...CHANGED,
@@ -380,6 +393,14 @@ export interface Composer {
   retry: () => void;
   /** Looks the note of a new observation up again, after its vault or path changed. */
   checkNote: () => void;
+  /** Reading a possible duplicate suspends submission until the destination is checked again. */
+  decision: {
+    comparing: boolean;
+    open: () => void;
+    back: () => void;
+    blocked: string | undefined;
+    confirm: (() => void) | undefined;
+  };
   /**
    * Sends the draft; resolves to the answer, or undefined when nothing was written, or
    * it is not known. Does nothing until the note was read whole (`note`). `mayWrite` is
@@ -399,6 +420,15 @@ export function useComposer(
   start: (draft: Draft) => Draft = (draft) => draft,
 ): Composer {
   const transport = useWriteTransport();
+  const { api, retry: refreshSession } = useSession();
+  const current = useReadySession();
+  const owner = draftOwner(current);
+  const [comparing, setComparing] = useState(false);
+  // Once a comparison has opened, even a retry must check access. Remember
+  // what the typed path actually resolved to, so a missing note or a new
+  // title match cannot silently turn it into a different destination.
+  const [compared, setCompared] = useState(false);
+  const destinations = useRef(new Map<string, Pick<Seen, 'of' | 'checksum'>>());
   const [draft, setDraftState] = useState<Draft>(() => start(initialDraft(request)));
   const [phase, setPhase] = useState<Phase>('opening');
   const [stand, setStand] = useState<{ at: string; note: NoteState }>({
@@ -420,7 +450,7 @@ export function useComposer(
   const saving = useRef(false);
   // The target note read whole: null while it is read, and when it could not be.
   const seen = useRef<Seen | null>(null);
-  // Every note a save was pressed for, as it was then. A later read is compared with it.
+  // The baseline for a later read after a save or a comparison.
   const answered = useRef(new Map<string, Answered>());
   // The words (and category) of drafts that were shown to be in a note already, by note.
   const repeated = useRef(new Map<string, Set<string>>());
@@ -535,6 +565,9 @@ export function useComposer(
         const sentAt = Date.now();
         const args = { vault: d.vault, note: path, verbosity: 'concise' as const };
         const part = await transport.read(lines ? { ...args, lines } : args, id, signal);
+        if (compared && (part.cut || part.loc.cut || !('note' in part.loc) || !part.loc.checksum)) {
+          throw new Error(CUT);
+        }
         if (session.current?.id === id) session.current.used = sentAt;
         return part;
       };
@@ -550,6 +583,30 @@ export function useComposer(
         Date.now() - session.current.used > SESSION_REFRESH_MS;
       let read: Pick<WholeNote, 'vault' | 'note' | 'text'> & { checksum: string | null };
       try {
+        if (compared) {
+          const fresh = await api.session({ signal }).catch(() => {
+            throw new DestinationError('Could not verify access to the destination. Try again.');
+          });
+          if (stale()) return undefined;
+          if (
+            fresh.cut ||
+            fresh.caller.cut ||
+            fresh.vaults.cut ||
+            !Array.isArray(fresh.vaults.read) ||
+            !Array.isArray(fresh.vaults.write)
+          ) {
+            throw new DestinationError('The server did not confirm access to the destination.');
+          }
+          if (draftOwner(fresh) !== owner) {
+            refreshSession();
+            throw new DestinationError('The signed-in person changed. Reopen the form.');
+          }
+          if (!destinationVisible(fresh, d.vault)) {
+            throw new DestinationError(
+              'You need read and write access to this destination. Check your access and try again.',
+            );
+          }
+        }
         read = await readWhole().catch(async (error: unknown) => {
           if (stale() || !ended(error)) throw error;
           id = await ensureSession();
@@ -558,9 +615,23 @@ export function useComposer(
             throw ended(again) ? new ApiError(0, 'internal', ENDED) : again;
           });
         });
+        if (
+          compared &&
+          (read.vault !== d.vault ||
+            place(read.vault, read.note) !== (destinations.current.get(at)?.of ?? at))
+        ) {
+          throw new DestinationError(
+            'The destination now points to another note. Check the path and try again.',
+          );
+        }
       } catch (error) {
         if (stale()) return undefined;
-        if (!(error instanceof ApiError && error.code === 'not_found' && d.kind === 'new')) {
+        const previous = destinations.current.get(at);
+        const knownNote = previous !== undefined && previous.checksum !== null;
+        if (
+          knownNote ||
+          !(error instanceof ApiError && error.code === 'not_found' && d.kind === 'new')
+        ) {
           tell({ state: 'failed', problem: describeReadError(error, d.vault) });
           if (d.kind === 'new') applyDraft((x) => ({ ...x, noteMode: 'failed' }));
           throw error;
@@ -610,7 +681,7 @@ export function useComposer(
       }
       return now;
     },
-    [transport, applyDraft, asked, compare, ensureSession],
+    [transport, applyDraft, asked, compare, ensureSession, api, owner, refreshSession, compared],
   );
 
   // Opening the composer opens its write session, which first reads the target note. So
@@ -692,12 +763,36 @@ export function useComposer(
       .catch(() => undefined);
   }, [readAfresh, ensureSession, readNote, applyDraft]);
 
+  const openDecision = () => {
+    const before = seen.current;
+    if (before && before.at === placeOf(draftRef.current)) {
+      destinations.current.set(before.at, { of: before.of, checksum: before.checksum });
+      if (!before.change && answered.current.get(before.of)?.when !== 'lost') {
+        answered.current.set(before.of, {
+          checksum: before.checksum,
+          text: before.text,
+          when: 'returned',
+        });
+      }
+    }
+    // Retire this read immediately, even for a submit callback kept by a previous render.
+    seen.current = null;
+    setComparing(true);
+  };
+  const back = useCallback(() => {
+    setComparing(false);
+    setCompared(true);
+    retry();
+  }, [retry]);
+
+  const accessLost = compared && !destinationVisible(current, draft.vault);
   const submit = useCallback(
     async (mayWrite?: () => boolean): Promise<AppendResult | undefined> => {
       // What the person confirmed: this draft, for this note as they saw it, is sent or
       // nothing is.
       const confirmed = draftRef.current;
       const shown = seen.current;
+      if (comparing || accessLost || shown?.change?.when === 'returned') return undefined;
       if (saving.current || !shown || shown.at !== placeOf(confirmed) || shown.gone) {
         return undefined;
       }
@@ -824,7 +919,7 @@ export function useComposer(
         setPhase((p) => (p === 'appending' ? 'ready' : p));
       }
     },
-    [dropSession, ensureSession, readNote, retry, transport],
+    [dropSession, ensureSession, readNote, retry, transport, comparing, accessLost],
   );
 
   const cancel = useCallback(() => {
@@ -841,14 +936,40 @@ export function useComposer(
     state: draft.note.trim() === '' || draft.vault === '' ? 'idle' : 'checking',
   };
   const note = stand.at === at ? stand.note : elsewhere;
+  const change = 'change' in note ? note.change : undefined;
+  const confirm =
+    change?.when === 'returned'
+      ? () => {
+          const now = seen.current;
+          if (!now || now.change !== change) return;
+          answered.current.set(now.of, {
+            checksum: now.checksum,
+            text: now.text,
+            when: 'returned',
+          });
+          seen.current = { ...now, change: undefined };
+          setTold(undefined);
+          setStand((s) =>
+            'change' in s.note ? { ...s, note: { ...s.note, change: undefined } } : s,
+          );
+        }
+      : undefined;
+  const blocked = comparing
+    ? 'Return to the draft before saving.'
+    : accessLost
+      ? 'Read and write access to the destination is required.'
+      : change?.when === 'returned'
+        ? 'Review what changed before saving.'
+        : undefined;
   return {
+    decision: { comparing, open: openDecision, back, blocked, confirm },
     draft,
     setDraft,
     phase,
     note,
     openProblem,
     writeProblem: told?.at === at ? told.problem : undefined,
-    change: 'change' in note ? note.change : undefined,
+    change,
     sent,
     retry,
     checkNote,
