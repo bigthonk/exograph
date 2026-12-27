@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -309,7 +309,7 @@ class ApprovalCheckTests(unittest.TestCase):
             note="reviews/ci-tail.md",
             title="CI tail approval",
             category="endorsed",
-            text=f"Approved release [[Release#^{self.decision['line_id']}]]",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
             sources=[{"title": "Release thread 2026-06-02"}],
             date="2026-06-02",
             effective_from="2026-06-02",
@@ -344,7 +344,7 @@ class ApprovalCheckTests(unittest.TestCase):
             note="reviews/ci-m2050.md",
             title="CI m2050",
             category="endorsed",
-            text=f"Approved checks [[Release#^{self.decision['line_id']}]]",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
             sources=[{"title": "Extended log 2026-06-02", "at": "m2050"}],
             date="2026-06-02",
             effective_from="2026-06-02",
@@ -1796,6 +1796,230 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertFalse(src_s4["complete"])
         self.assertFalse(res_s4["approval"]["evidence"]["complete"])
 
+    def test_booking_migration_approval(self):
+        # Reuse the evaluation's dates and messages. Write fresh scoped records
+        # because the static notes lack author records and served checksums.
+        base = REPO / "eval/resolution_cases"
+        fixture = json.loads((base / "cases.json").read_text(encoding="utf-8"))
+        cases = {c["id"]: c for c in fixture["cases"]}
+        decision = self.append(
+            note="decisions/booking.md", title="Booking", category="decision",
+            text="Run the booking migration on the first weekend of June",
+            date="2026-05-18", unsourced="review 2026-05-18", caller=["--as", "person:omar"],
+        )
+        approvals = {}
+        for name in ("rehearsal-green", "migration-approved"):
+            line = fixture["lines"][name]
+            cite = line["cites"][0]
+            path = cite["file"].split(":", 1)[1]
+            source = (base / "root/vaults/org" / path).read_text(encoding="utf-8")
+            # A generic heading leaves only the machine metadata to reveal
+            # automation, even when presented as a direct endorsement.
+            metadata = '["GitHub Ac\\\n  tions"]' if name == "rehearsal-green" else "meeting"
+            self.write_source(path, f"---\ntitle: {name}\ntype: {metadata}\n---\n"
+                              + source.split("\n", 1)[1])
+            approvals[name] = self.append(
+                note=f"reviews/{name}.md", title=f"Review {name}", category="endorsed",
+                text=f"Approved [[Booking#^{decision['line_id']}]]",
+                sources=[{"title": name, "at": cite["at"]}], date=line["from"],
+                caller=["--as", "person:nora"], read_first=[decision["note"], path],
+            )
+        for case_id in ("green-test-alone", "green-test-awaiting-approval", "approved-at-last"):
+            case = cases[case_id]
+            for name, approval in approvals.items():
+                with self.subTest(case=case_id, evidence=name):
+                    code, result = self.run_cli(
+                        decision=decision, approval=approval,
+                        effective_date=case["on"], expected_actor=case["as"],
+                    )
+                    expected = name in case["expect"].get("current", [])
+                    self.assertEqual(code, 0 if expected else 1, result)
+                    self.assertEqual(result["approved"], expected)
+                    if name == "rehearsal-green":
+                        self.assertEqual(result["status"], "automated_evidence")
+
+    def test_location_and_metadata_coverage(self):
+        day = "2026-06-15"
+        for text, at in (
+            ('---\ntype: ["GitHub Ac\\\n  tions"]\n---\nm1 Nora: Approved.', "m1"),
+            ("---\ntype:\n  >-\n    GitHub Actions\n---\nm1 Nora: Approved.", "m1"),
+            ("\ufeff---\ntype: ci\n---\nm1 Nora: Approved.", "m1"),
+            ("Date: 2026-06-15 agent:helper: Approved.", day),
+            ("Date: 2026-06-15 14:30 agent:helper: Approved.", day),
+            ("m1 Date: 2026-06-15 agent:helper: Approved.", "m1"),
+            ("---\ndate: 2026-06-15\n---\nm1 agent:helper: Approved.\n"
+             "2026-06-15 Nora: Meeting opened.", day),
+        ):
+            with self.subTest(text=text):
+                classification, reasons, _, _ = ac.analyze_source({"text": text}, at)
+                self.assertEqual(classification, "automated", reasons)
+        for prefix in ("m2 ", "m2 Date: ", "p.2 m2 "):
+            text = f"m1 {day}\n{prefix}2026-06-16 Nora: Approved."
+            with self.subTest(text=text):
+                classification, reasons, _, complete = ac.analyze_source({"text": text}, day)
+                self.assertFalse(complete)
+                self.assertEqual(classification, "unknown")
+                self.assertIn("empty_cited_location", reasons)
+        for at, text in (("m1", "m1\n  m2 Nora: Approved."),
+                         ("p.1", "p.1\n  p.2 Nora: Approved.")):
+            with self.subTest(at=at):
+                self.assertIn("empty_cited_location", ac.analyze_source({"text": text}, at)[1])
+
+    def test_approval_grammar_and_owner_fiat(self):
+        pointer = f"[[Release#^{self.decision['line_id']}]]"
+        for verb in ("Approve", "Approved", "I approve", "Endorse", "Endorsed", "I endorse"):
+            for qualifier in ("", ":", " decision", " this revision", " this decision", " revision"):
+                self.assertRegex(f"{verb}{qualifier} {pointer}.", ac.CLOSED_APPROVAL_STATEMENT_RE)
+        for verb in ("Approves", "I approves", "I endorsed", "I approved", "Endorses"):
+            with self.subTest(verb=verb):
+                self.assertNotRegex(f"{verb} {pointer}", ac.CLOSED_APPROVAL_STATEMENT_RE)
+        alias = pointer[:-2] + "|only if rollback succeeds]]"
+        with self.subTest(alias=alias):
+            self.assertNotRegex(f"Approved {alias}", ac.CLOSED_APPROVAL_STATEMENT_RE)
+        for i, rationale in enumerate(("only if the rollback drill succeeds",
+                                       "I reject this decision", "pending review")):
+            approval = self.append(
+                note=f"reviews/conditional-{i}.md", title=f"Conditional {i}",
+                category="endorsed", text=f"Approved {pointer}", unsourced=rationale,
+                date="2026-06-02", caller=["--as", "person:nora"],
+                read_first=[self.decision["note"]],
+            )
+            with self.subTest(rationale=rationale):
+                code, result = self.run_cli(approval=approval)
+                self.assertEqual(code, 1, result)
+                self.assertFalse(result["approval"]["evidence"]["complete"])
+
+    def test_rejection_word_in_pointer_title(self):
+        decision = self.append(
+            note="decisions/signatures.md", title="Reject unsigned builds",
+            category="decision", text="Check every signature", date="2026-06-01",
+            unsourced="review 2026-06-01", caller=["--as", "person:nora"],
+        )
+        approval = self.append(
+            note="reviews/signatures.md", title="Signature review", category="endorsed",
+            text=f"Approved [[Reject unsigned builds#^{decision['line_id']}]]",
+            unsourced="review 2026-06-02", date="2026-06-02",
+            caller=["--as", "person:nora"], read_first=[decision["note"]],
+        )
+        code, result = self.run_cli(decision=decision, approval=approval)
+        self.assertEqual(code, 0, result)
+
+    def test_missing_reference_with_incomplete_index(self):
+        os.symlink("missing.md", self.vault / "reviews/broken.md")
+        for field in ("decision", "approval"):
+            for change in ({"note": "missing.md"}, {"line_id": "123456789abc"}):
+                with self.subTest(field=field, change=change):
+                    ref = dict(getattr(self, field), **change)
+                    code, res = self.run_cli(**{field: ref})
+                    self.assertEqual(code, 2, res)
+                    self.assertEqual(res["status"], "unknown_source_coverage")
+                    self.assertIn("incomplete_vault_index", res["reasons"])
+
+    def check_with_response_change(self, change, decision=None, approval=None):
+        dec, app = decision or self.decision, approval or self.approval
+        chain = ["person:omar", "agent:reader"]
+        with ac.connect(BINARY, self.root, chain) as client:
+            call = client.call
+
+            def modified(tool, args):
+                ok, body = call(tool, args)
+                if ok:
+                    change(tool, args, body)
+                return ok, body
+
+            with patch.object(client, "call", side_effect=modified):
+                return ac.check_approval(
+                    client, vault=VAULT, decision_note=dec["note"],
+                    decision_line_id=dec["line_id"], decision_checksum=dec["checksum"],
+                    approval_note=app["note"], approval_line_id=app["line_id"],
+                    expected_actor="person:nora", effective_date="2026-06-15",
+                    caller_chain=chain,
+                )
+
+    def test_ambiguous_served_revisions(self):
+        source = "sources/release-sync-2026-06-02.md"
+        for i, path in enumerate((self.decision["note"], source)):
+            file = self.vault / path
+            original = file.read_bytes()
+
+            def reads():
+                # Serve A and B to a single real session before it writes.
+                yield self.decision["note"]
+                yield source
+                file.write_bytes(original + b"\nAdditional caveat\n")
+                yield path
+
+            approval = self.append(
+                note=f"reviews/several-{i}.md", title=f"Several revisions {i}",
+                category="endorsed", text=f"Approved [[Release#^{self.decision['line_id']}]]",
+                sources=[{"title": "Release sync 2026-06-02", "at": "m4"}],
+                date="2026-06-02", caller=["--as", "person:nora"], read_first=reads(),
+            )
+            file.write_bytes(original)
+            with self.subTest(path=path):
+                code, res = self.run_cli(approval=approval)
+                self.assertEqual(code, 2, res)
+                self.assertEqual(res["status"], "unknown_source_coverage")
+                if path == self.decision["note"]:
+                    self.assertIn("ambiguous_decision_revision", res["reasons"])
+                    self.assertFalse(res["approval"]["decision_revision_bound"])
+                else:
+                    self.assertIn("ambiguous_source_revision", res["reasons"])
+                    self.assertFalse(res["approval"]["evidence"]["complete"])
+
+    def test_sole_source_must_match_target(self):
+        path = "sources/unrelated.md"
+        checksum = sha256_bytes(self.write_source(path, "# Other\nm4 Nora: Ready.\n").read_bytes())
+
+        def unrelated(tool, args, body):
+            if tool == "links":
+                for edge in body["edges"]:
+                    if edge["to"].get("note", "").startswith("sources/"):
+                        edge["to"].update(note=path, checksum=checksum)
+
+        result, code = self.check_with_response_change(unrelated)
+        self.assertEqual(code, 2, result)
+        self.assertEqual(result["status"], "unknown_source_coverage")
+        self.assertFalse(result["approval"]["evidence"]["complete"])
+
+    def test_link_pagination(self):
+        edge = {"kind": "relation", "depth": 1}
+        page = {"vaults": [VAULT], "edges": [edge], "more": True, "cursor": "next"}
+        last = {"vaults": [VAULT], "edges": [edge], "more": False}
+        client = Mock()
+
+        def read(*pages):
+            client.call.side_effect = [(True, p) for p in pages]
+            return ac.read_links_complete(client, VAULT, self.approval["note"],
+                                          self.approval["line_id"], direction="out",
+                                          kinds=["relation"], max_pages=len(pages))
+
+        self.assertEqual(read(page, last), [edge, edge])
+        self.assertEqual(client.call.call_args.args[1]["cursor"], "next")
+        for pages in ((page,), (page, page), (dict(last, more=True),),
+                      (dict(last, vaults=VAULT),), (dict(last, edges=[dict(edge, depth=True)]),),
+                      (dict(page, more=False),), (page, dict(last, cut=True))):
+            with self.subTest(pages=pages), self.assertRaises(ac.CoverageError):
+                read(*pages)
+
+    def test_cut_status_and_final_source_reread(self):
+        for target in ("status", "sources/release-sync-2026-06-02.md"):
+            reads = 0
+
+            def cut(tool, args, body):
+                nonlocal reads
+                if tool == "status" and target == "status":
+                    body["cut"] = True
+                elif tool == "read" and args["note"] == target:
+                    reads += 1
+                    if reads > 1:
+                        body.update(truncated=True, next=[99, 100])
+
+            with self.subTest(target=target):
+                result, code = self.check_with_response_change(cut)
+                self.assertEqual(code, 2, result)
+                self.assertEqual(result["status"], "unknown_source_coverage")
+
     def test_decision_anchor_drift_invariant_and_incomplete_index_precedence(self):
         # S5: incomplete_vault_index takes precedence over negative statuses (returns exit 2).
         inferred_app = self.append(
@@ -1923,6 +2147,19 @@ class ApprovalCheckTests(unittest.TestCase):
         # Before code changes, approval passes.
         code_pre, res_pre = self.run_cli(decision=anchored_dec, approval=anchored_app)
         self.assertEqual(code_pre, 0, res_pre)
+
+        reads = 0
+
+        def new_drift(tool, args, body):
+            nonlocal reads
+            if tool == "read" and args["note"] == anchored_dec["note"] and body.get("lines"):
+                reads += 1
+                if reads > 1:
+                    body["lines"][0]["anchors"][0]["drift"] = "changed"
+
+        result, code = self.check_with_response_change(new_drift, anchored_dec, anchored_app)
+        self.assertEqual(code, 2, result)
+        self.assertIn("snapshot_changed", result["reasons"])
 
         # Change the anchored code line without changing any note bytes.
         (repo_dir / "release.txt").write_text("version=3\n", encoding="utf-8")

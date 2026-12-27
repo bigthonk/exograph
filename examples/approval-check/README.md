@@ -3,7 +3,7 @@
 A passing CI run can look like human approval if a source is truncated before its
 automated marker (#918), and an `#inferred` `[endorsed]` line can look like real
 sign-off if provenance is not checked (#977). `approval_check.py` is a read-only
-CLI that tests whether an authentic, stated human approval covers an exact
+CLI that tests whether a recorded, stated human approval covers an exact
 decision revision on a given effective date.
 
 It speaks only Exograph's existing local stdio MCP interface (`status`, `read`,
@@ -23,10 +23,22 @@ a human approval in one vault:
    - `Endorse [[Decision#^<line_id>]]` / `Endorsed [[Decision#^<line_id>]]` / `I endorse [[Decision#^<line_id>]]`
    - Optional `:` or `decision` / `this decision` / `revision` / `this revision`
      immediately before the single pointer, and optional trailing `.`.
-   - Any other wording (conditions, caveats, requests, extra prose, or multiple
-     pointers) is refused so ambiguous statements cannot pass.
+   - Any other wording (conditions, caveats, requests, extra prose, pointer
+     aliases, or multiple pointers) is refused.
+
    Reading the decision note and any cited sources in the writing session
    records their exact checksums in Exograph's write log (`served` evidence edges).
+   If a file changes during that session, start a fresh session and read it again.
+   The checker requires one distinct served checksum per relied-upon file.
+   For example, after reading the decision and the cited meeting note, Nora
+   could use this observation in the workflow's `note_append` request:
+
+   ```json
+   {"category":"endorsed", "text":"Approved [[Release#^e865b162650c]]",
+    "provenance":"stated", "date":"2026-06-02",
+    "sources":[{"title":"Release sync 2026-06-02","at":"m4"}]}
+   ```
+
 2. **Preparing the check**: use `search` and detailed `read` to capture the
    exact `vault`, `note`, `line_id`, and `checksum` of the decision revision you
    intend to rely on, and the `note` and `line_id` (and optionally `checksum`)
@@ -66,7 +78,7 @@ owner-fiat approvals.
   anchors on either the decision or approval, verifies the decision holds with no
   active supersession or stated human contradiction on `--effective-date`, and
   requires Exograph's write-log `evidence` edges to record `--decision-checksum`
-  for `decision_note`.
+  as the only served revision of `decision_note`.
 - **Direct human authority and who acted for whom**: reports `actor`,
   `acted_for`, `chain`, `owners`, `kind`, `origin`, `identity_trust`, and
   `delegated` for both the decision and the approval. Requires `origin == "record"`,
@@ -86,7 +98,8 @@ owner-fiat approvals.
   superseded endorsements are refused.
 - **Complete source coverage**: paginates every cited `src:` note completely past
   line 2,000, verifies contiguous spans, full-file SHA-256 checksums, and
-  write-log `evidence` checksum binding. Parses a restricted flat YAML
+  write-log `evidence` checksum binding. Each source must resolve uniquely by
+  path or title among the linked sources. Parses a restricted flat YAML
   frontmatter subset (column-0 closing `---`/`...`, quoted keys, uniform
   inline/indented flow lists, YAML double-quoted escapes and escaped line
   continuations, key-line comments, failing closed as `unsupported_frontmatter`
@@ -99,12 +112,14 @@ owner-fiat approvals.
     for whole-document citations (no `at`) and frontmatter-date citations, and
     within the cited `m<N>` message block, `p.<N>` page section, or delimited
     `YYYY-MM-DD` date section for targeted citations. Repeated leading location
-    prefixes (such as `m1 2026-06-15 agent:helper:`) are all stripped before
+    prefixes (such as `m1 Date: 2026-06-15 agent:helper:`) are all stripped before
     speaker and marker inspection, and every citation form requires substantive
     non-empty content.
   - **Direct owner-fiat (`unsourced`)**: allowed only for `--expected-actor`
-    directly, must carry a non-empty rationale free of automated/CI/agent
-    markers, and can be disabled with `--require-source`.
+    directly. Use exactly `review YYYY-MM-DD` or `direct owner sign-off YYYY-MM-DD`
+    with the observation date. Free-form rationales could qualify or contradict
+    the statement, so they need human review. Set `--require-source` to require
+    a cited source.
 - **Index completeness and access boundaries**: verifies caller reach via
   `status` before inspecting vault state. An unreachable vault and an absent
   vault return identical `missing_data` (`vault_unavailable`, exit `2`) without
@@ -125,8 +140,8 @@ owner-fiat approvals.
 | `1` | `wrong_revision` | Negative | Decision checksum changed, decision note changed since the approval was written, decision was superseded/expired/withdrawn, approval checksum changed, or endorsement points to a different line/revision. |
 | `1` | `missing_pointer` | Negative | Approval has no pointer, an unresolved pointer (including one whose target note does not match), or points to itself. |
 | `1` | `rejected` | Negative | Approval is a contradiction, contains rejection/negation phrasing, or there is an active stated human contradiction against the approval or decision. |
-| `1` | `not_approved` | Negative | Wrong human actor, non-human actor, implicit author record, non-decision/wrong category, multiple pointers, statement outside the closed affirmative grammar, non-canonical suffix, undated or not-yet-effective line, duplicate stamp/effective token, or missing evidence. |
-| `2` | `unknown_source_coverage` | Incomplete | Truncated or `cut` response, pagination cap reached, incomplete/malformed `status.vault.skipped` index counters, unverified or mutated decision/source version in write log, unsupported YAML frontmatter, unresolved source, missing or empty cited `@mN`/`p.N`/date, drifted decision or approval `code://` anchor, duplicate `line_id`, or mid-check snapshot/link change. |
+| `1` | `not_approved` | Negative | Wrong human actor, non-human actor, implicit author record, non-decision/wrong category, multiple pointers, statement or owner rationale outside the accepted grammar, non-canonical suffix, undated or not-yet-effective line, duplicate stamp/effective token, or missing evidence. |
+| `2` | `unknown_source_coverage` | Incomplete | Unfinished pagination or `cut` response, pagination cap reached, incomplete/malformed `status.vault.skipped` index counters, unverified or ambiguous served revisions, changed source, unsupported YAML frontmatter, unresolved source, missing or empty cited `@mN`/`p.N`/date, drifted decision or approval `code://` anchor, duplicate `line_id`, or mid-check snapshot/link change. |
 | `2` | `missing_data` | Missing | Vault unavailable/out of reach, missing decision or approval note/line, or unavailable server session. |
 | `2` | `invalid_input` | Invalid CLI | Malformed vault, path, checksum, line id, date, or non-person `--expected-actor`. |
 
@@ -144,7 +159,12 @@ independently of automation classification).
   deployment or authorization gates.
 - **Local identity trust**: local stdio sessions carry `identity_trust: "local"`
   and trust the local root, binary, and CLI flags. This tool does not
-  cryptographically authenticate a person or verify the truth of source prose.
+  authenticate a person independently of the local record. The direct approval
+  line is the statement being checked. A source classified as `human` had
+  substantive content and no recognized automation markers in scope. Check
+  the speaker and meaning yourself, including whether the cited words agree
+  with the statement. Effective dates describe when a line holds. They do
+  not establish when somebody first knew about it.
 - **Served checksums do not record line spans**: Exograph's write log records
   served notes by `(vault, path, checksum)` without recording which line ranges
   were read. Served-evidence binding therefore proves the decision and source
@@ -165,8 +185,9 @@ independently of automation classification).
 - **Bounded pagination and snapshots**: reading is capped at 40 pages of 500
   lines (20,000 lines) and 16 link pages per call; larger files return
   `unknown_source_coverage`. A final consistency pass re-verifies vault reach,
-  skipped counts, checksums, and both incoming and outgoing links, but MCP has
-  no multi-call transaction and a change can still land after the command exits.
+  skipped counts, full reads, anchor drift, and incoming and outgoing links.
+  MCP has no multi-call transaction. Changes after an individual recheck may
+  still escape detection.
 
 ## Verify with the portable binary
 
@@ -181,3 +202,9 @@ EXOGRAPH_BINARY=rattle/rust/target/debug/exograph \
 
 The tests use public synthetic fixtures and isolated temporary `HOME` and root
 directories, with no network calls, credentials, or language models.
+The booking migration test adapts the dates and messages from
+[`green-test-alone`, `green-test-awaiting-approval`, and `approved-at-last`](../../eval/resolution_cases/cases.json).
+It writes new records with the portable server to exercise the required
+author and write-log evidence. The rehearsal gets a neutral heading and
+multiline automation metadata. Only the council sign-off should pass, and
+only once it takes effect.
