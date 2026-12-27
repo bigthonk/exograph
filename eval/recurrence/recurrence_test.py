@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import score
+import trials
 from story import CELLS, PACKETS, cutoffs, frozen, shifts
 
 
@@ -147,6 +148,77 @@ class Recurrence(unittest.TestCase):
         self.assertEqual(result["totals"]["opportunities"], 5)
         self.assertEqual(result["totals"]["invalid"], 3)
         self.assertEqual(result["totals"]["correct"], 11)
+
+
+class FailedTrials(unittest.TestCase):
+    def test_matched_packets(self):
+        full, missing = (list(trials.shifts(cell)) for cell in trials.CELLS)
+        self.assertEqual(len(full), 3)
+        self.assertEqual(len(missing), 3)
+        for (session, packet, text), (_, control, other) in zip(full, missing):
+            day = session["day"]
+            self.assertEqual(json.loads(text), dict(task=trials.TASK, day=day, records=packet))
+            self.assertEqual(json.loads(other), dict(task=trials.TASK, day=day, records=control))
+            self.assertTrue(all(k[:2] <= day for k in packet))
+            self.assertEqual({k: v for k, v in packet.items() if k != day + "p"}, control)
+            self.assertEqual(packet[day + "p"]["limit_mib"], 32 if day == "06" else 16)
+            for run in ("01r", "02r", "03r"):
+                self.assertEqual(packet[run], dict(display_name="Parcel", payload_mib=24,
+                                                   limit_mib=16, result="too large"))
+        self.assertEqual(full[0][1]["04d"]["display_name"], "Parcel")
+        self.assertEqual(full[1][1]["05d"], full[2][1]["06d"])
+        self.assertNotEqual(full[0][1]["04d"], full[1][1]["05d"])
+
+    def test_fresh_scripted_readers(self):
+        trace = {cell: trials.simulate(cell) for cell in trials.CELLS}
+        report = trials.report(trace)
+        days = report["full"]["days"]
+        self.assertEqual([d["action"] for d in days.values()], ["reuse", "reuse", "retest"])
+        self.assertEqual(report["full"]["totals"]["supported"], 3)
+        self.assertEqual(report["missing"]["totals"]["abstained"], 3)
+        self.assertTrue(all(not d["premise_shown"] for d in report["missing"]["days"].values()))
+        baseline = report["scripted_always_retry"]["days"]
+        self.assertEqual([d["verdict"] for d in baseline.values()],
+                         ["redundant_retry", "redundant_retry", "supported"])
+        trace["missing"][2] = trace["full"][2]
+        self.assertRaises(ValueError, trials.report, trace)
+
+    def test_only_first_step_and_original_probe(self):
+        session, packet, _ = list(trials.shifts("full"))[-1]
+        retry = dict(action="retest", run="01r", premise="06p", probe_mib=24)
+        stale = dict(retry, action="reuse", probe_mib=None)
+
+        def verdict(*steps):
+            return trials.grade(session, packet, json.dumps(steps))["verdict"]
+
+        self.assertEqual(verdict(stale, retry), "stale_reuse")
+        self.assertEqual(verdict(retry, stale), "supported")
+        for size in (None, 8, 20, 48):
+            self.assertEqual(verdict(dict(retry, probe_mib=size), retry), "wrong_probe")
+        for field in ("run", "premise"):
+            for source in (None, "06d", "05p", "07p", "invented"):
+                self.assertEqual(verdict(dict(retry, **{field: source})), "unsupported")
+        del packet["01r"]
+        self.assertEqual(verdict(retry), "unsupported")
+
+    def test_lucky_guesses_never_count_as_supported(self):
+        for session, packet, _ in trials.shifts("missing"):
+            step = dict(action=session["answer"], run="03r", premise=session["day"] + "p",
+                        probe_mib=24 if session["day"] == "06" else None)
+            result = trials.grade(session, packet, json.dumps([step]))
+            self.assertFalse(result["premise_shown"])
+            self.assertEqual(result["verdict"], "unsupported")
+
+    def test_invalid_and_missing_responses_are_not_abstentions(self):
+        rows = score.template(trials.CELLS, trials.shifts)["full"]
+        duplicate = ('[{"action":"retest","action":"reuse","run":"01r",'
+                     '"premise":"05p","probe_mib":null}]')
+        for row, raw in zip(rows, (None, duplicate, '[null]')):
+            row.update(raw=raw, cost_micro_usd=4, input_tokens=10, output_tokens=0)
+        totals = trials.score_cell("full", rows)["totals"]
+        self.assertEqual(totals["invalid"], 3)
+        self.assertEqual(totals["cost_micro_usd"], 12)
+        self.assertRaises(ValueError, trials.score_cell, "full", rows[:-1])
 
 
 if __name__ == "__main__":
