@@ -83,7 +83,12 @@ def _write_output(payload: dict[str, Any], out_path: Path | None) -> None:
     sys.stdout.write(text)
 
 
-def _load_receipt_from_dir(receipt_dir: Path, ref: str) -> Receipt | None:
+def _load_receipt_from_dir(
+    receipt_dir: Path,
+    ref: str,
+    *,
+    allowed_scopes: set[str] | None = None,
+) -> Receipt | None:
     """Resolve a content-addressed sha256:<hex> receipt safely inside receipt_dir."""
     digest_hex = extract_sha256_ref(ref)
     if digest_hex is None:
@@ -92,7 +97,7 @@ def _load_receipt_from_dir(receipt_dir: Path, ref: str) -> Receipt | None:
     if not candidate.exists() and not candidate.is_symlink():
         return None
     raw = read_safe_file(candidate, limit=MAX_RECEIPT_BYTES, base_dir=receipt_dir)
-    return parse_standalone_receipt(raw, expected_ref=ref)
+    return parse_standalone_receipt(raw, expected_ref=ref, allowed_scopes=allowed_scopes)
 
 
 def _cmd_suite(args: argparse.Namespace) -> int:
@@ -121,6 +126,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if not receipt_paths:
         receipt_paths = [None] * len(result_paths)
 
+    allowed = set(args.allowed_scope) if args.allowed_scope else None
     attempts: list[AttemptRecord] = []
     for res_path, rcpt_path in zip(result_paths, receipt_paths):
         res_data, _ = load_json_file(res_path, limit=MAX_ENVELOPE_BYTES)
@@ -135,7 +141,9 @@ def _cmd_check(args: argparse.Namespace) -> int:
                 and type(res_data["result_refs"][0]) is str
                 else None
             )
-            receipt = parse_standalone_receipt(raw, expected_ref=expected_ref)
+            receipt = parse_standalone_receipt(
+                raw, expected_ref=expected_ref, allowed_scopes=allowed
+            )
         elif (
             args.receipt_dir is not None
             and type(res_data) is dict
@@ -143,7 +151,9 @@ def _cmd_check(args: argparse.Namespace) -> int:
             and res_data["result_refs"]
             and type(res_data["result_refs"][0]) is str
         ):
-            receipt = _load_receipt_from_dir(args.receipt_dir, res_data["result_refs"][0])
+            receipt = _load_receipt_from_dir(
+                args.receipt_dir, res_data["result_refs"][0], allowed_scopes=allowed
+            )
         attempts.append(AttemptRecord(result=res_data, receipt=receipt))
 
     if args.expected_test_digest is not None and not is_sha256_hex(args.expected_test_digest):
@@ -160,7 +170,6 @@ def _cmd_check(args: argparse.Namespace) -> int:
             raise ValueError("--expected-sources must map file names to 64-char hex sha256 digests.")
         expected_sources = loaded_sources
 
-    allowed = set(args.allowed_scope) if args.allowed_scope else None
     report = check_exchange(
         request,
         attempts,

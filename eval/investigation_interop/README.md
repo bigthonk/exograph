@@ -51,7 +51,7 @@ code:
 python3 -B eval/investigation_interop/run.py adapt --format exograph \
   --request WORK/request.json \
   --result WORK/result.json \
-  --ledger WORK/state/<request_id> \
+  --ledger "WORK/state/$REQUEST_ID" \
   --scope-label team/dock \
   --allowed-scope team/dock
 
@@ -129,7 +129,7 @@ attempt numbering, `retry_after_ack_loss` test ID, and `{"duplicate_save": "supp
 "single_save": "refuted"}` outcome rules, treating `hypotheses[0]` as the primary hypothesis
 by convention.
 
-Five divergences prevent direct cross-consumption without an adapter (also available via
+Six divergences prevent direct cross-consumption without an adapter (also available via
 `run.py compat`):
 
 1. **`result_refs` resolution:** `#915` emits a random 32-hex handle resolved only inside
@@ -145,6 +145,9 @@ Five divergences prevent direct cross-consumption without an adapter (also avail
    `ack_kept`, `stalled`). The v1 request itself does not carry a `subject` field.
 5. **Implicit hypothesis target:** the v1 request has no explicit `target_hypothesis` field,
    so receipts must preserve the exact ordered `hypotheses` array to prevent silent inversion.
+6. **Reference array limits:** `#915` has no 32-item limit on `evidence_refs` gathered from
+   a scoped snapshot, whereas `factory#110` caps `decision_refs`, `evidence_refs`,
+   `hypotheses`, and `outcome_rules` at 32 entries.
 
 ## Limitations
 

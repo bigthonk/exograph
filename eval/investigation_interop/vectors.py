@@ -59,18 +59,6 @@ def base_request(
     }
 
 
-def make_standalone_receipt_bytes(payload: dict[str, Any]) -> tuple[bytes, str]:
-    """Serialize a standalone receipt with a content-addressed sha256 ref matching its bytes.
-
-    Two-pass seal: embed a deterministic ref derived from the payload body, OR
-    return (raw_bytes, sha256:<hex>) using receipt_ref set before hashing for
-    non-sha256 opaque refs. For sha256-addressed standalone receipts we use an
-    opaque handle or verify raw bytes against a precomputed envelope.
-    """
-    raw = canonical_json(payload).encode("ascii")
-    return raw, f"sha256:{sha256_bytes(raw)}"
-
-
 def make_counts_attempt(
     request: dict[str, Any],
     *,
@@ -252,6 +240,7 @@ class ConformanceVector:
     expected_codes: tuple[str, ...] = ()
     expected_evidence_class: str | None = None
     expected_negative: bool | None = None
+    expected_applied_rule: str | None = None
     expected_test_digest: str | None = None
     expected_source_digests: dict[str, str] | None = None
     allowed_scopes: set[str] | None = None
@@ -273,6 +262,7 @@ def build_vectors() -> list[ConformanceVector]:
         expect_conformant=True,
         expected_evidence_class="decisive_support",
         expected_negative=False,
+        expected_applied_rule="duplicate_save -> supported",
         expected_test_digest=PINNED_TEST_DIGEST,
         allowed_scopes={"team/dock"},
     ))
@@ -289,6 +279,7 @@ def build_vectors() -> list[ConformanceVector]:
         expect_conformant=True,
         expected_evidence_class="decisive_refutation",
         expected_negative=True,
+        expected_applied_rule="single_save -> refuted",
         expected_test_digest=PINNED_TEST_DIGEST,
         allowed_scopes={"team/dock"},
     ))
@@ -323,6 +314,7 @@ def build_vectors() -> list[ConformanceVector]:
         expect_conformant=True,
         expected_evidence_class="decisive_support",
         expected_negative=False,
+        expected_applied_rule="duplicate_save -> supported",
         expected_test_digest=PINNED_TEST_DIGEST,
         allowed_scopes={"team/dock"},
     ))
@@ -671,6 +663,7 @@ def build_vectors() -> list[ConformanceVector]:
         expect_conformant=True,
         expected_evidence_class="decisive_refutation",
         expected_negative=True,
+        expected_applied_rule="single_save -> refuted",
         expected_source_digests=PINNED_SOURCES,
         allowed_scopes={"sample/export"},
     ))
@@ -758,6 +751,7 @@ def build_vectors() -> list[ConformanceVector]:
     ))
 
     # 24. Known retry test cannot bypass count/trace decoders using generic conditions
+    # Uses ONLY the three valid generic condition keys so removing decoder restriction breaks this vector.
     req = base_request(request_id="inv-bypass-decoder")
     att_bypass = AttemptRecord(
         result={
@@ -785,7 +779,6 @@ def build_vectors() -> list[ConformanceVector]:
                 "preconditions_met": True,
                 "evidence_complete": True,
                 "observed_condition": "single_save",
-                "ack_lost": False,
             },
         ),
     )
@@ -799,7 +792,7 @@ def build_vectors() -> list[ConformanceVector]:
         expected_codes=("invalid_receipt",),
     ))
 
-    # 25. Standalone counts receipt without affirmative condition flags is rejected
+    # 25. Standalone counts receipt without affirmative condition flags is structurally invalid
     req = base_request(request_id="inv-counts-no-conds")
     att_no_conds = AttemptRecord(
         result={
@@ -830,14 +823,55 @@ def build_vectors() -> list[ConformanceVector]:
     vectors.append(ConformanceVector(
         name="standalone_counts_missing_conditions",
         category="wrong_condition",
-        description="Standalone counts receipt without affirmative ack_lost/retry_performed cannot refute.",
+        description="Standalone counts receipt without affirmative ack_lost/retry_performed is rejected.",
         request=req,
         attempts=[att_no_conds],
         expect_conformant=False,
-        expected_codes=("wrong_condition",),
+        expected_codes=("invalid_receipt",),
     ))
 
-    # 26. Extra unverified receipt reference in result_refs is rejected
+    # 26. Contradictory mixed evidence (counts claiming ack_lost alongside ack_kept trace) is rejected
+    req = base_request(request_id="inv-mixed-evidence")
+    att_mixed = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "refuted",
+            "result_refs": ["rcpt-mixed-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="standalone_v1",
+            receipt_ref="rcpt-mixed-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="counts",
+            request=req,
+            test_digest=PINNED_TEST_DIGEST,
+            subject="ack_kept",
+            scope="team/dock",
+            counts=[1, 1, 1],
+            conditions={"ack_lost": True, "retry_performed": True},
+            trace=ACK_KEPT_TRACE,
+            saved=[SAMPLE_DECISION],
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="contradictory_mixed_evidence",
+        category="wrong_condition",
+        description="Receipt mixing counts with contradictory trace/saved evidence is rejected.",
+        request=req,
+        attempts=[att_mixed],
+        expect_conformant=False,
+        expected_codes=("invalid_receipt",),
+    ))
+
+    # 27. Extra unverified receipt reference in result_refs is rejected
     req = base_request(request_id="inv-extra-refs")
     att_base, _ = make_counts_attempt(req, attempt_number=1, outcome="supported", counts=[1, 2, 2])
     att_extra = AttemptRecord(
@@ -854,7 +888,7 @@ def build_vectors() -> list[ConformanceVector]:
         expected_codes=("unverified_extra_receipt_refs",),
     ))
 
-    # 27. Valid retry after unmapped observation (missing_data -> decisive_support)
+    # 28. Valid retry after unmapped observation (missing_data -> decisive_support)
     req = base_request(
         request_id="inv-retry-after-unmapped",
         max_attempts=2,
@@ -883,6 +917,7 @@ def build_vectors() -> list[ConformanceVector]:
         expect_conformant=True,
         expected_evidence_class="decisive_support",
         expected_negative=False,
+        expected_applied_rule="duplicate_save -> supported",
         expected_test_digest=PINNED_TEST_DIGEST,
         allowed_scopes={"team/dock"},
     ))
@@ -928,6 +963,14 @@ def run_fixture_suite() -> dict[str, Any]:
             if hm is None:
                 matched = False
             else:
+                if hm.get("primary_hypothesis") != vec.request["hypotheses"][0]:
+                    matched = False
+                if hm.get("competing_hypotheses") != vec.request["hypotheses"][1:]:
+                    matched = False
+                if vec.expected_applied_rule is not None and hm.get("applied_rule") != vec.expected_applied_rule:
+                    matched = False
+                if vec.expected_evidence_class == "missing_data" and hm.get("applied_rule") is not None:
+                    matched = False
                 if vec.expected_evidence_class is not None and hm["evidence_class"] != vec.expected_evidence_class:
                     matched = False
                 if vec.expected_negative is not None and hm["is_negative_result"] != vec.expected_negative:

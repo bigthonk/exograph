@@ -3,9 +3,11 @@
 Verifies that a returned result actually answers the original request:
 - Identifiers match across request, result envelope, attempt chain, and supporting receipt.
 - Every receipt binds back to the exact original request (including ordered hypotheses and rules).
-- Permitted evidence decoders are selected by test_id and receipt provenance.
+- Permitted evidence decoders are selected by test_id and receipt provenance, with mutually
+  exclusive evidence payloads so contradictory evidence cannot be ignored.
+- Content-addressed sha256: references require raw receipt bytes for digest verification.
 - Experimental preconditions were met (missing/inconclusive evidence is never treated as refuted).
-- Test identity and digests did not silently change.
+- Test identity, digests, sources, and variant presence/values do not silently change.
 - Access scope boundaries stop processing immediately and redact disallowed evidence.
 """
 
@@ -20,6 +22,7 @@ from .schema import (
     KNOWN_TEST_OBSERVATIONS,
     canonical_json,
     extract_sha256_ref,
+    is_attempt_id,
     is_id,
     is_opaque_ref,
     is_result_ref,
@@ -119,6 +122,7 @@ class Receipt:
     conditions: dict[str, Any] | None = None
     trace: list[dict[str, Any]] | None = None
     saved: list[dict[str, Any]] | None = None
+    scope_rejected: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,19 +133,46 @@ class AttemptRecord:
     receipt: Receipt | None = None
 
 
-def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Receipt:
-    """Parse and validate a self-contained v1 conformance receipt JSON document."""
+def parse_standalone_receipt(
+    raw: bytes,
+    expected_ref: str | None = None,
+    *,
+    allowed_scopes: set[str] | None = None,
+) -> Receipt:
+    """Parse and validate a self-contained v1 conformance receipt JSON document.
+
+    When allowed_scopes is set, scope is checked immediately after JSON parsing before
+    inspecting any other fields so disallowed receipts never leak field names or data.
+    """
     data = parse_json_bytes(raw)
     if type(data) is not dict:
         raise ValueError("receipt must be a JSON object")
+
+    if allowed_scopes is not None:
+        raw_scope = data.get("scope")
+        if type(raw_scope) is not str or raw_scope not in allowed_scopes:
+            return Receipt(
+                format="standalone_v1",
+                receipt_ref=expected_ref or "redacted",
+                request_id="redacted",
+                attempt_id="redacted",
+                attempt_number=None,
+                previous_ref=None,
+                test_id="redacted",
+                execution="error",
+                evidence_kind="counts",
+                scope=None,
+                scope_rejected=True,
+            )
 
     keys = set(data)
     missing = sorted(STANDALONE_RECEIPT_FIELDS - keys)
     extra = sorted(keys - (STANDALONE_RECEIPT_FIELDS | STANDALONE_OPTIONAL_FIELDS))
     if missing:
-        raise ValueError(f"receipt missing fields: {', '.join(missing)}")
+        raise ValueError(f"receipt missing required fields: {', '.join(missing)}")
     if extra:
-        raise ValueError(f"receipt has unknown fields: {', '.join(extra)}")
+        # Never quote unknown field names to avoid leaking unexpected data.
+        raise ValueError("receipt contains unknown fields")
 
     if not (type(data["version"]) is int and data["version"] == 1):
         raise ValueError("receipt version must be integer 1")
@@ -153,13 +184,13 @@ def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Rec
         # Content-addressed standalone receipt: ref is derived from the file's sha256.
         receipt_ref = expected_ref
     else:
-        raise ValueError("receipt missing fields: receipt_ref")
+        raise ValueError("receipt missing required fields: receipt_ref")
 
     if not is_id(data["request_id"]):
         raise ValueError("receipt request_id is invalid")
     if type(data["request"]) is not dict:
         raise ValueError("receipt request snapshot must be a JSON object")
-    if not is_id(data["attempt_id"]):
+    if not is_attempt_id(data["attempt_id"]):
         raise ValueError("receipt attempt_id is invalid")
     if not (type(data["attempt_number"]) is int and data["attempt_number"] >= 1):
         raise ValueError("receipt attempt_number must be a positive integer")
@@ -173,7 +204,8 @@ def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Rec
         raise ValueError("receipt test_digest must be null or 64-char hex sha256")
     if data["execution"] not in EXECUTIONS:
         raise ValueError("receipt execution is invalid")
-    if data["evidence_kind"] not in ("counts", "factory_trace", "conditions"):
+    evidence_kind = data["evidence_kind"]
+    if evidence_kind not in ("counts", "factory_trace", "conditions"):
         raise ValueError("receipt evidence_kind is invalid")
 
     source_digests = data.get("source_digests")
@@ -238,7 +270,7 @@ def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Rec
         previous_ref=prev,
         test_id=data["test_id"],
         execution=data["execution"],
-        evidence_kind=data["evidence_kind"],
+        evidence_kind=evidence_kind,
         raw_bytes=raw,
         request=data["request"],
         hypotheses=hypotheses,
@@ -265,6 +297,22 @@ def _allowed_evidence_kinds(receipt_format: str, test_id: str) -> tuple[str, ...
     if test_id == "retry_after_ack_loss":
         return ("counts", "factory_trace")
     return ("conditions",)
+
+
+def _check_mutually_exclusive_payload(receipt: Receipt) -> str | None:
+    """Reject receipts mixing evidence fields belonging to different decoders."""
+    if receipt.evidence_kind == "counts":
+        if receipt.trace is not None or receipt.saved is not None:
+            return "Counts receipt must not also include trace or saved records."
+        if receipt.subject is not None and receipt.subject in ("ack_kept", "stalled"):
+            return "Counts receipt carries a non-decisive control subject."
+    elif receipt.evidence_kind == "factory_trace":
+        if receipt.counts is not None or receipt.conditions is not None:
+            return "Factory trace receipt must not also include counts or conditions fields."
+    elif receipt.evidence_kind == "conditions":
+        if receipt.counts is not None or receipt.trace is not None or receipt.saved is not None:
+            return "Conditions receipt must not also include counts, trace, or saved fields."
+    return None
 
 
 def _tokenize_factory_trace(trace: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any] | None]:
@@ -306,9 +354,9 @@ def recompute_observation(
     gap_kind is one of:
     - None: decisive observation was recomputed
     - "execution_failed": execution != "completed"
-    - "wrong_condition": required experimental condition was not established
+    - "wrong_condition": required experimental condition was explicitly not established
     - "inconclusive_evidence": evidence is missing or inconsistent
-    - "invalid_receipt": structural corruption or disallowed decoder for test_id
+    - "invalid_receipt": structural corruption, mixed decoders, or missing mandatory fields
     """
     allowed_kinds = _allowed_evidence_kinds(receipt.format, test_id)
     if receipt.evidence_kind not in allowed_kinds:
@@ -318,6 +366,10 @@ def recompute_observation(
             f"evidence_kind {receipt.evidence_kind!r} is not permitted for test {test_id!r} "
             f"under format {receipt.format!r}.",
         )
+
+    conflict = _check_mutually_exclusive_payload(receipt)
+    if conflict is not None:
+        return None, "invalid_receipt", conflict
 
     if receipt.execution != "completed":
         if (
@@ -346,12 +398,12 @@ def recompute_observation(
             # on the trusted local executor for the discarded-reply precondition.
             conds = receipt.conditions or {}
         else:
-            # Standalone counts receipts must affirmatively record boolean preconditions.
+            # Standalone counts receipts must structurally provide affirmative boolean preconditions.
             conds = receipt.conditions
             if type(conds) is not dict:
                 return (
                     None,
-                    "wrong_condition",
+                    "invalid_receipt",
                     "Standalone counts receipt must affirmatively record experimental conditions.",
                 )
             extra_keys = set(conds) - COUNTS_CONDITIONS_KEYS
@@ -360,7 +412,7 @@ def recompute_observation(
             if "ack_lost" not in conds or "retry_performed" not in conds:
                 return (
                     None,
-                    "wrong_condition",
+                    "invalid_receipt",
                     "Standalone counts receipt must explicitly record boolean ack_lost and retry_performed.",
                 )
 
@@ -606,15 +658,18 @@ def check_exchange(
             "hypothesis_mapping": None,
         }
 
+    chain_broken = False
     if len(attempts) > request["max_attempts"]:
         _add(
             findings,
             "max_attempts_exceeded",
             f"Received {len(attempts)} attempts, exceeding request max_attempts={request['max_attempts']}.",
         )
+        chain_broken = True
 
     seen_attempt_ids: set[str] = set()
     seen_receipt_refs: set[str] = set()
+    has_baseline = False
     baseline_test_digest: str | None = expected_test_digest
     baseline_sources: dict[str, str] | None = expected_source_digests
     baseline_subject: str | None = None
@@ -638,6 +693,7 @@ def check_exchange(
                 "evidence_class": "rejected",
                 "is_negative_result": False,
             })
+            chain_broken = True
             continue
 
         # 1. Request and attempt identifier correlation.
@@ -658,6 +714,7 @@ def check_exchange(
                 f"Duplicate attempt_id {attempt_id!r} in attempt history.",
                 idx,
             )
+            chain_broken = True
         seen_attempt_ids.add(attempt_id)
 
         parsed_num = parse_attempt_number(request["id"], attempt_id)
@@ -677,6 +734,7 @@ def check_exchange(
                     f"Attempt number {parsed_num} exceeds max_attempts={request['max_attempts']}.",
                     idx,
                 )
+                chain_broken = True
             elif parsed_num != idx and not is_duplicate_attempt:
                 if idx == 1 and parsed_num > 1:
                     _add(
@@ -692,6 +750,7 @@ def check_exchange(
                         f"Expected sequential attempt {idx}, got {parsed_num}.",
                         idx,
                     )
+                chain_broken = True
 
         if prev_conclusive:
             _add(
@@ -700,6 +759,7 @@ def check_exchange(
                 "A retry attempt was recorded after an earlier attempt already reached a decisive outcome.",
                 idx,
             )
+            chain_broken = True
 
         # Reject extra unverified receipt references and track duplicates across all refs.
         if len(res["result_refs"]) != 1:
@@ -717,6 +777,7 @@ def check_exchange(
                     f"Receipt reference {ref_item!r} is reused across multiple attempts.",
                     idx,
                 )
+                chain_broken = True
             seen_receipt_refs.add(ref_item)
         primary_ref = res["result_refs"][0]
 
@@ -738,31 +799,35 @@ def check_exchange(
                 "receipt_present": False,
             })
             prev_receipt_ref = primary_ref
+            chain_broken = True
             if res["outcome"] in ("supported", "refuted"):
                 prev_conclusive = True
             continue
 
         # 3. Access scope boundary check BEFORE inspecting or reporting receipt evidence.
-        if allowed_scopes is not None:
-            if rcpt.scope is None or rcpt.scope not in allowed_scopes:
-                _add(
-                    findings,
-                    "scope_boundary_violation",
-                    "Receipt scope is missing or outside the allowed access boundary; evidence redacted.",
-                    idx,
-                )
-                attempt_summaries.append({
-                    "index": idx,
-                    "attempt_id": attempt_id,
-                    "outcome": None,
-                    "recomputed_observation": None,
-                    "evidence_class": "redacted",
-                    "is_negative_result": False,
-                    "receipt_present": True,
-                    "redacted": True,
-                })
-                prev_receipt_ref = primary_ref
-                continue
+        if rcpt.scope_rejected or (
+            allowed_scopes is not None
+            and (rcpt.scope is None or rcpt.scope not in allowed_scopes)
+        ):
+            _add(
+                findings,
+                "scope_boundary_violation",
+                "Receipt scope is missing or outside the allowed access boundary; evidence redacted.",
+                idx,
+            )
+            attempt_summaries.append({
+                "index": idx,
+                "attempt_id": attempt_id,
+                "outcome": None,
+                "recomputed_observation": None,
+                "evidence_class": "redacted",
+                "is_negative_result": False,
+                "receipt_present": True,
+                "redacted": True,
+            })
+            prev_receipt_ref = primary_ref
+            chain_broken = True
+            continue
 
         # 4. Receipt reference, digest, and chain integrity.
         if rcpt.receipt_ref != primary_ref:
@@ -774,9 +839,15 @@ def check_exchange(
             )
 
         expected_sha = extract_sha256_ref(primary_ref)
-        if expected_sha is not None and rcpt.raw_bytes is not None:
-            actual_sha = sha256_bytes(rcpt.raw_bytes)
-            if actual_sha != expected_sha:
+        if expected_sha is not None:
+            if rcpt.raw_bytes is None:
+                _add(
+                    findings,
+                    "receipt_digest_mismatch",
+                    "Content-addressed sha256 receipt reference requires raw receipt bytes for digest verification.",
+                    idx,
+                )
+            elif sha256_bytes(rcpt.raw_bytes) != expected_sha:
                 _add(
                     findings,
                     "receipt_digest_mismatch",
@@ -816,6 +887,7 @@ def check_exchange(
                     "First attempt receipt must not point to a previous attempt.",
                     idx,
                 )
+                chain_broken = True
         else:
             if rcpt.previous_ref != prev_receipt_ref:
                 _add(
@@ -824,8 +896,9 @@ def check_exchange(
                     "Retry receipt previous_ref does not link to the preceding attempt receipt.",
                     idx,
                 )
+                chain_broken = True
 
-        # 5. Request snapshot, hypothesis mapping, and test identity checks.
+        # 5. Request snapshot, hypothesis mapping, and test identity/continuity checks.
         _check_request_snapshot(request, rcpt, findings, idx)
 
         if rcpt.test_id != request["test_id"]:
@@ -836,37 +909,54 @@ def check_exchange(
                 idx,
             )
 
-        if baseline_test_digest is not None:
-            if rcpt.test_digest is None or rcpt.test_digest != baseline_test_digest:
-                _add(
-                    findings,
-                    "changed_test",
-                    "Receipt test_digest does not match the expected test digest.",
-                    idx,
-                )
-        elif rcpt.test_digest is not None:
-            baseline_test_digest = rcpt.test_digest
+        if not has_baseline:
+            if expected_test_digest is not None:
+                if rcpt.test_digest != expected_test_digest:
+                    _add(
+                        findings,
+                        "changed_test",
+                        "Receipt test_digest does not match the expected test digest.",
+                        idx,
+                    )
+            else:
+                baseline_test_digest = rcpt.test_digest
 
-        if baseline_sources is not None:
-            if rcpt.source_digests is None or rcpt.source_digests != baseline_sources:
-                _add(
-                    findings,
-                    "changed_test",
-                    "Receipt source digests differ from the expected test sources.",
-                    idx,
-                )
-        elif rcpt.source_digests is not None:
-            baseline_sources = rcpt.source_digests
+            if expected_source_digests is not None:
+                if rcpt.source_digests != expected_source_digests:
+                    _add(
+                        findings,
+                        "changed_test",
+                        "Receipt source digests differ from the expected test sources.",
+                        idx,
+                    )
+            else:
+                baseline_sources = rcpt.source_digests
 
-        if baseline_subject is not None and rcpt.subject is not None and rcpt.subject != baseline_subject:
-            _add(
-                findings,
-                "changed_test",
-                "Test variant/subject changed between retry attempts.",
-                idx,
-            )
-        elif rcpt.subject is not None:
             baseline_subject = rcpt.subject
+            has_baseline = True
+        else:
+            # Enforce continuity of BOTH presence and value across retry attempts.
+            if rcpt.test_digest != baseline_test_digest:
+                _add(
+                    findings,
+                    "changed_test",
+                    "Receipt test_digest changed or disappeared between retry attempts.",
+                    idx,
+                )
+            if rcpt.source_digests != baseline_sources:
+                _add(
+                    findings,
+                    "changed_test",
+                    "Receipt source digests changed or disappeared between retry attempts.",
+                    idx,
+                )
+            if rcpt.subject != baseline_subject:
+                _add(
+                    findings,
+                    "changed_test",
+                    "Test variant/subject changed or was omitted between retry attempts.",
+                    idx,
+                )
 
         # 6. Recompute observation and verify outcome rules + missing-data distinction.
         recomputed_obs, gap_kind, gap_detail = recompute_observation(rcpt, request["test_id"])
@@ -876,6 +966,13 @@ def check_exchange(
             _add(findings, "invalid_receipt", gap_detail or "Receipt payload is structurally invalid.", idx)
         elif gap_kind == "execution_failed":
             verified_outcome = "failed"
+            if rcpt.claimed_observation is not None:
+                _add(
+                    findings,
+                    "observation_mismatch",
+                    "Failed attempt must not claim an affirmative observation.",
+                    idx,
+                )
             if res["outcome"] != "failed":
                 _add(
                     findings,
@@ -892,6 +989,13 @@ def check_exchange(
                 )
         elif recomputed_obs is None:
             verified_outcome = "inconclusive"
+            if rcpt.claimed_observation is not None:
+                _add(
+                    findings,
+                    "observation_mismatch",
+                    "Receipt claims an observation when evidence could not establish one.",
+                    idx,
+                )
             if res["outcome"] in ("supported", "refuted"):
                 code = "wrong_condition" if gap_kind == "wrong_condition" else "inconclusive_claimed_decisive"
                 _add(
@@ -947,7 +1051,7 @@ def check_exchange(
                     idx,
                 )
 
-        attempt_failed = len(findings) > findings_before
+        attempt_failed = chain_broken or (len(findings) > findings_before)
         if attempt_failed or verified_outcome is None:
             attempt_summaries.append({
                 "index": idx,

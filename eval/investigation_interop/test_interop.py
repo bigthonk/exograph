@@ -22,6 +22,7 @@ from eval.investigation_interop.adapters import (
 )
 from eval.investigation_interop.conformance import (
     AttemptRecord,
+    Receipt,
     check_exchange,
     parse_standalone_receipt,
 )
@@ -142,7 +143,7 @@ class FixtureConformanceSuiteTests(unittest.TestCase):
 
         self.assertEqual(summary["mode"], "fixture_conformance")
         self.assertTrue(summary["passed"], json.dumps(summary, indent=2))
-        self.assertGreaterEqual(summary["total_vectors"], 27)
+        self.assertGreaterEqual(summary["total_vectors"], 28)
         self.assertEqual(summary["passed_vectors"], summary["total_vectors"])
 
         categories = {row["category"] for row in summary["vectors"]}
@@ -207,6 +208,7 @@ class SchemaAndSecurityTests(unittest.TestCase):
             {"result_refs": ["../secret.json"]},
             {"result_refs": ["a/b"]},
             {"result_refs": ["dup", "dup"]},
+            {"result_refs": ["sha256:bad"]},
             {"limitations": [""]},
         ):
             bad = dict(res, **mutation)
@@ -366,6 +368,186 @@ class SchemaAndSecurityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_standalone_receipt(canonical_json(body).encode("ascii"))
 
+    def test_content_addressed_receipt_requires_raw_bytes_and_rejects_malformed_sha256(self):
+        req = base_request(request_id="inv-sha-bytes")
+        ref = "sha256:" + ("0" * 64)
+        att = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "refuted",
+                "result_refs": [ref],
+                "limitations": ["synthetic"],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref=ref,
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="completed",
+                evidence_kind="counts",
+                raw_bytes=None,
+                request=req,
+                test_digest=PINNED_TEST_DIGEST,
+                scope="team/dock",
+                counts=[1, 1, 1],
+                conditions={"ack_lost": True, "retry_performed": True},
+            ),
+        )
+        report = check_exchange(req, [att])
+        self.assertFalse(report["conformant"])
+        self.assertIn("receipt_digest_mismatch", {f["code"] for f in report["findings"]})
+
+    def test_missing_standalone_conditions_fails_even_for_inconclusive_outcome(self):
+        req = base_request(request_id="inv-no-conds-inc")
+        att = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "inconclusive",
+                "result_refs": ["rcpt-1"],
+                "limitations": ["no_observation: missing."],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref="rcpt-1",
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="completed",
+                evidence_kind="counts",
+                request=req,
+                test_digest=PINNED_TEST_DIGEST,
+                scope="team/dock",
+                counts=[1, 1, 1],
+                conditions=None,
+            ),
+        )
+        report = check_exchange(req, [att])
+        self.assertFalse(report["conformant"])
+        self.assertIn("invalid_receipt", {f["code"] for f in report["findings"]})
+
+    def test_factory_trace_receipt_rejects_contradictory_conditions_field(self):
+        req = base_request(request_id="inv-trace-mix")
+        raw = b"{}"
+        ref = f"sha256:{sha256_bytes(raw)}"
+        att = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "refuted",
+                "result_refs": [ref],
+                "limitations": ["synthetic"],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref=ref,
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="completed",
+                evidence_kind="factory_trace",
+                raw_bytes=raw,
+                request=req,
+                subject="reconcile",
+                scope="team/dock",
+                trace=RECONCILE_SINGLE_TRACE,
+                saved=[SAMPLE_DECISION],
+                conditions={"ack_lost": False},
+            ),
+        )
+        report = check_exchange(req, [att])
+        self.assertFalse(report["conformant"])
+        self.assertIn("invalid_receipt", {f["code"] for f in report["findings"]})
+
+    def test_retry_omitted_subject_and_null_to_populated_digest_are_rejected(self):
+        req = base_request(request_id="inv-retry-omit", max_attempts=2)
+        att1 = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "failed",
+                "result_refs": ["rcpt-1"],
+                "limitations": ["timeout: attempt 1 timed out."],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref="rcpt-1",
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:1",
+                attempt_number=1,
+                previous_ref=None,
+                test_id=req["test_id"],
+                execution="timeout",
+                evidence_kind="counts",
+                request=req,
+                test_digest=None,
+                subject="reconcile",
+                scope="team/dock",
+            ),
+        )
+        att2 = AttemptRecord(
+            result={
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:2",
+                "outcome": "supported",
+                "result_refs": ["rcpt-2"],
+                "limitations": ["synthetic"],
+            },
+            receipt=Receipt(
+                format="standalone_v1",
+                receipt_ref="rcpt-2",
+                request_id=req["id"],
+                attempt_id=f"{req['id']}:2",
+                attempt_number=2,
+                previous_ref="rcpt-1",
+                test_id=req["test_id"],
+                execution="completed",
+                evidence_kind="counts",
+                request=req,
+                test_digest=PINNED_TEST_DIGEST,
+                subject=None,
+                scope="team/dock",
+                counts=[1, 2, 2],
+                conditions={"ack_lost": True, "retry_performed": True},
+            ),
+        )
+        report = check_exchange(req, [att1, att2])
+        self.assertFalse(report["conformant"])
+        self.assertIn("changed_test", {f["code"] for f in report["findings"]})
+
+    def test_max_length_100_char_request_id_accepts_canonical_attempt_id(self):
+        req = base_request(request_id="a" * 100)
+        att, _ = make_counts_attempt(req, attempt_number=1, outcome="supported", counts=[1, 2, 2])
+        report = check_exchange(req, [att])
+        self.assertTrue(report["conformant"], report)
+        self.assertEqual(len(att.result["attempt_id"]), 102)
+
+    def test_symlinked_tmpdir_prefix_is_still_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real_dir = base / "real_tmp"
+            real_dir.mkdir()
+            target = real_dir / "data.json"
+            target.write_text("{}", encoding="utf-8")
+            sym_tmp = base / "sym_tmp"
+            sym_tmp.symlink_to(real_dir)
+            with patch.dict(os.environ, {"TMPDIR": str(sym_tmp)}):
+                with self.assertRaises(ValueError):
+                    read_safe_file(sym_tmp / "data.json")
+
 
 class LocalExportAdapterTests(unittest.TestCase):
     def test_exograph_adapter_verifies_valid_retry_and_catches_tampering(self):
@@ -456,14 +638,68 @@ class LocalExportAdapterTests(unittest.TestCase):
             self.assertFalse(stale["report"]["conformant"])
             self.assertIn("result_evidence_mismatch", {f["code"] for f in stale["report"]["findings"]})
 
-            # Unaccepted prior attempt 1 with attempt 2 present -> impossible retry history fails
-            res_path.write_text(json.dumps(result), encoding="utf-8")
-            bad_ledger = json.loads(json.dumps(ledger))
-            bad_ledger["attempts"][0]["accepted"] = False
-            ledger_path.write_text(json.dumps(bad_ledger), encoding="utf-8")
+            # Unaccepted prior attempt 1 with attempt 2 [1,1,1] refuted -> invalidates BOTH attempts
+            refuted_ledger = json.loads(json.dumps(ledger))
+            refuted_ledger["attempts"][0]["accepted"] = False
+            refuted_ledger["attempts"][1]["counts"] = [1, 1, 1]
+            refuted_res = dict(result, outcome="refuted")
+            res_path.write_text(json.dumps(refuted_res), encoding="utf-8")
+            ledger_path.write_text(json.dumps(refuted_ledger), encoding="utf-8")
             unaccepted = adapt_exograph_export(req_path, res_path, ledger_path=ledger_path)
             self.assertFalse(unaccepted["report"]["conformant"])
             self.assertIn("invalid_attempt_chain", {f["code"] for f in unaccepted["report"]["findings"]})
+            self.assertEqual(unaccepted["report"]["attempts"][1]["evidence_class"], "rejected")
+            self.assertFalse(unaccepted["report"]["attempts"][1]["is_negative_result"])
+
+            # Impossible non-32-hex ledger reference is rejected
+            bad_ref_ledger = json.loads(json.dumps(ledger))
+            bad_ref_ledger["attempts"][1]["ref"] = "invented-reference"
+            bad_ref_res = dict(result, result_refs=["invented-reference"])
+            res_path.write_text(json.dumps(bad_ref_res), encoding="utf-8")
+            ledger_path.write_text(json.dumps(bad_ref_ledger), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                adapt_exograph_export(req_path, res_path, ledger_path=ledger_path)
+
+            # Request with 33 evidence_refs (legitimate in Exograph #915) passes Exograph adapter
+            many_req = dict(req, evidence_refs=[f"c{i}" for i in range(33)])
+            many_ledger = {
+                "request": many_req,
+                "attempts": [
+                    {
+                        "id": f"{many_req['id']}:1",
+                        "ref": "a" * 32,
+                        "accepted": False,
+                        "counts": [1, 2, 2],
+                        "error": None,
+                    }
+                ],
+            }
+            many_res = {
+                "version": 1,
+                "request_id": many_req["id"],
+                "attempt_id": f"{many_req['id']}:1",
+                "outcome": "supported",
+                "result_refs": ["a" * 32],
+                "limitations": ["Synthetic local note and discarded reply only."],
+            }
+            req_path.write_text(json.dumps(many_req), encoding="utf-8")
+            res_path.write_text(json.dumps(many_res), encoding="utf-8")
+            ledger_path.write_text(json.dumps(many_ledger), encoding="utf-8")
+            many_ok = adapt_exograph_export(
+                req_path, res_path, ledger_path=ledger_path,
+                allowed_scopes={"team/dock"}, scope_label="team/dock",
+            )
+            self.assertTrue(many_ok["report"]["conformant"], many_ok)
+
+            # Scope denial stops BEFORE opening the ledger
+            missing_ledger = root / "never_opened_ledger"
+            denied = adapt_exograph_export(
+                req_path, res_path, ledger_path=missing_ledger,
+                allowed_scopes={"team/dock"}, scope_label="person/alice",
+            )
+            self.assertFalse(denied["report"]["conformant"])
+            self.assertIn("scope_boundary_violation", {f["code"] for f in denied["report"]["findings"]})
+            self.assertNotIn("person/alice", json.dumps(denied))
 
     def test_factory_adapter_verifies_reconcile_retry_and_controls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -676,7 +912,91 @@ class LocalExportAdapterTests(unittest.TestCase):
                 {f["code"] for f in cross_res["report"]["findings"]},
             )
 
-            # 9. Symlink inside evidence/ is refused
+            # 9. Fabricated observation on inconclusive/failed Factory exports fails with observation_mismatch
+            fab_obs_dir = _write_factory_export(
+                root / "fab_obs",
+                req,
+                [
+                    {
+                        "subject": "ack_kept",
+                        "execution": "completed",
+                        "trace": ACK_KEPT_TRACE,
+                        "saved": [SAMPLE_DECISION],
+                        "observation": "single_save",
+                        "outcome": "inconclusive",
+                        "limitations": ["fault_not_observed: no ack lost."],
+                    }
+                ],
+            )
+            fab_obs = adapt_factory_export(fab_obs_dir, request_path=req_path)
+            self.assertFalse(fab_obs["report"]["conformant"])
+            self.assertIn("observation_mismatch", {f["code"] for f in fab_obs["report"]["findings"]})
+
+            fab_timeout_dir = _write_factory_export(
+                root / "fab_timeout",
+                req,
+                [
+                    {
+                        "subject": "stalled",
+                        "execution": "timeout",
+                        "trace": None,
+                        "saved": None,
+                        "observation": "duplicate_save",
+                        "outcome": "failed",
+                        "limitations": ["timeout: timed out."],
+                    }
+                ],
+            )
+            fab_timeout = adapt_factory_export(fab_timeout_dir, request_path=req_path)
+            self.assertFalse(fab_timeout["report"]["conformant"])
+            self.assertIn("observation_mismatch", {f["code"] for f in fab_timeout["report"]["findings"]})
+
+            # 10. Scope denial on attempt 2 stops BEFORE following `previous` to earlier evidence files
+            scope_stop_dir = root / "scope_stop"
+            scope_stop_dir.mkdir()
+            (scope_stop_dir / "evidence").mkdir()
+            tb = {"id": req["test_id"], "subject": "append_again", "timeout_seconds": 30}
+            c_priv = {"project": "private/secret", "queue_item": "q1", "request": req, "test": tb}
+            ev_priv = {
+                "version": 1,
+                "project": "private/secret",
+                "queue_item": "q1",
+                "request": req,
+                "test": tb,
+                "approval": {"id": "app-1", "digest": sha256_canonical(c_priv)},
+                "attempt": 2,
+                # Points to a nonexistent file: must NEVER be opened because scope fails first!
+                "previous": "sha256:" + ("f" * 64),
+                "sources": dict(PINNED_SOURCES),
+                "execution": "completed",
+                "trace": APPEND_AGAIN_DUP_TRACE,
+                "saved": [SAMPLE_DECISION, SAMPLE_DECISION],
+                "observation": "duplicate_save",
+                "outcome": "supported",
+                "limitations": ["synthetic"],
+            }
+            raw_priv = canonical_json(ev_priv).encode("ascii")
+            h_priv = sha256_bytes(raw_priv)
+            (scope_stop_dir / "evidence" / f"{h_priv}.json").write_bytes(raw_priv)
+            (scope_stop_dir / "result.json").write_text(
+                canonical_json({
+                    "version": 1,
+                    "request_id": req["id"],
+                    "attempt_id": f"{req['id']}:2",
+                    "outcome": "supported",
+                    "result_refs": [f"sha256:{h_priv}"],
+                    "limitations": ["synthetic"],
+                }),
+                encoding="utf-8",
+            )
+            stopped = adapt_factory_export(
+                scope_stop_dir, request_path=req_path, allowed_scopes={"sample/export"}
+            )
+            self.assertFalse(stopped["report"]["conformant"])
+            self.assertIn("scope_boundary_violation", {f["code"] for f in stopped["report"]["findings"]})
+            self.assertNotIn("private/secret", json.dumps(stopped))
+
+            # 11. Symlink inside evidence/ is refused
             sym_dir = _write_factory_export(
                 root / "sym",
                 req,
@@ -837,6 +1157,55 @@ class CLITests(unittest.TestCase):
             bad_fac = self._run_cli("adapt", "--format", "factory", "--export-dir", tmp)
             self.assertEqual(bad_fac.returncode, 1)
             self.assertIn("--request", bad_fac.stderr)
+
+    def test_cli_check_enforces_scope_before_unknown_field_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            req = base_request(request_id="inv-cli-scope")
+            req_path = root / "request.json"
+            res_path = root / "result.json"
+            rcpt_path = root / "receipt.json"
+            req_path.write_text(json.dumps(req), encoding="utf-8")
+            res_path.write_text(json.dumps({
+                "version": 1,
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "outcome": "supported",
+                "result_refs": ["rcpt-priv-1"],
+                "limitations": ["synthetic"],
+            }), encoding="utf-8")
+            rcpt_path.write_text(json.dumps({
+                "version": 1,
+                "receipt_ref": "rcpt-priv-1",
+                "request_id": req["id"],
+                "attempt_id": f"{req['id']}:1",
+                "attempt_number": 1,
+                "previous_ref": None,
+                "test_id": req["test_id"],
+                "test_digest": PINNED_TEST_DIGEST,
+                "execution": "completed",
+                "evidence_kind": "counts",
+                "request": req,
+                "scope": "person/alice",
+                "private-decision-42": "secret-content",
+                "counts": [1, 2, 2],
+                "conditions": {"ack_lost": True, "retry_performed": True},
+            }), encoding="utf-8")
+
+            proc = self._run_cli(
+                "check",
+                "--request", str(req_path),
+                "--result", str(res_path),
+                "--receipt", str(rcpt_path),
+                "--allowed-scope", "team/dock",
+            )
+            self.assertEqual(proc.returncode, 1)
+            combined = proc.stdout + proc.stderr
+            self.assertNotIn("private-decision-42", combined)
+            self.assertNotIn("secret-content", combined)
+            self.assertNotIn("person/alice", combined)
+            payload = json.loads(proc.stdout)
+            self.assertIn("scope_boundary_violation", {f["code"] for f in payload["report"]["findings"]})
 
     @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN to run isolated end-to-end execution check")
     def test_e2e_exograph_labeled_separately_from_fixtures(self):

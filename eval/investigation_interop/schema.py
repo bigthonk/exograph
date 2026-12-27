@@ -11,19 +11,25 @@ import os
 from pathlib import Path
 import re
 import stat
-import tempfile
+import sys
 from typing import Any
 
 MAX_ENVELOPE_BYTES = 64 * 1024
 MAX_RECEIPT_BYTES = 1024 * 1024
 MAX_ATTEMPTS = 100
-MAX_REFS = 32
+# Bounded DoS cap generous enough for Exograph #915 snapshots (which have no 32-ref cap).
+# Factory #110's stricter 32-entry cap is enforced separately in the Factory adapter.
+MAX_REFS = 256
+FACTORY_MAX_REFS = 32
 MAX_TEXT_LEN = 1000
 MAX_REF_LEN = 256
 
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")
+# Attempt IDs have canonical form `<request_id>:<1..100>`, up to 100 + 1 + 3 = 104 chars.
+ATTEMPT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,103}")
 SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 SHA256_REF_RE = re.compile(r"sha256:([0-9a-f]{64})")
+EXOGRAPH_REF_RE = re.compile(r"[0-9a-f]{32}")
 ATTEMPT_NUM_RE = re.compile(r"[1-9][0-9]*")
 
 RULE_OUTCOMES = ("supported", "refuted", "inconclusive")
@@ -113,18 +119,18 @@ def _open_file_nofollow_nonblock(name: str, dir_fd: int) -> int:
     return os.open(name, flags, dir_fd=dir_fd)
 
 
-def _resolve_walk_start(path: Path, label: str) -> tuple[int, tuple[str, ...]]:
-    """Open the starting directory safely and return (dir_fd, remaining_parts)."""
+def _resolve_walk_start(path: Path) -> tuple[int, tuple[str, ...]]:
+    """Open the starting directory safely and return (dir_fd, remaining_parts).
+
+    Never consults TMPDIR. On macOS only, maps the fixed system root aliases
+    /tmp -> /private/tmp and /var -> /private/var while still checking every
+    subsequent component with O_NOFOLLOW.
+    """
     if path.is_absolute():
-        raw_tmp = Path(tempfile.gettempdir())
-        real_tmp = Path(os.path.realpath(raw_tmp))
-        if raw_tmp != real_tmp:
-            try:
-                rel_tmp = path.relative_to(raw_tmp)
-                return _open_dir_nofollow(real_tmp), rel_tmp.parts
-            except ValueError:
-                pass
-        return _open_dir_nofollow(path.anchor or os.sep), path.parts[1:]
+        parts = path.parts[1:]
+        if sys.platform == "darwin" and parts and parts[0] in ("tmp", "var"):
+            return _open_dir_nofollow(Path("/private") / parts[0]), parts[1:]
+        return _open_dir_nofollow(path.anchor or os.sep), parts
     return _open_dir_nofollow("."), path.parts
 
 
@@ -133,7 +139,7 @@ def _open_dir_safe(directory: Path) -> int:
     directory = Path(directory)
     label = directory.name or "directory"
     try:
-        cur_fd, parts = _resolve_walk_start(directory, label)
+        cur_fd, parts = _resolve_walk_start(directory)
     except OSError:
         raise ValueError(f"cannot open directory safely: {label}") from None
     if any(p in ("", ".", "..") for p in parts):
@@ -170,7 +176,7 @@ def _walk_and_open_regular(path: Path, base_dir: Path | None) -> int:
         cur_fd = _open_dir_safe(base_path)
     else:
         try:
-            cur_fd, parts = _resolve_walk_start(path, label)
+            cur_fd, parts = _resolve_walk_start(path)
         except OSError:
             raise ValueError(f"cannot open path safely: {label}") from None
         if not parts or any(p in ("", ".", "..") for p in parts):
@@ -242,8 +248,16 @@ def is_id(value: Any) -> bool:
     return type(value) is str and ID_RE.fullmatch(value) is not None
 
 
+def is_attempt_id(value: Any) -> bool:
+    return type(value) is str and ATTEMPT_ID_RE.fullmatch(value) is not None
+
+
 def is_sha256_hex(value: Any) -> bool:
     return type(value) is str and SHA256_HEX_RE.fullmatch(value) is not None
+
+
+def is_exograph_ref(value: Any) -> bool:
+    return type(value) is str and EXOGRAPH_REF_RE.fullmatch(value) is not None
 
 
 def extract_sha256_ref(value: Any) -> str | None:
@@ -281,8 +295,12 @@ def is_opaque_ref(value: Any, max_len: int = MAX_REF_LEN) -> bool:
 
 
 def is_result_ref(value: Any, max_len: int = MAX_REF_LEN) -> bool:
-    """Opaque result receipt handle: must never contain path separators."""
-    return is_opaque_ref(value, max_len=max_len) and "/" not in value
+    """Opaque result receipt handle: no path separators; reserved sha256: prefix must carry 64 hex."""
+    if not (is_opaque_ref(value, max_len=max_len) and "/" not in value):
+        return False
+    if value.startswith("sha256:"):
+        return extract_sha256_ref(value) is not None
+    return True
 
 
 def parse_attempt_number(request_id: str, attempt_id: Any) -> int | None:
@@ -302,7 +320,7 @@ def _finding(code: str, field: str, message: str) -> dict[str, str]:
     return {"code": code, "field": field, "message": message}
 
 
-def validate_request(value: Any) -> list[dict[str, str]]:
+def validate_request(value: Any, *, max_refs: int = MAX_REFS) -> list[dict[str, str]]:
     """Validate a documented JSON v1 investigation request."""
     findings: list[dict[str, str]] = []
     if type(value) is not dict:
@@ -314,7 +332,7 @@ def validate_request(value: Any) -> list[dict[str, str]]:
     if missing:
         findings.append(_finding("invalid_request", "$", f"Missing required request fields: {', '.join(missing)}."))
     if extra:
-        findings.append(_finding("invalid_request", "$", f"Unknown request fields: {', '.join(extra)}."))
+        findings.append(_finding("invalid_request", "$", "Request contains unknown fields."))
 
     if "version" in value and not (type(value["version"]) is int and value["version"] == 1):
         findings.append(_finding("invalid_request", "version", "Request version must be integer 1."))
@@ -329,8 +347,8 @@ def validate_request(value: Any) -> list[dict[str, str]]:
         if field not in value:
             continue
         refs = value[field]
-        if type(refs) is not list or len(refs) > MAX_REFS:
-            findings.append(_finding("invalid_request", field, f"{field} must be an array of at most {MAX_REFS} strings."))
+        if type(refs) is not list or len(refs) > max_refs:
+            findings.append(_finding("invalid_request", field, f"{field} must be an array of at most {max_refs} strings."))
             continue
         seen: set[str] = set()
         for item in refs:
@@ -344,7 +362,7 @@ def validate_request(value: Any) -> list[dict[str, str]]:
 
     if "hypotheses" in value:
         hyps = value["hypotheses"]
-        if type(hyps) is not list or not (1 <= len(hyps) <= MAX_REFS):
+        if type(hyps) is not list or not (1 <= len(hyps) <= max_refs):
             findings.append(_finding("invalid_request", "hypotheses", "hypotheses must be a non-empty array of strings."))
         else:
             seen_hyps: set[str] = set()
@@ -364,7 +382,7 @@ def validate_request(value: Any) -> list[dict[str, str]]:
 
     if "outcome_rules" in value:
         rules = value["outcome_rules"]
-        if type(rules) is not dict or not (1 <= len(rules) <= MAX_REFS):
+        if type(rules) is not dict or not (1 <= len(rules) <= max_refs):
             findings.append(_finding("invalid_request", "outcome_rules", "outcome_rules must be a non-empty object."))
         else:
             known_obs = KNOWN_TEST_OBSERVATIONS.get(test_id) if is_id(test_id) else None
@@ -411,7 +429,7 @@ def validate_result(value: Any) -> list[dict[str, str]]:
     if missing:
         findings.append(_finding("invalid_result", "$", f"Missing required result fields: {', '.join(missing)}."))
     if extra:
-        findings.append(_finding("invalid_result", "$", f"Unknown result fields: {', '.join(extra)}."))
+        findings.append(_finding("invalid_result", "$", "Result contains unknown fields."))
 
     if "version" in value and not (type(value["version"]) is int and value["version"] == 1):
         findings.append(_finding("invalid_result", "version", "Result version must be integer 1."))
@@ -419,7 +437,7 @@ def validate_result(value: Any) -> list[dict[str, str]]:
     if "request_id" in value and not is_id(value["request_id"]):
         findings.append(_finding("invalid_result", "request_id", "Result request_id must match opaque identifier syntax."))
 
-    if "attempt_id" in value and not is_id(value["attempt_id"]):
+    if "attempt_id" in value and not is_attempt_id(value["attempt_id"]):
         findings.append(_finding("invalid_result", "attempt_id", "Result attempt_id must match opaque identifier syntax."))
 
     if "outcome" in value:
@@ -442,7 +460,11 @@ def validate_result(value: Any) -> list[dict[str, str]]:
             for ref in refs:
                 if not is_result_ref(ref):
                     findings.append(
-                        _finding("invalid_result", "result_refs", "result_refs contains an invalid or path-like reference.")
+                        _finding(
+                            "invalid_result",
+                            "result_refs",
+                            "result_refs contains an invalid, malformed sha256:, or path-like reference.",
+                        )
                     )
                     break
                 if ref in seen:

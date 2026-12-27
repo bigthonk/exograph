@@ -11,14 +11,16 @@ from typing import Any
 
 from .conformance import AttemptRecord, Receipt, check_exchange
 from .schema import (
+    FACTORY_MAX_REFS,
     MAX_ATTEMPTS,
     MAX_ENVELOPE_BYTES,
     MAX_RECEIPT_BYTES,
     canonical_json,
     extract_sha256_ref,
+    is_attempt_id,
+    is_exograph_ref,
     is_id,
     is_opaque_ref,
-    is_result_ref,
     is_sha256_hex,
     is_text,
     load_json_file,
@@ -64,6 +66,8 @@ def _fail_report(
     code: str,
     message: str,
     attempt_index: int | None = None,
+    *,
+    invalidate_following: bool = False,
 ) -> None:
     entry: dict[str, Any] = {"code": code, "message": message}
     if attempt_index is not None:
@@ -72,10 +76,50 @@ def _fail_report(
     report["conformant"] = False
     report["hypothesis_mapping"] = None
     if attempt_index is not None and 1 <= attempt_index <= len(report["attempts"]):
-        att = report["attempts"][attempt_index - 1]
-        if not att.get("redacted"):
-            att["evidence_class"] = "rejected"
-            att["is_negative_result"] = False
+        end = len(report["attempts"]) if invalidate_following else attempt_index
+        for idx in range(attempt_index, end + 1):
+            att = report["attempts"][idx - 1]
+            if not att.get("redacted"):
+                att["evidence_class"] = "rejected"
+                att["is_negative_result"] = False
+
+
+def _redacted_scope_report(
+    request: Any,
+    adapter_name: str,
+    attempt_id: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "mode": "local_export_adapter",
+        "adapter": adapter_name,
+        "report": {
+            "conformant": False,
+            "request_id": request.get("id") if type(request) is dict else None,
+            "test_id": request.get("test_id") if type(request) is dict else None,
+            "attempt_count": 1,
+            "findings": [
+                {
+                    "code": "scope_boundary_violation",
+                    "message": "Export scope is missing or outside the allowed access boundary; evidence redacted.",
+                    "attempt_index": 1,
+                }
+            ],
+            "attempts": [
+                {
+                    "index": 1,
+                    "attempt_id": attempt_id,
+                    "outcome": None,
+                    "recomputed_observation": None,
+                    "evidence_class": "redacted",
+                    "is_negative_result": False,
+                    "receipt_present": True,
+                    "redacted": True,
+                }
+            ],
+            "hypothesis_mapping": None,
+        },
+        "adapter_notes": [],
+    }
 
 
 def adapt_exograph_export(
@@ -90,6 +134,8 @@ def adapt_exograph_export(
 
     Reads local files only. Never executes examples/investigations/ or any test.
     Matches Exograph's own acceptance semantics:
+    - Enforces allowed_scopes before opening the private state ledger.
+    - Requires 32-lowercase-hex ledger refs matching secrets.token_hex(16).
     - The submitted result must canonically match the latest attempt in the ledger.
     - Every preceding attempt in a retry history must have `accepted: true`.
     """
@@ -98,8 +144,6 @@ def adapt_exograph_export(
 
     notes: list[str] = []
     if ledger_path is None:
-        # Without the local private ledger, Exograph's opaque 32-hex result_refs cannot
-        # be dereferenced from the result envelope alone.
         report = check_exchange(
             request,
             [AttemptRecord(result=result, receipt=None)],
@@ -114,6 +158,11 @@ def adapt_exograph_export(
             "report": report,
             "adapter_notes": notes,
         }
+
+    # Check scope authorization before opening or parsing the private state ledger.
+    if allowed_scopes is not None and (scope_label is None or scope_label not in allowed_scopes):
+        att_id = result.get("attempt_id") if type(result) is dict and type(result.get("attempt_id")) is str else None
+        return _redacted_scope_report(request, "exograph_915", attempt_id=att_id)
 
     ledger, ledger_raw = load_json_file(ledger_path, limit=MAX_RECEIPT_BYTES)
     if type(ledger) is not dict or set(ledger) != {"request", "attempts"}:
@@ -144,8 +193,8 @@ def adapt_exograph_export(
             raise ValueError("Exograph ledger contains a malformed attempt row.")
         if type(row["accepted"]) is not bool:
             raise ValueError("Exograph ledger attempt 'accepted' must be a boolean.")
-        if not is_result_ref(row["ref"]) or not is_id(row["id"]):
-            raise ValueError("Exograph ledger attempt has invalid id or ref.")
+        if not is_exograph_ref(row["ref"]) or not is_attempt_id(row["id"]):
+            raise ValueError("Exograph ledger attempt must use a 32-hex lowercase ref and valid attempt_id.")
         if row["error"] is not None and not is_text(row["error"]):
             raise ValueError("Exograph ledger attempt error must be null or a non-empty string.")
 
@@ -186,11 +235,13 @@ def adapt_exograph_export(
     )
 
     for prior_idx in unaccepted_prior_indices:
+        # Invalidate both the unaccepted prior attempt and all dependent retries that follow it.
         _fail_report(
             report,
             "invalid_attempt_chain",
             "Exograph cannot authorize a retry before every preceding attempt is accepted.",
             prior_idx,
+            invalidate_following=True,
         )
 
     expected_latest = _exograph_attempt_to_result(ledger_req, raw_attempts[-1])
@@ -233,8 +284,21 @@ FACTORY_EVIDENCE_FIELDS = frozenset({
 })
 
 
-def _parse_factory_evidence(raw: bytes, expected_ref: str) -> tuple[dict[str, Any], Receipt]:
-    """Validate Factory #110 evidence file structure, content digest, and approval digest."""
+class _ScopeDeniedError(Exception):
+    """Internal signal to abort Factory chain traversal immediately upon scope rejection."""
+
+
+def _parse_factory_evidence(
+    raw: bytes,
+    expected_ref: str,
+    *,
+    allowed_scopes: set[str] | None = None,
+) -> tuple[dict[str, Any], Receipt]:
+    """Validate Factory #110 evidence file structure, content digest, and approval digest.
+
+    Checks allowed_scopes immediately after verifying the content hash and parsing JSON,
+    before validating any other fields or following previous links.
+    """
     expected_sha = extract_sha256_ref(expected_ref)
     if expected_sha is None:
         raise ValueError("Factory result_ref must use sha256:<64-hex>.")
@@ -243,7 +307,15 @@ def _parse_factory_evidence(raw: bytes, expected_ref: str) -> tuple[dict[str, An
         raise ValueError("Factory evidence bytes do not match sha256 result_ref.")
 
     data = parse_json_bytes(raw)
-    if type(data) is not dict or set(data) != FACTORY_EVIDENCE_FIELDS:
+    if type(data) is not dict:
+        raise ValueError("Factory evidence must be a JSON object.")
+
+    if allowed_scopes is not None:
+        project = data.get("project")
+        if type(project) is not str or project not in allowed_scopes:
+            raise _ScopeDeniedError()
+
+    if set(data) != FACTORY_EVIDENCE_FIELDS:
         raise ValueError("Factory evidence object does not match the documented field set.")
     if not (type(data["version"]) is int and data["version"] == 1):
         raise ValueError("Factory evidence version must be integer 1.")
@@ -251,7 +323,7 @@ def _parse_factory_evidence(raw: bytes, expected_ref: str) -> tuple[dict[str, An
         raise ValueError("Factory evidence has invalid project or queue_item.")
 
     req = data["request"]
-    if validate_request(req):
+    if validate_request(req, max_refs=FACTORY_MAX_REFS):
         raise ValueError("Factory evidence embeds an invalid v1 request.")
 
     test = data["test"]
@@ -368,6 +440,7 @@ def adapt_factory_export(
 
     Reads local files only inside export_dir and request_path. Never executes tests.
     Requires request_path so an export cannot certify itself without the caller's request.
+    Checks scope before following `previous` links to earlier evidence files.
     """
     if request_path is None:
         raise ValueError(
@@ -376,9 +449,6 @@ def adapt_factory_export(
     caller_request, _ = load_json_file(request_path, limit=MAX_ENVELOPE_BYTES)
 
     export_dir = Path(export_dir)
-    if export_dir.is_symlink() or not export_dir.is_dir():
-        raise ValueError("Factory export path must be a non-symlink local directory.")
-
     latest_result, _ = load_json_file(export_dir / "result.json", limit=MAX_ENVELOPE_BYTES, base_dir=export_dir)
     if validate_result(latest_result):
         report = check_exchange(
@@ -395,10 +465,9 @@ def adapt_factory_export(
         }
 
     evidence_dir = export_dir / "evidence"
-    if evidence_dir.is_symlink() or not evidence_dir.is_dir():
-        raise ValueError("Factory export is missing a valid evidence directory.")
 
     # Walk content-addressed evidence chain from latest attempt back to attempt 1.
+    # Scope is verified on each file BEFORE traversing `previous`.
     chain: list[tuple[dict[str, Any], Receipt, str]] = []
     seen_refs: set[str] = set()
     wanted_ref: str | None = latest_result["result_refs"][0]
@@ -416,7 +485,16 @@ def adapt_factory_export(
             raise ValueError("Factory result_ref must use sha256:<64-hex>.")
         ev_path = evidence_dir / f"{digest_hex}.json"
         _, raw = load_json_file(ev_path, limit=MAX_RECEIPT_BYTES, base_dir=export_dir)
-        ev_data, receipt = _parse_factory_evidence(raw, wanted_ref)
+        try:
+            ev_data, receipt = _parse_factory_evidence(
+                raw, wanted_ref, allowed_scopes=allowed_scopes
+            )
+        except _ScopeDeniedError:
+            return _redacted_scope_report(
+                caller_request,
+                "factory_110",
+                attempt_id=latest_result["attempt_id"],
+            )
 
         if expected_attempt is not None and ev_data["attempt"] != expected_attempt:
             raise ValueError("Factory evidence attempt numbers are not contiguous.")
@@ -457,6 +535,7 @@ def adapt_factory_export(
             "inconsistent_retry_approval",
             "Retry attempt changed project, queue_item, test settings, or approval digest.",
             bad_idx,
+            invalidate_following=True,
         )
     if envelope_diverged:
         _fail_report(
@@ -556,6 +635,15 @@ def build_compatibility_report() -> dict[str, Any]:
                 "impact": (
                     "Reordering hypotheses in a copy of the request flips the meaning of 'supported' "
                     "without changing field names; receipts must bind the exact ordered request."
+                ),
+            },
+            {
+                "area": "reference_array_limits",
+                "exograph_915": "No 32-item limit on evidence_refs collected from a scoped snapshot.",
+                "factory_110": "Caps decision_refs, evidence_refs, hypotheses, and outcome_rules at 32 entries.",
+                "impact": (
+                    "An Exograph request with more than 32 evidence_refs is valid in Exograph but "
+                    "rejected at Factory intake."
                 ),
             },
         ],
