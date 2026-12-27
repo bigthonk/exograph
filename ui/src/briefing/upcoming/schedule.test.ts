@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 
+import type { WriteChange } from '../../recap/window';
 import { compare } from '../effective-changes/compare';
 import { loadProject } from '../load';
 import { LINE, PROJECT, REFUNDS, SHIPPING, TODAY, harborClient } from '../testing';
@@ -63,4 +64,30 @@ it('withholds uncertain dates and never follows a replacement outside the readin
   expect(compare(project, TODAY, TODAY).uncertain).toBe(false);
   scheduled.superseded_by = [{ ...scheduled.loc, note: 'ops/other.md' }];
   expect(compare(project, TODAY, TODAY)).toMatchObject({ upcoming: [], uncertain: true });
+});
+
+it('keeps the future start when Activity covers both a current and a scheduled decision', async () => {
+  const { project } = await reading();
+  const write: WriteChange = {
+    kind: 'write',
+    id: 'w1',
+    writeId: 'w1',
+    at: 1,
+    contributor: 'agent:scout',
+    chain: [],
+    on: 'unknown',
+    vault: PROJECT.vault,
+    note: SHIPPING,
+    lineIds: [LINE.today, LINE.scheduled],
+  };
+  for (const activity of [
+    { changes: [write], late: [] },
+    { changes: [], late: [write] },
+  ]) {
+    expect(compare(project, '2026-03-09', TODAY, activity)).toMatchObject({
+      changes: [],
+      inRecap: new Map([[TODAY, 1]]),
+      upcoming: [{ day: '2026-04-01', active: true, line: LINE.scheduled }],
+    });
+  }
 });
