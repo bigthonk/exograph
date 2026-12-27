@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { isEvidenceLookup } from '../atlas/live/evidence';
+import { forgetEvidence, isEvidenceLookup } from '../atlas/live/evidence';
 import { publishActivity } from '../atlas/presentation/stream';
 import { publishLiveEvent } from './bus';
 import { publishMemoryChange, WRITE_SETTLE_MS } from './changes';
@@ -229,10 +229,16 @@ export function useLiveTrace(
   // Before the stream starts, so that what it says first is not overwritten.
   useLayoutEffect(() => {
     publishLiveState({ status: 'connecting' });
-    return resetLiveState;
+    return () => {
+      forgetEvidence();
+      resetLiveState();
+    };
   }, []);
 
   const discardHistory = useCallback(() => {
+    // A write visible in both scopes can point into a vault the viewer lost.
+    // The Atlas caches those links by token, which can stay the same.
+    forgetEvidence();
     epoch.current = undefined;
     seen.current.clear();
     eventsRef.current = [];
@@ -392,7 +398,7 @@ export function useLiveTrace(
             if (!message || message === 'Live connection lost') message = 'Trace access refused';
           }
           lostSince.current = true;
-          publishLiveState({ status: 'lost' });
+          publishLiveState(refused ? { status: 'lost', session: false } : { status: 'lost' });
           setStatus('lost');
           setLostMessage(message ?? 'Live connection lost');
           setAssertive(message ?? 'Live connection lost');
@@ -402,7 +408,7 @@ export function useLiveTrace(
           cancelled = true;
           discardHistory();
           setDeniedToken(token ?? null);
-          publishLiveState({ status: 'denied' });
+          publishLiveState({ status: 'denied', session: false });
           setStatus('denied');
           setLostMessage('Trace access denied');
           setAssertive('Trace access denied');

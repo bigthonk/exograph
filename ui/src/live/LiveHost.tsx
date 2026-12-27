@@ -13,6 +13,7 @@ import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { onTraceDrawerRequest } from './drawer-request';
 import { liveBackendServed } from './source';
+import { resetLiveState, withholdLiveState } from './state';
 import { TraceDrawer } from './TraceDrawer';
 import type { LiveEvent, LiveSource } from './types';
 import { traceScope, useTraceAccess } from './useTraceAccess';
@@ -28,8 +29,29 @@ interface HostProps {
 
 export function LiveHost(props: HostProps) {
   const { state } = useSession();
-  if (state.status !== 'ready') return null;
-  const scope = traceScope(state.session);
+  const scope = state.status === 'ready' ? traceScope(state.session) : undefined;
+  const [mounted, setMounted] = useState(scope);
+  // Commit an empty filter between viewers even when both follow the latest
+  // and the replacement stream opens synchronously.
+  useLayoutEffect(() => {
+    if (mounted === scope) return;
+    withholdLiveState(true);
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setMounted(scope);
+    });
+    return () => {
+      active = false;
+    };
+  }, [mounted, scope]);
+  useLayoutEffect(
+    () => () => {
+      resetLiveState();
+      withholdLiveState(false);
+    },
+    [],
+  );
+  if (mounted !== scope || scope === undefined) return null;
   // Tear down the whole lifetime, including the stream, replay and pending Atlas focus.
   return <ScopedHost key={scope} scope={scope} {...props} />;
 }
@@ -156,6 +178,7 @@ function ViewerTrace({
   const [pendingAt, setPendingAt] = useState(0);
   const select = useCallback(
     (event: LiveEvent) => {
+      if (!mayPublish()) return;
       onSelect?.(event);
       const places = eventPlaces(event);
       if (places.length === 0) return;
@@ -168,7 +191,7 @@ function ViewerTrace({
       setPendingAt(performance.now());
       if (!onAtlas) void navigate('/atlas', { state: TRACE_STEP_STATE });
     },
-    [onSelect, onAtlas, isListening, focus, navigate],
+    [onSelect, onAtlas, isListening, focus, navigate, mayPublish],
   );
   const { events, stopReplay } = trace;
   useLayoutEffect(() => {

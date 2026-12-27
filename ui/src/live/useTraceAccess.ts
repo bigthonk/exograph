@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { Session } from '../api/generated';
 import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
+import { withholdLiveState } from './state';
 
 /** A cut answer cannot confirm the complete chain and vault lists. */
 export function traceScope({ mode, caller, vaults, tools, cut }: Session): string | null {
@@ -33,6 +34,10 @@ export function useTraceAccess(scope: string | null) {
   const confirmed = useRef(access === 'ready');
   const mayPublish = useCallback(() => confirmed.current, []);
 
+  useLayoutEffect(() => {
+    if (access !== 'checking') withholdLiveState(access !== 'ready');
+  }, [access]);
+
   const hide = useCallback(() => {
     confirmed.current = false;
     pending.current?.abort();
@@ -56,11 +61,17 @@ export function useTraceAccess(scope: string | null) {
         if (signal.aborted) return;
         confirmed.current =
           scope !== null && token === readToken() && traceScope(current) === scope;
+        withholdLiveState(!confirmed.current);
         setAccess(confirmed.current ? 'ready' : 'unavailable');
       })
       .catch(() => {
         if (!signal.aborted) setAccess('unavailable');
       });
+    // Before the browser can paint, clear the Atlas filter if the check
+    // remains outstanding. A same-turn confirmation need not erase its marks.
+    queueMicrotask(() => {
+      if (!signal.aborted && !confirmed.current) withholdLiveState(true);
+    });
   }, [api, hide, scope, token]);
 
   useLayoutEffect(() => {

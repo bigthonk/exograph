@@ -1,10 +1,24 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { subscribeAtlas } from '../atlas/firing';
+import { evidenceFor } from '../atlas/live/evidence';
+import { LiveOverlay, LiveStory } from '../atlas/liveOverlay';
+import {
+  CAMERA,
+  mapOf,
+  memoryApi,
+  NO_FILTERS,
+  OTHER,
+  REINFORCED,
+  VAULT,
+  VISIT,
+  write,
+} from '../atlas/liveOverlay/testing';
 import { subscribeActivity } from '../atlas/presentation/stream';
 import { KeyboardContext } from '../keyboard/context';
 import { fakeClient, SESSION } from '../test/fixtures';
@@ -48,11 +62,11 @@ const choose = (value: string) =>
 function expectClear() {
   expect(document.body.innerHTML).not.toMatch(/private-|timetable|deadbeef1234|request #4[12]/i);
   expect(screen.queryByRole('region', { name: 'Request comparison' })).toBeNull();
-  expect(readLiveState().session).toBeNull();
+  const { status, session } = readLiveState();
+  expect(session).toBe(status === 'idle' ? false : null);
 }
 
-function host(source?: LiveSource) {
-  const api = fakeClient();
+function host(source?: LiveSource, overlay?: ReactNode, api = fakeClient()) {
   const session = vi.spyOn(api, 'session');
   const signOut = vi.fn();
   const tree = (current: Session) => (
@@ -75,6 +89,7 @@ function host(source?: LiveSource) {
               openKeyboardMap: vi.fn(),
             }}
           >
+            {overlay}
             <LiveHost {...(source ? { source } : {})} />
           </KeyboardContext.Provider>
         </MemoryRouter>
@@ -151,6 +166,107 @@ describe('the trace access boundary', () => {
     expectClear();
     expect(signal.aborted).toBe(true);
     expect(screen.getByRole('alert')).toHaveTextContent(/access/i);
+  });
+
+  it('restores the same comparison only once the scope is confirmed', async () => {
+    const { session } = await comparing();
+    const pending = deferred<Session>();
+    session.mockReturnValueOnce(pending.promise);
+    fireEvent(window, new Event('focus'));
+    expect(document.body.innerHTML).not.toMatch(/private-|timetable|deadbeef1234/);
+    await pending.settle(SESSION);
+    expect(screen.getByRole('region', { name: 'Request comparison' })).toHaveTextContent(
+      'deadbeef1234',
+    );
+    expect(readLiveState().session).toBe(second.session);
+  });
+
+  it.each(['focus', 'hidden', 'identity', 'refusal'])(
+    'clears existing Atlas marks and observed calls on %s',
+    async (reason) => {
+      const streams: StreamHandlers[] = [];
+      const { session, change } = host(
+        {
+          start(handlers) {
+            streams.push(handlers);
+            handlers.onOpen();
+          },
+        },
+        <LiveOverlay
+          story={new LiveStory()}
+          scene={mapOf(['timetable.md', 'pump.md', 'visit.md'])}
+          filters={NO_FILTERS}
+          focusedVault={null}
+          asOf={null}
+          camera={{ ...CAMERA, revealNote: vi.fn(), revealVault: vi.fn() }}
+          covered={false}
+        />,
+        { ...fakeClient(), ...memoryApi(REINFORCED).api },
+      );
+      const stream = streams[0];
+      if (!stream) throw new Error('No live stream');
+      act(() =>
+        stream.onEvent({
+          ...first,
+          t: new Date().toISOString(),
+          touched: [{ ...first.touched?.[0], kind: 'note', vault: VAULT, note: 'timetable.md' }],
+        }),
+      );
+      act(() => stream.onEvent(write(OTHER, 'visit.md', VISIT.id)));
+      await screen.findByTestId('reinforced-mark');
+      click(/^Live: /);
+      expect(screen.getByRole('region', { name: 'Reinforced claims' })).toHaveTextContent(
+        'pump.md',
+      );
+      expect(screen.getByRole('region', { name: 'Observed calls' })).toHaveTextContent(
+        'timetable.md',
+      );
+      const overlay = screen.getByTestId('live-overlay');
+      await waitFor(() => expect(overlay.querySelector('[data-kind]')).not.toBeNull());
+      expect(overlay.querySelector('[data-presence-marker]')).not.toBeNull();
+      expect(overlay).toHaveTextContent('private-worker');
+      const pending = deferred<Session>();
+      session.mockReturnValueOnce(pending.promise);
+      await act(async () => {
+        if (reason === 'identity') change(other);
+        else if (reason === 'refusal') stream.onLost('Access refused', true);
+        else fireEvent(window, new Event(reason === 'hidden' ? 'pagehide' : 'focus'));
+        await Promise.resolve();
+      });
+      if (reason === 'identity') expect(streams).toHaveLength(2);
+      expect(overlay).not.toHaveTextContent(/private-|timetable|pump.md|visit.md/);
+      expect(screen.queryByTestId('reinforced-mark')).toBeNull();
+      expect(overlay.querySelector('[data-presence-marker]')).toBeNull();
+      // TrailOverlay draws the current set of steps on each animation frame.
+      await new Promise((done) => requestAnimationFrame(done));
+      expect(overlay.querySelector('[data-kind]')).toBeNull();
+      if (reason === 'focus') {
+        await pending.settle(narrow);
+        expectClear();
+      }
+    },
+  );
+
+  it('drops cached Atlas evidence for a shared write when the same viewer loses a vault', async () => {
+    const api = fakeClient({
+      links: { edges: [{ kind: 'evidence', to: { vault: 'eng', note: 'timetable.md' } }] },
+    });
+    const { change } = host({ start: () => undefined }, null, api);
+    const write = finishedCall({
+      seq: 5,
+      tool: 'note_append',
+      write: { vault: 'shared', note: 'report.md', line_ids: ['deadbeef1234'] },
+    });
+    const options = { viewer: '', signal: new AbortController().signal };
+    expect(await evidenceFor(write, api, { ...options, replayed: false })).toMatchObject({
+      places: [{ vault: 'eng', note: 'timetable.md' }],
+    });
+    await act(async () => {
+      change(narrow);
+      await Promise.resolve();
+    });
+    expect(await evidenceFor(write, api, { ...options, replayed: true })).toBeNull();
+    expect(api.calls).toHaveLength(1);
   });
 
   it('withholds live calls and pending step focus from the Atlas during a check', async () => {

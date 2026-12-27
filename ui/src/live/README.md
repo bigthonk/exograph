@@ -48,7 +48,9 @@ Open **Trace** as usual. The drawer checks the signed-in session again when
 you open it, change the session or own-call filter, inspect or compare.
 It also checks when the window regains focus. While **Checking
 trace access** is shown, the drawer hides the evidence and stops replay.
-Calls received during the check do not light up the Atlas. **Replay** uses
+While a check is pending, the Atlas clears earlier live marks, observed
+calls and reinforced claims. New calls do not light it up during the check.
+A successful check restores an open comparison. **Replay** uses
 the visible session without a network request. It waits for any check to
 finish. After a lost connection, **Try again** clears the drawer's history
 and reloads it through the server's filtered trace endpoint.

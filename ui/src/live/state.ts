@@ -11,8 +11,8 @@ export interface LiveState {
   /** `idle` while no trace is mounted. */
   status: StreamStatus;
   polling: boolean;
-  /** The session chosen in the drawer; null while it follows the latest. */
-  session: string | null;
+  /** A chosen session, null to follow the latest, or false to allow no session. */
+  session: string | null | false;
   /** The drawer's "Show my own calls". */
   showOwn: boolean;
   replaying: boolean;
@@ -31,6 +31,10 @@ const IDLE: LiveState = {
   stopped: 0,
 };
 const listeners = new Set<Listener>();
+// A filter change clears Atlas trails, presence and outstanding claim lookups.
+// An idle status alone leaves the list of observed calls intact.
+const WITHHELD: LiveState = { ...IDLE, session: false };
+let current = IDLE;
 let state = IDLE;
 
 /** Hears each change until the returned call. */
@@ -45,10 +49,17 @@ export function readLiveState(): LiveState {
   return state;
 }
 
-export function publishLiveState(change: Partial<LiveState>) {
+/** Keep stream updates private until the same scope has been confirmed. */
+export function withholdLiveState(withhold: boolean) {
   const before = state;
-  state = { ...before, ...change };
+  state = withhold ? WITHHELD : current;
+  if (state === before) return;
   for (const listener of [...listeners]) listener(state, before);
+}
+
+export function publishLiveState(change: Partial<LiveState>) {
+  current = { ...current, ...change };
+  if (state !== WITHHELD) withholdLiveState(false);
 }
 
 /** No trace is mounted any more. */
