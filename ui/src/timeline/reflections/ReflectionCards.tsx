@@ -442,7 +442,10 @@ function OutcomeLine({ outcome, period }: { outcome: Outcome; period: Period }) 
     <Line entry={entry} label="Outcome" measurement>
       <Notes
         notes={[
-          verdict === null && 'It gives no verdict: read it beside the prediction.',
+          verdict === null &&
+            !entry.shortened &&
+            'It gives no verdict: read it beside the prediction.',
+          entry.shortened && 'Its verdict cannot be checked from the shortened line.',
           learnedText(outcome),
           outcome.early && earlyText(period),
           outcome.orderUnclear &&
@@ -480,6 +483,9 @@ function Asides({ aside }: { aside: readonly Aside[] }) {
             ? `different ${why.different.join(', ')}`
             : ASIDE[why]}
         .
+        {typeof why === 'object' && entry.line.provenance !== 'stated'
+          ? ` Its writer ${MARKED[entry.line.provenance ?? 'none']}.`
+          : null}
       </p>
     </Line>
   ));

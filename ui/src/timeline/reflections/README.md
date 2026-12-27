@@ -86,8 +86,9 @@ the example pointer with the prediction's note title and line id from the Inspec
 The control stays under **Not counted as an outcome** with “different operation”.
 The prediction stays open. Add a separate outcome for an actual append test. If
 correcting a mistaken report, replace that outcome and repeat the measured fields
-on the correction. Only the correction's own fields and verdict count once it
-takes effect and has been recorded.
+on the correction. The correction uses its own fields, verdict and stamp. An
+earlier line with a missing or imprecise stamp can still link a dated correction
+to its prediction. A link stamped after the cutoff cannot do so yet.
 
 - Use space-separated `operation=`, `scope=` and `revision=` fields in the line's
   own words. Values compare exactly, including case. Use ASCII letters, digits,
@@ -96,7 +97,8 @@ takes effect and has been recorded.
 - A field missing on both sides stays **Unknown** and imposes no test. This keeps
   existing predictions with no fields readable. A one-sided field, a repeated or
   invalid value, `unknown`, or a shortened field leaves the comparison unsettled.
-  Other qualifying measurements can still give the prediction a verdict.
+  A shortened or unread prediction cannot be checked. A shortened result gives
+  no verdict. Other qualifying measurements can still give the prediction a verdict.
 - The **Outcome recording cutoff** is inclusive. Timelapse opens today's evidence
   even from an earlier day. To check an earlier cutoff with the same reads, pass
   that day as `today` to `reflect`. A later stamp cannot give a verdict yet, even

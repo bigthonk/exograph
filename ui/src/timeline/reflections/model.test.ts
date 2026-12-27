@@ -346,14 +346,48 @@ describe('predictions', () => {
     expect(on('2026-07-10').predictions[0]?.result).toBe('not');
   });
 
-  it('does not guess a recording day from an observation or a month in progress', () => {
+  it('does not guess a recording day from an observation or a partial date', () => {
     const result = outcome('fulfilled: rain');
-    for (const stamp of ['', '(by:ada 2026-07)']) {
+    for (const stamp of ['', '(by:ada 2026-07)', '(by:ada 2026)']) {
       const line = { ...result, text: result.text.replace('(by:ada 2026-07-02)', stamp) };
       expect(of([prediction, line], '2026-07-15').open[0]?.aside).toMatchObject([
         { why: 'recording-unknown' },
       ]);
     }
+  });
+
+  it('uses the recorded correction even if an earlier stamp is missing or imprecise', () => {
+    const forecast = { id: A, text: text('[prediction] Retry operation=note_append', said) };
+    const result = outcome('fulfilled: operation=file_create');
+    const fix = (id: string, previous: string) => ({
+      id,
+      text: text(
+        `[supersedes] not fulfilled: operation=note_append replaces ${at(previous)}`,
+        '2026-07-10',
+      ),
+    });
+    for (const stamp of ['', '(by:ada 2026-10)']) {
+      const line = { ...result, text: result.text.replace('(by:ada 2026-07-02)', stamp) };
+      expect(of([forecast, line, fix(C, B)]).predictions[0]?.result).toBe('not');
+      const middle = {
+        id: C,
+        text: `[supersedes] replaces ${at(B)} #stated ${stamp} src:[[Log]] (2026-07-03)`,
+      };
+      expect(of([forecast, result, middle, fix(D, C)]).predictions[0]?.result).toBe('not');
+    }
+  });
+
+  it('cannot assume an unread or shortened prediction had no conditions', () => {
+    const result = outcome('fulfilled: rain');
+    const cut: Made = { ...prediction, record: { cut: true } };
+    expect(of([cut, result]).open[0]?.aside).toMatchObject([{ why: 'conditions-unknown' }]);
+    const cutResult: Made = { ...result, record: { cut: true } };
+    expect(of([prediction, cutResult]).predictions[0]?.result).toBeNull();
+    const reads = made({ 'yard.md': [prediction], 'results.md': [result] });
+    const unread = reads.map((r, i) => (i === 0 ? { ...r, text: '' } : r));
+    expect(reflect({ reads: unread, today: TODAY }).open[0]?.aside).toMatchObject([
+      { why: 'conditions-unknown' },
+    ]);
   });
 
   it('does not use ambiguous or shortened measurements as matches', () => {

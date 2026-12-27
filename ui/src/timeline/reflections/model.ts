@@ -422,8 +422,9 @@ function whyAside(
   entry: Entry,
   made: { first: string },
   today: string,
-  expected: Conditions,
+  expected: Conditions | undefined,
 ): AsideWhy | undefined {
+  if (!expected) return 'conditions-unknown';
   const conditions = compareConditions(expected, conditionsOf(entry));
   if (conditions) return conditions;
   const day = outcomeDay(entry);
@@ -546,8 +547,9 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
   const current = (entry: Entry, trail: Entry[] = []): { entry: Entry; trail: Entry[] }[] => {
     if (trail.includes(entry)) return [];
     const way = [...trail, entry];
-    // A correction needs a chain of references recorded by the cutoff.
-    if (entry.standing.state !== 'replaced' || stampedBy(entry.line, today) !== 'by')
+    // A later link cannot count yet. An imprecise or missing stamp on an earlier
+    // line does not prevent a dated correction from supplying its own verdict.
+    if (entry.standing.state !== 'replaced' || stampedBy(entry.line, today) === 'after')
       return [{ entry, trail: way }];
     // Validity alone can backdate a correction. Until its stamp, keep the earlier
     // measurement. An unread replacement still prevents us from assuming it stands.
@@ -593,7 +595,8 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     const { key } = prediction;
     const made = madeOn(prediction);
     const period = periodOf(prediction);
-    const expected = conditionsOf(prediction);
+    const expected =
+      prediction.shortened || prediction.raw === undefined ? undefined : conditionsOf(prediction);
     const outcomes = new Map<string, Outcome>();
     const unread = hasUnread(told);
     const aside: Aside[] = [];
@@ -618,7 +621,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         const stamp = span(prediction.line.written);
         outcomes.set(entry.key, {
           entry,
-          verdict: verdictOf(entry.raw),
+          verdict: entry.shortened ? null : verdictOf(entry.raw),
           early: isEarly(period, day.last),
           orderUnclear: day.first <= made.last,
           hindsight: stamp !== undefined && stamp.first > day.last,

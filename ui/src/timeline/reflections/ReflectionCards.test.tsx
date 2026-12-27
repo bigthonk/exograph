@@ -211,6 +211,12 @@ describe('what a retry measured', () => {
     card(open).getByText('Not counted: some measurement conditions are unknown.');
   });
 
+  it('keeps the provenance of a mismatched control explicit', () => {
+    const wrong = measured(conditions.replace('note_append', 'file_create'));
+    showLines([prediction, { ...wrong, text: wrong.text.replace('#stated', '#hunch') }]);
+    card(open).getByText('Not counted: different operation. Its writer marked it as a hunch.');
+  });
+
   it('does not match by topic or conditions when the referenced prediction is missing', () => {
     showLines([prediction, measured(conditions, C)]);
     card(open).getByText('No outcome is among the lines read.');
