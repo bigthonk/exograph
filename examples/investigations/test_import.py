@@ -25,7 +25,8 @@ class Import(unittest.TestCase):
         self.addCleanup(home.cleanup)
         self.home = Path(home.name)
         self.snapshot = json.loads((EXPLORATION / "sample.json").read_bytes())
-        self.request = self.propose()["candidates"][0]["request"]
+        self.request, = [p["request"] for p in self.propose()["candidates"]
+                         if p["request"]["test_id"] == "retry_after_ack_loss"]
         self.source = self.home / "request.json"
         self.source.write_text(json.dumps(self.request))
         self.binary = self.home / "exograph"
@@ -66,8 +67,7 @@ class Import(unittest.TestCase):
         prior, = report["prior"]
         for key in ("request_id", "attempt_id", "outcome", "result_refs", "limitations"):
             self.assertEqual(prior[key], receipt[key])
-        self.assertNotIn(self.request["test_id"], [p["request"]["test_id"]
-                                                   for p in report["candidates"]])
+        self.assertEqual([p["request"]["test_id"] for p in report["candidates"]], ["rename"])
         return observation["counts"]
 
     def test_failed_first_attempt_spends_the_only_grant(self):
@@ -113,6 +113,7 @@ class Import(unittest.TestCase):
                        {"question": "other"}, {"hypotheses": ["other"]},
                        {"outcome_rules": {"single_save": "supported"}},
                        {"evidence_refs": ["a1", "b1"]}, {"evidence_refs": ["copy", "b1", "c1"]},
+                       {"evidence_refs": ["b1", "a1", "c1"]},
                        {"evidence_refs": ["a1", "b1", "private"]}, {"extra": "private"},
                        *({"max_attempts": n} for n in (0, 2, True, 1.0))):
             with self.subTest(change=change):
@@ -151,6 +152,10 @@ class Import(unittest.TestCase):
         self.call("approve", approval)
         self.binary.write_bytes(b"changed")
         self.assertEqual(self.call(), {"status": "stale approval"})
+        preview, _ = investigate.imported_proposal(self.source, self.binary)
+        self.assertNotEqual(preview["proposal"], approval)
+        with self.assertRaises(ValueError):
+            self.call("approve", preview["proposal"])
         with self.assertRaises(ValueError):
             self.call("run", data=self.request)
         with self.assertRaises(ValueError):

@@ -62,7 +62,7 @@ test a repeat with the original checksum.
 ## Import the exploration sample
 
 At step 3 of [exploration](../exploration/README.md#use-it-between-tasks),
-pass just the first candidate's v1 request. This separate path supports
+pass just the retry candidate's v1 request. This separate path supports
 only the public retry fixture. Use the portable build from above. Start
 in the repository root with a fresh private home for this example.
 
@@ -71,8 +71,11 @@ trial=$(mktemp -d)
 install -m 755 "$EXOGRAPH_BIN" "$trial/exograph"
 sample=examples/exploration/sample.json
 python3 -IB examples/exploration/explore.py < "$sample" > "$trial/report.json"
-python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["candidates"][0]["request"]))' \
-    < "$trial/report.json" > "$trial/request.json"
+python3 -c '
+import json, sys
+requests = [p["request"] for p in json.load(sys.stdin)["candidates"]]
+retry, = [r for r in requests if r["test_id"] == "retry_after_ack_loss"]
+print(json.dumps(retry))' < "$trial/report.json" > "$trial/request.json"
 imported() {
     HOME="$trial" python3 -B examples/investigations/investigate.py \
         --binary "$trial/exograph" --state "$trial/state" \
@@ -119,7 +122,9 @@ trial spends the single attempt without settling the question.
 Only a verified single copy refutes the duplicate hypothesis here.
 Changing builds cannot renew the grant. The ledger is local to this
 directory, so keep one state directory per audience and do not dispatch
-the same request elsewhere. No decision is attached or changed.
+the same request elsewhere. No decision is attached or changed. The HTTP
+follow-up below requires `$work/state` from [Try it](#try-it). Keep that
+ledger separate from `$trial/state`.
 
 ## Lose a real HTTP reply
 

@@ -14,8 +14,6 @@ import tempfile
 from retry import measure
 
 SAMPLE = Path(__file__).resolve().parents[1] / "exploration" / "sample.json"
-sys.path.insert(0, str(SAMPLE.parent))
-
 
 VAULT = "team/dock"
 DECISION = "d1"
@@ -140,7 +138,11 @@ def proposal(records, binary):
 
 def imported_proposal(path, binary):
     """Only the retry proposal from the public exploration fixture is registered."""
-    import explore
+    sys.path.insert(0, str(SAMPLE.parent))
+    try:
+        import explore
+    finally:
+        sys.path.pop(0)
 
     snapshot = json.loads(SAMPLE.read_bytes(), object_pairs_hook=unique)
     report = explore.propose(snapshot)
