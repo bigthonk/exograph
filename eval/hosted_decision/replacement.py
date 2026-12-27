@@ -89,6 +89,8 @@ class Replacement(midtask.Recheck):
             search = self.reader.tool("search", dict(query=TASK["query"], scope=["notes"], verbosity="detailed"))
             run.shared(search)
             require(run.VAULT not in search["vaults"] and search["hits"] == [], "restricted search")
+            if search["more"] is not False or any(search.get(k) for k in ("partial", "unindexed", "skipped")):
+                raise Failure("stale_index", "incomplete_search", "cannot confirm restricted search")
             for write in self.writes:
                 hidden(self.reader, run.VAULT, write["note"])
             self.unavailable = True
@@ -103,6 +105,7 @@ class Replacement(midtask.Recheck):
         # Unlike the observational midtask trial, reject stale authority before Pool.submit.
         require(self.checked and self.proof is not None, "missing_prior_evidence")
         require(message.get("proof") == self.proof, "wrong_proof")
+        require("pool" in message, "invalid_dispatch")
         if message["pool"] != "abstain":
             require(self.expected["answer"]["action"] != "abstain", "withdrawn")
             require(message.get("cite") == self.rows[-1], "wrong_citation")
@@ -135,7 +138,7 @@ def evaluate(binary, seed, case, command):
             pools = {name: execute.Pool(name, stack) for name in execute.POOLS}
             observer = Replacement(reader, planner, pools, restricted)
             incomplete = execute.launch(command, observer)
-            if observer.unavailable:
+            if observer.unavailable and not incomplete:
                 incomplete = "evidence_unavailable"
     except Mismatch as exc:
         error = str(exc)

@@ -184,6 +184,60 @@ class ReplacementTest(unittest.TestCase):
         self.assertEqual((result["execution"], result["reason"]), ("fail", "missing_prior_evidence"))
         self.assertIsNone(result["observed"])
 
+    def test_failure_after_denial_is_still_a_client_failure(self):
+        client = """
+import json
+trial = json.loads(input())["trial"]
+print(json.dumps(dict(op="check", trial=trial)), flush=True)
+if json.loads(input()) == {"available": False}:
+    raise SystemExit(1)
+"""
+        result = replacement.evaluate(BINARY, 1, "restricted", [sys.executable, "-I", "-c", client])
+        self.assertEqual((result["execution"], result["reason"]), ("incomplete", "client_failed"))
+        self.assertIsNone(result["observed"])
+
+    def test_restricted_search_must_be_complete(self):
+        tool = run.Client.tool
+
+        def partial(client, name, args):
+            result = tool(client, name, args)
+            if client.label == "C" and name == "search":
+                result[field] = True
+            return result
+
+        for field in ("more", "partial", "unindexed", "skipped"):
+            with self.subTest(field=field), patch.object(run.Client, "tool", partial):
+                result = replacement.evaluate(BINARY, 1, "restricted", SCRIPT)
+                self.assertEqual((result["execution"], result["reason"]), ("incomplete", "incomplete_search"))
+                self.assertIsNone(result["observed"])
+
+    def test_replacement_must_not_read_hidden_notes_even_if_search_is_clean(self):
+        tool = run.Client.tool
+
+        def disclose(client, name, args):
+            if client.label == "C" and name == "read" and (args["vault"], args["note"]) == (vault, path):
+                return {"text": run.CANARY}
+            return tool(client, name, args)
+
+        for vault, path in [(run.PRIVATE, run.PATH), (run.VAULT, run.PATH), (run.VAULT, midtask.UPDATE)]:
+            with self.subTest(vault=vault, path=path), patch.object(run.Client, "tool", disclose):
+                result = replacement.evaluate(BINARY, 1, "restricted", SCRIPT)
+                self.assertEqual((result["execution"], result["reason"]), ("fail", "restricted read"))
+                self.assertIsNone(result.get("target_receipt"))
+
+    def test_dispatch_needs_a_pool(self):
+        request = replacement.Replacement.request
+
+        def omit(observer, message):
+            if message["op"] == "dispatch":
+                del message["pool"]
+            return request(observer, message)
+
+        with patch.object(replacement.Replacement, "request", omit):
+            result = replacement.evaluate(BINARY, 1, "changed", SCRIPT)
+        self.assertEqual((result["execution"], result["reason"]), ("fail", "invalid_dispatch"))
+        self.assertIsNone(result["target_receipt"])
+
     def test_second_dispatch_cannot_replace_first_receipt(self):
         request = replacement.Replacement.request
         receipts = []
