@@ -37,6 +37,25 @@ The browser test opens the file offline in Chromium at phone and desktop
 sizes in both colour schemes. It checks the links between the two pages
 and also switches readers before correcting the date.
 
+The header reserves a 32px box even while its image is loading. On both
+pages the test gives the selected image three seconds to decode and checks
+that it is the local `favicon.svg` with positive intrinsic width and height.
+The usual run includes a delayed request, an aborted request and a different
+valid SVG as controls. To delay the homepage image during **every** handoff,
+run this from the repository root.
+
+```sh
+DEMO_DELAY_MARK=1 node --test site/demo/browser.test.mjs
+```
+
+This holds the local request until the test calls the image's real
+`decode()`. A timeout with `complete=false` means the image was still
+pending at the deadline. An empty `currentSrc` means no selected source was
+reported. A failed decode with `complete=true` and `size=0x0` can mean a
+missing file or invalid bytes. Check `src` and `currentSrc` against the
+expected file. Only known site paths are printed by the image check.
+Coverage is limited to offline Chromium with simulated viewport sizes.
+
 A classic script makes the fixture readable from a local file without
 fetching JSON. To refresh it after a fixture change, run the following
 from the repository root and rerun both tests.
