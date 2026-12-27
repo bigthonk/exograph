@@ -258,15 +258,6 @@ export function TraceDrawer({
     if (open && !trace.paused && trace.visible.length > 0) followEnd();
   }, [open, trace.paused, trace.visible.length, trace.latest?.seq, second, verifying]);
 
-  // Use the current list when the check finishes. Never capture a replay of old steps.
-  const replayRequested = useRef(false);
-  useEffect(() => {
-    if (!open) replayRequested.current = false;
-    if (!replayRequested.current || verifying) return;
-    replayRequested.current = false;
-    trace.replay();
-  }, [trace, verifying, open]);
-
   // The checking state temporarily removes the Inspect button. Return keyboard
   // focus to it unless the user moved elsewhere in the meantime.
   useEffect(() => {
@@ -390,13 +381,11 @@ export function TraceDrawer({
               <Button
                 variant="ghost"
                 className="h-8"
+                disabled={verifying}
                 aria-label={trace.replaying ? 'Stop replay' : 'Replay this session'}
                 onClick={() => {
                   if (trace.replaying) trace.stopReplay();
-                  else if (check) {
-                    check();
-                    replayRequested.current = true;
-                  } else trace.replay();
+                  else trace.replay();
                 }}
               >
                 {trace.replaying ? 'Stop' : 'Replay'}
@@ -458,13 +447,7 @@ export function TraceDrawer({
             ) : connecting && trace.visible.length === 0 ? (
               <LoadingState label="Connecting to live activity" />
             ) : lost && trace.visible.length === 0 ? (
-              <LostState
-                message={trace.lostMessage}
-                onRetry={() => {
-                  check?.();
-                  trace.retry();
-                }}
-              />
+              <LostState message={trace.lostMessage} onRetry={trace.retry} />
             ) : trace.visible.length === 0 ? (
               <EmptyState
                 title={
@@ -513,13 +496,7 @@ export function TraceDrawer({
             )}
             {!verifying && lost && trace.visible.length > 0 ? (
               <div className="p-2">
-                <LostState
-                  message={trace.lostMessage}
-                  onRetry={() => {
-                    check?.();
-                    trace.retry();
-                  }}
-                />
+                <LostState message={trace.lostMessage} onRetry={trace.retry} />
               </div>
             ) : null}
           </div>

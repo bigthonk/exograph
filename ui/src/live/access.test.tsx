@@ -191,8 +191,10 @@ describe('the trace access boundary', () => {
     const { session } = await comparing();
     click('Clear comparison');
     click('Pause the live trace');
+    session.mockClear();
     click('Replay this session');
     await screen.findByText('Replaying');
+    expect(session).not.toHaveBeenCalled();
     click('Close');
     const pending = deferred<Session>();
     session.mockReturnValueOnce(pending.promise);
@@ -201,6 +203,18 @@ describe('the trace access boundary', () => {
     expect(readLiveState().replaying).toBe(false);
     await pending.settle({ ...SESSION, cut: true });
     expectClear();
+  });
+
+  it('clears retained history on manual reconnect and lets the source retry while offline', async () => {
+    const { session, old, signal } = await comparing();
+    click('Clear comparison');
+    act(() => old.onLost());
+    session.mockClear();
+    click('Try again');
+    expect(signal.aborted).toBe(true);
+    expect(session).not.toHaveBeenCalled();
+    expectClear();
+    expect(await screen.findByRole('status')).toHaveTextContent('Connecting');
   });
 
   it('discards the stream while hidden and waits for a fresh check before starting over', async () => {

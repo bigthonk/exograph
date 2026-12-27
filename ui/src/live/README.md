@@ -45,10 +45,13 @@ the history also clears it. Finish replay before comparing sessions.
 ## When access changes
 
 Open **Trace** as usual. The drawer checks the signed-in session again when
-you open it, change the session or own-call filter, inspect, compare, replay
-or retry. It also checks when the window regains focus. While **Checking
+you open it, change the session or own-call filter, inspect or compare.
+It also checks when the window regains focus. While **Checking
 trace access** is shown, the drawer hides the evidence and stops replay.
-Calls received during the check do not light up the Atlas.
+Calls received during the check do not light up the Atlas. **Replay** uses
+the visible session without a network request. It waits for any check to
+finish. After a lost connection, **Try again** clears the drawer's history
+and reloads it through the server's filtered trace endpoint.
 Leaving the tab hidden clears the drawer. On return, the tab checks access
 before loading fresh history. Choose **Trace** again to inspect it.
 

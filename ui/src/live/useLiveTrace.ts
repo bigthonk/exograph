@@ -232,26 +232,27 @@ export function useLiveTrace(
     return resetLiveState;
   }, []);
 
+  const discardHistory = useCallback(() => {
+    epoch.current = undefined;
+    seen.current.clear();
+    eventsRef.current = [];
+    known.current.clear();
+    setRegistry([]);
+    follow([], showOwnRef.current);
+    setSession(null);
+    setHeld(0);
+    setEvents([]);
+    setAnnouncement('');
+    setStreamGap(false);
+    setHistoryGap(false);
+    setLimited(false);
+    setReconnected(false);
+  }, [follow]);
+
   useLayoutEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
     opened.current = false;
-    const discardHistory = () => {
-      epoch.current = undefined;
-      seen.current.clear();
-      eventsRef.current = [];
-      known.current.clear();
-      setRegistry([]);
-      follow([], showOwnRef.current);
-      setSession(null);
-      setHeld(0);
-      setEvents([]);
-      setAnnouncement('');
-      setStreamGap(false);
-      setHistoryGap(false);
-      setLimited(false);
-      setReconnected(false);
-    };
     // The exported hook can also be used without the signed-in host's scope key.
     if (owner.current !== viewerKey) {
       owner.current = viewerKey;
@@ -412,7 +413,7 @@ export function useLiveTrace(
       cancelled = true;
       controller.abort();
     };
-  }, [injected, generation, showOwn, follow, viewerKey, mayPublish]);
+  }, [injected, generation, showOwn, discardHistory, viewerKey, mayPublish]);
 
   const sourceEvents = replayed ?? events;
   const visible = useMemo(
@@ -518,10 +519,13 @@ export function useLiveTrace(
   }, [events, session, showOwn, stopReplay, mayPublish]);
 
   const retry = useCallback(() => {
+    // The trace request itself rechecks reach and backs off while offline.
+    // Never merge this new snapshot into evidence from before the interruption.
+    discardHistory();
     publishLiveState({ status: 'connecting' });
     setStatus('connecting');
     setGeneration((n) => n + 1);
-  }, []);
+  }, [discardHistory]);
 
   useEffect(() => {
     stopReplayRef.current = stopReplay;
