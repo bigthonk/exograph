@@ -13,6 +13,9 @@ import tempfile
 
 from retry import measure
 
+SAMPLE = Path(__file__).resolve().parents[1] / "exploration" / "sample.json"
+sys.path.insert(0, str(SAMPLE.parent))
+
 
 VAULT = "team/dock"
 DECISION = "d1"
@@ -119,16 +122,65 @@ def assess(snapshot):
                 assessment="No verified retry count in the available evidence.")
 
 
+def build_digest(binary):
+    with binary.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
 def proposal(records, binary):
     view = assess(json.loads(records.read_bytes(), object_pairs_hook=unique))
     if view["status"] != "needs approval":
         return view, None
-    with binary.open("rb") as source:
-        build = hashlib.file_digest(source, "sha256").hexdigest()
+    build = build_digest(binary)
     key = digest([view, build])
     refs = sorted(row["id"] for row in view["claims"] + view["evidence"])
     request = dict(PLAN, id=key, decision_refs=[DECISION], evidence_refs=refs)
     return dict(view, proposal=key, build=build), request
+
+
+def imported_proposal(path, binary):
+    """Only the retry proposal from the public exploration fixture is registered."""
+    import explore
+
+    snapshot = json.loads(SAMPLE.read_bytes(), object_pairs_hook=unique)
+    report = explore.propose(snapshot)
+    if report["coverage"] != "complete":
+        return {"status": "incomplete coverage"}, None
+    matches = [p["request"] for p in report["candidates"] if p["request"]["test_id"] == TEST]
+    # The proposer's ID covers the refs, not what was observed under each one.
+    premises = [
+        dict(ref=ref, project=project, seq=seq, trigger=TEST, symptom="duplicate_save")
+        for seq, (ref, project) in enumerate((("a1", "Quill"), ("b1", "Atlas"), ("c1", "Loft")), 1)
+    ]
+    refs = [row["ref"] for row in premises]
+    visible = {row["ref"]: row for row in snapshot["records"]
+               if row["ref"] in snapshot["readable_refs"]}
+    policy = dict(version=1, decision_refs=[], evidence_refs=refs, test_id=TEST,
+                  outcome_rules=PLAN["outcome_rules"], max_attempts=1)
+    if len(matches) != 1 or canonical([visible.get(ref) for ref in refs]) != canonical(premises):
+        return {"status": "incompatible fixture"}, None
+    expected = matches[0]
+    if canonical({key: expected.get(key) for key in policy}) != canonical(policy):
+        return {"status": "incompatible fixture"}, None
+    try:
+        request = json.loads(path.read_bytes(), object_pairs_hook=unique)
+        if not isinstance(request, dict) or canonical(request) != canonical(expected):
+            # Report only public field names. Leave the original file with its reader.
+            fields = [key for key in expected if not isinstance(request, dict)
+                      or canonical(request.get(key)) != canonical(expected[key])]
+            return {"status": "incompatible request", "mismatch": fields or ["extra fields"]}, None
+    except (ValueError, RecursionError):
+        return {"status": "invalid request JSON"}, None
+    view = dict(status="needs approval", request=request, evidence=premises,
+                test="Discard the reply, retry once on the latest checksum and rebuild.",
+                build=build_digest(binary))
+    return dict(view, proposal=digest(view)), request
+
+
+def current_proposal(args):
+    if getattr(args, "import_request", None) is not None:
+        return imported_proposal(args.import_request, args.binary)
+    return proposal(args.records, args.binary)
 
 
 def result(request, attempt):
@@ -158,6 +210,8 @@ def report(view, request, history):
     if not observations:
         return dict(view, status="approved", issued=request)
     outcome = observations[-1]["result"]["outcome"]
+    if not request["decision_refs"]:
+        return dict(view, status="complete" if outcome in ASSESSMENTS else "exhausted")
     if outcome in ASSESSMENTS:
         return dict(view, status="human review", assessment=ASSESSMENTS[outcome])
     if len(history) >= request["max_attempts"]:
@@ -173,21 +227,29 @@ def save(path, ledger):
 
 def cycle(args, data, executor=measure):
     """The caller serializes access to this private local ledger."""
-    view, request = proposal(args.records, args.binary)
+    view, request = current_proposal(args)
     if request is None:
         if args.command == "read":
             return view
         raise ValueError("no open question")
     key = request["id"]
-    path = args.state / key
+    # A new build must neither inherit approval nor give the same import another attempt.
+    imported = getattr(args, "import_request", None) is not None
+    path = args.state / ("import-" + digest(key) if imported else key)
     issued = path.exists()
     ledger = {"request": request, "attempts": []}
+    if imported:
+        ledger["approval"] = view["proposal"]
     if issued:
         ledger = json.loads(path.read_bytes(), object_pairs_hook=unique)
         if canonical(ledger["request"]) != canonical(request):
             raise ValueError("wrong ledger")
+        if imported and ledger["approval"] != view["proposal"]:
+            if args.command == "read":
+                return {"status": "stale approval"}
+            raise ValueError("stale approval")
     history = ledger["attempts"]
-    if args.command == "approve" and args.token == key:
+    if args.command == "approve" and args.token == view["proposal"]:
         if issued:
             return {"status": "already issued"}
         save(path, ledger)
@@ -229,7 +291,7 @@ def cycle(args, data, executor=measure):
         attempt.update(counts=counts, error=None)
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
         attempt["error"] = "Local test failed or timed out."
-    if proposal(args.records, args.binary)[1] != request:
+    if current_proposal(args) != (view, request):
         raise ValueError("inputs changed during execution")
     save(path, ledger)
     return result(request, attempt)
@@ -237,7 +299,10 @@ def cycle(args, data, executor=measure):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--records", type=Path, default=Path(__file__).with_name("records.json"))
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--records", type=Path, default=Path(__file__).with_name("records.json"))
+    source.add_argument("--import-request", type=Path, metavar="FILE",
+                        help="use the exploration sample's v1 retry request instead of local records")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     commands = parser.add_subparsers(dest="command", required=True)

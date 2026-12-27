@@ -59,6 +59,68 @@ test a repeat with the original checksum.
 | Missing or inconsistent counts | Inconclusive |
 | Executor error, timeout or interruption | Failed |
 
+## Import the exploration sample
+
+At step 3 of [exploration](../exploration/README.md#use-it-between-tasks),
+pass just the first candidate's v1 request. This separate path supports
+only the public retry fixture. Use the portable build from above. Start
+in the repository root with a fresh private home for this example.
+
+```sh
+trial=$(mktemp -d)
+install -m 755 "$EXOGRAPH_BIN" "$trial/exograph"
+sample=examples/exploration/sample.json
+python3 -IB examples/exploration/explore.py < "$sample" > "$trial/report.json"
+python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["candidates"][0]["request"]))' \
+    < "$trial/report.json" > "$trial/request.json"
+imported() {
+    HOME="$trial" python3 -B examples/investigations/investigate.py \
+        --binary "$trial/exograph" --state "$trial/state" \
+        --import-request "$trial/request.json" "$@"
+}
+imported read | tee "$trial/preview.json"
+```
+
+Review the three observations, question, hypotheses, one-attempt limit,
+fresh-checksum procedure and build. Stop unless you approve that exact
+trial. The preview fingerprint authorizes it. The request ID stays the
+same. Keep the request and private state across restarts.
+
+```sh
+token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["proposal"])' < "$trial/preview.json")
+imported approve "$token" > "$trial/issued.json"
+imported run < "$trial/issued.json" > "$trial/result.json"
+imported run < "$trial/issued.json" | cmp - "$trial/result.json"
+imported accept < "$trial/result.json" > "$trial/verified.json"
+imported read
+```
+
+Each call starts a fresh process. Replay returns the same receipt. After
+verification, return the observation to the sample's history at event 9
+(after its eight observations). Check `prior` for the original request
+and attempt IDs. Only the rename candidate should remain.
+
+```sh
+python3 -c '
+import json, sys
+snapshot, verified = [json.load(open(path)) for path in sys.argv[1:]]
+result = verified["observations"][0]["result"]
+snapshot["readable_context_refs"] = result["result_refs"]
+snapshot["history"].append(dict(request=verified["request"], result=result, closed_seq=9))
+print(json.dumps(snapshot))' "$sample" "$trial/verified.json" | python3 -IB examples/exploration/explore.py
+```
+
+The adapter checks the request against the bundled sample and proposer,
+including the exact Quill, Atlas and Loft premises. It accepts no custom
+`--records` or external commands. `read` reports incompatible fields
+without copying untrusted values. Keep the original file for inspection.
+Missing coverage blocks approval. A failed, interrupted or inconclusive
+trial spends the single attempt without settling the question.
+Only a verified single copy refutes the duplicate hypothesis here.
+Changing builds cannot renew the grant. The ledger is local to this
+directory, so keep one state directory per audience and do not dispatch
+the same request elsewhere. No decision is attached or changed.
+
 ## Lose a real HTTP reply
 
 After accepting the local `[1, 2, 2]` result above, keep the same binary,
