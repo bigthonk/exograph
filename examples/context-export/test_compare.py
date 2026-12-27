@@ -169,20 +169,30 @@ class Packet(unittest.TestCase):
     def export_preview(self, out, note):
         decision = re.search(r"--decision ([0-9a-f]{12})", out)[1]
         digest = re.search(r"Digest of the pair: (sha256:[0-9a-f]{64})", out)[1]
+        # Keep the two test processes on the same copy day even across midnight.
+        copied = re.search(r"copied word for word from an Exograph memory on ([0-9-]+)", out)[1]
         fixed = self.home / "fixed.md"
         self.command("context_export.py", note, "--decision", decision, "--manifest",
-                     "--out", fixed, "--approve", digest)
+                     "--copied", copied, "--out", fixed, "--approve", digest)
         self.assertIn(fixed.read_text(), out)
         return fixed, digest
 
     def test_replay_corrected_action_can_be_exported_with_the_preview_digest(self):
         approved = self.approved("--decision", "af4ef2ae67c7", day="2026-11-11")
         invite = self.invite(approved)
+        sender = self.home, self.copy, self.manifest
+        self.home = self.folder / "recipient"
+        self.home.mkdir()
+        self.copy = Path(shutil.copy(self.copy, self.home))
+        self.manifest = Path(shutil.copy(self.manifest, self.home))
+        ticket = Path(shutil.copy(invite, self.home))
         entry, = self.report(approved, ["outdated"], code=1)
         request = self.home / "request"
-        self.recipient(approved, "--refresh", entry, "--exchange", invite, "--out", request,
+        self.recipient(approved, "--refresh", entry, "--exchange", ticket, "--out", request,
                        answer="export\n")
-        out = self.resolve(approved, invite, request)
+        self.assertEqual(self.resolve(approved, ticket, request, code=2), "Invalid or spent request\n")
+        self.home, self.copy, self.manifest = sender
+        out = self.resolve(approved, invite, shutil.copy(request, self.home))
         self.assertIn("L16 replaced", out)
         self.assertIn("Rehearse a full day offline", out)
         self.assertNotIn("Load test the sync", out)
@@ -206,6 +216,8 @@ class Packet(unittest.TestCase):
                        answer="export\n")
         pending.chmod(0o755)
         self.assertEqual(self.resolve(approved, invite, request, code=2), "Invalid or spent request\n")
+        pending.chmod(0o700)
+        self.assertIn("L17 unchanged", self.resolve(approved, invite, request))
 
     def test_one_return_per_exchange_and_only_for_the_approved_pair(self):
         approved = self.approved()
@@ -225,7 +237,8 @@ class Packet(unittest.TestCase):
         invalid = "Invalid or spent request\n"
         self.assertEqual(self.resolve(approved, other, request, code=2), invalid)
         key = exchange.invitation_key(invite.read_bytes(), approved)
-        for altered in ("", original.replace(ids[1], ids[2]), original.replace(ids[1], "0" * 24),
+        untagged = "refresh %s\nrefresh %s\n" % (ids[1], ids[4])
+        for altered in ("", untagged, original.replace(ids[1], ids[2]), original.replace(ids[1], "0" * 24),
                         original.replace(ids[1], ids[4]), original.split("\n", 1)[1],
                         original + "private/path\n", original[:-1], "x" * 65536,
                         exchange.request(key, approved, [ids[1], "0" * 24]),
