@@ -88,8 +88,8 @@ class CheckTest(unittest.TestCase):
               contextlib.redirect_stderr(io.StringIO())):
             return check.main(), out.getvalue()
 
-    def approval(self, author_id=ALEX, name="alex"):
-        text = (f"- [decision] Approve the handover. #stated (by:{name}@{author_id} 2026-12-02) "
+    def approval(self, author_id=ALEX, name="alex", statement="Approve the handover."):
+        text = (f"- [decision] {statement} #stated (by:{name}@{author_id} 2026-12-02) "
                 "(2026-12-02)")
         checksum = self.note(text)
         log = self.log(self.entry(1, 1, text, after=checksum, author=author_id))
@@ -103,6 +103,56 @@ class CheckTest(unittest.TestCase):
         receipt = dict(**loc, written=[dict(line=1, line_id=line_id)], text=[text],
                        author=author.copy(), write_id=line["write_id"])
         return read, receipt, log
+
+    def test_one_sign_off_only_clears_an_alternative(self):
+        read, receipt, log = self.approval(statement="Approve the plan.")
+        reviewers = ("person:sam", "person:alex")
+        receipts = dict.fromkeys(reviewers, receipt)  # one receipt cannot count twice
+
+        def review(rule):
+            return check.decision_review(self.root, read, "plan", rule, reviewers, receipts)
+
+        self.assertEqual(review("any"), ("approved", 1, 0))
+        self.assertEqual(review("all"), ("hold", 1, 0))
+        del receipts["person:sam"]
+        self.assertEqual(review("all"), ("hold", 1, 0))
+        log.unlink()  # even with the complete reader answer
+        self.assertEqual(review("any"), ("hold", 0, 0))
+
+    def test_policy_must_name_distinct_reviewers(self):
+        for rule, reviewers in [("all", ()), ("all", ("person:alex", "person:alex")),
+                                ("either", ("person:alex",))]:
+            with self.assertRaises(ValueError):
+                check.decision_review(self.root, "not_found", "plan", rule, reviewers, {})
+
+    def test_only_a_verified_refusal_can_rule_out_a_path(self):
+        read, receipt, _ = self.approval(statement="Deny the plan.")
+        reviewers = ("person:alex", "person:sam")
+        receipts = {"person:alex": receipt}
+        self.assertEqual(check.decision_review(
+            self.root, read, "plan", "any", reviewers, receipts), ("hold", 0, 1))
+        self.assertEqual(check.decision_review(
+            self.root, read, "plan", "all", reviewers, receipts), ("denied", 0, 1))
+        self.record().unlink()
+        self.assertEqual(check.decision_review(
+            self.root, read, "plan", "all", reviewers, receipts), ("hold", 0, 0))
+
+    def test_unrelated_or_unavailable_decisions_disclose_no_sign_offs(self):
+        read, receipt, _ = self.approval()  # a handover in plan.md
+        receipts = {"person:alex": receipt}
+
+        def review(answer, action):
+            return check.decision_review(self.root, answer, action, "any",
+                                         ("person:alex",), receipts)
+
+        self.assertEqual(review(read, "plan"), ("hold", 0, 0))
+        with mock.patch.object(check, "read_vault", side_effect=AssertionError):
+            self.assertEqual(review(read, "handover"), ("hold", 0, 0))
+            read, receipt, _ = self.approval(statement="Deny the plan.")
+            receipts["person:alex"] = receipt
+            self.assertEqual(review("not_found", "plan"), ("hold", 0, 0))
+            read["loc"]["vault"] = "person:alex"
+            self.assertEqual(review(read, "plan"), ("hold", 0, 0))
 
     def test_an_intact_reader_answer_cannot_replace_surviving_records(self):
         read, receipt, log = self.approval()

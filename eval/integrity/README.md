@@ -60,12 +60,49 @@ be verified. It says nothing about refusal or misconduct. Follow the
 comparison. The drill does this for every copy. If verification remains impossible,
 keep the choice on hold and seek fresh approval.
 
-This is a synthetic client policy for one single-line decision in the shared vault.
+This is a synthetic client policy for a single-line decision in the shared vault.
 It assumes a trusted receipt and a stopped copy. It cannot discover arbitrary
 approvals, authenticate a local identity or detect coordinated edits to the inputs.
 It checks only a decision the reader can see and never consults private evidence.
 The separate whole-root inventory is for the operator alone. Running `check.py`
 by itself checks file integrity and makes no decision about approvals.
+
+## Which kitchen decisions still stand?
+
+Both [run commands](#run-it) also print four `PROJECT` rows. The drill saves a
+second snapshot with six shared decisions. It rebuilds a complete copy and three
+separate copies missing Bob's author record, one of his session logs or both.
+Alice and Bob each read every decision again after each loss and repair. The
+numbers beside each outcome count verified approvals and denials, in that order.
+
+| Decision | Required sign-offs | Complete | Log gone | Record gone, with or without log |
+| --- | --- | --- | --- | --- |
+| Delivery | Either | Approved 2/0 | Approved 1/0 | Approved 1/0 |
+| Restart | Both | Approved 2/0 | Hold 1/0 | Hold 1/0 |
+| Extension | Both | Denied 1/1 | Denied 0/1 | Denied 0/1 |
+| Overtime | Either | Denied 0/2 | Hold 0/1 | Hold 0/1 |
+| Inspection | Either | Approved 1/1 | Approved 1/1 | Hold 0/1 |
+| Cleanup | Alice alone | Approved 1/0 | Approved 1/0 | Approved 1/0 |
+
+Alice's approval suffices for delivery. Restart needs Bob's too. Alice's refusal
+rules out the extension, but she cannot rule out overtime alone. Bob signed the
+inspection in a separate session, so that approval survives loss of the first log
+and still depends on the same author record.
+
+The drill keeps the required reviewers in `run.POLICY` even if a receipt is lost.
+For each reviewer, `check.decision_review` runs `approval_review` on the reader's
+detailed answer and that person's receipt. The statement must match the decision
+exactly. For example, `org/restart.md` accepts only `Approve the restart.` and
+`Deny the restart.` as votes.
+Missing, hidden or unverifiable evidence contributes neither vote. A denial
+requires enough verified refusals to rule out every way to approve. Otherwise
+an unresolved choice stays on hold. After [recovery](#check-a-restored-root),
+repeat the reads and checks before acting.
+
+This example assumes one trusted receipt per vote, one current vote per person
+and one known decision per org note. It does not interpret free text, reconcile
+conflicting votes or grant access. Only verified counts and outcomes appear in
+the project rows. Keep receipts and the operator's inventory private.
 
 ## What each loss looks like
 
