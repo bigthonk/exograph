@@ -18,6 +18,7 @@ const { vault, note, correction, lines } = JSON.parse(
   readFileSync(join(fixture, 'case.json'), 'utf8'),
 );
 const review = `- [endorsed] @effective:2026-02-16 Checked the original limit [[Harbor refunds#^${lines.first.line_id}]] #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)`;
+const direct = review.replace('original', 'new').replace(lines.first.line_id, lines.late.line_id);
 const browser = await chromium.launch();
 try {
   for (const mode of MODES) {
@@ -29,7 +30,10 @@ try {
     try {
       process.env.HOME = dirname(root);
       cpSync(join(fixture, 'root'), root, { recursive: true });
-      appendFileSync(join(root, 'vaults', vault, note), `${correction.line}\n${review}\n`);
+      appendFileSync(
+        join(root, 'vaults', vault, note),
+        `${correction.line}\n${review}\n${direct}\n`,
+      );
       sync(root);
       ui = await startUi(root, 'person:alice');
       const query = new URLSearchParams({
@@ -48,6 +52,11 @@ try {
       const source = by.getByRole('button', { name: 'Harbor sync 2026-02-02' });
       await expect(later).toContainText('Checked the original limit');
       await expect(later).toContainText('Applies from 2026-02-16');
+      const order = panel.getByRole('group', { name: 'Same-day order · 2026-03-10' });
+      await expect(order).toContainText('line 16 endorses the earlier line');
+      await expect(order).toContainText('Order relative to the replacement is unknown');
+      await expect(order).toContainText('line 17 endorses the replacement');
+      await expect(order).toContainText('Stamped later');
       await expect(after.getByRole('group', { name: 'Stamped later' })).toContainText(
         'Harbor call',
       );
@@ -73,6 +82,15 @@ try {
       const march = before.getByRole('group', { name: 'Stamped by 2026-03-10' });
       await expect(march).toContainText('Checked the original limit');
       await expect(later).toHaveCount(0);
+      await expect(order).toContainText('Stamped by 2026-03-10');
+      await order.getByRole('link', { name: /line 17/ }).focus();
+      await page.keyboard.press('Tab');
+      await expect(order.getByRole('link', { name: 'the replacement' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('option', { selected: true })).toContainText('80 euros');
+      assert.equal(new URL(page.url()).searchParams.get('line'), lines.late.line_id);
+      assert.equal(new URL(page.url()).searchParams.get('as_of'), '2026-03-10');
+      await page.goBack();
       await expect(after.getByRole('group', { name: 'Stamped by 2026-03-10' })).toContainText(
         'Harbor call',
       );
