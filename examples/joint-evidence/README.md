@@ -39,8 +39,9 @@ homes and each check starts a new reader.
 2. Inspect that source yourself. Copy its full `loc.checksum` into
    `source_id`. Give every copy or paraphrase of one event the same
    stable `origin` label, even across vaults. Record the assessment as
-   `met` or `unmet`. For a condition with no evidence yet use just
-   `{"role":"approval","ref":null}`. Never omit a prerequisite.
+   `met` or `unmet`. For a condition with no evidence yet use a null
+   reference, as in `{"role":"approval","ref":null,"kind":"human_choice"}`.
+   Copy a shared condition exactly into each route. Never omit a prerequisite.
 3. Save the JSON outside the vault in a location private to its intended
    readers. Each named alternative in `any_of` must include **all** its
    requirements in `all_of`. Repeat shared conditions in every route
@@ -129,38 +130,44 @@ If you leave out `kind`, ask the owner what the role requires. Only the
 authorized person can make a choice. More measurements cannot replace it.
 
 For example, suppose the normal route has approval and passing tests,
-the extended route still needs a separate approval, and both need the
-same capacity measurement. A third route failed a mandatory test.
+the extended route still needs a separate approval and an inspection
+the reader cannot verify, and both need the same capacity measurement.
+A third route failed a mandatory test.
 The `review` object looks like this.
 
 ```json
 {
-  "partial": false,
+  "partial": true,
   "truncated": false,
   "conditions": {
     "c1": {"role": "capacity", "reason": "unrecorded", "kind": "observation"},
-    "c2": {"role": "Maya extended approval", "reason": "unrecorded", "kind": "human_choice"}
+    "c2": {"role": "Maya extended approval", "reason": "unrecorded", "kind": "human_choice"},
+    "c3": {"role": "inspection", "reason": "unavailable"}
   },
   "alternatives": [
     {"group": "normal", "needs": ["c1"]},
-    {"group": "extended", "needs": ["c1", "c2"]}
+    {"group": "extended", "needs": ["c1", "c2", "c3"]}
   ]
 }
 ```
 
 Record a verified positive measurement in both slots, sync and rerun.
-Only `normal` qualifies. The extended route still needs a human choice.
+Only `normal` qualifies. The extended route still needs a human choice
+and verification of the inspection.
 The [Kestrel follow-up question](../../eval/reasoning_gate/#ask-for-one-missing-record)
 tests the same distinction between asking for an inspection and asking
 for an endorsement.
 
 - IDs like `c1` apply only to this report. For unrecorded conditions,
   matching roles and kinds across groups mean the same prerequisite.
+  An omitted kind matches only another omitted kind. A matching role
+  alone cannot tell you whether an unclassified slot needs a human choice.
   Include the build, subject or other scope in the role when it differs.
   Repeated slots within one group always need independent witnesses.
 - A `disputed` item calls for resolving a contradiction. Check its exact
   reference and source revision. Only matching roles, references, revisions,
-  origins and assessments share a dispute. An `unavailable` item needs
+  origins and assessments share a dispute. The recorded `result` is the
+  assessment under dispute. An `unavailable` item needs
   verification by an authorized reader. These slots stay separate even
   when the hidden records coincide. A one-item list alone guarantees
   neither access nor a positive, independent result.

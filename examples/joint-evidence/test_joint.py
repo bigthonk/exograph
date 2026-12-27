@@ -88,20 +88,23 @@ class Continuity(Reader):
         self.decision = self.line("crossing", "Kestrel", "decision", "Choose a crossing.")
         withdrawn = self.evidence("Dispatch:Alder", "Withdrawal", "Alder withdrawn.", result="unmet")
         endorsed = self.evidence("Dispatch:Birch", "Dispatch", "Birch endorsed.")
-        north = dict(role="Safety:North", ref=None)
-        south = dict(role="Safety:South", ref=None)
+        north = dict(role="Safety:North", ref=None, kind="observation")
+        south = dict(role="Safety:South", ref=None, kind="observation")
         passed = self.evidence("Safety:South", "Inspection", "South passed.")
         cleared = self.evidence("Safety:North", "North", "North passed.")
-        pending = dict(role="Dispatch:Birch", ref=None)
+        pending = dict(role="Dispatch:Birch", ref=None, kind="human_choice")
         self.sync()
         for view, inspection, birch in (("inspection", north, group("Birch", endorsed, south)),
                                         ("approval", north, group("Birch", pending, passed)),
                                         ("complete", cleared, group("Birch", endorsed, passed))):
             with self.subTest(view=view):
                 review = self.read(group("Alder", withdrawn, inspection), birch)["review"]
-                roles = [c["role"] for c in review["conditions"].values()]
                 expected = QUESTIONS[view, "first"]
-                self.assertEqual(roles, [expected] if expected else [])
+                kind = "human_choice" if view == "approval" else "observation"
+                item = dict(role=expected, kind=kind, reason="unrecorded")
+                self.assertEqual(review["conditions"], {"c1": item} if expected else {})
+                route = dict(group="Birch", needs=["c1"])
+                self.assertEqual(review["alternatives"], [route] if expected else [])
 
     def test_continuity_release_rc3(self):
         story = timeline.load()
@@ -142,11 +145,13 @@ class JointEvidence(Reader):
         capacity = dict(role="capacity", ref=None, kind="observation")
         choice = dict(role="Maya extended approval", ref=None, kind="human_choice")
         failed = self.evidence("tests", "Regression", "Mandatory test failed.", result="unmet")
+        private = self.evidence("inspection", "Checklist", "Inspection passed.", "person/maya")
         self.sync()
 
         def check(lab, *extra):
-            return self.read(group("extended", lab, choice), group("blocked", failed, choice),
-                             group("normal", self.tests, lab, self.yes), extra=extra)
+            return self.read(group("extended", lab, choice, private), group("blocked", failed, choice),
+                             group("normal", self.tests, lab, self.yes),
+                             extra=("--vault", "person/maya", *extra))
 
         before = check(capacity)
         self.assertEqual(before["status"], "unknown")
@@ -163,8 +168,10 @@ class JointEvidence(Reader):
         self.sync()
         after = check(measured)
         self.assertEqual(after["qualifying"], ["normal"])
-        self.assertEqual(after["review"]["alternatives"], [dict(group="extended", needs=["c1"])])
+        self.assertTrue(after["review"]["partial"])
+        self.assertEqual(after["review"]["alternatives"], [dict(group="extended", needs=["c1", "c2"])])
         self.assertEqual(after["review"]["conditions"]["c1"]["kind"], "human_choice")
+        self.assertEqual(after["review"]["conditions"]["c2"], dict(role="inspection", reason="unavailable"))
         shutil.rmtree(self.root / "index")
         self.sync()
         self.assertEqual(check(measured), after)
@@ -184,7 +191,7 @@ class JointEvidence(Reader):
                                                   dict(group="two", needs=["c1", "c4", "c5"])])
         self.assertEqual(review["conditions"]["c1"], dict(
             role="capacity", reason="disputed", ref=self.capacity["ref"],
-            source_id=self.capacity["source_id"]))
+            source_id=self.capacity["source_id"], origin="Lab", result="met"))
         self.assertEqual(review["conditions"]["c4"]["role"], "other")
         self.assertEqual(review["conditions"]["c5"], dict(role="capacity", reason="unavailable"))
 
@@ -199,6 +206,14 @@ class JointEvidence(Reader):
         self.assertEqual(len(review["conditions"]), 19)
         self.assertEqual(review["alternatives"], [
             dict(group=str(i), needs=["c1", "c2", "c3", f"c{i + 4}"]) for i in range(16)])
+
+    def test_unclassified_role_cannot_be_assumed_to_be_a_measurement(self):
+        self.sync()
+        gap = dict(role="review", ref=None)
+        review = self.read(group("unknown", gap),
+                           group("data", dict(gap, kind="observation")))["review"]
+        self.assertEqual(review["alternatives"], [dict(group="unknown", needs=["c1"]),
+                                                  dict(group="data", needs=["c2"])])
 
     def test_each_prerequisite_can_block_the_route_alone(self):
         self.sync()
@@ -266,8 +281,12 @@ class JointEvidence(Reader):
                          {"c1": dict(role="approval", reason="unavailable")})
         # Neither equality nor differences between hidden references are public.
         other = dict(private, ref="person/maya:other.md#^0123456789ab")
-        self.assertEqual(self.read(route, group("second", private), extra=scope),
-                         self.read(route, group("second", other), extra=scope))
+        repeated = self.read(route, group("second", private), extra=scope)
+        self.assertEqual(repeated, self.read(route, group("second", other), extra=scope))
+        self.assertEqual(repeated["review"]["alternatives"], [
+            dict(group="restricted", needs=["c1"]), dict(group="second", needs=["c2"])])
+        self.assertEqual(list(repeated["review"]["conditions"].values()),
+                         [dict(role="approval", reason="unavailable")] * 2)
         self.assertEqual(self.read(route, actor="person:maya"), hidden)
         self.assertEqual(self.read(route, self.primary, extra=scope)["qualifying"], ["normal"])
         self.assertEqual(hidden["groups"][0]["requirements"][1],

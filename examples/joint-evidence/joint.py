@@ -168,19 +168,19 @@ def review(groups, limit):
     truncated = len(routes) > limit
     partial = truncated
     conditions, shared, alternatives = {}, {}, []
+    fields = ("role", "reason", "kind", "ref", "source_id", "origin", "result")
     for group, gaps in routes[:limit]:
         needs = []
         occurrences = {}
         for gap in gaps:
-            condition = {k: gap[k] for k in ("role", "reason", "kind", "ref", "source_id")
-                         if k in gap}
+            condition = {k: gap[k] for k in fields if k in gap}
             if gap["reason"] == "unavailable":
                 # Even equality of hidden references could disclose information.
                 partial = True
                 key = (group, len(needs))
             else:
                 # Never let a shared prerequisite fill two slots in the same group.
-                identity = tuple(condition.items()), gap.get("origin"), gap.get("result")
+                identity = tuple(condition.items())
                 count = occurrences.get(identity, 0)
                 occurrences[identity] = count + 1
                 key = (identity, count)
