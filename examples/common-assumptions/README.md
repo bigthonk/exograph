@@ -100,8 +100,10 @@ the entire result with each prediction. A missing check, a changed control
 or a mixed result here leaves the question open. A match can distinguish
 these predictions without proving a cause.
 
-For your own comparison, repeat step 3 with the same reader, notes and
-run IDs, adding `--budget 2 < replays.json` to the command. The planner
+To use the sample predictions on the synced example root, repeat step 3
+with `--budget 2 < examples/common-assumptions/eval/replays.json` appended
+to the command. For your own comparison, substitute your prediction file
+and keep the same reader, notes and run IDs as in discovery. The planner
 reads one local JSON object from standard input (up to 64 KiB). Keep
 your predictions within the reader's audience. This option returns the
 design in place of the ranking, using the same scoped reads. The edge
@@ -148,6 +150,8 @@ assumptions. The single edge limit (1–128, default 128) counts even
 unresolved links, repeats from different roots and edges closing a cycle.
 It covers the upstream search. Reading and indexing notes and resolving
 report copies happen separately. Use small ledgers.
+
+Without `--budget`, discovery uses these exit codes.
 
 - Exit 0 means `shared inputs` or `none recorded` in this selection.
 - Exit 1 means `partial`. Inspect `gaps` even if there are candidates.

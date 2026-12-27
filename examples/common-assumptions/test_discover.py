@@ -249,6 +249,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(self.propose()["reason"], "no interventions allowed")
 
     def test_all_binary_predictions_for_four_checks(self):
+        self.spec["allowed"] = {"day only": self.swap}
         runs = FAILED + CONTROLS
         for values in product(("fail", "pass"), repeat=8):
             self.swap["predict"] = {"day": dict(zip(runs, values[:4])),
@@ -314,6 +315,24 @@ class Protocol(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to test the portable binary")
 class Portable(unittest.TestCase):
+    def test_reject_malformed_or_oversized_replays(self):
+        binary = Path(os.environ["EXOGRAPH"]).resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"HOME": directory, "PATH": os.environ["PATH"]}
+            demo.seed(binary, Path(directory), env)
+            cmd = demo.command(binary, directory, "person:alex") + ["--budget", "2"]
+            data = json.dumps(json.loads((HERE / "eval/replays.json").read_text()))
+            exact = data.ljust(64 * 1024)
+            process = subprocess.run(cmd, input=exact, env=env, capture_output=True, text=True)
+            self.assertEqual(process.returncode, 0)
+            for invalid in (exact + " ", '{"causes": {}, ' + data[1:],
+                            '{"extra": 2, ' + data[1:],
+                            data.replace('"pass"', '"unknown"')):
+                process = subprocess.run(cmd, input=invalid, env=env, capture_output=True, text=True)
+                self.assertEqual(process.returncode, 2)
+                self.assertEqual(process.stdout, "")
+                self.assertNotIn("Traceback", process.stderr)
+
     def test_private_bridge_and_rebuild(self):
         binary = Path(os.environ["EXOGRAPH"]).resolve()
         with tempfile.TemporaryDirectory() as directory:
@@ -345,6 +364,8 @@ class Portable(unittest.TestCase):
             incomplete = read("person:bob", 1, 2)
             self.assertEqual(json.loads(incomplete)["status"], "incomplete")
             self.assertNotIn("protocol", json.loads(incomplete))
+            self.assertEqual(json.loads(read("person:bob", 1, 1)),
+                             dict(json.loads(incomplete), budget=1))
             partial = json.loads(hidden)
             self.assertEqual(partial["visited_edges"], 19)
             self.assertEqual([c["name"] for c in partial["candidates"]], ["day-v1", "runner-v2"])
