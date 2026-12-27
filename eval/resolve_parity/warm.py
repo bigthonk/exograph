@@ -737,11 +737,10 @@ def _ensure_unreadable(path):
 
 
 def _sequence(binary, root, env, steps, title, extra_queries, open_reader):
-    """Replay the initial and revoked queries on independently warmed readers.
+    """Keep every reader connected across all views.
 
-    The primary stays connected for the whole sequence. Each extra reader runs
-    exactly the same query before and after revocation, then closes while the
-    corresponding access policy is still in effect.
+    The primary checks the full graph. Each extra reader runs exactly one
+    fixed query per view so no intervening call can refresh its cached answer.
     """
     readers = []
     issues = []
@@ -775,11 +774,9 @@ def _sequence(binary, root, env, steps, title, extra_queries, open_reader):
                 answers.update((prefix + label, value) for label, value in replies.items())
                 issues.extend(prefix + problem for problem in check_no_leak(session.drain_log(), forbidden))
 
-            if step == 1:
-                while len(readers) > 1:
-                    finish(len(readers) - 1)
             if step == len(steps) - 1:
-                finish(0)
+                while readers:
+                    finish(len(readers) - 1)
             yield case.name, (issues, answers)
     finally:
         while readers:
@@ -819,13 +816,14 @@ def warm_fs_samples(binary, stale=False, settle=SETTLE_SECONDS):
         time.sleep(settle)
         yield from _sequence(
             binary, root, env, steps, dict(note="Hours", vault="org", verbosity="detailed"),
-            ((WARM_EDIT, None), (WARM_EDIT, "out"), (None, None)),
+            ((WARM_EDIT, None), (WARM_EDIT, "out"), (None, None),
+             (ALPHA, "in"), (MID, "in"), (OMEGA, "in"), (OMEGA, None)),
             lambda _: StdioSession(binary, root, env, "ali"),
         )
 
 
 def warm_http_samples(binary, settle=SETTLE_SECONDS):
-    """Use a separate HTTP server for each ordering of the first revoked request."""
+    """Use a separate HTTP server for each ordering of the first request after an access change."""
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder).resolve()
         root, home = base / "root", base / "home"
@@ -851,7 +849,10 @@ def warm_http_samples(binary, settle=SETTLE_SECONDS):
 
         yield from _sequence(
             binary, root, env, steps, dict(note="Hours", verbosity="detailed"),
-            ((SHED_HOURS, "in"), (None, None)), open_reader,
+            ((None, None), (SHED_HOURS, None), (SHED_HOURS, "in"),
+             (SHED_EDIT, None), (SHED_EDIT, "out"), (BARN_HOURS, None),
+             (BARN_HOURS, "in"), (BARN_EDIT, None), (BARN_EDIT, "out")),
+            open_reader,
         )
 
 
@@ -877,7 +878,7 @@ def stdio_boundary_sample(binary):
                 ok, reply = _checked_session_call(before, "read", args, {}, issues, "before")
                 require(ok, "initial stdio shed read failed")
                 issues.extend(f"before {p}" for p in check_read(HTTP_INITIAL, SHED_HOURS, reply))
-                answers["before hidden#0 read"] = (ok, key(reply))
+                answers["initial authorized read"] = (ok, key(reply))
 
                 # Revoke team/shed in exograph.toml while stdio remains connected.
                 write_config(root, ali_teams=())

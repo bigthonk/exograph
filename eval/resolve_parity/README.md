@@ -103,10 +103,12 @@ out arbitrary encodings or partial disclosures.
 
 ### File permissions over stdio
 
-Four `exograph serve --as person:ali` processes each repeat a query they ran
-before revocation as their first request afterwards. They read the revoked
-note, read the pointing note, follow its outgoing links or look up the title
-`Hours`. The three extra readers close after the second step.
+The primary `exograph serve --as person:ali` reader starts each view by
+reading `a/hours.md`. Seven other processes each repeat one query as their
+first and only request in every view. They read the pointing note, follow
+its outgoing links, look up `Hours`, query incoming links on each of the
+three candidates, or read the replacement. This exposes stale answers that
+a preceding request could otherwise refresh.
 
 | Step | Change in the org vault | Expected result |
 |---|---|---|
@@ -117,11 +119,13 @@ note, read the pointing note, follow its outgoing links or look up the title
 
 ### Team access over HTTP
 
-Three independent loopback servers share one disposable credential from
-`exograph credential issue`. Each opens a session with MCP protocol
-`2025-06-18`. The first queries after revocation repeat a read of the revoked
-target, an incoming link query for that target and an unscoped title lookup.
-Separate servers prevent one request from refreshing another reader's cache.
+The primary and nine extra loopback servers share one disposable credential
+from `exograph credential issue`. Each opens a session with MCP protocol
+`2025-06-18`. One extra reader repeats the unscoped title lookup. For each
+team, four others independently repeat a target read, an incoming link query,
+a correction read and an outgoing link query. Each runs just that query in
+every view, including replacement and restoration. Separate servers prevent
+one request from refreshing another reader's in-memory cache.
 
 The runner atomically replaces `exograph.toml` to move Ali from `shed` to no
 team, then to `barn`, then back to `shed`. The four examples are

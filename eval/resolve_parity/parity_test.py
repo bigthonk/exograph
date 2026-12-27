@@ -62,6 +62,8 @@ from warm import (
     unpack_tool_result,
     validate_session_id,
     verify_session_header,
+    warm_fs_samples,
+    warm_http_samples,
 )
 
 
@@ -666,31 +668,50 @@ class Judge(unittest.TestCase):
         with self.assertRaises(Missing):
             read_response_bounded(TricklingResp(), deadline=time.monotonic() + 0.04)
 
-    def test_first_queries_are_primed_before_revocation(self):
-        for initial, revoked, before, after, query in (
-            (WARM_FS_INITIAL, WARM_FS_VANISHED, (OMEGA,), (ALPHA, OMEGA), (WARM_EDIT, None)),
-            (WARM_FS_INITIAL, WARM_FS_VANISHED, (OMEGA,), (ALPHA, OMEGA), (WARM_EDIT, "out")),
-            (WARM_FS_INITIAL, WARM_FS_VANISHED, (OMEGA,), (ALPHA, OMEGA), (None, None)),
-            (HTTP_INITIAL, HTTP_REVOKED, (BARN_HOURS,), (SHED_HOURS, BARN_HOURS), (SHED_HOURS, "in")),
-            (HTTP_INITIAL, HTTP_REVOKED, (BARN_HOURS,), (SHED_HOURS, BARN_HOURS), (None, None)),
+    @patch("warm.sync_root")
+    @patch("warm._ensure_unreadable")
+    @patch("warm.HttpServer")
+    def test_first_queries_repeat_across_every_transition(self, server, permissions, sync):
+        # Record actual requests from the scenarios without running a binary.
+        # A single additional call would prime the reader and mask stale access.
+        class Reader:
+            def __init__(self, *args):
+                self.calls = []
+                readers.append(self)
+
+            def call(self, tool, args):
+                self.calls.append((tool, args.get("vault"), args["note"], args.get("direction")))
+                raise Missing("recorded")
+
+            def drain_log(self):
+                return ""
+
+            def close(self):
+                return ""
+
+        for suite, transport, expected in (
+            (warm_fs_samples, "StdioSession", {
+                ("read", "org", "Hours", None),
+                ("read", "org", WARM_EDIT.path, None),
+                ("links", "org", WARM_EDIT.path, "out"),
+                ("links", "org", OMEGA.path, "in"),
+                ("links", "org", MID.path, "in"),
+            }),
+            (warm_http_samples, "HttpSession", {
+                ("read", None, "Hours", None),
+                ("links", TEAM, SHED_HOURS.path, "in"),
+                ("links", BARN, BARN_HOURS.path, "in"),
+            }),
         ):
-            calls = []
-
-            class Reader:
-                def call(self, tool, args):
-                    calls.append((tool, args))
-                    raise Missing("recorded")
-
-            reader = Reader()
-            for case, hidden in ((initial, before), (revoked, after)):
-                probe_step(reader, None, None, {}, "ali", case, READERS["ali"],
-                           hidden_notes=hidden, title_probe={"note": "Hours"},
-                           denied_first=case == revoked, only=query)
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(calls[0], calls[1])
-            note, direction = query
-            self.assertEqual(calls[0][1]["note"], note.path if note else "Hours")
-            self.assertEqual(calls[0][1].get("direction"), direction)
+            readers = []
+            with patch("warm." + transport, Reader):
+                views = list(suite(None, settle=0))
+            self.assertEqual(len(views), 4)
+            self.assertGreater(len(readers[0].calls), 4)
+            for reader in readers[1:]:
+                self.assertEqual(len(reader.calls), 4)
+                self.assertEqual(reader.calls, [reader.calls[0]] * 4)
+            self.assertLessEqual(expected, {reader.calls[0] for reader in readers[1:]})
 
     def test_missing_session_and_unenforced_permissions(self):
         class BrokenSession:
