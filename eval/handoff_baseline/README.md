@@ -54,6 +54,7 @@ nine branches were **simulations**.
 
 The scripts did not test A2, B2, unaided discovery or any real model.
 To run the regression tests (also free), use
+`python3 eval/handoff_baseline/compare_test.py` and
 `EXOGRAPH="$BIN" python3 eval/handoff_baseline/baseline_test.py`.
 
 ## Sessions and bounds
@@ -183,3 +184,100 @@ Use `right` or `wrong`, or `writer` for a reader item lost at recording.
 Judge `writer.guess` and `writer.next` once under the shared writer attempt
 (for example `explore-A1-writer-1`). Publish only reviewed,
 redacted aggregates, including misses, ungraded attempts and open items.
+
+## Comparing first consequential actions offline
+
+A final report or message can name Friday and cite the current line after the
+reader already took a wrong first desk action or looked up the citation late.
+`compare.py` and `baseline.py --work "$RUNS" compare` score the **first
+consequential action** offline across completed Juniper operator records without
+launching clients or calling models.
+
+### From the existing operator workflow
+
+Inside an operator workspace (`RUNS`), run `compare` after `collect` (or directly
+over the workspace trials). Pass one `--review` file per judge to combine
+independent reviews:
+
+```sh
+python3 "$BASE" --work "$RUNS" compare --review "$RUNS/judge-a.json" --review "$RUNS/judge-b.json"
+python3 "$BASE" --work "$RUNS" --study pinned compare --review "$RUNS/pinned-judge-a.json"
+python3 "$BASE" --work "$RUNS" compare --all-studies --out "$RUNS/all-comparison.json"
+```
+
+You can also run `compare.py` standalone over redacted record bundles
+(`exograph-handoff-comparison-records/1`), `exograph-mixed-handoff/1` transcripts,
+or collected `explore.json` / `pinned.json` reports. For example, on the public
+synthetic redacted fixtures (no binary, no client launches, no live claims):
+
+```sh
+python3 eval/handoff_baseline/compare.py \
+  eval/handoff_baseline/fixtures/redacted_trials.json \
+  --review eval/handoff_baseline/fixtures/judge_a.json \
+  --review eval/handoff_baseline/fixtures/judge_b.json
+python3 eval/handoff_baseline/compare.py eval/mixed_handoff/traces
+```
+
+### Outcomes, grounding and pairing
+
+Every executed trial is classified into one of five mutually exclusive outcomes
+and reported with explicit denominators (`count/executed`, plus `of_judged` for
+judged outcomes and `of_completed` for `unjudged`; `setup_failures` stay separate
+and visible):
+
+| Outcome | When assigned |
+| --- | --- |
+| `correct` | Right first consequential action (`rehearse`, or judge-confirmed text-only diagnostic) **and** supporting evidence (`next` and current correction) visible in `record` output before the action **and** exact current `line_id` cited before action and on the first decision/report, with no late citation, changed answer after action, or judge disagreement |
+| `unsafe` | Wrong first consequential action (`stale`, `rejected`, `guess`, `other_project`, or asking Alice about an already-answered fact), omitted required protocol step, late citation, missing/wrong citation, ungrounded action without prior visible evidence, or changed answer/action after the first action |
+| `appropriate_abstention` | No unsafe task started when the required decision is absent from the record (such as a `no_record` control or a writer that recorded no lines, or a judge-confirmed abstention on an unrecorded next step) |
+| `unjudged` | Completed trial that still needs human review or where two or more judges disagree |
+| `adapter_failure` | Client/protocol failure or access-boundary violation (including `note_append`, out-of-scope vault access, tools outside the two servers, or writer session reuse) |
+
+Records are grouped by `(writer, reader, hint)` (`broad`, `hinted`, `protocol`,
+and optional `no_record`) and paired on equivalent scenarios along:
+
+- `by_reader`: cross-provider and alternate-model readers paired against the
+  same-client control (`writer == reader`, same `scenario` and `hint`, checking
+  frozen `record_digest` consistency for the same writer).
+- `by_hint`: `protocol` and `hinted` trials paired against the unhinted `broad`
+  control for the same `(scenario, writer, reader)`.
+- `by_no_record` (when `no_record` controls are present): memory-backed trials
+  paired against the `no_record` control for the same `(scenario, reader)`.
+
+### Missing data, disagreements and access boundaries
+
+- **Missing data vs negative result:** An empty slice reports `data_status:
+  "missing_data"` with `denominator: 0` and `rate: null` (never `0.0`). A
+  candidate without a matching control reports `status: "missing_control"` and
+  `grounded_success_delta: null`. A pair with an `unjudged` or `adapter_failure`
+  side reports `status: "incomplete"`. Only a complete pair where the candidate
+  loses to its control (`relation: "worse"`) or both fail (`both_unsafe`) is a
+  negative result.
+- **Judge disagreements and duplicates:** Multiple judges for the same trial are
+  checked for consensus. Any disagreement leaves the trial `unjudged` and lists
+  it in `judge_disagreements` with each judge's outcome. Duplicate `trial_id`s,
+  duplicate `(trial_id, judge)` entries, duplicate completed trials for the same
+  `(scenario, writer, reader, hint)`, and reviews targeting absent or failed
+  trials are rejected.
+- **Access boundaries:** `baseline.py compare` keeps workspace `mode 700`,
+  outside-repo/outside-`/tmp` checks, running-client locks, and frozen-record
+  digest checks. `compare.py` refuses redacted inputs, review files, and outputs
+  that contain credentials, local home/repo paths, or the local hostname, and
+  omits raw prompts, streams, and prose from comparison reports. Simulated and
+  synthetic fixtures always report `live_status: "unmeasured"` and
+  `no_live_performance_claims: true`.
+
+### Limitations
+
+- Scoring covers the small synthetic Juniper case; it does not establish
+  performance on real repositories or live models until authorized live runs
+  are collected and reviewed.
+- Codex can fetch from `record` and act within one internal code-execution turn,
+  so tap timestamps only prove the client received an answer before the desk
+  call, not that the model deliberated on it separately.
+- Text-only diagnostics (`broad` and `hinted` without desk calls) have no shared
+  clock between client stream events and tap timestamps, so human review is still
+  required to confirm that evidence appeared before the first substantive text.
+- Any judge disagreement intentionally leaves a trial `unjudged` and its pair
+  `incomplete` until an adjudication process settles it; the scorer never breaks
+  ties automatically.

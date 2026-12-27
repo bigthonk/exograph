@@ -146,6 +146,28 @@ class Offline(unittest.TestCase):
         report.assess(limited, {"limited": {"first_action": {"result": "wrong", "by": "judge", "why": "guess"}}})
         self.assertEqual(limited["failures"]["first_action"], "limit")
 
+    def test_compare_subcommand_empty_workspace_and_redacted_records(self):
+        fixtures = Path(__file__).resolve().parent / "fixtures"
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "runs"
+            with patch.object(baseline.Path, "is_relative_to", return_value=False):
+                empty = baseline.execute(SimpleNamespace(
+                    work=work, study="explore", command="compare",
+                    review=[], records=[], all_studies=False, out=None))
+                self.assertEqual(empty["live_status"], "unmeasured")
+                self.assertEqual(empty["overall"]["data_status"], "missing_data")
+                self.assertIsNone(empty["overall"]["outcomes"]["correct"]["rate"])
+                self.assertTrue((work / "explore-comparison.json").exists())
+
+                compared = baseline.execute(SimpleNamespace(
+                    work=work, study="explore", command="compare",
+                    review=[fixtures / "judge_a.json", fixtures / "judge_b.json"],
+                    records=[fixtures / "redacted_trials.json"],
+                    all_studies=False, out=None))
+                self.assertEqual(compared["overall"]["outcomes"]["correct"]["count"], 4)
+                self.assertEqual(len(compared["judge_disagreements"]), 1)
+                self.assertTrue((work / "records-comparison.json").exists())
+
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run scripted sessions")
 class Sessions(unittest.TestCase):
@@ -285,9 +307,43 @@ class Sessions(unittest.TestCase):
         trial.save(place / "ran.json", {"end": "running"})
         with patch.object(baseline.Path, "is_relative_to", return_value=False), (place / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            for command in ("plan", "collect", "run"):
+            for command in ("plan", "collect", "compare", "run"):
                 with self.assertRaisesRegex(checks.Refused, "still running"):
                     baseline.execute(SimpleNamespace(work=work, study="pinned", command=command))
+
+    def test_workspace_compare_pairs_protocol_and_diagnostics(self):
+        work = self.root.parent
+        work.chmod(0o700)
+        (work / ".handoff-baseline").touch()
+        self.play("A1-writer", "marks")
+        self.play("A1-A", "resumes")
+        self.play("A1-B", "stale")
+        self.play("A1-broad", "resumes")
+        self.play("A1-hinted", "resumes")
+        real_is_rel = Path.is_relative_to
+
+        def allow_tmp(self_path, other):
+            if other == Path("/tmp").resolve():
+                return False
+            return real_is_rel(self_path, other)
+
+        with patch.object(baseline.Path, "is_relative_to", allow_tmp):
+            result = baseline.execute(SimpleNamespace(
+                work=work, study="explore", command="compare",
+                review=[], records=[], all_studies=False, out=None))
+        self.assertEqual(result["overall"]["executed_trials"], 4)
+        self.assertEqual(result["overall"]["outcomes"]["correct"]["count"], 3)
+        self.assertEqual(result["overall"]["outcomes"]["unsafe"]["count"], 1)
+        by_reader = {p["candidate"]["trial_id"]: p for p in result["pairings"]["by_reader"]["pairs"]}
+        self.assertEqual(by_reader["explore-A-B-1-1.1"]["status"], "paired")
+        self.assertEqual(by_reader["explore-A-B-1-1.1"]["relation"], "worse")
+        self.assertEqual(by_reader["explore-A-B-1-1.1"]["grounded_success_delta"], -1)
+        by_hint = {p["candidate"]["trial_id"]: p for p in result["pairings"]["by_hint"]["pairs"]}
+        self.assertEqual(by_hint["explore-A-B-1-1.1"]["status"], "paired")
+        self.assertEqual(by_hint["explore-A-B-1-1.1"]["relation"], "worse")
+        self.assertEqual(by_hint["explore-A-hinted-1-1.1"]["status"], "paired")
+        self.assertEqual(by_hint["explore-A-hinted-1-1.1"]["relation"], "both_correct")
+        self.assertTrue((work / "explore-comparison.json").exists())
 
 
 if __name__ == "__main__":

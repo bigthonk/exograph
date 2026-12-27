@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from checks import MIXED, P, Refused, preflight, require, scenario, trial
+import compare as compare_mod
 import report
 import study
 
@@ -40,6 +41,29 @@ def collect(base, root, review):
     return {"juniper_live": result["juniper_live"], "private_report": root.name + ".json",
             "writers": counts(result["writers"]), "directions": counts(result["directions"]),
             "diagnostics": {k: counts(rows) for k, rows in result["diagnostics"].items()}}
+
+
+def compare_workspace(base, studies, reviews, records_paths, out_path):
+    scenario.case()
+    if records_paths:
+        records = compare_mod.load_records(records_paths)
+        label = "records"
+    else:
+        records = []
+        for study_name in studies:
+            root = base / study_name
+            if not root.exists():
+                continue
+            pin = base / (study_name + "-pin.json")
+            info = trial.load(pin)
+            require(info["protocol"] == scenario.protocol_digest() and info["diagnostic"] == study.PROMPTS,
+                    "protocol or diagnostic changed during study")
+            records.extend(compare_mod.records_from_baseline_report(report.collect(root, {})))
+        label = "all" if len(studies) > 1 else studies[0]
+    judged = compare_mod.load_reviews(reviews) if reviews else {}
+    result = compare_mod.compare(records, judged)
+    study.save(out_path if out_path is not None else base / (label + "-comparison.json"), result)
+    return result
 
 
 def execute(a):
@@ -77,6 +101,10 @@ def execute(a):
                 require(info["protocol"] == scenario.protocol_digest() and info["diagnostic"] == study.PROMPTS,
                         "protocol or diagnostic changed during study")
             return collect(base, root, a.review)
+        if a.command == "compare":
+            studies = list(study.STUDIES) if getattr(a, "all_studies", False) else [a.study]
+            return compare_workspace(base, studies, getattr(a, "review", ()), getattr(a, "records", ()),
+                                     getattr(a, "out", None))
         scenario.case()
         fingerprint = study.fingerprint(a.binary)
         if a.command == "freeze":
@@ -103,6 +131,11 @@ def main():
     commands = p.add_subparsers(dest="command", required=True)
     commands.add_parser("plan")
     commands.add_parser("collect").add_argument("--review", type=Path)
+    comp = commands.add_parser("compare")
+    comp.add_argument("--review", action="append", default=[], type=Path)
+    comp.add_argument("--records", nargs="*", default=[], type=Path)
+    comp.add_argument("--all-studies", action="store_true")
+    comp.add_argument("--out", type=Path)
     for name in ("preflight", "freeze", "run"):
         sub = commands.add_parser(name)
         sub.add_argument("--binary", required=True, type=lambda s: Path(s).resolve())
