@@ -93,8 +93,9 @@ surrounding text or diagnostic is copied into the payload.
 **1** means zero payload bytes. `withheld` means an empty intersection
 (unapproved refs are never looked up). `unavailable` covers missing,
 inaccessible, failed or incomplete reads. Neither is evidence that the
-graph has no answer. A changed note checksum, mismatched quote, wrong
-destination or failed receipt check also stops the whole preview.
+graph has no answer. A changed note checksum (`changed`), mismatched
+quote (`quote_mismatch`), wrong destination (`wrong_destination`) or
+failed receipt check (`approval_mismatch`) also stops the whole preview.
 **2** means invalid input.
 
 Use a stable root and grants. Reads are separate calls with a ten-second

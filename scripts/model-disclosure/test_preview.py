@@ -44,7 +44,8 @@ class Preview(unittest.TestCase):
         job = subprocess.run(
             [sys.executable, "-B", HERE / "preview.py", "--binary", BINARY, *self.caller,
              "--policy", self.policy, *flags],
-            input=json.dumps(refs).encode(), capture_output=True, env=self.env, timeout=15,
+            input=json.dumps(refs).encode(), capture_output=True, env=self.env,
+            timeout=5 + 10 * len(refs),  # Allow one full read timeout per reference.
         )
         self.assertEqual(job.returncode, code, job)
         self.assertEqual(job.stderr, b"")
@@ -96,6 +97,18 @@ class Preview(unittest.TestCase):
         self.assertNotIn(b"canary", raw)
         self.assertNotIn(b"private/", raw)
         result = json.loads(raw)
+        # Observe the real calls too. Even discarding the result of a source
+        # lookup would still mean the preview followed a private link.
+        options = argparse.Namespace(binary=BINARY, root=self.root, actor="person:mira",
+                                     owners=[], destination=DEST, check=None)
+        with patch.dict(os.environ, self.env, clear=True), patch.object(
+            preview.verify, "call", wraps=preview.verify.call
+        ) as call:
+            self.assertEqual(preview.preview(options, [loc], json.loads(policy)), result)
+        call.assert_called_once_with(
+            [BINARY, "call", f"--root={self.root}", "--as=person:mira"], "read",
+            dict(vault="team/survey", note=note, lines=[6, 6], verbosity="detailed"),
+        )
         expected = '["Wait for \\"Sørvágur\\""]'.encode()
         self.assertEqual(result["payload"].encode(), expected)
         self.assertEqual(result["bytes"], len(expected))
