@@ -18,6 +18,19 @@ HERE = Path(__file__).resolve().parent
 BINARY = os.environ.get("EXOGRAPH_BIN")
 
 
+class Premise(unittest.TestCase):
+    def test_optional_read_span_does_not_change_note_identity(self):
+        note = dict(vault="team/mail", note="risk.md", checksum="sha256:test")
+        obs = dict(loc=dict(note, lines=[3, 3], line_id="abc"), written=INITIAL,
+                   valid={"from": INITIAL})
+        body = dict(loc=dict(note, lines=[1, 3]), truncated=False, lines=[obs])
+        with patch.object(impact.why, "page", return_value=body):
+            self.assertEqual(impact.premise(None, obs, INITIAL, {}), (note, []))
+            body["loc"]["checksum"] = "sha256:changed"
+            with self.assertRaises(impact.why.CannotInspect):
+                impact.premise(None, obs, INITIAL, {})
+
+
 @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN to the portable binary")
 class Imported(unittest.TestCase):
     @classmethod
@@ -107,10 +120,10 @@ class Imported(unittest.TestCase):
         self.sync()
         self.assertEqual(self.read(), before)
         self.assertEqual(policies(), saved)
-        replay = subprocess.check_output(
-            [sys.executable, "-B", HERE / "replay_impact.py", *self.options],
-            env=self.env, timeout=30)
+        command = [sys.executable, "-B", HERE / "replay_impact.py", *self.options]
+        replay = subprocess.check_output(command, env=self.env, timeout=30)
         self.assertEqual(json.loads(replay), before)
+        self.assertEqual(subprocess.check_output(command, env=self.env, timeout=30), replay)
 
     def test_access_and_source_identity(self):
         self.assertEqual(self.read(["team/other"])["status"], "none recorded")
@@ -130,11 +143,14 @@ class Imported(unittest.TestCase):
                           f"- [premise] First. {STAMP} {self.fixture.cite} ({INITIAL})\n"
                           f"- [premise] Second. {STAMP} ({INITIAL})")
         self.sync()
-        report = self.read(["team/mail"], code=1)
+        report = self.read(["team/mail", "team/orders"], code=1)
         self.assertEqual(report["status"], "incomplete")
-        mail, = report["reviews"]
+        mail, orders = report["reviews"]
+        self.assertEqual(report["ambiguous_premises"], [mail["path"][1]])
+        self.assertEqual(mail["path"][1]["note"], "risk.md")
         self.assertEqual(mail["status"], "open")
         self.assertIn("ambiguous", " ".join(mail["proposed"]))
+        self.assertNotIn("ambiguous", " ".join(orders["proposed"]))
 
     def unavailable(self, options):
         report = self.read(options=options, code=1)
@@ -194,6 +210,8 @@ class Imported(unittest.TestCase):
         (state / ".lock").touch()
         options = [*self.options[:3], state, *self.options[4:]]
         self.unavailable(options)
+        shutil.copy2(self.ledger, state)
+        self.assertEqual(self.read(options=options)["finding"], self.finding)
         ledger = json.loads(self.ledger.read_bytes())
         attempt, = ledger["attempts"]
         changes = [dict(id=self.accepted["proposal"] + ":1"), dict(ref="0" * 32),

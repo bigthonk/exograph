@@ -18,7 +18,8 @@ python3 -B -m unittest discover -v -s examples/result-impact
 ```
 
 The tests run the [retry investigation](../investigations/) from approval
-through acceptance in a temporary home. They extend the
+through acceptance in temporary homes, both with local records and with
+the [public exploration request](../exploration/). They extend the
 [impact question](../../eval/impact/README.md) to an accepted finding
 shared by several projects. A direct-only check misses Mail. No account,
 model, network or deployed service is needed for the tests.

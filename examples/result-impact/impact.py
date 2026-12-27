@@ -120,7 +120,8 @@ def premise(server, obs, today, report):
     note = {k: loc[k] for k in ("vault", "note", "checksum")}
     body = why.page(server, "read", dict(vault=loc["vault"], note=loc["note"],
                                          verbosity="detailed", max_lines=2000))
-    require(not body["truncated"] and body["loc"] == note and obs in body["lines"])
+    require(not body["truncated"] and all(body["loc"][k] == v for k, v in note.items())
+            and obs in body["lines"])
     if len(body["lines"]) != 1:
         # A whole-note citation may refer to another line. Imported requests
         # keep possible consumers visible for review without claiming certainty.
