@@ -130,6 +130,7 @@ all changes. It neither marks anything seen nor changes the shared memory.
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read.ts`          | One reading: [`../window`](../window/README.md) for what changed, and the titles, lines and places from the same answers, as [`../player`](../player/README.md) takes them |
 | `questions.ts`     | The question and citation records to check, and which still need a look                                                                                                    |
+| `reports.ts`       | How quoted reports trace through copies to visible execution receipts                                                                                                      |
 | `deferred.ts`      | Personal references and dates in this browser                                                                                                                              |
 | `evidence.ts`      | Line revisions from detailed records and one hop of `links`                                                                                                                |
 | `queue.ts`         | Which questions are deferred, due or changed                                                                                                                               |

@@ -378,6 +378,52 @@ describe('reports by receipt', () => {
     expect(screen.getByText('Guard closes. Job-17 passed.')).toBeVisible();
   });
 
+  it('traces a late report to a source message from before the seen mark', async () => {
+    const memory = await factory();
+    const bench = memory.writes.find((write) => write.write_id === 'm1');
+    const digest = memory.writes.find((write) => write.write_id === 'm3');
+    if (!bench || !digest) throw new Error('Missing reports');
+    bench.t = '2026-12-24T20:00:00Z';
+    memory.writes = [bench];
+    const evening = visit(memory, EVENING);
+    await userEvent.click(await find('Mark as seen'));
+    evening.unmount();
+    digest.t = '2026-12-24T20:59:00Z';
+    memory.writes.push(digest);
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(
+      screen.getByText('1 report · 1 distinct visible run · 0 with unknown origin'),
+    ).toBeVisible();
+    await userEvent.click(screen.getByText('job-17 · pass · 1 report'));
+    expect(screen.getByText('Arrived late')).toBeVisible();
+    expect(screen.getByText(/"copy_of":"bench"/)).toBeVisible();
+    expect(screen.queryByText(/"report":"bench"/)).toBeNull();
+    expect(counts()[1]).toBe('0');
+  });
+
+  it('rejects a changed receipt source and an unresolved citation', async () => {
+    const memory = await factory();
+    memory.records['m7-0'] = { sources: [{ target: 'Reports', at: 'm7', resolved: false }] };
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(
+      screen.getByText('7 reports · 1 distinct visible run · 3 with unknown origin'),
+    ).toBeVisible();
+    expect(screen.getByText('Unknown origin · rerun reported fail')).toBeVisible();
+    const read = memory.override;
+    memory.override = (route, args) => {
+      const answer = read?.(route, args);
+      if (args.note === 'sources/runs.md' && answer && typeof answer === 'object')
+        return { ...answer, text: runs.replace('pass', 'fail') };
+      return answer;
+    };
+    await userEvent.click(button('Read the recap again'));
+    expect(
+      await screen.findByText('7 reports · 0 distinct visible runs · 7 with unknown origin'),
+    ).toBeVisible();
+  });
+
   it('leaves copy cycles and conflicting receipt IDs unknown', async () => {
     const memory = await factory(
       runs +
