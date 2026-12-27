@@ -333,8 +333,9 @@ class Remote(Case):
         self.assertFailed(verdict, "read", "wrong_answer", "another_revision", "B")
         self.assertEqual(self.probe(visibility="pass")[0], 0)
 
-    def observation(self, note, category, text, previous=None, date="2020-01-01"):
+    def observation(self, note, category, text, previous=None, date="2020-01-01", service=None):
         """Seed the temporary service outside the probe, retaining the acknowledged line id."""
+        service = service or self.service
         args = {"vault": "team/smoke", "note": note, "observations": [
             dict(category=category, text=text, date=date, provenance="stated", unsourced="invented")]}
         if previous:
@@ -342,10 +343,154 @@ class Remote(Case):
         else:
             args["title"] = note.removesuffix(".md").title()
         author = "person:ben" if note == "review.md" else "person:ada"
-        answer = subprocess.check_output([BINARY, "call", "--root", self.service.root, "--as", author,
-                                          "note_append", json.dumps(args)], env=self.service.env)
+        answer = subprocess.check_output([BINARY, "call", "--root", service.root, "--as", author,
+                                          "note_append", json.dumps(args)], env=service.env)
         result = json.loads(answer)
         return dict(result, id=result["written"][0]["line_id"])
+
+    def baseline(self, checksum):
+        version = subprocess.check_output([BINARY, "--version"], env=self.service.env, text=True).split()[1]
+        return ["--expect-actor", "agent:smoke-reader", "--expect-protocol", "2025-11-25",
+                "--expect-version", version, "--reference", "team/smoke", "rota.md",
+                "--expect-checksum", checksum]
+
+    def repeat(self, count, *args):
+        self.proxy.seen.clear()
+        before = self.files()
+        code, verdict = self.check("--repeat", str(count), *args)
+        self.assertIn("comparison", verdict, self.output)
+        self.assertEqual(len(verdict["observations"]), count)
+        self.assertLessEqual(len(self.proxy.seen), 30 * count)
+        self.assertLessEqual(len(self.proxy.tools("search")), 2 * count)
+        self.assertLessEqual(len(self.proxy.tools("read")), count)
+        self.assertTrue(all(s["token"] == self.tokens["B"] for s in self.proxy.tools("read")))
+        self.assertEqual(len(self.proxy.tools("note_append")), 0)
+        self.assertTrue(before == self.files())
+        sessions = [s["session"] for s in self.proxy.seen if s["http"] == "DELETE"]
+        self.assertEqual(len(set(sessions)), len(sessions))
+        self.assertEqual(len(sessions), sum(o["sessions_closed"] for o in verdict["observations"]))
+        for private in ("localhost", "team/smoke", "rota.md", "sha256:", "agent:smoke", "person:", "Handoff",
+                        *sessions):
+            self.assertNotIn(private, self.output)
+        return code, verdict
+
+    def test_repeat_alternating_backends_then_convergence(self):
+        # Same credentials, independent temporary homes, processes and vaults.
+        other = LocalRoot(BINARY)
+        self.addCleanup(other.remove)
+        os.mkdir(other.root, 0o700)
+        shutil.copy(os.path.join(self.service.root, "exograph.toml"), other.root)
+        shutil.copytree(os.path.join(self.service.root, "credentials"), os.path.join(other.root, "credentials"))
+        old = self.observation("rota.md", "decision", "Handoff is Monday", service=other)
+        current = self.observation("rota.md", "decision", "Handoff is Tuesday")
+        left, right = other.serve(), self.upstream
+        other_path = os.path.join(other.root, "vaults/team/smoke/rota.md")
+        args = [*self.baseline(current["checksum"]), "--previous-checksum", old["checksum"]]
+
+        def route(*targets, other_checksum=old["checksum"]):
+            pending = iter(targets)
+
+            def answer(seen):
+                if not seen["token"] and seen["host"] != smoke.FOREIGN_HOST:
+                    self.proxy.upstream = next(pending)
+
+            self.proxy.answer = answer
+            code, verdict = self.repeat(len(targets), *args)
+            self.assertEqual(len(self.proxy.seen), 30 * len(targets))
+            self.assertEqual(len({s["session"] for s in self.proxy.tools("read")}), len(targets))
+            for key in ("actor", "protocol", "version"):
+                self.assertEqual(verdict["comparison"][key], "stable")
+            with open(other_path, "rb") as note:
+                self.assertEqual("sha256:" + hashlib.sha256(note.read()).hexdigest(), other_checksum)
+            return code, verdict["comparison"]["revision"], verdict["observations"]
+
+        code, change, observations = route(left, right, left, right, right)
+        self.assertEqual((code, change), (19, "changing"))
+        self.assertEqual([o["view"]["revision"] for o in observations],
+                         ["previous", "expected", "previous", "expected", "expected"])
+        self.assertEqual(route(left, left)[:2], (19, "persistent_mismatch"))
+        self.assertEqual(route(left, right, right)[:2], (19, "monotonic_update"))
+        # Converge the two fixtures offline and repeat the same routing.
+        other.process.send_signal(signal.SIGTERM)
+        self.assertEqual(other.process.wait(30), 0)
+        shutil.copyfile(os.path.join(self.service.root, "vaults/team/smoke/rota.md"), other_path)
+        left = other.serve()
+        self.assertEqual(route(left, right, left, right, other_checksum=current["checksum"])[:2], (0, "stable"))
+
+    def test_repeat_compares_values_even_when_both_miss_the_baseline(self):
+        args = self.baseline("sha256:" + "0" * 64)
+        for field, key, values in (("actor", "chain", [["person:ada"], ["person:ben"]]),
+                                   ("version", "version", ["1.2.3", "1.2.4"])):
+            changes = iter(values)
+
+            def change(seen, body):
+                if seen["token"] == self.tokens["B"] and seen["tool"] == "status":
+                    body["server"][key] = next(changes)
+
+            self.proxy.change = change
+            code, verdict = self.repeat(2, *args)
+            self.assertEqual((code, verdict["comparison"][field]), (15, "changing"))
+            self.assertEqual(verdict["comparison"]["revision"], "unknown")
+            self.assertEqual(self.proxy.tools("read"), [])
+        versions = iter(["2025-06-18", "2025-03-26"])
+        self.proxy.change = lambda s, b: (s["method"] == "initialize" and s["token"] == self.tokens["B"]
+                                           and b.update(protocolVersion=next(versions)))
+        code, verdict = self.repeat(2, *args)
+        self.assertEqual((code, verdict["comparison"]["protocol"]), (13, "changing"))
+        self.assertEqual(self.proxy.tools("read"), [])
+
+    def test_repeat_login_failure_and_missing_evidence(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        logins = iter([refused(401), None])
+        self.proxy.answer = lambda s: next(logins) if (
+            s["method"] == "initialize" and s["token"] == self.tokens["B"]) else None
+        code, verdict = self.repeat(2, *args)
+        self.assertEqual((code, set(verdict["comparison"].values())), (13, {"unknown"}))
+        first, second = verdict["observations"]
+        self.assertEqual(first["failures"][0]["reason"], "token_refused")
+        self.assertEqual((first["sessions_closed"], second["sessions_closed"]), (1, 2))
+        self.assertEqual([o["view"]["revision"] for o in (first, second)], [None, "expected"])
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        self.proxy.answer = lambda *_: None
+        for tool, reason, visibility in (("search", "not_indexed", "unknown"),
+                                         ("read", "not_found", "unknown"), ("read", "refused", "fail")):
+            self.proxy.change = lambda s, b: s["tool"] == tool and b.update(error=dict(code=reason))
+            code, verdict = self.repeat(2, *args)
+            self.assertEqual(code, 16 if tool == "search" else 19)
+            self.assertEqual(verdict["comparison"]["revision"], "unknown")
+            self.assertEqual([o["layers"]["visibility"] for o in verdict["observations"]], [visibility] * 2)
+            if tool == "search":
+                self.assertEqual(len(self.proxy.tools("search")), 2)
+        self.proxy.change = lambda *_: None
+        code, verdict = self.repeat(2, *args, "--reference", "person/ada", "rota.md")
+        self.assertEqual((code, verdict["comparison"]["revision"]), (19, "unknown"))
+        self.assertEqual(self.proxy.tools("read"), [])
+
+    def test_repeat_interrupt_during_second_observation(self):
+        args = self.baseline(self.observation("rota.md", "decision", "Handoff is Tuesday")["checksum"])
+        self.proxy.answer = lambda s: time.sleep(5) if s["tool"] == "status" and self.proxy.tools("read") else None
+
+        def stop(command):
+            wait_for(lambda: len(self.proxy.tools("status")) == 3)
+            command.send_signal(signal.SIGTERM)
+
+        code, verdict = self.check("--repeat", "3", *args, meanwhile=stop)
+        self.assertEqual(code, 130)
+        self.assertEqual([o["sessions_closed"] for o in verdict["observations"]], [2, 2])
+        self.assertEqual(verdict["comparison"]["revision"], "unknown")
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        self.assertEqual(self.proxy.tools("note_append"), [])
+
+    def test_repeat_requires_bounded_read_only_baseline(self):
+        args = self.baseline("sha256:" + "0" * 64)
+        for extra in (["--repeat", "1"], ["--repeat", "9"], [], ["--repeat", "2", "--allow-writes",
+                      "--disposable-vault", "team/smoke"], ["--repeat", "2", "--previous-checksum", args[-1]],
+                      ["--repeat", "2", "--decision", "0123456789ab", "review.md", "fedcba987654"]):
+            self.assertEqual(self.check(*args, *extra)[0], 2)
+        for start, end in ((0, 2), (2, 4), (4, 6), (6, 9), (9, 11)):
+            self.assertEqual(self.check("--repeat", "2", *args[:start], *args[end:])[0], 2)
+        self.assertEqual(self.smoke("--repeat", "2")[0], 2)
+        self.assertEqual(self.proxy.seen, [])
 
     def decision(self, rule, approval, outcome):
         self.proxy.seen.clear()
