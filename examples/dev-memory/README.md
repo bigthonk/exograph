@@ -88,9 +88,12 @@ python3 examples/dev-memory/save.py <code> <<< '<the same proposal>'
 ```
 
 `save.py` checks the proposal again and writes to the memory at the `root` of your opt-in. The
-code stands for the proposal, the exact lines, the versions of the sources, the author and that
-one memory. If any of these is no longer what the preview showed, or the note or the indexed
-commit of the code cited has changed, it refuses, and you need a new preview. So a save does not land in another
+code stands for the proposal, the exact lines, all supporting revisions reviewed (cited sources
+and how their titles resolve, cited code targets and the repository's indexed commit when code is
+cited, superseded notes and standing target lines, and the destination note), the author and that
+one memory. Immediately before `note_append`, `save.py` re-reads those supporting revisions under
+the saving identity. If any of them is no longer what the preview showed or can no longer be read,
+it refuses without writing, and you need a new preview. So a save does not land in another
 memory, even a copy, whatever your client's own connection is set to. The author is the assistant
 acting for you. A save sent twice adds nothing the second time and says where the lines are.
 
@@ -103,9 +106,9 @@ length of a save the memory has an empty `.save-...` folder. If one stays behind
 **What is kept.** The preview prints each line as it will stand in the note. The passages you see
 beside it are there for you to judge, and are not kept. The server also records what it showed the
 connection that writes. `save.py` opens one for that alone, and has it shown the cited sources and
-nothing else, so what stays is the version of each. The server compares only the note with what
-the preview saw. A source edited in the milliseconds between its last look and the write does not stop
-the save, but the version kept is the one you approved, and reading back shows that it changed.
+nothing else, so what stays is the version of each. Non-source pre-append re-reads (code and
+superseded notes) run on a separate read-only session under the same saving identity so they do
+not add uncited entries to the write connection's evidence log.
 What the search for older lines turned up is
 not in it, and neither is what the assistant read before: no record of that is made up. The
 preview lists what was read and not cited, and says what a later reader will miss.
@@ -113,6 +116,78 @@ preview lists what was read and not cited, and says what a later reader will mis
 A shared vault needs `--share team/<name>` each time. The preview says `SHARED`, and compares
 only with lines of that vault. It names a file you read only if it is one of the project's.
 The words of the claims themselves are for you to judge.
+
+## Bound proposals and stale rationales
+
+When investigation and saving happen in separate sessions, a citation can still resolve after its
+meaning changes between them (for example, a later message added to a source note, a second note
+giving a source title an ambiguous match, a new commit advancing the repository while an older
+explicit `commit` anchor still resolves, or a line added to a superseded note while the replaced
+line id stays standing).
+
+To keep the exact reviewed revisions and preserve an unsaved proposal for comparison if saving is
+refused, bind the preview to a private file outside both the git checkout and the memory root:
+
+```sh
+python3 examples/dev-memory/check.py --bind /path/to/pending.json <<< '{...}'
+python3 examples/dev-memory/save.py <code> --bound /path/to/pending.json
+```
+
+For a shared vault, pass `--share team/<name>` to every command. Both `check.py --bind` and
+`save.py --keep-unsaved` write atomically with mode `0600` and refuse symlinks and paths inside
+the memory root. Keep proposal files out of the git checkout as well.
+
+If you use the stdin workflow instead of `--bind`, pass `--keep-unsaved /path/to/unsaved.json` to
+`save.py`: if saving is refused before append, the unsaved proposal and refusal reason are saved
+there for inspection.
+
+When `save.py --bound` refuses because a premise changed or cannot be read, it writes nothing,
+leaves the bound proposal file intact on disk, and reports each issue under one of two labels:
+
+| Label | Means |
+|---|---|
+| `mismatch` | Negative result: the saving identity read the supporting item and verified that it differs from the reviewed revision (changed checksum, title became ambiguous or resolved to another path, indexed commit or code target changed, superseded note changed or line is gone/already superseded, or destination note changed) |
+| `missing` | Missing data: the saving identity could not verify the supporting item because it is absent, oversize, unindexed, shortened (`cut`), or outside this identity's access boundary |
+
+Access boundaries are preserved: vault write permission is checked before probing any notes, and
+absent notes are never distinguished from inaccessible ones.
+
+To inspect an unsaved bound proposal against the current memory without writing anything (works
+even with `capture` off):
+
+```sh
+python3 examples/dev-memory/check.py --compare /path/to/pending.json
+```
+
+To generate a fresh preview and new approval code from an unsaved or bound proposal file:
+
+```sh
+python3 examples/dev-memory/check.py --from /path/to/pending.json --bind /path/to/pending-v2.json
+```
+
+**Remaining races and limitations (no transactional protection).** Exograph's `note_append` tool
+enforces `expected_checksum` only on the destination note (or create-only for a new note); it has
+no cross-file transaction or multi-note precondition. Re-reading immediately before `note_append`
+narrows the staleness window but does not close it completely:
+
+- **Last-read-to-append gap**: if a cited source, a superseded note in another file, or the
+  repository's indexed commit changes in the milliseconds after `save.py`'s pre-append re-reads
+  finish and before `note_append` takes the vault write lock, `note_append` still lands. For a
+  source, the write log records the approved version the write session was shown and `recall.py`
+  shows that the source changed. For a superseded line in another note, `save.py` reports any
+  `unresolved` replacement from `note_append`, and both replacements may stand if another note
+  superseded the target in that gap. For code, the anchor stays pinned to its commit and drift is
+  shown on read-back and in `links.py tally`.
+- **Destination note race**: guarded by the server's `expected_checksum` / create-only check under
+  the vault write lock; a concurrent edit returns `stale_checksum` and appends nothing.
+- **Access change in the final gap**: the server re-reads `exograph.toml` per call, so access
+  removed before `note_append` is refused by the server with no write; access removed after
+  `note_append` does not undo an already-landed append.
+- **Root directory swap**: the milliseconds-long window after the server resolves the write log
+  path remains, as described above.
+- **Scope**: revision binding detects byte-level changes to cited sources, superseded notes, cited
+  code/head, and the destination note, as well as title ambiguity and cross-note supersession. It
+  does not track uncited notes (`read_not_cited`) or decide whether prose still follows logically.
 
 ## Read it back
 
@@ -196,5 +271,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-57 tests in about thirty seconds, on invented code and notes, against a real server. CI does not
+64 tests in about forty seconds, on invented code and notes, against a real server. CI does not
 run them.

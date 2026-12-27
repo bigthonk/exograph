@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import tempfile
 import unicodedata
 
 from memory import (OWN_WORD, RELATED, REPO, RESULT, REVIEWS, Session, Stop, WHOLE_COMMIT, category, claim, holds, kind,
@@ -25,7 +26,16 @@ CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced
 RESERVED = ("supersedes", "superseded", "endorsed", "contradiction", "linked", "not_linked")
 SPARE = re.compile(r"#(?:stated|inferred|hunch)\b|\(by:|src:|code://|@effective|\(unsourced|\(reason:|#\^|see " + RELATED + r"(?!\S)")
 NEAR = 3
+BUNDLE_VERSION = 1
+BUNDLE_KEYS = {"version", "code", "vault", "project", "author", "directory", "proposal", "args", "revisions"}
+CODE_HEX = re.compile(r"[0-9a-f]{16}")
+SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
+LINE_ID_RE = re.compile(r"[0-9a-f]{12}")
 APPEND = json.loads((REPO / "docs/contract/tools-v2.json").read_text(encoding="utf-8"))
+
+
+def digest(text):
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def fits(schema, value, name="note_append"):
@@ -95,7 +105,7 @@ def source(memory, vault, cited, what):
     if not holds("\n".join(text), quote):
         raise Stop("%s: %r does not say %r there" % (what, title, quote))
     return dict({"title": title}, **({"at": at} if at else {})), "%s%s: \u201c%s\u201d" % (
-        title, spot(at), quote), "\n".join(text), (note["path"], note["checksum"])
+        title, spot(at), quote), "\n".join(text), {"title": title, "path": note["path"], "checksum": note["checksum"]}
 
 
 def evidence(memory, cited, head, what):
@@ -111,19 +121,20 @@ def evidence(memory, cited, head, what):
     if not any(holds(line, passage) for line in code["text"].splitlines()):
         raise Stop("%s: no line of %s holds %r. Copy it exactly from one line, or leave the code out"
                    % (what, target, passage))
-    return {"anchor": memory.anchor(target, commit), "path": code["loc"]["path"], "passage": passage,
-            "lines": code["loc"].get("lines"), "commit": commit, "cited_by": code["cited_by"]}
+    return {"anchor": memory.anchor(target, commit), "target": target, "path": code["loc"]["path"], "passage": passage,
+            "lines": code["loc"].get("lines"), "commit": commit, "cited_by": code["cited_by"], "sha256": digest(code["text"])}
 
 
 def replaced(memory, vault, pointer, what):
     take(pointer, {"note", "line_id"}, what + ": supersedes")
-    note = memory.note(vault, words(pointer, "note", what))
+    ref = words(pointer, "note", what)
+    note = memory.note(vault, ref)
     old = [line for line in note["lines"] if line["loc"]["line_id"] == pointer.get("line_id")] if note else []
     if not old:
         raise Stop("%s: the line to supersede is not in %s" % (what, vault))
     if not standing(old[0]):
         raise Stop("%s: that line was superseded already, by %s" % (what, place(old[0]["superseded_by"][0])))
-    return old[0]
+    return ref, note, old[0]
 
 
 def recorded(memory, vault, note, text):
@@ -172,7 +183,7 @@ def missing(sort, label, because, sources, code):
 
 
 def check(memory, proposal, vault):
-    """The note_append arguments, the preview and the version of each source cited, or a Stop that
+    """The note_append arguments, the preview and the supporting revisions reviewed, or a Stop that
     names what does not hold."""
     take(proposal, FIELDS, "A proposal")
     path = destination(words(proposal, "note", "A proposal"))
@@ -183,7 +194,8 @@ def check(memory, proposal, vault):
     head, note = memory.head(), memory.note(vault, path)
     if note and note["path"] != path:
         raise Stop("%r is a title. Give the path %s" % (path, note["path"]))
-    lines, observations, cited_paths, said, gone, versions = [], [], set(), set(), set(), {}
+    lines, observations, cited_paths, said, gone = [], [], set(), set(), set()
+    source_bindings, source_paths, code_bindings, supersedes_bindings, superseded_paths = {}, {}, {}, {}, {}
     for number, item in enumerate(claims, 1):
         what = "Claim %d" % number
         take(item, CLAIM, what)
@@ -215,8 +227,8 @@ def check(memory, proposal, vault):
         related = [r for r in listed(item, "related", what)]
         if not all(isinstance(r, str) and re.fullmatch(RELATED, r) for r in related):
             raise Stop("%s: related takes the full URL of a GitHub issue, pull request or commit" % what)
-        cited_paths |= {c["path"] for c in code} | {n for c, _, _, (path, _) in sources for n in (path, c["title"])}
-        old = replaced(memory, vault, item["supersedes"], what) if "supersedes" in item else None
+        cited_paths |= {c["path"] for c in code} | {n for c, _, _, s in sources for n in (s["path"], c["title"])}
+        sup_ref, sup_note, old = replaced(memory, vault, item["supersedes"], what) if "supersedes" in item else (None, None, None)
         if claim(text) in said or (old and old["loc"]["line_id"] in gone):
             raise Stop("%s says or replaces the same as an earlier claim of this proposal" % what)
         said.add(claim(text))
@@ -247,7 +259,27 @@ def check(memory, proposal, vault):
             raise Stop("%s is over 2000 characters with its anchors" % what)
         sent = {"category": "supersedes" if old else sort, "text": full, "provenance": label}
         cites = [s[0] for n, s in enumerate(sources) if s[0] not in [t[0] for t in sources[:n]]]   # two quotes, one source
-        versions.update(version for _, _, _, version in sources)
+        for _, _, _, rev in sources:
+            prev = source_paths.get(rev["path"])
+            if prev is not None and prev != rev["checksum"]:
+                raise Stop("%s changed while the proposal was checked. Try again." % rev["path"])
+            source_paths[rev["path"]] = rev["checksum"]
+            source_bindings[(rev["title"], rev["path"])] = rev["checksum"]
+        for c in code:
+            entry = {"target": c["target"], "commit": c["commit"], "path": c["path"],
+                     "lines": c["lines"], "sha256": c["sha256"]}
+            key = (c["target"], c["commit"])
+            if key in code_bindings and code_bindings[key] != entry:
+                raise Stop("%s changed while the proposal was checked. Try again." % c["target"])
+            code_bindings[key] = entry
+        if old:
+            prev = superseded_paths.get(sup_note["path"])
+            if prev is not None and prev != sup_note["checksum"]:
+                raise Stop("%s changed while the proposal was checked. Try again." % sup_note["path"])
+            superseded_paths[sup_note["path"]] = sup_note["checksum"]
+            supersedes_bindings[(sup_ref, sup_note["path"], old["loc"]["line_id"])] = {
+                "ref": sup_ref, "path": sup_note["path"], "checksum": sup_note["checksum"],
+                "line_id": old["loc"]["line_id"], "line": old["loc"]["lines"][0], "text_sha256": digest(old["text"])}
         sent.update({"sources": cites} if cites else {})
         sent.update({"unsourced": own} if own else {})
         sent.update({"date": item["date"]} if "date" in item else {})
@@ -285,12 +317,31 @@ def check(memory, proposal, vault):
     if not observations:
         return None, lines, unused, {}
     fits(APPEND["tools"]["note_append"]["inputSchema"], args)
-    return args, lines, unused, versions
+    revisions = {
+        "destination": {"note": path, "checksum": note["checksum"] if note else None},
+        "sources": [{"title": t, "path": p, "checksum": c} for (t, p), c in sorted(source_bindings.items())],
+        "code": {"head": head, "targets": [code_bindings[k] for k in sorted(code_bindings)]} if code_bindings else None,
+        "supersedes": [supersedes_bindings[k] for k in sorted(supersedes_bindings)],
+    }
+    return args, lines, unused, revisions
+
+
+def source_versions(revisions):
+    """Map of cited source path -> checksum from a revisions binding."""
+    return {s["path"]: s["checksum"] for s in revisions.get("sources", ())}
 
 
 def which(path, there):
     """Which directory a memory is, from its real path and what the system says is there."""
     return [path, there.st_dev, there.st_ino]
+
+
+def root_directory(config):
+    path = os.path.realpath(config["root"])
+    try:
+        return which(path, os.stat(path))
+    except OSError:
+        raise Stop("The memory at root cannot be read.") from None
 
 
 def stored(sent, stamp, day):
@@ -300,22 +351,284 @@ def stored(sent, stamp, day):
     return "- [%s] %s #%s %s%s%s (%s)" % (sent["category"], sent["text"], sent["provenance"], stamp, cites, own, sent.get("date", day))
 
 
-def token(config, proposal, args, versions, directory=None):
-    """Names one approved write: this proposal and the lines it makes, resting on these versions of
-    its sources, by this person's assistant, into this very memory."""
-    if directory is None:
-        path = os.path.realpath(config["root"])
-        try:
-            directory = which(path, os.stat(path))
-        except OSError:
-            raise Stop("The memory at root cannot be read.") from None
-    bound = directory + [config["project"], config["person"], config["agent"], proposal, args, versions]
+def token_for(directory, project, person, agent, proposal, args, revisions):
+    bound = directory + [project, person, agent, proposal, args, revisions]
     return hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def preview(config, vault, proposal, args, lines, unused, versions, options=""):
+def token(config, proposal, args, revisions, directory=None):
+    """Names one approved write: this proposal and the lines it makes, resting on these supporting
+    revisions, by this person's assistant, into this very memory."""
+    if directory is None:
+        directory = root_directory(config)
+    return token_for(directory, config["project"], config["person"], config["agent"], proposal, args, revisions)
+
+
+def verify_revisions(memory, vault, revisions, include=("sources", "code", "supersedes", "destination")):
+    """Re-reads bound supporting revisions under `memory`'s identity.
+    Each result is (status, kind, label, detail) where status is:
+    - 'unchanged': verified equal to the reviewed revision
+    - 'mismatch':  negative result (verified different state or ambiguous resolution)
+    - 'missing':   missing data (absent, unindexed, cut, or not readable under this identity)"""
+    results = []
+    if "sources" in include:
+        for item in revisions.get("sources", ()):
+            title, path, expected = item["title"], item["path"], item["checksum"]
+            label = "source %s (%s)" % (title, path) if title != path else "source %s" % path
+            status, value = memory.note_lookup(vault, title)
+            if status == "missing":
+                results.append(("missing", "source", label,
+                                "cannot verify (missing or not readable under this identity; reviewed %s)" % expected[:19]))
+            elif status == "ambiguous":
+                results.append(("mismatch", "source", label,
+                                "title is now ambiguous (reviewed %s at %s)" % (path, expected[:19])))
+            elif status == "error":
+                results.append(("missing", "source", label,
+                                "cannot verify (%s; reviewed %s)" % (value, expected[:19])))
+            elif value["path"] != path:
+                results.append(("mismatch", "source", label,
+                                "now resolves to %s at %s (reviewed %s at %s)"
+                                % (value["path"], value["checksum"][:19], path, expected[:19])))
+            elif value["checksum"] != expected:
+                results.append(("mismatch", "source", label,
+                                "changed (reviewed %s, now %s)" % (expected[:19], value["checksum"][:19])))
+            else:
+                results.append(("unchanged", "source", label, "at %s" % expected[:19]))
+    if "code" in include and revisions.get("code") is not None:
+        code_rev = revisions["code"]
+        expected_head = code_rev["head"]
+        status, value = memory.head_lookup()
+        if status in ("missing", "error"):
+            results.append(("missing", "code_head", "code repo %s" % memory.repo,
+                            "cannot verify indexed commit (%s; reviewed %s)" % (value, expected_head[:12])))
+        elif value != expected_head:
+            results.append(("mismatch", "code_head", "code repo %s" % memory.repo,
+                            "indexed commit changed (reviewed %s, now %s)" % (expected_head[:12], value[:12])))
+        else:
+            results.append(("unchanged", "code_head", "code repo %s" % memory.repo, "indexed at %s" % expected_head[:12]))
+        for item in code_rev.get("targets", ()):
+            target, commit = item["target"], item["commit"]
+            label = "code %s@%s" % (target, commit[:12])
+            status, value = memory.code_lookup(target, commit)
+            if status == "missing":
+                results.append(("missing", "code", label,
+                                "cannot verify (missing or not readable under this identity)"))
+            elif status == "ambiguous":
+                results.append(("mismatch", "code", label, "target is now ambiguous (%s)" % value))
+            elif status == "error":
+                results.append(("missing", "code", label, "cannot verify (%s)" % value))
+            else:
+                now_sha = digest(value["text"])
+                if value["loc"]["path"] != item["path"] or value["loc"].get("lines") != item["lines"] or now_sha != item["sha256"]:
+                    results.append(("mismatch", "code", label,
+                                    "changed (reviewed %s, now %s)" % (item["sha256"][:19], now_sha[:19])))
+                else:
+                    results.append(("unchanged", "code", label, "at %s" % item["sha256"][:19]))
+    if "supersedes" in include:
+        for item in revisions.get("supersedes", ()):
+            ref, path, expected = item["ref"], item["path"], item["checksum"]
+            line_id, expected_sha = item["line_id"], item["text_sha256"]
+            label = "superseded %s ^%s" % (path, line_id)
+            status, value = memory.note_lookup(vault, ref)
+            if status == "missing":
+                results.append(("missing", "supersedes", label,
+                                "cannot verify (missing or not readable under this identity; reviewed %s)" % expected[:19]))
+            elif status == "ambiguous":
+                results.append(("mismatch", "supersedes", label,
+                                "note name %r is now ambiguous (reviewed %s at %s)" % (ref, path, expected[:19])))
+            elif status == "error":
+                results.append(("missing", "supersedes", label,
+                                "cannot verify (%s; reviewed %s)" % (value, expected[:19])))
+            elif value["path"] != path:
+                results.append(("mismatch", "supersedes", label,
+                                "note name %r now resolves to %s (reviewed %s at %s)" % (ref, value["path"], path, expected[:19])))
+            else:
+                found = [l for l in value["lines"] if l["loc"]["line_id"] == line_id]
+                if not found:
+                    results.append(("mismatch", "supersedes", label,
+                                    "line no longer present in %s (reviewed %s, now %s)"
+                                    % (path, expected[:19], value["checksum"][:19])))
+                elif not standing(found[0]):
+                    results.append(("mismatch", "supersedes", label,
+                                    "already superseded by %s (reviewed %s, now %s)"
+                                    % (place(found[0]["superseded_by"][0]), expected[:19], value["checksum"][:19])))
+                elif digest(found[0]["text"]) != expected_sha:
+                    results.append(("mismatch", "supersedes", label,
+                                    "line text changed (reviewed %s, now %s)" % (expected[:19], value["checksum"][:19])))
+                elif value["checksum"] != expected:
+                    results.append(("mismatch", "supersedes", label,
+                                    "note changed while line still resolves (reviewed %s, now %s)"
+                                    % (expected[:19], value["checksum"][:19])))
+                else:
+                    results.append(("unchanged", "supersedes", label, "standing at %s" % expected[:19]))
+    if "destination" in include and "destination" in revisions:
+        dest = revisions["destination"]
+        path, expected = dest["note"], dest["checksum"]
+        label = "destination %s" % path
+        status, value = memory.note_lookup(vault, path)
+        if status == "missing":
+            if expected is None:
+                results.append(("unchanged", "destination", label, "new note (does not exist)"))
+            else:
+                results.append(("missing", "destination", label,
+                                "cannot verify (missing or not readable under this identity; reviewed %s)" % expected[:19]))
+        elif status == "ambiguous":
+            results.append(("mismatch", "destination", label, "note name is now ambiguous"))
+        elif status == "error":
+            results.append(("missing", "destination", label, "cannot verify (%s)" % value))
+        elif expected is None:
+            results.append(("mismatch", "destination", label,
+                            "reviewed as new note, now exists at %s" % value["checksum"][:19]))
+        elif value["path"] != path:
+            results.append(("mismatch", "destination", label,
+                            "now resolves to %s (reviewed %s)" % (value["path"], path)))
+        elif value["checksum"] != expected:
+            results.append(("mismatch", "destination", label,
+                            "changed (reviewed %s, now %s)" % (expected[:19], value["checksum"][:19])))
+        else:
+            results.append(("unchanged", "destination", label, "at %s" % expected[:19]))
+    return results
+
+
+def format_findings(findings, only_problems=True):
+    rows = [f for f in findings if not only_problems or f[0] != "unchanged"]
+    return ["  %-9s %s: %s" % (status, label, detail) for status, _, label, detail in rows]
+
+
+def write_json_file(target, payload, memory_root):
+    """Writes a private JSON file atomically (0600), refusing symlinks and paths inside memory_root."""
+    path = Path(target)
+    if path.is_symlink() or path.is_dir():
+        raise Stop("Refusing to write proposal file %s: symlink or directory." % target)
+    parent = path.parent
+    if not parent.is_dir():
+        raise Stop("Directory does not exist for proposal file: %s" % parent)
+    parent_real = Path(os.path.realpath(parent))
+    root_real = Path(os.path.realpath(memory_root))
+    if parent_real == root_real or root_real in parent_real.parents:
+        raise Stop("Keep proposal files outside the memory directory (%s)." % memory_root)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=str(parent_real),
+                                         prefix=".exograph-proposal-", delete=False) as tmp:
+            tmp_name = tmp.name
+            json.dump(payload, tmp, indent=2, sort_keys=True, ensure_ascii=False)
+            tmp.write("\n")
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, str(parent_real / path.name))
+    except OSError as why:
+        if tmp_name and os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise Stop("Could not write proposal file %s: %s" % (target, why)) from None
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate_revisions(revisions):
+    if not isinstance(revisions, dict) or set(revisions) != {"destination", "sources", "code", "supersedes"}:
+        raise Stop("Bound proposal has invalid revisions.")
+    dest = revisions["destination"]
+    if (not isinstance(dest, dict) or set(dest) != {"note", "checksum"}
+            or not isinstance(dest["note"], str) or not dest["note"]
+            or (dest["checksum"] is not None and not (isinstance(dest["checksum"], str) and SHA256_RE.fullmatch(dest["checksum"])))):
+        raise Stop("Bound proposal has invalid destination revision.")
+    if not isinstance(revisions["sources"], list):
+        raise Stop("Bound proposal has invalid source revisions.")
+    for item in revisions["sources"]:
+        if (not isinstance(item, dict) or set(item) != {"title", "path", "checksum"}
+                or not all(isinstance(item[k], str) and item[k] for k in ("title", "path"))
+                or not (isinstance(item["checksum"], str) and SHA256_RE.fullmatch(item["checksum"]))):
+            raise Stop("Bound proposal has invalid source revision entry.")
+    code_rev = revisions["code"]
+    if code_rev is not None:
+        if (not isinstance(code_rev, dict) or set(code_rev) != {"head", "targets"}
+                or not (isinstance(code_rev["head"], str) and WHOLE_COMMIT.fullmatch(code_rev["head"]))
+                or not isinstance(code_rev["targets"], list) or not code_rev["targets"]):
+            raise Stop("Bound proposal has invalid code revisions.")
+        for item in code_rev["targets"]:
+            lines = item.get("lines") if isinstance(item, dict) else None
+            valid_lines = lines is None or (isinstance(lines, list) and len(lines) == 2 and all(_is_int(n) for n in lines))
+            if (not isinstance(item, dict) or set(item) != {"target", "commit", "path", "lines", "sha256"}
+                    or not all(isinstance(item[k], str) and item[k] for k in ("target", "path"))
+                    or not (isinstance(item["commit"], str) and WHOLE_COMMIT.fullmatch(item["commit"]))
+                    or not valid_lines
+                    or not (isinstance(item["sha256"], str) and SHA256_RE.fullmatch(item["sha256"]))):
+                raise Stop("Bound proposal has invalid code target revision.")
+    if not isinstance(revisions["supersedes"], list):
+        raise Stop("Bound proposal has invalid supersedes revisions.")
+    for item in revisions["supersedes"]:
+        if (not isinstance(item, dict) or set(item) != {"ref", "path", "checksum", "line_id", "line", "text_sha256"}
+                or not all(isinstance(item[k], str) and item[k] for k in ("ref", "path"))
+                or not (isinstance(item["checksum"], str) and SHA256_RE.fullmatch(item["checksum"]))
+                or not (isinstance(item["line_id"], str) and LINE_ID_RE.fullmatch(item["line_id"]))
+                or not _is_int(item["line"])
+                or not (isinstance(item["text_sha256"], str) and SHA256_RE.fullmatch(item["text_sha256"]))):
+            raise Stop("Bound proposal has invalid supersedes revision entry.")
+
+
+def load_bundle(path):
+    """Loads and validates a version-1 bound proposal written by check.py --bind."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as why:
+        raise Stop("Could not read bound proposal %s: %s" % (path, why)) from None
+    if not isinstance(data, dict) or set(data) != BUNDLE_KEYS or data.get("version") != BUNDLE_VERSION:
+        raise Stop("%s is not a valid bound proposal file." % path)
+    if (not isinstance(data["code"], str) or not CODE_HEX.fullmatch(data["code"])
+            or not isinstance(data["vault"], str) or not data["vault"]
+            or not isinstance(data["project"], str) or not data["project"]
+            or not isinstance(data["author"], list) or len(data["author"]) != 2
+            or not all(isinstance(a, str) and a for a in data["author"])
+            or not isinstance(data["directory"], list) or len(data["directory"]) != 3
+            or not isinstance(data["directory"][0], str) or not _is_int(data["directory"][1]) or not _is_int(data["directory"][2])
+            or not isinstance(data["proposal"], dict) or not isinstance(data["args"], dict)):
+        raise Stop("%s is not a valid bound proposal file." % path)
+    validate_revisions(data["revisions"])
+    expected = token_for(data["directory"], data["project"], data["author"][0], data["author"][1],
+                         data["proposal"], data["args"], data["revisions"])
+    if data["code"] != expected:
+        raise Stop("Bound proposal %s does not match its own approval code." % path)
+    return data
+
+
+def load_proposal_file(path):
+    """Loads the proposal and vault from a bound proposal (--bind) or kept unsaved file (--keep-unsaved)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as why:
+        raise Stop("Could not read proposal file %s: %s" % (path, why)) from None
+    if (not isinstance(data, dict) or data.get("version") != BUNDLE_VERSION
+            or not isinstance(data.get("proposal"), dict) or not isinstance(data.get("vault"), str) or not data["vault"]):
+        raise Stop("%s is not a valid bound or unsaved proposal file." % path)
+    return data
+
+
+def make_bundle(config, vault, proposal, args, revisions, directory=None):
+    if directory is None:
+        directory = root_directory(config)
+    code = token(config, proposal, args, revisions, directory)
+    return {
+        "version": BUNDLE_VERSION,
+        "code": code,
+        "vault": vault,
+        "project": config["project"],
+        "author": [config["person"], config["agent"]],
+        "directory": directory,
+        "proposal": proposal,
+        "args": args,
+        "revisions": revisions,
+    }
+
+
+def preview(config, vault, proposal, args, lines, unused, revisions, options="", bind_path=None):
     if args is None:
         return "\n".join(["Nothing new to save."] + lines)
+    versions = source_versions(revisions)
     out = ["Save this to development memory?",
            "  Author    %s > %s" % (config["person"], config["agent"]),
            "  Memory    %s" % (config["root"] if private(vault) else "the one of your opt-in"),
@@ -330,24 +643,94 @@ def preview(config, vault, proposal, args, lines, unused, versions, options=""):
             "save was shown:", ""]
     out += ["  %s at %s" % (path, checksum[:19]) for path, checksum in sorted(versions.items())] or ["  None. They cite no source."]
     out += ["", "Nothing else shown here is kept: no quote, passage or comparison, and nothing of what was read and not cited."]
-    return "\n".join(out + ["", "Reply save, say what to change, or dismiss. After save, the assistant runs, with this proposal:", "",
-                            "python3 examples/dev-memory/save.py %s%s <<< '{...}'" % (token(config, proposal, args, versions), options)])
+    code = token(config, proposal, args, revisions)
+    if bind_path:
+        out += ["", "Bound proposal kept at %s" % bind_path,
+                "Reply save, say what to change, or dismiss. After save, the assistant runs:", "",
+                "python3 examples/dev-memory/save.py %s --bound %s%s" % (code, shlex.quote(bind_path), options)]
+    else:
+        out += ["", "Reply save, say what to change, or dismiss. After save, the assistant runs, with this proposal:", "",
+                "python3 examples/dev-memory/save.py %s%s <<< '{...}'" % (code, options)]
+    return "\n".join(out)
 
 
-def opened(description, *more):
+def compare_bundle(memory, config, vault, bundle, path, options=""):
+    """Compares an unsaved bound proposal against what `memory` reads now. Read-only."""
+    if bundle["vault"] != vault:
+        raise Stop("Bound proposal %s is for vault %s, not %s." % (path, bundle["vault"], vault))
+    memory.writable(vault)
+    wrong_target = False
+    context_issues = []
+    if bundle["project"] != config["project"]:
+        wrong_target = True
+        context_issues.append(("mismatch", "project", "project",
+                               "reviewed %s, current opt-in is %s" % (bundle["project"], config["project"])))
+    chain = [config["person"], config["agent"]]
+    if bundle["author"] != chain:
+        context_issues.append(("mismatch", "author", "author",
+                               "reviewed %s, current identity is %s" % (" > ".join(bundle["author"]), " > ".join(chain))))
+    current_dir = root_directory(config)
+    if bundle["directory"] != current_dir:
+        wrong_target = True
+        context_issues.append(("mismatch", "memory", "memory",
+                               "reviewed directory differs from current opt-in root"))
+    findings = context_issues if wrong_target else context_issues + verify_revisions(memory, vault, bundle["revisions"])
+    mismatches = sum(1 for s, *_ in findings if s == "mismatch")
+    missing_count = sum(1 for s, *_ in findings if s == "missing")
+    out = ["Unsaved proposal comparison: %s" % path,
+           "  Author    %s > %s" % (config["person"], config["agent"]),
+           "  Vault     %s" % vault,
+           "  Note      %s" % bundle["revisions"]["destination"]["note"],
+           "  Code      %s" % bundle["code"],
+           "  Claims    %d" % len(bundle["proposal"].get("claims", ())), ""]
+    for n, item in enumerate(bundle["proposal"].get("claims", ()), 1):
+        out.append("  %d. [%s] %s" % (n, item.get("category", "?"), item.get("text", "")))
+    out += ["", "Supporting revisions (reviewed vs now):"]
+    out += format_findings(findings, only_problems=False)
+    check_error, nothing_new = None, False
+    if not context_issues:
+        try:
+            args, _, _, _ = check(memory, bundle["proposal"], vault)
+            nothing_new = args is None
+        except Stop as why:
+            check_error = str(why)
+    out.append("")
+    if mismatches == 0 and missing_count == 0 and check_error is None and not nothing_new:
+        out.append("Result: all bound revisions match; proposal still validates.")
+        ok = True
+    else:
+        ok = False
+        if nothing_new and mismatches == 0 and missing_count == 0:
+            out.append("Result: nothing new to save (already recorded).")
+        else:
+            out.append("Result: renewed review required (%d mismatch, %d missing/unreadable)." % (mismatches, missing_count))
+        if check_error:
+            out.append("Current check: %s" % check_error)
+        elif nothing_new:
+            out.append("Current check: already recorded in %s." % vault)
+        if config["capture"] == "ask" and not context_issues and not nothing_new:
+            out.append("Re-preview with: python3 examples/dev-memory/check.py --from %s%s" % (shlex.quote(path), options))
+    return ok, "\n".join(out)
+
+
+def opened(description, *more, allow_off=False, read_stdin=True, extra_args=None):
     """The options, the opt-in, the vault and the proposal, or a Stop when nothing may be saved."""
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in more:
         parser.add_argument(name)
     parser.add_argument("--config", help="the opt-in file, if not in the checkout")
     parser.add_argument("--share", metavar="VAULT", help="a shared vault the person named for this save")
+    if extra_args:
+        extra_args(parser)
     options = parser.parse_args()
     config = load(options.config)
-    if config["capture"] != "ask":
+    if not allow_off and config["capture"] != "ask":
         raise Stop("Capture is off for this project.")
     vault = options.share or config["vault"]
     if not options.share and not private(vault):
         raise Stop("The opt-in names a shared vault. Pass --share %s when the person says to share." % vault)
+    if not read_stdin:
+        return options, config, vault, None
     try:
         return options, config, vault, json.load(sys.stdin)
     except ValueError as why:
@@ -356,10 +739,45 @@ def opened(description, *more):
 
 def main():
     try:
-        options, config, vault, proposal = opened(__doc__)
+        def add_flags(parser):
+            parser.add_argument("--bind", metavar="FILE",
+                                help="write the bound proposal and supporting revisions to FILE (outside the memory)")
+            parser.add_argument("--from", dest="from_file", metavar="FILE",
+                                help="read the proposal from an existing bound or unsaved proposal FILE")
+            parser.add_argument("--compare", metavar="FILE",
+                                help="compare an unsaved bound proposal FILE against current memory (read-only)")
+
+        options, config, vault, _ = opened(__doc__, allow_off=True, read_stdin=False, extra_args=add_flags)
+        if options.compare and (options.bind or options.from_file):
+            raise Stop("--compare cannot be combined with --bind or --from.")
         same = "".join(" --%s %s" % (k, shlex.quote(v)) for k, v in (("config", options.config), ("share", options.share)) if v)
+        if options.compare:
+            bundle = load_bundle(options.compare)
+            with Session(config, [config["person"], config["agent"]]) as memory:
+                ok, report = compare_bundle(memory, config, vault, bundle, options.compare, same)
+            print(shown(report))
+            if not ok:
+                sys.exit(1)
+            return
+        if config["capture"] != "ask":
+            raise Stop("Capture is off for this project.")
+        if options.from_file:
+            loaded = load_proposal_file(options.from_file)
+            if loaded["vault"] != vault:
+                raise Stop("Proposal file %s is for vault %s, not %s." % (options.from_file, loaded["vault"], vault))
+            proposal = loaded["proposal"]
+        else:
+            try:
+                proposal = json.load(sys.stdin)
+            except ValueError as why:
+                raise Stop("The proposal is not JSON: %s" % why) from None
         with Session(config, [config["person"], config["agent"]]) as memory:
-            print(shown(preview(config, vault, proposal, *check(memory, proposal, vault), same)))
+            args, lines, unused, revisions = check(memory, proposal, vault)
+            if options.bind and args is not None:
+                bundle = make_bundle(config, vault, proposal, args, revisions)
+                write_json_file(options.bind, bundle, config["root"])
+            print(shown(preview(config, vault, proposal, args, lines, unused, revisions, same,
+                                bind_path=options.bind if args is not None else None)))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

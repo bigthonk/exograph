@@ -1151,6 +1151,458 @@ class DevMemory(unittest.TestCase):
             self.assertTrue(all(memory.standing(l) for l in m.note(VAULT, "decisions/overview.md")["lines"]))
         self.refused("no line of", self.finding(text="The overview still reads anchors"))
 
+    # ---- bound proposals, stale rationales, access boundaries, and comparison
+
+    def append_count(self, vault=VAULT, note=None):
+        """Counts actual note_append entries in the vault write log."""
+        writes_dir = self.root / "vaults" / vault / ".exograph" / "writes"
+        if not writes_dir.is_dir():
+            return 0
+        count = 0
+        for log in writes_dir.rglob("*.jsonl"):
+            for raw in log.read_text(encoding="utf-8").splitlines():
+                if not raw.strip():
+                    continue
+                entry = json.loads(raw)
+                if "note" in entry and (note is None or entry["note"] == note):
+                    count += 1
+        return count
+
+    def bind(self, proposal, path, *options, config=None):
+        """Previews and binds a proposal to `path` outside the memory root."""
+        result = self.cli("check.py", "--bind", str(path), *options, stdin=json.dumps(proposal), config=config)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stderr)
+        match = re.search(r"save\.py ([0-9a-f]{16}) --bound ", result.stdout)
+        self.assertIsNotNone(match, result.stdout)
+        return match.group(1), result.stdout
+
+    def test_bound_proposal_rejects_changed_source_keeps_unsaved_for_comparison_and_retries_unchanged(self):
+        bundle_path = self.base / ("pending-" + self.root.name + ".json")
+        self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        proposal = self.proposal(self.decision())
+        code, preview = self.bind(proposal, bundle_path, "--share", "team/map")
+        self.assertIn("Bound proposal kept at " + str(bundle_path), preview)
+        self.assertEqual(os.stat(bundle_path).st_mode & 0o777, 0o600)
+        original_bundle = bundle_path.read_bytes()
+        dest = self.root / "vaults/team/map/decisions/overview.md"
+        self.assertFalse(dest.exists())
+        self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
+
+        # Independent session changes the premise while keeping m1 and its quoted phrase intact.
+        source = self.root / "vaults/team/map/sources/issue-7.md"
+        source.write_text(ISSUE + "m2 theo: Wait, keep archived repositories hidden.\n")
+        sync(self.root)
+
+        refused = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("Renewed review required before saving:", refused.stderr)
+        self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", refused.stderr)
+        self.assertIn("Unsaved proposal kept at " + str(bundle_path), refused.stderr)
+        self.assertIn("check.py --compare", refused.stderr)
+        self.assertEqual(bundle_path.read_bytes(), original_bundle, "unsaved bound proposal is kept untouched")
+        self.assertFalse(dest.exists())
+        self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
+
+        # Read-only comparison works with capture on or off and writes nothing.
+        for cfg in (self.cfg, dict(self.cfg, capture="off")):
+            cmp_res = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map", config=cfg)
+            self.assertEqual(cmp_res.returncode, 1)
+            self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", cmp_res.stdout)
+            self.assertIn("1 mismatch, 0 missing/unreadable", cmp_res.stdout)
+            self.assertFalse(dest.exists())
+            self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
+
+        # Restore the reviewed premise and retry unchanged: succeeds with exactly one append.
+        source.write_text(ISSUE)
+        sync(self.root)
+        cmp_ok = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map")
+        self.assertEqual(cmp_ok.returncode, 0, cmp_ok.stdout + cmp_ok.stderr)
+        self.assertIn("all bound revisions match", cmp_ok.stdout)
+
+        saved = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+        self.assertIn("Saved, and read back:", saved.stdout)
+        self.assertTrue(dest.exists())
+        self.assertIn("The overview shows every indexed repository", dest.read_text(encoding="utf-8"))
+        self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 1)
+
+        # Retrying unchanged after save adds nothing and keeps append count at 1.
+        again = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        self.assertEqual((again.returncode, again.stdout), (1, ""))
+        self.assertIn("There is nothing new to save.", again.stderr)
+        self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 1)
+
+    def test_ambiguous_source_title_and_late_rebind_are_rejected_before_append(self):
+        bundle_path = self.base / ("ambig-" + self.root.name + ".json")
+        self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        proposal = self.proposal(self.decision())
+        code, _ = self.bind(proposal, bundle_path)
+        dup = self.root / "vaults/person/mara/sources/issue-7-copy.md"
+        dup.write_text("# Issue 7\n\nm1 mara: Different meaning.\n")
+        sync(self.root)
+
+        refused = self.cli("save.py", code, "--bound", str(bundle_path))
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): title is now ambiguous", refused.stderr)
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        # Late ambiguity appearing between check session and write session is caught before append.
+        dup.unlink()
+        sync(self.root)
+        call, state = Session.call, {}
+
+        def late_dup(session, tool, **args):
+            if state.setdefault("first", session) is not session and tool == "read":
+                dup.write_text("# Issue 7\n\nm1 mara: Different meaning.\n")
+            return call(session, tool, **args)
+
+        opt = self.root / "opt-in.json"
+        opt.write_text(json.dumps(self.cfg))
+        given = {"argv": ["save.py", code, "--bound", str(bundle_path), "--config", str(opt)]}
+        with mock.patch.object(Session, "call", late_dup), mock.patch.multiple(sys, **given):
+            with self.assertRaisesRegex(SystemExit, "title is now ambiguous"):
+                save.main()
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        # Remove duplicate and retry unchanged: succeeds once.
+        dup.unlink()
+        sync(self.root)
+        saved = self.cli("save.py", code, "--bound", str(bundle_path))
+        self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 1)
+
+    def test_explicit_code_commit_rejects_when_repo_head_advances_and_late_before_append(self):
+        code_dir = self.base / ("code-" + self.root.name)
+        shutil.copytree(self.base / "code", code_dir)
+        self.addCleanup(shutil.rmtree, code_dir)
+        toml = self.root / "exograph.toml"
+        toml.write_text(toml.read_text().replace('file://%s"' % (self.base / "code"), 'file://%s"' % code_dir))
+        shutil.rmtree(self.root / "mirrors")
+        sync(self.root)
+
+        before_head = git(code_dir, "rev-parse", "HEAD")
+
+        bundle_path = self.base / ("code-bundle-" + self.root.name + ".json")
+        bundle_v2 = self.base / ("code-bundle-v2-" + self.root.name + ".json")
+        self.addCleanup(lambda: [p.unlink() for p in (bundle_path, bundle_v2) if p.exists()])
+
+        # Pin an explicit commit in the proposal: the anchor itself still resolves after HEAD advances.
+        explicit = self.finding(code=[{"target": "src/overview.py#repo_markers", "shows": "a.repo for a in anchors",
+                                       "commit": before_head}])
+        proposal = self.proposal(explicit)
+        code, _ = self.bind(proposal, bundle_path)
+
+        second = commit(code_dir, {"src/overview.py": FILES["src/overview.py"].replace("a.repo", "repo_id")})
+        sync(self.root)
+        with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
+            self.assertIsNotNone(m.code("src/overview.py#repo_markers", before_head), "old commit anchor still resolves")
+
+        refused = self.cli("save.py", code, "--bound", str(bundle_path))
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("mismatch  code repo %s: indexed commit changed (reviewed %s, now %s)"
+                      % (PROJECT, before_head[:12], second[:12]), refused.stderr)
+        self.assertIn("Unsaved proposal kept at " + str(bundle_path), refused.stderr)
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        cmp_res = self.cli("check.py", "--compare", str(bundle_path))
+        self.assertEqual(cmp_res.returncode, 1)
+        self.assertIn("mismatch  code repo %s: indexed commit changed" % PROJECT, cmp_res.stdout)
+        self.assertIn("unchanged code src/overview.py#repo_markers@%s" % before_head[:12], cmp_res.stdout)
+
+        # Re-preview from the unsaved proposal file and save the renewed bundle.
+        repreview = self.cli("check.py", "--from", str(bundle_path), "--bind", str(bundle_v2))
+        self.assertEqual((repreview.returncode, repreview.stderr), (0, ""))
+        code2 = re.search(r"save\.py ([0-9a-f]{16}) --bound ", repreview.stdout).group(1)
+
+        # Late HEAD advance between Session 1 (approved) and Session 2 (write/verify) is caught before append.
+        orig_init, state = Session.__init__, {"opens": 0}
+
+        def late_head(session, *args, **kwargs):
+            state["opens"] += 1
+            if state["opens"] == 2:
+                commit(code_dir, {"README.md": "# Atlas v3\n"})
+                sync(self.root)
+            return orig_init(session, *args, **kwargs)
+
+        opt = self.root / "opt-in.json"
+        opt.write_text(json.dumps(self.cfg))
+        given = {"argv": ["save.py", code2, "--bound", str(bundle_v2), "--config", str(opt)]}
+        with mock.patch.object(Session, "__init__", late_head), mock.patch.multiple(sys, **given):
+            with self.assertRaisesRegex(SystemExit, "indexed commit changed"):
+                save.main()
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        # Fresh preview at third commit succeeds with exactly 1 append.
+        repreview3 = self.cli("check.py", "--from", str(bundle_v2), "--bind", str(bundle_v2))
+        self.assertEqual((repreview3.returncode, repreview3.stderr), (0, ""))
+        code3 = re.search(r"save\.py ([0-9a-f]{16}) --bound ", repreview3.stdout).group(1)
+        saved = self.cli("save.py", code3, "--bound", str(bundle_v2))
+        self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 1)
+
+    def test_superseded_note_change_and_cross_note_supersession_are_rejected_before_append(self):
+        self.save(self.proposal(self.decision(), note="decisions/old.md", title="Old"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            old_loc = m.note(VAULT, "decisions/old.md")["lines"][0]["loc"]
+
+        bundle_path = self.base / ("sup-" + self.root.name + ".json")
+        self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        replacement = self.decision(text="The overview shows every non-archived indexed repository",
+                                    supersedes={"note": old_loc["note"], "line_id": old_loc["line_id"]})
+        prop = self.proposal(replacement, note="decisions/new.md", title="New")
+        code, _ = self.bind(prop, bundle_path)
+
+        # Case A: another session adds a line to decisions/old.md while ^old_id still resolves and stays standing.
+        with Session(self.cfg, ["person:mara"]) as other:
+            old_note = other.note(VAULT, "decisions/old.md")
+            other.must("note_append", vault=VAULT, note="decisions/old.md", expected_checksum=old_note["checksum"],
+                       observations=[{"category": "fact", "text": "Archived repositories are still under debate",
+                                      "provenance": "stated", "sources": [{"title": "Issue 7", "at": "m1"}]}])
+        refused = self.cli("save.py", code, "--bound", str(bundle_path))
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("note changed while line still resolves", refused.stderr)
+        self.assertFalse((self.root / "vaults/person/mara/decisions/new.md").exists())
+        self.assertEqual(self.append_count(VAULT, "decisions/new.md"), 0)
+
+        # Case B: cross-note supersession leaves decisions/old2.md checksum unchanged, yet line is no longer standing.
+        self.save(self.proposal(self.decision(text="The overview caches repository counts"), note="decisions/old2.md", title="Old2"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            old2_note = m.note(VAULT, "decisions/old2.md")
+            old2_loc = old2_note["lines"][0]["loc"]
+            old2_sum = old2_note["checksum"]
+        rep2 = self.decision(text="The overview computes repository counts live",
+                             supersedes={"note": old2_loc["note"], "line_id": old2_loc["line_id"]})
+        prop2 = self.proposal(rep2, note="decisions/new2.md", title="New2")
+        code2, _ = self.bind(prop2, bundle_path)
+
+        with Session(self.cfg, ["person:mara"]) as other:
+            other.must("note_append", vault=VAULT, note="decisions/other.md", title="Other", observations=[
+                {"category": "supersedes",
+                 "text": "The overview drops counts replaces [[decisions/old2.md#^%s]] as decision" % old2_loc["line_id"],
+                 "provenance": "stated", "unsourced": "review call"}])
+            self.assertEqual(other.note(VAULT, "decisions/old2.md")["checksum"], old2_sum, "old2.md bytes unchanged")
+
+        refused2 = self.cli("save.py", code2, "--bound", str(bundle_path))
+        self.assertEqual((refused2.returncode, refused2.stdout), (1, ""))
+        self.assertIn("already superseded by person/mara / decisions/other.md", refused2.stderr)
+        self.assertEqual(self.append_count(VAULT, "decisions/new2.md"), 0)
+
+        # Case C: late edit to superseded note right before pre-append verify session is caught, and clean save keeps
+        # only cited sources in write-session evidence edges.
+        self.save(self.proposal(self.decision(text="The overview sorts by name"), note="decisions/old3.md", title="Old3"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            old3_loc = m.note(VAULT, "decisions/old3.md")["lines"][0]["loc"]
+        rep3 = self.decision(text="The overview sorts by activity",
+                             supersedes={"note": old3_loc["note"], "line_id": old3_loc["line_id"]})
+        prop3 = self.proposal(rep3, note="decisions/new3.md", title="New3")
+        code3, _ = self.bind(prop3, bundle_path)
+
+        old3_file = self.root / "vaults/person/mara/decisions/old3.md"
+        old3_before = old3_file.read_text(encoding="utf-8")
+        call, state = Session.call, {}
+
+        def late_sup(session, tool, **args):
+            if tool == "read" and args.get("note") == "decisions/old3.md":
+                state["reads"] = state.get("reads", 0) + 1
+                if state["reads"] == 3:     # 1: approved verify, 2: approved check, 3: pre-append verify
+                    old3_file.write_text(old3_before + "- [fact] Late context #stated (unsourced - owner fiat, call)\n")
+            return call(session, tool, **args)
+
+        opt = self.root / "opt-in.json"
+        opt.write_text(json.dumps(self.cfg))
+        given = {"argv": ["save.py", code3, "--bound", str(bundle_path), "--config", str(opt)]}
+        with mock.patch.object(Session, "call", late_sup), mock.patch.multiple(sys, **given):
+            with self.assertRaisesRegex(SystemExit, "note changed while line still resolves"):
+                save.main()
+        self.assertEqual(self.append_count(VAULT, "decisions/new3.md"), 0)
+
+        old3_file.write_text(old3_before)
+        saved3 = self.cli("save.py", code3, "--bound", str(bundle_path))
+        self.assertEqual((saved3.returncode, saved3.stderr), (0, ""))
+        self.assertEqual(self.append_count(VAULT, "decisions/new3.md"), 1)
+        with Session(self.cfg, ["person:mara"]) as m:
+            line = m.note(VAULT, "decisions/new3.md")["lines"][0]
+            edges, _ = m.pages("links", "edges", vault=VAULT, note="decisions/new3.md", line_id=line["loc"]["line_id"],
+                               direction="out", kind=["evidence"])
+            self.assertEqual([e["to"]["note"] for e in edges], ["sources/issue-7.md"])
+
+    def test_removed_access_preserves_boundaries_and_retries_after_restore(self):
+        bundle_path = self.base / ("access-" + self.root.name + ".json")
+        priv_bundle = self.base / ("priv-" + self.root.name + ".json")
+        self.addCleanup(lambda: [p.unlink() for p in (bundle_path, priv_bundle) if p.exists()])
+
+        proposal = self.proposal(self.decision())
+        code, _ = self.bind(proposal, bundle_path, "--share", "team/map")
+        toml = self.root / "exograph.toml"
+        original_toml = toml.read_text(encoding="utf-8")
+        dest = self.root / "vaults/team/map/decisions/overview.md"
+
+        # Case A: remove Mara from team/map.
+        toml.write_text(original_toml.replace('[people.mara]\nteams = ["map"]', '[people.mara]\nteams = []'))
+        no_team = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        self.assertEqual((no_team.returncode, no_team.stdout), (1, ""))
+        self.assertIn("team/map is not a vault this session can write to", no_team.stderr)
+        self.assertIn("Unsaved proposal kept at " + str(bundle_path), no_team.stderr)
+        self.assertFalse(dest.exists())
+        self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
+
+        cmp_no_team = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map")
+        self.assertEqual(cmp_no_team.returncode, 1)
+        self.assertIn("team/map is not a vault this session can write to", cmp_no_team.stderr)
+
+        # Case B: restrict agent:helper ceiling to exclude team vaults.
+        toml.write_text(original_toml.replace('[agents.helper]\nowner = "person:mara"',
+                                              '[agents.helper]\nowner = "person:mara"\nceiling = ["person", "agent"]'))
+        no_ceil = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        self.assertEqual((no_ceil.returncode, no_ceil.stdout), (1, ""))
+        self.assertIn("team/map is not a vault this session can write to", no_ceil.stderr)
+        self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
+
+        # Case C: another person's agent cannot save or compare Mara's private bound proposal.
+        toml.write_text(original_toml)
+        priv_code, _ = self.bind(proposal, priv_bundle)
+        theo = dict(self.cfg, person="person:theo", agent="agent:outsider", vault="person/theo")
+        wrong_who = self.cli("save.py", priv_code, "--bound", str(priv_bundle), config=theo)
+        self.assertEqual((wrong_who.returncode, wrong_who.stdout), (1, ""))
+        self.assertIn("is for vault person/mara, not person/theo", wrong_who.stderr)
+        wrong_who_same_vault = self.cli("save.py", priv_code, "--bound", str(priv_bundle),
+                                        config=dict(theo, vault="person/mara"))
+        self.assertEqual((wrong_who_same_vault.returncode, wrong_who_same_vault.stdout), (1, ""))
+        self.assertIn("was reviewed by person:mara > agent:helper", wrong_who_same_vault.stderr)
+        cmp_other = self.cli("check.py", "--compare", str(priv_bundle), config=dict(theo, vault="person/mara"))
+        self.assertEqual(cmp_other.returncode, 1)
+        self.assertIn("person/mara is not a vault this session can write to", cmp_other.stderr)
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        # Case D: restore access and retry unchanged -> succeeds once.
+        saved = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+        self.assertTrue(dest.exists())
+        self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 1)
+
+    def test_missing_data_is_distinguished_from_mismatch_without_breaking_access_boundaries(self):
+        sync(self.root)
+        bundle_path = self.base / ("missing-" + self.root.name + ".json")
+        self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        proposal = self.proposal(self.decision(), self.finding())
+        code, _ = self.bind(proposal, bundle_path)
+        source = self.root / "vaults/person/mara/sources/issue-7.md"
+        toml = self.root / "exograph.toml"
+        original_toml = toml.read_text(encoding="utf-8")
+
+        # Absent source -> missing (missing data), not mismatch, never claims deleted vs denied.
+        source.unlink()
+        sync(self.root)
+        missing_res = self.cli("save.py", code, "--bound", str(bundle_path))
+        self.assertEqual((missing_res.returncode, missing_res.stdout), (1, ""))
+        self.assertIn("missing   source Issue 7 (sources/issue-7.md): cannot verify (missing or not readable under this identity",
+                      missing_res.stderr)
+        self.assertNotIn("  mismatch", missing_res.stderr)
+        self.assertNotIn("deleted", missing_res.stderr.lower())
+        self.assertNotIn("denied", missing_res.stderr.lower())
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        cmp_missing = self.cli("check.py", "--compare", str(bundle_path))
+        self.assertEqual(cmp_missing.returncode, 1)
+        self.assertIn("0 mismatch, 1 missing/unreadable", cmp_missing.stdout)
+
+        # Changed source -> mismatch (negative result), distinct from missing.
+        source.write_text(ISSUE + "m2 theo: Changed.\n")
+        sync(self.root)
+        changed_res = self.cli("save.py", code, "--bound", str(bundle_path))
+        self.assertEqual((changed_res.returncode, changed_res.stdout), (1, ""))
+        self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", changed_res.stderr)
+        self.assertNotIn("missing  ", changed_res.stderr)
+        cmp_changed = self.cli("check.py", "--compare", str(bundle_path))
+        self.assertEqual(cmp_changed.returncode, 1)
+        self.assertIn("1 mismatch, 0 missing/unreadable", cmp_changed.stdout)
+
+        # Missing repository -> missing (cannot verify indexed commit).
+        source.write_text(ISSUE)
+        toml.write_text(original_toml.split("[[repo]]")[0])
+        sync(self.root)
+        missing_repo = self.cli("save.py", code, "--bound", str(bundle_path))
+        self.assertEqual((missing_repo.returncode, missing_repo.stdout), (1, ""))
+        self.assertIn("missing   code repo %s: cannot verify indexed commit" % PROJECT, missing_repo.stderr)
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        # Late missing source between check session and write session -> "could not be read", not "changed".
+        toml.write_text(original_toml)
+        sync(self.root)
+        call, state = Session.call, {}
+
+        def late_unlink(session, tool, **args):
+            if tool == "read" and args.get("note") == "Issue 7":
+                state["reads"] = state.get("reads", 0) + 1
+                if state["reads"] >= 3:     # 1: approved verify, 2: approved check, 3: write session
+                    source.unlink()
+            return call(session, tool, **args)
+
+        opt = self.root / "opt-in.json"
+        opt.write_text(json.dumps(self.cfg))
+        given = {"argv": ["save.py", code, "--bound", str(bundle_path), "--config", str(opt)]}
+        with mock.patch.object(Session, "call", late_unlink), mock.patch.multiple(sys, **given):
+            with self.assertRaisesRegex(SystemExit, "could not be read since the preview: cannot verify"):
+                save.main()
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+    def test_keep_unsaved_and_proposal_file_safety(self):
+        unsaved_path = self.base / ("unsaved-" + self.root.name + ".json")
+        bundle_path = self.base / ("safe-bundle-" + self.root.name + ".json")
+        link_path = self.base / ("link-" + self.root.name + ".json")
+        self.addCleanup(lambda: [p.unlink() for p in (unsaved_path, bundle_path, link_path) if p.exists() or p.is_symlink()])
+
+        proposal = self.proposal(self.decision())
+        preview = self.cli("check.py", stdin=json.dumps(proposal)).stdout
+        code = re.search(r"save\.py ([0-9a-f]{16})", preview).group(1)
+        source = self.root / "vaults/person/mara/sources/issue-7.md"
+        source.write_text(ISSUE + "m2 theo: Caveat.\n")
+
+        # Refused stdin save with --keep-unsaved writes mode 0600 file for comparison/re-preview.
+        refused = self.cli("save.py", code, "--keep-unsaved", str(unsaved_path), stdin=json.dumps(proposal))
+        self.assertEqual((refused.returncode, refused.stdout), (1, ""))
+        self.assertIn("Unsaved proposal kept at " + str(unsaved_path), refused.stderr)
+        self.assertTrue(unsaved_path.exists())
+        self.assertEqual(os.stat(unsaved_path).st_mode & 0o777, 0o600)
+        kept = json.loads(unsaved_path.read_text(encoding="utf-8"))
+        self.assertEqual(kept["proposal"], proposal)
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+        # check.py --from reads the kept unsaved file and produces a fresh preview.
+        fresh = self.cli("check.py", "--from", str(unsaved_path))
+        self.assertEqual((fresh.returncode, fresh.stderr), (0, ""))
+        new_code = re.search(r"save\.py ([0-9a-f]{16})", fresh.stdout).group(1)
+
+        # Successful save with --keep-unsaved does not create an unsaved file.
+        unsaved_path.unlink()
+        saved = self.cli("save.py", new_code, "--keep-unsaved", str(unsaved_path), stdin=json.dumps(proposal))
+        self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+        self.assertFalse(unsaved_path.exists())
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 1)
+
+        # Safety guards: refuse writing inside memory root, refuse symlinks, refuse tampered bundles, refuse conflicting flags.
+        inside = self.root / "pending.json"
+        self.assertEqual(self.cli("check.py", "--bind", str(inside), stdin=json.dumps(self.proposal(self.finding()))).returncode, 1)
+        self.assertFalse(inside.exists())
+
+        link_path.symlink_to(bundle_path)
+        bad_link = self.cli("check.py", "--bind", str(link_path), stdin=json.dumps(self.proposal(self.finding())))
+        self.assertEqual(bad_link.returncode, 1)
+        self.assertIn("symlink or directory", bad_link.stderr)
+        link_path.unlink()
+
+        code_f, _ = self.bind(self.proposal(self.finding()), bundle_path)
+        tampered = json.loads(bundle_path.read_text(encoding="utf-8"))
+        tampered["proposal"]["claims"][0]["text"] = "Tampered claim"
+        bundle_path.write_text(json.dumps(tampered))
+        self.assertIn("does not match its own approval code",
+                      self.cli("save.py", code_f, "--bound", str(bundle_path)).stderr)
+        self.assertIn("does not match its own approval code",
+                      self.cli("check.py", "--compare", str(bundle_path)).stderr)
+
+        self.assertEqual(self.cli("save.py", code_f, "--bound", str(bundle_path), "--keep-unsaved", str(unsaved_path)).returncode, 1)
+        self.assertEqual(self.cli("check.py", "--compare", str(bundle_path), "--bind", str(unsaved_path)).returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

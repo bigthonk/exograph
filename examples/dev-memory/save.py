@@ -2,20 +2,25 @@
 """Writes one approved preview of check.py, and nothing else.
 
     python3 examples/dev-memory/save.py <code from the preview> <<< '{"note": ...}'
+    python3 examples/dev-memory/save.py <code from the preview> --bound <proposal.json>
 
-Run it only after the person said save to that preview. It checks the same proposal again and
-writes it to the memory the opt-in names, over a second connection that is shown the cited
-sources and nothing else. The code stands for the proposal, its lines, the versions of its
-sources, the author and that very memory: if any of them is not what the preview showed, it
-refuses. The assistant's own connection to a server has no part in it."""
+Run it only after the person said save to that preview. It binds the proposal to the exact
+supporting revisions reviewed (sources, cited code and indexed commit, superseded notes and
+lines, and the destination note), re-reads them under the saving identity immediately before
+append, and writes over a second connection that is shown the cited sources and nothing else.
+If any supporting revision mismatches or cannot be verified, it writes nothing, keeps the
+unsaved proposal available for comparison, and requests renewed review."""
 from contextlib import contextmanager
+import json
 import os
 import re
 import secrets
+import shlex
 import sys
 import tempfile
 
-from check import check, opened, stored, token, which
+from check import (BUNDLE_VERSION, check, format_findings, load_bundle, opened, stored, token, verify_revisions,
+                   which, write_json_file)
 from memory import Session, Stop, place, shown
 
 
@@ -55,24 +60,71 @@ def pinned(config):
         os.close(held)
 
 
-def approved(memory, config, vault, proposal, code, directory):
-    """The write the preview showed and the versions of its sources, or a stop."""
-    args, lines, _, versions = check(memory, proposal, vault)
+def approved(memory, config, vault, proposal, code, directory, bound=None):
+    """The write the preview showed and its bound supporting revisions, or a stop."""
+    if bound is not None:
+        if bound["code"] != code:
+            raise Stop("The approval code does not match the bound proposal. Check it again and show the new preview.")
+        if bound["vault"] != vault:
+            raise Stop("Bound proposal is for vault %s, not %s. Check it again and show the new preview."
+                       % (bound["vault"], vault))
+        if bound["project"] != config["project"]:
+            raise Stop("Bound proposal is for project %s, not %s. Check it again and show the new preview."
+                       % (bound["project"], config["project"]))
+        if bound["author"] != [config["person"], config["agent"]]:
+            raise Stop("Bound proposal was reviewed by %s, not %s. Check it again and show the new preview."
+                       % (" > ".join(bound["author"]), " > ".join([config["person"], config["agent"]])))
+        if bound["directory"] != directory:
+            raise Stop("This is not the memory the preview was for. Check it again and show the new preview.")
+        if token(config, bound["proposal"], bound["args"], bound["revisions"], directory) != code:
+            raise Stop("Bound proposal does not match its approval code. Check it again and show the new preview.")
+        memory.writable(vault)
+        findings = verify_revisions(memory, vault, bound["revisions"])
+        problems = [f for f in findings if f[0] != "unchanged"]
+        if problems and all(kind == "destination" for _, kind, _, _ in problems):
+            try:
+                args, lines, _, _ = check(memory, proposal, vault)
+            except Stop:
+                args, lines = None, []
+            else:
+                if args is None:
+                    raise Stop("\n".join(["There is nothing new to save."] + lines))
+        if problems:
+            raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(problems)))
+    args, lines, _, revisions = check(memory, proposal, vault)
     if args is None:
         raise Stop("\n".join(["There is nothing new to save."] + lines))
-    if token(config, proposal, args, versions, directory) != code:
+    if token(config, proposal, args, revisions, directory) != code:
         raise Stop("This is not what the preview showed: the proposal, a source, the note, the indexed commit or "
                    "the memory is another. Check it again and show the new preview.")
-    return args, versions
+    return args, revisions
 
 
-def write(memory, config, args, versions):
-    """Appends the lines over a connection that was shown the cited sources and nothing else, since
-    the server keeps beside a line all that its connection was shown."""
-    for path, checksum in sorted(versions.items()):
-        note = memory.note(args["vault"], path)
-        if note is None or note["checksum"] != checksum:
-            raise Stop("%s changed since the preview. Check it again and show the new preview." % path)
+def write(memory, config, args, revisions):
+    """Re-reads every bound supporting revision under the saving identity immediately before
+    append, then appends the lines over a connection that was shown the cited sources and nothing
+    else, since the server keeps beside a line all that its connection was shown."""
+    memory.writable(args["vault"])
+    if revisions.get("code") is not None or revisions.get("supersedes"):
+        with Session(config, memory.chain) as verify:
+            verify.writable(args["vault"])
+            non_source = verify_revisions(verify, args["vault"], revisions, include=("code", "supersedes"))
+            problems = [f for f in non_source if f[0] != "unchanged"]
+            if problems:
+                raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(problems)))
+    src_items = revisions.get("sources", ())
+    src_findings = verify_revisions(memory, args["vault"], revisions, include=("sources",))
+    src_problems = [(item, f) for item, f in zip(src_items, src_findings) if f[0] != "unchanged"]
+    if src_problems:
+        if len(src_problems) == 1:
+            item, (status, _, _, detail) = src_problems[0]
+            if status == "mismatch" and detail.startswith("changed "):
+                raise Stop("%s changed since the preview (%s). Check it again and show the new preview."
+                           % (item["path"], detail[len("changed "):].strip("()")))
+            if status == "missing":
+                raise Stop("%s could not be read since the preview: %s. Check it again and show the new preview."
+                           % (item["path"], detail))
+        raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([f for _, f in src_problems])))
     try:
         ok, body = memory.call("note_append", **args)
     except Stop:
@@ -117,18 +169,70 @@ def not_replaced(body):
             "person, and look at both." % u["line"] for u in body.get("unresolved") or []]
 
 
+def keep_note(bound_path, keep_path, config, vault, code, proposal, reason, same):
+    """Keeps the unsaved proposal available for comparison and says where it is."""
+    if bound_path:
+        return ("\nUnsaved proposal kept at %s\nCompare or re-check with: "
+                "python3 examples/dev-memory/check.py --compare %s%s" % (bound_path, shlex.quote(bound_path), same))
+    if keep_path and proposal is not None and config is not None:
+        payload = {
+            "version": BUNDLE_VERSION,
+            "code": code,
+            "vault": vault,
+            "project": config["project"],
+            "author": [config["person"], config["agent"]],
+            "proposal": proposal,
+            "reason": reason,
+        }
+        write_json_file(keep_path, payload, config["root"])
+        return ("\nUnsaved proposal kept at %s\nRe-preview with: "
+                "python3 examples/dev-memory/check.py --from %s%s" % (keep_path, shlex.quote(keep_path), same))
+    return ""
+
+
 def main():
+    bound_path, keep_path, config, vault, code, proposal, same = None, None, None, None, None, None, ""
     try:
-        options, config, vault, proposal = opened(__doc__, "code")
+        def add_flags(parser):
+            parser.add_argument("--bound", metavar="FILE",
+                                help="read the bound proposal and supporting revisions written by check.py --bind")
+            parser.add_argument("--keep-unsaved", metavar="FILE",
+                                help="write the unsaved proposal to FILE (outside the memory) if saving is refused")
+
+        options, config, vault, _ = opened(__doc__, "code", allow_off=True, read_stdin=False, extra_args=add_flags)
+        code = options.code
+        same = "".join(" --%s %s" % (k, shlex.quote(v)) for k, v in (("config", options.config), ("share", options.share)) if v)
+        if options.bound and options.keep_unsaved:
+            raise Stop("--bound already keeps the unsaved proposal.")
+        keep_path = options.keep_unsaved
+        bound = None
+        if options.bound:
+            bound = load_bundle(options.bound)
+            bound_path = options.bound
+            proposal = bound["proposal"]
+        else:
+            try:
+                proposal = json.load(sys.stdin)
+            except ValueError as why:
+                raise Stop("The proposal is not JSON: %s" % why) from None
+        if config["capture"] != "ask":
+            raise Stop("Capture is off for this project.")
         chain = [config["person"], config["agent"]]
-        with pinned(config) as (config, directory):
-            with Session(config, chain) as memory:
-                args, versions = approved(memory, config, vault, proposal, options.code, directory)
-            with Session(config, chain) as memory:
-                body = write(memory, config, args, versions)
+        with pinned(config) as (pinned_config, directory):
+            with Session(pinned_config, chain) as memory:
+                args, revisions = approved(memory, pinned_config, vault, proposal, code, directory, bound=bound)
+            with Session(pinned_config, chain) as memory:
+                body = write(memory, pinned_config, args, revisions)
                 print(shown("\n".join(not_replaced(body) + [read_back(memory, args, body, config["agent"])])))
     except Stop as why:
-        sys.exit("Not saved. %s" % shown(str(why)))
+        msg = str(why)
+        note = ""
+        if not msg.startswith("There is nothing new to save."):
+            try:
+                note = keep_note(bound_path, keep_path, config, vault, code, proposal, msg, same)
+            except Stop as keep_err:
+                note = "\n" + str(keep_err)
+        sys.exit("Not saved. %s" % shown(msg + note))
 
 
 if __name__ == "__main__":
