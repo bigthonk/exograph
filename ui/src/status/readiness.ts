@@ -59,6 +59,8 @@ export interface ConnectionScope {
   identityTrust: Session['caller']['identity_trust'];
   refreshing: boolean;
   statusState: 'loading' | 'error' | 'ready';
+  /** Set when live status disagrees with the cached sign-in session identity or trust. */
+  identityConflict?: string;
   limitation: string;
 }
 
@@ -103,19 +105,19 @@ function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
 
-function sameSet(a: readonly string[], b: readonly string[]): boolean {
+export function sameSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   const set = new Set(a);
   if (set.size !== b.length) return false;
   return b.every((item) => set.has(item));
 }
 
-function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+export function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((item, i) => item === b[i]);
 }
 
 function isUnindexedRef(repo: RepoStatus): boolean {
-  return !repo.indexed && repo.lag_seconds === null;
+  return !repo.indexed;
 }
 
 function isUncheckedRef(repo: RepoStatus): boolean {
@@ -141,10 +143,95 @@ function scopeLimitation(session: Session): string {
     session.caller.identity_trust === 'local'
       ? 'Local identities are self-reported.'
       : 'Credential verification covers this connection only.';
-  return `${trust} Another assistant can use a different credential, delegation chain, root path, or binary; verify it directly with its own status call or Setup.`;
+  return `${trust} Another assistant can use a different credential, delegation chain, root path, or binary. Ask it to call status with its own access. Setup explains how to connect.`;
 }
 
-function buildScope(input: ReadinessInput): ConnectionScope {
+interface IdentityConflict {
+  summary: string;
+  warnings: ReadinessWarning[];
+}
+
+function detectIdentityConflict(session: Session, status: StatusResult): IdentityConflict | null {
+  const warnings: ReadinessWarning[] = [];
+  const reasons: string[] = [];
+
+  const statusChain = status.server.chain;
+  if (statusChain && statusChain.length > 0) {
+    const statusActor = statusChain[statusChain.length - 1];
+    const chainDiffers =
+      statusActor !== session.caller.actor ||
+      !sameOrder(
+        session.caller.chain.length ? session.caller.chain : [session.caller.actor],
+        statusChain,
+      );
+    if (chainDiffers) {
+      const sessionLabel =
+        session.caller.chain.length > 0 ? session.caller.chain.join(' › ') : session.caller.actor;
+      const statusLabel = statusChain.join(' › ');
+      reasons.push(`session ${sessionLabel} vs status ${statusLabel}`);
+      warnings.push({
+        id: 'identity-chain-conflict',
+        category: 'stale-data',
+        field: 'server.chain',
+        detail: `The caller identity in status (${statusLabel}) conflicts with the sign-in session (${sessionLabel}). Permissions and counts cannot be attributed until both agree.`,
+        nextCheck: 'Reload the page and check You to reconcile the active caller identity.',
+        links: [{ kind: 'section', target: 'status-you', label: 'You' }],
+      });
+    }
+  }
+
+  if (
+    status.server.identity_trust &&
+    status.server.identity_trust !== session.caller.identity_trust
+  ) {
+    reasons.push(
+      `session trust ${session.caller.identity_trust} vs status trust ${status.server.identity_trust}`,
+    );
+    warnings.push({
+      id: 'identity-trust-conflict',
+      category: 'stale-data',
+      field: 'server.identity_trust',
+      detail: `Identity trust in status (${status.server.identity_trust}) conflicts with the sign-in session (${session.caller.identity_trust}). Readiness is unconfirmed until reconciled.`,
+      nextCheck: 'Reload the page and check You to confirm how this connection is authenticated.',
+      links: [{ kind: 'section', target: 'status-you', label: 'You' }],
+    });
+  }
+
+  if (status.author && !status.author.cut) {
+    const authorActorDiffers = status.author.actor !== session.caller.actor;
+    const authorChainDiffers =
+      status.author.chain.length > 0 &&
+      !sameOrder(
+        session.caller.chain.length ? session.caller.chain : [session.caller.actor],
+        status.author.chain,
+      );
+    const authorTrustDiffers = status.author.identity_trust !== session.caller.identity_trust;
+    if (authorActorDiffers || authorChainDiffers || authorTrustDiffers) {
+      reasons.push(
+        `session caller vs status author (${status.author.chain.join(' › ') || status.author.actor}, ${status.author.identity_trust})`,
+      );
+      warnings.push({
+        id: 'identity-author-conflict',
+        category: 'stale-data',
+        field: 'author',
+        detail: `Write attribution in status (${status.author.actor}, trust ${status.author.identity_trust}) conflicts with the sign-in session (${session.caller.actor}, trust ${session.caller.identity_trust}).`,
+        nextCheck: 'Reload the page and verify You before relying on permissions or attribution.',
+        links: [{ kind: 'section', target: 'status-you', label: 'You' }],
+      });
+    }
+  }
+
+  if (warnings.length === 0) return null;
+  return {
+    summary: `Identity conflict between sign-in session and live status (${reasons.join('; ')}). Reload to reconcile before relying on permissions.`,
+    warnings,
+  };
+}
+
+function buildScope(
+  input: ReadinessInput,
+  identityConflict: IdentityConflict | null,
+): ConnectionScope {
   const { session, status, loading, error } = input;
   const statusState: ConnectionScope['statusState'] = error
     ? 'error'
@@ -160,6 +247,7 @@ function buildScope(input: ReadinessInput): ConnectionScope {
     identityTrust: session.caller.identity_trust,
     refreshing: Boolean(loading && status && !error),
     statusState,
+    ...(identityConflict ? { identityConflict: identityConflict.summary } : {}),
     limitation: scopeLimitation(session),
   };
 }
@@ -183,7 +271,7 @@ function errorWarning(
       detail:
         'The latest status refresh failed because the server cannot read exograph.toml. Missing status is not a negative result for notes, repositories, or write access.',
       nextCheck:
-        'Inspect the error banner above, correct exograph.toml without restarting, and choose Refresh.',
+        'Check the error banner. Ask the server operator to check exograph.toml, then choose Refresh.',
       links,
     };
   }
@@ -220,6 +308,7 @@ function unconfirmedOnMissingStatus(
 ): [ReadinessTask, ReadinessTask, ReadinessTask] {
   const { session, loading, error } = input;
   const pending = !error && loading;
+  const sessionCut = Boolean(session.cut || session.vaults.cut);
   const readCount = session.vaults.read.length;
   const writeCount = session.vaults.write.length;
 
@@ -236,7 +325,7 @@ function unconfirmedOnMissingStatus(
           nextCheck: pending
             ? 'Wait for the status request to settle before relying on this server.'
             : 'Choose Refresh to request a fresh status snapshot.',
-          links: [],
+          links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
         };
 
   return [
@@ -247,7 +336,9 @@ function unconfirmedOnMissingStatus(
       summary: error
         ? 'Unconfirmed: status refresh failed, so note counts and skipped entries cannot be verified.'
         : 'Checking live status for readable vaults and indexed notes.',
-      scopeFact: `Sign-in session listed ${plural(readCount, 'readable vault', 'readable vaults')}; live status unconfirmed.`,
+      scopeFact: sessionCut
+        ? 'Session vault reach was truncated; live status unconfirmed.'
+        : `Sign-in session listed ${plural(readCount, 'readable vault', 'readable vaults')}; live status unconfirmed.`,
       warnings: [warningFor('read-notes')],
     },
     {
@@ -268,37 +359,85 @@ function unconfirmedOnMissingStatus(
       summary: error
         ? 'Unconfirmed: status refresh failed, so live write reach and vault commit health cannot be verified.'
         : 'Checking live status for writable shared vaults and commit health.',
-      scopeFact: `Sign-in session listed ${plural(writeCount, 'writable vault', 'writable vaults')}; live status unconfirmed.`,
+      scopeFact: sessionCut
+        ? 'Session write reach was truncated; live status unconfirmed.'
+        : `Sign-in session listed ${plural(writeCount, 'writable vault', 'writable vaults')}; live status unconfirmed.`,
       warnings: [warningFor('save-shared-decision')],
     },
   ];
 }
 
-function truncationWarning(taskId: ReadinessTaskId, fields: readonly string[]): ReadinessWarning {
+function unconfirmedOnIdentityConflict(
+  conflict: IdentityConflict,
+): [ReadinessTask, ReadinessTask, ReadinessTask] {
+  const cloneFor = (taskId: ReadinessTaskId): ReadinessWarning[] =>
+    conflict.warnings.map((w) => ({ ...w, id: `${taskId}-${w.id}` }));
+  const fact =
+    'Caller identity conflicts with the sign-in session. Reload before relying on permissions or counts.';
+
+  return [
+    {
+      id: 'read-notes',
+      title: 'Reading notes',
+      state: 'unconfirmed',
+      summary:
+        'Unconfirmed: caller identity in status conflicts with the sign-in session, so note reach cannot be attributed.',
+      scopeFact: fact,
+      warnings: cloneFor('read-notes'),
+    },
+    {
+      id: 'check-code-pins',
+      title: 'Checking code pins',
+      state: 'unconfirmed',
+      summary:
+        'Unconfirmed: caller identity in status conflicts with the sign-in session, so anchor drift visibility cannot be attributed.',
+      scopeFact: fact,
+      warnings: cloneFor('check-code-pins'),
+    },
+    {
+      id: 'save-shared-decision',
+      title: 'Saving a shared decision',
+      state: 'unconfirmed',
+      summary:
+        'Unconfirmed: caller identity in status conflicts with the sign-in session, so write reach and attribution cannot be trusted.',
+      scopeFact: fact,
+      warnings: cloneFor('save-shared-decision'),
+    },
+  ];
+}
+
+// A cut can remove entries from any list. Do not interpret partial lists as denials.
+function truncatedTask(id: ReadinessTaskId, title: string, fields: string[]): ReadinessTask {
   return {
-    id: `${taskId}-truncated`,
-    category: 'missing-observation',
-    field: fields.join(', '),
-    detail:
-      'The server shortened part of this response to the byte cap, so counts or vault/repository lists may be incomplete. Treat truncated output as missing data, not a negative result.',
-    nextCheck:
-      'Choose Refresh or run status on narrower targets (such as specific repositories) before relying on zero counts or missing entries.',
-    links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
+    id,
+    title,
+    state: 'unconfirmed',
+    summary: 'The response was truncated.',
+    scopeFact: 'Coverage is unconfirmed for this connection.',
+    warnings: [
+      {
+        id: id + '-truncated',
+        category: 'missing-observation',
+        field: fields.join(', '),
+        detail: 'The server shortened this answer. Entries may be missing.',
+        nextCheck:
+          'Check the fields marked below. Refresh or request detailed status for a single repository.',
+        links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
+      },
+    ],
   };
 }
 
 function evaluateReadNotes(
   session: Session,
   status: StatusResult,
-  identityDriftWarnings: readonly ReadinessWarning[],
-  cutFields: readonly string[],
+  cutFields: string[],
 ): ReadinessTask {
-  const warnings: ReadinessWarning[] = [...identityDriftWarnings];
+  if (cutFields.length) return truncatedTask('read-notes', 'Reading notes', cutFields);
+  const warnings: ReadinessWarning[] = [];
   const readVaults = status.server.vaults;
-  const hasReadTools = session.tools.includes('read') && session.tools.includes('search');
-  const serverCut = Boolean(status.cut || status.server.cut || session.cut || session.vaults.cut);
-  const vaultCut = Boolean(status.cut || status.vault.cut || status.vault.skipped.cut);
-  const canPhraseCheck = session.vaults.read.length > 0;
+  const missingReadTools = ['read', 'search'].filter((tool) => !session.tools.includes(tool));
+  const canPhraseCheck = session.vaults.read.some((vault) => readVaults.includes(vault));
 
   if (!sameSet(session.vaults.read, readVaults)) {
     warnings.push({
@@ -312,19 +451,19 @@ function evaluateReadNotes(
     });
   }
 
-  let blocked = false;
-  if (!hasReadTools) {
-    blocked = true;
+  let blockReason: 'tools' | 'no-vaults' | null = null;
+  if (missingReadTools.length > 0) {
+    blockReason = 'tools';
     warnings.push({
       id: 'read-notes-no-tools',
       category: 'access-reach',
       field: 'session.tools',
-      detail: 'This connection does not expose both read and search tools for notes.',
+      detail: `This connection does not expose ${missingReadTools.join(' and ')} needed to look up and read notes.`,
       nextCheck: 'Check server capabilities and caller permissions before relying on note lookup.',
       links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
     });
-  } else if (readVaults.length === 0 && !serverCut) {
-    blocked = true;
+  } else if (readVaults.length === 0) {
+    blockReason = 'no-vaults';
     warnings.push({
       id: 'read-notes-no-vaults',
       category: 'access-reach',
@@ -351,8 +490,8 @@ function evaluateReadNotes(
         field: 'vault.skipped.unreadable',
         detail: `${plural(unreadable, 'entry', 'entries')} across readable vaults could not be indexed (such as symlinks, unreadable files/folders/write logs, or invalid names). Search and Atlas omit them, and status reports counts only.`,
         nextCheck: canPhraseCheck
-          ? 'Review Left out under Notes, inspect vault directories (copy targets instead of symlinks), and test a known path with the phrase check below.'
-          : 'Review Left out under Notes and inspect vault directories (copy targets instead of symlinks).',
+          ? 'Review Left out under Notes, inspect the skipped entry on disk, and verify ownership and intended audience before copying any symlink target into a shared vault. You can also test a known path with the phrase check below.'
+          : 'Review Left out under Notes, inspect the skipped entry on disk, and verify ownership and intended audience before copying any symlink target into a shared vault.',
         links,
       });
     }
@@ -364,7 +503,7 @@ function evaluateReadNotes(
         field: 'vault.skipped.oversize',
         detail: `${plural(oversize, 'note exceeds', 'notes exceed')} the 8 MiB limit and ${oversize === 1 ? 'is' : 'are'} left out of search and reads.`,
         nextCheck:
-          'Review Left out under Notes and split oversized notes or move large files outside vaults.',
+          'Check Left out under Notes. Ask the vault owner to confirm the file size and intended audience.',
         links: [{ kind: 'section', target: 'status-notes', label: 'Notes' }],
       });
     }
@@ -376,7 +515,7 @@ function evaluateReadNotes(
         field: 'vault.rejected_authors',
         detail: `${plural(status.vault.rejected_authors, 'author record', 'author records')} in readable vaults failed id verification, so provenance on affected lines cannot be trusted.`,
         nextCheck:
-          'Check Rejected authors under Notes and inspect .exograph/authors/ before relying on attribution.',
+          'Check Rejected authors under Notes. Ask the vault owner to verify the affected records.',
         links: [{ kind: 'section', target: 'status-notes', label: 'Notes' }],
       });
     }
@@ -396,7 +535,7 @@ function evaluateReadNotes(
       });
     }
 
-    if (status.vault.notes === 0 && !vaultCut) {
+    if (status.vault.notes === 0) {
       const links: NextCheckLink[] = [
         { kind: 'section', target: 'status-read-vaults', label: 'Vaults you read' },
         { kind: 'section', target: 'status-notes', label: 'Notes' },
@@ -410,32 +549,21 @@ function evaluateReadNotes(
         field: 'vault.notes',
         detail:
           '0 indexed notes are visible in readable vaults. This can mean no notes exist yet, indexing has not caught up, or notes live in vaults outside this connection’s read reach.',
-        nextCheck:
-          'Confirm Vaults you read and Left out, wait for indexing, or run a scoped phrase check for a known path.',
+        nextCheck: 'Check Vaults you read and Left out, then refresh after indexing completes.',
         links,
       });
     }
   }
 
-  if (cutFields.length > 0) {
-    warnings.push(truncationWarning('read-notes', cutFields));
-  }
-
-  const state: ReadinessState = blocked
-    ? 'blocked'
-    : cutFields.length > 0
-      ? 'unconfirmed'
-      : warnings.length > 0
-        ? 'caveats'
-        : 'ready';
+  const state: ReadinessState = blockReason ? 'blocked' : warnings.length ? 'caveats' : 'ready';
 
   const summary =
     state === 'ready'
       ? 'Readable vaults are indexed with no skipped records, defects, or rejected authors observed on this connection.'
-      : state === 'blocked'
-        ? 'Blocked: this connection cannot read notes from any vault.'
-        : state === 'unconfirmed'
-          ? 'Unconfirmed: status output for notes or vaults was truncated.'
+      : blockReason === 'tools'
+        ? `Blocked: this connection does not expose ${missingReadTools.join(' and ')} needed to look up and read notes.`
+        : blockReason === 'no-vaults'
+          ? 'Blocked: this connection cannot read notes from any vault.'
           : 'Notes are readable on this connection, with caveats that can omit or weaken search results.';
 
   const scopeFact =
@@ -456,14 +584,11 @@ function evaluateReadNotes(
 function evaluateCodePins(
   session: Session,
   status: StatusResult,
-  identityDriftWarnings: readonly ReadinessWarning[],
-  cutFields: readonly string[],
+  cutFields: string[],
 ): ReadinessTask {
-  const warnings: ReadinessWarning[] = [...identityDriftWarnings];
-  const hasCodeTools = session.tools.includes('read') && session.tools.includes('links');
-  const totalsCut = Boolean(status.cut || status.totals.cut);
-  const reposCut = status.repos.some((repo) => Boolean(repo.cut || repo.sync_error?.cut));
-  const serverCut = Boolean(status.cut || status.server.cut);
+  if (cutFields.length) return truncatedTask('check-code-pins', 'Checking code pins', cutFields);
+  const warnings: ReadinessWarning[] = [];
+  const missingCodeTools = ['read', 'links'].filter((tool) => !session.tools.includes(tool));
   const { totals, repos } = status;
 
   const failingRepos = uniqueRepos(repos.filter((repo) => Boolean(repo.sync_error)));
@@ -471,21 +596,23 @@ function evaluateCodePins(
   const uncheckedRefs = repos.filter(isUncheckedRef);
   const laggingRefs = repos.filter(isLaggingRef);
   const skippedCodeRepos = uniqueRepos(repos.filter(hasSkippedCode));
-  const allRefsUnindexed = totals.repos > 0 && repos.length > 0 && repos.every(isUnindexedRef);
+  const missingRows = uniqueRepos(repos).length < totals.repos;
+  const allRefsUnindexed = !missingRows && repos.length > 0 && repos.every(isUnindexedRef);
+  const explainedBehindRepos = new Set([...failingRepos, ...uniqueRepos(unindexedRefs)]).size;
 
-  let blocked = false;
-  if (!hasCodeTools) {
-    blocked = true;
+  let blockReason: 'tools' | 'no-repos' | 'unindexed' | null = null;
+  if (missingCodeTools.length > 0) {
+    blockReason = 'tools';
     warnings.push({
       id: 'code-pins-no-tools',
       category: 'access-reach',
       field: 'session.tools',
-      detail: 'This connection does not expose read and links tools needed to check code pins.',
+      detail: `This connection does not expose ${missingCodeTools.join(' and ')} needed to check code pins.`,
       nextCheck: 'Check server capabilities and caller permissions.',
       links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
     });
-  } else if (totals.repos === 0 && !totalsCut) {
-    blocked = true;
+  } else if (totals.repos === 0) {
+    blockReason = 'no-repos';
     warnings.push({
       id: 'code-pins-no-repos',
       category: 'not-configured',
@@ -494,13 +621,13 @@ function evaluateCodePins(
         '0 repositories are configured (totals.repos = 0). Code pins (code:// anchors) cannot be verified against indexed source.',
       nextCheck:
         session.mode === 'hosted'
-          ? 'Ask the server operator to add a repository with exograph repo add <url>, then choose Refresh.'
-          : 'Add a repository with exograph repo add . (or a clone URL) and run exograph sync, then choose Refresh.',
+          ? 'Confirm the intended server and repository with the server operator, then choose Refresh.'
+          : 'Check the root and repository before using exograph repo add . and exograph sync. Then choose Refresh.',
       links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
     });
   } else if (totals.repos > 0) {
-    if (allRefsUnindexed && !totalsCut && !reposCut) {
-      blocked = true;
+    if (allRefsUnindexed) {
+      blockReason = 'unindexed';
       warnings.push({
         id: 'code-pins-unindexed-all',
         category: 'stale-data',
@@ -509,7 +636,7 @@ function evaluateCodePins(
         nextCheck:
           session.mode === 'hosted'
             ? 'Check Repositories for sync errors, wait for initial indexing, and choose Refresh.'
-            : 'Check Repositories for sync errors, run exograph sync, and choose Refresh.',
+            : 'Check Repositories for sync errors. Confirm the root before running exograph sync and refreshing.',
         links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
       });
     } else if (unindexedRefs.length > 0) {
@@ -533,7 +660,7 @@ function evaluateCodePins(
         field: 'repos[].sync_error',
         detail: `Sync is failing for ${plural(failingRepos.length, 'repository', 'repositories')} (${formatList(failingRepos)}), so indexed code may be stale.`,
         nextCheck:
-          'Inspect the error message under Repositories, fix Git credentials or remote access, sync, and choose Refresh.',
+          'Inspect the error under Repositories. Ask the operator to check sync, then choose Refresh.',
         links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
       });
     }
@@ -541,7 +668,7 @@ function evaluateCodePins(
     if (
       laggingRefs.length > 0 ||
       totals.max_lag_seconds > 0 ||
-      (totals.behind > 0 && failingRepos.length === 0 && unindexedRefs.length === 0)
+      totals.behind > explainedBehindRepos
     ) {
       const lagText =
         totals.max_lag_seconds > 0 ? ` (max lag ${formatLagDuration(totals.max_lag_seconds)})` : '';
@@ -577,12 +704,13 @@ function evaluateCodePins(
       });
     }
 
-    if (repos.length === 0 && totals.behind > 0) {
+    if (missingRows) {
       warnings.push({
         id: 'code-pins-missing-rows',
         category: 'missing-observation',
         field: 'repos',
-        detail: `totals.behind reports ${plural(totals.behind, 'behind repository', 'behind repositories')}, but no per-ref rows were returned.`,
+        detail:
+          'Detailed status did not include refs for every configured repository. Index coverage is unknown.',
         nextCheck: 'Choose Refresh or run status with verbosity: detailed to inspect each ref.',
         links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
       });
@@ -595,7 +723,7 @@ function evaluateCodePins(
         field: 'repos[].skipped',
         detail: `Oversized, non-UTF-8 files, or commits were skipped in ${plural(skippedCodeRepos.length, 'repository', 'repositories')} (${formatList(skippedCodeRepos)}).`,
         nextCheck:
-          'Verify whether target code pins point to large or non-UTF-8 files by reading the file directly.',
+          'Inspect the skipped counts under Repositories and verify whether target code pins point to large or non-UTF-8 files by reading the file directly.',
         links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
       });
     }
@@ -616,7 +744,7 @@ function evaluateCodePins(
     });
   }
 
-  if (totals.repos > 0 && status.server.vaults.length === 0 && !serverCut) {
+  if (totals.repos > 0 && status.server.vaults.length === 0) {
     warnings.push({
       id: 'code-pins-no-vault-drift-view',
       category: 'missing-observation',
@@ -629,26 +757,26 @@ function evaluateCodePins(
     });
   }
 
-  if (cutFields.length > 0) {
-    warnings.push(truncationWarning('check-code-pins', cutFields));
-  }
-
-  const state: ReadinessState = blocked
+  const state: ReadinessState = blockReason
     ? 'blocked'
-    : cutFields.length > 0
+    : missingRows
       ? 'unconfirmed'
-      : warnings.length > 0
+      : warnings.length
         ? 'caveats'
         : 'ready';
 
   const summary =
     state === 'ready'
       ? 'Configured repositories are up to date with no drifted code anchors observed in readable vaults.'
-      : state === 'blocked'
-        ? 'Blocked: no indexed repository is available to verify code pins on this server.'
-        : state === 'unconfirmed'
-          ? 'Unconfirmed: repository or anchor status output was truncated.'
-          : 'Code pins can be read on this connection, with freshness, drift, or coverage caveats.';
+      : blockReason === 'tools'
+        ? `Blocked: this connection does not expose ${missingCodeTools.join(' and ')} needed to check code pins.`
+        : blockReason === 'no-repos'
+          ? 'Blocked: 0 repositories are configured on this server to check code pins against.'
+          : blockReason === 'unindexed'
+            ? 'Blocked: configured repositories have no indexed commits yet to check code pins against.'
+            : missingRows
+              ? 'Some repositories lack the ref details needed to check code pins.'
+              : 'Check freshness, drift and coverage before relying on individual code pins.';
 
   const scopeFact =
     totals.repos === 0
@@ -668,14 +796,14 @@ function evaluateCodePins(
 function evaluateSaveSharedDecision(
   session: Session,
   status: StatusResult,
-  identityDriftWarnings: readonly ReadinessWarning[],
-  cutFields: readonly string[],
+  cutFields: string[],
 ): ReadinessTask {
-  const warnings: ReadinessWarning[] = [...identityDriftWarnings];
+  if (cutFields.length)
+    return truncatedTask('save-shared-decision', 'Saving a shared decision', cutFields);
+  const warnings: ReadinessWarning[] = [];
   const readVaults = status.server.vaults;
   const writeVaults = status.server.write_vaults;
   const hasWriteTool = session.tools.includes('note_append');
-  const serverCut = Boolean(status.cut || status.server.cut || session.cut || session.vaults.cut);
 
   const writableTeamVaults = writeVaults.filter(isTeamVault);
   const writableOrg = writeVaults.includes('org');
@@ -697,9 +825,9 @@ function evaluateSaveSharedDecision(
     });
   }
 
-  let blocked = false;
+  let blockReason: 'tool' | 'no-write' | 'no-shared-write' | null = null;
   if (!hasWriteTool) {
-    blocked = true;
+    blockReason = 'tool';
     warnings.push({
       id: 'save-shared-no-tool',
       category: 'write-reach',
@@ -708,8 +836,8 @@ function evaluateSaveSharedDecision(
       nextCheck: 'Check server permissions or verify the target assistant’s own MCP tools.',
       links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
     });
-  } else if (writeVaults.length === 0 && !serverCut) {
-    blocked = true;
+  } else if (writeVaults.length === 0) {
+    blockReason = 'no-write';
     const roNote =
       readOnlyTeamVaults.length > 0
         ? ` Readable team vaults (${formatList(readOnlyTeamVaults)}) are read-only on this connection.`
@@ -726,8 +854,8 @@ function evaluateSaveSharedDecision(
         { kind: 'route', to: '/setup', label: 'Setup' },
       ],
     });
-  } else if (writableTeamVaults.length === 0 && !writableOrg && !serverCut) {
-    blocked = true;
+  } else if (writableTeamVaults.length === 0 && !writableOrg) {
+    blockReason = 'no-shared-write';
     const roNote =
       readOnlyTeamVaults.length > 0
         ? ` Readable team vaults (${formatList(readOnlyTeamVaults)}) are read-only here.`
@@ -738,7 +866,7 @@ function evaluateSaveSharedDecision(
       field: 'server.write_vaults',
       detail: `No writable team or org vault on this connection. Actual write reach is limited to ${formatList(writeVaults)}.${roNote}`,
       nextCheck:
-        'Keep personal or agent notes private; verify team membership or agent ceiling in exograph.toml, and have the other assistant call status to check its own server.write_vaults.',
+        'Keep personal or agent notes private. Verify team membership or agent ceiling in exograph.toml, and have the other assistant call status to check its own server.write_vaults.',
       links: [
         { kind: 'section', target: 'status-write-vaults', label: 'Vaults you write to' },
         { kind: 'route', to: '/setup', label: 'Setup' },
@@ -755,7 +883,7 @@ function evaluateSaveSharedDecision(
       field: 'server.write_vaults',
       detail: `No writable team vault on this connection. Only org is writable as a shared vault (visible to the whole organisation).${roNote}`,
       nextCheck:
-        'Confirm whether the decision belongs in org or needs a team/<name> vault, and check the assistant’s own server.write_vaults via Setup or status.',
+        'Confirm whether the decision belongs in org or needs a team/<name> vault, and ask the assistant to check its own server.write_vaults with status.',
       links: [
         { kind: 'section', target: 'status-write-vaults', label: 'Vaults you write to' },
         { kind: 'route', to: '/setup', label: 'Setup' },
@@ -785,9 +913,9 @@ function evaluateSaveSharedDecision(
       id: 'save-shared-failed-commits',
       category: 'stale-data',
       field: 'vault.failed_commits',
-      detail: `${plural(failed, 'consecutive vault commit tick', 'consecutive vault commit ticks')} failed on the server, so newly saved decisions may not yet be committed cleanly to vault history.`,
+      detail: `${plural(failed, 'consecutive vault commit tick', 'consecutive vault commit ticks')} failed in readable vaults. Check that recent decisions reached vault history.`,
       nextCheck:
-        'Check server logs for vault git commit errors and choose Refresh before relying on new shared writes.',
+        'Check the count under Notes and ask the server operator to verify vault history before relying on new shared writes.',
       links: [{ kind: 'section', target: 'status-notes', label: 'Notes' }],
     });
   }
@@ -799,37 +927,28 @@ function evaluateSaveSharedDecision(
       field: 'vault.rejected_authors',
       detail: `${plural(status.vault.rejected_authors, 'author record', 'author records')} in readable vaults failed id verification.`,
       nextCheck:
-        'Check Rejected authors under Notes and inspect .exograph/authors/ before relying on shared decision attribution.',
+        'Check Rejected authors under Notes. Ask the vault owner to verify the affected records.',
       links: [{ kind: 'section', target: 'status-notes', label: 'Notes' }],
     });
   }
 
-  if (cutFields.length > 0) {
-    warnings.push(truncationWarning('save-shared-decision', cutFields));
-  }
-
-  const state: ReadinessState = blocked
-    ? 'blocked'
-    : cutFields.length > 0
-      ? 'unconfirmed'
-      : warnings.length > 0
-        ? 'caveats'
-        : 'ready';
+  const state: ReadinessState = blockReason ? 'blocked' : warnings.length ? 'caveats' : 'ready';
 
   const summary =
     state === 'ready'
       ? 'At least one team vault is readable and writable on this connection with no commit or author failures observed.'
-      : state === 'blocked'
-        ? 'Blocked: this connection cannot write to any team or org vault.'
-        : state === 'unconfirmed'
-          ? 'Unconfirmed: status output for write reach or attribution was truncated.'
-          : 'Shared write access exists on this connection, with scope or persistence caveats.';
+      : blockReason === 'tool'
+        ? 'Blocked: this connection does not expose note_append to save decisions.'
+        : blockReason === 'no-write'
+          ? 'Blocked: this connection has no write access to any vault.'
+          : blockReason === 'no-shared-write'
+            ? 'Blocked: this connection cannot write to any team or org vault.'
+            : 'Shared write access exists on this connection, with scope or persistence caveats.';
 
   const defaultNote =
     defaultWriteVault && !isSharedVault(defaultWriteVault)
       ? ` · default write vault: ${defaultWriteVault} (pass shared vault explicitly)`
       : '';
-
   const scopeFact =
     writableTeamVaults.length > 0
       ? `Writable team vaults: ${formatList(writableTeamVaults)}${writableOrg ? ' (+ org)' : ''}${defaultNote}`
@@ -837,7 +956,7 @@ function evaluateSaveSharedDecision(
         ? `Writable shared vault: org only (no team/* vault)${defaultNote}`
         : writeVaults.length > 0
           ? `Actual write reach: ${formatList(writeVaults)} (no team/* or org vault)`
-          : 'Actual write reach: none (read-only on this connection)';
+          : `Actual write reach: none (read-only on this connection)`;
 
   return {
     id: 'save-shared-decision',
@@ -849,67 +968,24 @@ function evaluateSaveSharedDecision(
   };
 }
 
-function collectCutFields(
-  session: Session,
-  status: StatusResult,
-  section: 'notes' | 'code' | 'write',
-): string[] {
-  const fields: string[] = [];
-  if (status.cut) fields.push('status.cut');
-  if (session.cut) fields.push('session.cut');
-  if (section === 'notes') {
-    if (session.caller.cut) fields.push('session.caller.cut');
-    if (session.vaults.cut) fields.push('session.vaults.cut');
-    if (status.server.cut) fields.push('status.server.cut');
-    if (status.vault.cut) fields.push('status.vault.cut');
-    if (status.vault.skipped.cut) fields.push('status.vault.skipped.cut');
-  } else if (section === 'code') {
-    if (status.totals.cut) fields.push('status.totals.cut');
-    if (status.repos.some((r) => Boolean(r.cut || r.sync_error?.cut))) {
-      fields.push('repos[].cut');
-    }
-    if (status.vault.cut) fields.push('status.vault.cut');
-  } else {
-    if (session.caller.cut) fields.push('session.caller.cut');
-    if (session.vaults.cut) fields.push('session.vaults.cut');
-    if (status.server.cut) fields.push('status.server.cut');
-    if (status.vault.cut) fields.push('status.vault.cut');
-    if (status.author?.cut) fields.push('status.author.cut');
-  }
-  return fields;
-}
-
-function collectIdentityDrift(session: Session, status: StatusResult): ReadinessWarning[] {
-  const warnings: ReadinessWarning[] = [];
-  if (
-    status.server.chain &&
-    status.server.chain.length > 0 &&
-    session.caller.chain.length > 0 &&
-    !sameOrder(session.caller.chain, status.server.chain)
-  ) {
-    warnings.push({
-      id: 'identity-chain-drift',
-      category: 'stale-data',
-      field: 'server.chain',
-      detail: 'The delegation chain returned by status differs from the sign-in session.',
-      nextCheck: 'Reload the page and check You to confirm the active caller identity.',
-      links: [{ kind: 'section', target: 'status-you', label: 'You' }],
-    });
-  }
-  if (
-    status.server.identity_trust &&
-    status.server.identity_trust !== session.caller.identity_trust
-  ) {
-    warnings.push({
-      id: 'identity-trust-drift',
-      category: 'stale-data',
-      field: 'server.identity_trust',
-      detail: 'Identity trust reported by status differs from the sign-in session.',
-      nextCheck: 'Reload the page and check You to confirm how this connection was authenticated.',
-      links: [{ kind: 'section', target: 'status-you', label: 'You' }],
-    });
-  }
-  return warnings;
+export function cutFields(session: Session, status: StatusResult) {
+  const common: string[] = [];
+  if (session.cut) common.push('session.cut');
+  if (session.caller.cut) common.push('session.caller.cut');
+  if (session.vaults.cut) common.push('session.vaults.cut');
+  if (status.cut) common.push('status.cut');
+  if (status.server.cut) common.push('status.server.cut');
+  if (status.vault.cut) common.push('status.vault.cut');
+  const notes = [...common];
+  const code = [...common];
+  const write = [...common];
+  if (status.vault.skipped.cut) notes.push('status.vault.skipped.cut');
+  if (status.author?.cut) write.push('status.author.cut');
+  if (status.totals.cut) code.push('status.totals.cut');
+  if (status.repos.some((r) => r.cut)) code.push('repos[].cut');
+  if (status.repos.some((r) => r.sync_error?.cut)) code.push('repos[].sync_error.cut');
+  if (status.repos.some((r) => r.skipped?.cut)) code.push('repos[].skipped.cut');
+  return { notes, code, write };
 }
 
 /**
@@ -917,27 +993,30 @@ function collectIdentityDrift(session: Session, status: StatusResult): Readiness
  * shared decision, strictly scoped to what this connection can establish.
  */
 export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
-  const scope = buildScope(input);
   if (input.error || !input.status) {
     return {
-      scope,
+      scope: buildScope(input, null),
       tasks: unconfirmedOnMissingStatus(input),
     };
   }
 
   const { session, status } = input;
-  const identityDrift = collectIdentityDrift(session, status);
+  const cuts = cutFields(session, status);
+  const identityConflict = detectIdentityConflict(session, status);
+  const scope = buildScope(input, identityConflict);
+  if (identityConflict) {
+    return {
+      scope,
+      tasks: unconfirmedOnIdentityConflict(identityConflict),
+    };
+  }
+
   return {
     scope,
     tasks: [
-      evaluateReadNotes(session, status, identityDrift, collectCutFields(session, status, 'notes')),
-      evaluateCodePins(session, status, identityDrift, collectCutFields(session, status, 'code')),
-      evaluateSaveSharedDecision(
-        session,
-        status,
-        identityDrift,
-        collectCutFields(session, status, 'write'),
-      ),
+      evaluateReadNotes(session, status, cuts.notes),
+      evaluateCodePins(session, status, cuts.code),
+      evaluateSaveSharedDecision(session, status, cuts.write),
     ],
   };
 }

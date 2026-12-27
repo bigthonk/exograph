@@ -5,16 +5,17 @@
 Open **Status** (`g`, then `t`) to review **Readiness for this connection** before
 handing work to another assistant or trusting its answers.
 
-Instead of a single global healthy badge, the summary separates three tasks from the
-existing `session` and detailed `status` responses:
+Choose **Refresh** and check the caller under **You**. Follow the links on any
+warning to see the counts or permissions behind it. Status uses the sign-in
+session and a detailed `status` response to assess three tasks.
 
-1. **Reading notes**: checks `server.vaults`, `vault.notes`, `vault.skipped.unreadable`,
+1. **Reading notes** checks `server.vaults`, `vault.notes`, `vault.skipped.unreadable`,
    `vault.skipped.oversize`, `vault.defects` and `vault.rejected_authors`. Fresh notes
    stay ready even when code repositories lag.
-2. **Checking code pins**: checks `totals.repos`, `totals.behind`,
+2. **Checking code pins** uses `totals.repos`, `totals.behind`,
    `totals.max_lag_seconds`, `repos[].indexed`, `repos[].lag_seconds`,
    `repos[].sync_error`, `repos[].skipped` and `vault.drifted`.
-3. **Saving a shared decision**: checks `server.write_vaults` (distinguishing writable
+3. **Saving a shared decision** uses `server.write_vaults` (distinguishing writable
    `team/<name>` vaults, `org`-only write reach, personal/agent-only write reach,
    read-only team vaults and blind-write vaults), `vault.failed_commits` and
    `vault.rejected_authors`.
@@ -26,24 +27,35 @@ underlying status field and links to a safe next check (the matching Status card
 
 ### Workflow and limitations
 
-- **Scoped to this connection only**: every conclusion reflects only the caller,
+**Ready** means the relevant checks passed on the last response. **Ready with
+caveats** means some results may be incomplete or stale. **Blocked** identifies
+a missing tool, resource or permission. **Unconfirmed** means the evidence is
+missing or inconsistent. Status performs no test write and checks no individual
+pin. Read a specific anchor before citing it and confirm the intended audience
+before saving. Commit failures only cover readable vaults. **Check two assistants**
+in local Setup uses a disposable shared note and requires a separate, explicit test.
+
+- **Check the connection.** Each result depends on the caller,
   credential or local flags, and vault reach of this browser session. A ready verdict
   here never proves that another assistant shares the same identity, delegation chain,
   root path, PATH/binary or write reach. Have the other assistant call `status` itself
-  to inspect its own `server.chain`, `server.vaults` and `server.write_vaults`, or use
-  **Setup** (`g`, then `c`, [Check two assistants](../setup/README.md)).
-- **Local identities are self-reported**: in local mode (`identity_trust: local`),
+  to inspect its own `server.chain`, `server.vaults` and `server.write_vaults`. For
+  local connections, use **Setup** (`g`, then `c`, [Check two assistants](../setup/README.md)).
+- **Local identities are self-reported.** In local mode (`identity_trust: local`),
   a matching version or local CLI check does not authenticate a remote or delegated
   caller.
-- **Missing observations are not negative results**: if `status` fails to load or
-  refresh, or if the server truncates part of the response (`cut: true`), affected
-  tasks show **Unconfirmed** rather than ready or blocked. Zero visible notes
-  (`vault.notes = 0`) is also flagged as a caveat because notes may still be indexing
-  or live in vaults outside this connection’s read reach.
-- **Preserve access boundaries**: never broaden vault permissions, share credentials
+- **Check for missing observations.** If either a
+  manual or automatic `status` refresh fails, if live `status` conflicts with the
+  cached sign-in identity or trust, or if the server truncates part of the response
+  (`cut: true`), affected tasks show **Unconfirmed**.
+  Zero visible notes (`vault.notes = 0`) is also flagged as a caveat because notes may
+  still be indexing or live in vaults outside this connection’s read reach.
+- **Preserve access boundaries.** Never broaden vault permissions, share credentials
   or copy private notes into `team/*` or `org` vaults to clear a warning. When
-  `server.write_vaults[0]` is a personal vault, pass the intended shared vault
-  explicitly when saving a shared decision.
+  inspecting skipped symlinks or unreadable entries, verify ownership and intended
+  audience before copying anything into a shared vault. When `server.write_vaults[0]`
+  is a personal vault, pass the intended shared vault explicitly when saving a shared
+  decision.
 
 ## Check a paragraph missing from Search
 
@@ -53,7 +65,8 @@ underlying status field and links to a safe next check (the matching Status card
    phrase from one line. Match the capitalization and spaces.
 3. Choose **Check phrase**. Compare the line numbers with the original Markdown.
    After a recent edit, wait for the index to catch up and choose **Check phrase**
-   again. Refresh updates the Status counts only.
+   again. **Refresh** updates status without repeating a phrase search. A change
+   in readable vaults clears the form. Reload the page to update sign-in permissions.
 
 Try the [manual edits example](../../../eval/manual_edits/README.md). With
 `marigold`, the source at `sources/stall.md` has text hits on lines 6, 10 and 11.

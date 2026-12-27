@@ -109,12 +109,20 @@ export function ReadinessSummary({ report }: { report: ReadinessReport }) {
       <div className="space-y-1 text-sm">
         <div className="flex flex-wrap items-center gap-2 text-fg">
           <span>
-            Observed on this connection as{' '}
-            <code className="font-mono text-mono text-fg">{scope.actor}</code>
-            {scope.chain.length > 1 ? ` (acting for ${scope.chain.slice(0, -1).join(' › ')})` : ''}
+            {scope.identityConflict ? (
+              'Caller identity unconfirmed on this connection'
+            ) : (
+              <>
+                Observed on this connection as{' '}
+                <code className="font-mono text-mono text-fg">{scope.actor}</code>
+                {scope.chain.length > 1
+                  ? ` (acting for ${scope.chain.slice(0, -1).join(' › ')})`
+                  : ''}
+              </>
+            )}
           </span>
           <span className="rounded-full bg-surface-2 px-2 py-0 text-xs text-fg-muted">
-            {scope.mode === 'local' ? 'local' : 'hosted'} · identity: {scope.identityTrust}
+            {scope.mode === 'local' ? 'local' : 'hosted'} · sign-in identity: {scope.identityTrust}
           </span>
           {scope.refreshing ? (
             <span role="status" className="text-xs text-fg-muted">
@@ -122,6 +130,9 @@ export function ReadinessSummary({ report }: { report: ReadinessReport }) {
             </span>
           ) : null}
         </div>
+        {scope.identityConflict ? (
+          <p className="max-w-prose text-warning">{scope.identityConflict}</p>
+        ) : null}
         <p className="max-w-prose text-fg-muted">
           {scope.limitation}{' '}
           <Link to="/setup" className={LINK_CLASS}>

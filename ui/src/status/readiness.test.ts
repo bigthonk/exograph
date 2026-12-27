@@ -100,6 +100,7 @@ describe('readiness helpers', () => {
     });
     expect(report.scope.statusState).toBe('ready');
     expect(report.scope.refreshing).toBe(false);
+    expect(report.scope.identityConflict).toBeUndefined();
     expect(report.scope.limitation).toMatch(/Another assistant/);
     expect(report.tasks.map((t) => [t.id, t.state, t.warnings.length])).toEqual([
       ['read-notes', 'ready', 0],
@@ -137,6 +138,7 @@ describe('readiness helpers', () => {
     expect(taskById(localReport.tasks, 'save-shared-decision').state).toBe('ready');
     const pins = taskById(localReport.tasks, 'check-code-pins');
     expect(pins.state).toBe('blocked');
+    expect(pins.summary).toContain('0 repositories are configured');
     expect(pins.warnings).toHaveLength(1);
     expect(pins.warnings[0]).toMatchObject({
       category: 'not-configured',
@@ -206,6 +208,7 @@ describe('readiness helpers', () => {
       'check-code-pins',
     );
     expect(blockedPins.state).toBe('blocked');
+    expect(blockedPins.summary).toContain('no indexed commits yet');
     expect(blockedPins.warnings.map((w) => w.field)).toEqual([
       'repos[].indexed',
       'repos[].sync_error',
@@ -234,9 +237,10 @@ describe('readiness helpers', () => {
       }).tasks,
       'check-code-pins',
     );
-    expect(caveatPins.state).toBe('caveats');
+    expect(caveatPins.state).toBe('unconfirmed');
     expect(caveatPins.warnings.map((w) => [w.category, w.field])).toEqual([
       ['missing-observation', 'repos[].lag_seconds'],
+      ['missing-observation', 'repos'],
       ['missing-observation', 'repos[].skipped'],
       ['stale-data', 'vault.drifted'],
     ]);
@@ -269,11 +273,14 @@ describe('readiness helpers', () => {
       ['integrity', 'vault.defects'],
       ['missing-observation', 'vault.notes'],
     ]);
+    // Boundary-preserving symlink guidance checks ownership and audience before copying.
+    expect(notes.warnings[0]?.nextCheck).toContain(
+      'verify ownership and intended audience before copying any symlink target',
+    );
     expect(notes.warnings[0]?.links).toEqual([
       { kind: 'section', target: 'status-notes', label: 'Notes' },
       { kind: 'section', target: 'status-phrase-check', label: 'Phrase check' },
     ]);
-    // Rejected authors also warns on shared decision attribution.
     expect(
       taskById(report.tasks, 'save-shared-decision').warnings.some(
         (w) => w.field === 'vault.rejected_authors',
@@ -282,7 +289,6 @@ describe('readiness helpers', () => {
   });
 
   it('exercises no writable team vault across personal-only, org-only, read-only, and blind-write reach', () => {
-    // Personal-only write reach with read-only team vault -> blocked.
     const personalSession: Session = {
       ...READY_SESSION,
       vaults: { read: ['person/alice', 'team/platform'], write: ['person/alice'] },
@@ -309,7 +315,6 @@ describe('readiness helpers', () => {
     expect(personalTask.warnings[0]?.detail).toContain('No writable team or org vault');
     expect(personalTask.warnings[0]?.detail).toContain('team/platform');
 
-    // Org-only shared write (no team/* vault) -> caveats.
     const orgOnlySession: Session = {
       ...READY_SESSION,
       vaults: { read: ['person/alice', 'org'], write: ['person/alice', 'org'] },
@@ -338,7 +343,6 @@ describe('readiness helpers', () => {
       field: 'server.write_vaults',
     });
 
-    // Read-only caller -> blocked.
     const roSession: Session = {
       ...READY_SESSION,
       vaults: { read: ['team/platform'], write: [] },
@@ -357,9 +361,9 @@ describe('readiness helpers', () => {
       'save-shared-decision',
     );
     expect(roTask.state).toBe('blocked');
+    expect(roTask.summary).toContain('no write access');
     expect(roTask.scopeFact).toContain('Actual write reach: none');
 
-    // Blind-write team vault + failed_commits -> caveats.
     const blindSession: Session = {
       ...READY_SESSION,
       vaults: { read: ['person/alice'], write: ['team/blind'] },
@@ -388,7 +392,6 @@ describe('readiness helpers', () => {
   it('exercises failed status refresh as missing observation rather than ready or negative', () => {
     const failed = evaluateReadiness({
       session: READY_SESSION,
-      // Even if a caller passes an earlier status alongside an error, error takes precedence.
       status: READY_STATUS,
       loading: false,
       error: new ApiError(0, 'network', 'connection reset'),
@@ -425,7 +428,85 @@ describe('readiness helpers', () => {
     expect(brokenConfig.tasks[0].warnings[0]?.detail).toContain('exograph.toml');
   });
 
-  it('distinguishes truncated responses from confirmed negative results', () => {
+  it('treats identity chain, trust, and author conflicts as unconfirmed for all tasks', () => {
+    // Delegation-chain switch: session is Alice, status reports Bob with Bob's vaults.
+    const chainConflict = evaluateReadiness({
+      session: READY_SESSION,
+      status: {
+        ...READY_STATUS,
+        server: {
+          ...READY_STATUS.server,
+          chain: ['person:bob'],
+          vaults: ['person/bob', 'team/ops'],
+          write_vaults: ['person/bob', 'team/ops'],
+        },
+      },
+      loading: false,
+      error: undefined,
+    });
+    expect(chainConflict.scope.identityConflict).toContain('person:alice');
+    expect(chainConflict.scope.identityConflict).toContain('person:bob');
+    expect(chainConflict.tasks.map((t) => t.state)).toEqual([
+      'unconfirmed',
+      'unconfirmed',
+      'unconfirmed',
+    ]);
+    for (const task of chainConflict.tasks) {
+      expect(task.warnings[0]?.field).toBe('server.chain');
+      expect(task.scopeFact).not.toContain('team/ops');
+      expect(task.scopeFact).toContain('Caller identity conflicts');
+    }
+
+    // Empty session chain still catches mismatched actor in status.server.chain.
+    const emptyChainConflict = evaluateReadiness({
+      session: { ...READY_SESSION, caller: { ...READY_SESSION.caller, chain: [] } },
+      status: {
+        ...READY_STATUS,
+        server: { ...READY_STATUS.server, chain: ['person:bob'] },
+      },
+      loading: false,
+      error: undefined,
+    });
+    expect(emptyChainConflict.tasks.every((t) => t.state === 'unconfirmed')).toBe(true);
+
+    // Authentication trust change: session credential vs status local.
+    const trustConflict = evaluateReadiness({
+      session: READY_SESSION,
+      status: {
+        ...READY_STATUS,
+        server: { ...READY_STATUS.server, identity_trust: 'local' },
+      },
+      loading: false,
+      error: undefined,
+    });
+    expect(trustConflict.scope.identityConflict).toContain('credential');
+    expect(trustConflict.scope.identityConflict).toContain('local');
+    expect(trustConflict.tasks.every((t) => t.state === 'unconfirmed')).toBe(true);
+    expect(trustConflict.tasks[0].warnings[0]?.field).toBe('server.identity_trust');
+
+    // Status author mismatch.
+    const authorConflict = evaluateReadiness({
+      session: READY_SESSION,
+      status: {
+        ...READY_STATUS,
+        author: {
+          id: '1234abcd',
+          kind: 'human',
+          actor: 'person:bob',
+          chain: ['person:bob'],
+          owners: {},
+          identity_trust: 'credential',
+          origin: 'record',
+        },
+      },
+      loading: false,
+      error: undefined,
+    });
+    expect(authorConflict.tasks.every((t) => t.state === 'unconfirmed')).toBe(true);
+    expect(authorConflict.tasks[2].warnings[0]?.field).toBe('author');
+  });
+
+  it('suppresses definitive negative facts when responses are truncated', () => {
     const truncatedZero: StatusResult = {
       ...READY_STATUS,
       server: { ...READY_STATUS.server, vaults: [], write_vaults: [], cut: true },
@@ -439,15 +520,145 @@ describe('readiness helpers', () => {
       loading: false,
       error: undefined,
     });
-    // Truncated empties must be unconfirmed, NEVER falsely blocked or ready.
     expect(report.tasks.map((t) => t.state)).toEqual(['unconfirmed', 'unconfirmed', 'unconfirmed']);
-    expect(taskById(report.tasks, 'read-notes').warnings[0]?.category).toBe('missing-observation');
-    expect(taskById(report.tasks, 'check-code-pins').warnings[0]?.field).toContain(
-      'status.totals.cut',
-    );
+    const text = report.tasks.map((t) => `${t.summary} ${t.scopeFact}`).join(' ');
+    expect(text).not.toContain('0 readable vaults');
+    expect(text).not.toContain('0 configured repositories');
+    expect(text).not.toContain('Actual write reach: none');
+    expect(text).not.toContain('0 indexed notes');
+    expect(taskById(report.tasks, 'read-notes').scopeFact).toContain('unconfirmed');
+    expect(taskById(report.tasks, 'check-code-pins').scopeFact).toContain('unconfirmed');
+    expect(taskById(report.tasks, 'save-shared-decision').scopeFact).toContain('unconfirmed');
   });
 
-  it('flags session-vs-status drift and code-only callers cleanly', () => {
+  it.each([
+    [
+      'session.cut with missing tools',
+      { ...READY_SESSION, tools: [], cut: true },
+      READY_STATUS,
+      ['unconfirmed', 'unconfirmed', 'unconfirmed'],
+    ],
+    [
+      'session.caller.cut',
+      { ...READY_SESSION, caller: { ...READY_SESSION.caller, cut: true } },
+      READY_STATUS,
+      ['unconfirmed', 'unconfirmed', 'unconfirmed'],
+    ],
+    [
+      'status.server.cut with empty vaults',
+      READY_SESSION,
+      { ...READY_STATUS, server: { ...READY_STATUS.server, vaults: [], cut: true } },
+      ['unconfirmed', 'unconfirmed', 'unconfirmed'],
+    ],
+    [
+      'status.totals.cut',
+      READY_SESSION,
+      { ...READY_STATUS, totals: { ...READY_STATUS.totals, cut: true } },
+      ['ready', 'unconfirmed', 'ready'],
+    ],
+    [
+      'repos[].skipped.cut',
+      READY_SESSION,
+      {
+        ...READY_STATUS,
+        repos: [
+          {
+            repo: 'acme/payments',
+            ref: 'main',
+            indexed: 'a'.repeat(40),
+            lag_seconds: 0,
+            skipped: { binary: 0, oversize: 0, not_utf8: 0, cut: true },
+          },
+        ],
+      },
+      ['ready', 'unconfirmed', 'ready'],
+    ],
+    [
+      'status.vault.skipped.cut',
+      READY_SESSION,
+      {
+        ...READY_STATUS,
+        vault: {
+          ...READY_STATUS.vault,
+          skipped: { ...READY_STATUS.vault.skipped, cut: true },
+        },
+      },
+      ['unconfirmed', 'ready', 'ready'],
+    ],
+    [
+      'status.author.cut',
+      READY_SESSION,
+      {
+        ...READY_STATUS,
+        author: {
+          id: '1234abcd',
+          kind: 'human',
+          actor: 'person:alice',
+          chain: ['person:alice'],
+          owners: {},
+          identity_trust: 'credential',
+          origin: 'record',
+          cut: true,
+        },
+      },
+      ['ready', 'ready', 'unconfirmed'],
+    ],
+    [
+      'session.vaults.cut',
+      { ...READY_SESSION, vaults: { ...READY_SESSION.vaults, cut: true } },
+      READY_STATUS,
+      ['unconfirmed', 'unconfirmed', 'unconfirmed'],
+    ],
+  ] satisfies [string, Session, StatusResult, string[]][])(
+    'handles each truncation flag independently: %s',
+    (_, session, status, expectedStates) => {
+      const report = evaluateReadiness({
+        session,
+        status,
+        loading: false,
+        error: undefined,
+      });
+      expect(report.tasks.map((t) => t.state)).toEqual([...expectedStates]);
+    },
+  );
+
+  it('names the exact missing tool in blocked summaries instead of blaming vaults or repos', () => {
+    const withoutSearch = evaluateReadiness({
+      session: { ...READY_SESSION, tools: TOOLS.filter((t) => t !== 'search') },
+      status: READY_STATUS,
+      loading: false,
+      error: undefined,
+    });
+    const notes = taskById(withoutSearch.tasks, 'read-notes');
+    expect(notes.state).toBe('blocked');
+    expect(notes.summary).toContain('search');
+    expect(notes.summary).not.toContain('cannot read notes from any vault');
+
+    const withoutLinks = evaluateReadiness({
+      session: { ...READY_SESSION, tools: TOOLS.filter((t) => t !== 'links') },
+      status: READY_STATUS,
+      loading: false,
+      error: undefined,
+    });
+    const pins = taskById(withoutLinks.tasks, 'check-code-pins');
+    expect(pins.state).toBe('blocked');
+    expect(pins.summary).toContain('links');
+    expect(pins.summary).not.toContain('0 repositories');
+    expect(pins.summary).not.toContain('no indexed');
+
+    const withoutWrite = evaluateReadiness({
+      session: { ...READY_SESSION, tools: TOOLS.filter((t) => t !== 'note_append') },
+      status: READY_STATUS,
+      loading: false,
+      error: undefined,
+    });
+    const save = taskById(withoutWrite.tasks, 'save-shared-decision');
+    expect(save.state).toBe('blocked');
+    expect(save.summary).toContain('note_append');
+    expect(save.summary).not.toContain('any team or org vault');
+  });
+
+  it('flags session-vs-status vault drift and code-only callers cleanly', () => {
     const codeOnlySession: Session = {
       ...READY_SESSION,
       vaults: { read: [], write: [] },
@@ -486,6 +697,17 @@ describe('readiness helpers', () => {
     expect(taskById(drifted.tasks, 'save-shared-decision').warnings[0]?.field).toBe(
       'server.write_vaults',
     );
+  });
+
+  it('requires repository rows before claiming code pins are current', () => {
+    const report = evaluateReadiness({
+      session: READY_SESSION,
+      status: { ...READY_STATUS, repos: [] },
+      loading: false,
+      error: undefined,
+    });
+    expect(report.tasks[1].state).toBe('unconfirmed');
+    expect(report.tasks[1].warnings[0]?.field).toBe('repos');
   });
 
   it('tracks initial loading vs in-flight refresh', () => {
