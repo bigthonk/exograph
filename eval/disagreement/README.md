@@ -5,7 +5,8 @@ who says so and which earlier claims have been replaced? The
 [owner's decision](../../docs/decisions/2026-12-05-access-audit-sso-stay-open.md#decision-4-conflicting-facts)
 keeps both current claims visible until a writer explicitly replaces one.
 
-From the repository root, with Python 3 and the portable Rust build:
+From the repository root, with Python 3 (3.9+ for the staffing exercise)
+and the portable Rust build:
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph &&
@@ -62,3 +63,61 @@ literal times in a fixed sentence form and treats an endorsement as a review.
 It cannot detect disagreement in general prose. The server makes no choice
 between claims. Write sessions, ranking at scale and model reasoning are
 outside this evaluation.
+
+## Who adopted Cedar's 14:00 staffing correction?
+
+After the checks above, run the [decision policy](../../examples/decision-policy/README.md)
+exercise from the repository root with Python 3.9+ and the same portable binary.
+The last command is a negative control and should exit 1.
+
+```sh
+binary=rattle/rust/target/debug/exograph
+python3 eval/disagreement/test_attribution.py -v
+python3 eval/disagreement/attribution.py --binary "$binary"
+python3 eval/disagreement/attribution.py --binary "$binary" --answer-only
+```
+
+Wren recommends staffing through 14:00. Each attempted choice uses the
+same option and rationale as that recommendation. The editor's label is
+the same in the independent and self-approval cases. Only ownership changes.
+
+| Evidence | Reviewer route | Action |
+| --- | --- | --- |
+| Independent editor submits the choice | eligible | adopted for the draft |
+| Editor and Wren both belong to Ben | ineligible | pending |
+| Independent editor available, recommendation only | eligible | pending |
+| Agent submits a publication choice | human_required | pending |
+| A later correction says the 14:00 report concerned another ferry | reconsider | reconsider |
+
+The runner repeats the existing search, read, links and index rebuild
+checks with the original names and again with renamed authors. It adapts
+the public Cedar case by source message so the new line IDs and endorsement
+link travel together. For each row it also removes the editor's owner
+mapping by setting it to null. All ten missing-owner runs must return
+`hold`. Unknown ownership cannot establish either independence or self-approval.
+
+Each [staffing reader](staffing.py) starts in a fresh process and temporary
+home with only the checked Cedar answer, policy, case, recommendation and
+optional choice on stdin. It calls the offline policy command. The parent
+scores three fields separately against the fixture and the table above.
+
+- **Eligibility** requires the route and reason, reviewer and owner mapping
+  for the reviewer and every participant.
+- **Action** identifies who recommended and who submitted a choice, if anyone.
+  Adoption also needs the decision maker, owner, scope, option and rationale.
+- **Disagreement** retains the disputed timetable. Cite Wren's report (m6)
+  in support and both Reed's report (m5) and Lark's endorsement (m7) in
+  dissent, with exact authors, lines, sources and links. Without adoption
+  these are the sides of the recommendation.
+
+On the portable build the scripted reader scored 20/20 on each field.
+Giving only 14:00 scored 0/20 on each, even for the adopted draft. Exit 0
+requires all three scores to be perfect. A mismatch exits 1. An incomplete
+run, such as a missing binary, failed retrieval or malformed answer with
+unexpected top-level fields, exits 2.
+
+This uses one synthetic `org` view. It accepts no live report or credentials.
+Keep restricted evidence out and never combine readers' views to fill gaps.
+The policy example relies on self-reported identities. This checks neither
+real authority nor human presence, model reasoning or publication. The
+draft choice changes no observation and establishes no sailing time.

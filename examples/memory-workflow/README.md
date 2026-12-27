@@ -15,15 +15,15 @@ supports.
    exograph init --root ~/exograph --name alice --no-clients
    ```
 
-   Without `--no-clients`, `init` also registers the clients it finds. Do that only if
-   Codex has no `exograph` server yet: 0.179.0 replaces one of that name without asking,
-   and `init` does not look first.
+   Without `--no-clients`, `init` also registers the clients it finds. Check existing
+   registrations first. Since 0.2.0, `init` leaves an existing Codex entry in place.
 2. **Register the server by hand** in [Codex](clients/codex.md),
    [Claude Code](clients/claude-code.md) or [Cursor](clients/cursor.md). Look at the
    `--root` of the entry afterwards: `status` tells an assistant who it is, not which
    folder it is connected to.
-3. **Give the client the instructions.** Copy WORKFLOW.md into the project's `AGENTS.md`.
-   Each client's page says what else it reads.
+3. **Choose instructions.** For [Codex](clients/codex.md), choose connection only,
+   ask before saving or private project capture. Otherwise copy WORKFLOW.md into
+   the project's `AGENTS.md`. Use one policy at a time.
 4. **Try it.** In a new session ask: *What does Exograph hold about Juniper?* On an empty
    memory the honest answer is that nothing is recorded. Then say: *Remember in Exograph:
    the Juniper rehearsal is on Tuesday.* The assistant should name the vault, the note and
@@ -65,12 +65,110 @@ The answers, and the whole text of every note and source in the vaults, are comp
 script.json expects. The files are read directly, not through the server. The author ids
 and days it stamps are left out, and so are its own records under `.exograph/`.
 
+## Check a private project after a switch
+
+An old instruction and a fresh server can agree on the caller and every grant
+while referring to different memories. Follow the [project check](WORKFLOW.md#check-private-project-memory-including-after-a-switch)
+even if registration appears unchanged. For [managed Codex instructions](clients/codex.md)
+keep using the installed `verify` command and the check of the live session.
+If you cannot establish the root behind the instruction, stop.
+
+For the Python replay client, pass `Project` explicitly. Supply the visible
+policy separately from the user's intended destination. Never fill missing
+policy fields from the launch. In a real session the binary and caller flags
+come from the trusted launch. To try the check with invented data, run this
+in Python from `examples/memory-workflow` after the build above. The example
+sets up a disposable root and uses an alias in the instruction.
+
+```python
+import json, os, tempfile
+from pathlib import Path
+from replay import Client, Project, find_binary, seed
+
+binary = find_binary(os.environ.get("EXOGRAPH_BINARY"))
+script = json.loads(Path("script.json").read_text())
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp).resolve()
+    seed(binary, home / "current", script["memory"])
+    (home / "alias").symlink_to(home / "current", target_is_directory=True)
+    policy = dict(mode="ask", root=home / "alias",
+                  chain=["person:alice", "agent:alice-assistant"],
+                  vault="person/alice", note="projects/juniper-tasks.md")
+    project = Project(policy, home / "current", "person/alice", "projects/juniper-tasks.md")
+    chain = ["person:alice", "agent:alice-assistant"]
+    with Client(binary, home / "current", chain, project=project) as client:
+        client.identify(chain)
+        answer = client.answer("Juniper rollback rehearsal")
+        draft = dict(script["remember"][0], vault="person/alice", asked=False)
+        print(client.remember(draft)["outcome"])  # proposed
+```
+
+`connection-only` skips automated project lookup and capture. An explicitly
+requested manual lookup remains available through the ordinary workflow.
+Both `ask` and `private` require an explicit vault and note on the draft.
+The manual replay still requires `asked=True` for an
+approved draft. It never infers approval from a policy name. Keep the normal
+approval and evidence checks. A `Stop` means skip the operation. Only an empty
+answer with `complete=True` supports saying nothing was found in that vault.
+
+This checks supplied values in a local session the replay starts itself. It
+does not parse prose, inspect a running editor, edit settings or enable CLI
+fallback. Starting the server may update its index. The filesystem limits
+below apply, including changes made before launch that leave no evidence.
+Omit `project` only for the ordinary manual workflow without a project policy.
+
+Run `python3 examples/memory-workflow/replay_test.py -k test_project` with the
+binary built above. Disposable homes exercise stale roots, an alias, a changed
+private target and fresh recall after explicit correction.
+
+## Recover a closed local connection
+
+Use the [interruption steps](WORKFLOW.md#if-the-connection-closes-mid-task) with the
+manual workflow. Decide before the task whether to allow local fallback. Verify the
+actual running registration first. If you only know what a new session would launch,
+reconnect and start over. Keep approvals on. If the CLI cannot honor them, stop.
+
+For example, the equivalent status check for the Codex registration is
+
+```sh
+/path/to/exograph call --root /path/to/root --as agent:codex --for person:alice status
+```
+
+Use your verified paths and caller. Keep the same flags for each call. Replace
+`status` with the tool name followed by its JSON arguments. Arguments can be visible
+to other processes and shell history. Use only in a trusted local environment where
+that is acceptable. Never paste tokens, private data or configuration into a report.
+
+The replay knows the launch because it starts the process. Its task opts in with
+`Client(binary, root, chain, fallback_root=root)` and calls `identify(chain)` before
+any work. Omitting `fallback_root` disables recovery. It compares canonical paths and
+device and inode numbers, then checks local status before each fallback operation.
+This assumes a trusted executable and stable local filesystem and configuration.
+It cannot detect every in-place change or protect against concurrent path swaps.
+The one-shot CLI needs a usable index. If the first server closed before it created
+one, report that the memory is unavailable and restart the verified server.
+The replay does not inspect a live editor, change registration, recover across
+sessions or switch from hosted credentials to local access.
+
+Run the interruption tests alone with
+
+```sh
+python3 examples/memory-workflow/replay_test.py -k recovery
+```
+
+They use disposable homes and two roots with identical grants, placing the decoy
+in `EXOGRAPH_ROOT`. One test kills stdio before search. Another discards a successful
+append reply and checks the line ID from a fresh process, one copy on disk and no
+change to the decoy's notes. A missing or ambiguous save gets no automatic retry.
+The simulation covers the synthetic single-observation writes in `script.json`.
+A real client or model following these instructions remains unverified.
+
 ## Tested and simulated
 
 | Client | How far it was tried |
 |---|---|
 | `replay.py` | **Simulated.** Fixed rules, no model: it matches words, and checks a source by looking for words the script says are there. It uses the real server over stdio. In its output `agent:codex` and `agent:claude-code` are only names |
-| Codex 0.179.0, Linux | **Registration only**: added, inspected and removed with the commands on its page, 2026-12-23. No session was run with these instructions |
+| Codex 0.179.0, Linux | [Registration and prompt visibility](../../eval/codex_workflow/README.md). Model behavior unverified |
 | Claude Code 2.1.354, Linux | **Registration only**, as for Codex |
 | Cursor | **Not run.** Its page follows the published documentation |
 | Any client on macOS | **Not run** |

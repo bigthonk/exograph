@@ -12,11 +12,41 @@ spacing and code anchors. **Possible overlap** means the lines share
 words. They may agree, disagree or concern different things. Compare
 amounts, dates and context yourself.
 
-Each result cites its vault, note and line ID. **Open decision** expands
-the original line, author and provenance in place. Edit the draft and
-check again, cancel, or continue with **Save** or **Append**. The check
-never merges lines or writes anything. The destination note's existing
-checks still apply.
+Each result cites its vault, note and line ID. Select **Open decision**
+to compare the original line, author and provenance with your draft.
+The comparison shows the search snapshot, with citations for corrections.
+Press **Escape** or choose **Back to draft** to return to the text and
+selection you left. The topic or note, vault, sources and other fields stay
+in the form. Run **Check related decisions** again for a fresh search.
+
+On return, **Save** or **Append** waits while the app checks your access
+and reads the destination again. If the note changed, review **What
+changed** and select **Keep this destination** or choose another. If an
+existing note is missing, inaccessible or points somewhere else, check the
+path and permissions and try again. A new note can still be created at an
+unused path.
+
+## If the compared decision changes
+
+**Save** and **Append** recheck the last decision you opened, even after
+edits to your draft or a change of category. Searching alone selects
+nothing. Opening another result replaces the selection.
+
+- If someone corrected the decision, **Updated comparison** shows the
+  reviewed line, the new replacement information and your unsaved text.
+  Read them together and choose **Use updated comparison**.
+- If the original line ID is gone from the readable note, choose
+  **Continue without this comparison** to release that selection. An edit
+  by hand can change the ID. Search again to find the new wording.
+- If the app cannot verify access or read the required details, it keeps
+  your draft. Check access and try saving again. A missing or inaccessible
+  note cannot establish whether a decision was withdrawn.
+
+Comparison and confirmation never write. Use **Save** or **Append** again
+to submit the draft. Each attempt checks the selected decision again.
+
+The draft stays in the open form for this signed-in person. Closing the
+form, switching callers, signing out or reloading the page discards it.
 
 ## Limits
 
@@ -35,7 +65,27 @@ checks still apply.
 - Corrections are filed as `supersedes`. When an original decision matches,
   the check cites up to three replacements in its vault and marks a known
   future start date. It does not search the corrections themselves. Check
-  the cited line in the Inspector for the new wording.
+  the cited line in the Inspector for the new wording. The save check
+  compares the original line and all its direct replacement IDs. A result
+  missing replacement details cannot be opened. The check ignores unrelated
+  edits to the note and shows up to three direct corrections, new ones first.
+  Follow further corrections in the Inspector.
+- The check and the write are separate requests. A correction can still
+  arrive between them. Only the destination has a checksum enforced
+  by the write itself.
 - An incomplete check, timeout or error leaves the draft available. Try
   again with the same button. Even a completed check with no close matches
   cannot establish that the decision is unique.
+
+## Narrow-screen keyboard check
+
+After `ui/scripts/check-web.sh checks`, run this from the repository root
+with the same Chromium installation. It uses temporary local and hosted
+roots. A second session edits the destination, then corrects the compared
+decision from a third note. The check covers focus, selection and one deliberate
+append after renewed review at 360 × 740.
+
+```sh
+EXOGRAPH_BIN="$PWD/target/portable/$(rustc --print host-tuple)/debug/exograph" \
+  node --experimental-strip-types ui/src/compose/decision-keyboard.mjs
+```

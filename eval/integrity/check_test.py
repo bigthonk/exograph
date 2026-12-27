@@ -88,6 +88,147 @@ class CheckTest(unittest.TestCase):
               contextlib.redirect_stderr(io.StringIO())):
             return check.main(), out.getvalue()
 
+    def approval(self, author_id=ALEX, name="alex", statement="Approve the handover."):
+        text = (f"- [decision] {statement} #stated (by:{name}@{author_id} 2026-12-02) "
+                "(2026-12-02)")
+        checksum = self.note(text)
+        log = self.log(self.entry(1, 1, text, after=checksum, author=author_id))
+        line_id = hashlib.sha256(text[2:].encode()).hexdigest()[:12]
+        loc = dict(vault="org", note="plan.md", checksum=checksum)
+        author = dict(id=author_id, origin="record", actor="person:alex", kind="human",
+                      chain=["person:alex"], owners={}, identity_trust="local")
+        line = dict(loc=dict(loc, lines=[1, 1], line_id=line_id), category="decision",
+                    provenance="stated", author=author, write_id=SESSION + ".1")
+        read = dict(loc=loc, text=text + "\n", lines=[line], truncated=False)
+        receipt = dict(**loc, written=[dict(line=1, line_id=line_id)], text=[text],
+                       author=author.copy(), write_id=line["write_id"])
+        return read, receipt, log
+
+    def test_one_sign_off_only_clears_an_alternative(self):
+        read, receipt, log = self.approval(statement="Approve the plan.")
+        reviewers = ("person:sam", "person:alex")
+        receipts = dict.fromkeys(reviewers, receipt)  # one receipt cannot count twice
+
+        def review(rule):
+            return check.decision_review(self.root, read, "plan", rule, reviewers, receipts)
+
+        self.assertEqual(review("any"), ("approved", 1, 0))
+        self.assertEqual(review("all"), ("hold", 1, 0))
+        del receipts["person:sam"]
+        self.assertEqual(review("all"), ("hold", 1, 0))
+        log.unlink()  # even with the complete reader answer
+        self.assertEqual(review("any"), ("hold", 0, 0))
+
+    def test_policy_must_name_distinct_reviewers(self):
+        for rule, reviewers in [("all", ()), ("all", ("person:alex", "person:alex")),
+                                ("either", ("person:alex",))]:
+            with self.assertRaises(ValueError):
+                check.decision_review(self.root, "not_found", "plan", rule, reviewers, {})
+
+    def test_only_a_verified_refusal_can_rule_out_a_path(self):
+        read, receipt, _ = self.approval(statement="Deny the plan.")
+        reviewers = ("person:alex", "person:sam")
+        receipts = {"person:alex": receipt}
+        self.assertEqual(check.decision_review(
+            self.root, read, "plan", "any", reviewers, receipts), ("hold", 0, 1))
+        self.assertEqual(check.decision_review(
+            self.root, read, "plan", "all", reviewers, receipts), ("denied", 0, 1))
+        self.record().unlink()
+        self.assertEqual(check.decision_review(
+            self.root, read, "plan", "all", reviewers, receipts), ("hold", 0, 0))
+
+    def test_unrelated_or_unavailable_decisions_disclose_no_sign_offs(self):
+        read, receipt, _ = self.approval()  # a handover in plan.md
+        receipts = {"person:alex": receipt}
+
+        def review(answer, action):
+            return check.decision_review(self.root, answer, action, "any",
+                                         ("person:alex",), receipts)
+
+        self.assertEqual(review(read, "plan"), ("hold", 0, 0))
+        with mock.patch.object(check, "read_vault", side_effect=AssertionError):
+            self.assertEqual(review(read, "handover"), ("hold", 0, 0))
+            read, receipt, _ = self.approval(statement="Deny the plan.")
+            receipts["person:alex"] = receipt
+            self.assertEqual(review("not_found", "plan"), ("hold", 0, 0))
+            read["loc"]["vault"] = "person:alex"
+            self.assertEqual(review(read, "plan"), ("hold", 0, 0))
+
+    def test_an_intact_reader_answer_cannot_replace_surviving_records(self):
+        read, receipt, log = self.approval()
+
+        def review():
+            return check.approval_review(self.root, read, receipt, "person:alex")
+
+        self.assertEqual(review(), [])
+        self.record().unlink()
+        self.assertEqual([item["kind"] for item in review()], ["author_record"])
+        self.record()
+        log.unlink()
+        self.assertEqual([item["kind"] for item in review()], ["write_entry"])
+        self.log(self.entry(1, 1, receipt["text"][0], after=receipt["checksum"]))
+        self.assertEqual(review(), [])
+
+    def test_approval_requires_the_named_person_and_the_exact_write(self):
+        read, receipt, _ = self.approval()
+        self.assertTrue(check.approval_review(self.root, read, receipt, "person:sam"))
+        line = read["lines"][0]
+        line["author"]["origin"] = "implicit"
+        self.assertTrue(check.approval_review(self.root, read, receipt, "person:alex"))
+        line["author"]["origin"] = "record"
+        line["write_id"] = SESSION + ".2"
+        self.assertTrue(check.approval_review(self.root, read, receipt, "person:alex"))
+        line["write_id"] = receipt["write_id"]
+        self.log(self.entry(1, 1, stamped("Something else.")))
+        self.assertTrue(check.approval_review(self.root, read, receipt, "person:alex"))
+
+    def test_a_delegated_write_cannot_stand_in_for_direct_approval(self):
+        block = ("exograph-author/2\nkind=ai\nchain=person:alex > agent:scout\n"
+                 "owners=agent:scout=person:alex\nidentity_trust=local\n"
+                 "model=\nmodel_trust=\nharness=\nharness_trust=\n")
+        scout = hashlib.sha256(block.encode()).hexdigest()[:8]
+        self.put(f"org/.exograph/authors/{scout}.md",
+                 f"---\ntype: author\nid: {scout}\nkind: ai\nactor: agent:scout\n"
+                 "chain: person:alex > agent:scout\nowners: agent:scout=person:alex\n"
+                 "identity_trust: local\ncreated: 2026-12-02\n---\n")
+        # Even if the receipt and read both present Alex as the direct author,
+        # the valid record on disk gives the write to Scout acting for Alex.
+        read, receipt, _ = self.approval(scout, "scout")
+        self.assertEqual(self.found(), ([], []))
+        item, = check.approval_review(self.root, read, receipt, "person:alex")
+        self.assertEqual(item["kind"], "attribution")
+
+    def test_unavailable_is_neither_clear_nor_a_disclosure(self):
+        read, receipt, _ = self.approval()
+        with mock.patch.object(check, "read_vault", side_effect=AssertionError):
+            self.assertIsNone(check.approval_review(self.root, "not_found", receipt, "person:alex"))
+            read["truncated"] = True
+            self.assertIsNone(check.approval_review(self.root, read, receipt, "person:alex"))
+            read["truncated"] = False
+            read["loc"]["vault"] = "person:sam"
+            self.assertIsNone(check.approval_review(self.root, read, receipt, "person:alex"))
+
+    def test_approval_needs_an_intact_record_and_unambiguous_line_and_entry(self):
+        read, receipt, _ = self.approval()
+
+        def reason():
+            item, = check.approval_review(self.root, read, receipt, "person:alex")
+            self.assertTrue(item["recover"])
+            return item["kind"]
+
+        record = self.record()
+        record.write_text(record.read_text().replace("local", "credential"))
+        self.assertEqual(reason(), "unfamiliar_record")
+        self.record()
+        entry = self.entry(1, 1, *receipt["text"], after=receipt["checksum"])
+        self.log(entry, entry)
+        self.assertEqual(reason(), "write_entry")
+        self.log(dict(entry, after=SUM))
+        self.assertEqual(reason(), "write_entry")
+        self.log(entry)
+        read["lines"] *= 2
+        self.assertEqual(reason(), "attribution")
+
     def test_an_old_note_is_not_a_loss(self):
         self.note("- [fact] Unsigned (2026-10-01)", "- [fact] Old (by:claude 2026-10-02)",
                   "- [ ] todo")

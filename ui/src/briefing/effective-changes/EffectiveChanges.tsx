@@ -6,6 +6,7 @@ import type { RecapWindow } from '../../recap/window';
 import { evidenceHref } from '../links';
 import type { Loaded } from '../load';
 import type { LineRef } from '../memory';
+import { Upcoming } from '../upcoming/Upcoming';
 import { compare, type Change } from './compare';
 
 interface Props {
@@ -38,28 +39,31 @@ export function EffectiveChanges({
   activity,
   onOpen,
 }: Props) {
-  const { changes, inRecap, uncertain } = useMemo(
+  const { changes, inRecap, uncertain, upcoming, through } = useMemo(
     () => compare(project, checkpoint, today, activity),
     [project, checkpoint, today, activity],
+  );
+  const evidence = (change: Change) => (
+    <>
+      <Link
+        className={LINK}
+        to={evidenceHref({ vault: project.scope.vault, note: change.note, line: change.line })}
+        onClick={change.day > today ? undefined : () => onOpen(change)}
+      >
+        {excerpt(change.words)} · {change.title} #{change.line}
+      </Link>
+      {change.missingSource ? ' · Cited source unavailable' : null}
+    </>
   );
   const citation = (change: Change) => (
     <li key={JSON.stringify([change.note, change.line])} className="mt-1">
       <span className="font-medium tabular-nums">
         {change.active ? 'In effect from' : 'Stopped applying on'} {change.day}
       </span>{' '}
-      <Link
-        className={LINK}
-        to={evidenceHref({ vault: project.scope.vault, note: change.note, line: change.line })}
-        onClick={() => {
-          onOpen(change);
-        }}
-      >
-        {excerpt(change.words)} · {change.title} #{change.line}
-      </Link>
-      {change.missingSource ? ' · Cited source unavailable' : null}
+      {evidence(change)}
     </li>
   );
-  return (
+  const comparison = (
     <section
       aria-labelledby="briefing-effective"
       className="mb-4 rounded-lg border border-line bg-surface p-4 text-md text-fg wrap-anywhere"
@@ -99,5 +103,19 @@ export function EffectiveChanges({
         <p>No change in which stated decisions apply.</p>
       ) : null}
     </section>
+  );
+  return (
+    <>
+      {comparison}
+      <Upcoming
+        changes={upcoming}
+        today={today}
+        through={through}
+        empty={project.listed.length === 0}
+        incomplete={incomplete}
+        uncertain={uncertain}
+        evidence={evidence}
+      />
+    </>
   );
 }

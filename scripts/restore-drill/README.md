@@ -8,6 +8,9 @@ per observation and reader to verify whether the selected reader can still
 recover a particular observation, its author, write ID and supporting evidence.
 Neither script takes a destination or starts a server.
 
+If both copies have accepted writes since the restore,
+[compare their write histories](COMPARE.md) before reconciling them.
+
 ## Preflight before rehearsal
 
 Operators often receive extracted archives without proof that hosted writers

@@ -1,0 +1,132 @@
+"""Release handoff checks with the existing forge test reader and a real bare repository."""
+
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import forge_test as forge
+import release
+import run
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = patch.dict(os.environ, HOME=home.name)
+        env.start()
+        self.addCleanup(env.stop)
+        self.repo = os.path.join(home.name, "dispatch.git")
+        release.history(self.repo)
+        reader = forge.Identity()
+        self.readers = {
+            "sam": {"identity": reader.replay(forge.DISPATCH, forge.FIRST, forge.SECOND)},
+            "lee": {"identity": reader.replay(forge.DISPATCH)},
+        }
+        self.questions = forge.CASE["identity"]["questions"]
+        self.answers = self.readers["sam"]["identity"]["answers"]
+
+    def score(self):
+        return release.check(self.repo, forge.CASE, forge.EXPORTS, self.readers)
+
+    def test_same_review_different_releases(self):
+        report = self.score()
+        old, new = report["sam"]["dispatch-v1"], report["sam"]["dispatch-v2"]
+        legacy, missing = report["sam"]["dispatch-legacy"], report["sam"]["dispatch-unverified"]
+        self.assertEqual(old["review"]["quote"]["seconds"], 45)
+        self.assertEqual(old["review"]["upstream"]["seconds"], 30)
+        self.assertEqual(old["review"]["local"], {"status": "unrecorded"})
+        self.assertEqual(old["code"]["seconds"], 20)
+        self.assertEqual(new["review"], legacy["review"])
+        self.assertEqual(new["review"]["local"]["seconds"], 60)
+        self.assertEqual(new["change_in_history"], "present")
+        self.assertNotEqual(new["commit"], new["change"])
+        self.assertEqual(new["code"]["seconds"], 60)
+        self.assertEqual(legacy["change_in_history"], "absent")
+        self.assertEqual(report["review_only"]["rejected_by"], legacy["code"])
+        self.assertEqual(legacy["code"]["seconds"], 15)
+        self.assertEqual(missing["review"], new["review"])
+        self.assertIsNone(missing["commit"])
+        self.assertIsNone(missing["code"])
+        self.assertEqual(missing["change_in_history"], "unknown")
+        self.assertEqual(run.git_process(self.repo, "merge-base", new["commit"], legacy["commit"]).returncode, 1)
+
+    def test_the_change_is_the_override_not_the_release_commit(self):
+        change = release.CHANGE
+        self.assertIn("pull/14#issuecomment-2103", run.git(self.repo, "log", "-1", "--format=%s", change))
+        self.assertIn("return 20", run.git(self.repo, "show", change + "^:retry.py"))
+        self.assertIn("return 60", run.git(self.repo, "show", change + ":retry.py"))
+
+    def test_no_upstream_sources_for_lee(self):
+        lee = self.score()["lee"]
+        self.assertNotIn("team/webhooks", json.dumps(lee))
+        for row in lee.values():
+            self.assertEqual(row["review"]["status"], "unavailable")
+            self.assertNotIn("local", row["review"])
+        self.readers["lee"]["identity"]["answers"]["overridden"] = self.answers["overridden"]
+        with self.assertRaisesRegex(RuntimeError, "lee dispatch-v2"):
+            self.score()
+
+    def test_later_comment_cannot_answer_old_question(self):
+        self.answers["corrected"] = self.answers["overridden"]
+        with self.assertRaisesRegex(RuntimeError, "review.local"):
+            self.score()
+
+    def test_exact_citations_even_for_the_right_wait(self):
+        for field in ("vault", "note", "checksum"):
+            with self.subTest(field=field), patch.dict(self.answers["overridden"]["local"]["place"], {field: "wrong"}):
+                with self.assertRaisesRegex(RuntimeError, "review.local.place." + field):
+                    self.score()
+
+    def test_no_nearest_date_or_same_number_fallback(self):
+        for change in ({"quote": release.COPY.replace("dispatch", "webhooks")},
+                       {"as_of": "2026-03-03T11:00:00Z"}):
+            with patch.dict(self.questions["corrected"], change), self.assertRaisesRegex(RuntimeError, "dated question"):
+                self.score()
+
+    def test_missing_or_moved_tag_cannot_prove_absence(self):
+        ref = "refs/tags/dispatch-v1"
+        run.git(self.repo, "update-ref", "-d", ref)
+        # Even a same-named branch at the right commit is insufficient.
+        run.git(self.repo, "update-ref", "refs/heads/dispatch-v1", release.BUILDS["dispatch-v1"][1])
+        for target in (None, release.CHANGE):
+            if target:
+                run.git(self.repo, "update-ref", ref, target)
+            answer = release.answer(self.repo, "dispatch-v1", self.questions, self.answers)
+            self.assertEqual(answer["provenance"], "unknown")
+            self.assertEqual(answer["change_in_history"], "unknown")
+            self.assertIsNone(answer["code"])
+
+    def test_history_missing_but_the_tagged_file_is_readable(self):
+        commit = release.BUILDS["dispatch-v2"][1]
+        Path(self.repo, "shallow").write_text(commit + "\n", encoding="ascii")
+        result = release.artifact(self.repo, "dispatch-v2")
+        self.assertEqual(result["change_in_history"], "unknown")
+        self.assertEqual(result["code"]["seconds"], 60)
+
+    def test_missing_change_object_is_not_a_negative(self):
+        with patch.object(release, "CHANGE", "a" * 40):
+            result = release.answer(self.repo, "dispatch-legacy", self.questions, self.answers)
+        self.assertEqual(result["change_in_history"], "unknown")
+        self.assertEqual(result["code"]["seconds"], 15)
+
+    def test_revert_keeps_the_change_in_history(self):
+        tag = "dispatch-v2"
+        at, parent = release.BUILDS[tag]
+        original = run.git(self.repo, "rev-parse", "refs/tags/dispatch-v1^{tree}").strip()
+        revert = run.git(self.repo, "-c", "user.name=Sam", "-c", "user.email=sam@example.test",
+                         "commit-tree", original, "-p", parent, "-m", "Restore original interval").strip()
+        run.git(self.repo, "update-ref", "refs/tags/" + tag, revert)
+        with patch.dict(release.BUILDS, {tag: (at, revert)}):
+            result = release.answer(self.repo, tag, self.questions, self.answers)
+        self.assertEqual(result["change_in_history"], "present")
+        self.assertEqual(result["review"]["local"]["seconds"], 60)
+        self.assertEqual(result["code"]["seconds"], 20)
+        self.assertTrue(result["code"]["anchor"].endswith("@" + revert))
+
+
+if __name__ == "__main__":
+    unittest.main()

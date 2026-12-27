@@ -1,0 +1,5 @@
+date	status	vault	note	line	evidence
+2026-12-13	current	org	sources/operations.md	2	every Monday at noon
+2026-12-14	withdrawn	org	sources/operations.md	2	every Monday at noon
+2026-12-14	current	org	sources/rota-change.md	2	Effective 2026-12-14 the support rotation changes every Tuesday at noon
+2026-12-14	ambiguous	org	sources/rota-change.md	3	A Friday rotation was suggested for an unspecified team

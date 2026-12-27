@@ -1,5 +1,6 @@
 """Offline checks with the public eval/current fixture and a local portable binary."""
 
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -23,20 +24,26 @@ class Citations(unittest.TestCase):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.env = {"HOME": home.name, "PATH": os.environ["PATH"]}
+        if "TZ" in os.environ:
+            self.env["TZ"] = os.environ["TZ"]
         self.root = shutil.copytree(FIXTURE, Path(home.name) / "root")
         self.org = self.root / "vaults/org"
         self.caller = ["--root", self.root, "--as", "agent:reader", "--for", "person:alex"]
 
-    def loc(self, number, note="operations.md", vault="org"):
+    def line(self, number, note="operations.md", vault="org"):
         args = dict(vault=vault, note=note, lines=[number, number], verbosity="detailed")
         output = subprocess.check_output(
             [BINARY, "call", *self.caller, "read", json.dumps(args)], env=self.env
         )
-        return json.loads(output)["lines"][0]["loc"]
+        return json.loads(output)["lines"][0]
+
+    def loc(self, number, note="operations.md", vault="org"):
+        return self.line(number, note, vault)["loc"]
 
     def run_cli(self, raw, code, day="2026-03-01"):
+        date_args = [] if day is None else ["--on", day]
         job = subprocess.run(
-            [sys.executable, HERE / "verify.py", "--binary", BINARY, *self.caller, "--on", day],
+            [sys.executable, HERE / "verify.py", "--binary", BINARY, *self.caller, *date_args],
             input=raw, capture_output=True, env=self.env, timeout=15,
         )
         self.assertEqual(job.returncode, code, job)
@@ -44,7 +51,15 @@ class Citations(unittest.TestCase):
         body = json.loads(job.stdout)
         self.assertIs(body["ok"], code == 0)
         self.assertEqual(body["check"], "structure")
+        if code != 2:
+            self.assertEqual(body.keys(), {"ok", "check", "on", "results"})
+            if day is not None:
+                self.assertEqual(body["on"], day)
         return body
+
+    def check_one(self, loc, day, code, **result):
+        body = self.run_cli(json.dumps([loc]).encode(), code, day)
+        self.assertEqual(body["results"], [result])
 
     def check(self, locations, *expected, day="2026-03-01"):
         code = int(any(status != "verified" for status in expected))
@@ -92,10 +107,14 @@ class Citations(unittest.TestCase):
 
         for _ in range(2):
             before = snapshot()
-            self.check([old], "verified", day="2026-12-31")
-            future, = self.check([new], "invalid", day="2026-12-31")
-            self.assertEqual(future["effective"], [])
+            self.assertEqual(self.line(12)["superseded_by"], [new])
+            self.check_one(old, "2026-12-31", 0, status="verified")
+            self.check_one(new, "2026-12-31", 1, status="invalid",
+                           reason="not_effective", effective=[])
             self.check([old, new], "invalid", "verified", day="2027-01-01")
+            self.check_one(old, "2027-01-01", 1, status="invalid",
+                           reason="not_effective", effective=[new])
+            self.check_one(new, "2027-01-01", 0, status="verified")
             self.assertEqual(before, snapshot())
             if not (self.root / "index").exists():
                 subprocess.run([BINARY, "sync", "--no-fetch", "--root", self.root],
@@ -222,10 +241,56 @@ class Citations(unittest.TestCase):
         previous = self.loc(16)["line_id"]
         with (self.org / "operations.md").open("a") as f:
             f.write(f"- [supersedes] Update [[Operations#^{previous}]] #stated (2026-06)\n")
-        first = self.loc(16)
-        self.check([first], "verified", day="2026-05-31")
-        self.check([first], "incomplete", day="2026-06-01")
-        self.check([first], "invalid", day="2027-01-01")
+        first, replacement = self.loc(16), self.loc(17)
+        self.check_one(first, "2026-05-31", 0, status="verified")
+        self.check_one(first, "2026-06-01", 1, status="incomplete")
+        self.check_one(replacement, "2026-06-01", 0, status="verified")
+        self.check_one(first, "2027-01-01", 1, status="invalid",
+                       reason="not_effective", effective=[replacement])
+
+    def test_review_without_pointer(self):
+        categories = ("supersedes", "endorsed", "contradiction")
+        with (self.org / "operations.md").open("a") as f:
+            for category in categories:
+                f.write(f"- [{category}] Missing pointer #stated (2026-01-01)\n")
+        for number, category in enumerate(categories, 16):
+            with self.subTest(category=category):
+                review = self.line(number)
+                self.assertEqual(review["category"], category)
+                self.assertEqual(review["pointers"], [])
+                self.check_one(review["loc"], "2026-06-01", 1, status="incomplete")
+
+    def test_unresolved_endorsement(self):
+        target = self.loc(14)["line_id"]
+        with (self.org / "revisions.md").open("a") as f:
+            f.write(f"- [endorsed] Checked [[Operations#^{target}]] #stated (2026-06-01)\n")
+        endorsement = self.loc(11, "revisions.md")
+        self.check_one(endorsement, "2026-05-31", 1, status="invalid",
+                       reason="not_effective", effective=[])
+        self.check_one(endorsement, "2026-06-01", 0, status="verified")
+        # Change only the target line's ID, leaving the endorsement untouched.
+        note = self.org / "operations.md"
+        note.write_text(note.read_text().replace("at noon", "at one"))
+        review = self.line(11, "revisions.md")
+        self.assertEqual(review["loc"], endorsement)
+        self.assertEqual(review["pointers"], [
+            dict(type="endorses", target="Operations", line_id=target, resolved=False)
+        ])
+        self.check_one(endorsement, "2026-06-01", 1, status="incomplete")
+
+    def test_default_day_is_utc(self):
+        with (self.org / "operations.md").open("a") as f:
+            f.write("- [rule] Open daily #stated (2000-01-01)\n")
+        raw = json.dumps([self.loc(16)]).encode()
+        # Opposite local dates expose a local-time default at any hour.
+        for zone in ("UTC-14", "UTC+12"):
+            with self.subTest(zone=zone):
+                self.env["TZ"] = zone
+                before = datetime.now(timezone.utc).date().isoformat()
+                body = self.run_cli(raw, 0, day=None)
+                after = datetime.now(timezone.utc).date().isoformat()
+                self.assertIn(body["on"], (before, after))
+                self.assertEqual(body["results"], [{"status": "verified"}])
 
     def test_incomplete_reads(self):
         loc = self.loc(10)
@@ -295,6 +360,359 @@ class Citations(unittest.TestCase):
                        dict(checksum="bad"), dict(line_id="0"), dict(tool="note_append")]:
             self.run_cli(json.dumps([loc, dict(loc, **fields)]).encode(), 2)
         self.run_cli(json.dumps([loc]).encode(), 2, "2026-02-29")
+
+
+class CodeSupport(unittest.TestCase):
+    """The pins from eval/drift_review.md, with the mirror past the file move."""
+
+    @classmethod
+    def setUpClass(cls):
+        home = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(home.cleanup)
+        cls.env = dict(HOME=home.name, PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1")
+        demo = HERE.parents[1] / "demo/decision"
+        cls.root = shutil.copytree(demo / "root", Path(home.name) / "root")
+        with (cls.root / "exograph.toml").open("a") as config:
+            config.write('\n[agents.reader]\nkind = "ai"\nowner = "person:ines"\n')
+        expected = json.loads((demo / "expected.json").read_text())
+        cls.pin = expected["decision"]["anchor"]
+        cls.commits = {r["name"]: r["commit"] for r in expected["revisions"]}
+        mirror = cls.root / "mirrors/example.test/juniper/webhooks.git"
+        mirror.mkdir(parents=True)
+
+        def git(*args, **kwargs):
+            return subprocess.check_output(["git", "-C", mirror, *args], env=cls.env, **kwargs)
+
+        git("init", "-q", "--bare", "-b", "main", "--object-format=sha1")
+        with (demo / "history.fi").open("rb") as history:
+            git("fast-import", "--quiet", "--done", stdin=history)
+        # Leave 'removed' in the mirror, unreachable from the tracked branch.
+        git("update-ref", "refs/heads/main", cls.commits["moved"])
+        git("fast-import", "--quiet", "--done", input=b"""commit refs/heads/main
+committer Ines <ines@example.test> 1785747700 +0000
+data 5
+Probe
+from refs/heads/main^0
+M 100644 inline probe.py
+data <<END
+def probe():
+    ping()
+    ping()
+    ping()
+
+
+def repeated():
+    return 1
+
+
+def repeated():
+    return 2
+END
+M 100644 inline probe.txt
+data <<END
+    ping()
+END
+M 100644 inline @scope/my #file%.py
+data <<END
+def L7():
+    return 42
+END
+M 100644 inline before.py
+data <<END
+if ready:
+    def run():
+        return 1
+END
+done
+""")
+        cls.commits["probe"] = git("rev-parse", "HEAD").decode().strip()
+        source = git("show", "HEAD:delivery.py")
+        guard = b"        if attempt < ATTEMPTS:"
+        changed = source.replace(guard, b"        if attempt == 1:")
+        for name, contents in (
+            ("guard", changed + b"\n\nif paused:\n    def run():\n        return 1\n"),
+            ("copy", source + b"\n\ndef send():\n    return False\n"),
+            ("decoy", changed + b"\n\ndef other():\n    while True:\n" + guard + b"\n            pass\n"),
+        ):
+            remove = b"D before.py\n" if name == "guard" else b""
+            git("fast-import", "--quiet", "--done", input=(
+                b"commit refs/heads/main\ncommitter Ines <ines@example.test> 1785747800 +0000\n"
+                b"data 4\nTest\nfrom refs/heads/main^0\n" + remove + b"M 100644 inline delivery.py\ndata "
+                + str(len(contents)).encode() + b"\n" + contents + b"\ndone\n"))
+            cls.commits[name] = git("rev-parse", "HEAD").decode().strip()
+        subprocess.check_call([BINARY, "sync", "--no-fetch", "--root", cls.root],
+                              env=cls.env, stdout=subprocess.DEVNULL)
+
+    def entry(self, target="retry.py#retry_delay", revision="pinned", symbol="retry_delay",
+              quote="    return 30"):
+        anchor = f"code://example.test/juniper/webhooks/{target}@{self.commits[revision]}"
+        return dict(anchor=anchor, symbol=symbol, quote=quote)
+
+    def check(self, entries, code, *results, caller=("--as", "person:ines")):
+        job = subprocess.run(
+            [sys.executable, HERE / "verify.py", "--binary", BINARY, "--root", self.root,
+             *caller, "--support"],
+            input=json.dumps(entries).encode(), capture_output=True, env=self.env, timeout=15,
+        )
+        self.assertEqual(job.returncode, code, job)
+        self.assertEqual(job.stderr, b"")
+        expected = dict(ok=code == 0, check="predicates", semantic_support="not_checked",
+                        results=list(results))
+        if code == 2:
+            expected = dict(ok=False, check="predicates", error="invalid_input")
+        self.assertEqual(json.loads(job.stdout), expected)
+
+    def test_caller_chain_and_refusal(self):
+        caller = ["--as", "agent:reader", "--for"]
+        self.check([self.entry()], 0, dict(address="verified", support="matched", lines=[7, 7]),
+                   caller=[*caller, "person:ines"])
+        self.check([self.entry()], 1, dict(address="incomplete", support="incomplete"),
+                   caller=[*caller, "person:mara"])
+
+    def test_encoded_pin(self):
+        entry = self.entry("@scope/my%20%23file%25.py#%4C7", "probe", "L7", "    return 42")
+        self.check([entry], 0, dict(address="verified", support="matched", lines=[2, 2]))
+
+    def test_pinned_even_after_move(self):
+        self.assertEqual(self.entry()["anchor"], self.pin)
+        examples = (HERE / "README.md").read_text().split("```json")
+        self.assertEqual(json.loads(examples[2].split("```")[0]), [self.entry()])
+        self.check([self.entry(), self.entry("retry.py#L6-L7",
+                                             quote="def retry_delay(attempt):\n    return 30\n"),
+                    self.entry("delivery.py#wait_before", "moved", "wait_before",
+                               "    return 30 * 2 ** (attempt - 1)")], 0,
+                   dict(address="verified", support="matched", lines=[7, 7]),
+                   dict(address="verified", support="matched", lines=[6, 7]),
+                   dict(address="verified", support="matched", lines=[14, 14]))
+
+    def test_readable_but_unrelated(self):
+        # deliver calls retry_delay. A mention cannot satisfy the symbol predicate.
+        unrelated = self.entry("retry.py#deliver", quote="            sleep(retry_delay(attempt))")
+        self.check([unrelated], 1, dict(address="verified", support="mismatch", reason="symbol"))
+        self.check([self.entry("retry.py", "renamed")], 1,
+                   dict(address="verified", support="mismatch", reason="symbol"))
+        self.check([self.entry("retry.py", symbol="deliver"), self.entry(revision="doubled"),
+                    self.entry()], 1,
+                   dict(address="verified", support="mismatch", reason="outside_symbol"),
+                   dict(address="verified", support="mismatch", reason="quote"),
+                   dict(address="verified", support="matched", lines=[7, 7]))
+
+    def test_ambiguous_including_overlaps(self):
+        for quote in ("    ping()", "    ping()\n    ping()"):
+            self.check([self.entry("probe.py#probe", "probe", "probe", quote)], 1,
+                       dict(address="verified", support="ambiguous", reason="quote"))
+        self.check([self.entry("probe.py", "probe", "repeated", "    return 1")], 1,
+                   dict(address="verified", support="ambiguous", reason="symbol"))
+
+    def test_incomplete_context(self):
+        self.check([self.entry("probe.txt", "probe", "probe", "    ping()")], 1,
+                   dict(address="verified", support="incomplete"))
+        for entry in (self.entry("retry.py#wait_before", "moved"),
+                      self.entry("delivery.py#send", "removed", "send", "    return post(event)"),
+                      self.entry("retry.py#L6-L99"),
+                      dict(self.entry(), anchor=self.pin.replace("/retry.py#retry_delay", "")),
+                      dict(self.entry(), anchor=self.pin.replace("juniper", "unknown"))):
+            self.check([entry], 1, dict(address="incomplete", support="incomplete"))
+
+    def test_no_fallback_on_partial_or_wrong_read(self):
+        command = [BINARY, "call", "--root", self.root, "--as", "agent:reader",
+                   "--for", "person:alex"]
+        args = dict(anchor=self.pin, verbosity="detailed")
+        loc = dict(repo="example.test/juniper/webhooks", path="retry.py", lines=[6, 7],
+                   symbol="retry_delay", commit=self.commits["pinned"])
+        body = dict(loc=loc, text="def retry_delay(attempt):\n    return 30\n",
+                    outline=[dict(loc=loc)], truncated=False)
+
+        def result(**changes):
+            reply = json.dumps(dict(body, **changes)).encode()
+            with patch.object(subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess(command, 0, stdout=reply)
+                verdict = verify.check_code(command, self.entry())
+                run.assert_called_once_with(
+                    [*command, "read", json.dumps(args)], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+                )
+                return verdict
+
+        self.assertEqual(result(), dict(address="verified", support="matched", lines=[7, 7]))
+        for change in (dict(cut=True), dict(truncated=True), dict(error={"code": "not_found"}),
+                       dict(loc=dict(loc, commit=self.commits["doubled"])),
+                       dict(loc=dict(loc, path="other.py")), dict(text="    return 30\n")):
+            self.assertEqual(result(**change), dict(address="incomplete", support="incomplete"))
+        self.assertEqual(result(outline=[dict(loc=dict(loc, symbol="other"))]),
+                         dict(address="verified", support="incomplete"))
+
+    def test_invalid_predicates(self):
+        entry = self.entry()
+        for change in (dict(anchor=self.pin[:-1]), dict(anchor=self.pin.split("@")[0] + "@HEAD"),
+                       dict(anchor=self.pin.replace("retry.py", "%2E%2E/retry.py")),
+                       dict(anchor=self.pin.replace("retry.py", "%FF.py")),
+                       dict(anchor="../retry.py"), dict(symbol=""), dict(quote=" \n"),
+                       dict(quote="\ud800"), dict(tool="note_append")):
+            self.check([entry, dict(entry, **change)], 2)
+        self.check([dict(anchor=self.pin)], 2)
+        self.check([entry], 2, caller=["--as", "person:ines", "--on", "2026-01-01"])
+
+    def original(self):
+        return dict(self.entry("retry.py#send", "renamed", "send",
+                               "            sleep(wait_before(attempt))"),
+                    condition="        if attempt < ATTEMPTS:")
+
+    def compare(self, candidate, code, entries=None, owner="person:ines", extra=()):
+        job = subprocess.run(
+            [sys.executable, HERE / "verify.py", "--binary", BINARY, "--root", self.root,
+             "--as", "agent:reader", "--for", owner, "--reviewed-candidate", candidate, *extra],
+            input=json.dumps([self.original()] if entries is None else entries).encode(),
+            capture_output=True, env=self.env, timeout=15,
+        )
+        self.assertEqual(job.returncode, code, job)
+        self.assertEqual(job.stderr, b"")
+        body = json.loads(job.stdout)
+        self.assertEqual(body["check"], "comparison")
+        self.assertIs(body["ok"], code == 0)
+        if code == 2:
+            self.assertEqual(body, dict(ok=False, check="comparison", error="invalid_input"))
+        else:
+            self.assertEqual(body["semantic_support"], "not_checked")
+        return body
+
+    def test_reviewed_rename_and_guard(self):
+        section = (HERE / "README.md").read_text().split("## Compare a reviewed move")[1]
+        example = section.split("```json")[1].split("```")[0]
+        self.assertEqual(json.loads(example), [self.original()])
+        self.assertIn("candidate='" + self.entry("delivery.py#send", "moved")["anchor"] + "'", section)
+        before = dict(anchor=self.original()["anchor"], address="verified", support="matched",
+                      symbol=dict(status="matched", lines=[17, 23]),
+                      quote=dict(status="matched", lines=[22, 22]),
+                      condition=dict(status="matched", lines=[21, 21]))
+        for revision, code, change in (
+            ("moved", 0, {}),
+            ("guard", 1, dict(condition=dict(status="mismatch"), support="mismatch")),
+            ("copy", 1, dict(symbol=dict(status="ambiguous"), support="ambiguous")),
+        ):
+            candidate = self.entry("delivery.py#send", revision)["anchor"]
+            result = self.compare(candidate, code)
+            self.assertEqual(result["before"], before)
+            self.assertEqual(result["after"], dict(before, anchor=candidate, **change))
+
+    def test_identical_symbol_under_an_outer_guard(self):
+        entry = self.entry("before.py#run", "probe", "run", "    def run():\n        return 1")
+        candidate = self.entry("delivery.py#run", "guard")["anchor"]
+        self.check([entry, dict(entry, anchor=candidate)], 0,
+                   dict(address="verified", support="matched", lines=[2, 3]),
+                   dict(address="verified", support="matched", lines=[27, 28]))
+        result = self.compare(candidate, 1, [dict(entry, condition="if ready:")])
+        self.assertEqual(result["before"]["support"], "matched")
+        self.assertEqual(result["before"]["condition"], dict(status="matched", lines=[1, 1]))
+        self.assertEqual(result["after"]["condition"], dict(status="mismatch"))
+        for key in ("symbol", "quote"):
+            self.assertEqual(result["after"][key], dict(status="matched", lines=[27, 28]))
+
+    def test_reviewed_webhook_wait(self):
+        entry = dict(self.entry(), condition="def retry_delay(attempt):")
+        shifted = self.entry("retry.py#L12-L13", "shifted")["anchor"]
+        result = self.compare(shifted, 0, [entry])
+        self.assertEqual(result["before"]["quote"]["lines"], [7, 7])
+        self.assertEqual(result["after"]["quote"]["lines"], [13, 13])
+        doubled = self.entry(revision="doubled")["anchor"]
+        result = self.compare(doubled, 1, [entry])
+        self.assertEqual(result["after"]["quote"], dict(status="mismatch"))
+        self.assertEqual(result["after"]["symbol"], dict(status="matched", lines=[12, 14]))
+        self.assertEqual(result["after"]["condition"], dict(status="matched", lines=[12, 12]))
+
+    def test_reviewed_location_binds_the_quote_and_context(self):
+        # The quote alone moved. Its guard is outside the reviewed line range.
+        line = self.entry("delivery.py#L22", "moved")["anchor"]
+        self.compare(line, 0)
+        separated = dict(self.original(), condition="        if post(event):")
+        result = self.compare(line, 1, [separated])
+        self.assertEqual(result["after"]["reason"], "not_adjacent")
+        block = dict(self.original(), condition="        if post(event):\n"
+                                                "            return True\n"
+                                                "        if attempt < ATTEMPTS:\n")
+        result = self.compare(line, 0, [block])
+        self.assertEqual(result["after"]["condition"], dict(status="matched", lines=[19, 21]))
+        decoy = self.entry("delivery.py#L22", "decoy")["anchor"]
+        self.assertEqual(self.compare(decoy, 1)["after"]["reason"], "not_adjacent")
+        wrong = self.entry("delivery.py#L21", "moved")["anchor"]
+        result = self.compare(wrong, 1)["after"]
+        self.assertEqual(result["quote"], dict(status="mismatch"))
+        self.assertEqual(result["condition"], dict(status="matched", lines=[21, 21]))
+        self.assertEqual(result["symbol"]["status"], "matched")
+        other = self.entry("delivery.py#L12-L14", "moved")["anchor"]
+        self.assertEqual(self.compare(other, 1)["after"]["symbol"], dict(status="mismatch"))
+        # A new name cannot replace the caller's original expectation.
+        changed = dict(self.original(), symbol="deliver")
+        result = self.compare(line, 1, [changed])
+        for side in ("before", "after"):
+            self.assertEqual(result[side]["symbol"], dict(status="mismatch"))
+            self.assertEqual(result[side]["quote"]["status"], "matched")
+            self.assertEqual(result[side]["condition"]["status"], "matched")
+
+    def test_reviewed_file_requires_unique_and_related_evidence(self):
+        file = self.entry("delivery.py", "moved")["anchor"]
+        self.compare(file, 0)
+        outside = dict(self.original(), symbol="wait_before")
+        self.assertEqual(self.compare(file, 1, [outside])["after"]["reason"], "outside_symbol")
+        repeated = self.entry("probe.py", "probe", "probe", "    ping()")
+        result = self.compare(repeated["anchor"], 1, [dict(repeated, condition="    ping()")])
+        self.assertEqual(result["after"]["quote"], dict(status="ambiguous"))
+        self.assertEqual(result["after"]["condition"], dict(status="ambiguous"))
+        self.assertEqual(result["after"]["symbol"]["status"], "matched")
+        plain = self.entry("probe.txt", "probe", "probe", "    ping()")
+        result = self.compare(plain["anchor"], 1, [dict(plain, condition="def probe():")])
+        self.assertEqual(result["after"]["symbol"], dict(status="incomplete"))
+        self.assertEqual(result["after"]["quote"], dict(status="matched", lines=[1, 1]))
+        self.assertEqual(result["after"]["condition"], dict(status="mismatch"))
+
+    def test_reviewed_missing_and_refused(self):
+        candidate = self.entry("delivery.py#send", "moved")["anchor"]
+        missing = self.entry("delivery.py#send", "removed")["anchor"]
+        unknown = dict(status="incomplete")
+        withheld = dict(address="incomplete", support="incomplete", symbol=unknown,
+                        quote=unknown, condition=unknown)
+        result = self.compare(missing, 1)
+        self.assertEqual(result["before"]["support"], "matched")
+        self.assertEqual(result["after"], withheld)
+        clipped = self.entry("delivery.py#L22-L99", "moved")["anchor"]
+        self.assertEqual(self.compare(clipped, 1)["after"], withheld)
+        result = self.compare(candidate, 1, [dict(self.original(), anchor=missing)])
+        self.assertEqual(result["before"], withheld)
+        self.assertEqual(result["after"]["support"], "matched")
+        result = self.compare(candidate, 1, owner="person:mara")
+        self.assertEqual(result["before"], withheld)
+        self.assertEqual(result["after"], withheld)
+
+    def test_requires_one_explicit_review(self):
+        original = self.original()
+        candidate = self.entry("delivery.py#send", "moved")["anchor"]
+        for entries in ([], [original, original], [self.entry()], [dict(original, condition=" ")],
+                        [dict(original, condition="\ud800")], [dict(original, candidate=candidate)],
+                        [dict(original, proposal={})]):
+            self.compare(candidate, 2, entries)
+        self.compare(candidate[:-1], 2)
+        self.compare(candidate, 2, extra=["--support"])
+        self.compare(candidate, 2, extra=["--reviewed-candidate", candidate])
+
+    def test_reviewed_context_must_be_complete_at_the_same_pin(self):
+        entry = dict(self.entry(), condition="def retry_delay(attempt):")
+        command = [BINARY, "call", "--root", self.root, "--as", "person:ines"]
+        exact = dict(anchor=self.pin, verbosity="detailed", max_lines=2000)
+        full = dict(exact, anchor=self.entry("retry.py")["anchor"])
+        with patch.dict(os.environ, self.env, clear=True):
+            pin = verify.call(command, "read", exact)
+            file = verify.call(command, "read", full)
+        for context in (verify.Incomplete(), dict(file, truncated=True),
+                        dict(file, loc=dict(file["loc"], commit=self.commits["shifted"])),
+                        dict(file, text=file["text"].replace("return 30", "return 60")),
+                        dict(file, outline=[dict(file["outline"][0], cut=True)])):
+            with patch.object(verify, "call", side_effect=[pin, context]) as read:
+                result = verify.compare_at(command, self.pin, entry)
+            self.assertEqual(read.call_args_list, [((command, "read", exact), {}),
+                                                   ((command, "read", full), {})])
+            self.assertEqual(result["address"], "incomplete")
+            self.assertNotIn("anchor", result)
+            self.assertNotIn("lines", json.dumps(result))
 
 
 if __name__ == "__main__":

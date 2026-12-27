@@ -139,6 +139,70 @@ with his own name: `exograph serve --root <folder> --as person:bob`, or
 Nothing is deleted. `vaults/person/alice` stays on disk and no server serves it. Do not give
 the name to someone else: whoever is `[people.alice]` next gets those notes.
 
+### Who takes the next decision?
+
+Run [departure.py](departure.py) before changing the team and again after restarting
+the servers. Bob can review one shared work note as himself. The command starts a
+fresh local session, checks `status` and asks for a detailed `read` of that note only.
+It never writes an observation, changes permissions or follows a source into another
+note. The server can still maintain its index.
+
+1. Use a dedicated team note, for example `notes/work.md` in `team/platform`.
+   Through the usual authorised `note_append` workflow, record a `stated` observation
+   of category `question` with text like `Owner person:alice Which day can we deploy?`
+   or `approval-request` with text like `Owner person:alice Release the June build`.
+   Cite the shared evidence as usual. Only that explicit prefix assigns responsibility.
+   A question Bob wrote can belong to Alice. A mention of Alice assigns her nothing.
+   Keep private details out of the shared note.
+2. Review without any grants first. Use each returned `line_id` to check the
+   original words, author and evidence in the team note. If team policy allows
+   Bob to take a particular item, rerun with `--allow person:bob=LINE_ID` for
+   that item. Repeat the flag for other items. Supply at most one person per
+   work line. Remove grants for closed items. The example id below stands for
+   one actual id from the first run.
+
+   ```sh
+   python3 examples/team/departure.py --binary target/release/exograph \
+     --root "$ROOT" --as person:bob --departing person:alice \
+     --vault team/platform --note notes/work.md --allow person:bob=0123456789ab
+   ```
+
+3. A `candidate` is a preview. The named caller must have team write access,
+   be different from the departing person and have the supplied grant. Without
+   a grant the item says `authority: missing`. A caller who fails the other checks
+   sees `authority: ineligible`. Review each candidate in their own session.
+   The flags describe a trusted policy for this one note. They confer no rights.
+4. If Bob accepts, he records a new `assignment` observation in that note with
+   text `Take 0123456789ab`. Rerun with the same grant. For an approval request
+   the report still says `approval: required`. Only after reviewing the evidence
+   and deciding to approve does Bob record an `approval` with text
+   `Approve 123456789abc`, substituting the **assignment** id returned by the
+   rerun. Both lines require Bob acting alone, `provenance: "stated"`,
+   `unsourced: "team review"` for his direct statements and the default date.
+   An old approval or one by his agent cannot count. A matching later line gives
+   `approval: recorded` and its id. This records consent to that assignment's
+   request only. It does not establish source access or authorise a deployment.
+5. Keep the original lines. Close or withdraw an item with an ordinary
+   `supersedes` observation pointing to it, as in step 4 of the walkthrough.
+   Until then the item stays in the review with any matching assignment and
+   approval. Start a new request for changed work or a new round of consent.
+
+Exit 0 means a complete review of this convention. An empty `items` list means
+no matching open lines in this note. Exit 1 with `unavailable` covers refused
+sessions and absent or inaccessible notes alike. `incomplete` also exits 1, for
+example on a truncated read, a grant outside the open set, an ambiguous id,
+two active assignments by the candidate or a question without an owner.
+Exit 2 indicates invalid arguments.
+
+Use a small append-only note, lowercase person and team names and full dates
+without effective intervals. The review uses local days and note order. It
+cannot discover work in other notes, infer consent from prose, verify the policy
+or tell whether someone has actually left. Check unresolved or private sources
+separately with the appropriate people. Local trust limits below still apply.
+
+The [departure test](#how-it-is-checked) plays the complete handoff, including
+the separate writes, in temporary homes.
+
 ## Local identities assume a trusted machine
 
 A local server believes the `--as` and `--for` it is started with, and `status` says so:
@@ -171,8 +235,21 @@ for ids gives.
 
 ```sh
 python3 examples/team/run_test.py     # about a minute, on a busy machine
+python3 examples/team/departure_test.py -v
 ```
 
-It breaks the example in one way after another and expects the run to name each. It also
+The first test script breaks the example in one way after another and expects the run to name each. It also
 checks the output above, the edits above on a root that `init` made, the server that is
-still running, and the other ways to leave. CI does not run either script.
+still running, and the other ways to leave. The second checks Bob's review and
+an outsider's before and after departure, a fresh approval and an index rebuild.
+CI does not run these scripts.
+
+Both tests default to the release binary built at the top of this page.
+To try the departure test with the portable rewrite instead, run both commands
+below from the repository root. For the walkthrough or the review, pass
+`--binary rattle/rust/target/debug/exograph` to use that build.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/departure_test.py -v
+```
