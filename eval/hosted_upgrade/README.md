@@ -24,6 +24,11 @@ Exit 3 means the pair is outside this fixture's release matrix. It covers
 0.1.0 and 0.2.0 as controls and 0.1.0 to 0.2.0 as an upgrade. Extend
 `VERSIONS` in release order when checking another release.
 
+Both controls and the upgrade passed with the published Linux x86-64
+musl binaries, including a restore with the old release in each run.
+Run the two-path command above to verify your own pair. The live tests
+use one executable to inject faults independently of a version change.
+
 ## What counts
 
 1. The [hosted identity fixture](../hosted_identity/README.md) creates
@@ -41,14 +46,15 @@ Exit 3 means the pair is outside this fixture's release matrix. It covers
 
 Each start opens fresh sessions with the original credentials. Authenticated
 `status` must report the expected server version, chains and read/write
-vaults. The assistant and team reviewer must find both lines and agree
+vaults. Readers reconnect over TCP within those sessions before the
+comparison. The assistant and team reviewer must find both lines and agree
 on the exact note, IDs, authors, credential trust, replacement links and
 resolved citation. They open the citation by title and check the source
 path, checksum and full passage. Search ranking can change.
 
-The assistant must still read and find the canary. The reviewer must get
-the same `not_found` as for a nonexistent vault and a complete search
-with zero hits. Dana, outside the team, gets the same checks for the team
+The assistant must still read and find the canary. The builder, reviewer
+and Dana must each get the same `not_found` as for a nonexistent vault
+and a complete search with zero hits. Dana also gets these checks for the team
 decision. A missing hits list, partial search, unreadable file or transport
 error fails. The live tests alter replies and remove a source from the
 stopped upgraded root to check the verdicts and independence of recovery.

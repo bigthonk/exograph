@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import run
 
@@ -53,6 +53,23 @@ BINARY = os.getenv("EXOGRAPH")
 
 @unittest.skipUnless(BINARY, "set EXOGRAPH to run the live controls")
 class Live(unittest.TestCase):
+    def test_close_error_still_stops_server(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(BINARY).resolve()
+            service = run.host.Host(str(binary), folder)
+            token = service.issue(run.READER, run.fixture.CALLERS[run.READER], "1h").token
+            try:
+                with self.assertRaisesRegex(OSError, "close failed"):
+                    with run.serving(service, binary, service.root, {run.READER: token},
+                                     run.version(binary, folder)) as sessions:
+                        process = service.process
+                        connection = sessions[run.READER].connection
+                        connection.close()
+                        connection.close = Mock(side_effect=OSError("close failed"))
+                self.assertEqual(process.poll(), 0)
+            finally:
+                service.stop()
+
     def test_startup_and_rollback_fail(self):
         with tempfile.TemporaryDirectory() as folder:
             replacement = Path(folder) / "broken"
@@ -164,6 +181,12 @@ class Live(unittest.TestCase):
             if "error" in body:
                 body["error"]["code"] = "internal"
         self.fault(change, "denial")
+
+    def test_outsider_private_read(self):
+        def change(tool, args, body):
+            if tool == "read" and args["vault"] == run.PRIVATE:
+                body["extra"] = run.SECRET
+        self.fault(change, "private", caller=run.OUTSIDER)
 
     def test_leak(self):
         def change(tool, args, body):

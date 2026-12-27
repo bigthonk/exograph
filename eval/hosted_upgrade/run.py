@@ -1,7 +1,7 @@
 """Exercise a stopped hosted upgrade and a separate restore on synthetic data."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -148,6 +148,9 @@ def denied(session, vault, query):
 
 
 def observe(sessions, receipts):
+    # Keep the authenticated MCP sessions, but make every reader reconnect over TCP.
+    for session in sessions.values():
+        session.reconnect()
     first, current, private = receipts
     owner = sessions[OWNER]
     canary = call(owner, "read", vault=PRIVATE, note=NOTE)
@@ -160,7 +163,8 @@ def observe(sessions, receipts):
             "private control missing from search")
     result = check_team(sessions[READER], first, current)
     require(check_team(owner, first, current) == result, "readers disagree")
-    denied(sessions[READER], PRIVATE, PROBE)
+    for name in (WRITER, READER, OUTSIDER):
+        denied(sessions[name], PRIVATE, PROBE)
     denied(sessions[OUTSIDER], TEAM, TOPIC)
     return result, canary
 
@@ -171,18 +175,27 @@ def serving(service, binary, root, tokens, version):
     loopback = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4, "big"))
     log = Path(service.log_path)
     sessions = {}
-    with log.open("wb") as output:
-        service.process = subprocess.Popen(
-            [binary, "serve", "--root", root, "--http", loopback + ":0"],
-            stdin=subprocess.DEVNULL, stdout=output, stderr=output, env=service.env, cwd=service.env["HOME"])
-    client.readers.append(check_wire)
-    try:
+
+    def stop():
+        exit_code = service.stop()
+        require(not client.leaked and not client.has_token(log.read_text()), "credential disclosure")
+        require(exit_code == 0, "server shutdown")
+
+    with ExitStack() as cleanup:
+        with log.open("wb") as output:
+            service.process = subprocess.Popen(
+                [binary, "serve", "--root", root, "--http", loopback + ":0"],
+                stdin=subprocess.DEVNULL, stdout=output, stderr=output, env=service.env, cwd=service.env["HOME"])
+            cleanup.callback(stop)
+        client.readers.append(check_wire)
+        cleanup.callback(client.readers.remove, check_wire)
         deadline = time.monotonic() + host.START
         while not (address := re.search(host.ADDRESS, log.read_bytes())):
             require(service.process.poll() is None and time.monotonic() < deadline, "server startup")
             time.sleep(0.02)
         for name, token in tokens.items():
             session = sessions[name] = client.Session(address.group(1).decode(), token)
+            cleanup.callback(session.reconnect)
             session.open()
             reply = call(session, "status")
             status, vault = reply["server"], reply["vault"]
@@ -193,13 +206,6 @@ def serving(service, binary, root, tokens, version):
                     and set(status["vaults"]) == fixture.readable(name)
                     and set(status["write_vaults"]) == fixture.writable(name), "credential reach")
         yield sessions
-    finally:
-        client.readers.remove(check_wire)
-        for session in sessions.values():
-            session.reconnect()
-        exit_code = service.stop()
-        require(not client.leaked and not client.has_token(log.read_text()), "credential disclosure")
-        require(exit_code == 0, "server shutdown")
 
 
 def drill(work, old, new, versions):
