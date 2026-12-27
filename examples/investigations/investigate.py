@@ -396,7 +396,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX)
             print(canonical(cycle(args, data)))
     except Blocked as error:
-        parser.exit(1, f"{error}. No experiment started. Read again.\n")
+        parser.exit(1, f"Command refused ({error}). Check access and read again.\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, ImportError):
         parser.exit(1, "Unavailable, stale or invalid input. Check the scoped records and read again.\n")
 

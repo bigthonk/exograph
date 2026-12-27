@@ -180,13 +180,15 @@ root, clock and operator with access to all three projects.
   each exact note twice, checks access again and compares the pinned
   revisions and deadline before reserving the attempt. A direct
   `supersedes` pointer in another note stops launch even if the original
-  file is unchanged. Any note revision, including whitespace, needs review.
+  file is unchanged. Any change to a pinned checksum, including whitespace,
+  needs review.
 - On `stale approval`, stop. A detected change to the pins, withdrawal or
-  expiry invalidates the unused grant even if seen during `read`. Resolve
-  corrections with the owner. Only the same three findings can qualify
-  again. Once the notes and permission are current, inspect the new
-  `proposal` from `checked_import read` and explicitly approve that token
-  before launching. No replacement is followed automatically.
+  expiry invalidates the unused grant even if seen during `read`. Without
+  a `proposal`, resolve the correction or permission with the owner first.
+  Only the same three findings can qualify again. When `checked_import read`
+  shows `stale approval` **with** a new `proposal`, the new revisions are
+  eligible for review. Inspect and explicitly approve that token before
+  launching. No replacement is followed automatically.
 - Missing or denied reads, skipped files in readable vaults, partial
   replies and malformed notes can give `current evidence unavailable`.
   Neither refusal starts a test, spends an attempt or refutes a hypothesis.

@@ -37,6 +37,8 @@ def snapshot(call, vault, view):
     for row in view["evidence"]:
         project = row["project"]
         _, entries = collect.read_note(call, vault, project)
+        if len(entries) != 2:
+            raise Stale
         marker, finding = entries
         expected = "{seq} {trigger} {symptom}".format(**row)
         if marker[1:] != ("project", project, []) or finding[1:] != ("finding", expected, []):
@@ -44,18 +46,24 @@ def snapshot(call, vault, view):
         pins[row["ref"]] = finding[0]
 
     _, entries = collect.read_note(call, vault, "permission")
+    if len(entries) != 1:
+        raise Stale
     (loc, category, text, pointers), = entries
     request = view["request"]
     operation = f"run {request['test_id']} {request['id']}"
     action, _, expires = text.rpartition(" ")
     if category != "allow" or action != operation or pointers:
         raise Stale
-    require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", expires))
     return dict(premises=pins, permission=loc, operation=operation, expires=expires)
 
 
 def check_expiry(pins):
-    end = datetime.strptime(pins["expires"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    try:
+        expires = pins["expires"]
+        require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", expires))
+        end = datetime.fromisoformat(expires)
+    except ValueError:
+        raise Stale from None
     if datetime.now(UTC) >= end:
         raise Stale
 

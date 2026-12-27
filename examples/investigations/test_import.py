@@ -51,6 +51,7 @@ class Import(unittest.TestCase):
             self.assertEqual(done.returncode, 1, done.stderr)
             self.assertEqual(done.stdout, "")
             self.assertNotIn("Traceback", done.stderr)
+            self.assertNotIn("No experiment started", done.stderr)
             if diagnostic:
                 self.assertIn(diagnostic, done.stderr)
             return
@@ -108,7 +109,9 @@ class Import(unittest.TestCase):
     def current_fixture(self, fail=False):
         self.config = self.home / "exograph.toml"
         self.people = ('schema = 2\norganisation = "city"\n[people.alex]\nteams = ["dock"]\n'
-                       '[people.bob]\nteams = ["dock"]\n')
+                       '[people.bob]\nteams = ["dock"]\n'
+                       '[agents.scout]\nowner = "person:alex"\n'
+                       '[agents.reader]\nowner = "person:alex"\n')
         self.config.write_text(self.people)
         self.notes = self.home / "vaults/team/dock/exploration"
         self.notes.mkdir(parents=True)
@@ -193,6 +196,37 @@ class Import(unittest.TestCase):
         self.cli(*self.flags, "run", data=issued, rejected=True)
         self.cli(*self.flags, "approve", token, rejected=True)
         self.assertFalse(self.starts.exists())
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_only_the_approved_chain_can_use_the_grant(self):
+        self.current_fixture()
+        chain = [*self.flags[:-2], "--for", "person:alex", "--for", "agent:scout",
+                 "--as", "agent:reader"]
+        preview = self.cli(*chain, "read")
+        self.assertEqual(preview["chain"], ["person:alex", "agent:scout", "agent:reader"])
+        issued = self.cli(*chain, "approve", preview["proposal"])
+        for flags in ([], self.flags, [*self.flags[:-1], "person:bob"],
+                      [*self.flags[:-2], "--for", "person:alex", "--as", "agent:reader"]):
+            self.cli(*flags, "run", data=issued, rejected=True)
+        self.assertFalse(self.starts.exists())
+        self.assertEqual(self.cli(*chain, "run", data=issued)["outcome"], "supported")
+        self.assertEqual(self.starts.read_text().splitlines(), ["start"])
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_ineligible_revision_cannot_revive_by_restoring_old_bytes(self):
+        self.current_fixture()
+        atlas = self.notes / "Atlas.md"
+        for note, edit in [(atlas, atlas.read_text() + "- [context] aside #stated (2026-03-20)\n"),
+                           (self.permission, self.allow.replace("2099-01", "2099-13"))]:
+            original = note.read_bytes()
+            token = self.cli(*self.flags, "read")["proposal"]
+            issued = self.cli(*self.flags, "approve", token)
+            note.write_text(edit)
+            self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="stale approval")
+            note.write_bytes(original)
+            self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="stale approval")
+            self.cli(*self.flags, "approve", token, rejected=True)
+            self.assertFalse(self.starts.exists())
 
     @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
     def test_revision_without_a_new_line_id_and_failed_executor(self):
