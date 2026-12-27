@@ -33,9 +33,10 @@ def was_cut(value):
     return isinstance(value, list) and any(was_cut(v) for v in value)
 
 
-def check_searches(log):
+def check_searches(log, filters=None):
     for args, body in log:
-        if args != {"scope": ["notes"], "limit": recall.LIMIT, "query": args["query"]}:
+        expected = dict(filters or {}, scope=["notes"], limit=recall.LIMIT, query=args["query"])
+        if args != expected:
             raise run.Broken("inconsistent scope or limit")
         # match: partial describes word overlap. partial describes an unfinished scan.
         if was_cut(body) or any(body.get(k) for k in ("partial", "unindexed", "skipped")):

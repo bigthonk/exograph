@@ -67,6 +67,64 @@ The proposal leaves the glossary and the client's defaults alone. For direct sea
 on your own root, omit `--glossary` from the opening command, keeping your caller and
 filters. To try the pair in a chosen project, pass a glossary with just that pair.
 
+## Would a second query help instead?
+
+“Shift change” finds the answer to [weekly rotation, question 01](../../eval/paraphrase/)
+first. But “signing keys” pushes the Friday correction down two places, behind the
+note title and heading. And “pager handoff” finds the retired rule and misses Tuesday.
+Only the support glossary finds Tuesday here.
+
+After the scope check above, compare those choices offline with the same binary.
+
+```sh
+python3 examples/recall-experiment/reformulate.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/reformulate_test.py --binary rattle/rust/target/release/exograph
+```
+
+To try your own wording, copy [alternates.json](alternates.json), write one distinct
+query string per `project/id` before searching and pass `--alternates FILE` to
+`reformulate.py`. The file is read once. Each string is query text only, up to 4,096
+UTF-8 bytes. Keep it public and synthetic. The report prints the queries and locations.
+Nothing trains a model or updates a glossary.
+
+Each answer has five places. Direct makes one notes search. Two queries always asks
+the original and the alternate separately, even for a full page. Project glossary
+uses the scope check's frozen recommendation, expanding “weekly rotation” only for
+support and searching directly elsewhere. Each call takes up to five hits with the
+same caller and filters. Both ways of asking twice use [the same merge](#what-the-client-does).
+
+The table gives **target rank** and, where labelled, **whether the current correction
+appears anywhere in the answer**. Duplicates count repeated vault, note and line range
+across the two raw pages before merging. Direct and project glossary had none.
+Extra bytes relative to direct are **server replies / final client answer**, measured
+as compact UTF-8 JSON, excluding requests and MCP framing.
+
+| Case | Direct | Two queries | Project glossary | Duplicates | Extra bytes, two queries | Extra bytes, glossary |
+| --- | --- | --- | --- | --- | --- | --- |
+| support/handoff | miss, no | miss, no | 1, yes | 0 | 614 / 789 | 254 / 366 |
+| keys/handoff | 1, yes | 3, yes | 1, yes | 0 | 420 / 560 | 0 / 0 |
+| keys/audit | 1 | 1 | 1 | 2 | 435 / 178 | 0 / 0 |
+| paraphrase/01 | miss | 1 | miss | 0 | 249 / 351 | 0 / 0 |
+| museum/loans, before | miss | 1 | miss | 0 | 303 / 426 | 0 / 0 |
+| museum/loans, corrected | miss, no | 1, yes | miss, no | 0 | 554 / 715 | 0 / 0 |
+| museum/loans, withheld | miss, unknown | 1, unknown | miss, unknown | 0 | 303 / 426 | 0 / 0 |
+
+The [museum](museum/) was outside the glossary decision. “Loan paperwork” misses,
+but “dispatch docket” finds Iris in January. In February the original target still
+ranks first and the correction naming Val comes second. Withholding the correction
+file from a fresh copy leaves Iris first again. The correction is then unscorable.
+All three runs use `records/**` from 1 January 2026 with `until` and `as_of` set to
+the end of the month in question. The same author supplied the new fixture and
+wordings. These are retrieval examples with hand-labelled corrections, too small
+to predict gains on other projects or whether a reader would choose Val.
+
+In the JSON, `displaced` lists every direct location pushed down or off the page.
+For question 01 both distractors move down. A null rank means a measured miss.
+`correction_found` is false for a missed correction and null without a reference
+(including stage `withheld`). Missing required pins, missing alternates and incomplete
+searches stop the comparison. Each run uses an isolated home and checks the full
+searches after an index rebuild and again without the caller's hidden vaults.
+
 ## The glossary
 
 A JSON file of your own, a term to its other wording, or to several when the term has
@@ -223,9 +281,8 @@ written in advance found four more answers in thirty, for half again as many sea
 projects and the acronyms are where it helped, and those are pairs a team knows. Everyday
 synonyms mostly are not: the question this began with is still missed.
 
-An assistant can also ask a second time in its own words, with no glossary at all. That
-was not measured here, and would be the thing to compare with before building any of this
-into a client.
+The [second-query comparison](#would-a-second-query-help-instead) measures frozen
+wordings on a few cases. It leaves open how an assistant would choose those words.
 
 The sets are small and invented, and no model read the answers. Times are of roots of
 fewer than ten notes.

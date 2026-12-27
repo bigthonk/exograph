@@ -152,10 +152,14 @@ def ask(session, way, query, glossary):
             "served": sum(size(b) for _, b in session.log), "bytes": size(body)}
 
 
+def locations(body):
+    return [(v, n, lines[0] if lines else None) for v, n, lines in map(recall.place, body["hits"])]
+
+
 def judge(question, body):
     """(outcome, rank of the pinned line among the hits or None)"""
     pin = question["pin"]
-    places = [(v, n, lines[0] if lines else None) for v, n, lines in map(recall.place, body["hits"])]
+    places = locations(body)
     if not places:
         return "abstained", None
     if pin is None:
@@ -252,6 +256,14 @@ def run(binary, folder, glossary, caller_folder=None, repeat=1, *, cases=None, o
     the exograph.toml and the caller.json; the set's own folder unless given. For callers
     sharing one root, `cases` supplies caller.json and both tables together. `only`
     selects one question by id after checking the pins."""
+    def measure(root, asked, caller, first):
+        return evaluate(binary, root, asked, glossary, caller, timed=repeat if first else 0)
+
+    return checked_copies(folder, measure, caller_folder, cases, only)
+
+
+def checked_copies(folder, measure, caller_folder=None, cases=None, only=None):
+    """Check pins, then compare complete search logs on fresh, rebuilt and reduced roots."""
     caller_folder = caller_folder or folder
     with open(os.path.join(cases or caller_folder, "caller.json"), encoding="utf-8") as f:
         caller = json.load(f)
@@ -271,13 +283,13 @@ def run(binary, folder, glossary, caller_folder=None, repeat=1, *, cases=None, o
         os.mkdir(root)
         shutil.copytree(os.path.join(folder, "vaults"), os.path.join(root, "vaults"))
         shutil.copy(os.path.join(caller_folder, "exograph.toml"), root)
-        rows, bodies = evaluate(binary, root, asked, glossary, caller, timed=repeat)
+        rows, bodies = measure(root, asked, caller, True)
         shutil.rmtree(os.path.join(root, "index"))
-        if evaluate(binary, root, asked, glossary, caller)[1] != bodies:
+        if measure(root, asked, caller, False)[1] != bodies:
             raise Broken("other answers after the index was rebuilt")
         for vault in hidden:
             shutil.rmtree(os.path.join(root, vault))
-        if evaluate(binary, root, asked, glossary, caller)[1] != bodies:
+        if measure(root, asked, caller, False)[1] != bodies:
             raise Broken("a vault the caller may not read changed an answer")
     return rows, bodies
 

@@ -177,22 +177,30 @@ def merge(answers, limit, named=False):
     return list(first.values())[:limit]
 
 
-def recall(search, args, glossary=None):
+def recall(search, args, glossary=None, *, alternate=None):
     """(ok, answer) for the arguments of a `search` call. `search(args)` makes one call.
 
-    Without a glossary, that call and its answer. With one, `hits` merged from the
+    Without a glossary or alternate, that call and its answer. Otherwise, `hits` merged from the
     searches listed in `searches`; a hit found in other words says which in `via`.
     """
-    if glossary is None:
+    if glossary is None and alternate is None:
         return search(args)
     if set(args) - PLAIN or args.get("scope") != ["notes"]:
-        raise ValueError("a glossary is for a plain `words` search of notes")
+        raise ValueError("rewording is for a plain `words` search of notes")
+    if alternate is not None:
+        if (glossary is not None or not isinstance(alternate, str) or not alternate.strip()
+                or len(alternate.encode()) > MAX_QUERY
+                or alternate.casefold().split() == args["query"].casefold().split()):
+            raise ValueError("expected one distinct alternate query without a glossary")
     limit = args.get("limit", LIMIT)
     args = dict(args, limit=limit)
     ok, body = search(args)
     if not ok:
         return ok, body
-    others, cut = expansions(args["query"], glossary)
+    if alternate is None:
+        others, cut = expansions(args["query"], glossary)
+    else:
+        others, cut = [(alternate, {"alternate": alternate})], False
     answers = [(body, None)]
     searches = [describe(args["query"], None, body)]
     # The server names no vaults when a filter kept it from searching notes at all.
@@ -200,7 +208,7 @@ def recall(search, args, glossary=None):
     answer = {"hits": [], "searches": searches}
     if vaults is not None:
         answer["vaults"] = vaults
-    if body.get("match") != "partial" and len(body["hits"]) >= limit:
+    if alternate is None and body.get("match") != "partial" and len(body["hits"]) >= limit:
         # The words asked for fill the answer. Say what was not looked for.
         if others:
             answer["not_searched"] = [query for query, _ in others]
