@@ -409,6 +409,10 @@ class ShopTest(unittest.TestCase):
         export_new = f"code://{sample.REPO}/exports.py#fields@{moved_rev}"
         reminder_new = f"code://{sample.REPO}/billing.py#reminder_days@{moved_rev}"
 
+        def repair_decision_ids(out):
+            return {member["decision"]["line_id"]
+                    for row in out["repairs"]["items"] for member in row["decisions"]}
+
         # Before endorsements: all three moved/copied decisions are open (reminder_days only for noor).
         noor_before = report(self.shop, "noor", grouped=True)
         kit_before = report(self.shop, "kit", grouped=True)
@@ -418,6 +422,9 @@ class ShopTest(unittest.TestCase):
         self.assertIn((f"org/exports.md:17 #^{export_id}", ["code_gone"]), replay.queue_of(kit_before))
         self.assertIn((f"org/orders.md:17 #^{copy_id}", ["code_gone"]), replay.queue_of(kit_before))
         self.assertNotIn(("team/billing/invoices.md:12 #^0859313a2915", ["code_gone"]), replay.queue_of(kit_before))
+        self.assertTrue({export_id, copy_id, "0859313a2915"} <= repair_decision_ids(noor_before))
+        self.assertTrue({export_id, copy_id} <= repair_decision_ids(kit_before))
+        self.assertNotIn("0859313a2915", repair_decision_ids(kit_before))
 
         # Approve the export rename in org and the reminder move in team/billing; leave label_size unapproved.
         export_review_id = self.append_line(
@@ -440,6 +447,8 @@ class ShopTest(unittest.TestCase):
             open_ids = {item["decision"]["line_id"] for item in out["open"]["items"]}
             self.assertNotIn(export_id, open_ids)
             self.assertIn(copy_id, open_ids)
+            self.assertNotIn(export_id, repair_decision_ids(out))
+            self.assertIn(copy_id, repair_decision_ids(out))
             aside = {item["decision"]["line_id"]: item for item in out["set_aside"]["items"]}
             self.assertIn(export_id, aside)
             found, = aside[export_id]["findings"]
@@ -458,6 +467,7 @@ class ShopTest(unittest.TestCase):
         # Noor sees the reconciled billing move; Kit sees zero trace of team/billing or billing.py.
         noor_open_ids = {item["decision"]["line_id"] for item in noor_after["open"]["items"]}
         self.assertNotIn("0859313a2915", noor_open_ids)
+        self.assertNotIn("0859313a2915", repair_decision_ids(noor_after))
         noor_aside = {item["decision"]["line_id"]: item for item in noor_after["set_aside"]["items"]}
         billing_found, = noor_aside["0859313a2915"]["findings"]
         self.assertEqual(billing_found["kind"], "code_gone")
@@ -503,6 +513,9 @@ class ShopTest(unittest.TestCase):
         self.assertIn(("team/billing/invoices.md:12 #^0859313a2915", ["code_gone"]), replay.queue_of(noor_second))
         self.assertIn((f"org/exports.md:17 #^{export_id}", ["code_gone"]), replay.queue_of(kit_second))
         self.assertIn((f"org/orders.md:17 #^{copy_id}", ["code_gone"]), replay.queue_of(kit_second))
+        self.assertTrue({export_id, copy_id, "0859313a2915"} <= repair_decision_ids(noor_second))
+        self.assertTrue({export_id, copy_id} <= repair_decision_ids(kit_second))
+        self.assertNotIn("0859313a2915", repair_decision_ids(kit_second))
         for form in (json.dumps(kit_second), text_of(kit_second)):
             for secret in ("team/billing", "invoices.md", "billing.py", "reminder_days"):
                 self.assertNotIn(secret, form)
@@ -560,58 +573,86 @@ class ShopTest(unittest.TestCase):
                     return item["findings"]
             return []
 
-        # 1. Inferred, hunch, agent, undated, future, ended, superseded, cross-vault and unresolved endorsements stay open.
-        d_prov = self.append_line(
+        # 1. Each invalid provenance/status/basis/cross-vault rule gets its own isolated decision so
+        # no rule can hide behind ambiguity from another endorsement on the same decision.
+        isolated_cases = [
+            ("inferred", "org", "exports.md",
+             lambda d: f"[endorsed] Inferred [[Exports#^{d}]] {new_gamma} #inferred (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("hunch", "org", "exports.md",
+             lambda d: f"[endorsed] Hunch [[Exports#^{d}]] {new_gamma} #hunch (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("agent", "org", "exports.md",
+             lambda d: f"[endorsed] Agent [[Exports#^{d}]] {new_gamma} #stated (by:quill 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("undated", "org", "exports.md",
+             lambda d: f"[endorsed] Undated [[Exports#^{d}]] {new_gamma} #stated (by:noor 2026-10-09) src:[[Planning]]"),
+            ("future", "org", "exports.md",
+             lambda d: f"[endorsed] Future [[Exports#^{d}]] {new_gamma} #stated (by:noor 2026-12-01) src:[[Planning]] (2026-12-01)"),
+            ("ended", "org", "exports.md",
+             lambda d: f"[endorsed] @effective[2026-10-01,2026-10-05) Ended [[Exports#^{d}]] {new_gamma} #stated (by:noor 2026-10-01) src:[[Planning]] (2026-10-01)"),
+            ("unresolved_rev", "org", "exports.md",
+             lambda d: f"[endorsed] Unresolved rev [[Exports#^{d}]] {missing_rev} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("file_basis", "org", "exports.md",
+             lambda d: f"[endorsed] Wrong file basis [[Exports#^{d}]] {whole_file} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("commit_basis", "org", "exports.md",
+             lambda d: f"[endorsed] Wrong commit basis [[Exports#^{d}]] {whole_commit} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("line_basis", "org", "exports.md",
+             lambda d: f"[endorsed] Wrong line basis [[Exports#^{d}]] {line_span} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("no_anchor", "org", "exports.md",
+             lambda d: f"[endorsed] No anchor [[Exports#^{d}]] #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("cross_vault", "team/billing", "invoices.md",
+             lambda d: f"[endorsed] Cross vault [[Exports#^{d}]] {new_gamma} #stated (by:noor 2026-10-09) src:[[Billing call]] (2026-10-09)"),
+        ]
+        isolated_ids = {}
+        for label, vault, note, make_end in isolated_cases:
+            did = self.append_line(
+                "org", "exports.md",
+                f"[decision] Isolated {label} {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+            self.append_line(vault, note, make_end(did))
+            isolated_ids[label] = did
+        # Superseded endorsement gets its own isolated decision too.
+        d_sup = self.append_line(
             "org", "exports.md",
-            f"[decision] Prov check {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
-        for bad in (
-            f"[endorsed] Inferred [[Exports#^{d_prov}]] {new_gamma} #inferred (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
-            f"[endorsed] Hunch [[Exports#^{d_prov}]] {new_gamma} #hunch (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
-            f"[endorsed] Agent [[Exports#^{d_prov}]] {new_gamma} #stated (by:quill 2026-10-09) src:[[Planning]] (2026-10-09)",
-            f"[endorsed] Undated [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-09) src:[[Planning]]",
-            f"[endorsed] Future [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-12-01) src:[[Planning]] (2026-12-01)",
-            f"[endorsed] @effective[2026-10-01,2026-10-05) Ended [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-01) src:[[Planning]] (2026-10-01)",
-            f"[endorsed] Unresolved rev [[Exports#^{d_prov}]] {missing_rev} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
-            f"[endorsed] Wrong file basis [[Exports#^{d_prov}]] {whole_file} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
-            f"[endorsed] Wrong commit basis [[Exports#^{d_prov}]] {whole_commit} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
-            f"[endorsed] Wrong line basis [[Exports#^{d_prov}]] {line_span} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
-            f"[endorsed] No anchor [[Exports#^{d_prov}]] #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
-        ):
-            self.append_line("org", "exports.md", bad)
-        # Cross-vault endorsement in team/billing pointing to org decision does not resolve.
-        self.append_line(
-            "team/billing", "invoices.md",
-            f"[endorsed] Cross vault [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-09) "
-            "src:[[Billing call]] (2026-10-09)")
-        # Superseded endorsement stays inactive.
+            f"[decision] Isolated superseded {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
         sup_end = self.append_line(
             "org", "exports.md",
-            f"[endorsed] Withdrawn move [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-08) "
+            f"[endorsed] Withdrawn move [[Exports#^{d_sup}]] {new_gamma} #stated (by:noor 2026-10-08) "
             "src:[[Planning]] (2026-10-08)")
         self.append_line(
             "org", "exports.md",
             f"[supersedes] Take back [[Exports#^{sup_end}]] #stated (by:noor 2026-10-09) "
             "src:[[Planning]] (2026-10-09)")
-        self.assertEqual([f["kind"] for f in open_findings(d_prov)], ["code_gone"])
+        isolated_ids["superseded"] = d_sup
+        for label, did in isolated_ids.items():
+            self.assertEqual([f["kind"] for f in open_findings(did)], ["code_gone"], label)
 
-        # 2. Ambiguous moves: two replacement pins on one line, or two conflicting endorsements.
-        d_ambig = self.append_line(
+        # 2. Ambiguous moves: each ambiguity pattern on its own isolated decision.
+        for label, body_fn in (
+            ("two_targets", lambda d: f"[endorsed] Two targets [[Exports#^{d}]] {new_gamma} {new_delta} "
+                                      "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("explicit_two_targets", lambda d: f"[endorsed] Explicit with two targets [[Exports#^{d}]] "
+                                               f"{gone_alpha} {new_gamma} {new_delta} #stated "
+                                               "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+            ("stale_and_current", lambda d: f"[endorsed] Stale and current [[Exports#^{d}]] "
+                                            f"{changed_refund} {new_gamma} #stated "
+                                            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"),
+        ):
+            did = self.append_line(
+                "org", "exports.md",
+                f"[decision] Ambiguous {label} {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+            self.append_line("org", "exports.md", body_fn(did))
+            self.assertEqual([f["kind"] for f in open_findings(did)], ["code_gone"], label)
+
+        # Decision with one gone pin and one unchanged pin: single-pin form is rejected so it can never
+        # silently transfer to the other pin if drift flips in a later commit.
+        unchanged_hold = f"code://{sample.REPO}/orders.py#hold_hours@{sample.REVISIONS['pinned']}"
+        d_two_pins = self.append_line(
             "org", "exports.md",
-            f"[decision] Ambiguous move {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+            f"[decision] Gone and unchanged {gone_alpha} {unchanged_hold} #stated (by:noor 2026-09-01) "
+            "src:[[Planning]] (2026-09-01)")
         self.append_line(
             "org", "exports.md",
-            f"[endorsed] Two targets [[Exports#^{d_ambig}]] {new_gamma} {new_delta} #stated "
+            f"[endorsed] Single pin on multi-pin [[Exports#^{d_two_pins}]] {new_gamma} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
-        self.append_line(
-            "org", "exports.md",
-            f"[endorsed] Explicit with two targets [[Exports#^{d_ambig}]] {gone_alpha} {new_gamma} {new_delta} "
-            "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
-        # One stale replacement + one current replacement on the same line stays ambiguous.
-        self.append_line(
-            "org", "exports.md",
-            f"[endorsed] Stale and current [[Exports#^{d_ambig}]] {changed_refund} {new_gamma} "
-            "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
-        self.assertEqual([f["kind"] for f in open_findings(d_ambig)], ["code_gone"])
+        self.assertEqual([f["kind"] for f in open_findings(d_two_pins)], ["code_gone"])
 
         d_conflict = self.append_line(
             "org", "exports.md",
@@ -729,14 +770,23 @@ class ShopTest(unittest.TestCase):
         self.append_line(
             "org", "exports.md",
             f"[endorsed] Both competing statements moved [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] "
-            f"{new_fields} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+            f"{gone_columns} {new_fields} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
         self.assertEqual([f["kind"] for f in open_findings("54b1e00c327e")], ["competing"])
-        # Confirming an unavailable pin cannot be reconciled as a move.
+        # Confirming an unavailable pin cannot be reconciled as a move or by same-place endorsement.
         self.append_line(
             "org", "exports.md",
             f"[endorsed] Try archive [[Exports#^cd83536970d8]] {unavail_archive} {new_sep} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
         self.assertEqual([f["kind"] for f in open_findings("cd83536970d8")], ["code_unavailable"])
+        d_unres_same = self.append_line(
+            "org", "exports.md",
+            f"[decision] Missing rev same place {missing_rev} #stated (by:noor 2026-09-01) "
+            "src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Same place at head [[Exports#^{d_unres_same}]] {new_fields} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_unres_same)], ["code_unavailable"])
 
 
 class RulesTest(unittest.TestCase):
@@ -1330,7 +1380,7 @@ class PartialTest(unittest.TestCase):
         self.assertPartial(out, "too long to be read whole")
         self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
 
-        # Cut decision line blocks single-pin (unpaired) move matching and flags partial coverage.
+        # Cut decision line blocks BOTH single-pin and explicit-pair move matching and flags partial coverage.
         def cut_decision(tool, params, answer):
             if tool == "search":
                 for hit in answer["hits"]:
@@ -1339,6 +1389,26 @@ class PartialTest(unittest.TestCase):
         out = self.changed(cut_decision)
         self.assertPartial(out, "too long to be read whole")
         self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
+
+        pair_dec = f"[decision] Explicit cut check {old_pin} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)"
+        pair_dec_id = hashlib.sha256(pair_dec.encode()).hexdigest()[:12]
+        pair_end = (f"[endorsed] Explicit pair [[Exports#^{pair_dec_id}]] {old_pin} {new_pin} "
+                    "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        with (self.shop.path / "vaults/org/exports.md").open("a", encoding="utf-8") as out_f:
+            out_f.write(f"- {pair_dec}\n- {pair_end}\n")
+        self.shop.index()
+        self.real = self.shop.call("noor")
+        self.assertNotIn(pair_dec_id, {item["decision"]["line_id"]
+                                       for item in memory_review.report(self.real, ON, limit=50)["open"]["items"]})
+
+        def cut_explicit_decision(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == pair_dec_id:
+                        hit["line"]["cut"] = True
+        out = self.changed(cut_explicit_decision)
+        self.assertPartial(out, "too long to be read whole")
+        self.assertIn(pair_dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
 
         # Unread replacement of the endorsement keeps the move open and flags partial coverage.
         def unread_replacement(tool, params, answer):
@@ -1353,15 +1423,41 @@ class PartialTest(unittest.TestCase):
         self.assertPartial(out, "was not read")
         self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
 
-        # Truncated endorsement scan dropping the move endorsement keeps it open and flags partial coverage.
-        def truncated_endorsements(tool, params, answer):
+        # Truncated endorsement scan that KEEPS the approving endorsement (and may omit a conflicting
+        # one) still withholds move reconciliation and marks coverage partial.
+        def truncated_endorsements_keeping_approver(tool, params, answer):
             if tool == "search" and params.get("kind") == ["endorsed"]:
-                answer["hits"] = [hit for hit in answer["hits"] if hit["loc"]["line_id"] != end_id]
                 answer["more"] = True
                 answer.pop("cursor", None)
-        short = self.changed(truncated_endorsements)
+        short = self.changed(truncated_endorsements_keeping_approver)
         self.assertPartial(short, "endorsements were read")
         self.assertIn(dec_id, {item["decision"]["line_id"] for item in short["open"]["items"]})
+
+        # Anchor drift changing between the first and second endorsement scans (same checksum)
+        # marks coverage partial and withholds move reconciliation.
+        endorse_calls = []
+
+        def drifted_mid_scan(tool, params, answer):
+            if tool == "search" and params.get("kind") == ["endorsed"]:
+                endorse_calls.append(1)
+                if len(endorse_calls) >= 2:
+                    for hit in answer["hits"]:
+                        if hit["loc"]["line_id"] == end_id:
+                            hit["line"]["anchors"][0]["drift"] = "changed"
+        out = self.changed(drifted_mid_scan)
+        self.assertPartial(out, "changed while the notes were read")
+        self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
+
+        # Cut contradiction pointer still preserves the competing dispute.
+        def cut_contradiction(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    for pointer in hit["line"]["pointers"]:
+                        if pointer["type"] == "contradicts":
+                            pointer["cut"] = True
+        out = self.changed(cut_contradiction)
+        self.assertPartial(out, "too long to be read whole")
+        self.assertIn((HOLD, ["competing"]), replay.queue_of(out))
 
         # Long moved_to is shortened after grouping and marked with moved_to_cut.
         long_pin = f"code://{sample.REPO}/{'a' * memory_review.CITED}.py#fields@{sample.REVISIONS['busy']}"
@@ -1378,7 +1474,8 @@ class PartialTest(unittest.TestCase):
         self.assertEqual(len(found["moved_to"]), memory_review.CITED)
         self.assertIn("moved: " + long_pin[:40], text_of(out))
 
-        # Failed links lookup when two notes share the same decision line id keeps both open.
+        # Duplicate decision in two notes: both failed links and a partial decision scan omitting the
+        # actually-endorsed note prevent false attribution to the other note.
         (self.shop.path / "vaults/org/duplicate.md").write_text(
             f"---\ntitle: Duplicate\ntype: project\nauthor: noor\n---\n- {dec_body}\n", encoding="utf-8")
         self.shop.index()
@@ -1392,6 +1489,33 @@ class PartialTest(unittest.TestCase):
         open_notes = {item["decision"]["note"] for item in out["open"]["items"]
                       if item["decision"]["line_id"] == dec_id}
         self.assertEqual(open_notes, {"exports.md", "duplicate.md"})
+
+        # Partial decision scan omitting exports.md (the endorsed note) while keeping duplicate.md
+        # must still call links and NOT misattribute the endorsement to duplicate.md.
+        def drop_exports_decision(tool, params, answer):
+            if tool == "search" and params.get("kind") == ["decision"]:
+                answer["hits"] = [hit for hit in answer["hits"]
+                                  if not (hit["loc"]["note"] == "exports.md" and hit["loc"]["line_id"] == dec_id)]
+                answer["more"] = True
+                answer.pop("cursor", None)
+        out = self.changed(drop_exports_decision)
+        self.assertPartial(out, "decisions were read")
+        open_notes = {item["decision"]["note"] for item in out["open"]["items"]
+                      if item["decision"]["line_id"] == dec_id}
+        self.assertEqual(open_notes, {"duplicate.md"})
+
+        # Nested configured repositories: a whole-commit anchor for the nested repo must not be
+        # mistaken for a file path under the parent repo.
+        nested_heads = {
+            "example.test/org/project": {"a" * 40},
+            "example.test/org/project/subproject": {"b" * 40},
+        }
+        self.assertFalse(memory_review.has_file_path(
+            f"code://example.test/org/project/subproject@{'b' * 40}", nested_heads))
+        self.assertTrue(memory_review.has_file_path(
+            f"code://example.test/org/project/subproject/doc.txt@{'b' * 40}", nested_heads))
+        self.assertTrue(memory_review.has_file_path(
+            f"code://example.test/org/project/doc.txt@{'a' * 40}", nested_heads))
 
         # Incomplete detailed status keeps a blob file move open and marks coverage partial.
         blob_old = f"code://{sample.REPO}/missing.txt@{sample.REVISIONS['pinned']}"

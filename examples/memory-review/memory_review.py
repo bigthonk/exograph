@@ -107,11 +107,17 @@ class Coverage:
 
 
 def scan(call, coverage, what, kinds, vault, budget):
-    """Every line of these kinds that the caller may read, up to the budget."""
+    """Every line of these kinds that the caller may read, up to the budget, and whether complete."""
     query = dict(query=".", mode="regex", scope=["notes"], kind=kinds, verbosity="detailed")
     if vault:
         query["vault"] = [vault]
-    hits, cursor, limit = [], None, PAGE
+    hits, cursor, limit, complete = [], None, PAGE, True
+
+    def gap_found(reason):
+        nonlocal complete
+        complete = False
+        coverage.partial(reason)
+
     while True:
         asked = min(limit, budget - len(hits))
         try:
@@ -119,8 +125,8 @@ def scan(call, coverage, what, kinds, vault, budget):
         except Failed as error:
             if error.code != "cursor_expired":
                 raise
-            coverage.partial(f"the project changed while its {what} were read, so run this again")
-            return hits
+            gap_found(f"the project changed while its {what} were read, so run this again")
+            return hits, complete
         if was_cut(page) and asked > 1:
             limit = asked // 2     # the cursor would pass over what was cut
             continue
@@ -128,23 +134,23 @@ def scan(call, coverage, what, kinds, vault, budget):
         coverage.vaults.update(page.get("vaults", []))
         for gap in ("partial", "skipped", "unindexed"):
             if page.get(gap):
-                coverage.partial(f"the search of {what} was {gap}")
+                gap_found(f"the search of {what} was {gap}")
         for hit in page["hits"]:
             if hit.get("line"):
                 hits.append(hit)
             else:
-                coverage.partial(f'{where(hit["loc"])} came without its details')
+                gap_found(f'{where(hit["loc"])} came without its details')
         if was_cut(page):
             for hit in page["hits"]:
-                coverage.partial(f'{where(hit["loc"])} is too long to be read whole')
+                gap_found(f'{where(hit["loc"])} is too long to be read whole')
             if not page["hits"]:
-                coverage.partial(f"one of the {what} is too long to be read")
+                gap_found(f"one of the {what} is too long to be read")
         cursor = page.get("cursor")
         if not page["more"]:
-            return hits
+            return hits, complete
         if not cursor or len(hits) >= budget or not page["hits"]:
-            coverage.partial(f"only the first {len(hits)} {what} were read (see --scan)")
-            return hits
+            gap_found(f"only the first {len(hits)} {what} were read (see --scan)")
+            return hits, complete
 
 
 class Claim:
@@ -216,10 +222,11 @@ def fill(out, name, items):
 
 
 def claims_of(hits, coverage):
-    claims, checksums = {}, {}
+    claims, checksums, changed = {}, {}, False
     for hit in hits:
         loc = hit["line"]["loc"]
         if checksums.setdefault((loc["vault"], loc["note"]), loc["checksum"]) != loc["checksum"]:
+            changed = True
             coverage.partial(f'{loc["vault"]}/{loc["note"]} changed while it was read, so run this again')
         claim = Claim(hit)
         if claim.key in claims:
@@ -227,43 +234,53 @@ def claims_of(hits, coverage):
             claims[claim.key].cut |= claim.cut
         else:
             claims[claim.key] = claim
-    return claims
+    return claims, changed
 
 
-def pointed_at(call, coverage, claim, kind, by_id):
+def pointed_at(call, coverage, claim, kind, by_id, verify_links=False):
     """The scanned lines that this one points at. Notes can hold the same line, so where the
-    id alone does not tell them apart, the server's links do."""
-    out, incomplete = set(), False
+    id alone does not tell them apart (or a partial scan may have missed a duplicate), the
+    server's links do."""
+    out, incomplete, named, links_failed = set(), False, None, False
     for pointer in claim.pointers:
         if pointer["type"] != kind:
             continue
-        if not pointer["resolved"] or pointer.get("cut"):
+        if not pointer["resolved"]:
+            incomplete = True
+            continue
+        if kind == "endorses" and pointer.get("cut"):
             incomplete = True
             continue
         found = by_id.get((claim.vault, pointer["line_id"]), [])
         if not found:
             incomplete = True
             continue
-        if len(found) > 1:
-            try:
-                answer = call("links", vault=claim.vault, note=claim.note, line_id=claim.id,
-                              direction="out", kind=["relation"], limit=200)
-                named = {key_of(edge["to"]) for edge in answer["edges"]
-                         if edge["name"] == kind and "line_id" in edge["to"]}
-                if answer["more"] or was_cut(answer):
-                    raise Failed("links", {"code": "cut", "message": "more links than one answer holds"})
-                found = [key for key in found if key in named]
-                if not found:
-                    incomplete = True
-            except Failed:
+        if len(found) > 1 or (kind == "endorses" and verify_links):
+            if named is None and not links_failed:
+                try:
+                    answer = call("links", vault=claim.vault, note=claim.note, line_id=claim.id,
+                                  direction="out", kind=["relation"], limit=200)
+                    if answer["more"] or was_cut(answer):
+                        raise Failed("links", {"code": "cut", "message": "more links than one answer holds"})
+                    named = {key_of(edge["to"]) for edge in answer["edges"]
+                             if edge["name"] == kind and "line_id" in edge["to"]}
+                except Failed:
+                    links_failed = True
+                    if kind == "endorses":
+                        coverage.partial(f"the links of {where(claim.loc())} could not be read, "
+                                         "so this endorsement was not applied")
+                    else:
+                        coverage.partial(f"the links of {where(claim.loc())} could not be read, "
+                                         "so every line it may mean is shown")
+            if links_failed:
                 incomplete = True
                 if kind == "endorses":
-                    coverage.partial(f"the links of {where(claim.loc())} could not be read, "
-                                     "so this endorsement was not applied")
                     found = []
-                else:
-                    coverage.partial(f"the links of {where(claim.loc())} could not be read, "
-                                     "so every line it may mean is shown")
+            else:
+                expected = {key for key in named if key[0] == claim.vault and key[2] == pointer["line_id"]}
+                found = [key for key in found if key in expected]
+                if not found or len(found) < len(expected):
+                    incomplete = True
         out.update(found)
     return sorted(out), incomplete
 
@@ -373,7 +390,7 @@ def findings_of(claim, rechecked, moved):
             more["indexed_head"] = pin["head"]
             if pin["drift"] == "changed":
                 more["at_head"] = place_of(pin["anchor"]) + "@" + pin["head"]
-        if place_of(pin["anchor"]) in rechecked:
+        if pin["drift"] != "unresolved" and place_of(pin["anchor"]) in rechecked:
             more["rechecked_by"] = rechecked[place_of(pin["anchor"])]
         elif pin["drift"] == "gone" and pin["anchor"] in moved:
             more["moved_to"], more["rechecked_by"] = moved[pin["anchor"]]
@@ -430,7 +447,7 @@ def move_proposal(by, claim, old_pin):
             return None
         if any(place_of(pin["anchor"]) == new_place for pin in target.anchors):
             return None
-        if {pin["anchor"] for pin in target.anchors if pin["drift"] != "none"} != {old_anchor}:
+        if {pin["anchor"] for pin in target.anchors} != {old_anchor}:
             return None
     return new_pin
 
@@ -445,12 +462,13 @@ def anchor_basis(anchor):
 
 
 def has_file_path(anchor, heads):
-    """True if a blob anchor names a file under a configured repository, not a whole commit."""
+    """True if a blob anchor names a file under its longest configured repository, not a whole commit."""
     place = place_of(anchor)
     if "#" in place or heads is None:
         return False
     location = unquote(place.removeprefix("code://"))
-    return any(location.startswith(repo + "/") and location[len(repo) + 1:].strip("/") for repo in heads)
+    repo = max((r for r in heads if location == r or location.startswith(r + "/")), key=len, default=None)
+    return repo is not None and location.startswith(repo + "/") and bool(location[len(repo) + 1:].strip("/"))
 
 
 def compatible_shape(old_pin, new_pin, get_heads):
@@ -469,9 +487,9 @@ def valid_replacement(old_pin, new_pin, get_heads):
             and new_pin["basis"] == old_pin["basis"] and compatible_shape(old_pin, new_pin, get_heads))
 
 
-def rechecked_moves(claim, get_heads):
+def rechecked_moves(claim, get_heads, moves_complete):
     """Gone pins of `claim` reconciled by an unambiguous, current human move endorsement."""
-    if not claim.endorsed_by or any(by.cut for by in claim.endorsed_by):
+    if not moves_complete or claim.cut or not claim.endorsed_by or any(by.cut for by in claim.endorsed_by):
         return {}
     out = {}
     for pin in claim.anchors:
@@ -566,21 +584,30 @@ def group_name(group):
 def load(call, coverage, on, vault, budget):
     """The claims the caller may read, each with its state, and the pointers between them."""
     # The replacements come first: a decision that is read then has all that was read about it.
-    reviews = scan(call, coverage, "endorsements", ["endorsed"], vault, budget)
-    changes = scan(call, coverage, "replacements and objections", CLAIMS[1:], vault, budget)
-    decisions = scan(call, coverage, "decisions", CLAIMS[:1], vault, budget)
-    lines = claims_of(reviews + changes + decisions, coverage)
-    # A line about a decision can be written while the decisions are read.
-    again = scan(call, coverage, "endorsements", ["endorsed"], vault, budget) + scan(
+    reviews, reviews_complete = scan(call, coverage, "endorsements", ["endorsed"], vault, budget)
+    changes, changes_complete = scan(call, coverage, "replacements and objections", CLAIMS[1:], vault, budget)
+    decisions, decisions_complete = scan(call, coverage, "decisions", CLAIMS[:1], vault, budget)
+    lines, checksum_changed = claims_of(reviews + changes + decisions, coverage)
+    # A line about a decision, or the code state it cites, can change while the decisions are read.
+    again_reviews, again_reviews_complete = scan(call, coverage, "endorsements", ["endorsed"], vault, budget)
+    again_changes, again_changes_complete = scan(
         call, coverage, "replacements and objections", CLAIMS[1:], vault, budget)
-    first, second = ({(key_of(hit["loc"]), hit["loc"]["lines"][0], hit["loc"]["checksum"]) for hit in hits}
-                     for hits in (reviews + changes, again))
+
+    def snapshot(hits):
+        return {
+            (key_of(hit["loc"]), hit["loc"]["lines"][0], hit["loc"]["checksum"],
+             tuple((pin.get("anchor"), pin.get("drift"), pin.get("basis"), pin.get("head"), bool(pin.get("cut")))
+                   for pin in hit["line"]["anchors"]))
+            for hit in hits
+        }
+
+    first, second = snapshot(reviews + changes), snapshot(again_reviews + again_changes)
     if first != second:
         coverage.partial("endorsements, replacements or objections changed while the notes were read, "
                          "so run this again")
     if not coverage.vaults:
         coverage.partial(f"no vault{f' {vault}' if vault else ''} was read: there is none, or not for this caller")
-    check_status(call, coverage)
+    notes_complete = check_status(call, coverage)
     coverage.lines = sum(len(claim.numbers) for claim in lines.values())
 
     by_id = {}
@@ -595,9 +622,10 @@ def load(call, coverage, on, vault, budget):
                 coverage.partial(f"a line that replaces {where(claim.loc())} was not read, "
                                  "so it is taken as not replaced")
         claim.replacements.sort(key=lambda other: other.order)
+    verify_links = not (decisions_complete and changes_complete and reviews_complete)
     for by in sorted(lines.values(), key=lambda line: line.order):
         if by.category == "endorsed" and endorses(by, on):
-            targets, incomplete = pointed_at(call, coverage, by, "endorses", by_id)
+            targets, incomplete = pointed_at(call, coverage, by, "endorses", by_id, verify_links=verify_links)
             by.endorsed_targets = [lines[key] for key in targets if lines[key].category != "endorsed"]
             by.endorse_incomplete = incomplete or any(lines[key].category == "endorsed" for key in targets)
             for key in targets:
@@ -614,7 +642,12 @@ def load(call, coverage, on, vault, budget):
         for other in contradicted:
             if other in claims:
                 pointers[key].append((key, "contradicts", other))
-    return claims, pointers
+    moves_complete = (
+        notes_complete and reviews_complete and changes_complete
+        and again_reviews_complete and again_changes_complete
+        and first == second and not checksum_changed
+    )
+    return claims, pointers, moves_complete
 
 
 def about_decisions(claims, pointers):
@@ -652,12 +685,12 @@ def names_decision(claim, group, on):
     return False
 
 
-def items_of(group, ties, claims, on, get_heads):
+def items_of(group, ties, claims, on, get_heads, moves_complete):
     """The open item of one decision and the one to set aside, or None for either."""
     active = [claim for claim in group if claim.state == "active"]
     now, past = [], []
     for claim in group:
-        for found in findings_of(claim, rechecked_places(claim), rechecked_moves(claim, get_heads)):
+        for found in findings_of(claim, rechecked_places(claim), rechecked_moves(claim, get_heads, moves_complete)):
             is_open = claim.state == "active" and "rechecked_by" not in found[2]
             if found[0] == "pointer_missing" and claim.state == "superseded":
                 # What replaced it says nothing of the line it meant, unless that names a decision.
@@ -766,7 +799,7 @@ def repairs_of(items, get_heads, skip, limit):
 
 def report(call, on, vault=None, limit=10, skip=0, budget=SCAN, grouped=False):
     coverage = Coverage()
-    claims, pointers = load(call, coverage, on, vault, budget)
+    claims, pointers, moves_complete = load(call, coverage, on, vault, budget)
     decided = about_decisions(claims, pointers)
     ties = {}
     for tie in in_force(claims, pointers, on):
@@ -785,7 +818,7 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN, grouped=False):
     joined = [(one, other) for key in decided for one, _, other in ties.get(key, [])]
     for group in groups_of(decided, joined):
         work, history = items_of(
-            group, [tie for c in group for tie in ties.get(c.key, [])], claims, on, get_heads)
+            group, [tie for c in group for tie in ties.get(c.key, [])], claims, on, get_heads, moves_complete)
         if work:
             open_items.append(work)
         elif any(claim.category == "decision" for claim in group):
@@ -845,15 +878,19 @@ def window(items, skip, limit):
 
 def check_status(call, coverage):
     status = call("status")
+    notes_complete = True
     skipped = status["vault"]["skipped"]
     if any(skipped.values()):
+        notes_complete = False
         coverage.partial(f'the server left out {skipped["oversize"]} notes that are too large and '
                          f'{skipped["unreadable"]} it could not read, in one of the vaults this caller reads')
     if status["server"].get("config_error"):
+        notes_complete = False
         coverage.partial("the root's exograph.toml is not in force")
     for repo in status["repos"]:
         coverage.partial(f'the code index of {repo["repo"]} is behind or its last sync failed, '
                          "so code was compared with an older head")
+    return notes_complete
 
 
 def where(loc):

@@ -123,19 +123,21 @@ decision's vault with `note_append` (existing references only — no new syntax)
 - Point at the active statement with `[[Note Title#^<line_id>]]`.
 - Pin the exact replacement location at the same granularity (`symbol` for a symbol, `lines` for
   a line span, or a file path for a file).
-- If the decision has more than one drifted pin (or an `unresolved` pin), also cite the exact old
-  `code_gone` pin on the same `[endorsed]` line so the pairing is explicit.
+- If the decision cites more than one code pin, also cite the exact old `code_gone` pin on the
+  same `[endorsed]` line so the pairing is explicit and cannot shift if another pin drifts later.
 
-For example, when `exports.py#columns` was renamed to `exports.py#fields`:
+For example, in the print shop where `exports.py#columns` was renamed to `exports.py#fields` and
+both active statements (`032c21a16d5f` and `90718e1b3cb0`) cite the old symbol:
 
 ```markdown
-- [endorsed] Columns became fields [[Exports#^54b1e00c327e]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1 #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)
+- [endorsed] Columns became fields [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1 #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)
 ```
 
 The queue keeps drift detection unchanged (`code_gone`), sets the finding aside (and out of
 `--grouped` repairs), and shows both locations and the supporting review: `cited:` and `moved:`
 (`cited` and `moved_to` in `--json`, both readable with `read`) plus `rechecked by`
-(`rechecked_by`).
+(`rechecked_by`). In `org/exports.md`, the separate `competing` finding between those two active
+statements remains open until somebody settles the dispute.
 
 What stays open:
 
@@ -144,9 +146,9 @@ What stays open:
   place (`code_changed`, not `code_gone`) cannot be reconciled by pinning a copy elsewhere.
 - **Ambiguous moves.** An endorsement listing multiple replacement pins, two active endorsements
   naming different replacement places for the same old pin, or a single replacement pin on a
-  decision with multiple drifted pins (or co-endorsed decisions with different drifted pins) stays
-  open. To switch an earlier endorsed move to a different place, supersede the earlier endorsement
-  or replace the decision.
+  decision with multiple code pins (or co-endorsed statements with different pins) stays open. To
+  switch an earlier endorsed move to a different place, supersede the earlier endorsement or replace
+  the decision.
 - **Subsequent edits.** As soon as the replacement pin itself drifts (`changed`, `gone` or
   `unresolved`), the decision returns to the open queue until a person re-endorses it at the new
   head or replaces the decision.
@@ -154,11 +156,13 @@ What stays open:
   future, ended and superseded endorsements do not reconcile moves. Pointers never cross vaults.
 - **Granularity mismatches.** A symbol move requires a parsed replacement pin with `basis: symbol`;
   whole-file, whole-commit, line-span or unparsed `blob` fallbacks stay open. A whole-file move
-  requires a file path under a configured repository, never a whole-commit pin.
+  requires a file path under its longest configured repository, never a whole-commit pin.
 - **Missing data versus a negative result.** `code_unavailable` (`unresolved`) on either the old
-  or replacement pin is never reconciled. Cut lines, unread replacements of an endorsement, failed
-  `links` disambiguation across duplicate line ids, `--scan` truncation, or incomplete detailed
-  `status` for a file move keep the decision open and report `Coverage: PARTIAL` with the reason.
+  or replacement pin is never reconciled (including by same-place endorsement). Cut lines, unread
+  replacements of an endorsement, failed `links` disambiguation, truncated or unstable scans of
+  endorsements or replacements (including anchor drift changing mid-scan), skipped notes, config
+  errors, or incomplete detailed `status` for a file move keep the move open and report
+  `Coverage: PARTIAL` with the reason.
 - **Access boundaries.** Each reader only sees decisions and endorsements in vaults they may read;
   nothing from hidden vaults appears in queues, counts, repairs or `SET ASIDE`.
 
