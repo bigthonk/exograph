@@ -154,11 +154,16 @@ export async function readReplaced(
         if (error instanceof ApiError && error.unauthorized) throw error;
         break;
       }
-      if (read.cut || read.loc.cut || (read.truncated && !read.next)) gap ??= 'unavailable';
+      const short = read.cut || read.loc.cut || (read.truncated && !read.next);
+      if (short) gap ??= 'unavailable';
       for (const line of read.lines ?? []) {
         // Identical lines of one note share an id (contract 4.4): the first stands for them.
         const key = keyOf(line.loc);
-        if (!records.has(key)) records.set(key, { line, raw: rawLine(read, line) });
+        if (!records.has(key))
+          records.set(key, {
+            line: short ? { ...line, cut: true } : line,
+            raw: rawLine(read, line),
+          });
       }
       if (!read.truncated && !read.cut && !missing(optional)) return;
       // A next span that does not move on would be read for ever.

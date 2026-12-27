@@ -109,7 +109,7 @@ interface Group {
 
 export function openQuestions(questions: Question[], records: Replaced, day: string) {
   const groups = new Map<string, Group>();
-  let incomplete = false;
+  const incomplete = new Set<string>();
   const record = (ref: Ref) => records.recordOf(ref.vault, ref.note, ref.line);
   const status = (ref: Ref) => {
     const fate = records.of(ref.vault, ref.note, ref.line, day);
@@ -150,7 +150,7 @@ export function openQuestions(questions: Question[], records: Replaced, day: str
       targets.every((t) => t.state === 'replaced')
     )
       continue;
-    if (unchecked || missing) incomplete = true;
+    if (unchecked || missing) incomplete.add(keyOf(question));
     const item = {
       ...question,
       reason:

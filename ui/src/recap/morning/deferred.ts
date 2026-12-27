@@ -8,7 +8,7 @@ export interface Reminder extends Ref {
   revision: string;
 }
 
-const storageKey = (viewer: string) => 'exograph.recap.deferred:' + viewer;
+export const storageKey = (viewer: string) => 'exograph.recap.deferred:' + viewer;
 const changed = 'exograph:deferred';
 
 function snapshot(viewer: string) {

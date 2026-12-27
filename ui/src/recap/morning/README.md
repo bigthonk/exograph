@@ -66,7 +66,9 @@ all changes. It neither marks anything seen nor changes the shared memory.
   There is no background job. Changes appear after indexing and a fresh reading
   (live refresh, reopening the page or **Read the recap again**). Edits that
   change a line ID and moves cannot be followed automatically.
-- Incomplete readings pause deferrals. Missing records stay unavailable, with
+- An incomplete recap window pauses deferrals. An unchecked record or link
+  pauses only the questions that need it. A confirmed missing source or a
+  code anchor reported gone counts as a change. Missing records stay unavailable, with
   no saved words to display. The recap skips vaults you can no longer read.
   **Read further** increases the budgets for detailed records and relation
   checks (60 calls each to start). A relation answer with more than one page

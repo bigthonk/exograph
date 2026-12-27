@@ -11,6 +11,7 @@ import type { Session } from '../../api/generated';
 import { SessionContext } from '../../app/session-context';
 import { MOTION_KEY } from '../../theme/initial';
 import { ThemeProvider } from '../../theme/theme';
+import { storageKey } from './deferred';
 import { MorningRecap, forgetSeen as forgetBriefingRecap, useMorning } from './index';
 import { SEEN_KEY, readSeen, resetSeen, viewerOf } from './seen';
 import {
@@ -432,13 +433,24 @@ describe('unresolved only', () => {
     const copy = ask(memory, 'copy', 'When can we dock?');
     copy.note = 'cranes/east.md';
     for (const line of copy.lines) line.line_id = 'ask-0';
+    const other = ask(memory, 'other', 'When can we dock?');
+    other.vault = PRIVATE;
+    for (const line of other.lines) line.line_id = 'ask-0';
+    const personal = memory.vaults[PRIVATE];
+    if (!personal) throw new Error('missing personal vault');
+    personal.notes['tides.md'] = 'Other tides';
     const second = visit(memory);
     await toggle();
     const active = screen.getByRole('region', { name: /^What still needs a decision/ });
-    expect(within(active).getByRole('link')).toHaveAttribute(
-      'href',
+    expect(
+      within(active)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href'))
+        .sort(),
+    ).toEqual([
+      '/inspect?vault=person%2Falice&note=tides.md&line=ask-0#evidence',
       '/inspect?vault=team%2Fharbor&note=cranes%2Feast.md&line=ask-0#evidence',
-    );
+    ]);
     expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
     second.unmount();
     memory.viewer = {
@@ -447,8 +459,135 @@ describe('unresolved only', () => {
     };
     visit(memory);
     await toggle();
-    expect(screen.getAllByText('Unanswered question')).toHaveLength(2);
+    expect(screen.getAllByText('Unanswered question')).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Undo defer' })).toBeNull();
+  });
+
+  it('keeps unrelated deferrals when another project has missing support or incomplete links', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    first.unmount();
+    const other = ask(memory, 'other', 'Find the source?');
+    other.vault = PRIVATE;
+    other.note = 'diary.md';
+    memory.records['other-0'] = { sources: [{ target: 'Notice', resolved: false }] };
+    const second = visit(memory);
+    await toggle();
+    expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
+    expect(text()).toContain('Missing support. A citation could not be verified.');
+    expect(text()).not.toContain('The list may be incomplete');
+    second.unmount();
+    memory.override = (tool, args) =>
+      tool === 'links' && args['vault'] === PRIVATE ? { more: true } : undefined;
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
+    expect(screen.getByText('Unanswered question')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Defer' })).toBeNull();
+  });
+
+  it('checks a deferral made in another tab before the seen cutoff, and handles Forget separately', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    await toggle();
+    await userEvent.click(button('Mark as seen'));
+    first.unmount();
+    const key = storageKey(viewerOf(ALICE));
+    const entry = localStorage.getItem(key);
+    if (!entry) throw new Error('missing deferral');
+    localStorage.removeItem(key);
+    visit(memory, MORNING + 60_000);
+    await toggle();
+    expect(text()).toContain('No open questions');
+    localStorage.setItem(key, entry);
+    fireEvent(window, new StorageEvent('storage', { key, newValue: entry }));
+    expect(text()).not.toContain('Question unavailable');
+    expect(await screen.findByText('Deferred until 2026-12-28')).toBeVisible();
+    await userEvent.click(screen.getByText('What the recap counts, and what it keeps'));
+    await userEvent.click(button('Forget the last recap'));
+    expect(seenAt()).toBeNull();
+    expect(localStorage.getItem(key)).toBe(entry);
+  });
+
+  it('checks source checksums independently of unrelated writes to the same note', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    memory.records['ask-0'] = { sources: [{ target: 'Pilot call', resolved: true }] };
+    let checksum = 'original';
+    memory.override = (tool) =>
+      tool === 'links'
+        ? {
+            more: false,
+            edges: [
+              {
+                name: 'src',
+                kind: 'relation',
+                depth: 1,
+                from: {
+                  vault: HARBOR,
+                  note: 'tides.md',
+                  line_id: 'ask-0',
+                  checksum: String(memory.writes.length),
+                },
+                to: { vault: HARBOR, note: 'sources/pilot-call.md', checksum },
+              },
+            ],
+          }
+        : undefined;
+    const first = visit(memory);
+    await toggle();
+    await defer();
+    first.unmount();
+    memory.writes.push(written('extra', '2026-12-25T06:30:00Z', SCOUT, 'tides.md', ['Routine']));
+    visit(memory);
+    await toggle();
+    expect(screen.getByText('Deferred until 2026-12-28')).toBeVisible();
+    checksum = 'revised';
+    await userEvent.click(button('Read the recap again'));
+    expect(await screen.findByText('Evidence changed')).toBeVisible();
+  });
+
+  it('resurfaces on a live refresh when code cited by a decision is gone', async () => {
+    const memory = eveningMemory();
+    dispute(memory);
+    memory.records[decision] = {
+      anchors: [{ anchor: 'code://repo/main.rs', line: 1, basis: 'blob', drift: 'none' }],
+    };
+    visit(memory);
+    await toggle();
+    await defer();
+    memory.records[decision] = {
+      anchors: [{ anchor: 'code://repo/main.rs', line: 1, basis: 'blob', drift: 'gone' }],
+    };
+    fireEvent(window, new Event('focus'));
+    expect(await screen.findByText('Evidence changed')).toBeVisible();
+    expect(text()).not.toContain('The list may be incomplete');
+  });
+
+  it('reports bad storage and failure to clear it without losing an open question', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    const key = storageKey(viewerOf(ALICE));
+    localStorage.setItem(key, '{');
+    visit(memory);
+    await toggle();
+    expect(screen.getByRole('alert')).toHaveTextContent('could not read your deferrals');
+    expect(screen.getByText('Unanswered question')).toBeVisible();
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(() => {
+      throw new Error('disabled');
+    });
+    await userEvent.click(button('Clear deferrals'));
+    expect(screen.getByRole('alert')).toHaveTextContent('could not clear');
+    await userEvent.click(button('Clear deferrals'));
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(button('Defer')).toBeDisabled();
   });
 
   it('shows an unavailable older question without replaying its words and lets Briefing forget it', async () => {

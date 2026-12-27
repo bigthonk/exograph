@@ -11,11 +11,11 @@ export function queueOf(reading: Reading, saved: Reminder[], today: string, part
   const { groups, incomplete } = openQuestions(questions, replaced, day);
   const open = new Set(groups.flatMap((group) => [...group.items.keys()]));
   const revisions = new Map<string, string>();
-  let uncertain = partial || incomplete;
-  if (!partial && !incomplete) {
+  let uncertain = partial || !!replaced.gap || incomplete.size > 0;
+  if (!partial) {
     for (const question of questions) {
       const key = keyOf(question);
-      if (!open.has(key)) continue;
+      if (!open.has(key) || incomplete.has(key)) continue;
       const revision = revisionOf(question, replaced, evidence.digests, day);
       if (revision) revisions.set(key, revision);
       else uncertain = true;
@@ -33,7 +33,8 @@ export function queueOf(reading: Reading, saved: Reminder[], today: string, part
   for (const { key, reminder, question, resolved } of deferred) {
     if (!question) notices.set(key, 'Question unavailable');
     else if (resolved) notices.set(key, 'No longer open');
-    else if (uncertain) notices.set(key, 'Deferral paused until the list can be checked');
+    else if (!revisions.has(key))
+      notices.set(key, 'Deferral paused until the evidence can be checked');
     else if (today >= reminder.until)
       notices.set(key, today === reminder.until ? 'Due today' : 'Overdue');
     else if (revisions.get(key) !== reminder.revision) notices.set(key, 'Evidence changed');

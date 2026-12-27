@@ -8,7 +8,7 @@ import type { Session } from '../../api/generated';
 import { useApi, useReadySession } from '../../app/session-context';
 import { quietFailure } from '../../live/changes';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
-import { reminders } from './deferred';
+import { reminders, storageKey } from './deferred';
 import { accessOf, readMorning, type Reading } from './read';
 import { readSeen, viewerOf } from './seen';
 
@@ -83,6 +83,17 @@ export function useMorning(): Morning {
   // It stays while another reading runs, and when another fails, but never past the access
   // it was read with.
   const [good, setGood] = useState<{ access: string; reading: Reading } | null>(null);
+
+  // A different tab can defer a question from before this tab's seen cutoff.
+  useEffect(() => {
+    const key = storageKey(viewerOf(session));
+    const changed = (event: StorageEvent) => {
+      if (event.key === key || event.key === null)
+        setAsk((prev) => ({ ...prev, turn: prev.turn + 1 }));
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [session]);
 
   useEffect(() => {
     const controller = new AbortController();

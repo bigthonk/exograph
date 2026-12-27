@@ -33,7 +33,7 @@ import { RecapPlayer } from '../player';
 import type { RecapChange, RecapWindow, WriteChange } from '../window';
 import { clearReminders, updateReminder, useReminders } from './deferred';
 import { queueOf } from './queue';
-import type { Ref } from './questions';
+import { keyOf, type Ref } from './questions';
 import { isCut, type Reading } from './read';
 import type { Fate, Successor } from './replaced';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
@@ -310,7 +310,15 @@ const LINK_WORDS: Record<GraphEdge['kind'], string> = {
   anchor: 'points to code',
 };
 
-function Defer({ today, save }: { today: string; save: (until: string) => void }) {
+function Defer({
+  today,
+  loading,
+  save,
+}: {
+  today: string;
+  loading: boolean;
+  save: (until: string) => void;
+}) {
   const [until, setUntil] = useState('');
   return (
     <span className="flex flex-wrap items-center gap-2">
@@ -325,7 +333,7 @@ function Defer({ today, save }: { today: string; save: (until: string) => void }
           onChange={(event) => setUntil(event.target.value)}
         />
       </label>
-      <Button disabled={!isDay(until) || until <= today} onClick={() => save(until)}>
+      <Button disabled={loading || !isDay(until) || until <= today} onClick={() => save(until)}>
         Defer
       </Button>
     </span>
@@ -337,11 +345,13 @@ function Questions({
   queue,
   viewer,
   today,
+  loading,
 }: {
   reading: Reading;
   queue: ReturnType<typeof queueOf>;
   viewer: string;
   today: string;
+  loading: boolean;
 }) {
   const { groups, incomplete, deferred, notices, revisions } = queue;
   const [failed, setFailed] = useState(false);
@@ -353,13 +363,15 @@ function Questions({
   return (
     <>
       <p role="status" ref={status} tabIndex={-1} className="mt-3 text-md text-fg-muted">
-        {incomplete
-          ? 'The list may be incomplete. Some records or citations could not be checked.'
-          : groups.length === 0 && deferred.length
-            ? 'No other open questions or disagreements. Review your deferrals below.'
-            : groups.length === 0
-              ? 'No open questions or disagreements in the agent writes in this recap.'
-              : 'Open questions and disagreements in this recap, grouped by the decisions they cite.'}
+        {loading
+          ? 'Checking questions and deferrals…'
+          : incomplete
+            ? 'The list may be incomplete. Some records or citations could not be checked.'
+            : groups.length === 0 && deferred.length
+              ? 'No other open questions or disagreements. Review your deferrals below.'
+              : groups.length === 0
+                ? 'No open questions or disagreements in the agent writes in this recap.'
+                : 'Open questions and disagreements in this recap, grouped by the decisions they cite.'}
       </p>
       {failed ? (
         <p role="alert">This browser could not save the change. Your deferrals are unchanged.</p>
@@ -405,10 +417,11 @@ function Questions({
                       <span className="basis-full">
                         <LineText text={words} />
                       </span>
-                      {revision && !incomplete ? (
+                      {revision ? (
                         <Defer
                           key={revision}
                           today={today}
+                          loading={loading}
                           save={(until) => change(item, { until, revision })}
                         />
                       ) : null}
@@ -565,20 +578,23 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const unchecked = reading.replaced.gap;
   const today = useLocalDay();
   const saved = useReminders(viewer);
+  const [clearFailed, setClearFailed] = useState(false);
+  const available = (saved ?? []).filter(
+    ({ vault }) => session.vaults.read.includes(vault) && coverage.graph !== 'denied',
+  );
+  // Another tab can add a reminder that our last reading did not yet know to check.
+  const known = new Set([...reading.checkedReminders, ...reading.questions.map(keyOf)]);
+  const checked = available.filter((ref) => morning.error || known.has(keyOf(ref)));
   const queue = queueOf(
     reading,
-    (saved ?? []).filter(
-      ({ vault }) => session.vaults.read.includes(vault) && coverage.graph !== 'denied',
-    ),
+    checked,
     today,
     !session.vaults.read.length ||
       !candidate ||
-      !!unchecked ||
       counts.observations === null ||
       window.late.some((write) => write.lineIds.length === 0) ||
       coverage.baseline === 'scope-changed' ||
       !!morning.error ||
-      morning.loading ||
       !saved,
   );
   const furtherHelps = gaps.some(({ help }) => help === 'further');
@@ -594,7 +610,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
       Read further
     </Button>
   );
-  const says = queue.notices.size ? '' : verdict(window);
+  const says = queue.notices.size || checked.length !== available.length ? '' : verdict(window);
   const first = coverage.baseline === 'first-visit';
   return (
     <>
@@ -755,12 +771,23 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
       {!saved ? (
         <p role="alert">
           This browser could not read your deferrals.{' '}
-          <Button onClick={() => clearReminders(viewer)}>Clear deferrals</Button>
+          <Button onClick={() => setClearFailed(!clearReminders(viewer))}>Clear deferrals</Button>
+          {clearFailed ? ' This browser could not clear your deferrals.' : null}
         </p>
       ) : null}
-      {reading.evidence.limited && !furtherHelps && unchecked !== 'budget' ? further : null}
+      {reading.evidence.limited && !furtherHelps && unchecked !== 'budget' ? (
+        <div className="mt-2 text-sm text-fg-muted">
+          The recap reached its limit on checking question links. {further}
+        </div>
+      ) : null}
       {unresolved ? (
-        <Questions reading={reading} queue={queue} viewer={viewer} today={today} />
+        <Questions
+          reading={reading}
+          queue={queue}
+          viewer={viewer}
+          today={today}
+          loading={morning.loading || checked.length !== available.length}
+        />
       ) : (
         <Changes reading={reading} />
       )}

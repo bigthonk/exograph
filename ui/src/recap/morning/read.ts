@@ -14,7 +14,7 @@ import type { GraphEdge, GraphFolder, GraphNote } from '../../atlas/types';
 import type { RecapChange, RecapGraph, RecapPlace } from '../player';
 import { loadWindow, type RecapWindow, type Visit, type WriteChange } from '../window';
 import { readEvidence } from './evidence';
-import { questionsIn, type Question, type Ref } from './questions';
+import { keyOf, questionsIn, type Question, type Ref } from './questions';
 import { READS, readReplaced, type Replaced } from './replaced';
 import { viewerOf } from './seen';
 
@@ -27,6 +27,7 @@ export interface Reading {
   /** What became of the lines of the writes: whether a later line replaced one. */
   replaced: Replaced;
   questions: Question[];
+  checkedReminders: Set<string>;
   evidence: Awaited<ReturnType<typeof readEvidence>>;
   /** What the player shows; null when there is no change, or no map to show it on. */
   play: { changes: RecapChange[]; graph: RecapGraph } | null;
@@ -281,6 +282,7 @@ export async function readMorning(
     window,
     rowOf,
     questions: items,
+    checkedReminders: new Set(saved.map(keyOf)),
     evidence,
     titleOf: (end) => map.places.get(endKey(end))?.title,
     replaced,

@@ -46,9 +46,9 @@ export async function readEvidence(
       line.loc.cut ||
       line.author.cut ||
       valid?.cut ||
-      sources.some((s) => s.cut || !s.resolved) ||
-      pointers.some((p) => p.cut || !p.resolved) ||
-      anchors.some((a) => a.cut || a.drift === 'unresolved' || a.drift === 'gone') ||
+      sources.some((s) => s.cut) ||
+      pointers.some((p) => p.cut) ||
+      anchors.some((a) => a.cut) ||
       by.some((loc) => loc.cut || !loc.line_id)
     )
       return;
@@ -89,7 +89,7 @@ export async function readEvidence(
           sources,
           pointers,
           anchors.map((a) => [a.anchor, a.drift, a.basis]),
-          by.map(endpoint),
+          by.map((loc) => JSON.stringify(endpoint(loc))).sort(),
           relations.sort(),
         ]),
       );
@@ -138,7 +138,7 @@ export function revisionOf(
     if (fate.state === 'unchecked' || (fate.state === 'replaced' && !fate.confirmed)) return;
     const period =
       valid && day < valid.from ? 'future' : valid?.to && day >= valid.to ? 'past' : 'current';
-    parts.push(digest, period, fate.state);
+    parts.push([digest, period, fate.state].join('.'));
   }
-  return parts.join('.');
+  return parts.sort().join('.');
 }
