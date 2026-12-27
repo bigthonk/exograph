@@ -62,6 +62,36 @@ The last two commands exit 1. Bob cannot trace the notice further, and
 the loop has no reliable order. [Six labelled pairs](eval/pairs.json)
 check the common premise and both first differences against the sources.
 
+## Did the withdrawal change the disagreement?
+
+The lab says the relay tripped. The field team thinks only the alarm
+tripped. Both used a chamber reading from `bench`, copied in `cautious`.
+The chamber team later discovered it had logged the alarm channel.
+Replay [the four days](eval/withdrawals.json) around the withdrawal and
+the lab's new measurement.
+
+```sh
+for day in 01 02 03 04; do
+  python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" \
+    --tip lab --compare alarm --as-of 2026-03-$day
+done
+```
+
+| March 2026 | `support.status` | What remains |
+| --- | --- | --- |
+| 1 | disputed | Both interpretations rely on the same reading, `job-8` |
+| 2 | unsupported | Withdrawing `bench` takes `job-8` out of both paths |
+| 3 | unsupported | Circulating the same receipt again changes nothing |
+| 4 | independently supported | Only the lab has a separate passing run, `job-11` |
+
+The original paths, first differences and `last_common` stay in the
+comparison. Read `support.premise` to find the earlier assertion under
+that last copy. Reopen `withdrawals` for the reason and `observations`
+for later words and receipts. Check `support.left` and `support.right`
+for each team's status and `independent_runs`. The original `shared_runs`
+records common citations. Only `support.shared_runs` filters them to
+surviving passes and includes later citations.
+
 ## From the memory workflow
 
 1. Follow the [workflow](../memory-workflow/WORKFLOW.md) to check identity,
@@ -124,6 +154,52 @@ new. On partial walks, visible links can still establish a common
 premise and show changes after it. Treat all evidence as provisional.
 Without a visible join, or with a cycle, the comparison leaves the
 differences blank. No status establishes consensus or independence.
+
+### Check support on a particular day
+
+Select two competing assertions yourself. Add one trusted
+[evidence history](eval/history.md) for that pair and an inclusive day.
+
+```sh
+python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:alex --tip org sources/reports.md lab \
+  --compare org sources/reports.md alarm --claims org sources/reports.md \
+  --runs org sources/runs.md --history org sources/history.md --as-of 2026-03-04
+```
+
+1. Use the heading `# Evidence history`. In the first JSON row, give
+   both `tips` in either order and one `premise` on both paths. Use
+   `[vault, note, id]` for all three. Name the original assertion that
+   supplied the evidence, even when a later report copies it.
+2. Declare an unbroken interval from `from` through `through`, inclusive,
+   and the total number of following rows in `events`. Use full calendar
+   dates. Both reports, their ancestors and their cited runs must already
+   exist at the start. Include any outstanding withdrawals on the first
+   day. Only extend coverage after checking the record for gaps.
+3. For a withdrawal, give `on`, `reason` and `withdraw`. The target is
+   the premise triple or a run ID cited by that day. Withdrawing the
+   premise also withdraws its own run everywhere. Withdrawing that run
+   also removes the premise. A withdrawal wins a same-day tie and stays
+   in force. For each later observation give `on`, the exact `report`
+   tip, original `text` and `run`. Never assign a new ID to a copy.
+
+A run counts once if it has a matching, unambiguous `pass` and survives
+withdrawal. It counts as independent here only if cited on one side.
+This assumes the test actually supports that interpretation. Check its
+conditions and result yourself. A surviving shared pass or a common
+premise without a run leaves the two interpretations disputed. An
+unmeasured hunch stays a hunch. If both sides have separate passes the
+pair is also disputed. No pass or remaining premise means unsupported.
+The audit cannot infer opposition, causality or test independence from words.
+
+Outside the declared interval, with incomplete paths, an invalid or
+unavailable history, or an unresolved receipt needed by that day, expect
+`partial` (exit 1), `support.status` of `unknown` and null sides. Inspect
+`support.gap`. The count can catch a dropped row. The audit trusts the
+dates, coverage declaration and stable IDs. It cannot detect an omitted
+event with a matching count, authenticate a withdrawal or reconstruct
+past vault contents or permissions. It applies the dated events to two
+fixed reports visible to the reader today.
 
 ## What counts
 
