@@ -161,6 +161,14 @@ function useNoteRead({ note, vault }: Check) {
   return { ...read, exact, checksum: exact && !short ? loc.checksum : undefined };
 }
 
+function verificationProblem(after: ReturnType<typeof useNoteRead>) {
+  if (after.exact) return 'The server returned an incomplete note. Check the note in Inspector.';
+  const code = after.error?.code;
+  if (code === 'not_indexed') return unindexed;
+  if (code === 'network' || code === 'internal') return 'Check your connection to the server.';
+  return 'Check the path and your access.';
+}
+
 // Mount only after a complete search. Even agreeing hits can predate a save.
 function Verified({
   check,
@@ -174,17 +182,10 @@ function Verified({
   const after = useNoteRead(check);
   if (after.loading) return <p>Checking whether the note changed…</p>;
   if (!after.checksum) {
-    const code = after.error?.code;
-    const reason =
-      code === 'not_indexed'
-        ? unindexed
-        : code === 'network' || code === 'internal'
-          ? 'Check your connection to the server.'
-          : 'Check the path and your access.';
     return (
       <p className="text-warning">
-        Could not verify the note version after searching. {reason} Choose Check phrase again to
-        retry.
+        Could not verify the note version after searching. {verificationProblem(after)} Choose Check
+        phrase again to retry.
       </p>
     );
   }

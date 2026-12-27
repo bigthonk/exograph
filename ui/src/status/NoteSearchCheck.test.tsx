@@ -36,16 +36,31 @@ function hits(path: string, ...numbers: number[]): SearchResult {
   };
 }
 
-function show(detail: unknown, search: unknown, laterRead = detail) {
-  let reads = 0;
+function showResponses(noteRead: () => unknown, search: () => unknown) {
   const client = scriptedClient((tool) => {
     if (tool === 'status') return STATUS;
-    if (tool === 'read') return reads++ === 0 ? detail : laterRead;
-    if (tool === 'search') return search;
+    if (tool === 'read') return noteRead();
+    if (tool === 'search') return search();
     throw new Error(tool);
   });
   render(withSession(<StatusPage />, client));
   return () => client.calls.filter((call) => call.tool !== 'status');
+}
+
+function show(detail: unknown, search: unknown, laterRead = detail) {
+  let reads = 0;
+  return showResponses(
+    () => (reads++ === 0 ? detail : laterRead),
+    () => search,
+  );
+}
+
+function expectChecks(calls: ReturnType<typeof show>, count = 1) {
+  const requests = calls();
+  expect(requests.map((call) => call.tool)).toEqual(
+    Array.from({ length: count }, () => ['read', 'search', 'read']).flat(),
+  );
+  for (let i = 0; i < requests.length; i += 3) expect(requests[i + 2]).toEqual(requests[i]);
 }
 
 const button = () => screen.getByRole('button', { name: 'Check phrase' });
@@ -87,20 +102,22 @@ describe('Status explains the manual_edits controls', () => {
   });
 
   it('treats even the bullets under sources/ as plain source text', async () => {
-    show(read(source), hits(source, 6, 10, 11));
+    const calls = show(read(source), hits(source, 6, 10, 11));
     enter(source, 'marigold');
     fireEvent.click(button());
     expect(await screen.findByText(/Source text hits.*6, 10, 11/)).toBeInTheDocument();
     expect(screen.queryByText(/Observation hits/)).toBeNull();
+    expectChecks(calls);
   });
 
   it.each([note, source])('reports the whole-note title separately in %s', async (path) => {
-    show(read(path), path === source ? hits(path, 0, 2) : hits(path, 0));
+    const calls = show(read(path), path === source ? hits(path, 0, 2) : hits(path, 0));
     enter(path, 'Kiosk');
     fireEvent.click(button());
     expect(await screen.findByText(/Title hit/)).toBeInTheDocument();
     if (path === source) expect(screen.getByText(/Source text hits.*2/)).toBeInTheDocument();
     expect(screen.queryByText(/Outside observations|Hand edits/)).toBeNull();
+    expectChecks(calls);
   });
 
   it.each([
@@ -108,28 +125,34 @@ describe('Status explains the manual_edits controls', () => {
     ['# Market hours', 'Market'],
     ['An ordinary paragraph.', 'stall'],
   ])('detects a missing title hit in %s', async (text, phrase) => {
-    show({ ...read(note), text, lines: [] }, empty);
+    const calls = show({ ...read(note), text, lines: [] }, empty);
     enter(note, phrase);
     fireEvent.click(button());
     expect(await screen.findByText(/disagree.*index may be behind/)).toBeInTheDocument();
+    expectChecks(calls);
     expect(screen.queryByText(/No exact match|Hand edits/)).toBeNull();
   });
 
   it('separates headings and relations from hand-edited prose', async () => {
     const text = '# Hours\n## Market\n- depends_on [[Market]]';
-    show({ ...read(note), text, lines: [] }, empty);
+    const calls = show({ ...read(note), text, lines: [] }, empty);
     enter(note, 'Market');
     fireEvent.click(button());
     expect(await screen.findByText(/Markdown structure.*2, 3/)).toBeInTheDocument();
+    expectChecks(calls);
     expect(screen.queryByText(/No exact match|Hand edits/)).toBeNull();
   });
 
   it('reports a readable paragraph alone even when search has no hits', async () => {
-    show({ ...read(note), lines: [], text: 'The marigold stall opens at dawn.' }, empty);
+    const calls = show(
+      { ...read(note), lines: [], text: 'The marigold stall opens at dawn.' },
+      empty,
+    );
     enter(note, 'marigold stall');
     fireEvent.click(button());
     expect(await screen.findByText(/Outside observations.*1/)).toBeInTheDocument();
     expect(screen.getByText(/New observation/)).toBeInTheDocument();
+    expectChecks(calls);
     expect(screen.queryByText(/No exact match/)).toBeNull();
   });
 
@@ -139,7 +162,7 @@ describe('Status explains the manual_edits controls', () => {
     fireEvent.click(button());
     expect(await screen.findByText(/No exact match.*version/)).toBeInTheDocument();
     expect(screen.getByText(/index.*behind/)).toBeInTheDocument();
-    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+    expectChecks(calls);
   });
 
   it('keeps spaces at both ends of a literal phrase', async () => {
@@ -148,14 +171,18 @@ describe('Status explains the manual_edits controls', () => {
     fireEvent.click(button());
     expect(await screen.findByText(/No exact match/)).toBeInTheDocument();
     expect(calls()[1]?.args).toMatchObject({ query: ' marigold ' });
+    expectChecks(calls);
   });
 
   it.each(['read', 'search'])('explains an unindexed %s', async (tool) => {
     const error = new ApiError(409, 'not_indexed', 'secret');
-    show(tool === 'read' ? error : read(note), error);
+    const calls = show(tool === 'read' ? error : read(note), error);
     enter(note, 'noon');
     fireEvent.click(button());
     expect(await screen.findByText(/have not been indexed/)).toBeInTheDocument();
+    expect(calls().map((call) => call.tool)).toEqual(
+      tool === 'read' ? ['read'] : ['read', 'search'],
+    );
     expect(screen.queryByText(/No exact match|secret/)).toBeNull();
   });
 
@@ -180,14 +207,7 @@ describe('Status explains the manual_edits controls', () => {
     Object.assign(result, hits(source, 6, 10, 11));
     fireEvent.click(button());
     expect(await screen.findByText(/Source text hits.*6, 10, 11/)).toBeInTheDocument();
-    expect(calls().map((call) => call.tool)).toEqual([
-      'read',
-      'search',
-      'read',
-      'read',
-      'search',
-      'read',
-    ]);
+    expectChecks(calls, 2);
   });
 
   it.each([
@@ -201,35 +221,34 @@ describe('Status explains the manual_edits controls', () => {
       const pending = new Promise<SearchResult>((resolve) => {
         finish = resolve;
       });
-      const current = read(note);
-      const calls = show(read(note), pending, current);
+      let current = read(note);
+      let result: Promise<SearchResult> | SearchResult = pending;
+      const calls = showResponses(
+        () => current,
+        () => result,
+      );
       enter(note, phrase);
       fireEvent.click(button());
       await waitFor(() => expect(calls().map((call) => call.tool)).toEqual(['read', 'search']));
-      Object.assign(current, {
+      current = {
+        ...read(note),
         loc: { ...place(note), checksum: otherChecksum },
         text: 'New text',
         lines: [],
-      });
+      };
       finish(old);
       expect(await screen.findByText(/note changed.*Check phrase/i)).toBeInTheDocument();
       expect(
         screen.queryByText(/disagree|index may be behind|No exact match|Observation hits/),
       ).toBeNull();
-      expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
-      expect(calls()[2]).toEqual(calls()[0]);
-
-      Object.assign(old, empty);
+      expectChecks(calls);
+      // A third revision makes a retry distinguishable from reusing either read.
+      const loc = { ...place(note), checksum: `sha256:${'2'.repeat(64)}` };
+      current = { ...read(note), loc, text: `# ${phrase}`, lines: [] };
+      result = { ...empty, hits: [{ scope: 'notes', score: 1, loc }] };
       fireEvent.click(button());
-      expect(await screen.findByText(/No exact match.*version/)).toBeInTheDocument();
-      expect(calls().map((call) => call.tool)).toEqual([
-        'read',
-        'search',
-        'read',
-        'read',
-        'search',
-        'read',
-      ]);
+      expect(await screen.findByText(/Title hit/)).toBeInTheDocument();
+      expectChecks(calls, 2);
     },
   );
 
@@ -242,7 +261,7 @@ describe('Status explains the manual_edits controls', () => {
     enter(note, 'marigold');
     fireEvent.click(button());
     expect(await screen.findByText(/disagree.*index may be behind/)).toBeInTheDocument();
-    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+    expectChecks(calls);
   });
 
   it.each([
@@ -251,19 +270,39 @@ describe('Status explains the manual_edits controls', () => {
     { ...read(note), vaults: [] },
     { ...read(note), loc: place('different.md') },
     { ...read(note), loc: { ...place(note), vault: 'eng' } },
+  ])('keeps a missing or inaccessible second read private (%#)', async (answer) => {
+    const calls = show(read(note), empty, answer);
+    enter(note, 'marigold');
+    fireEvent.click(button());
+    expect(
+      await screen.findByText(/could not verify.*path.*access.*Check phrase/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/disagree|index may be behind|No exact match|secret/)).toBeNull();
+    expectChecks(calls);
+  });
+
+  it.each([
     { ...read(note), loc: { ...place(note), checksum: undefined } },
     { ...read(note), loc: { ...place(note), checksum: 'incomplete' } },
     { ...read(note), truncated: undefined },
     { ...read(note), truncated: true },
+    { ...read(note), cut: true },
+    { ...read(note), next: [12, 13] },
   ])(
     'withholds the index warning when the second read cannot verify the revision (%#)',
     async (answer) => {
       const calls = show(read(note), empty, answer);
       enter(note, 'marigold');
       fireEvent.click(button());
-      expect(await screen.findByText(/could not verify.*Check phrase/i)).toBeInTheDocument();
-      expect(screen.queryByText(/disagree|index may be behind|No exact match|secret/)).toBeNull();
-      expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+      expect(
+        await screen.findByText(/could not verify.*incomplete.*Check phrase/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          /disagree|index may be behind|No exact match|path and your access|secret/i,
+        ),
+      ).toBeNull();
+      expectChecks(calls);
     },
   );
 
@@ -281,7 +320,7 @@ describe('Status explains the manual_edits controls', () => {
       fireEvent.click(button());
       expect(await screen.findByText(message)).toBeInTheDocument();
       expect(screen.queryByText(/No exact match|secret/)).toBeNull();
-      expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+      expectChecks(calls);
     },
   );
 
@@ -295,16 +334,13 @@ describe('Status explains the manual_edits controls', () => {
       finishRead = resolve;
     });
     let reads = 0;
-    const client = scriptedClient((tool) => {
-      if (tool === 'status') return STATUS;
-      if (tool === 'read') return [read(note), read(source), pendingRead][reads++];
-      if (tool === 'search') return reads === 1 ? pendingSearch : empty;
-      throw new Error(tool);
-    });
-    render(withSession(<StatusPage />, client));
+    const calls = showResponses(
+      () => [read(note), read(source), pendingRead][reads++],
+      () => (reads === 1 ? pendingSearch : empty),
+    );
     enter(note, 'marigold');
     fireEvent.click(button());
-    await waitFor(() => expect(client.calls.at(-1)?.tool).toBe('search'));
+    await waitFor(() => expect(calls().at(-1)?.tool).toBe('search'));
     enter(source, 'marigold');
     fireEvent.click(button());
     await waitFor(() => expect(reads).toBe(3));
@@ -319,13 +355,7 @@ describe('Status explains the manual_edits controls', () => {
       await pendingRead;
     });
     expect(screen.queryByText(/Could not|No exact match|Checking|note changed/)).toBeNull();
-    expect(client.calls.filter((call) => call.tool !== 'status').map((call) => call.tool)).toEqual([
-      'read',
-      'search',
-      'read',
-      'search',
-      'read',
-    ]);
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read', 'search', 'read']);
   });
 
   it.each([

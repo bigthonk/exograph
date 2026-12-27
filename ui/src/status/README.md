@@ -11,9 +11,11 @@
 After a complete search, Status reads the same path once more. Even hits that
 agree with the first read can predate a save.
 If the note changed during the check, choose **Check phrase** again after
-saving. If Status could not verify the version, check the path and your access
-before retrying. When both reads return the same checksum but search returns a
-different version or unexpected hits, Status warns that the index may be behind.
+saving. If Status could not verify the version, follow the message before
+retrying. For an incomplete note, open it in Inspector. For a missing note,
+check the path and your access. When both reads return the same checksum but
+search returns a different version or unexpected hits, Status warns that the
+index may be behind.
 
 Try the [manual edits example](../../../eval/manual_edits/README.md). With
 `marigold`, the source at `sources/stall.md` has text hits on lines 6, 10 and 11.
@@ -32,6 +34,7 @@ Keep private notes and their evidence private.
 
 - The check uses your current access. It sends a detailed `read`, then a
   case-sensitive, literal `search` scoped to notes at that path in that vault.
+  A complete search triggers one more detailed `read` of that path.
   Search’s usual word matching, filters and historical dates do not apply.
   The form keeps the phrase in memory only. Editing a field clears the result.
 - Paths containing `*` would expand the search and cannot be checked. Use
