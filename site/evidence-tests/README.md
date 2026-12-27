@@ -6,8 +6,25 @@ From the repository root, with the [browser test setup](../../ui/e2e/README.md) 
 node --test site/evidence-tests/*.test.mjs
 ```
 
-`homepage.test.mjs` follows "real output" and `#markdown` in Chromium. Set
-`SITE_URL=https://exograph.ai/` to ask the published page the same.
+`homepage.test.mjs` follows the Markdown and Benchmarks links in Chromium. Set
+`SITE_URL=https://exograph.ai/` to ask the published page the same. To run just the
+Back journey at desktop and phone widths with normal and reduced motion, use
+
+```sh
+node --test --test-name-pattern='Back reopens' site/evidence-tests/homepage.test.mjs
+```
+
+Follow **Benchmarks** in the footer, then **Install Exograph**, then go Back.
+The test closes the comparison from the Install entry to exercise reopening it.
+Chromium can restore the position of the Install link even when the comparison
+opens. The page scrolls to a newly opened comparison once. An already open
+comparison keeps the browser's usual history behavior and you can scroll away.
+Without JavaScript, open the summary yourself.
+
+On failure, compare the caption rectangle with the viewport and check the fragment,
+scroll position and disclosure state. A missing rectangle (`null`) means the element
+was absent. A rectangle outside the viewport means it was present but off screen.
+These checks cover Chromium at the tested sizes and cannot reproduce every timing.
 
 `installer.test.mjs` runs the check that the page gives for the installer. It downloads and
 installs nothing. `v0.1.0/` holds the two files as published with
