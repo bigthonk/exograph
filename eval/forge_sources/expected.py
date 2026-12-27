@@ -248,9 +248,10 @@ def identities(case, exports, dispatch, person):
     local = inventory(case["identity"]["vault"], dispatch)
     answers = {"unqualified": {"status": "ambiguous"}, "shorthand": {"status": "ambiguous"},
                "missing": {"status": "unavailable"}}
+    quote = {"place": local["pull-14/review-comment-3101"], "seconds": 45}
     if person == "sam":
         first = inventory(case["vault"], exports["first.json"])
-        inventory(case["vault"], exports["second.json"])
+        second = inventory(case["vault"], exports["second.json"])
         # The dispatch review quoted Mara before her correction. Both issue statements
         # were made on dispatch, including the one moved to a new number on webhooks.
         for key, origin, target in (
@@ -259,8 +260,17 @@ def identities(case, exports, dispatch, person):
                 ("transfer", local["issue-16/description"], "issues/18")):
             answers[key] = {"status": "attributed", "origin": origin,
                             "affects": "https://%s/%s" % (case["repository"], target)}
+        original = {"place": first["pull-14/review-comment-3001"], "seconds": 45}
+        correction = {"place": second["pull-14/review-comment-3001"], "seconds": 30}
+        override = {"status": "adopted", "place": local["pull-14/comment-2103"], "seconds": 60}
+        history = {"status": "traced", "quote": quote, "original": original, "local": {"status": "unrecorded"}}
+        answers["quoted"] = dict(history, upstream=original)
+        answers["corrected"] = dict(history, upstream=correction)
+        answers["overridden"] = dict(history, upstream=correction, local=override)
     else:
         answers.update({key: {"status": "unavailable"} for key in ("copy", "link", "transfer")})
+        for key in ("quoted", "corrected", "overridden"):
+            answers[key] = {"status": "unavailable", "quote": quote}
     return {"visible": [visible[k] for k in sorted(visible)], "threads": sorted(threads), "answers": answers}
 
 

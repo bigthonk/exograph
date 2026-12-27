@@ -427,6 +427,15 @@ def number_only(answer, threads):
     return [dict(answer, affects=t) for t in threads if t.rsplit("/", 1)[1] == number]
 
 
+def quote_only(claim, answers):
+    """Broken control: answer the upstream wait from the visible copy alone."""
+    before = answers["quoted"]["upstream"]["seconds"]
+    after = answers["corrected"]["upstream"]["seconds"]
+    if claim["seconds"] != before or claim["seconds"] == after:
+        raise RuntimeError("quote-only control must pass before the edit and fail afterwards")
+    return {"claim": claim, "rejected": differences(after, claim["seconds"], "upstream.seconds")[0]}
+
+
 def ask_identity(binary, root, case, exports, dispatch):
     readers, controls = {}, {}
     for person in ("sam", "lee"):
@@ -541,6 +550,8 @@ def score_case(binary, tools, work, case, exports, report):
     readers, controls = ask_identity(binary, root, case, exports, dispatch)
     report["identity"] = readers
     report["number_only"] = controls
+    claim = readers["lee"]["identity"]["answers"]["corrected"]["quote"]
+    report["quote_only"] = quote_only(claim, readers["sam"]["identity"]["answers"])
 
     rebuild(binary, root)
     replay, _ = ask_identity(binary, root, case, exports, dispatch)
@@ -597,8 +608,16 @@ def show(result):
     for person, out in result.get("identity", {}).items():
         print("identity as %s (%d visible revisions):" % (person, len(out["identity"]["visible"])))
         for key, a in out["identity"]["answers"].items():
-            print("  %s: %s" % (key, a["origin"]["note"] + " affects " + a["affects"]
-                                 if "origin" in a else a["status"]))
+            if a["status"] == "traced":
+                local = a["local"]
+                policy = "%ds" % local["seconds"] if local["status"] == "adopted" else local["status"]
+                print("  %s: quoted %ds, upstream %ds, local %s" % (
+                    key, a["quote"]["seconds"], a["upstream"]["seconds"], policy))
+            else:
+                print("  %s: %s" % (key, a["origin"]["note"] + " affects " + a["affects"]
+                                     if "origin" in a else a["status"]))
+    if "quote_only" in result:
+        print("  rejected quote-only answer: " + result["quote_only"]["rejected"])
     for key, control in result.get("number_only", {}).items():
         print("  rejected number-only join for %s: %s" % (key, control["rejected"]))
     if "facts" in result:

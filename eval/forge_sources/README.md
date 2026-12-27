@@ -1,10 +1,11 @@
 # Why was this approach rejected in review?
 
 Theo proposed doubling the wait before a failed webhook is tried again. Mara turned it down
-in review, then corrected a figure in her own comment. Theo pushed another commit over the
-first, rewrote the pull request's text, and Mara merged that. Ines was not there. Can she
-find out what was rejected and why, from the exact comment as it stood, and tell the
-proposals from what was decided? And how much of that could she get from Git alone?
+in review, then corrected the calculation and changed her recommended wait. Theo pushed
+another commit over the first, rewrote the pull request's text, and Mara merged that.
+Ines was not there. Can she find out what was rejected and why, from the exact comment as
+it stood, and tell the proposals from what was decided? And how much of that could she
+get from Git alone?
 
 This evaluation asks the real server. No model, no network, no account, a few seconds.
 The forge is three JSON files for two projects. The Git comparison uses one
@@ -80,8 +81,9 @@ Can a reader identify the source and the affected project separately?
 | Copied review | Webhooks PR 14, comment 3001 at 09:40 | Webhooks PR 14. Dispatch PR 14 quotes the earlier wording, even though the 10:12 correction is also visible. |
 
 Sam can read both team vaults. Lee can read only dispatch. Each gets the same six
-references from `case.json` in a fresh process. [The reader](identity.py) uses only
-sources returned by that person's search and read calls. It never opens a URL. The key
+references and three dated questions from `case.json` in a fresh process.
+[The reader](identity.py) uses only sources returned by that person's search and
+read calls. It never opens a URL. The key
 checks the complete set of visible files, including vault, forge, owner, repository,
 thread kind and number, item, revision and checksum. It also checks the affected
 thread's full URL. Joining on number alone keeps the exact citation but also matches
@@ -97,6 +99,41 @@ This is a scripted check of explicit links in these exports. It recognises the f
 one matching wording at the linked review comment. The check cannot authenticate a
 forge, infer a transfer from prose, or decide whether the projects share a policy.
 The combined report includes both readers' evidence. Use only these synthetic inputs.
+
+## Which wait applies after the original reviewer changes her advice?
+
+Use the same `run.py` command with `--out report.json`. Look under
+`result.identity.sam.identity.answers` for the three questions below. Each starts at
+Dispatch PR 14, comment 3101. The local quote stays at 45 seconds. Its citation and
+that of the original Webhooks comment at 09:40 stay fixed across all three answers.
+
+| Question | Cutoff (UTC) | Latest Webhooks recommendation | Recorded Dispatch decision |
+|---|---|---|---|
+| `quoted` | March 3 at 10:00 | 45 seconds | Unrecorded |
+| `corrected` | March 3 at 10:12 | 30 seconds | Unrecorded |
+| `overridden` | March 4 at noon | 30 seconds | 60 seconds, comment 2103 |
+
+`quote`, `original`, `upstream` and an adopted `local` wait each carry their own vault,
+path and checksum. A reader looking for Dispatch policy uses `local`. A copied
+recommendation alone leaves that policy unknown. The fixture treats only the receiving
+PR author's separate comment with the exact `Decision for <copy URL>` line and wait as
+adoption. This convention tests an explicit choice. It cannot establish authority on
+a real forge or tell whether the change shipped.
+
+These are inclusive cutoffs on writing and edit times in the imported sources. The
+reader sees the final inventory and filters it for each question. This does not
+reconstruct what a particular account could read on that date. The two questions
+about the correction set `require_edit` so that an old revision alone cannot answer
+them. They need the matching original and a later edit of the same review comment.
+Tied edit times, conflicting authors or an unrecognised latest recommendation withhold
+advice. The reader recognises only the fixture's “Keep the wait at … seconds” wording.
+An edit missing from all exports cannot be discovered this way.
+
+Under `result.identity.lee.identity.answers`, Lee can cite the local quote but gets
+`unavailable` for the chain, even after the local decision. Missing evidence says
+nothing about whether a decision was made. The `result.quote_only` control takes the
+wait from Lee's copy. It must agree with Sam's historical answer and fail on the
+corrected wait itself, even before comparing citations.
 
 ## What an answer cites
 
