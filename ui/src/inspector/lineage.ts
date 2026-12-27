@@ -121,7 +121,8 @@ export async function choices(
         queue.set(key, next);
         if (!asOf || holdsOn(next.line, asOf)) found.set(key, next);
       } catch (error) {
-        if (signal.aborted || (error instanceof Stopped && error.reason === 'limit')) {
+        if (signal.aborted) return { found, stopped: 'incomplete' as const };
+        if (error instanceof Stopped && error.reason === 'limit') {
           return { found, stopped: 'limit' as const };
         }
         stopped = 'incomplete';

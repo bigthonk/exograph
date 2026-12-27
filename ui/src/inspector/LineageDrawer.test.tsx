@@ -9,6 +9,7 @@ import type { ReadResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
 import { noteLoc, obsLine, scriptedClient, withSession } from '../provenance/testing';
+import { buildNote } from '../provenance';
 import { SESSION } from '../test/fixtures';
 import '../test/views';
 import { ThemeProvider } from '../theme/theme';
@@ -53,6 +54,7 @@ it('competing-replacements: traces Birch and Cedar back to Alder from the keyboa
   await user.tab();
   const second = drawer.getByRole('combobox', { name: 'Second correction' });
   expect(second).toHaveFocus();
+  expect(drawer.queryAllByRole('option', { name: /Birch is the spare/ })).toHaveLength(0);
   await user.selectOptions(second, within(second).getByRole('option', { name: /Cedar/ }));
   const result = within(await drawer.findByRole('region', { name: 'Correction comparison' }));
   await result.findByText('Last shared observation');
@@ -110,4 +112,32 @@ it('keeps both tips available without echoing a restricted parent or calling it 
   await screen.findByText(/Comparison incomplete/);
   expect(container.innerHTML).not.toMatch(/Private project|cccccccccccc|No shared observation/);
   expect(screen.getAllByRole('link')).toHaveLength(2);
+});
+
+it('keeps the pair across fresh reads of the selected line and retraces the current records', async () => {
+  const user = userEvent.setup();
+  const client = scriptedClient(() => supplies);
+  function panel() {
+    const rows =
+      buildNote([structuredClone(supplies)])?.rows.filter((r) => r.kind === 'observation') ?? [];
+    const selected = rows.find((r) => r.number === 13);
+    if (!selected) throw new Error('missing Birch');
+    return withSession(
+      <CorrectionComparison ready selected={selected} visible={rows} asOf={undefined} />,
+      client,
+    );
+  }
+  const { rerender } = render(panel());
+  const toggle = screen.getByRole('button', { name: 'Compare corrections' });
+  await user.click(toggle);
+  const second = await screen.findByRole('combobox', { name: 'Second correction' });
+  await user.selectOptions(second, within(second).getByRole('option', { name: /Cedar —/ }));
+  await screen.findByText('Last shared observation');
+  const count = client.calls.length;
+  rerender(panel());
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.queryByText('Last shared observation')).not.toBeInTheDocument();
+  await screen.findByText('Last shared observation');
+  expect(client.calls.length).toBeGreaterThan(count);
+  expect(second).toHaveFocus();
 });

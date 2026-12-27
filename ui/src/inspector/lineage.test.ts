@@ -140,3 +140,14 @@ it('bounds duplicate pointers independently of reads and caps ever-advancing pag
   expect(await compare(endless, left, right, signal)).toEqual({ stopped: 'limit' });
   expect(endless.calls).toHaveLength(32);
 });
+
+it('cancels choice discovery without reporting a traversal limit', async () => {
+  const controller = new AbortController();
+  const first = row('root');
+  first.line.superseded_by = [row('left').line.loc];
+  const api = server();
+  controller.abort();
+  const result = await choices(api, first, [first], undefined, controller.signal);
+  expect(result.stopped).toBe('incomplete');
+  expect(api.calls).toHaveLength(0);
+});

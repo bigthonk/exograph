@@ -125,32 +125,31 @@ interface Selection {
   selected: Observation;
   visible: Observation[];
   asOf: string | undefined;
+  ready: boolean;
 }
 
 // Keep the ordinary Why panel mounted. No reads until the person asks.
-export function CorrectionComparison({ ready, ...selection }: Selection & { ready: boolean }) {
+export function CorrectionComparison(selection: Selection) {
   const { selected } = selection;
+  const key = identity(selected);
   const id = useId();
   const toggle = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState<Observation>();
-  if (open && open !== selected) setOpen(undefined);
+  const [open, setOpen] = useState<string>();
+  if (open && open !== key) setOpen(undefined);
   if (!correction(selected) && !selected.line.superseded_by?.length) return null;
-  const expanded = open === selected;
+  const expanded = open === key;
   return (
     <div>
       <Button
         ref={toggle}
         aria-controls={id}
         aria-expanded={expanded}
-        onClick={() => setOpen(expanded ? undefined : selected)}
+        onClick={() => setOpen(expanded ? undefined : key)}
       >
         Compare corrections
       </Button>
       <div id={id}>
-        {open && !ready ? (
-          <p role="status">The note is incomplete. Finish reading it to compare corrections.</p>
-        ) : null}
-        {expanded && ready ? (
+        {expanded ? (
           <Picker
             key={selection.asOf}
             {...selection}
@@ -179,33 +178,41 @@ function label({ line, raw }: Observation) {
   return words ? `${words} — ${place}` : place;
 }
 
-function Picker({ selected, visible, asOf, follow }: Selection & { follow: () => void }) {
+function Picker({ selected, visible, asOf, ready, follow }: Selection & { follow: () => void }) {
   const api = useApi();
-  const [options, setOptions] = useState<Awaited<ReturnType<typeof choices>>>();
+  // Keep the picked identities across a refresh, never the old records.
+  const [options, setOptions] = useState<{
+    visible: Observation[];
+    result: Awaited<ReturnType<typeof choices>>;
+  }>();
   const [a, setA] = useState(correction(selected) ? identity(selected) : '');
   const [b, setB] = useState('');
   useEffect(() => {
+    if (!ready) return;
     const controller = new AbortController();
     void choices(api, selected, visible, asOf, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setOptions(result);
+      if (!controller.signal.aborted) setOptions({ visible, result });
     });
     return () => controller.abort();
-  }, [api, selected, visible, asOf]);
+  }, [api, selected, visible, asOf, ready]);
+  if (!ready)
+    return <p role="status">The note is incomplete. Finish reading it to compare corrections.</p>;
   if (!options) return <p role="status">Reading corrections…</p>;
-  const { found, stopped } = options;
-  const first = found.get(a);
-  const second = found.get(b);
+  const current = options.visible === visible ? options.result : undefined;
+  const found = current?.found;
+  const first = found?.get(a);
+  const second = found?.get(b);
   function picker(title: string, value: string, change: (key: string) => void) {
     return (
       <label className="flex flex-col gap-1">
         {title}
         <select
-          value={value}
+          value={found?.has(value) ? value : ''}
           onChange={(event) => change(event.target.value)}
           className="min-w-0 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
         >
-          <option value="">Choose a correction</option>
-          {[...found].map(([key, row]) => (
+          <option value="">{found ? 'Choose a correction' : 'Reading corrections…'}</option>
+          {[...(found ?? [])].map(([key, row]) => (
             <option key={key} value={key}>
               {label(row)}
             </option>
@@ -216,15 +223,15 @@ function Picker({ selected, visible, asOf, follow }: Selection & { follow: () =>
   }
   return (
     <div className="mt-3 flex flex-col gap-3 text-sm text-fg">
-      {stopped ? (
+      {current?.stopped ? (
         <p role="status">
           Some choices may be missing.{' '}
-          {stopped === 'limit'
+          {current.stopped === 'limit'
             ? 'The search reached its limit.'
             : 'A replacement could not be read.'}
         </p>
       ) : null}
-      {found.size < 2 ? (
+      {found && found.size < 2 ? (
         <p>Choose a note or a day with two visible corrections.</p>
       ) : (
         <>
@@ -287,6 +294,16 @@ function Result({
     );
   }
 
+  function links(rows: Observation[], title: string) {
+    return (
+      <ul aria-label={title} className="flex flex-col gap-2">
+        {rows.map((row) => (
+          <li key={identity(row)}>{link(row)}</li>
+        ))}
+      </ul>
+    );
+  }
+
   return (
     <section
       aria-label="Correction comparison"
@@ -314,7 +331,9 @@ function Result({
                     ? 'Last shared observation'
                     : 'Several shared observations. No single last one.'}
             </strong>
-            {!result.sameChain && result.shared.map(link)}
+            {!result.sameChain && result.shared.length > 0
+              ? links(result.shared, 'Shared observations')
+              : null}
             {result.roots > 1 ? <p>These chains have multiple roots.</p> : null}
           </>
         )}
@@ -322,12 +341,18 @@ function Result({
       <strong>First correction</strong>
       {link(first)}
       {result && 'left' in result && result.left.length > 0 ? (
-        <>Earlier on this branch{result.left.map(link)}</>
+        <>
+          <p>Earlier on this branch</p>
+          {links(result.left, 'Earlier on the first branch')}
+        </>
       ) : null}
       <strong>Second correction</strong>
       {link(second)}
       {result && 'right' in result && result.right.length > 0 ? (
-        <>Earlier on this branch{result.right.map(link)}</>
+        <>
+          <p>Earlier on this branch</p>
+          {links(result.right, 'Earlier on the second branch')}
+        </>
       ) : null}
     </section>
   );
