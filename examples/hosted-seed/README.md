@@ -198,6 +198,58 @@ The host cannot enforce which workflow you used.
 machine. `--ca-file` names other authorities to trust, and `--timeout` the seconds for one request.
 The exit status is 0 when all is written, 1 when it stopped, and 2 when the input could not be used.
 
+## 4. Check what a teammate can read (optional)
+
+After either kind of apply, run a separate check with the receiver's credential.
+Use the **Digest of the manifest** printed by the approved plan, even if you
+approved the private record for the write. Keep that record and its digest private.
+Run this where you can hold the manifest and are authorised to use this credential.
+The manifest itself contains the selected words. Do not give it to someone to
+find out whether they should see them.
+
+```sh
+python3 examples/hosted-seed/verify.py manifest.json --digest "$MANIFEST_DIGEST" \
+  --url https://memory.example.org/mcp --token env:RECEIVER_TOKEN \
+  --importer person:dana --receiver agent:builder-one
+```
+
+Use the importer shown by apply and the intended receiver's full identity.
+Quote delegated chains such as `'person:dana > agent:builder-one'`. The final
+actors must differ. The check opens a fresh session using only the receiver's
+token, confirms the organisation, credential chain and readable vault in
+`status`, and uses only `read` and `links` after that. It needs no private
+memory or write access. The connection options work as for apply.
+
+Each row names the note and line by position in the manifest, counting from
+one. For example, `2.1 changed (superseded)` means a correction replaced the
+first selected line of the second note. The report omits paths, keys, text,
+credentials and server messages. It reveals the shape of the selection and
+the results, so keep it with the manifest.
+
+- **retained** means a single matching observation with the expected importer
+  and exact approved wording, attribution, dates, tags and citations. Cited
+  sources and linked notes must resolve and open at the linked revision.
+  Pinned code must open without reported drift.
+- **changed** means a conflicting or duplicate import marker, a visible
+  replacement or objection, or code reported changed or gone.
+- **unverified** means there is no proof either way. A missing marker,
+  different writer, inaccessible vault, unresolved dependency, incomplete
+  answer or failed request cannot establish a match. Even one skipped file
+  in any readable vault could hide a correction.
+
+Exit 0 means every entry was retained, 1 means at least one changed or
+remains unverified, and 2 means unusable input. A failed check says nothing
+about whether a write landed. Inspect changes or restore access and retry
+**verify only**. It never sends a line or changes permissions.
+
+This checks the selected observations, not whole notes or whether a decision
+is in force today. A link checks reachability. Selected lines in a linked
+note get their own rows. The manifest has no source bytes or source checksums,
+so the check cannot compare documents or confirm a passage supports the claim.
+It opens the first line of each dependency to check access. It sees only
+resolved reviews available to that identity, with no lock across requests.
+An absent or hidden review and a change after the check can go unnoticed.
+
 ## Undo
 
 The server never deletes a line, and it commits each vault to git. So make the copy before you
@@ -245,4 +297,6 @@ python3 examples/hosted-seed/test_hosted_seed.py
 These run against the portable build, on temporary roots with invented notes. They compare every
 byte and time of the private vaults before and after, change what was left out and expect the same
 manifest, look for private words and hashes in the manifest and in all files of the hosted root,
-its git objects included, and lose a write before and after it lands. CI does not run them.
+its git objects included, and lose a write before and after it lands. They also
+check the same import as a teammate and an outsider before and after a hosted
+correction, and repeat the check after rebuilding the index. CI does not run them.
