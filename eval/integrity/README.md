@@ -36,7 +36,7 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 
 ## Can the next shift hand the ovens over to Bob?
 
-Run the same `run.py` command above. The kitchen requires direct approval by
+Both `run.py` commands above include this question. The kitchen requires direct approval by
 `person:bob` in `org/handover.md`. Each copy gets fresh reads as Alice and Bob.
 Even after Bob's author file disappears, both still see his name on the approval
 and `actor: person:bob`. After his log disappears, even `origin: record` survives.

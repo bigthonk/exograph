@@ -5,8 +5,9 @@ Reads the files of a stopped schema-2 root and changes nothing in it. A finding 
 "missing" when a surviving log names a record or a write that is not there, or an inventory
 a record or log file that is not at its path. It is "unexplained" when a loss would look
 like this but so would something harmless.
-What older versions never recorded is counted apart and is not a finding. Nothing here
-works out who wrote a line: a lost record is named by its id and left lost.
+What older versions never recorded is counted apart and is not a finding. The command
+names lost records by id and leaves them lost. The drill also calls approval_review to
+check whether the records still support a specific attribution.
 
 Records and log lines are taken only in the form and the place in which a server writes
 them (docs/CONTRACT.md 5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and

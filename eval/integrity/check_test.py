@@ -88,13 +88,14 @@ class CheckTest(unittest.TestCase):
               contextlib.redirect_stderr(io.StringIO())):
             return check.main(), out.getvalue()
 
-    def approval(self):
-        text = stamped("Approve the handover.").replace("[fact]", "[decision]")
+    def approval(self, author_id=ALEX, name="alex"):
+        text = (f"- [decision] Approve the handover. #stated (by:{name}@{author_id} 2026-12-02) "
+                "(2026-12-02)")
         checksum = self.note(text)
-        log = self.log(self.entry(1, 1, text, after=checksum))
+        log = self.log(self.entry(1, 1, text, after=checksum, author=author_id))
         line_id = hashlib.sha256(text[2:].encode()).hexdigest()[:12]
         loc = dict(vault="org", note="plan.md", checksum=checksum)
-        author = dict(id=ALEX, origin="record", actor="person:alex", kind="human",
+        author = dict(id=author_id, origin="record", actor="person:alex", kind="human",
                       chain=["person:alex"], owners={}, identity_trust="local")
         line = dict(loc=dict(loc, lines=[1, 1], line_id=line_id), category="decision",
                     provenance="stated", author=author, write_id=SESSION + ".1")
@@ -130,6 +131,22 @@ class CheckTest(unittest.TestCase):
         line["write_id"] = receipt["write_id"]
         self.log(self.entry(1, 1, stamped("Something else.")))
         self.assertTrue(check.approval_review(self.root, read, receipt, "person:alex"))
+
+    def test_a_delegated_write_cannot_stand_in_for_direct_approval(self):
+        block = ("exograph-author/2\nkind=ai\nchain=person:alex > agent:scout\n"
+                 "owners=agent:scout=person:alex\nidentity_trust=local\n"
+                 "model=\nmodel_trust=\nharness=\nharness_trust=\n")
+        scout = hashlib.sha256(block.encode()).hexdigest()[:8]
+        self.put(f"org/.exograph/authors/{scout}.md",
+                 f"---\ntype: author\nid: {scout}\nkind: ai\nactor: agent:scout\n"
+                 "chain: person:alex > agent:scout\nowners: agent:scout=person:alex\n"
+                 "identity_trust: local\ncreated: 2026-12-02\n---\n")
+        # Even if the receipt and read both present Alex as the direct author,
+        # the valid record on disk gives the write to Scout acting for Alex.
+        read, receipt, _ = self.approval(scout, "scout")
+        self.assertEqual(self.found(), ([], []))
+        item, = check.approval_review(self.root, read, receipt, "person:alex")
+        self.assertEqual(item["kind"], "attribution")
 
     def test_unavailable_is_neither_clear_nor_a_disclosure(self):
         read, receipt, _ = self.approval()
