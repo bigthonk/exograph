@@ -1,5 +1,6 @@
 """Offline upgrade question and safety checks, all in temporary homes."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import clients  # noqa: E402
 SECRET = "private-canary"
 LOGS = Path("vaults/org/.exograph/writes/2026-12")
 SESSION = "123456abcdef"
+STAMP = " #stated (by:alice@8f5c015b 2026-12-11) src:[[Meeting]] @m2 (2026-12-10)"
 
 
 def write(root, number, before, after, note=SECRET + ".md"):
@@ -80,8 +82,9 @@ class Inventory(unittest.TestCase):
                             *(arg for root in roots for arg in ("--root", root)),
                             *(arg for path in exports for arg in ("--client", path)), **kwargs)
 
-    def snapshot(self, name, roots, exports=(), code=0):
+    def snapshot(self, name, roots, exports=(), code=0, notes=False):
         data = self.run_cli("--snapshot", "--vault", "org",
+                            *(["--with-notes"] if notes else []),
                             *(arg for root in roots for arg in ("--root", root)),
                             *(arg for path in exports for arg in ("--client", path)), code=code)
         return self.export(name, data)
@@ -89,6 +92,218 @@ class Inventory(unittest.TestCase):
     def changes(self, before, after, code=0, vault="org"):
         return self.run_cli("--compare", before, after, "--vault", vault,
                             "--old", "1", "--current", "2", code=code)
+
+    def preview(self, after, old, current, attempt, code=0):
+        return self.run_cli("--preview", after, "--vault", "org", "--old", "1",
+                            "--current", "2", "--root", old, "--root", current,
+                            "--attempt", str(attempt), "--plan", self.home / "plan", code=code)
+
+    def recovery_pair(self):
+        old = self.home / "old"
+        for root in (old, self.main):
+            (root / LOGS).mkdir(parents=True, exist_ok=True)
+            authors = root / "vaults/org/.exograph/authors"
+            authors.mkdir()
+            (authors / "8f5c015b.md").write_text(
+                "---\ntype: author\nid: 8f5c015b\nkind: human\nactor: person:alice\n"
+                "chain: person:alice\nidentity_trust: local\ncreated: 2026-12-11\n---\n")
+        alias = self.home / "alias"
+        alias.symlink_to(old)
+        self.log.unlink()
+        return old, self.main, alias
+
+    def append(self, root, n, note, line, interrupted=False, author="8f5c015b"):
+        path = root / "vaults/org" / note
+        before = path.read_bytes() if path.exists() else b""
+        lines = [line] if isinstance(line, str) else line
+        after = before + ("\n".join(lines) + "\n").encode()
+        entry = dict(v=1, vault="org", id=f"{SESSION}.{n}", session=SESSION,
+                     author=author, time=f"2026-12-11T00:00:{n:02}Z",
+                     note=note, lines=lines, served={"notes": [SECRET + "-unrelated"]},
+                     before="sha256:" + hashlib.sha256(before).hexdigest() if before else None,
+                     after="sha256:" + hashlib.sha256(after).hexdigest())
+        with (root / LOGS / (SESSION + ".jsonl")).open("a") as log:
+            print(json.dumps(entry), file=log)
+        if not interrupted:
+            path.write_bytes(after)
+
+    def test_preview_stranded_write(self):
+        """Can the upgrade recover an observation once, without reviving a correction?"""
+        old, current, alias = roots = self.recovery_pair()
+        before = self.snapshot("before", roots)
+        stamp = STAMP
+        line = "- [decision] " + SECRET + stamp
+        self.append(old, 1, "port.md", line)
+        self.append(old, 2, "port.md", "- [fact] interrupted" + stamp, interrupted=True)
+        for root in (old, current):
+            self.append(root, 3, "copy.md", "- [fact] copied" + stamp)
+        self.append(old, 4, "other.md", "- [fact] same" + stamp)
+        self.append(current, 5, "other.md", "- [fact] same" + stamp.replace("@m2", "@m3"))
+        decided = "- [decision] Monday" + stamp
+        self.append(old, 6, "date.md", decided)
+        pointer = hashlib.sha256(decided[2:].encode()).hexdigest()[:12]
+        self.append(current, 7, "review.md", f"- [supersedes] Tuesday [[Date#^{pointer}]]" + stamp)
+
+        def trees():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for root in (old, current) for p in [root, *root.rglob("*")]}
+
+        unchanged = trees()
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.changes(before, after)["old"]["new_only"], [1, 2, 4, 5])
+        plan = self.home / "plan"
+        for attempt, state in enumerate(("missing", "interrupted", "present",
+                                         "different_attribution", "contradicted"), 1):
+            with self.subTest(attempt=attempt):
+                result = self.preview(after, alias, current, attempt)
+                self.assertEqual(result, dict(state=state, plan=attempt == 1))
+                if attempt == 1:
+                    self.assertEqual(plan.stat().st_mode & 0o777, 0o600)
+                    data = json.loads(plan.read_text())
+                    self.assertEqual(data["source"]["lines"], [line])
+                    self.assertEqual(data["source"]["id"], SESSION + ".1")
+                    self.assertEqual(data["destination"]["note"], "port.md")
+                    self.assertIsNone(data["destination"]["checksum"])
+                    self.assertNotIn("unrelated", plan.read_text())
+                    plan.unlink()
+                self.assertFalse(plan.exists())
+        self.assertEqual(trees(), unchanged)
+
+    def test_preview_legacy_author_and_citation_dates(self):
+        old, current, alias = roots = self.recovery_pair()
+        # The v1 record and independently published ID from contract 5.1.
+        record = old / "vaults/org/.exograph/authors/015ee0e9.md"
+        record.write_text("---\ntype: author\nid: 015ee0e9\nkind: ai\nprincipal: alex\n"
+                          "agent: claude-code\nmodel: anthropic/claude-fable-5-2\n"
+                          "model_trust: client-reported\nharness: claude-code 2.1.332\n"
+                          "harness_trust: client-reported\ncreated: 2026-11-30\n---\n")
+        stamp = STAMP.replace("alice@8f5c015b", "claude-code@015ee0e9")
+        for n, at in enumerate(("2026", "2026-11", "2026-11-30", "2026-13"), 1):
+            line = "- [fact] ferry" + stamp.replace("m2", at)
+            self.append(old, n, f"trip{n}.md", line, author="015ee0e9")
+            after = self.snapshot("after", roots, notes=True)
+            if n == 4:
+                self.assertEqual(self.preview(after, alias, current, n, code=1)["state"],
+                                 "incomplete_provenance")
+            else:
+                self.assertEqual(self.preview(after, alias, current, n)["state"], "missing")
+                plan = self.home / "plan"
+                self.assertEqual(json.loads(plan.read_text())["source"]["lines"], [line])
+                plan.unlink()
+        record.write_text(record.read_text().replace("alex", "bob"))
+        after = self.snapshot("broken", roots, notes=True)
+        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"],
+                         "incomplete_provenance")
+
+    def test_preview_blocks_drift_and_incomplete_inputs(self):
+        old, current, alias = roots = self.recovery_pair()
+        self.append(old, 1, "fact.md", "- [fact] ferry" + STAMP)
+        plain = self.snapshot("ordinary", roots)
+        self.preview(plain, old, current, 1, code=2)
+        after = self.snapshot("after", roots, notes=True)
+        self.preview(after, old, current, 2, code=2)
+        self.preview(after, old, alias, 1, code=1)
+        note = current / "vaults/org/free.md"
+        note.write_text(SECRET)
+        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "drift")
+        note.unlink()
+        self.append(current, 2, "fact.md", "- [decision] Sunday" + STAMP)
+        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "drift")
+        updated = self.snapshot("updated", roots, notes=True)
+        self.assertEqual(self.preview(updated, old, current, 1)["state"], "possible_conflict")
+        (current / "vaults/org/fact.md").unlink()
+        missing = self.snapshot("missing", roots, notes=True)
+        self.assertEqual(self.preview(missing, old, current, 1, code=1)["state"], "unknown")
+        shutil.rmtree(current / LOGS.parents[0])
+        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "unknown")
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_checks_copies_and_corrections_across_notes(self):
+        old, current, alias = roots = self.recovery_pair()
+        line = "- [fact] pier code://example.test/org/repo/a.rs@" + "a" * 40
+        line += " #inferred (by:alice@8f5c015b 2026-12-11)"
+        self.append(old, 1, "port.md", line)
+        self.append(old, 2, "port.md", "- [fact] unrelated" + STAMP)
+        other = current / "vaults/org/.other.md"
+        other.write_text(f"---\n{line}\n---\n~~~\n{line}\n~~~\n")
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1)["state"], "missing")
+        plan = self.home / "plan"
+        self.assertEqual(json.loads(plan.read_text())["source"]["lines"], [line])
+        plan.unlink()
+        other.write_text(line + "\n")
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1)["state"], "present")
+        pointer = hashlib.sha256(line[2:].encode()).hexdigest()[:12]
+        other.write_text(f"{line}\n- [contradiction] See [[Port#^{pointer} |later]]\n")
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1)["state"], "contradicted")
+        self.assertFalse(plan.exists())
+
+    def test_preview_requires_durable_lines_and_attribution(self):
+        old, current, alias = roots = self.recovery_pair()
+        for n, suffix in enumerate(("", " #stated (by:alice@8f5c015b 2026-12-11)",
+                                    STAMP.replace("alice", "bob"), STAMP.replace("Meeting", ""),
+                                    STAMP.replace("#stated", "#hunch #stated")), 1):
+            self.append(old, n, "fact.md", "- [fact] ferry" + suffix)
+        self.append(old, 6, "fact.md", "- [fact] ferry" + STAMP)
+        self.append(old, 7, "gone.md", "- [fact] absent" + STAMP, interrupted=True)
+        self.append(old, 8, "example.md", "- [fact] in code" + STAMP)
+        (old / "vaults/org/example.md").write_text("~~~\n- [fact] in code" + STAMP + "\n~~~")
+        after = self.snapshot("after", roots, notes=True)
+        for n in range(1, 6):
+            self.assertEqual(self.preview(after, alias, current, n, code=1)["state"],
+                             "incomplete_provenance")
+        for n in (7, 8):
+            self.assertEqual(self.preview(after, alias, current, n, code=1)["state"], "unknown")
+        author = old / "vaults/org/.exograph/authors/8f5c015b.md"
+        author.write_text(author.read_text().replace("human", "ai"))
+        after = self.snapshot("broken", roots, notes=True)
+        self.assertEqual(self.preview(after, old, current, 6, code=1)["state"],
+                         "incomplete_provenance")
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_never_splits_an_append_or_guesses_retry_credit(self):
+        old, current, alias = roots = self.recovery_pair()
+        lines = ["- [fact] tide" + STAMP, "- [fact] time" + STAMP]
+        self.append(old, 1, "pair.md", lines)
+        self.append(current, 1, "pair.md", lines[0])
+        self.append(old, 2, "retry.md", lines[1], interrupted=True)
+        self.append(old, 3, "retry.md", lines[1])
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1)["state"], "partial")
+        for attempt in (2, 3):
+            self.assertEqual(self.preview(after, old, current, attempt, code=1)["state"], "unknown")
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_respects_vault_and_output_boundaries(self):
+        old, current, alias = roots = self.recovery_pair()
+        self.append(old, 1, "fact.md", "- [fact] ferry" + STAMP)
+        outside = old / "vaults/person/alice"
+        outside.mkdir(parents=True)
+        os.mkfifo(outside / "ignored.md")
+        after = self.snapshot("after", roots, notes=True)
+        plan = self.home / "plan"
+        plan.write_text(SECRET)
+        self.preview(after, old, current, 1, code=2)
+        self.assertEqual(plan.read_text(), SECRET)
+        plan.unlink()
+        self.run_cli("--preview", after, "--vault", "org", "--old", "1",
+                     "--current", "2", "--root", old, "--root", current,
+                     "--attempt", "1", "--plan", alias / "plan", code=2)
+        self.assertFalse((old / "plan").exists())
+        sources = current / "vaults/org/sources"
+        sources.symlink_to(outside)
+        self.snapshot("linked-sources", roots, notes=True, code=1)
+        sources.unlink()
+        link = current / "vaults/org/bad.md"
+        link.symlink_to(outside / "ignored.md")
+        self.snapshot("unsafe", roots, notes=True, code=1)
+        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "unknown")
+        link.unlink()
+        os.link(old / "vaults/org/fact.md", link)
+        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "unknown")
+        self.assertFalse(plan.exists())
 
     def test_stranded_after_switch(self):
         """Can an unchanged registration check miss a write stranded after upgrade?"""
@@ -420,13 +635,30 @@ class Inventory(unittest.TestCase):
         before = self.snapshot("before", [root, clone])
         args.update(note="later.md", title="Later")
         args["observations"][0]["text"] = SECRET + " after switch"
-        subprocess.run([binary, "call", "--root", root, "--as", "person:alice",
-                        "note_append", json.dumps(args)], env=env, cwd=self.home,
-                       capture_output=True, check=True)
+        receipt = subprocess.run([binary, "call", "--root", root, "--as", "person:alice",
+                                  "note_append", json.dumps(args)], env=env, cwd=self.home,
+                                 capture_output=True, check=True)
         after = self.snapshot("after", [root, clone])
         report = self.changes(before, after)
         self.assertEqual(len(report["old"]["new_only"]), 1)
         self.assertEqual(report["current"]["new_only"], [])
+        pinned = self.snapshot("pinned", [root, clone], notes=True)
+        attempt, = self.changes(before, pinned)["old"]["new_only"]
+        self.assertEqual(self.preview(pinned, root, clone, attempt)["state"], "missing")
+        source = json.loads((self.home / "plan").read_text())["source"]
+        self.assertIn(SECRET + " after switch", source["lines"][0])
+        self.assertIn("unsourced - owner fiat, Test fixture", source["lines"][0])
+        pointer = json.loads(receipt.stdout)["written"][0]["line_id"]
+        self.assertEqual(source["line_ids"], [pointer])
+        (self.home / "plan").unlink()
+        args.update(note="correction.md", title="Correction")
+        args["observations"][0].update(category="supersedes", text=f"Updated [[Later#^{pointer}]]")
+        subprocess.run([binary, "call", "--root", clone, "--as", "person:alice",
+                        "note_append", json.dumps(args)], env=env, cwd=self.home,
+                       capture_output=True, check=True)
+        corrected = self.snapshot("corrected", [root, clone], notes=True)
+        self.assertEqual(self.preview(corrected, root, clone, attempt)["state"], "contradicted")
+        self.assertFalse((self.home / "plan").exists())
 
 
 if __name__ == "__main__":

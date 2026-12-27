@@ -100,7 +100,7 @@ def record(obj, vault, session):
     return Write(obj["id"], obj["time"], obj["author"], obj["note"], before, obj["after"])
 
 
-def history(root, vault):
+def history(root, vault, details=None):
     # Snapshot ordinals follow the first occurrence in month/file/line order.
     writes = {}
     with ExitStack() as stack:
@@ -117,9 +117,13 @@ def history(root, vault):
                     with regular(name, sessions) as log:
                         while line := log.readline(LIMIT + 1):
                             require(len(line) <= LIMIT)
-                            entry = record(parse(line.decode("utf-8")), vault, name[:12])
+                            obj = parse(line.decode("utf-8"))
+                            entry = record(obj, vault, name[:12])
                             if entry:
                                 writes[entry] = None
+                                if details is not None:
+                                    payload = (obj.get("order"), obj.get("lines"))
+                                    require(details.setdefault(entry, payload) == payload)
     return writes.keys()
 
 
@@ -197,6 +201,59 @@ def fingerprint(*fields):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def read_text(folder, name):
+    with regular(name, folder) as stream:
+        raw = stream.read(LIMIT + 1)
+    require(len(raw) <= LIMIT)
+    return raw.decode("utf-8")
+
+
+def derived_notes(folder, prefix=""):
+    # Walk the selected vault, never a path supplied by a log or a wiki link.
+    for name in sorted(os.listdir(folder)):
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        require(not stat.S_ISLNK(info.st_mode))
+        if stat.S_ISDIR(info.st_mode):
+            if name.startswith(".") or (not prefix and name == "sources"):
+                continue
+            require("\\" not in name)
+            with directory(name, folder) as child:
+                yield from derived_notes(child, prefix + name + "/")
+        elif name.endswith(".md"):
+            require("\\" not in name)
+            yield prefix + name, read_text(folder, name)
+
+
+class Evidence(NamedTuple):
+    writes: dict
+    notes: dict
+    authors: dict
+
+    def digest(self):
+        return fingerprint("evidence", list(self.writes.items()),
+                           [(path, fingerprint(text)) for path, text in self.notes.items()],
+                           self.authors)
+
+
+def evidence(root, vault):
+    details = {}
+    history(root, vault, details)
+    with ExitStack() as stack:
+        folder = root
+        for part in ("vaults", *vault.split("/")):
+            require(part in os.listdir(folder))
+            folder = stack.enter_context(directory(part, folder))
+        notes = dict(derived_notes(folder))
+        authors = {}
+        with directory(".exograph", folder) as meta:
+            if "authors" in os.listdir(meta):
+                with directory("authors", meta) as records:
+                    for name in sorted(os.listdir(records)):
+                        if re.fullmatch(r"[a-f0-9]{8}\.md", name):
+                            authors[name[:8]] = read_text(records, name)
+    return Evidence(details, notes, authors)
+
+
 def inventory(args):
     groups = {}
     histories = {}
@@ -211,6 +268,7 @@ def inventory(args):
         state = "unavailable"
         identity = None
         writes = None
+        digest = None
         try:
             with directory(path) as root:
                 info = os.fstat(root)
@@ -221,13 +279,20 @@ def inventory(args):
                     groups[first]["roots"].append(n)
                     continue
                 state = "unknown"
-                writes = history(root, args.vault)
+                if args.with_notes:
+                    captured = evidence(root, args.vault)
+                    digest = captured.digest()
+                    writes = captured.writes
+                else:
+                    writes = history(root, args.vault)
                 state = "observed"
         except INVALID:
             pass
         selected[key] = n
         group = groups[n] = dict(roots=[n], clients=[], state=state)
         if args.snapshot:
+            if args.with_notes:
+                group["evidence"] = digest
             group["directory"] = fingerprint("directory", identity) if identity else None
             group["attempts"] = (None if writes is None else
                                  [fingerprint("write", args.vault, w) for w in writes])
@@ -249,7 +314,7 @@ def inventory(args):
 
     report = dict(groups=list(groups.values()), unmatched=unmatched)
     if args.snapshot:
-        report.update(version=1, vault=fingerprint("vault", args.vault),
+        report.update(version=2 if args.with_notes else 1, vault=fingerprint("vault", args.vault),
                       capture=os.urandom(16).hex())
     else:
         report["comparisons"] = [compare(i, j, histories[i], histories[j])
@@ -268,21 +333,26 @@ def read_snapshot(path, vault):
     require(len(raw) <= LIMIT)
     data = parse(raw.decode("utf-8"))
     require(set(data) == {"version", "vault", "capture", "groups", "unmatched"})
-    require(type(data["version"]) is int and data["version"] == 1)
+    require(type(data["version"]) is int and data["version"] in (1, 2))
     require(data["vault"] == fingerprint("vault", vault))
     require(isinstance(data["capture"], str) and re.fullmatch("[a-f0-9]{32}", data["capture"]))
     require(isinstance(data["groups"], list) and data["groups"])
     require(isinstance(data["unmatched"], list))
     roots, clients, directories = [], [], set()
     for group in data["groups"]:
-        require(isinstance(group, dict) and set(group) ==
-                {"roots", "clients", "state", "directory", "attempts"})
+        fields = {"roots", "clients", "state", "directory", "attempts"}
+        if data["version"] == 2:
+            fields.add("evidence")
+        require(isinstance(group, dict) and set(group) == fields)
         require(isinstance(group["roots"], list) and group["roots"])
         require(isinstance(group["clients"], list))
         roots.extend(group["roots"])
         clients.extend(group["clients"])
         state, key, attempts = group["state"], group["directory"], group["attempts"]
         require(state in ("observed", "unavailable", "unknown"))
+        if data["version"] == 2:
+            require(is_digest(group["evidence"]) if state == "observed"
+                    else group["evidence"] is None)
         if state == "unavailable":
             require(key is None)
         else:
@@ -337,6 +407,62 @@ def changes(args):
     return report, incomplete
 
 
+def save_plan(path, groups, plan):
+    parent, name = os.path.split(path_key(path))
+    parent = os.path.realpath(parent, strict=True)
+    # Check identities, including aliases and case-insensitive directory names.
+    excluded = {group["directory"] for group in groups}
+    ancestor = parent
+    while True:
+        info = os.stat(ancestor)
+        require(fingerprint("directory", (info.st_dev, info.st_ino)) not in excluded)
+        if ancestor == "/":
+            break
+        ancestor = os.path.dirname(ancestor)
+    with directory(parent) as folder:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder)
+        with os.fdopen(fd, "w", encoding="ascii") as stream:
+            print(json.dumps(plan, indent=2), file=stream)
+
+
+def preview(args):
+    # -I omits even the script's own directory. Load only our sibling module.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import recovery
+
+    snapshot = read_snapshot(args.preview, args.vault)
+    groups = {n: g for g in snapshot["groups"] for n in g["roots"]}
+    require(snapshot["version"] == 2 and args.old in groups and args.current in groups)
+    old, current = groups[args.old], groups[args.current]
+    require(old is not current and args.root and len(args.root) == 2 and not args.client)
+    require(args.attempt and args.attempt > 0 and args.plan)
+    if old["attempts"] is not None:
+        require(args.attempt <= len(old["attempts"]))
+    live = []
+    for path, group in zip(args.root, (old, current)):
+        path_key(path)
+        if group["state"] != "observed":
+            return dict(state="unknown", plan=False), True
+        try:
+            with directory(path) as root:
+                info = os.fstat(root)
+                if group["directory"] != fingerprint("directory", (info.st_dev, info.st_ino)):
+                    return dict(state="drift", plan=False), True
+                data = evidence(root, args.vault)
+                attempts = [fingerprint("write", args.vault, w) for w in data.writes]
+                if group["evidence"] != data.digest() or group["attempts"] != attempts:
+                    return dict(state="drift", plan=False), True
+                live.append(data)
+        except INVALID:
+            return dict(state="unknown", plan=False), True
+    state, plan = recovery.compare(*live, args.attempt)
+    if plan:
+        plan.update(vault=args.vault, capture=snapshot["capture"], old=args.old,
+                    current=args.current, attempt=args.attempt, evidence=current["evidence"])
+        save_plan(args.plan, snapshot["groups"], plan)
+    return dict(state=state, plan=bool(plan)), state in ("unknown", "incomplete_provenance")
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's default message can quote the offending value.
@@ -347,6 +473,12 @@ def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--snapshot", action="store_true", help="emit a private comparison snapshot")
+    parser.add_argument("--with-notes", action="store_true",
+                        help="also fingerprint derived notes, authors and log lines for preview")
+    modes.add_argument("--preview", metavar="AFTER",
+                       help="verify one attempt using two --root paths, old then current")
+    parser.add_argument("--attempt", type=int, help="one old attempt number for preview")
+    parser.add_argument("--plan", help="fresh absolute private review file for missing observations")
     modes.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"),
                        help="read only these two snapshots")
     parser.add_argument("--old", type=int, help="previous root number in AFTER")
@@ -359,7 +491,11 @@ def main():
         parser.error("vault")
     args.vault = args.vault[0]
     try:
-        if args.compare:
+        require(not args.with_notes or args.snapshot)
+        require(args.preview or (args.attempt is None and args.plan is None))
+        if args.preview is not None:
+            report, incomplete = preview(args)
+        elif args.compare:
             require(not args.root and not args.client and args.old and args.current)
             report, incomplete = changes(args)
         else:
