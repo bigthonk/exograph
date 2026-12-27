@@ -144,6 +144,70 @@ one observation. A line pointer must select one exact observation.
   Separate calls share no snapshot. These records cannot establish truth,
   independence, the relevance of every citation or what an agent used.
 
+## How many executions are behind an adopted decision?
+
+In the [memory workflow](../memory-workflow/WORKFLOW.md), open the adopted
+line with a detailed `read`. Check that it still holds. Use its vault, path
+and line ID, with the same identity and acting chain as above. For the
+[reproduction checker](../reproduction-check/README.md) format, supply
+the report sources and trusted runner receipts separately. Both flags
+can repeat.
+
+```sh
+python3 examples/source-lineage/lineage.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:bob --vault team/floor --note choice.md --line-id "$ID" \
+  --reports team/floor sources/reports.md --runs team/floor sources/runs.md --json
+```
+
+Use `src:[[Reports]] @m4` for the fourth JSON record under `# Reports`,
+counting nonblank records from one. A whole-document citation selects all
+reports in that source. Put marked citations to different titles on separate
+observations. Link edges omit titles, so the inspector cannot safely pair a
+marker with one of several titles. As with other citations, only explicit
+`src` and `endorses` paths count. A supplied report can fill in a `copy_of`
+chain, but only a report reached from the decision starts one. An unrelated
+receipt in a selected file contributes nothing.
+
+Look at `receipts.document_count` for all cited source documents, including
+ordinary sources outside the report catalogs. Code anchors are excluded.
+`receipts.execution_count` gives the minimum number of distinct visible
+executions identified by claim and run ID. Each document's
+`shortest_path` and each execution's `path` show one shortest route found
+within the walk limits. Follow the observation IDs, report and copy lines,
+then the receipt line. Check the checksums before relying on them.
+`disagreements` lists cited reports that differ from the receipt and the
+result each reported.
+
+For every copy of a receipt, look under `comparisons` for its location.
+Comparisons hold test revision, fixtures, assumptions, units and conditions
+fixed. A disagreement stays `disputed` regardless of how many reports cite
+either run.
+
+The [seven-writer question](../../eval/writers/README.md#how-many-executions-do-seven-reports-establish)
+is exercised with real concurrent writes and a synthetic decision in
+[test_receipts.py](test_receipts.py). Run it from the repository root with
+`EXOGRAPH` set as above.
+
+```sh
+python3 -m unittest discover -s examples/source-lineage -p test_receipts.py -v
+```
+
+Bob sees **one cited document and two executions** on the same fixture.
+Four reports trace to job-17 (pass), even with a second copy of its receipt.
+One traces to job-18 (fail). Two remain unknown. Alice can verify a third
+job in her own vault. The test compares both answers after a rebuild.
+
+An unavailable, malformed, cut or changed input, an ambiguous marker or
+no matching report makes `inputs_complete` false. Check `unknown` for
+missing links, cycles and conflicting IDs. Either condition makes the
+answer incomplete (exit 1). Zero verified executions on an incomplete walk
+leaves the result unknown. A verified failure or dispute alone can be
+complete (exit 0). Only the selected sources are checked, through the same
+reader. Keep the output within that audience. Use this view separately from
+`--as-of`. It checks current records and trusts the runner IDs and explicit
+links. It cannot authenticate jobs, detect unrecorded copies, establish
+statistical independence or decide which result to adopt.
+
 ## Verify with the portable binary
 
 With `EXOGRAPH` set as above, the tests also reproduce the fixture and
