@@ -36,6 +36,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import client  # noqa: E402
+import dispute  # noqa: E402
 import judge  # noqa: E402
 import ledger  # noqa: E402
 from client import Delivery, Handoff, Policy  # noqa: E402
@@ -153,6 +154,11 @@ class Host:
 
     def session(self, name, seconds=30):
         return self.connect(name, Policy(call=seconds))(None)
+
+    def acting_alone(self, token):
+        reader = client.Session("worker", Endpoint("localhost", self.port, "/mcp", None), token, 30)
+        reader.initialize()
+        return reader
 
     @contextlib.contextmanager
     def held(self):
@@ -346,6 +352,74 @@ def one_note(part, creating):
     part.check("how they ended", {o.state for o in outcomes}, {"written"})
     part.write_ids(items, outcomes)
     part.facts["writes sent"] = sum(len(o.tries) for o in outcomes)
+
+
+def ordered_creates(part, items):
+    """Both creates reach their relays before either can land. Choose which gets through
+    first, so the two runs actually reverse the order, whatever the thread scheduler does."""
+    first, second = part.host.relay(), part.host.relay()
+    first.wait_for = second.received
+    second.wait_for = threading.Event()
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        later = pool.submit(part.deliver, items[1], Policy(), second)
+        try:
+            earlier = part.deliver(items[0], Policy(), first)
+        finally:
+            second.wait_for.set()
+        outcomes = [earlier, later.result()]
+    part.check("both creates in flight", max(o.tries[0]["sent"] for o in outcomes)
+               < min(o.tries[0]["answered"] for o in outcomes), True)
+    return outcomes
+
+
+def disagreement(part, ordered=False):
+    """What happens to a contested lot? Inspection has no writer session or write answers."""
+    host = part.host
+    token = host.command("credential", "issue", "--root", host.root, "--as", "agent:inspection",
+                         "--expires", "1h")["token"]
+
+    def narrow(phase, baseline=None):
+        # The reader acting for itself, without Alice's team membership.
+        trace = part.facts[phase + " narrow"] = {}
+        reader = host.acting_alone(token)
+        replies = dispute.narrow(reader, VAULT, SHARED, trace, baseline)
+        reader.close()
+        if "boundary" in trace:
+            part.problems.append(phase + ": narrow reader saw a different reply")
+        return replies
+
+    def observe(phase):
+        trace = part.facts[phase] = {}
+        reader = host.session("inspection")
+        search, read = dispute.replies(reader, VAULT, SHARED, trace)
+        reader.close()
+        host.days.add(today())
+        problems = dispute.assess(search, read, trace, part.expected, host.days)
+        part.problems.extend(phase + ": " + problem for problem in problems)
+        narrow(phase, absent)
+
+    absent = narrow("absent")
+    choices = {"welding": "release", "packing": "hold"}
+    items = [part.expect(dataclasses.replace(handoff(name, SHARED), text=dispute.CLAIMS[choices[name]]))
+             for name in host.agents[:2]]
+    outcomes = ordered_creates(part, items) if ordered else part.together(items)
+    attempts = [[t["outcome"] for t in o.tries] for o in outcomes]
+    part.facts["writes"] = attempts
+    order = [["written"], ["stale", "written"]]
+    if not ordered and attempts == order[::-1]:
+        part.expected.reverse()
+    elif not part.check("write order", attempts, order):
+        return
+    observe("before")
+    hold = outcomes[host.agents.index("packing")].tries[-1]["answer"]["written"][0]["line_id"]
+    decision = dataclasses.replace(handoff("assembly", SHARED), category="supersedes", date="2026-12-02",
+                                   text=dispute.CLAIMS["adoption"] + " [[Line 1#^%s]]" % hold)
+    part.check("adoption", part.deliver(part.expect(decision)).state, "written")
+    observe("after")
+
+
+def ordered_disagreement(part):
+    disagreement(part, ordered=True)
 
 
 def own_notes(part):
@@ -928,6 +1002,9 @@ def one_credential(part):
 
 
 PARTS = {
+    "disagreement: together": (disagreement, {"agents": ["welding", "packing", "assembly", "inspection"]}),
+    **{"disagreement: %s first" % first: (ordered_disagreement, {"agents": [first, second, "assembly", "inspection"]})
+       for first, second in (("welding", "packing"), ("packing", "welding"))},
     "seven workers, one note, one checksum": (lambda p: one_note(p, False), {}),
     "seven workers create one note": (lambda p: one_note(p, True), {}),
     "seven workers, a note each": (own_notes, {}),
@@ -957,16 +1034,24 @@ PARTS = {
 def run_part(binary, work, name):
     """Runs one part. What stops it is a problem like any other."""
     act, options = PARTS[name]
+    redact = act in (disagreement, ordered_disagreement)
     began, part = time.monotonic(), None
     try:
         part = Part(binary, work, name, **options)
         part.host.start()
         act(part)
+        before_checks = len(part.problems)
         if not getattr(part, "done", False):
             part.finish()
+        if redact and len(part.problems) > before_checks:
+            # The file and ledger diagnostics can quote author records and raw replies.
+            part.problems[before_checks:] = ["file, history, restart or ledger checks failed"]
         problems, facts = part.problems, part.facts
     except Exception as e:
-        problems = (part.problems if part else []) + ["it stopped: %s: %s" % (type(e).__name__, e)]
+        if redact:
+            problems = ["disagreement stopped before all checks finished"]
+        else:
+            problems = (part.problems if part else []) + ["it stopped: %s: %s" % (type(e).__name__, e)]
         facts = part.facts if part else {}
     finally:
         if part:

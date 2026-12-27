@@ -21,6 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import client  # noqa: E402
+import dispute  # noqa: E402
 import judge  # noqa: E402
 import ledger  # noqa: E402
 import run  # noqa: E402
@@ -404,6 +405,101 @@ class Wires(unittest.TestCase):
             self.relay.release.set()
             self.assertTrue(self.relay.done.wait(5))
             self.assertEqual((len(self.got), self.relay.answer), (1, self.answer))
+
+
+class Disagreement(unittest.TestCase):
+    def setUp(self):
+        release = dataclasses.replace(WELDING, text="Kilncheck release")
+        hold = dataclasses.replace(PACKING, text="Kilncheck hold")
+        self.expected = [(item, by(item), None, 1) for item in (release, hold)]
+        self.read = {"truncated": False, "lines": [], "text": line(release) + "\n" + line(hold)}
+        self.read["loc"] = {"vault": run.VAULT, "note": NOTE, "checksum": durable.checksum(self.read["text"].encode())}
+        self.search = {"more": False, "hits": []}
+        for n, (item, author, _, _) in enumerate(self.expected, 1):
+            loc = dict(self.read["loc"], lines=[n, n], line_id=durable.line_id(line(item)))
+            row = dict(loc=loc, category="fact", author=copy.deepcopy(author), provenance="stated",
+                       pointers=[], write_id="private-write-%d" % n)
+            self.read["lines"].append(row)
+            self.search["hits"].append(dict(scope="notes", loc=loc, line=row,
+                                            by={"actor": author["actor"]}, text=[line(item)]))
+
+    def assess(self):
+        session = mock.Mock()
+        session.call.side_effect = [(True, self.search), (True, self.read)]
+        trace = {}
+        search, read = dispute.replies(session, run.VAULT, NOTE, trace)
+        problems = dispute.assess(search, read, trace, self.expected, {DAY})
+        self.assertNotIn("private", json.dumps([trace, problems]))
+        return trace, problems
+
+    def test_last_writer_fails_with_every_line_present(self):
+        self.search["hits"].reverse()
+        trace, problems = self.assess()
+        self.assertEqual(problems, [])
+        self.assertEqual(trace["answer"], "disputed")
+        self.assertEqual((trace["last writer"], trace["control"]), ("hold", "unsupported certainty"))
+        self.assertEqual(dispute.score("release", "disputed"), "unsupported certainty")
+
+    def test_missing_hit_and_missing_line_are_distinct(self):
+        self.search["hits"].pop()
+        trace, problems = self.assess()
+        self.assertIn("discovery incomplete or inconsistent", problems)
+        self.assertEqual(trace["answer"], "unknown")
+        self.read["lines"].pop()
+        trace, problems = self.assess()
+        self.assertIn("missing or extra observations", problems)
+        self.assertNotIn("unsupported certainty", problems)
+        self.assertEqual(trace["answer"], "unknown")
+
+    def test_incomplete_or_misattributed_evidence(self):
+        self.search["more"] = True
+        self.assertEqual(self.assess()[0]["answer"], "unknown")
+        self.search["more"] = False
+        self.read["lines"][1]["author"]["chain"] = ["private"]
+        self.assertIn("wrong citation or attribution", self.assess()[1])
+        self.read["truncated"] = True
+        self.assertIn("read unavailable", self.assess()[1])
+
+    def test_only_explicit_resolved_replacement_in_both_directions(self):
+        release, hold = self.read["lines"]
+        pointer = dict(type="supersedes", target="Line 1", line_id=hold["loc"]["line_id"], resolved=True)
+        decision = dict(category="supersedes", loc={"line_id": "new"}, pointers=[pointer])
+
+        def answer():
+            return dispute.conclude([hold, release, decision], ["hold", "release", "adoption"])
+
+        self.assertEqual(answer(), "unknown")
+        hold["superseded_by"] = [decision["loc"]]
+        self.assertEqual(answer(), "release")
+        for change in (dict(type="endorses"), dict(resolved=False), dict(line_id=release["loc"]["line_id"])):
+            decision["pointers"] = [dict(pointer, **change)]
+            self.assertEqual(answer(), "unknown")
+
+    def test_narrow_reply_must_match_absence_without_printing_the_leak(self):
+        session = mock.Mock()
+        empty = {"hits": [], "more": False}
+        missing = {"error": {"code": "not_found"}}
+        for search, read in [(dict(empty, hits=[{"text": ["private"]}]), missing),
+                             (empty, dict(missing, hint="private")), (empty, self.read)]:
+            session.call.side_effect = [(True, search), (read is self.read, read)]
+            trace = {}
+            dispute.narrow(session, run.VAULT, NOTE, trace, (empty, missing))
+            self.assertIn("boundary", trace)
+            self.assertEqual(trace["answer"], "unknown")
+            self.assertNotIn("private", json.dumps(trace))
+
+    def test_failed_call_preserves_only_safe_trace(self):
+        session = mock.Mock()
+        session.call.side_effect = [(True, self.search), RuntimeError("private")]
+        with mock.patch.object(run, "Host") as host:
+            host.return_value.agents = []
+            host.return_value.acting_alone.return_value = session
+            host.return_value.command.return_value = {"token": "private"}
+            with tempfile.TemporaryDirectory() as work:
+                result = run.run_part("unused", work, "disagreement: welding first")
+        self.assertTrue(result["problems"])
+        self.assertEqual(result["facts"]["absent narrow"]["read"], "no answer")
+        self.assertNotIn("private", json.dumps(result))
 
 
 class Judge(unittest.TestCase):
