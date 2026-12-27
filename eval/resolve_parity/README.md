@@ -28,9 +28,11 @@ python3 eval/resolve_parity/run.py --binary "$binary" \
 ```
 
 With no `--native`, the report says that comparison was skipped. With it, each
-binary must pass independently and give equal JSON replies and stderr on the same
-calls. Use trusted binaries. The runner cannot establish their build provenance.
-This check runs manually, outside CI.
+binary must pass independently and give equal JSON replies on the same calls
+(plus equal `stderr` on one-shot and clean `exograph call` probes; `serve` logs
+carry ephemeral root paths and ports and are checked separately for leaks and
+exit status). Use trusted binaries. The runner cannot establish their build
+provenance. This check runs manually, outside CI.
 
 ## Where the expectations come from
 
@@ -75,23 +77,29 @@ stale-reverse, ambiguous-title, leaking and cross-vault replies to the judge.
 
 ## Warm readers and access changes
 
-[warm.py](warm.py) extends the one-shot examples with long-lived readers whose
-in-memory `NotesState` cache holds settled note bodies (`exograph sync` followed
-by a 4.2 s settle wait past `exo_git::SETTLE_SECONDS = 3`). Every step checks
-forward links (`links direction="out"` and `read` pointers), reverse links
-(`links direction="in"`, `read` `superseded_by`, `superseded` and `valid.to`),
-title-only `read` lookups, explicit `not_found` answers on hidden notes, zero
-leakage of hidden sentinel claims, line ids, checksums, paths or vaults, and
-exact JSON equality with a fresh `exograph call` process.
+[warm.py](warm.py) extends the one-shot examples with long-lived readers run
+after `exograph sync` and a 4.2 s settle wait (past `exo_git::SETTLE_SECONDS = 3`)
+so unmodified notes satisfy the timestamp conditions eligible for settled-body
+reuse (#949). Every step checks forward links (`links direction="out"` and `read`
+pointers), reverse links (`links direction="in"`, `read` `superseded_by`,
+`superseded` and `valid.to`), title-only `read` lookups, explicit `not_found`
+answers on hidden notes, zero leakage of hidden sentinel claims, line ids,
+checksums, unrelated paths or vaults across both raw MCP responses (headers/envelopes)
+and server logs, and exact JSON equality with a fresh `exograph call` process.
+Denied probes use opaque `hidden#N` labels so diagnostics never echo hidden
+paths or vault names.
 
-- **Filesystem permission changes over one stdio session (`warm_fs_*`):** One
-  `exograph serve --as person:ali` process stays connected while three
-  duplicate-titled `Hours` notes in `org` change readability without reconnect:
+- **Filesystem permission changes over warm stdio sessions (`warm_fs_*`):** Four
+  `exograph serve --as person:ali` processes warm on the initial settled view so
+  that after `chmod 000 a/hours.md` each of revoked-note `read`, pointing-note
+  `read`, pointing-note outgoing `links` and title-only `read` runs as the very
+  first request on an independent warm reader. The primary session stays
+  connected across all four transitions without reconnect:
   1. `warm_fs_initial`: `a/hours.md` (holds `old` + sentinel) and `m/hours.md`
      (lacks `old`) are readable; `z/hours.md` (holds `old` + sentinel) is
      `chmod 000`. Both `edit` (`supersedes`) and `cite` (`src`) target `a/hours.md`.
   2. `warm_fs_vanished`: `chmod 000 a/hours.md` while `changes.md` and
-     `m/hours.md` stay settled. `edit` becomes explicitly unresolved (`resolved: false`),
+     `m/hours.md` stay untouched. `edit` becomes explicitly unresolved (`resolved: false`),
      its outgoing edge drops, `cite` shifts to `m/hours.md` (forward and reverse),
      `read(note="Hours", vault="org")` resolves unambiguously to `m/hours.md`,
      and neither hidden note leaks.
@@ -102,16 +110,20 @@ exact JSON equality with a fresh `exograph call` process.
      back to `a/hours.md` (path order), `z/hours.md` drops its reverse
      `supersedes` edge, `superseded_by` and `valid.to`, and `m/hours.md` drops
      its reverse `src` edge.
-- **Team membership changes over one HTTP MCP session (`warm_http_*`):** One
-  `exograph serve --http 127.0.0.1:0` session (`Mcp-Session-Id`, bearer token
-  from `exograph credential issue`) stays connected across atomic `exograph.toml`
-  edits moving `ali`'s teams through `["shed"]` (`warm_http_initial`), `[]`
-  (`warm_http_revoked`), `["barn"]` (`warm_http_replaced`) and `["shed"]`
-  (`warm_http_restored`). Three vaults (`org`, `team/shed`, `team/barn`) each
-  hold a duplicate-titled `Hours` note with distinct sentinels. Each step checks
-  forward/reverse links, cross-vault title resolution (`read(note="Hours")`
-  without `vault`), `vaults` scope lists, explicit `not_found` for hidden vaults,
-  zero leaks (including server logs and tokens), and exact parity with `exograph call`.
+- **Team membership changes over warm HTTP MCP sessions (`warm_http_*`):** Three
+  `Mcp-Session-Id` sessions on one `exograph serve --http 127.0.0.1:0` server
+  (bearer token from `exograph credential issue`, validated non-empty session
+  ids) warm on `ali` in `["shed"]` so that after revoking `shed` each of revoked
+  `read`, revoked incoming `links` and cross-vault title `read` runs as the very
+  first request on an independent warm HTTP session. The primary session stays
+  connected across atomic `exograph.toml` edits moving `ali`'s teams through
+  `["shed"]` (`warm_http_initial`), `[]` (`warm_http_revoked`), `["barn"]`
+  (`warm_http_replaced`) and `["shed"]` (`warm_http_restored`). Three vaults
+  (`org`, `team/shed`, `team/barn`) each hold a duplicate-titled `Hours` note
+  with distinct sentinels. Each step checks forward/reverse links, cross-vault
+  title resolution (`read(note="Hours")` without `vault`), `vaults` scope lists,
+  explicit `not_found` for hidden vaults, zero leaks (including raw SSE frames,
+  HTTP headers, server logs and tokens), and exact parity with `exograph call`.
 - **Session boundaries requiring reconnect (`stdio_boundary`):**
   - **Stdio `exograph serve`:** `[people.*]`, `[agents.*]`, `organisation` and
     `--as`/`--for` identity are read once at process start (`Follow` reloads only
@@ -147,7 +159,10 @@ The access checks cover these calls, transports and readers only.
 `warm_fs_*` requires a non-root POSIX user on a filesystem that enforces
 `chmod 000`; running as `uid 0` fails with `no usable result` rather than
 reporting a false pass or a false leak. Settled-cache warmups wait 4.2 s per
-root using local filesystem timestamps. `warm_http_*` binds loopback
+root using local filesystem timestamps; because these checks are black-box over
+the public MCP tools, they establish conditions eligible for settled-body reuse
+but cannot directly observe internal cache hits (a binary that reloads every
+note on every call can still pass). `warm_http_*` binds loopback
 `127.0.0.1:0` and issues a temporary local credential inside an isolated
 temporary root; the token is never written to output or diagnostics. The
 portable HTTP server exits 0 on `SIGTERM`; the native `exograph_rt` binary

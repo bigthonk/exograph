@@ -1,6 +1,7 @@
 """Offline counterexamples for the judge. No binary needed."""
 
 from dataclasses import replace
+import json
 from pathlib import Path
 import subprocess
 import unittest
@@ -46,7 +47,14 @@ from checker import (
     check_read,
 )
 from run import READERS, call, samples
-from warm import _ensure_unreadable, forbidden_tokens, probe_step, unpack_tool_result
+from warm import (
+    _ensure_unreadable,
+    forbidden_tokens,
+    probe_step,
+    read_response_bounded,
+    unpack_tool_result,
+    validate_session_id,
+)
 
 
 def links():
@@ -315,7 +323,12 @@ class Judge(unittest.TestCase):
             check_not_found({"error": {"code": "ambiguous"}})
 
     def test_no_leak_hides_secret_values(self):
-        vis_forbid, den_forbid = forbidden_tokens((ALPHA, OMEGA), WARM_FS_VANISHED.notes)
+        vis_forbid = forbidden_tokens((ALPHA, OMEGA), WARM_FS_VANISHED.notes)
+        den_forbid = forbidden_tokens(
+            (ALPHA, OMEGA),
+            WARM_FS_VANISHED.notes,
+            request_args={"note": ALPHA.path, "vault": "org"},
+        )
         # Pointer pin OLD.id appears in changes.md, so it is not flagged as a hidden leak,
         # while hidden sentinel claims, line ids, paths and checksums remain forbidden.
         self.assertNotIn("note#0.line#0.id", vis_forbid)
@@ -323,13 +336,27 @@ class Judge(unittest.TestCase):
         self.assertIn("note#0.line#1.claim", den_forbid)
         self.assertIn("note#0.checksum", den_forbid)
         self.assertIn("note#0.path", vis_forbid)
+        # Denied request for ALPHA excludes ALPHA.path (echoed by the error), but
+        # STILL forbids unrelated hidden note OMEGA.path.
         self.assertNotIn("note#0.path", den_forbid)
-        leaked_text = f"bad {ALPHA.path} {ALPHA.lines[1].claim} {ALPHA.loc()['checksum']}"
+        self.assertIn("note#1.path", den_forbid)
+        leaked_text = f"bad {ALPHA.path} {OMEGA.path} {ALPHA.lines[1].claim} {ALPHA.loc()['checksum']}"
         issues = check_no_leak(leaked_text, vis_forbid)
         self.assertTrue(issues)
         self.assertNotIn(ALPHA.path, str(issues))
+        self.assertNotIn(OMEGA.path, str(issues))
         self.assertNotIn(ALPHA.lines[1].claim, str(issues))
         self.assertNotIn(ALPHA.loc()["checksum"], str(issues))
+        # Unrelated hidden vault name is still forbidden during a denied request for another vault.
+        den_shed = forbidden_tokens(
+            (SHED_HOURS, BARN_HOURS),
+            HTTP_REVOKED.notes,
+            request_args={"note": SHED_HOURS.path, "vault": TEAM},
+            include_paths=False,
+            include_vaults=True,
+        )
+        self.assertNotIn("note#0.vault", den_shed)
+        self.assertIn("note#1.vault", den_shed)
 
     def test_warm_vs_clean_mismatch_and_hidden_content_caught(self):
         edit_line, cite_line = WARM_EDIT.lines
@@ -421,15 +448,28 @@ class Judge(unittest.TestCase):
                 return True, clean_edit_out
             return True, empty_links
 
+        def mcp_frame(ok, body, extra=None):
+            result = {
+                "structuredContent": body,
+                "content": [{"type": "text", "text": json.dumps(body)}],
+            }
+            if not ok:
+                result["isError"] = True
+            if extra:
+                result.update(extra)
+            frame = {"jsonrpc": "2.0", "id": 1, "result": result}
+            return frame, json.dumps(frame)
+
         class FakeSession:
             def call(self, tool, args):
-                return answer(True, tool, args)
+                ok, body = answer(True, tool, args)
+                return mcp_frame(ok, body)
 
         def fake_clean(binary, root, env, reader, tool, args):
             ok, body = answer(False, tool, args)
             return ok, body, ""
 
-        issues, _ = probe_step(
+        issues, answers = probe_step(
             FakeSession(),
             None,
             Path("."),
@@ -441,14 +481,45 @@ class Judge(unittest.TestCase):
             title_probe={"note": "Hours", "vault": "org", "verbosity": "detailed"},
             title_expected=(MID,),
             clean_runner=fake_clean,
+            denied_first=True,
         )
         joined = "\n".join(issues)
         self.assertIn("warm reader differed from clean process", joined)
         self.assertIn("leaked hidden note#0.checksum", joined)
         self.assertIn("edit supersedes ?", joined)
+        # Diagnostics and denied answer keys must never print hidden paths or secrets.
         self.assertNotIn(ALPHA.path, joined)
+        self.assertNotIn(OMEGA.path, joined)
         self.assertNotIn(ALPHA.loc()["checksum"], joined)
         self.assertNotIn(ALPHA.lines[1].claim, joined)
+        self.assertTrue(any(k.startswith("warm hidden#0 denied read") for k in answers))
+        self.assertFalse(any(ALPHA.path in k or OMEGA.path in k for k in answers))
+
+        # Hidden data in MCP metadata (_meta) must be caught both by raw scan and strict envelope.
+        class MetaLeakingSession:
+            def call(self, tool, args):
+                ok, body = answer(False, tool, args)
+                extra = {"_meta": {"debug": ALPHA.lines[1].claim}} if args["note"] == MID.path else None
+                return mcp_frame(ok, body, extra=extra)
+
+        meta_issues, _ = probe_step(
+            MetaLeakingSession(),
+            None,
+            Path("."),
+            {},
+            "ali",
+            WARM_FS_VANISHED,
+            READERS["ali"],
+            hidden_notes=(ALPHA, OMEGA),
+            clean_runner=fake_clean,
+        )
+        meta_joined = "\n".join(meta_issues)
+        self.assertIn("raw leaked hidden note#0.line#1.claim", meta_joined)
+        self.assertIn("unexpected result keys", meta_joined)
+        self.assertNotIn(ALPHA.lines[1].claim, meta_joined)
+
+        # Clean stderr is retained in differential observations so stderr drift is caught.
+        self.assertEqual(len(answers["clean org/changes.md read"]), 3)
 
     def test_missing_data_vs_negative_result(self):
         with self.assertRaises(Missing):
@@ -457,6 +528,40 @@ class Judge(unittest.TestCase):
             unpack_tool_result({"structuredContent": {"a": 1}, "content": []})
         with self.assertRaises(Missing):
             unpack_tool_result("not a dict")
+        # Malformed isError types and extra result keys must be refused.
+        for bad_err in ("false", "true", 0, 1, None):
+            with self.assertRaises(Missing):
+                unpack_tool_result(
+                    {
+                        "structuredContent": {"error": {"code": "not_found"}},
+                        "content": [{"type": "text", "text": '{"error":{"code":"not_found"}}'}],
+                        "isError": bad_err,
+                    }
+                )
+        with self.assertRaises(Missing):
+            unpack_tool_result(
+                {
+                    "structuredContent": {"a": 1},
+                    "content": [{"type": "text", "text": '{"a": 1}'}],
+                    "_meta": {"x": 1},
+                }
+            )
+        # Empty or whitespace HTTP session ids must be refused.
+        for bad_headers in ({}, {"mcp-session-id": ""}, {"mcp-session-id": "   "}, {"mcp-session-id": "a b"}):
+            with self.assertRaises(Missing):
+                validate_session_id(bad_headers)
+        self.assertEqual(validate_session_id({"mcp-session-id": "abc-123"}), "abc-123")
+
+        # Trickling HTTP response past overall deadline must raise Missing.
+        class SlowResp:
+            def read(self, _n):
+                return b": heartbeat\n\n"
+
+        class DummyConn:
+            sock = None
+
+        with self.assertRaises(Missing):
+            read_response_bounded(SlowResp(), DummyConn(), deadline=0.0)
 
         class BrokenSession:
             def call(self, tool, args):
@@ -475,13 +580,14 @@ class Judge(unittest.TestCase):
         )
         self.assertTrue(issues)
         self.assertTrue(all("no usable result (timeout)" in item for item in issues))
+        self.assertNotIn(ALPHA.path, "\n".join(issues))
 
         with patch("warm.os.geteuid", return_value=0, create=True):
             with self.assertRaises(Missing):
                 _ensure_unreadable(Path("nonexistent"))
 
         # Vault name leakage must still be caught when hidden vault is out of reach.
-        vis_forbid, _ = forbidden_tokens((BARN_HOURS,), HTTP_INITIAL.notes, include_paths=False, include_vaults=True)
+        vis_forbid = forbidden_tokens((BARN_HOURS,), HTTP_INITIAL.notes, include_paths=False, include_vaults=True)
         self.assertIn("note#0.vault", vis_forbid)
         leaks = check_no_leak(f"seen {BARN}", vis_forbid)
         self.assertTrue(leaks)
