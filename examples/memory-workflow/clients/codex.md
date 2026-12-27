@@ -5,8 +5,9 @@
 Use the same Codex CLI profile throughout (`CODEX_HOME`, by default the
 `.codex` directory in your home). For a trial, start with a disposable
 profile, an empty memory and a trusted test project. Throughout this page,
-use your own absolute paths, replace `alice` with the name from `init`
-(your login by default) and `orchard` with your test project name.
+use your own absolute paths, quoting paths with spaces. Replace `alice`
+with the owner from `init` (derived from your login by default) and
+`orchard` with your project name.
 
 If you need a new memory, run
 `exograph init --root /path/to/root --name alice --no-clients` first.
@@ -34,9 +35,11 @@ Keep the output local. A matching caller alone cannot identify the memory root.
 
 ## Choose one policy
 
-**Connection only** is the default. You can stop setup here and
-[check a fresh session](#check-a-fresh-session). Registration adds no retention
-policy and leaves existing instructions and write permissions in effect.
+**Connection only** is the default. Registration adds no retention policy
+and leaves existing instructions and write permissions in effect. You can
+[set write approval](#write-approval) and [check a fresh session](#check-a-fresh-session)
+without adding a policy.
+
 To disconnect, remove only your own entry with `codex mcp remove exograph`
 and restart Codex. Remove any instructions you added separately. Neither
 step erases saved notes, history or backups.
@@ -50,8 +53,8 @@ The version and top-level help alone do not tell you whether the command is avai
 ```
 
 The [published Linux x86-64 0.2.0 binary](../../../scripts/example-compatibility/README.md#can-this-binary-set-up-the-codex-workflow)
-returned `unknown command`. Skip all managed commands in that case.
-The [portable Cargo build from this checkout](../../../docs/GUIDE.md#install)
+returned `unknown command`. Skip all managed commands on that binary.
+On the same platform the [portable Cargo build from this checkout](../../../docs/GUIDE.md#build-from-a-checkout)
 also said 0.2.0 but listed `check`, `ask`, `private` and `connection-only`.
 Check your own build on every platform. Investigate other errors before proceeding.
 
@@ -59,8 +62,9 @@ Check your own build on every platform. Investigate other errors before proceedi
 
 With either build, open `AGENTS.md` at the root of a trusted Git project,
 creating it if needed. Paste the contents of [WORKFLOW.md](../WORKFLOW.md)
-once, preserving unrelated instructions. Keep personal details out of shared
-files. Use only one memory policy. Check for conflicting instructions and
+once, preserving unrelated instructions. Treat `person/alice` there as an
+example. Use the verified owner's vault for private writes. Keep personal
+details out of shared files. Use only one memory policy. Check for conflicts and
 `AGENTS.override.md`, which can hide the file.
 
 Start a new session there. The workflow calls for a lookup at task start
@@ -72,13 +76,18 @@ the text you added and restart Codex.
 ### Managed instructions
 
 Only continue if the probe listed the modes. Managed instructions support one
-project per Codex CLI profile. Use a dedicated profile if possible. Put the
-registered binary on PATH as `exograph` for the scope check. From the Git
-project root, give the memory root, owner and a unique short project name
-(lowercase letters, digits and hyphens). Use the same values for each check.
+project per Codex CLI profile. Use a dedicated profile if possible. Use the
+same absolute executable path as in the probe. The installed instructions
+also call `exograph` by name. Check that `command -v exograph` in the project
+resolves to that same binary before you enable them.
+
+From the Git project root, give the memory root, registered owner and a
+unique project name. Both names must be 1–64 characters using only lowercase
+ASCII letters, digits and hyphens. If your owner name doesn't fit, use the manual
+instructions. Never change the caller to make a check pass.
 
 ```sh
-exograph codex-workflow check /path/to/root alice orchard
+/path/to/exograph codex-workflow check /path/to/root alice orchard
 ```
 
 This checks Codex's enabled stdio command, binary, root and caller. It starts a
@@ -89,9 +98,9 @@ elsewhere. Restart it after changes. No prompt is printed or saved by the check.
 
 | Choice | Command |
 | --- | --- |
-| Connection only, remove managed instructions if present | `exograph codex-workflow connection-only` |
-| Preview every draft and wait for consent | `exograph codex-workflow ask /path/to/root alice orchard` |
-| Standing permission for durable private project decisions and reproducible findings | `exograph codex-workflow private /path/to/root alice orchard` |
+| Connection only, remove managed instructions if present | `/path/to/exograph codex-workflow connection-only` |
+| Preview every draft and wait for consent | `/path/to/exograph codex-workflow ask /path/to/root alice orchard` |
+| Standing permission for durable private project decisions and reproducible findings | `/path/to/exograph codex-workflow private /path/to/root alice orchard` |
 
 For `ask` or `private`, read the preview and type the mode to consent.
 Both policies exclude secrets and transcripts. Setup edits only the marked
@@ -103,10 +112,11 @@ enforce access control. The server may allow other writes. The policy permits on
 `person/alice`, note `projects/orchard.md`. Say “skip memory” or “skip saving”
 at any time.
 
-To remove the managed block, run `exograph codex-workflow connection-only`
-in that profile. Removal needs the profile directory and a build with the
-command. It works even after uninstalling Codex. Registration, approvals and
-notes stay intact. Copies can remain in history and backups.
+To remove the managed block, use the connection-only command above in the
+same profile. If you switched binaries, use the original supporting build
+for removal after checking its help. Removal needs the profile directory
+and works even after uninstalling Codex. Registration, approvals and notes
+stay intact. Copies can remain in history and backups.
 
 With Codex still installed and registered, restart it and run `check` again.
 Expect your chosen mode and full block visibility after installation, or
@@ -130,9 +140,9 @@ approval_mode = "prompt"
 
 Use a disposable profile, an empty test memory and an invented project.
 Substitute your registered owner and project for `alice` and `orchard`
-in the checks and prompts too. Keep approvals on. Never share prompts,
-configuration, credentials or private notes. Record only which steps passed
-or failed.
+in the checks and prompts too. [Set write approval](#write-approval) before
+starting. Never share prompts, configuration, credentials or private notes.
+Record only which steps passed or failed.
 
 1. Start Codex at the project root. Look for `exograph` in `/mcp`. Ask Codex
    to call Exograph's `status`. Check `server.chain` is `person:alice` then

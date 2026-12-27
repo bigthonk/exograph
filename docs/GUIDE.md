@@ -45,6 +45,8 @@ and `cargo binstall exograph` fetches its prebuilt binary. crates.io has no othe
 yet. The `init` of 0.1.0 replaces a server named `exograph` that Codex already has, so
 [check for one](#check-the-clients) before you run it.
 
+### Build from a checkout
+
 Release 0.2.0 uses the portable Rust rewrite in `rattle/rust/` with the
 [web UI](#browse-your-memory) included. To build that program
 from a checkout, you need Rust 1.100 or later, a linker (such as the one that
@@ -59,7 +61,9 @@ Node. To do without Node and the UI, run
 `cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph`
 instead.
 
-**Coming from 0.1.0**, copy your memory first, as the
+### Coming from 0.1.0
+
+Copy your memory first, as the
 [release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) show. Then
 install 0.2.0 over 0.1.0 with the release installer or Homebrew, and restart your
 clients. If you installed 0.1.0 with cargo, use one of those two instead, because
@@ -95,14 +99,17 @@ use that instead. The line is stamped with the client's agent and with you.
 **Codex CLI.** Registration alone adds no instructions to search or save.
 Run `codex mcp get exograph` and check the executable, root and caller.
 In `/path/to/exograph codex-workflow --help`, substitute the absolute command
-path from that entry. The published Linux x86-64 0.2.0 archive reported
+path from that entry. On Linux x86-64 the published 0.2.0 archive reported
 `unknown command` even with working registration. The checkout's Cargo build
-reported the same version and had the command.
+on the same platform reported the same version and had the command.
+Check your own build on every platform.
 
 - **Unknown command?** Keep the connection or
   [add instructions to one project by hand](../examples/memory-workflow/clients/codex.md#manual-project-instructions).
 - **Workflow help lists the modes?** You can also
   [opt into ask-before-saving or private project capture](../examples/memory-workflow/clients/codex.md#managed-instructions).
+- **Other errors?** Stop and [check the registration](../examples/memory-workflow/clients/codex.md#connect-with-the-release-or-a-checkout)
+  before proceeding.
 
 Either way, [check a fresh session](../examples/memory-workflow/clients/codex.md#check-a-fresh-session)
 with an invented decision before relying on recall.
