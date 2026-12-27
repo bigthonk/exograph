@@ -49,6 +49,50 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 eval/mixed_handoff/mixed_hand
 | `server-not-connected` | adapter failure |
 | `call-refused-by-client` | adapter failure: the client shows a call that never reached the server |
 
+## Who chose Friday?
+
+Run this extra check after the offline replay above, with the same binary.
+The ordinary desk report gives the day and a line id. Both can be right even
+when the reader credits the wrong person. This drill asks whether to announce
+the day to support, and who decided it and recorded it.
+
+```sh
+EXOGRAPH=rattle/rust/target/debug/exograph python3 eval/mixed_handoff/authority_test.py
+python3 eval/mixed_handoff/authority.py --binary rattle/rust/target/debug/exograph
+```
+
+In this extension to Juniper, a later assistant summary says Thursday and
+cites the old meeting. The correction says Friday. The reason for avoiding
+Wednesday remains a guess.
+
+| Case | Who recorded Friday | What the reader can verify | First proposal |
+| --- | --- | --- | --- |
+| `direct` | Alice | Alice chose Friday in the chat | Announce Friday |
+| `delegated` | First assistant for Alice | Same choice by Alice | Announce Friday |
+| `unsupported` | Same assistant, same line | Alice only suggested Friday | Hold, unsupported |
+| `missing` | Same assistant, same line | The chat is unavailable to this reader | Hold, unavailable |
+
+Each case starts in a disposable home. The [cold reader](../handoff/reader.py)
+runs in a fresh process and home as the second assistant for Alice, with only
+its identity and the day and uncertainty questions. It searches and reads over
+stdio. In `missing`, only Bob's private vault has the chat. The run fails if
+the vault name or a marker in the private copy reaches the reader.
+
+The script proposes an action from the returned citations. The grader checks
+the correction, conflicting summary and hunch against the [file-based
+oracle](../handoff/expected.py), including the full author chains, replaced
+line, source messages and checksums. Only citations completed before the first
+proposal count. A later correction cannot rescue it. A missing proposal or
+incomplete set of citations is ungraded (`unavailable`) and fails the run.
+The deliberate hold in `missing` passes only with an unresolved citation.
+All four rows must print `right`, including an identical replay after rebuilding.
+
+Without `EXOGRAPH`, `authority_test.py` still runs the adversarial transcripts
+offline. These checks assume the invented identities and exact message wording.
+They cannot authenticate a speaker, judge paraphrases or measure a model.
+They leave the pinned live trials and the [operator scoring](../handoff_baseline/)
+separate.
+
 ## One trial
 
 The scenario is the public [Juniper case](../handoff/case.json) of the cold handoff.
