@@ -109,11 +109,13 @@ export function ReadinessSummary({ report }: { report: ReadinessReport }) {
       <div className="space-y-1 text-sm">
         <div className="flex flex-wrap items-center gap-2 text-fg">
           <span>
-            {scope.identityConflict ? (
+            {scope.identityConflict || scope.missingIdentity ? (
               'Caller identity unconfirmed on this connection'
             ) : (
               <>
-                Observed on this connection as{' '}
+                {scope.statusState === 'ready'
+                  ? 'Observed on this connection as '
+                  : 'Signed in as '}
                 <code className="font-mono text-mono text-fg">{scope.actor}</code>
                 {scope.chain.length > 1
                   ? ` (acting for ${scope.chain.slice(0, -1).join(' › ')})`

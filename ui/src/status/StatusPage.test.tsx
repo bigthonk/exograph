@@ -449,6 +449,8 @@ describe('the Readiness summary on the Status page', () => {
     expect(notes).toHaveTextContent('Ready with caveats');
     expect(notes).toHaveTextContent('Missing observation');
     expect(notes).toHaveTextContent('vault.skipped.unreadable');
+    expect(notes).toHaveTextContent('vault owner');
+    expect(notes).not.toHaveTextContent('on disk');
     expect(within(notes).getByRole('link', { name: 'Notes' })).toHaveAttribute(
       'href',
       '#status-notes',
@@ -520,7 +522,7 @@ describe('the Readiness summary on the Status page', () => {
           ref: 'main',
           indexed: 'b'.repeat(40),
           lag_seconds: 15,
-          skipped: { binary: 0, oversize: 1, not_utf8: 2 },
+          skipped: { binary: 5, oversize: 1, not_utf8: 2 },
         },
       ],
       vault: { ...HEALTHY_TEAM_STATUS.vault, failed_commits: 2 },
@@ -533,7 +535,7 @@ describe('the Readiness summary on the Status page', () => {
     };
     expect(destination('Vaults you write to')).toHaveTextContent('None: this caller cannot write.');
     expect(destination('Vaults you write to')).toHaveTextContent(/sign-in session.*team\/platform/);
-    expect(destination('Repositories')).toHaveTextContent('1 oversize, 2 non-UTF-8');
+    expect(destination('Repositories')).toHaveTextContent('5 binary, 1 oversize, 2 non-UTF-8');
     expect(destination('Repositories')).toHaveTextContent('15 s behind');
     expect(destination('Notes')).toHaveTextContent('2 consecutive vault commit ticks failed');
   });
@@ -552,6 +554,53 @@ describe('the Readiness summary on the Status page', () => {
       expect(screen.queryByRole('option', { name: 'team/platform' })).not.toBeInTheDocument(),
     );
     expect(screen.getByRole('option', { name: 'org' })).toBeInTheDocument();
+  });
+
+  it.each(['failed', 'cut'])('does not restore revoked vaults after a %s refresh', async (kind) => {
+    const limited = {
+      ...HEALTHY_TEAM_STATUS,
+      server: { ...HEALTHY_TEAM_STATUS.server, vaults: ['org'] },
+    };
+    const client = fakeClient({}, TEAM_SESSION);
+    let count = 0;
+    client.call = () => {
+      count++;
+      if (count === 1) return Promise.resolve(limited as never);
+      return kind === 'failed'
+        ? Promise.reject(new ApiError(0, 'network', 'offline'))
+        : Promise.resolve({ ...HEALTHY_TEAM_STATUS, cut: true } as never);
+    };
+    show(client);
+    const card = await readinessCard();
+    expect(screen.getByRole('option', { name: 'org' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(within(card).getAllByText('Unconfirmed')).toHaveLength(3));
+    expect(screen.queryByRole('option', { name: 'team/platform' })).toBeNull();
+  });
+
+  it('separates the sign-in caller from missing live identity', async () => {
+    show(fakeClient({ status: { ...HEALTHY_TEAM_STATUS, server: STATUS.server } }, TEAM_SESSION));
+    const card = await readinessCard();
+    expect(within(card).getAllByText('Unconfirmed')).toHaveLength(3);
+    expect(card).not.toHaveTextContent('Observed on this connection as');
+    expect(document.getElementById('status-you')).toHaveTextContent('server.chain');
+  });
+
+  it('does not claim that a cut repository row is current', async () => {
+    show(
+      fakeClient(
+        {
+          status: {
+            ...HEALTHY_TEAM_STATUS,
+            repos: [{ ...HEALTHY_TEAM_STATUS.repos[0], cut: true }],
+          },
+        },
+        TEAM_SESSION,
+      ),
+    );
+    expect(taskPanel(await readinessCard(), 'Checking code pins')).toHaveTextContent('Unconfirmed');
+    expect(document.getElementById('status-repositories')).not.toHaveTextContent('up to date');
+    expect(document.getElementById('status-repositories')).toHaveTextContent('incomplete');
   });
 
   it('does not present another caller’s write permissions or attribute their counts to this session', async () => {
@@ -580,6 +629,7 @@ describe('the Readiness summary on the Status page', () => {
     show(fakeClient({ status }, { ...TEAM_SESSION, vaults: { read: [], write: [] } }));
     expect(within(await readinessCard()).getAllByText('Unconfirmed')).toHaveLength(3);
     expect(document.getElementById('status-server')).toHaveTextContent('status.cut');
+    expect(document.getElementById('status-notes')?.querySelector('dd')).toBeNull();
     expect(screen.getByRole('main')).not.toHaveTextContent(
       /No repository is configured|reads code only|cannot write|0 configured repositories|Actual write reach: none/,
     );

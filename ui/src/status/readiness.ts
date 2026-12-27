@@ -61,6 +61,7 @@ export interface ConnectionScope {
   statusState: 'loading' | 'error' | 'ready';
   /** Set when live status disagrees with the cached sign-in session identity or trust. */
   identityConflict?: string;
+  missingIdentity?: string;
   limitation: string;
 }
 
@@ -131,7 +132,9 @@ function isLaggingRef(repo: RepoStatus): boolean {
 function hasSkippedCode(repo: RepoStatus): boolean {
   const skipped = repo.skipped;
   if (!skipped) return false;
-  return skipped.oversize > 0 || skipped.not_utf8 > 0 || (skipped.commits ?? 0) > 0;
+  return (
+    skipped.binary > 0 || skipped.oversize > 0 || skipped.not_utf8 > 0 || (skipped.commits ?? 0) > 0
+  );
 }
 
 function uniqueRepos(repos: readonly RepoStatus[]): string[] {
@@ -367,42 +370,19 @@ function unconfirmedOnMissingStatus(
   ];
 }
 
-function unconfirmedOnIdentityConflict(
-  conflict: IdentityConflict,
-): [ReadinessTask, ReadinessTask, ReadinessTask] {
-  const cloneFor = (taskId: ReadinessTaskId): ReadinessWarning[] =>
-    conflict.warnings.map((w) => ({ ...w, id: `${taskId}-${w.id}` }));
-  const fact =
-    'Caller identity conflicts with the sign-in session. Reload before relying on permissions or counts.';
-
+function unconfirmedCaller(warnings: ReadinessWarning[], fact: string): ReadinessReport['tasks'] {
+  const task = (id: ReadinessTaskId, title: string): ReadinessTask => ({
+    id,
+    title,
+    state: 'unconfirmed',
+    summary: 'Check the active caller before relying on this connection.',
+    scopeFact: fact,
+    warnings,
+  });
   return [
-    {
-      id: 'read-notes',
-      title: 'Reading notes',
-      state: 'unconfirmed',
-      summary:
-        'Unconfirmed: caller identity in status conflicts with the sign-in session, so note reach cannot be attributed.',
-      scopeFact: fact,
-      warnings: cloneFor('read-notes'),
-    },
-    {
-      id: 'check-code-pins',
-      title: 'Checking code pins',
-      state: 'unconfirmed',
-      summary:
-        'Unconfirmed: caller identity in status conflicts with the sign-in session, so anchor drift visibility cannot be attributed.',
-      scopeFact: fact,
-      warnings: cloneFor('check-code-pins'),
-    },
-    {
-      id: 'save-shared-decision',
-      title: 'Saving a shared decision',
-      state: 'unconfirmed',
-      summary:
-        'Unconfirmed: caller identity in status conflicts with the sign-in session, so write reach and attribution cannot be trusted.',
-      scopeFact: fact,
-      warnings: cloneFor('save-shared-decision'),
-    },
+    task('read-notes', 'Reading notes'),
+    task('check-code-pins', 'Checking code pins'),
+    task('save-shared-decision', 'Saving a shared decision'),
   ];
 }
 
@@ -421,7 +401,7 @@ function truncatedTask(id: ReadinessTaskId, title: string, fields: string[]): Re
         field: fields.join(', '),
         detail: 'The server shortened this answer. Entries may be missing.',
         nextCheck:
-          'Check the fields marked below. Refresh or request detailed status for a single repository.',
+          'Check the fields marked under Server and choose Refresh. If the answer stays incomplete, ask the operator to check those fields.',
         links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
       },
     ],
@@ -489,9 +469,10 @@ function evaluateReadNotes(
         category: 'missing-observation',
         field: 'vault.skipped.unreadable',
         detail: `${plural(unreadable, 'entry', 'entries')} across readable vaults could not be indexed (such as symlinks, unreadable files/folders/write logs, or invalid names). Search and Atlas omit them, and status reports counts only.`,
-        nextCheck: canPhraseCheck
-          ? 'Review Left out under Notes, inspect the skipped entry on disk, and verify ownership and intended audience before copying any symlink target into a shared vault. You can also test a known path with the phrase check below.'
-          : 'Review Left out under Notes, inspect the skipped entry on disk, and verify ownership and intended audience before copying any symlink target into a shared vault.',
+        nextCheck:
+          session.mode === 'hosted'
+            ? 'Review Left out under Notes. Ask the vault owner to verify ownership and intended audience before copying any symlink target. Keep private files private.'
+            : 'Review Left out under Notes. If you have access to the local root, verify ownership and intended audience before copying any symlink target.',
         links,
       });
     }
@@ -721,9 +702,9 @@ function evaluateCodePins(
         id: 'code-pins-skipped-files',
         category: 'missing-observation',
         field: 'repos[].skipped',
-        detail: `Oversized, non-UTF-8 files, or commits were skipped in ${plural(skippedCodeRepos.length, 'repository', 'repositories')} (${formatList(skippedCodeRepos)}).`,
+        detail: `The code index skipped binary, oversized or non-UTF-8 files or over-budget commits in ${plural(skippedCodeRepos.length, 'repository', 'repositories')} (${formatList(skippedCodeRepos)}).`,
         nextCheck:
-          'Inspect the skipped counts under Repositories and verify whether target code pins point to large or non-UTF-8 files by reading the file directly.',
+          'Check skipped counts under Repositories. Compare the pin with the source at its commit if you have access.',
         links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
       });
     }
@@ -1002,12 +983,45 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
 
   const { session, status } = input;
   const cuts = cutFields(session, status);
-  const identityConflict = detectIdentityConflict(session, status);
+  const identityCut = session.cut || session.caller.cut || status.cut || status.server.cut;
+  const identityConflict = identityCut ? null : detectIdentityConflict(session, status);
   const scope = buildScope(input, identityConflict);
   if (identityConflict) {
     return {
       scope,
-      tasks: unconfirmedOnIdentityConflict(identityConflict),
+      tasks: unconfirmedCaller(
+        identityConflict.warnings,
+        'Caller identity conflicts with the sign-in session.',
+      ),
+    };
+  }
+
+  if (identityCut) {
+    scope.missingIdentity =
+      'The caller details may be incomplete because the response was truncated.';
+  }
+  const missing: string[] = [];
+  if (!status.server.chain?.length) missing.push('server.chain');
+  if (!status.server.identity_trust) missing.push('server.identity_trust');
+  if (missing.length && !identityCut) {
+    const field = missing.join(', ');
+    const detail = `Status did not report ${field}. The sign-in identity is unconfirmed for this answer.`;
+    return {
+      scope: { ...scope, missingIdentity: detail },
+      tasks: unconfirmedCaller(
+        [
+          {
+            id: 'missing-identity',
+            category: 'missing-observation',
+            field,
+            detail,
+            nextCheck:
+              'Compare the sign-in details under You and choose Refresh. Ask the operator if the caller is still missing.',
+            links: [{ kind: 'section', target: 'status-you', label: 'You' }],
+          },
+        ],
+        'The counts cannot be attributed to the signed-in caller.',
+      ),
     };
   }
 

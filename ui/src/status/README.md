@@ -14,7 +14,7 @@ session and a detailed `status` response to assess three tasks.
    stay ready even when code repositories lag.
 2. **Checking code pins** uses `totals.repos`, `totals.behind`,
    `totals.max_lag_seconds`, `repos[].indexed`, `repos[].lag_seconds`,
-   `repos[].sync_error`, `repos[].skipped` and `vault.drifted`.
+   `repos[].sync_error`, `repos[].skipped` (including binary files) and `vault.drifted`.
 3. **Saving a shared decision** uses `server.write_vaults` (distinguishing writable
    `team/<name>` vaults, `org`-only write reach, personal/agent-only write reach,
    read-only team vaults and blind-write vaults), `vault.failed_commits` and
@@ -46,12 +46,13 @@ in local Setup uses a disposable shared note and requires a separate, explicit t
   caller.
 - **Check for missing observations.** If either a
   manual or automatic `status` refresh fails, if live `status` conflicts with the
-  cached sign-in identity or trust, or if the server truncates part of the response
+  cached sign-in identity or omits the chain or trust, or if the server truncates part of the response
   (`cut: true`), affected tasks show **Unconfirmed**.
   Zero visible notes (`vault.notes = 0`) is also flagged as a caveat because notes may
   still be indexing or live in vaults outside this connection’s read reach.
 - **Preserve access boundaries.** Never broaden vault permissions, share credentials
-  or copy private notes into `team/*` or `org` vaults to clear a warning. When
+  or copy private notes into `team/*` or `org` vaults to clear a warning. On a hosted
+  server ask the vault owner to check skipped entries. On a local root, when
   inspecting skipped symlinks or unreadable entries, verify ownership and intended
   audience before copying anything into a shared vault. When `server.write_vaults[0]`
   is a personal vault, pass the intended shared vault explicitly when saving a shared
@@ -66,7 +67,8 @@ in local Setup uses a disposable shared note and requires a separate, explicit t
 3. Choose **Check phrase**. Compare the line numbers with the original Markdown.
    After a recent edit, wait for the index to catch up and choose **Check phrase**
    again. **Refresh** updates status without repeating a phrase search. A change
-   in readable vaults clears the form. Reload the page to update sign-in permissions.
+   in readable vaults clears the form. A failed or truncated access check hides it
+   until a complete response arrives. Reload the page to update sign-in permissions.
 
 Try the [manual edits example](../../../eval/manual_edits/README.md). With
 `marigold`, the source at `sources/stall.md` has text hits on lines 6, 10 and 11.

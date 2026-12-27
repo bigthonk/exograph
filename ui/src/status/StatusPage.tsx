@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import type { RepoStatus, StatusResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
@@ -60,12 +60,16 @@ function Stat({
  * write log files as well as notes.
  */
 function LeftOut({ skipped }: { skipped: StatusResult['vault']['skipped'] }) {
+  const { mode } = useReadySession();
   const { oversize, unreadable } = skipped;
   if (oversize + unreadable === 0) return null;
   return (
     <div className="mt-4 max-w-prose text-sm text-fg-muted">
       {unreadable > 0 ? (
         <p>
+          {mode === 'hosted'
+            ? 'Ask the vault owner to check these entries. The file instructions below are for the owner.'
+            : 'Only inspect files you have permission to open.'}{' '}
           Check ownership and the intended audience before copying anything. Keep private files
           private.
         </p>
@@ -166,6 +170,7 @@ function SyncFailure({ error }: { error: NonNullable<RepoStatus['sync_error']> }
 
 function SkippedCode({ skipped }: { skipped: NonNullable<RepoStatus['skipped']> }) {
   const parts: string[] = [];
+  if (skipped.binary > 0) parts.push(`${skipped.binary.toLocaleString()} binary`);
   if (skipped.oversize > 0) {
     parts.push(`${skipped.oversize.toLocaleString()} oversize`);
   }
@@ -184,7 +189,11 @@ function SkippedCode({ skipped }: { skipped: NonNullable<RepoStatus['skipped']> 
 }
 
 function Repositories({ status }: { status: StatusResult }) {
-  if (status.cut || status.totals.cut) {
+  if (
+    status.cut ||
+    status.totals.cut ||
+    status.repos.some((r) => r.cut || r.skipped?.cut || r.sync_error?.cut)
+  ) {
     return (
       <p className="text-sm text-warning">
         Repository details are incomplete. Refresh to check again.
@@ -206,8 +215,10 @@ function Repositories({ status }: { status: StatusResult }) {
     <div className="-mx-4 overflow-x-auto">
       <table className="w-full text-left text-md">
         <caption className="px-4 pb-2 text-left text-sm text-fg-muted">
-          {status.totals.repos} configured · {status.totals.behind} behind · maximum lag{' '}
-          {formatLagDuration(status.totals.max_lag_seconds)}
+          {status.totals.repos} configured · {status.totals.behind} behind
+          {status.totals.max_lag_seconds > 0
+            ? ` · maximum lag ${formatLagDuration(status.totals.max_lag_seconds)}`
+            : null}
           {new Set(status.repos.map((row) => row.repo)).size < status.totals.repos
             ? ' · missing repository details'
             : null}
@@ -266,7 +277,8 @@ export default function StatusPage() {
     error: status.error,
   });
   const conflict = readiness.scope.identityConflict;
-  const author = conflict || status.data?.author?.cut ? undefined : status.data?.author;
+  const attribution = conflict ?? readiness.scope.missingIdentity;
+  const author = attribution || status.data?.author?.cut ? undefined : status.data?.author;
   const cuts = status.data
     ? [...new Set(Object.values(cutFields(session, status.data)).flat())]
     : [];
@@ -281,9 +293,15 @@ export default function StatusPage() {
       ? status.data.server
       : undefined;
   // A revoked vault must not retain an earlier diagnostic result or remain selectable.
+  // The original diagnostic can start from sign-in while the first request is pending.
+  // Never fall back to sign-in reach after a status response, even during a retry.
+  const [initial, setInitial] = useState(true);
+  if (initial && !status.loading) setInitial(false);
   const phraseVaults = liveVaults
     ? session.vaults.read.filter((vault) => liveVaults.vaults.includes(vault))
-    : session.vaults.read;
+    : initial && status.loading && !session.cut && !session.vaults.cut && !session.caller.cut
+      ? session.vaults.read
+      : [];
   const failedCommits = status.data?.vault.failed_commits ?? 0;
 
   return (
@@ -313,8 +331,11 @@ export default function StatusPage() {
           <ReadinessSummary report={readiness} />
         </Card>
         <Card id="status-you" title="You">
-          {conflict ? <p className="text-sm text-warning">{conflict} Signed in as</p> : null}
-          <p className="font-mono text-mono text-fg">{session.caller.actor}</p>
+          {attribution ? <p className="text-sm text-warning">{attribution}</p> : null}
+          <p className="font-mono text-mono text-fg">
+            {attribution ? 'Signed in as ' : null}
+            {session.caller.actor}
+          </p>
           {session.caller.chain.length > 1 ? (
             <p className="mt-1 text-sm text-fg-muted">
               acting for {session.caller.chain.slice(0, -1).join(' › ')}
@@ -367,7 +388,7 @@ export default function StatusPage() {
         <Card id="status-read-vaults" title="Vaults you read">
           <VaultReach
             cached={session.vaults.read}
-            live={liveVaults?.vaults}
+            live={attribution ? undefined : liveVaults?.vaults}
             empty="None: this caller reads code only."
             ordered={false}
           />
@@ -375,7 +396,7 @@ export default function StatusPage() {
         <Card id="status-write-vaults" title="Vaults you write to">
           <VaultReach
             cached={session.vaults.write}
-            live={liveVaults?.write_vaults}
+            live={attribution ? undefined : liveVaults?.write_vaults}
             empty="None: this caller cannot write."
             ordered
           />
@@ -383,37 +404,58 @@ export default function StatusPage() {
         {status.data && !conflict ? (
           <>
             <Card id="status-notes" title="Notes" className="md:col-span-2">
-              {status.data.cut || status.data.vault.cut || status.data.vault.skipped.cut ? (
+              {attribution ? (
+                <p className="text-sm text-warning">Caller unconfirmed for these counts.</p>
+              ) : null}
+              {status.data.cut || status.data.vault.cut ? (
                 <p className="mb-3 text-sm text-warning">
-                  Incomplete response. These counts may omit entries.
+                  Note counts are incomplete. Refresh to check again.
                 </p>
-              ) : null}
-              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
-                <Stat label="Notes" value={status.data.vault.notes} />
-                <Stat label="Lines" value={status.data.vault.lines} />
-                <Stat label="Defects" value={status.data.vault.defects} tone="warning" />
-                <Stat label="Drifted anchors" value={status.data.vault.drifted} tone="warning" />
-                <Stat
-                  label="Rejected authors"
-                  value={status.data.vault.rejected_authors}
-                  tone="danger"
-                />
-                <Stat
-                  label="Left out"
-                  value={status.data.vault.skipped.oversize + status.data.vault.skipped.unreadable}
-                  tone="warning"
-                />
-              </dl>
-              <LeftOut skipped={status.data.vault.skipped} />
-              {failedCommits > 0 ? (
-                <p className="mt-4 max-w-prose text-sm text-warning">
-                  {failedCommits === 1
-                    ? '1 consecutive vault commit tick failed'
-                    : `${failedCommits.toLocaleString()} consecutive vault commit ticks failed`}{' '}
-                  in readable vaults (<code>vault.failed_commits</code>). Recent writes may not be
-                  committed cleanly to vault history yet.
-                </p>
-              ) : null}
+              ) : (
+                <>
+                  <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
+                    <Stat label="Notes" value={status.data.vault.notes} />
+                    <Stat label="Lines" value={status.data.vault.lines} />
+                    <Stat label="Defects" value={status.data.vault.defects} tone="warning" />
+                    <Stat
+                      label="Drifted anchors"
+                      value={status.data.vault.drifted}
+                      tone="warning"
+                    />
+                    <Stat
+                      label="Rejected authors"
+                      value={status.data.vault.rejected_authors}
+                      tone="danger"
+                    />
+                    {status.data.vault.skipped.cut ? (
+                      <div>
+                        <dt>Left out</dt>
+                        <dd>Unconfirmed</dd>
+                      </div>
+                    ) : (
+                      <Stat
+                        label="Left out"
+                        value={
+                          status.data.vault.skipped.oversize + status.data.vault.skipped.unreadable
+                        }
+                        tone="warning"
+                      />
+                    )}
+                  </dl>
+                  {status.data.vault.skipped.cut ? null : (
+                    <LeftOut skipped={status.data.vault.skipped} />
+                  )}
+                  {failedCommits > 0 ? (
+                    <p className="mt-4 max-w-prose text-sm text-warning">
+                      {failedCommits === 1
+                        ? '1 consecutive vault commit tick failed'
+                        : `${failedCommits.toLocaleString()} consecutive vault commit ticks failed`}{' '}
+                      in readable vaults (<code>vault.failed_commits</code>). Recent writes may not
+                      be committed cleanly to vault history yet.
+                    </p>
+                  ) : null}
+                </>
+              )}
             </Card>
             <Card id="status-repositories" title="Repositories" className="md:col-span-2">
               <Repositories status={status.data} />

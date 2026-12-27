@@ -48,7 +48,7 @@ const READY_STATUS: StatusResult = {
       blobs: 20,
       symbols: 50,
       commits: 10,
-      skipped: { binary: 2, oversize: 0, not_utf8: 0 },
+      skipped: { binary: 0, oversize: 0, not_utf8: 0 },
     },
   ],
   vault: {
@@ -697,6 +697,47 @@ describe('readiness helpers', () => {
     expect(taskById(drifted.tasks, 'save-shared-decision').warnings[0]?.field).toBe(
       'server.write_vaults',
     );
+  });
+
+  it.each(['chain', 'identity_trust', 'empty'])(
+    'withholds readiness without live identity (%s)',
+    (field) => {
+      const server = { ...READY_STATUS.server };
+      if (field === 'chain') delete server.chain;
+      if (field === 'empty') server.chain = [];
+      if (field === 'identity_trust') delete server.identity_trust;
+      const report = evaluateReadiness({
+        session: READY_SESSION,
+        status: { ...READY_STATUS, server },
+        loading: false,
+        error: undefined,
+      });
+      for (const task of report.tasks) {
+        expect(task.state).toBe('unconfirmed');
+        expect(task.warnings[0]?.category).toBe('missing-observation');
+        expect(task.warnings[0]?.field).toBe(
+          field === 'identity_trust' ? 'server.identity_trust' : 'server.chain',
+        );
+      }
+    },
+  );
+
+  it('flags binary-only skips without marking notes or write access stale', () => {
+    const status = {
+      ...READY_STATUS,
+      repos: READY_STATUS.repos.map((r) => ({
+        ...r,
+        skipped: { binary: 5, oversize: 0, not_utf8: 0 },
+      })),
+    };
+    const report = evaluateReadiness({
+      session: READY_SESSION,
+      status,
+      loading: false,
+      error: undefined,
+    });
+    expect(report.tasks.map((t) => t.state)).toEqual(['ready', 'caveats', 'ready']);
+    expect(report.tasks[1].warnings[0]?.detail).toContain('binary');
   });
 
   it('requires repository rows before claiming code pins are current', () => {
