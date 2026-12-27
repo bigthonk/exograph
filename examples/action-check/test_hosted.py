@@ -25,7 +25,7 @@ READER = "person:bob > agent:codex"
 MISSING = action_check.unavailable()
 
 
-class Shared(Case):
+class HostedFixture(Case):
     def setUp(self):
         self.server = server = LocalRoot(str(BINARY))
         self.addCleanup(server.remove)
@@ -90,6 +90,26 @@ class Shared(Case):
         text = correction["text"].replace("{replaces}", f"[[Juniper launch#^{self.loc['line_id']}]]")
         return self.append(dict(note="changes.md", title="Changes"), dict(correction, text=text))
 
+    def tls_proxy(self):
+        # The smoke proxy opens a persistent upstream connection for each request.
+        connection = http.client.HTTPConnection
+
+        def upstream(*args):
+            conn = connection(*args)
+            self.addCleanup(conn.close)
+            return conn
+
+        connections = patch.object(http.client, "HTTPConnection", upstream)
+        connections.start()
+        self.addCleanup(connections.stop)
+        proxy = Proxy(self.pair, self.writer.endpoint)
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        self.packet["server"] = self.url = proxy.url
+        return proxy
+
+
+class Shared(HostedFixture):
     def test_current(self):
         self.assertEqual(self.local()["status"], "proceed")
         self.assertEqual(self.hosted(0), self.local())
@@ -153,24 +173,6 @@ class Shared(Case):
                 finally:
                     skipped.unlink()
         self.assertEqual(self.hosted(0), self.local())
-
-    def tls_proxy(self):
-        # The smoke proxy opens a persistent upstream connection for each request.
-        connection = http.client.HTTPConnection
-
-        def upstream(*args):
-            conn = connection(*args)
-            self.addCleanup(conn.close)
-            return conn
-
-        connections = patch.object(http.client, "HTTPConnection", upstream)
-        connections.start()
-        self.addCleanup(connections.stop)
-        proxy = Proxy(self.pair, self.writer.endpoint)
-        self.addCleanup(proxy.server_close)
-        self.addCleanup(proxy.shutdown)
-        self.packet["server"] = self.url = proxy.url
-        return proxy
 
     def test_rebuild_keeps_the_pinned_endpoint_and_answer(self):
         proxy = self.tls_proxy()
