@@ -1,6 +1,6 @@
 # Can this reader see the correction?
 
-Use this helper in two ways:
+Choose the check that matches your workflow.
 
 1. **After [a successful `note_append`](../../docs/GUIDE.md#writing-as-a-person)**
    (`check` / `check.py`): verify that an open reader sees the acknowledged bytes,
@@ -9,8 +9,8 @@ Use this helper in two ways:
    out without an acknowledgement, this check cannot settle whether the write
    happened. Adding `check_incoming=True` (or `--check-incoming`) brackets the
    receipt check's own probes with incoming replacement-edge checks and allows
-   consistent cross-note replacements on the subject note; it does not bracket an
-   earlier caller answer.
+   consistent cross-note replacements on the subject note. This check covers
+   only its own probes.
 2. **Around a multi-read answer** (`check_answer`): bracket a read-only answer
    callback with scoped incoming `supersedes` replacement-edge checks at both ends
    to detect a correction written in a **different note** between reads of an
@@ -39,7 +39,7 @@ cross-note replacements on the subject note).
 
 Checking only the target note's checksum misses a `[supersedes]` correction written
 in another note between two reads, because the target note's bytes do not change.
-Wrap a read-only multi-read answer with `check_answer`:
+Wrap a read-only multi-read answer with `check_answer`.
 
 ```python
 from freshness import check_answer
@@ -70,6 +70,9 @@ if report["status"] != "stable":
 result = report["answer"]
 ```
 
+- The helper may run `answer` again after a change. Keep it free of side
+  effects, use only the supplied session for reads, and return a value computed
+  from that attempt. Perform any write separately, after checking the report.
 - Each target names an explicit `vault` and exact `note` path, with an optional
   `line_id` (12 hex digits) to scope the incoming walk to that observation line,
   and an optional expected `checksum`.
@@ -138,7 +141,7 @@ and distinct checksums of the subject or target notes in the last round.
 Helper-generated diagnostic fields (`observed`, `reason`, `incoming`) omit note
 text, error messages and other notes' checksums. For `check_answer`,
 `report["answer"]` carries whatever your `answer` callback returned on `stable`
-and is caller-controlled: return a minimal derived value if you log or forward
+and is caller-controlled. Return a minimal derived value if you log or forward
 the full report.
 
 - **fresh** (`check`) / **stable** (`check_answer`):
@@ -156,13 +159,15 @@ the full report.
   `inconsistent_target_revision`), a changed incoming replacement chain between
   ends or between `read` and `links` (`changed_chain`), or an explicit
   `not_indexed` error. For `check_answer`, `report["answer"]` is `null`.
-  A newer write also changes the checksum; check which revision you need.
-- **unknown** means there is insufficient evidence, and `report["answer"]` is
-  always `null`. This includes explicit `refused`, a vault absent from the
-  reported scope (`vault_unavailable`), incomplete pages (`incomplete_page`:
-  `truncated`, `more`, `cut`, `partial`, `cursor`), hitting the chain traversal
-  bound (`chain_limit`), refused writes (`write_refused`), caller errors
-  (`answer_failed`), and `deadline` / `budget_exhausted`.
+  A newer write to the target also changes its checksum. Check which revision you need.
+- **unknown** means there is insufficient evidence. In this case `check_answer`
+  sets `answer` to `null` and `check` omits the key. Reasons include explicit `refused`, a vault absent from the reported scope
+  (`vault_unavailable`), incomplete pages (`incomplete_page`: `truncated`,
+  `more`, `cut`, `partial`, `cursor`), hitting the chain traversal bound
+  (`chain_limit`), unverifiable intermediate queries (`unverifiable_query`:
+  grouped results or a relation query outside the verified scope), refused
+  writes (`write_refused`),
+  caller errors (`answer_failed`), and `deadline` / `budget_exhausted`.
   [An inaccessible vault and a missing note](../../docs/CONTRACT.md#73-who-reaches-what)
   can both give `not_found`. Neither proves absence.
 
@@ -172,12 +177,13 @@ When `check_incoming=True`, `report["incoming"]` distinguishes a verified
 negative result from missing or incomplete data:
 
 - **Negative result** (target readable, complete pages, zero incoming
-  replacements): `status` is `"stable"` (or `"fresh"`), and
-  `incoming` is `{"checked": true, "edges": 0, "depth": 0, "changed": false}`.
+  replacements): `status` is `"stable"` (`check_answer`) or `"fresh"` (`check`),
+  and `incoming` is `{"checked": true, "edges": 0, "depth": 0, "changed": false}`.
 - **Missing or incomplete data** (`not_found`, `refused`, `vault_unavailable`,
-  `incomplete_page`, `chain_limit`, `deadline`, `budget_exhausted`): `status` is
-  `"unknown"`, `answer` is `null`, and `incoming` is
-  `{"checked": false, "edges": null, "depth": null, "changed": null}`.
+  `incomplete_page`, `chain_limit`, `unverifiable_query`, `deadline`,
+  `budget_exhausted`): `status` is `"unknown"`, `incoming` is
+  `{"checked": false, "edges": null, "depth": null, "changed": null}`, and
+  `check_answer` sets `answer` to `null`.
 
 ### Observed stability vs. atomic snapshot and limitations
 
@@ -199,11 +205,16 @@ negative result from missing or incomplete data:
   (`more: true`), partial target span (`loc.lines`), `cut` reply, or chain
   exceeding `max_depth` or `max_nodes` invalidates the check with `unknown`
   rather than returning a partial answer.
-- **Original server indexing lag.** The portable rewrite (`rattle/rust/`) checks
-  vault files on each call. The frozen original server (`src/`) refreshes its
-  index on a background interval, so both ends can observe the same pre-index
-  state until indexing catches up; pass a bounded `settle` delay (`0 <= settle < timeout`)
-  when running against an asynchronously indexed server.
+- **Verifiable intermediate queries.** Inside `check_answer(..., check_incoming=True)`,
+  `session` serializes adapter calls, closes once the attempt ends, and fails
+  closed on grouped note searches and links in a covered vault. For relation
+  queries, pass an explicit `vault`, the canonical path of a target or a note in
+  its opening replacement chain, and `depth=1`. A title alone can be ambiguous.
+  A request with a `cursor` cannot establish a complete result.
+- **Index lag.** Both samples can see the same old index. On a server with
+  asynchronous indexing, `settle` adds a delay in seconds before the closing
+  sample (`0 <= settle < timeout`). This gives indexing time to catch up
+  without guaranteeing that it has finished.
 - **Receipt scope.** `check` handles small, generated observation notes with
   resolved sources or same-note corrections (plus incoming cross-note
   replacements when `check_incoming=True`). Each written line needs an outgoing
@@ -220,16 +231,16 @@ EXOGRAPH_BIN=rattle/rust/target/debug/exograph \
 ```
 
 The live tests use isolated temporary homes and the
-[public timetable](../../eval/freshness/README.md). They cover:
+[public timetable](../../eval/freshness/README.md). They cover the following cases.
 
 - receipt checks across creation, append, same-note correction, obsolete receipt,
-  hidden vault, missing note, and stalled handshake;
+  hidden vault, missing note, and stalled handshake.
 - an interleaved second writer adding a cross-note correction between two reads
   of an unchanged target (showing both the missed update without incoming checks
-  and invalidation + recovery with `check_incoming=True`);
-- unrelated edits in another note and corrections targeting a different line;
+  and invalidation + recovery with `check_incoming=True`).
+- unrelated edits in another note and corrections targeting a different line.
 - a 7-hop cross-note replacement chain (deeper than `links` `depth=5`) extended
-  mid-answer to 8 hops, plus `max_depth` invalidation;
+  mid-answer to 8 hops, plus `max_depth` invalidation.
 - quiet stable snapshots, CLI `--check-incoming`, access boundaries, and
   simulated mid-answer access loss across live `exograph serve` sessions
   (switching from an authorized team member to an unauthorized reader because
