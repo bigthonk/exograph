@@ -100,8 +100,9 @@ policy.
 
 ## Would one matched retest help?
 
-For a stricter check, give `--compare` a list of feasible changes. This
-replaces the `pair.rerun` hint with a separate `retest` answer. Start with
+For a stricter check, add `--allow-trial FACTOR BEFORE AFTER` after
+`--compare CLAIM LEFT_RUN RIGHT_RUN`. This replaces the `pair.rerun`
+hint with a separate `retest` answer. Start with
 the same two runs, then compare a [synthetic guarded append](guarded.md)
 with the blind retry. Both append runs count saved copies after rebuilding.
 

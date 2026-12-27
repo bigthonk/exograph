@@ -35,6 +35,20 @@ def selected(rows, left="guarded", right="append"):
 
 
 class Reproduction(unittest.TestCase):
+    def test_invalid_retest_requests_are_usage_errors(self):
+        cmd = [sys.executable, HERE / "check.py", "--root", ".", "--as", "person:alex",
+               "--runs", "org", "sources/retry.md"]
+        pair = ["--compare", RETRY, "guarded", "append"]
+        for args in [["--allow-trial", *TRIAL], pair + ["--verify-retest", "old"],
+                     pair + ["--allow-trial", "unit", "ms", "s"],
+                     pair + ["--allow-trial", "retry_policy", BLIND, BLIND]]:
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as home:
+                result = subprocess.run(cmd + args, capture_output=True, cwd=home,
+                                        env={"HOME": home, "PATH": os.environ["PATH"]})
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"usage:", result.stderr)
+                self.assertEqual(result.stdout, b"")
+
     def test_retest_blind_retry_after_ack_loss(self):
         # Adapt eval/exploration_handoff's two predictions for the count after rebuild.
         guarded, = fixture("guarded.md")
@@ -110,7 +124,9 @@ class Reproduction(unittest.TestCase):
                                 measurement_point="later")
         result = selected([first, second], "append", "late")
         trial = ["measurement_point", row["measurement_point"], "later"]
-        plan = check.retest(result, [trial])["proposal"]
+        answer = check.retest(result, [trial])
+        self.assertEqual(answer["status"], "proposed")
+        plan = answer["proposal"]
         self.assertEqual(plan["predictions"], dict(unchanged="pass", follows_change="fail"))
         self.assertIsNone(plan["fixed"]["unit"])
         self.assertEqual(plan["fixed"]["conditions"], ["a", "b"])
@@ -438,20 +454,6 @@ class Reproduction(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for portable server checks")
 class Portable(unittest.TestCase):
-    def test_invalid_retest_requests_are_usage_errors(self):
-        cmd = [sys.executable, HERE / "check.py", "--binary", os.environ["EXOGRAPH"],
-               "--root", ".", "--as", "person:alex", "--runs", "org", "sources/retry.md"]
-        pair = ["--compare", RETRY, "guarded", "append"]
-        for args in [["--allow-trial", *TRIAL], pair + ["--verify-retest", "old"],
-                     pair + ["--allow-trial", "unit", "ms", "s"],
-                     pair + ["--allow-trial", "retry_policy", BLIND, BLIND]]:
-            with self.subTest(args=args), tempfile.TemporaryDirectory() as home:
-                result = subprocess.run(cmd + args, capture_output=True,
-                                        env={"HOME": home, "PATH": os.environ["PATH"]})
-                self.assertEqual(result.returncode, 2)
-                self.assertIn(b"usage:", result.stderr)
-                self.assertEqual(result.stdout, b"")
-
     def test_retest_is_bound_to_both_visible_source_versions(self):
         binary = Path(os.environ["EXOGRAPH"]).resolve()
         with tempfile.TemporaryDirectory() as directory:
@@ -483,7 +485,12 @@ class Portable(unittest.TestCase):
 
             sync()
             original = read()
+            self.assertEqual(original["retest"]["status"], "proposed")
             plan = original["retest"]["proposal"]
+            self.assertEqual(plan["change"], dict(factor="retry_policy", before=GUARDED,
+                                                  after=BLIND))
+            self.assertEqual(plan["fixed"]["measurement_point"], "after index rebuild")
+            self.assertEqual(plan["predictions"], dict(unchanged="1", follows_change="2"))
             for side, path, vault in [("baseline", private, "person/alex"),
                                       ("comparison", public, "org")]:
                 checksum = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
