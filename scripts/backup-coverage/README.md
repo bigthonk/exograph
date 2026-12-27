@@ -1,9 +1,8 @@
 # Check a backup against an acknowledged receipt window
 
-A valid archive checksum proves only that the archive bytes survived intact; it
-says nothing about whether recent acknowledged decisions actually made it into
-the backup with their authorship, write IDs, line references and supporting
-evidence.
+A valid archive checksum confirms that the archive bytes survived intact.
+The backup may still lack recent acknowledged decisions, their authorship,
+write IDs, line references or supporting evidence.
 
 Use this offline comparator alongside [the restore exercise](../../eval/restore/README.md)
 and [the single-observation restore drill](../restore-drill/README.md). Where the
@@ -21,7 +20,8 @@ outgoing `evidence` targets captured from `links` (the same target shape used by
 `scripts/restore-drill/README.md`). Keep the inventory in a private directory
 outside both the live root and the backup (`umask 077`).
 
-Example inventory structure:
+This example abbreviates checksums and commits with `...`. Use complete
+values from your own acknowledgements and evidence.
 
 ```json
 {
@@ -56,96 +56,75 @@ Example inventory structure:
 }
 ```
 
-Building one evidence-backed receipt entry from a saved `note_append` JSON
-(`append.json`), an un-cut detailed `read` of that note after the write
-(`note.json`, passing `"max_lines": 2000` or the written line range for long
-notes), and an un-cut single-page outgoing `evidence` `links` JSON for the
-note (`links.json`, passing `"kind": ["evidence"]`, `"direction": "out"`) with
-`jq`:
+### Capture one receipt
+
+Use the writer's authorized view and request `"verbosity": "detailed"` on
+`note_append`. In a fresh private directory save that complete acknowledgement
+as `append.json`. Before any other edit, save a detailed `read` of the written
+note as `note.json` (use `"max_lines": 2000` or a range covering all written
+observations). Save the whole note's outgoing `links` response as `links.json`
+with `"kind": ["evidence"]` and `"direction": "out"`. Use a single uncut page
+(`"limit": 200` if needed). These files contain private text. Keep them local.
+
+Copy [receipt.jq](receipt.jq) here. Set the acknowledgement time from your
+write record. With jq 1.6 or later, run this for an evidence-backed write.
 
 ```sh
 umask 077
-jq -e --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json --slurpfile links links.json '
-  $note[0] as $doc
-  | $links[0] as $page
-  | select($doc.truncated == false and $doc.cut != true)
-  | select($doc.loc.vault == .vault and $doc.loc.note == .note)
-  | select($page.more == false and $page.cut != true and all($page.edges[]; .cut != true))
-  | select(.author.origin == "record" and .write_id and (.written | length > 0))
-  | . as $app
-  | [
-      .written[] as $w
-      | select(any($doc.lines[];
-          .cut != true
-          and .write_id == $app.write_id
-          and .loc.lines == [$w.line, $w.line]
-          and .loc.line_id == $w.line_id))
-      | $w
-    ] as $obs
-  | select(($obs | length) > 0)
-  | (
-      $obs | map(. as $w | [
-        $page.edges[]
-        | select(.kind == "evidence"
-                 and .from.vault == $app.vault
-                 and .from.note == $app.note
-                 and .from.line_id == $w.line_id
-                 and .from.lines == [$w.line, $w.line])
-        | .to
-      ])
-    ) as $per_line
-  | select(($per_line[0] | length) > 0 and all($per_line[]; . == $per_line[0]))
-  | {
-      acknowledged_at: $ack,
-      vault,
-      note,
-      write_id,
-      author,
-      written: $obs,
-      checksum,
-      evidence: $per_line[0]
-    }
-' append.json > receipt-0.json
+jq -e -s --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json \
+  --slurpfile links links.json -f receipt.jq append.json > receipt-0.json
 ```
 
-This filters `written` to observation lines attributed to `write_id` (excluding
-pure relation lines), verifies that `links.json` covers every written
-observation line in that vault and note, and exits nonzero if no evidence edges
-matched. For a genuinely evidence-free standalone write (such as an unsourced
-note with no prior reads), build the receipt explicitly with `evidence: []`:
+For an explicitly evidence-free write, the writer's served set must be empty.
 
 ```sh
 umask 077
-jq -e --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json '
-  $note[0] as $doc
-  | select($doc.truncated == false and $doc.cut != true)
-  | select($doc.loc.vault == .vault and $doc.loc.note == .note)
-  | select(.author.origin == "record" and .write_id and (.written | length > 0))
-  | . as $app
-  | [
-      .written[] as $w
-      | select(any($doc.lines[];
-          .cut != true
-          and .write_id == $app.write_id
-          and .loc.lines == [$w.line, $w.line]
-          and .loc.line_id == $w.line_id))
-      | $w
-    ] as $obs
-  | select(($obs | length) > 0)
-  | {acknowledged_at: $ack, vault, note, write_id, author, written: $obs, checksum, evidence: []}
-' append.json > receipt-1.json
+jq -e -s --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json \
+  --argjson links null -f receipt.jq append.json > receipt-1.json
 ```
 
-Combine one or more receipts into `inventory.json` with the backup's RFC 3339
+**Stop on any failure.** Check that there is one receipt per acknowledged
+observation write. The filter identifies relation lines from the detailed
+acknowledgement, checks every observation against the read and compares each
+line's evidence with the writer's full `served` set. A missing private read
+log or a narrower view can make that comparison fail. Never use empty
+output as a receipt or share the writer's private inventory with other readers.
+
+For paginated links, escaped anchor names, concise acknowledgements or a
+different authorized view, assemble the inventory separately. Account for
+every written observation using the original request and acknowledgement.
+Check the complete set of expected targets against an independent record of
+the session's served locations, restricted to that reader's authorized view.
+A links export alone cannot establish completeness. If the baseline is
+unavailable, treat coverage as unknown. The comparator can only check the
+receipts and targets supplied to it.
+
+### Assemble the inventory
+
+Combine the receipts into `inventory.json` with the backup's RFC 3339
 `cutoff` timestamp (for example, the time writers stopped before step 2 of the
-restore exercise). `evidence` is required on every receipt (`[]` only for
-explicitly evidence-free writes); `checksum` and `before_checksum` are
-optional:
+restore exercise). Use explicit offsets and at most nine fractional digits.
+For two acknowledged writes, check that each file contains exactly one receipt.
+
+```sh
+umask 077
+jq -n -e --arg cutoff "2026-12-20T12:00:00Z" \
+  --slurpfile first receipt-0.json --slurpfile second receipt-1.json '
+  select(($first | length) == 1 and ($second | length) == 1)
+  | {cutoff: $cutoff, receipts: ($first + $second)}
+' > inventory.json
+```
+
+Each receipt requires `evidence` (`[]` only for explicitly evidence-free
+writes). The two note checksums are optional.
 
 - Supply `before_checksum: null` when a write created the note, or the note's
   pre-write `sha256:...` when appending to an existing note, to sharpen the
   distinction between an untouched pre-write snapshot (`absent`) and a
   truncated or replaced new note (`rewritten`).
+- The post-write `checksum` identifies the note at acknowledgement. The
+  comparator allows later appends to change it and checks the individual
+  observation references instead.
 - Keep per-caller inventories separate when readers have different vault reach
   (for example, Alice's inventory includes cross-vault evidence in
   `person/alice`; Bob's inventory includes only vaults Bob can read).
@@ -227,6 +206,11 @@ findings and `oldest_unrecovered` back to your private inventory.
   and outgoing `evidence` edges from `links`. Pure relation lines do not carry
   per-line authorship, write IDs or evidence edges in `read`/`links` and should
   be omitted from `written`.
+- Within each note, one surviving line can match only one receipt. Recorded
+  write IDs take priority, followed by exact positions and then relocated
+  text. Competing claims on indistinguishable moved lines are
+  `unverifiable`. When a surviving observation moves into the place of a
+  deleted one in a multiline write, the write is `partial`.
 - An evidence note edited after the write but before the backup will report
   `changed` (causing `partial`); compare with pre-backup note checksums as in
   `scripts/restore-drill/README.md` to distinguish a pre-existing edit from a
@@ -247,7 +231,7 @@ findings and `oldest_unrecovered` back to your private inventory.
 python3 -IB scripts/backup-coverage/coverage_test.py --binary rattle/rust/target/debug/exograph -v
 ```
 
-The tests use Git and the [public restore fixture](../../eval/restore/run.py) in
+The tests use jq 1.6+, Git and the [public restore fixture](../../eval/restore/run.py) in
 isolated temporary homes with synthetic data only. They verify input
 preservation (bytes, modes, inodes, mtimes, ctimes), omission of private prose
 and identifiers, access boundaries, and all coverage classifications and counts.

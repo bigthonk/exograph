@@ -2,6 +2,7 @@
 """Compare a pre-backup receipt inventory against an isolated backup or restored root."""
 
 import argparse
+from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
@@ -31,7 +32,7 @@ COMMIT_RE = re.compile(r"[a-f0-9]{40}|[a-f0-9]{64}")
 RELATION_LINE_RE = re.compile(r"^[ \t]*-[ \t]+[a-z][a-z0-9_]*[ \t]+\[\[[^\]]+\]\][ \t]*$")
 TIMESTAMP_RE = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})"
-    r"(?:\.(\d{1,9}))?([Zz]|([+-])(\d{2}):(\d{2}))$"
+    r"(?:\.(\d{1,9}))?([Zz]|([+-])(\d{2}):(\d{2}))$", re.ASCII
 )
 AUTHOR_REQUIRED = frozenset({"id", "kind", "actor", "chain", "owners", "identity_trust", "origin"})
 AUTHOR_ALLOWED = AUTHOR_REQUIRED | {"model", "model_trust", "harness", "harness_trust"}
@@ -116,7 +117,8 @@ def stage(source, dest, device):
         require(source.name != ".git")
         if source.parent.name.endswith(".git"):
             require(source.name != "commondir")
-        if source.parent.parts[-2:] == ("objects", "info"):
+        if (source.parent.parts[-2:] == ("objects", "info")
+                and source.parents[2].name.endswith(".git")):
             require(source.name not in {"alternates", "http-alternates"})
         shutil.copyfile(source, dest)
 
@@ -297,6 +299,59 @@ def result(match, complete=True):
     if match:
         return "retained"
     return "missing" if complete else UNKNOWN
+
+
+def match_lines(state, receipts):
+    """Reserve attributed observations first, then unclaimed exact positions, then moves."""
+    matches = {}
+    ambiguous = set()
+    by_id = defaultdict(list)
+    for obs in state["obs_lines"]:
+        by_id[obs["loc"]["line_id"]].append(obs)
+    claims = defaultdict(list)
+    for index, receipt in receipts:
+        if receipt.get("before_checksum") == state["checksum"]:
+            continue
+        for entry in receipt["written"]:
+            claims[entry["line_id"]].append((index, entry["line"], receipt["write_id"]))
+
+    for line_id, expected in claims.items():
+        remaining = {obs["loc"]["lines"][0]: obs for obs in by_id[line_id]}
+        pending = set(expected)
+
+        def assign(claim, pos):
+            index, line, _ = claim
+            matches[index, line] = remaining.pop(pos)
+            pending.remove(claim)
+
+        # An actual write ID resolves duplicate text even after line numbers shifted.
+        for claim in expected:
+            _, line, write_id = claim
+            if remaining.get(line, {}).get("write_id") == write_id:
+                assign(claim, line)
+        for claim in sorted(pending):
+            pos = next((p for p, obs in remaining.items() if obs.get("write_id") == claim[2]), None)
+            if pos is not None:
+                assign(claim, pos)
+
+        positions = defaultdict(list)
+        for claim in pending:
+            positions[claim[1]].append(claim)
+        for pos, group in positions.items():
+            if pos in remaining:
+                if len(group) == 1:
+                    assign(group[0], pos)
+                else:
+                    ambiguous.update(c[0] for c in group)
+
+        # Without attribution, a move cannot distinguish competing writes.
+        available = [pos for pos, obs in remaining.items() if not obs.get("write_id")]
+        if available and len({c[0] for c in pending}) > 1:
+            ambiguous.update(c[0] for c in pending)
+        else:
+            for claim, pos in zip(sorted(pending), available):
+                assign(claim, pos)
+    return matches, ambiguous
 
 
 def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_ts, parsed_receipts):
@@ -496,18 +551,17 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
         evidence_target_cache[cache_key] = outcome
         return outcome
 
-    # Pre-compute exact (line, line_id) positions claimed by in-window receipts on each note
-    # so ambiguous relocation fallback cannot steal another receipt's surviving line when
-    # write logs are missing.
-    exact_claims = {}
-    for ack_ts, receipt in parsed_receipts:
-        if ack_ts > cutoff_ts or receipt["vault"] not in visible:
-            continue
-        note_key = (receipt["vault"], receipt["note"])
-        claims = exact_claims.setdefault(note_key, {})
-        for entry in receipt["written"]:
-            pos_key = (entry["line"], entry["line_id"])
-            claims[pos_key] = claims.get(pos_key, 0) + 1
+    # A restored observation can account for at most one acknowledged line,
+    # even when two writes on the same note rendered identical text.
+    by_note = defaultdict(list)
+    for idx, (ack_ts, receipt) in enumerate(parsed_receipts):
+        if ack_ts <= cutoff_ts and receipt["vault"] in visible:
+            by_note[receipt["vault"], receipt["note"]].append((idx, receipt))
+
+    for (vault, note), receipts in by_note.items():
+        state = read_note_full(vault, note)
+        if state["status"] == "present":
+            state["matches"], state["ambiguous"] = match_lines(state, receipts)
 
     def evaluate_receipt(index, ack_ts, receipt):
         evidence = receipt["evidence"]
@@ -577,75 +631,32 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
                 "checks": checks,
             }
 
-        obs_lines = note_state["obs_lines"]
         raw_lines = note_state["raw_lines"]
         total_lines = note_state["total_lines"]
-        restored_checksum = note_state["checksum"]
-
-        by_pos_and_id = {}
-        for idx_obs, obs in enumerate(obs_lines):
-            loc = obs["loc"]
-            if loc["lines"][0] == loc["lines"][1]:
-                by_pos_and_id[(loc["lines"][0], loc["line_id"])] = idx_obs
-
-        has_before = "before_checksum" in receipt
-        before_checksum = receipt.get("before_checksum")
-        exact_pre_write = has_before and before_checksum is not None and before_checksum == restored_checksum
-        created_note = has_before and before_checksum is None
-
-        used_obs = set()
-        exact_matches = []
-        relocated_matches = []
+        created_note = "before_checksum" in receipt and receipt["before_checksum"] is None
+        exact_pre_write = receipt.get("before_checksum") == note_state["checksum"]
+        matches = note_state["matches"]
+        matched = []
         unmatched = []
+        for expected in receipt["written"]:
+            obs = matches.get((index, expected["line"]))
+            if obs is None:
+                unmatched.append(expected)
+            else:
+                matched.append((expected, obs))
+        relocated = any(entry["line"] != obs["loc"]["lines"][0] for entry, obs in matched)
 
-        if exact_pre_write:
-            # The restored file matches the exact pre-write checksum byte-for-byte,
-            # so this write never reached the backup.
-            unmatched = list(receipt["written"])
-        else:
-            # Pass 1: exact (line_number, line_id) matches.
-            pending = []
-            for expected in receipt["written"]:
-                key = (expected["line"], expected["line_id"])
-                idx_obs = by_pos_and_id.get(key)
-                if idx_obs is not None and idx_obs not in used_obs:
-                    used_obs.add(idx_obs)
-                    exact_matches.append((expected, obs_lines[idx_obs]))
-                else:
-                    pending.append(expected)
-
-            # Pass 2: match remaining by line_id anywhere in the note, never stealing a line
-            # already attributed to a different write_id or exact-claimed by another receipt.
-            note_claims = exact_claims.get((vault, note), {})
-            own_positions = {(e["line"], e["line_id"]) for e in receipt["written"]}
-            for expected in pending:
-                candidates = []
-                for idx_obs, obs in enumerate(obs_lines):
-                    if idx_obs in used_obs or obs["loc"]["line_id"] != expected["line_id"]:
-                        continue
-                    if obs.get("write_id") not in (None, receipt["write_id"]):
-                        continue
-                    obs_pos = (obs["loc"]["lines"][0], obs["loc"]["line_id"])
-                    if obs_pos not in own_positions and note_claims.get(obs_pos, 0) > 0:
-                        continue
-                    candidates.append((idx_obs, obs))
-                if candidates:
-                    candidates.sort(key=lambda pair: (
-                        pair[1].get("write_id") != receipt["write_id"],
-                        pair[1].get("author") != receipt["author"],
-                        pair[1]["loc"]["lines"][0],
-                    ))
-                    idx_obs, obs = candidates[0]
-                    used_obs.add(idx_obs)
-                    relocated_matches.append((expected, obs))
-                else:
-                    unmatched.append(expected)
-
-        matched = exact_matches + relocated_matches
-
+        if index in note_state["ambiguous"]:
+            checks["evidence"] = [
+                {"kind": evidence_kind(t), "link": UNKNOWN, "target": read_evidence_target(t)}
+                for t in evidence
+            ]
+            return {"index": index, "acknowledged_at": receipt["acknowledged_at"],
+                    "status": UNKNOWN, "checks": checks}
         if not unmatched:
-            checks["lines"] = "retained" if not relocated_matches else "relocated"
+            checks["lines"] = "retained" if not relocated else "relocated"
         else:
+            occupied = {obs["loc"]["lines"][0] for obs in matches.values()}
             rewritten = False
             if not exact_pre_write:
                 if created_note and not matched:
@@ -653,7 +664,8 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
                 else:
                     for expected in unmatched:
                         line_no = expected["line"]
-                        if line_no <= total_lines and not is_relations_boundary(raw_lines, line_no):
+                        if (line_no <= total_lines and line_no not in occupied
+                                and not is_relations_boundary(raw_lines, line_no)):
                             rewritten = True
                             break
             if rewritten:

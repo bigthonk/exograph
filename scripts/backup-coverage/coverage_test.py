@@ -53,12 +53,12 @@ class Coverage(unittest.TestCase):
         upstream = work / "upstream"
         private, shared, anchor, head = fixture.seed(binary, cls.original, upstream)
         fixture.sync(binary, cls.original)
-        answers = fixture.observe(binary, cls.original, anchor)
+        links = fixture.call(binary, cls.original, "links", fixture.EVIDENCE)
         shutil.rmtree(upstream)
         cls.private_receipt = make_receipt(
             "2026-12-20T11:00:00Z", private, evidence=[], before_checksum=None,
         )
-        cls.shared_evidence = [e["to"] for e in answers["evidence"]["edges"]]
+        cls.shared_evidence = [e["to"] for e in links["edges"]]
         cls.shared_receipt = make_receipt(
             "2026-12-20T11:30:00Z", shared, evidence=cls.shared_evidence, before_checksum=None,
         )
@@ -263,9 +263,44 @@ class Coverage(unittest.TestCase):
         self.assertEqual([r["status"] for r in report_no_before["receipts"]],
                          ["partial", "absent"])
 
+        # One unowned, shifted line cannot satisfy two different writes, in either order.
+        note = snap / "vaults/org/dup.md"
+        note.write_text("\n\n" + note.read_text())
+        for _ in range(2):
+            ambiguous = self.check(1, backup=snap)
+            self.assertEqual(ambiguous["counts"]["unverifiable"], 2)
+            self.assertIsNone(ambiguous["oldest_unrecovered"])
+            for item in ambiguous["receipts"]:
+                self.assertEqual(item["checks"]["lines"], "unverifiable")
+            self.inventory_data["receipts"].reverse()
+
+    def test_deleting_one_observation_shifts_survivors(self):
+        fixture.sync(self.binary, self.backup)
+        write = fixture.call(self.binary, self.backup, "note_append", {
+            "vault": "org", "note": "shift.md", "title": "Shift",
+            "observations": [
+                {"category": "decision", "text": text, "provenance": "stated",
+                 "unsourced": "Fixture"} for text in ("First", "Second", "Third")
+            ],
+        })
+        self.inventory_data["receipts"] = [
+            make_receipt("2026-12-20T11:20:00Z", write, evidence=[], before_checksum=None)
+        ]
+        note = self.backup / "vaults/org/shift.md"
+        lines = note.read_text().splitlines(keepends=True)
+        for entry in write["written"]:
+            with self.subTest(line=entry["line"]):
+                remaining = lines.copy()
+                remaining.pop(entry["line"] - 1)
+                note.write_text("".join(remaining))
+                report = self.check()
+                self.assertEqual(report["receipts"][0]["checks"]["lines"], "partial")
+                self.assertEqual(report["oldest_unrecovered"]["status"], "partial")
+
     def test_git_names_in_ordinary_refs(self):
         mirror = self.backup / "mirrors" / (fixture.REPO + ".git")
-        for name in ("alternates", "commondir"):
+        for name in ("alternates", "commondir", "objects/info/alternates",
+                     "nested/objects/info/http-alternates"):
             fixture.git(mirror, "branch", name, "HEAD")
         self.check(0)
 
@@ -627,6 +662,8 @@ class Coverage(unittest.TestCase):
         self.inventory_data["cutoff"] = "9999-12-31T23:59:59-01:00"
         high_boundary = self.check(0)
         self.assertEqual(high_boundary["counts"]["covered"], 2)
+        self.inventory_data["cutoff"] = "２０２６-12-20T12:00:00Z"
+        self.check(2)
         self.inventory_data["cutoff"] = "2026-12-20T12:00:00Z"
 
         # Malformed inventories: empty receipts, non-vacuous duplicate keys, naive timestamp,
@@ -759,12 +796,12 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
             elif line == "```" and in_sh:
                 in_sh = False
                 text = "\n".join(buf)
-                if "jq -e" in text:
+                if "jq " in text:
                     blocks.append(text)
             elif in_sh:
                 buf.append(line)
-        self.assertEqual(len(blocks), 2, "Expected evidence-backed and evidence-free jq blocks")
-        ev_script, plain_script = blocks
+        self.assertEqual(len(blocks), 3)
+        ev_script, plain_script, assemble_script = blocks
 
         # 1. Multi-observation write with cross-vault evidence.
         live = self.work / "live_jq"
@@ -777,7 +814,7 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
                 ok, _, _ = server.call("read", args)
                 self.assertTrue(ok)
             ok, multi, _ = server.call("note_append", {
-                "vault": "org", "note": "multi.md", "title": "Multi",
+                "vault": "org", "note": "multi.md", "title": "Multi", "verbosity": "detailed",
                 "observations": [
                     {"category": "decision", "text": f"First cross-vault decision {self.anchor}",
                      "provenance": "inferred"},
@@ -804,6 +841,7 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
 
         jq_dir = self.work / "jq_run"
         jq_dir.mkdir()
+        shutil.copyfile(HERE / "receipt.jq", jq_dir / "receipt.jq")
         (jq_dir / "append.json").write_text(json.dumps(multi))
         (jq_dir / "note.json").write_text(json.dumps(note_doc))
 
@@ -819,14 +857,48 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
         multi_receipt = json.loads((jq_dir / "receipt-0.json").read_text())
         self.assertEqual(len(multi_receipt["written"]), 2)
         self.assertEqual(len(multi_receipt["evidence"]), 3)
+        # Even a complete read cannot turn a served write into a plain one.
+        plain = subprocess.run(["sh", "-e", "-c", plain_script], cwd=jq_dir, capture_output=True)
+        self.assertNotEqual(plain.returncode, 0)
+
+        first = multi["written"][0]["line"]
+        limited = fixture.call(self.binary, live, "read", {
+            "vault": "org", "note": "multi.md", "verbosity": "detailed", "lines": [first, first],
+        })
+        self.assertFalse(limited["truncated"])
+        unattributed = deepcopy(note_doc)
+        del unattributed["lines"][1]["write_id"]
+        for doc in (limited, unattributed):
+            (jq_dir / "note.json").write_text(json.dumps(doc))
+            for script in (ev_script, plain_script):
+                with self.subTest(limited=doc is limited, plain=script == plain_script):
+                    invalid = subprocess.run(["sh", "-e", "-c", script], cwd=jq_dir, capture_output=True)
+                    self.assertNotEqual(invalid.returncode, 0)
+        (jq_dir / "note.json").write_text(json.dumps(note_doc))
+
+        damaged = self.work / "damaged"
+        fixture.backup(live, damaged)
+        fixture.log_file(damaged, "person/alice", multi["write_id"]).unlink()
+        fixture.sync(self.binary, damaged)
+        incomplete = fixture.call(self.binary, damaged, "links", {
+            "vault": "org", "note": "multi.md", "kind": ["evidence"], "direction": "out",
+        })
+        self.assertEqual(len(incomplete["edges"]), 4)
+        (jq_dir / "links.json").write_text(json.dumps(incomplete))
+        bad_run = subprocess.run(["sh", "-e", "-c", ev_script], cwd=jq_dir, capture_output=True)
+        self.assertNotEqual(bad_run.returncode, 0)
+        path = damaged / "vaults/org/multi.md"
+        path.write_text("".join(path.read_text().splitlines(keepends=True)[:first]))
+        self.inventory_data["receipts"] = [multi_receipt]
+        self.assertEqual(self.check(backup=damaged)["receipts"][0]["checks"]["lines"], "partial")
 
         # 2. Mixed observation + relation write through the documented evidence-free snippet.
         mixed = fixture.call(self.binary, live, "note_append", {
-            "vault": "org", "note": "mixed.md", "title": "Mixed",
-            "observations": [{
-                "category": "decision", "text": "Observation paired with relation.",
-                "provenance": "stated", "unsourced": "Fixture",
-            }],
+            "vault": "org", "note": "mixed.md", "title": "Mixed", "verbosity": "detailed",
+            "observations": [
+                {"category": "decision", "text": text, "provenance": "stated", "unsourced": "Fixture"}
+                for text in ("Observation paired with relation.", "Another standalone decision.")
+            ],
             "relations": [{"type": "depends_on", "target": "timing.md"}],
         })
         fixture.sync(self.binary, live)
@@ -834,16 +906,22 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
             "vault": "org", "note": "mixed.md", "verbosity": "detailed",
         })
         (jq_dir / "append.json").write_text(json.dumps(mixed))
+        limited_plain = deepcopy(mixed_doc)
+        limited_plain["lines"].pop()
+        (jq_dir / "note.json").write_text(json.dumps(limited_plain))
+        plain = subprocess.run(["sh", "-e", "-c", plain_script], cwd=jq_dir, capture_output=True)
+        self.assertNotEqual(plain.returncode, 0)
         (jq_dir / "note.json").write_text(json.dumps(mixed_doc))
         subprocess.run(["sh", "-e", "-c", plain_script], cwd=jq_dir, check=True)
         mixed_receipt = json.loads((jq_dir / "receipt-1.json").read_text())
-        self.assertEqual(len(mixed["written"]), 2)
-        self.assertEqual(len(mixed_receipt["written"]), 1)
+        self.assertEqual(len(mixed["written"]), 3)
+        self.assertEqual(mixed_receipt["written"], mixed["written"][:2])
         self.assertEqual(mixed_receipt["evidence"], [])
 
         # Relation-only write must fail jq -e.
         rel_only = fixture.call(self.binary, live, "note_append", {
             "vault": "org", "note": "mixed.md", "expected_checksum": mixed["checksum"],
+            "verbosity": "detailed",
             "relations": [{"type": "depends_on", "target": "multi.md"}],
         })
         fixture.sync(self.binary, live)
@@ -858,10 +936,14 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
         # Run comparator on a backup of live using both extracted receipts.
         snap = self.work / "snap_jq"
         fixture.backup(live, snap)
-        self.inventory_data = {
-            "cutoff": "2026-12-20T12:00:00Z",
-            "receipts": [multi_receipt, mixed_receipt],
-        }
+        # The failed extractions above left empty files. Never drop them silently.
+        (jq_dir / "receipt-0.json").write_text(json.dumps(multi_receipt))
+        invalid = subprocess.run(["sh", "-e", "-c", assemble_script], cwd=jq_dir, capture_output=True)
+        self.assertNotEqual(invalid.returncode, 0)
+        (jq_dir / "receipt-1.json").write_text(json.dumps(mixed_receipt))
+        subprocess.run(["sh", "-e", "-c", assemble_script], cwd=jq_dir, check=True)
+        self.inventory_data = json.loads((jq_dir / "inventory.json").read_text())
+        self.assertEqual(self.inventory_data["receipts"], [multi_receipt, mixed_receipt])
         self.check(0, backup=snap)
 
         # Dropping Alice's private read log from snap must make multi_receipt partial (not covered).
