@@ -26,15 +26,6 @@ def call(args, tool, **params):
     return answer
 
 
-def was_cut(value):
-    # The response cap can cut a nested list (even the anchors on one line).
-    if isinstance(value, dict):
-        return value.get("cut") is True or any(was_cut(v) for v in value.values())
-    if isinstance(value, list):
-        return any(was_cut(v) for v in value)
-    return False
-
-
 def review(args):
     query = dict(query="code://", mode="literal", scope=["notes"], kind=["decision"],
                  verbosity="detailed", limit=args.limit)
@@ -58,7 +49,7 @@ def review(args):
             reasons.add(f"search {key}")
     # A search cursor skips the entire page, including any omitted anchors.
     cursor = page.get("cursor")
-    if was_cut(page):
+    if moves.was_cut(page):
         reasons.add("search cut, narrow the scope or reduce --limit")
         cursor = None
 
@@ -84,7 +75,7 @@ def review(args):
             cursor = None
             continue
         # A cut can leave only unchanged anchors, with no row to cite the note.
-        omitted = was_cut(hit)
+        omitted = moves.was_cut(hit)
         for pin in line["anchors"]:
             state = pin["drift"]
             if state == "none":
@@ -206,7 +197,7 @@ def main():
     parser.add_argument("--json", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--find-moves", action="store_true",
-                      help="look for possible locations in indexed changes, without repinning")
+                      help="look for moves without repinning (add --json for saved proposals)")
     mode.add_argument("--recheck", metavar="FILE",
                       help="recheck one saved moves.proposal JSON object")
     args = parser.parse_args()

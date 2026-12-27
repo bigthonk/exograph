@@ -33,8 +33,9 @@ class MoveTest(unittest.TestCase):
     def git(self, *args, **kwargs):
         return subprocess.check_output(["git", "-C", self.root.mirror, *args], **kwargs)
 
-    def change(self, *paths, edit=None, remove="retry.py"):
-        body = self.git("show", "pinned:retry.py")
+    def change(self, *paths, edit=None, remove="retry.py", body=None):
+        if body is None:
+            body = self.git("show", "pinned:retry.py")
         if edit:
             body = body.replace(b"return 30\n", edit)
         commands = f"D {remove}\n".encode() if remove else b""
@@ -110,6 +111,26 @@ class MoveTest(unittest.TestCase):
         self.assertNotIn("proposal", self.symbol())
         self.assertEqual({p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}, originals)
 
+    def test_recheck_shifted_lines(self):
+        self.root.move_to(sample.REVISIONS["shifted"])
+        row, = [r for r in self.rows("--find-moves") if r["pin"]["drift"] == "changed"]
+        proposal = row["moves"]["proposal"]
+        self.assertEqual(proposal["pinned"]["lines"], [6, 7])
+        self.assertEqual(proposal["candidate"]["lines"], [12, 13])
+        head = self.change(remove=None)
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "confirmed")
+        self.assertEqual(result["candidate"], dict(proposal["candidate"], commit=head))
+        self.change("copy.py", remove=None)
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("multiple", result["reason"])
+        shifted = self.git("show", "shifted:retry.py")
+        self.change("retry.py", remove="copy.py", body=b"# New header\n" + shifted)
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "review")
+        self.assertEqual(result["reason"], "different candidate location")
+
     def test_recheck_observed_copy_and_revert(self):
         self.change("client.py")
         proposal = self.symbol()["proposal"]
@@ -145,6 +166,21 @@ class MoveTest(unittest.TestCase):
             self.assertIn(reason, result.stderr)
             self.assertFalse(result.stdout)
 
+    def test_recheck_invalid_spans(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        for key, lines in [("decision", [13]), ("pinned", [True, 7]), ("candidate", [7, 6]),
+                           ("candidate", "13"), ("candidate", None)]:
+            loc = dict(proposal[key], lines=lines)
+            if lines is None:
+                del loc["lines"]
+            with self.subTest(key=key, lines=lines), self.assertRaises(ValueError):
+                moves.recheck(self.fail, {**proposal, key: loc})
+        candidate = proposal["candidate"].copy()
+        del candidate["symbol"]
+        with self.assertRaises(ValueError):
+            moves.recheck(self.fail, dict(proposal, candidate=candidate))
+
     def test_recheck_missing_branch(self):
         self.change("client.py")
         proposal = self.symbol()["proposal"]
@@ -178,6 +214,10 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(self.recheck(private_move, identity="person:mara")["status"], "confirmed")
         denied = self.recheck(private_move)
         self.assertEqual(denied, {"status": "unavailable", "reason": "decision unavailable"})
+
+        note = self.root.path / "vaults/org/retries.md"
+        note.write_text(note.read_text(encoding="utf-8") + "\nNew paragraph.\n", encoding="utf-8")
+        self.assertEqual(self.recheck(proposal)["status"], "unavailable")
 
     def test_recheck_rewritten_history(self):
         self.change("client.py")
@@ -223,6 +263,32 @@ class MoveTest(unittest.TestCase):
 
             with self.subTest(missing=missing):
                 self.assertEqual(moves.recheck(partial, proposal)["status"], "unavailable")
+
+    def test_recheck_incomplete_evidence(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines")
+        for missing in ("anchors", "category", "loc", "cut line", "cut anchor", "cut pin"):
+            def partial(tool, **params):
+                result = review.call(args, tool, **params)
+                if tool == "read" and "note" in params:
+                    line = result["lines"][0]
+                    if missing == "cut line":
+                        line.update(anchors=[], cut=True)
+                    elif missing == "cut anchor":
+                        line["anchors"][0]["cut"] = True
+                    elif missing != "cut pin":
+                        del line[missing]
+                if tool == "read" and "anchor" in params and missing == "cut pin":
+                    result["cited_by"] = [{"cut": True}]
+                return result
+
+            with self.subTest(missing=missing):
+                result = moves.recheck(partial, proposal)
+                self.assertEqual(result["status"], "unavailable")
+                self.assertNotIn("candidate", result)
+                if missing.startswith("cut"):
+                    self.assertIn("incomplete", result["reason"])
 
     def test_rename(self):
         head = self.change("new name.py")
@@ -289,6 +355,7 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(row["decision"]["vault"], "org")
         candidate, = row["moves"]["candidates"]
         self.assertEqual(candidate["reason"], "identical file")
+        self.assertEqual(self.recheck(row["moves"]["proposal"])["status"], "confirmed")
         self.assertEqual(candidate["loc"]["path"], "client\x1b.py")
         output = self.cli("--find-moves", "--path", "file.md")
         self.assertIn(r"client\x1b.py", output)
