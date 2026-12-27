@@ -5,7 +5,8 @@ schema-2 root. By default it checks whether each cited observation still exists 
 the expected revision and is effective on the requested day. **A pass says
 nothing about whether the text supports the agent's claim.** Two conflicting
 observations can both pass. Use [`--support`](#check-a-code-quotation) separately
-to check a specific symbol and quotation against a code anchor.
+to check a specific symbol and quotation against a code anchor. After a
+move, [compare the surrounding condition too](#compare-a-reviewed-move).
 
 ## From an agent answer
 
@@ -71,7 +72,7 @@ lowercase ASCII letters, digits and hyphens, starting with a letter or digit),
 a relative printable `.md` path up to 1,024 characters without empty or
 dot-prefixed components, colons or backslashes, one positive line number twice,
 a 12-digit lowercase hex line ID and a full lowercase SHA-256 checksum.
-This mode accepts only observation lines. Neither mode checks raw vault
+This mode accepts only observation lines. No mode checks raw vault
 source passages.
 
 The verifier checks up to 16 distinct observations per citation, with a
@@ -161,6 +162,72 @@ file order under [§4.3](../../docs/CONTRACT.md#43-code-anchors). Use a
 file anchor to check for duplicates across the file. A parser's outline
 can be imperfect, and even an exact match could be in a comment, a nested
 function or dead code. Review the meaning and current relevance separately.
+
+## Compare a reviewed move
+
+An unchanged function can sit under a different `if`. Keep the original
+anchor, symbol and quote. Add `condition`, the exact block of complete
+lines immediately **before** the quote. Include any intervening lines.
+To check a guard outside a function, start the quote at its definition
+and put the guard in `condition`. Both use the quotation rules above.
+
+1. Check the observation first. If using [drift review](../../examples/drift-review/README.md#recheck-a-proposed-move),
+   inspect the diff and run `--recheck` on the proposal. Stop unless the
+   JSON status is `confirmed`. Review the returned `candidate` at its exact
+   commit, including any lines outside the proposed span.
+2. In the trusted job, supply the reviewed location as a complete
+   `code://` pin with `--reviewed-candidate`. Use its repo, path and full
+   commit, preserving escapes. Include the symbol or line range if present.
+   A file pin has no fragment. Never pass a proposal,
+   use a moving ref or let an agent choose the flag. The flag records your
+   choice for this comparison. It cannot authenticate a review or establish
+   ancestry. It neither accepts a move nor edits a pin.
+3. Supply exactly one original predicate on stdin (64 KiB maximum).
+   For example, save this as `original.json` to compare the guard on
+   `send` across the [webhook sample](../../demo/decision/README.md)'s
+   file rename from `renamed` to `moved`.
+
+```json
+[{
+  "anchor": "code://example.test/juniper/webhooks/retry.py#send@af5a8bf90afbefdfc1cf6b3a474aa19bf38b4305",
+  "symbol": "send",
+  "quote": "            sleep(wait_before(attempt))",
+  "condition": "        if attempt < ATTEMPTS:"
+}]
+```
+
+```sh
+candidate='code://example.test/juniper/webhooks/delivery.py#send@bc16b387ec261d5632aa38c6ddee3078ed1b903b'
+python3 scripts/verify-citations/verify.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:ines --reviewed-candidate "$candidate" < original.json || exit 1
+```
+
+The JSON has `check: "comparison"`, `semantic_support: "not_checked"` and
+`before` and `after` results. Each verified address includes its unchanged
+anchor. Inspect each predicate's `status` and inclusive file `lines` for
+a unique match. Here both sides match the symbol on 17–23, condition on
+21 and quote on 22.
+
+| Predicate | Where it must occur exactly once |
+| --- | --- |
+| `quote` | Within the precise pinned span |
+| `symbol` | In the complete file outline, overlapping the pin and agreeing with any named fragment |
+| `condition` | In the complete file, even when the pin covers only the quote |
+
+An absent literal or wrong name is a `mismatch`. Duplicates are
+`ambiguous`. Missing symbol context is `incomplete`. Even three individual
+matches give a support mismatch if the quote lies `outside_symbol` or the
+condition is `not_adjacent`. A copy of the old guard elsewhere cannot pass.
+Only `support: "matched"` on **both** sides yields `ok: true` and exit 0.
+Any other comparison exits 1. Invalid input exits 2.
+
+The verifier uses the same caller and root for both detailed reads and,
+for fragments, reads the containing file at that same commit to check
+context and duplicates. It needs a complete file within 2,000 lines
+and the tool's byte cap. Missing, refused, clipped or cut reads withhold
+that side's anchor and coordinates and return `incomplete`. Protect the
+command line and output like the source. No search, fallback to head,
+control-flow analysis or decision about correctness takes place.
 
 ## Offline shell job
 
