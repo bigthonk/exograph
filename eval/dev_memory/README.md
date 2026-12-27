@@ -135,6 +135,9 @@ Python 3, Git and local files. It creates and removes a temporary home, reposito
 and memory. No opt-in file, account, network or model is involved. The JSON gives
 the answers and scores. A failed check exits nonzero.
 
+On 2026-12-27 the portable debug build passed all 11 cases and all three
+[tests](test_revert.py). The four main checkpoints gave these answers.
+
 | Checkpoint | Attempts in dispatch.py | Limit | Repair | History alone predicts |
 |---|---:|---|---|---|
 | Adoption | 5 | active | dispatch.py | unknown |
@@ -143,8 +146,9 @@ the answers and scores. A failed check exits nonzero.
 | Withdrawal at the same commit | 5 | withdrawn | none | withdrawn |
 
 The writer reads each invented source and uses `note_append` in Mara's private
-vault. The withdrawal explicitly supersedes the adoption. Each answer starts a
-new `serve` session as Mara's agent. To check a similar case in your own workflow,
+vault. The withdrawal explicitly supersedes the adoption. Each scripted answer
+uses a new `serve` session as Mara's agent, except for the access check as Lee.
+To check a similar case in your own workflow,
 search notes for the constraint, open the detailed lines and follow
 `superseded_by`. Check the stated decision against the cited message and the
 source version shown at the time of the write, as
@@ -166,9 +170,10 @@ authority unknown. A missing commit or a commit forced off main leaves code
 unknown, even when its replacement has the same bytes. In each case the repair
 answer is unknown. Only a supported answer can say `none`.
 
-This scripted reader knows one file, the wording of two decisions and a linear
-first-parent history. Each checkpoint uses the notes then available. Checking
-out an older Git commit alone cannot rewind the notes. This measures what the
-public tools expose on this fixture. It does not test free-form reasoning,
-prove the worker enforces the limit at runtime or cover competing decisions.
+The script knows the file, line, decision wording and source format in advance.
+It assumes a linear first-parent history. Each checkpoint uses the notes then
+available. Checking out an older Git commit alone cannot rewind the notes.
+This measures what the public tools expose on this fixture. Whether an unaided
+assistant can find and interpret the evidence remains untested. The check
+does not cover competing decisions or enforcement of the limit at runtime.
 CI does not run this check.

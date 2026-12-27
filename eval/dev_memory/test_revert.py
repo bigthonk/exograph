@@ -1,4 +1,4 @@
-"""Run with EXOGRAPH_BINARY set to the portable binary."""
+"""Use the portable release build by default, or set EXOGRAPH_BINARY to another build."""
 import copy
 import unittest
 
@@ -48,7 +48,8 @@ class RevertTest(unittest.TestCase):
     def test_citations_score_on_their_own_axis(self):
         right = self.rows["withdrawal"]["answer"]
         for axis, field in [("code", "commit"), ("code", "lines"), ("policy", "line_id"),
-                            ("policy", "lines"), ("policy", "source")]:
+                            ("policy", "lines"), ("policy", "source"), ("policy", "vault"),
+                            ("policy", "checksum")]:
             with self.subTest(axis=axis, field=field):
                 wrong = copy.deepcopy(right)
                 if axis == "code":
@@ -57,6 +58,8 @@ class RevertTest(unittest.TestCase):
                     wrong[axis]["cites"][-1][field] = None
                 scores = revert.score(wrong, right)
                 self.assertEqual([key for key, ok in scores.items() if not ok], [axis])
+        self.assertEqual(revert.score(dict(right, repair="dispatch.py"), right),
+                         {"code": True, "policy": True, "repair": False})
 
 
 if __name__ == "__main__":
