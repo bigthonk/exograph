@@ -8,7 +8,6 @@ import http.client
 import json
 import os
 from pathlib import Path
-import re
 import select
 import shutil
 import signal
@@ -1115,6 +1114,85 @@ class PreflightTest(unittest.TestCase):
         report = self.run_preflight()
         self.assertEqual(report["capture_metadata"], "mismatch")
         self.assertEqual(report["completeness"], "incomplete")
+
+    def test_missing_staged_file_before_first_commit(self):
+        org = self.backup / "vaults/org"
+        shutil.rmtree(org)
+        org.mkdir()
+        fixture.git(org, "init", "-q")
+        draft = org / "draft.md"
+        draft.write_text("Pending draft.\n")
+        fixture.git(org, "add", "draft.md")
+        draft.unlink()
+        self.capture_data = make_capture(self.backup, mode="local")
+        report = self.run_preflight()
+        self.assertEqual(report["counts"]["missing_tracked_files"], 1)
+        self.assertEqual(report["completeness"], "incomplete")
+
+    def test_sha256_vault_is_not_unborn(self):
+        org = self.backup / "vaults/org"
+        shutil.rmtree(org)
+        org.mkdir()
+        fixture.git(org, "init", "--object-format=sha256", "-q")
+        (org / "welcome.md").write_text("# Welcome\n")
+        fixture.commit(org)
+        # Drop unrelated cross-vault log data.
+        alice = self.backup / "vaults/person/alice"
+        shutil.rmtree(alice)
+        self.capture_data = make_capture(self.backup, mode="local", vaults=("org",))
+        self.assertEqual(len(self.capture_data["vault_heads"]["org"]), 64)
+        self.run_preflight(0)
+        self.capture_data["vault_heads"]["org"] = None
+        self.assertEqual(self.run_preflight()["capture_metadata"], "mismatch")
+
+    def test_local_mode_overrides_hosted_capture(self):
+        (self.backup / "vaults/org/untracked.md").write_text("Local draft.\n")
+        report = self.run_preflight(mode="local")
+        self.assertEqual(report["capture_metadata"], "mismatch")
+        self.assertEqual(report["counts"]["uncommitted_hosted_vaults"], 0)
+        self.assertEqual(report["checks"]["revisions"]["hosted_commits"], "ok")
+
+    def test_mixed_write_order(self):
+        # Equal UTC seconds, different offsets. Legacy entries win ties.
+        for key, stamp in (("first_shared", "2026-12-26T13:00:00+01:00"),
+                           ("second_shared", "2026-12-26T12:00:00Z")):
+            log = fixture.log_file(self.backup, "org", self.hosted[key]["write_id"])
+            entry = json.loads(log.read_text())
+            entry["time"] = stamp
+            if key == "first_shared":
+                del entry["order"]
+            log.write_text(json.dumps(entry) + "\n")
+        fixture.commit(self.backup / "vaults/org")
+        self.capture_data = make_capture(self.backup)
+        self.run_preflight(0)
+
+    def test_legacy_session_numbers_are_numeric(self):
+        # Preserve the original write IDs and trailers from one hosted session.
+        token = issue_token(self.binary, self.backup, "--as", "person:alice")
+        proc, addr = start_hosted_server(self.binary, self.backup)
+        try:
+            client = HostedClient(addr, token)
+            client.initialize()
+            args = dict(vault="org", note="legacy.md", title="Legacy", verbosity="detailed")
+            for n in range(10):
+                result = client.call("note_append", dict(args, observations=[dict(
+                    category="fact", text=f"Trial number {n}.", provenance="stated",
+                    unsourced="Personal observation",
+                )]))
+                args.pop("title", None)
+                args["expected_checksum"] = result["checksum"]
+        finally:
+            stop_hosted_server(proc)
+        log = fixture.log_file(self.backup, "org", result["write_id"])
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(entries), 10)
+        for entry in entries:
+            del entry["order"]
+            entry["time"] = "2026-12-26T12:00:00Z"
+        log.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+        fixture.commit(self.backup / "vaults/org")
+        self.capture_data = make_capture(self.backup)
+        self.run_preflight(0)
 
     def test_duplicate_capture_fields(self):
         for key in ("writer_stopped", "org", next(iter(self.capture_data["mirror_heads"][fixture.REPO]))):

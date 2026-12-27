@@ -2,6 +2,7 @@
 """Preflight an extracted Exograph backup before running a restore rehearsal."""
 
 import argparse
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
 import hashlib
@@ -26,6 +27,7 @@ IDENTITY_RE = re.compile(r"(person|agent):[a-z0-9][A-Za-z0-9-]*")
 VAULT_RE = re.compile(r"org|(team|person|agent)/[a-z0-9][A-Za-z0-9-]*")
 CHECKSUM_RE = re.compile(r"sha256:[a-f0-9]{64}")
 OID_RE = re.compile(r"[a-f0-9]{40}")
+VAULT_HEAD_RE = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?")
 AUTHOR_ID_RE = re.compile(r"[a-f0-9]{8}")
 SESSION_RE = re.compile(r"[a-f0-9]{12}")
 WRITE_ID_RE = re.compile(r"([a-f0-9]{12})\.([1-9][0-9]*)")
@@ -34,7 +36,8 @@ STAMP_RE = re.compile(
     r"\(by:[^\s@()]+@([a-f0-9]{8}) [0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?\)"
 )
 RFC3339_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:(?:[0-5]\d|60)(?:\.\d+)?(?:Z|[+-]\d{2}:[0-5]\d)$",
+    re.ASCII | re.IGNORECASE,
 )
 
 CAPTURE_REQUIRED = {"version", "mode", "writer_stopped", "captured_at", "config_sha256"}
@@ -197,11 +200,20 @@ def unique_object(pairs):
     return result
 
 
+def seconds(value):
+    # Like exo_access::parse_rfc3339, drop the fraction before comparing.
+    stamp = re.sub(r"\.\d+", "", value.upper()).replace("Z", "+00:00")
+    leap = stamp[17:19] == "60"
+    if leap:
+        stamp = stamp[:17] + "59" + stamp[19:]
+    return int(datetime.fromisoformat(stamp).timestamp()) + leap
+
+
 def valid_time(value):
     if not isinstance(value, str) or not RFC3339_RE.fullmatch(value):
         return False
     try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        seconds(value)
     except ValueError:
         return False
     return True
@@ -266,7 +278,7 @@ def validate_capture(meta):
         require(isinstance(vh, dict))
         for vault_id, head in vh.items():
             require(isinstance(vault_id, str) and VAULT_RE.fullmatch(vault_id))
-            require(head is None or (isinstance(head, str) and OID_RE.fullmatch(head)))
+            require(head is None or (isinstance(head, str) and VAULT_HEAD_RE.fullmatch(head)))
     if "mirror_heads" in meta:
         mh = meta["mirror_heads"]
         require(isinstance(mh, dict))
@@ -334,7 +346,8 @@ def validate_write_entry(obj, vault_id):
     if not isinstance(wid, str) or not isinstance(session, str):
         return False
     m = WRITE_ID_RE.fullmatch(wid)
-    if not m or m.group(1) != session or not SESSION_RE.fullmatch(session):
+    if (not m or m.group(1) != session or not SESSION_RE.fullmatch(session)
+            or len(m.group(2)) > 20 or int(m.group(2)) >= 2**64):
         return False
     if "order" in obj:
         order = obj["order"]
@@ -429,10 +442,26 @@ def validate_read_line(obj):
     return True
 
 
-def entry_sort_key(entry):
-    if "order" in entry:
-        return (0, entry["order"], entry["time"], entry["session"], entry["id"])
-    return (1, 0, entry["time"], entry["session"], entry["id"])
+def in_write_order(entries):
+    """Merge legacy and numbered runs like exo_write::logline::in_write_order."""
+    def tie(entry):
+        return entry["session"], int(entry["id"].split(".")[1]), entry["note"]
+
+    def time(entry):
+        return seconds(entry["time"])
+
+    legacy = deque(sorted(
+        (e for e in entries if "order" not in e), key=lambda e: (time(e), tie(e))
+    ))
+    numbered = sorted(
+        (e for e in entries if "order" in e), key=lambda e: (e["order"], tie(e))
+    )
+    for entry in numbered:
+        # Numbered entries keep their order even when the clock moved back.
+        while legacy and time(legacy[0]) <= time(entry):
+            yield legacy.popleft()
+        yield entry
+    yield from legacy
 
 
 def is_git_temp_name(name):
@@ -683,11 +712,11 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 else:
                     head_proc = run_git(git_dir, vdir, "rev-parse", "--verify", "HEAD")
                     head_txt = head_proc.stdout.decode("utf-8", errors="replace").strip()
-                    if head_proc.returncode == 0 and OID_RE.fullmatch(head_txt):
+                    if head_proc.returncode == 0 and VAULT_HEAD_RE.fullmatch(head_txt):
                         actual_vault_heads[vault_id] = head_txt
                     else:
                         sym = run_git(git_dir, vdir, "symbolic-ref", "--quiet", "HEAD")
-                        if sym.returncode == 0:
+                        if head_proc.returncode != 0 and sym.returncode == 0:
                             actual_vault_heads[vault_id] = None
                         else:
                             counts["corrupt_git_repos"] += 1
@@ -723,6 +752,12 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                             counts["corrupt_git_repos"] += 1
                         elif ls_cached.stdout:
                             counts["staged_git_vaults"] += 1
+                            # With no HEAD, only the copied index names tracked files.
+                            for raw_path in ls_cached.stdout.rstrip(b"\0").split(b"\0"):
+                                path = os.fsdecode(raw_path)
+                                relative(path)
+                                if not (vdir / path).is_file():
+                                    counts["missing_tracked_files"] += 1
 
                     # The copied index can hide missing or truncated files via
                     # skip-worktree or assume-unchanged. Check it separately
@@ -828,7 +863,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                                     counts["damaged_log_lines"] += 1
 
             # Sort entries in write order and index their claimed note lines.
-            vault_entries[vault_id].sort(key=entry_sort_key)
+            vault_entries[vault_id] = list(in_write_order(vault_entries[vault_id]))
             logged_lines_by_note = {}
             for entry in vault_entries[vault_id]:
                 if entry["author"] not in author_files[vault_id]:
@@ -985,10 +1020,10 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         counts["missing_authors"] = len(missing_author_pairs)
 
         # 5. Hosted commit discipline check.
-        if mode_arg == "hosted" or (capture_meta and capture_meta["mode"] == "hosted"):
-            is_hosted = True
-        elif mode_arg == "local" or (capture_meta and capture_meta["mode"] == "local"):
-            is_hosted = False
+        if mode_arg != "auto":
+            is_hosted = mode_arg == "hosted"
+        elif capture_meta:
+            is_hosted = capture_meta["mode"] == "hosted"
         else:
             is_hosted = bool(hosted_signals)
 

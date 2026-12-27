@@ -30,8 +30,9 @@ python3 -I scripts/restore-drill/preflight.py "$BACKUP" \
 ```
 
 Omit `--capture` when no capture attestation accompanied the archive. Pass
-`--mode hosted` or `--mode local` to enforce hosted or local commit rules
-explicitly; the default `--mode auto` uses `capture.mode` when provided and
+`--mode hosted` to require a clean working tree or `--mode local` to allow
+uncommitted local files. A conflict with the capture mode is a mismatch.
+The default `--mode auto` uses `capture.mode` when provided and
 otherwise treats roots with credential-backed writes, `identity_trust: credential`
 records or `Exograph-Write:` commits as hosted.
 
@@ -52,8 +53,8 @@ archive cannot establish what was lost or whether the writer stopped.
   "captured_at": "2026-12-26T12:00:00Z",
   "config_sha256": "sha256:<64 lowercase hex>",
   "vault_heads": {
-    "org": "<40 lowercase hex or null>",
-    "person/alice": "<40 lowercase hex or null>"
+    "org": "<40 or 64 lowercase hex>",
+    "person/alice": null
   },
   "mirror_heads": {
     "example.test/kitchen/timer": {
@@ -99,9 +100,9 @@ The JSON omits paths, names, IDs, note text and raw diagnostics, and reports
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `completeness` | `complete`, `incomplete`, `unverifiable` | Whether required truth files, visible authority logs, author records, mirrors, refs and file copies are present and whole. An intentionally absent disposable `index/` (`disposable_index: "absent"`) does not degrade completeness. |
+| `completeness` | `complete`, `incomplete`, `unverifiable` | Whether the expected files, visible authority logs, author records, mirrors and configured refs are present and pass file checks. The disposable `index/` may be absent. An intact mirror from the wrong revision can be complete but inconsistent with a logged pin. |
 | `consistency` | `consistent`, `inconsistent`, `unverifiable` | Whether write-log checksum chains, cross-vault read logs, Git integrity, hosted commits, mirror pins and capture metadata agree as one quiescent snapshot. Never `consistent` when `capture_metadata` is `absent`, `unstopped` or `unverifiable`. |
-| `capture_metadata` | `attested`, `absent`, `unstopped`, `mismatch`, `unverifiable` | Whether a valid `writer_stopped: true` attestation matched the backup (`attested`), was not supplied (`absent`), reported `writer_stopped: false` (`unstopped`), disagreed with config or heads (`mismatch`), or named vaults outside the caller's reach (`unverifiable`). |
+| `capture_metadata` | `attested`, `absent`, `unstopped`, `mismatch`, `unverifiable` | Whether a valid `writer_stopped: true` attestation matched the backup (`attested`), was not supplied (`absent`), reported `writer_stopped: false` (`unstopped`), disagreed with mode, config or heads (`mismatch`), or omitted `vault_heads` or named out-of-reach vaults (`unverifiable`). |
 | `disposable_index` | `absent`, `present` | Whether `index/` existed in the extracted backup. Always ignored during rebuild. |
 | `rehearsal_ready` | `true`, `false` | `true` only when `completeness` is `complete`, `consistency` is `consistent` and `capture_metadata` is `attested`. |
 
