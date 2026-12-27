@@ -65,6 +65,48 @@ The answers, and the whole text of every note and source in the vaults, are comp
 script.json expects. The files are read directly, not through the server. The author ids
 and days it stamps are left out, and so are its own records under `.exograph/`.
 
+## Recover a closed local connection
+
+Use the [interruption steps](WORKFLOW.md#if-the-connection-closes-mid-task) with the
+manual workflow. Decide before the task whether to allow local fallback. Verify the
+actual running registration first. If you only know what a new session would launch,
+reconnect and start over. Keep approvals on. If the CLI cannot honor them, stop.
+
+For example, the equivalent status check for the Codex registration is
+
+```sh
+/path/to/exograph call --root /path/to/root --as agent:codex --for person:alice status
+```
+
+Use your verified paths and caller. Keep the same flags for each call. Replace
+`status` with the tool name followed by its JSON arguments. Arguments can be visible
+to other processes and shell history. Use only in a trusted local environment where
+that is acceptable. Never paste tokens, private data or configuration into a report.
+
+The replay knows the launch because it starts the process. Its task opts in with
+`Client(binary, root, chain, fallback_root=root)` and calls `identify(chain)` before
+any work. Omitting `fallback_root` disables recovery. It compares canonical paths and
+device and inode numbers, then checks local status before each fallback operation.
+This assumes a trusted executable and stable local filesystem and configuration.
+It cannot detect every in-place change or protect against concurrent path swaps.
+The one-shot CLI needs a usable index. If the first server closed before it created
+one, report that the memory is unavailable and restart the verified server.
+The replay does not inspect a live editor, change registration, recover across
+sessions or switch from hosted credentials to local access.
+
+Run the interruption tests alone with
+
+```sh
+python3 examples/memory-workflow/replay_test.py -k recovery
+```
+
+They use disposable homes and two roots with identical grants, placing the decoy
+in `EXOGRAPH_ROOT`. One test kills stdio before search. Another discards a successful
+append reply and checks the line ID from a fresh process, one copy on disk and no
+change to the decoy's notes. A missing or ambiguous save gets no automatic retry.
+The simulation covers the synthetic single-observation writes in `script.json`.
+A real client or model following these instructions remains unverified.
+
 ## Tested and simulated
 
 | Client | How far it was tried |

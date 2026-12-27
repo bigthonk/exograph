@@ -5,8 +5,8 @@
 
 `Broken` turns one rule of WORKFLOW.md off at a time and expects the replay to say so.
 `Works` runs what must work: the replay itself, a wrong identity, a race between two
-writers, a search cut short, and the command on each client's page. EXOGRAPH_BINARY names
-another binary.
+writers, a search cut short, and the command on each client's page. Use -k recovery for
+the interruption cases with a decoy root. EXOGRAPH_BINARY names another binary.
 """
 import contextlib
 import copy
@@ -170,7 +170,9 @@ class Works(unittest.TestCase):
         replay.seed(BINARY, self.root, FULL["memory"])
 
     def test_the_workflow(self):
-        self.assertEqual(problems(), "")
+        runs, errors = replay.replay(BINARY, FULL)
+        self.assertEqual(errors, [])
+        self.assertFalse(any(run["used_fallback"] for sessions in runs.values() for run in sessions))
 
     def test_the_wrong_identity_stops_before_anything_is_written(self):
         self.seed()
@@ -341,6 +343,293 @@ class Works(unittest.TestCase):
             finally:
                 server.close()
                 server.proc.stdout.close()
+
+    def recovery(self):
+        tmp = self.tmp
+        self.root = os.path.join(tmp.name, "registered")
+        self.decoy = os.path.join(tmp.name, "decoy")
+        env = mock.patch.dict(os.environ, HOME=tmp.name, EXOGRAPH_ROOT=self.decoy)
+        env.start()
+        self.addCleanup(env.stop)
+        # Same principal, chain and vault grants. Only the registered root has the estimate.
+        memory = FULL["memory"]
+        replay.seed(BINARY, self.decoy, dict(memory, lines=[]))
+        estimate = next(i for i in memory["lines"] if i["id"] == "estimate")
+        replay.seed(BINARY, self.root, dict(memory, lines=[estimate]))
+        self.before = replay.on_disk(self.decoy)
+        self.addCleanup(lambda: self.assertEqual(replay.on_disk(self.decoy), self.before))
+        self.item = FULL["remember"][0]
+
+    def disconnect(self, client):
+        client.server.proc.kill()
+        client.server.proc.wait(timeout=5)
+
+    def lose_reply(self, client, commit=True):
+        call = client.server.call
+
+        def drop(tool, args):
+            if tool != "note_append":
+                return call(tool, args)
+            if commit:
+                self.assertTrue(call(tool, args)[0])
+            self.disconnect(client)
+            raise EOFError
+        client.server.call = drop
+
+    def test_recovery_truncated_search_reply(self):
+        self.recovery()
+        for error in (json.JSONDecodeError("EOF", '{"result":', 10),
+                      UnicodeDecodeError("utf-8", b"\xc3", 0, 1, "EOF")):
+            with self.subTest(error=error), replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+                c.identify(ALICE)
+                c.server.call = mock.Mock(side_effect=error)
+                with self.assertRaisesRegex(replay.Stop, "invalid MCP reply"):
+                    c.answer("Juniper launch budget")
+                self.assertFalse(c.local)
+                self.disconnect(c)
+                self.assertTrue(c.answer("Juniper launch budget")["lines"])
+
+    def test_recovery_no_switch_on_refusal_or_protocol_error(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            ok, _ = c.call("note_append", vault="person/bob", note=self.item["note"],
+                           title=self.item["title"], observations=[self.item["line"]])
+            self.assertFalse(ok)
+            self.assertFalse(c.local)
+            c.server.call = mock.Mock(side_effect=RuntimeError("protocol error"))
+            with self.assertRaisesRegex(RuntimeError, "protocol error"):
+                c.answer("Juniper launch budget")
+            self.assertFalse(c.local)
+
+    def test_recovery_read_only(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            call = c.server.call
+            cli = c.cli
+
+            def read_only(tool, args):
+                ok, body, elapsed = call(tool, args)
+                body["server"]["write_vaults"] = []
+                return ok, body, elapsed
+
+            def local(tool, args):
+                ok, body = cli(tool, args)
+                if tool == "status":
+                    body["server"]["write_vaults"] = []
+                return ok, body
+
+            c.server.call = read_only
+            c.identify(ALICE)
+            c.cli = local
+            c.server.call = call
+            self.disconnect(c)
+            self.assertTrue(c.answer("Juniper launch budget")["lines"])
+            self.assertEqual(c.remember(self.item)["outcome"], "cannot write to person/alice")
+
+    def test_recovery_append_reply_without_vault(self):
+        self.recovery()
+        run = subprocess.run
+
+        def omit_vault(command, **opts):
+            result = run(command, **opts)
+            if "note_append" in command:
+                body = json.loads(result.stdout)
+                body.pop("vault", None)
+                result.stdout = json.dumps(body).encode()
+            return result
+
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.disconnect(c)
+            with mock.patch.object(subprocess, "run", omit_vault):
+                told = c.remember(self.item)
+            self.assertEqual(told["outcome"], "written to person/alice")
+            self.assertEqual(told["loc"]["vault"], "person/alice")
+
+    def test_recovery_ambiguous_save(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            call = c.server.call
+
+            def duplicate(tool, args):
+                if tool != "note_append":
+                    return call(tool, args)
+                self.assertTrue(call(tool, args)[0])
+                with open(os.path.join(self.root, "vaults/person/alice", self.item["note"]), "r+") as note:
+                    last = note.readlines()[-1]
+                    note.write(last)
+                self.disconnect(c)
+                raise EOFError
+
+            c.server.call = duplicate
+            with self.assertRaisesRegex(replay.Stop, "save unverified.*unique"):
+                c.remember(self.item)
+
+    def test_recovery_existing_note(self):
+        self.recovery()
+        item = dict(self.item, note="projects/juniper-estimate.md")
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.lose_reply(c)
+            told = c.remember(item)
+            self.assertEqual(told["outcome"], "verified in person/alice")
+            self.assertEqual(told["loc"]["note"], item["note"])
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        target = replay.on_disk(self.root)["person/alice/" + item["note"]]
+        self.assertEqual(target.count(item["line"]["text"]), 1)
+        self.assertIn("sixty hours", target)
+
+    def test_recovery_keeps_the_same_approval_rules(self):
+        self.recovery()
+        identify = replay.Client.identify
+
+        def interrupt(client, expected):
+            identify(client, expected)
+            # On the brand-new empty root, let serve create its first
+            # catalog. The one-shot CLI is a reader, not an indexer.
+            client.search("index readiness")
+            self.disconnect(client)
+
+        with mock.patch.object(replay.Client, "identify", interrupt):
+            runs, errors = replay.replay(BINARY, FULL)
+        self.assertEqual(errors, [])
+        for sessions in runs.values():
+            for run in sessions:
+                self.assertTrue(run["used_fallback"])
+                self.assertEqual(run["not_read_back"], [])
+
+    def test_recovery_no_fallback_before_identification(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            self.disconnect(c)
+            with self.assertRaises(replay.Stop), mock.patch.object(subprocess, "run", side_effect=AssertionError):
+                c.identify(ALICE)
+
+    def test_recovery_before_search(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.disconnect(c)
+            answer = c.answer("Juniper launch budget")
+            self.assertTrue(answer["complete"])
+            self.assertEqual([l["loc"]["vault"] for l in answer["lines"]], ["person/alice"])
+            told = c.remember(self.item)
+            self.assertEqual(told["outcome"], "written to person/alice")
+            self.assertIn(told["loc"]["line_id"], replay.place(told["loc"]))
+        with replay.Client(BINARY, self.root, BOB, fallback_root=self.root) as c:
+            c.identify(BOB)
+            self.disconnect(c)
+            self.assertEqual(c.answer("Juniper launch budget"), {"lines": [], "complete": True})
+
+    def test_recovery_after_append(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.lose_reply(c)
+            told = c.remember(self.item)
+            self.assertEqual(told["outcome"], "verified in person/alice")
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        with replay.Client(BINARY, self.root, ALICE) as fresh:
+            fresh.identify(ALICE)
+            self.assertEqual(fresh.read_line(told["loc"])["loc"], told["loc"])
+        self.assertEqual(sum(t.count(self.item["line"]["text"]) for t in replay.on_disk(self.root).values()), 1)
+
+    def test_recovery_missing_after_interruption_is_not_a_receipt_or_a_retry(self):
+        self.recovery()
+        before = replay.on_disk(self.root)
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.lose_reply(c, commit=False)
+            with self.assertRaisesRegex(replay.Stop, "save unverified"):
+                c.remember(self.item)
+            self.assertEqual(c.log[-1]["tool"], "read")
+        self.assertEqual(replay.on_disk(self.root), before)
+
+    def test_recovery_no_equivalence_no_search_or_save(self):
+        self.recovery()
+        before = replay.on_disk(self.root)
+        for fallback in (None, self.decoy):
+            with self.subTest(fallback=fallback), replay.Client(BINARY, self.root, ALICE, fallback_root=fallback) as c:
+                c.identify(ALICE)
+                self.disconnect(c)
+                with self.assertRaises(replay.Stop), mock.patch.object(subprocess, "run", side_effect=AssertionError):
+                    c.answer("Juniper launch budget")
+        self.assertEqual(replay.on_disk(self.root), before)
+
+    def test_recovery_changed_scope_stops_before_task_data(self):
+        self.recovery()
+        for change in ({"chain": BOB}, {"principal": "other"}, {"identity_trust": "credential"},
+                       {"write_vaults": ["org"]}, {"vaults": ["org", "person/alice"]}):
+            with self.subTest(change=change), replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+                c.identify(ALICE)
+                self.disconnect(c)
+                cli = c.cli
+
+                def changed(tool, args):
+                    self.assertEqual(tool, "status")
+                    ok, body = cli(tool, args)
+                    body["server"].update(change)
+                    return ok, body
+
+                c.cli = changed
+                with self.assertRaises(replay.Stop):
+                    c.remember(self.item)
+
+    def test_recovery_after_append_wrong_root_cannot_confirm_or_repeat(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.decoy) as c:
+            c.identify(ALICE)
+            self.lose_reply(c)
+            with self.assertRaisesRegex(replay.Stop, "save unverified.*root"):
+                c.remember(self.item)
+        self.assertEqual(sum(t.count(self.item["line"]["text"]) for t in replay.on_disk(self.root).values()), 1)
+
+    def test_recovery_root_link_retargeted(self):
+        self.recovery()
+        link = self.root + "-link"
+        os.symlink(self.root, link)
+        with replay.Client(BINARY, link, ALICE, fallback_root=link) as c:
+            c.identify(ALICE)
+            self.disconnect(c)
+            os.unlink(link)
+            os.symlink(self.decoy, link)
+            with self.assertRaisesRegex(replay.Stop, "root"):
+                c.remember(self.item)
+
+    def test_recovery_failed_local_search_is_not_a_negative(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.disconnect(c)
+            with mock.patch.object(subprocess, "run", side_effect=OSError), self.assertRaises(replay.Stop):
+                c.answer("Juniper launch budget")
+
+    def test_recovery_wrong_line_id_after_append(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.lose_reply(c)
+            cli = c.cli
+
+            def changed(tool, args):
+                ok, body = cli(tool, args)
+                if tool == "read":
+                    body["lines"][0]["loc"]["line_id"] = "000000000000"
+                return ok, body
+
+            c.cli = changed
+            with self.assertRaisesRegex(replay.Stop, "save unverified"):
+                c.remember(self.item)
+
+    def test_recovery_never_default_to_a_shared_vault(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE) as c:
+            c.identify(ALICE)
+            c.write_vaults = ["team/juniper"]
+            self.assertEqual(c.remember(self.item)["outcome"], "cannot write to person/alice")
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
 
 
 if __name__ == "__main__":
