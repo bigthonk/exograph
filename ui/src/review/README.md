@@ -43,9 +43,10 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
 
 ## Privacy, access boundaries and limits
 
-- **Personal and local to this browser.** Progress is stored only in `localStorage` under
-  `exograph.review.impact` (with an in-page fallback if browser storage is blocked). It
-  never calls `note_append` or any write endpoint and leaves graph decisions untouched.
+- **Personal and local to this browser.** Progress is stored only in `localStorage` as one
+  key per `(caller, correction)` under `exograph.review.impact.1.` (with a bounded in-page
+  fallback if browser storage is blocked). It never calls `note_append` or any write
+  endpoint and leaves graph decisions untouched.
 - **No note text is stored.** Storage holds only caller identity metadata, project
   (vault), note paths, line identifiers (or line ranges) and SHA-256 note checksums. Note
   bodies, titles and auth tokens are never written to storage.
@@ -55,7 +56,8 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
 - **Browser-scoped limits.** Progress does not sync across browsers, devices or different
   origins/ports, and clearing browser storage removes it. Anyone with access to the same
   browser profile can inspect `localStorage` references until cleared. Stored entries are
-  bounded across callers and size (up to 20 callers, 100 corrections per caller, 250
-  dependents per correction, and a 256 KiB total budget, evicting the oldest entries
-  first). Server pagination cursors are not reused across restarts, so resuming a
-  multi-page review reloads from page one before advancing with **Load more links**.
+  bounded across callers and UTF-8 size (up to 20 callers, 100 corrections per caller, 250
+  dependents per correction, and a 256 KiB total UTF-8 byte budget across keys and values,
+  evicting the oldest entries first). The same caps bound in-page fallback state. Server
+  pagination cursors are not reused across restarts, so resuming a multi-page review
+  reloads from page one before advancing with **Load more links**.

@@ -78,7 +78,7 @@ function Group({
   rows: Dependent[];
   source: NoteLoc;
   inspected: InspectedMap;
-  onToggle: (row: Dependent) => void;
+  onToggle: (row: Dependent, checked: boolean) => void;
 }) {
   if (!rows.length) return null;
   return (
@@ -99,8 +99,10 @@ function Group({
             >
               <p>{row.text ? lineBody(row.text) || row.text : 'Line text unavailable.'}</p>
               <p className="mt-1 text-sm text-fg-muted">
-                {row.path.map(({ from, relation }, i) => (
-                  <Fragment key={i}>
+                {row.path.map(({ from, relation }) => (
+                  <Fragment
+                    key={`${from.vault}\n${from.note}\n${from.line_id ?? from.lines?.join('-') ?? ''}\n${relation}`}
+                  >
                     <Link
                       className={LINK}
                       to={inspectHref({ ...from, line: from.line_id, at: textPlace(from) })}
@@ -127,7 +129,7 @@ function Group({
                   variant={status === 'inspected' ? 'ghost' : 'secondary'}
                   data-dependent-toggle={row.key}
                   aria-label={`${status === 'inspected' ? 'Mark unresolved' : 'Mark inspected'}: ${label}`}
-                  onClick={() => onToggle(row)}
+                  onClick={() => onToggle(row, status !== 'inspected')}
                 >
                   {status === 'inspected' ? 'Mark unresolved' : 'Mark inspected'}
                 </Button>
@@ -160,7 +162,7 @@ function Paths({
   const api = useApi();
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
-  const { inspected, kept, toggle, clear } = useImpactProgress(session, {
+  const { inspected, kept, setInspected, clear } = useImpactProgress(session, {
     project: source.vault,
     note: source.note,
     line,
@@ -213,8 +215,15 @@ function Paths({
       else summary.current?.focus();
       return;
     }
-    // Preserve link focus if the row moved between Direct and Indirect or disappeared.
-    if (root.contains(document.activeElement)) return;
+    // Preserve link focus only if the active anchor still points to the same destination.
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLAnchorElement &&
+      root.contains(active) &&
+      active.getAttribute('href') === target.href
+    ) {
+      return;
+    }
     const rowEl = findRow();
     const linkEl = rowEl
       ? Array.from(rowEl.querySelectorAll<HTMLAnchorElement>('a')).find(
@@ -387,7 +396,7 @@ function Paths({
               <Button
                 variant="ghost"
                 onClick={() => {
-                  clear();
+                  clear(Object.keys(inspected));
                   if (rows.length > 0) progressStatus.current?.focus();
                   else summary.current?.focus();
                 }}
@@ -411,14 +420,14 @@ function Paths({
             rows={rows.filter((row) => row.path.length === 1)}
             source={source}
             inspected={inspected}
-            onToggle={(row) => toggle(row.key, row.revision)}
+            onToggle={(row, checked) => setInspected(row.key, row.revision, checked)}
           />
           <Group
             title="Indirect"
             rows={rows.filter((row) => row.path.length > 1)}
             source={source}
             inspected={inspected}
-            onToggle={(row) => toggle(row.key, row.revision)}
+            onToggle={(row, checked) => setInspected(row.key, row.revision, checked)}
           />
         </>
       ) : incomplete ? null : sourceShortened ? (

@@ -10,7 +10,7 @@ import { publishMemoryChange } from '../live/changes';
 import { CHECKSUM, noteLoc, obsLine } from '../provenance/testing';
 import { CorrectionImpact } from './CorrectionImpact';
 import { dependents } from './impact';
-import { resetImpactProgress, STORAGE_KEY } from './impactProgress';
+import { resetImpactProgress, STORAGE_PREFIX } from './impactProgress';
 import ReviewPage from './ReviewPage';
 
 afterEach(() => {
@@ -587,7 +587,7 @@ it('resumes personal progress across interruption on page two and restart withou
   // Opening does not implicitly mark dependents inspected.
   expect(screen.getByText(/0 of 1 loaded dependent inspected/)).toBeInTheDocument();
   expect(screen.getByText(/Unread pages remain unresolved/)).toBeInTheDocument();
-  expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+  expect(Object.keys(window.localStorage).filter((k) => k.startsWith(STORAGE_PREFIX))).toEqual([]);
 
   // Explicitly mark page 1 dependent inspected, then advance to page 2.
   await firstVisit.user.click(
@@ -606,8 +606,11 @@ it('resumes personal progress across interruption on page two and restart withou
   expect(screen.getByText(/Unread pages remain unresolved/)).toBeInTheDocument();
 
   // Stored progress retains no note text or line bodies, and makes zero shared writes.
-  const rawStored = window.localStorage.getItem(STORAGE_KEY) ?? '';
-  expect(rawStored).not.toBe('');
+  const progressKeys = Object.keys(window.localStorage).filter((k) => k.startsWith(STORAGE_PREFIX));
+  expect(progressKeys).toHaveLength(1);
+  const rawStored = progressKeys
+    .map((k) => `${k}:${window.localStorage.getItem(k) ?? ''}`)
+    .join('\n');
   expect(rawStored).not.toMatch(/80 people|40 people|80 chairs|Sell one ticket|Seating|Capacity/);
   expect(
     firstVisit.api.calls.every((call) => ['review', 'read', 'links'].includes(call.tool)),
@@ -879,7 +882,7 @@ it('keeps incomplete paths and shortened source notes visibly unresolved even wh
   expect(screen.queryByText(/All visible dependents inspected/)).toBeNull();
 });
 
-it('rejects malformed edges missing or forging a checksum and reports storage unavailability cleanly', async () => {
+it('rejects malformed edges missing or forging a checksum or line identifier and reports storage unavailability cleanly', async () => {
   expect(
     dependents(old, 'feedfacecafe', [
       { more: false, edges: [{ ...citation, from: { ...seats, checksum: '' } }] },
@@ -888,6 +891,11 @@ it('rejects malformed edges missing or forging a checksum and reports storage un
   expect(
     dependents(old, 'feedfacecafe', [
       { more: false, edges: [{ ...citation, from: { ...seats, checksum: 'Set out 80 chairs' } }] },
+    ]),
+  ).toEqual({ rows: [], incomplete: true });
+  expect(
+    dependents(old, 'feedfacecafe', [
+      { more: false, edges: [{ ...citation, from: { ...seats, line_id: 'Set out 80 chairs' } }] },
     ]),
   ).toEqual({ rows: [], incomplete: true });
 
@@ -940,6 +948,44 @@ it('keeps keyboard focus on an inspection button when pagination moves its row f
   });
 
   await screen.findByText('Direct (2)');
+  expect(
+    screen.getByRole('button', { name: 'Mark inspected: tickets.md, line 222222222222' }),
+  ).toHaveFocus();
+});
+
+it('does not silently redirect a focused path link when pagination replaces an intermediate hop', async () => {
+  const other = noteLoc(8, '444444444444', vault, 'other.md');
+  const { pending, finish } = delayedPage();
+  const { user } = openReview(replies({ ...first, edges: [citation, mention] }, pending));
+  await screen.findByText('Indirect (1)');
+
+  await user.click(await more());
+  const indirect = screen.getByText('Indirect (1)').parentElement;
+  expect(indirect).not.toBeNull();
+  const seatsLink = within(indirect as HTMLElement).getByRole('link', { name: 'seats.md' });
+  seatsLink.focus();
+  expect(seatsLink).toHaveFocus();
+
+  // Page 2 supplies an equally short preferred citation path through other.md instead of seats.md.
+  await act(async () => {
+    finish({
+      more: false,
+      edges: [
+        { ...citation, from: other, to: capacity },
+        { ...mention, name: 'src', from: tickets, to: { ...capacity, note: other.note } },
+      ],
+    });
+    await pending;
+  });
+
+  await screen.findByText('Direct (2)');
+  expect(screen.getByText(/Sell one ticket/).parentElement).toHaveTextContent(
+    'tickets.md cites other.md cites capacity.md',
+  );
+  expect(document.activeElement).not.toHaveAttribute(
+    'href',
+    '/inspect?vault=org&note=other.md&line=444444444444',
+  );
   expect(
     screen.getByRole('button', { name: 'Mark inspected: tickets.md, line 222222222222' }),
   ).toHaveFocus();

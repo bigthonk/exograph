@@ -7,10 +7,35 @@ export const LIMIT = 50;
 export const MAX_PAGES = 4;
 
 const CHECKSUM_RE = /^sha256:[0-9a-f]{64}$/;
+const LINE_ID_RE = /^[0-9a-f]{12}$/;
 
 /** Matches the contract's SHA-256 note checksum format (`sha256:` + 64 lowercase hex digits). */
 export function isValidRevision(value: string): boolean {
   return CHECKSUM_RE.test(value);
+}
+
+/** Matches the contract's 12-hex observation line id (`^[0-9a-f]{12}$`). */
+export function isValidLineId(value: string): boolean {
+  return LINE_ID_RE.test(value);
+}
+
+/** Matches the contract's 1-based inclusive `[first, last]` line span. */
+export function isValidLineSpan(value: unknown): value is [number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    typeof value[0] === 'number' &&
+    typeof value[1] === 'number' &&
+    Number.isSafeInteger(value[0]) &&
+    Number.isSafeInteger(value[1]) &&
+    value[0] >= 1 &&
+    value[1] >= value[0]
+  );
+}
+
+/** Rejects empty or control-character note paths. */
+export function isValidNotePath(value: string): boolean {
+  return value.length > 0 && !/[\r\n\0]/.test(value);
 }
 
 export function nextCursor(pages: LinksResult[]) {
@@ -52,8 +77,12 @@ export function dependents(source: NoteLoc, corrected: string, pages: LinksResul
         to.cut ||
         !('note' in from) ||
         !('note' in to) ||
+        !isValidNotePath(from.note) ||
+        !isValidNotePath(to.note) ||
         !isValidRevision(from.checksum) ||
         !to.checksum ||
+        (from.line_id !== undefined && !isValidLineId(from.line_id)) ||
+        (from.lines !== undefined && !isValidLineSpan(from.lines)) ||
         from.vault !== source.vault ||
         to.vault !== source.vault ||
         !name ||
