@@ -80,9 +80,11 @@ def pinned(config):
     Another directory put at <memory> has no such name in it. The link then leads nowhere, and
     the server can neither open nor create anything through it.
 
-    One gap is left, some milliseconds long. The server goes through the link at each step of a
-    write, for the last time to find its write log. The log entry and the note then go to the
-    plain path it got."""
+    One gap is left, some milliseconds long, plus a local-filesystem copy race: the server opens
+    files by pathname and has no client-supplied root-inode precondition. A local actor with write
+    permission on the parent directory who copies the live memory (including `.save-...`), swaps
+    the copy into place after the pre-append identity check, and restores the original before
+    `note_append` returns can still race the write."""
     path = os.path.realpath(config["root"])
     try:
         held = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
@@ -221,7 +223,9 @@ class Session:
                 if last is not None:
                     return "error", "%s changed or came shortened while it was read. Try again." % path
                 return "error", "read: %s" % err["message"]
-            if body.get("cut") or (last and last["loc"]["checksum"] != body["loc"]["checksum"]):
+            if (body.get("cut")
+                    or (last and (last["loc"]["checksum"] != body["loc"]["checksum"]
+                                  or last["loc"]["note"] != body["loc"]["note"]))):
                 return "error", "%s changed or came shortened while it was read. Try again." % path
             text += body["text"].splitlines()
             lines += [dict(line, text=None) for line in body.get("lines") or []]

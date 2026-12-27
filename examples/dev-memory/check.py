@@ -381,6 +381,8 @@ def already_saved(memory, vault, bundle, agent):
         s_status, s_note = memory.note_lookup(vault, sup["ref"])
         if s_status != "ok" or s_note["path"] != sup["path"]:
             return None
+        if sup["path"] != dest_path and s_note["checksum"] != sup["checksum"]:
+            return None
         old = [l for l in s_note["lines"] if l["loc"]["line_id"] == sup["line_id"]]
         if not old:
             return None
@@ -390,14 +392,41 @@ def already_saved(memory, vault, bundle, agent):
     return matched
 
 
+def _exact_claim_matches(memory, line, item, because, head, agent):
+    """Exact match for a standing recorded line against an already-applied claim (including code
+    anchors, related links, exact source set, and agent)."""
+    if not standing(line) or not repeats(line, item, because):
+        return False
+    expected_sources = {(s["title"].strip(), s.get("at", "").strip() or None) for s in item.get("sources", ())}
+    actual_sources = {(s["target"], s.get("at")) for s in line["sources"]}
+    if expected_sources != actual_sources:
+        return False
+    expected_related = list(item.get("related", ()))
+    if linked(line["text"]) != expected_related:
+        return False
+    expected_anchors = []
+    for c in item.get("code", ()):
+        if not isinstance(c, dict) or not isinstance(c.get("target"), str):
+            return False
+        commit = c.get("commit", head)
+        if not isinstance(commit, str) or not WHOLE_COMMIT.fullmatch(commit):
+            return False
+        expected_anchors.append(memory.anchor(c["target"].strip(), commit))
+    if [a["anchor"] for a in line["anchors"]] != expected_anchors:
+        return False
+    return "(by:%s@" % agent.split(":")[1] in line["text"]
+
+
 def already_saved_proposal(memory, vault, proposal, agent):
     """For stdin replacement retries: returns matching standing lines when every claim of
-    `proposal` is already standing in `vault` and every `supersedes` pointer was already
-    replaced by that standing line in `proposal['note']`."""
+    `proposal` matches an exact standing line in `vault` (same words, kind, reason, sources,
+    code anchors, related links, and agent) and every `supersedes` pointer was replaced by that
+    standing line in `proposal['note']`."""
     try:
         take(proposal, FIELDS, "A proposal")
         dest_path = destination(words(proposal, "note", "A proposal"))
         claims = listed(proposal, "claims", "A proposal")
+        head = memory.head()
     except Stop:
         return None
     if not claims or not any(isinstance(c, dict) and "supersedes" in c for c in claims):
@@ -431,17 +460,15 @@ def already_saved_proposal(memory, vault, proposal, agent):
                 return None
             by_locs = {(b["vault"], b["note"], b["line_id"]) for b in old[0].get("superseded_by") or []}
             found = next((l for l in dest_note["lines"]
-                          if standing(l)
-                          and (l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) in by_locs
+                          if (l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) in by_locs
                           and parted(claim(l["text"]))[0] == claim(text)
-                          and repeats(l, item, because)
-                          and "(by:%s@" % agent.split(":")[1] in l["text"]), None)
+                          and _exact_claim_matches(memory, l, item, because, head, agent)), None)
             if found is None:
                 return None
             matched.append(found)
         else:
             same, _ = recorded(memory, vault, dest_note, text)
-            alike = [s for s in same if repeats(s, item, because)]
+            alike = [s for s in same if _exact_claim_matches(memory, s, item, because, head, agent)]
             if not alike:
                 return None
             matched.append(alike[0])
@@ -603,7 +630,8 @@ def dir_identity(path):
 
 
 def _has_protected_marker(dir_fd):
-    """True (fail closed) if dir_fd holds a memory, vault, or git marker or cannot be inspected."""
+    """True (fail closed) if dir_fd holds a memory, vault, or git repository marker (including a
+    bare git repository) or cannot be inspected."""
     for name in ("exograph.toml", ".exograph", ".git"):
         try:
             os.lstat(name, dir_fd=dir_fd)
@@ -612,13 +640,50 @@ def _has_protected_marker(dir_fd):
             continue
         except OSError:
             return True
-    return False
+    bare = 0
+    for name in ("HEAD", "objects", "refs"):
+        try:
+            os.lstat(name, dir_fd=dir_fd)
+            bare += 1
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return bare == 3
+
+
+def _check_ancestry(dir_fd, forbidden_inodes, target):
+    """Walks every ancestor of `dir_fd` to `/` via openat('..'), failing closed on any OSError
+    or if any ancestor matches a forbidden inode or holds a protected marker."""
+    cur_fd = os.dup(dir_fd)
+    seen = set()
+    try:
+        while True:
+            st = os.fstat(cur_fd)
+            key = (st.st_dev, st.st_ino)
+            if key in forbidden_inodes or _has_protected_marker(cur_fd):
+                raise Stop("Keep proposal files outside the memory directory and checkout.")
+            if key in seen:
+                break
+            seen.add(key)
+            parent_fd = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=cur_fd)
+            p_st = os.fstat(parent_fd)
+            os.close(cur_fd)
+            cur_fd = parent_fd
+            if (p_st.st_dev, p_st.st_ino) == key:
+                break
+    except OSError as why:
+        raise Stop("Could not verify directory ancestry for proposal file %s: %s" % (target, why)) from None
+    finally:
+        os.close(cur_fd)
 
 
 def write_json_file(target, payload, forbidden_roots, overwrite=True):
     """Writes a private JSON file atomically (0600) using descriptor-relative operations on a
     validated parent directory, failing closed if ancestry cannot be verified or if any ancestor
-    matches a forbidden root or holds a memory, vault, or git repository marker."""
+    matches a forbidden root or holds a memory, vault, or git repository marker (including bare
+    git repositories). Note: this is a client-side guard and does not hold a kernel rename lock
+    against a concurrent local process moving the validated output directory into a vault."""
     path = Path(target)
     if path.name in ("", ".", ".."):
         raise Stop("Refusing to write proposal file %s: invalid name." % target)
@@ -644,27 +709,7 @@ def write_json_file(target, payload, forbidden_roots, overwrite=True):
         raise Stop("Directory cannot be opened for proposal file %s: %s" % (target, why)) from None
     tmp_name = None
     try:
-        cur_fd = os.dup(dir_fd)
-        seen = set()
-        try:
-            while True:
-                st = os.fstat(cur_fd)
-                key = (st.st_dev, st.st_ino)
-                if key in forbidden_inodes or _has_protected_marker(cur_fd):
-                    raise Stop("Keep proposal files outside the memory directory and checkout.")
-                if key in seen:
-                    break
-                seen.add(key)
-                parent_fd = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=cur_fd)
-                p_st = os.fstat(parent_fd)
-                os.close(cur_fd)
-                cur_fd = parent_fd
-                if (p_st.st_dev, p_st.st_ino) == key:
-                    break
-        except OSError as why:
-            raise Stop("Could not verify directory ancestry for proposal file %s: %s" % (target, why)) from None
-        finally:
-            os.close(cur_fd)
+        _check_ancestry(dir_fd, forbidden_inodes, target)
         try:
             existing = os.lstat(path.name, dir_fd=dir_fd)
         except FileNotFoundError:
@@ -688,6 +733,7 @@ def write_json_file(target, payload, forbidden_roots, overwrite=True):
             with os.fdopen(fd, "w", encoding="utf-8") as tmp:
                 json.dump(payload, tmp, indent=2, sort_keys=True, ensure_ascii=False)
                 tmp.write("\n")
+            _check_ancestry(dir_fd, forbidden_inodes, target)
             if overwrite:
                 os.replace(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
             else:
@@ -895,6 +941,11 @@ def compare_bundle(memory, config, vault, bundle, path, options="", directory=No
             refreshed = verify_revisions(memory, vault, bundle["revisions"])
             if any(s != "unchanged" for s, *_ in refreshed):
                 findings = context_issues + refreshed
+            else:
+                h_status, h_val = memory.head_lookup()
+                if h_status != "ok":
+                    findings.append(("missing", "code_head", "project %s" % memory.repo,
+                                     "cannot verify repository (%s)" % h_val))
             check_error = str(why)
     mismatches = sum(1 for s, *_ in findings if s == "mismatch")
     missing_count = sum(1 for s, *_ in findings if s == "missing")

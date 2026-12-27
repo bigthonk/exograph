@@ -63,6 +63,11 @@ def approved(memory, config, vault, proposal, code, directory, bound=None):
             refreshed = [f for f in verify_revisions(memory, vault, bound["revisions"]) if f[0] != "unchanged"]
             if refreshed:
                 raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(refreshed))) from None
+            h_status, h_val = memory.head_lookup()
+            if h_status != "ok":
+                raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([
+                    ("missing", "code_head", "project %s" % memory.repo,
+                     "cannot verify repository (%s)" % h_val)]))) from None
         elif "was superseded already" in str(why):
             matched = already_saved_proposal(memory, vault, proposal, config["agent"])
             if matched is not None:
@@ -86,10 +91,10 @@ def write(memory, config, args, revisions, directory):
     append, then appends the lines over a connection that was shown the cited sources and nothing
     else, since the server keeps beside a line all that its connection was shown."""
     memory.writable(args["vault"])
-    if revisions.get("code") is not None or revisions.get("supersedes"):
+    if revisions.get("code") is not None or revisions.get("supersedes") or "destination" in revisions:
         with Session(config, memory.chain) as verify:
             verify.writable(args["vault"])
-            non_source = verify_revisions(verify, args["vault"], revisions, include=("code", "supersedes"))
+            non_source = verify_revisions(verify, args["vault"], revisions, include=("code", "supersedes", "destination"))
             problems = [f for f in non_source if f[0] != "unchanged"]
             if problems:
                 raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(problems)))

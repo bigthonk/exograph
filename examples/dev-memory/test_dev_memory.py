@@ -70,13 +70,10 @@ COUNT_RELAY = """#!%s
 import json, subprocess, sys
 server = subprocess.Popen([%r] + sys.argv[1:], stdin=subprocess.PIPE)
 for line in sys.stdin.buffer:
-    try:
-        msg = json.loads(line.decode("utf-8"))
-        if msg.get("method") == "tools/call":
-            with open(%r, "a", encoding="utf-8") as log:
-                log.write(msg.get("params", {}).get("name", "") + "\\n")
-    except Exception:
-        pass
+    msg = json.loads(line.decode("utf-8"))
+    if msg.get("method") == "tools/call":
+        with open(%r, "a", encoding="utf-8") as log:
+            log.write(msg.get("params", {}).get("name", "") + "\\n")
     server.stdin.write(line)
     server.stdin.flush()
 server.stdin.close()
@@ -2070,6 +2067,118 @@ class DevMemory(unittest.TestCase):
                                         r"Renewed review required before saving:\n  mismatch  destination decisions/s4\.md: changed during save"):
                 save.main()
         self.assertEqual(self.append_count(VAULT, "decisions/s4.md"), 1, "stale_checksum wrote nothing new")
+
+    def test_round4_regressions_bare_repo_stdin_evidence_cross_note_dest_recheck_source_only_repo_and_pagination(self):
+        relay_cfg, calls = self.counting_relay("round4")
+
+        # 1. S1: stdin replacement retry with extra related link is NOT treated as already recorded.
+        self.save(self.proposal(self.decision(text="S1 old rule"), note="decisions/s1-old.md", title="S1Old"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            s1_loc = m.note(VAULT, "decisions/s1-old.md")["lines"][0]["loc"]
+        s1_claim = self.decision(text="S1 new rule", supersedes={"note": s1_loc["note"], "line_id": s1_loc["line_id"]},
+                                 related=["https://github.com/example/atlas/issues/7"])
+        s1_prop = {"note": "decisions/s1-new.md", "title": "S1New", "claims": [s1_claim]}
+        s1_code = re.search(r"save\.py ([0-9a-f]{16})",
+                            self.cli("check.py", stdin=json.dumps(s1_prop), config=relay_cfg).stdout).group(1)
+        self.assertEqual(self.cli("save.py", s1_code, stdin=json.dumps(s1_prop), config=relay_cfg).returncode, 0)
+        s1_changed = json.loads(json.dumps(s1_prop))
+        s1_changed["claims"][0]["related"].append("https://github.com/example/atlas/issues/8")
+        s1_unsaved = self.base / ("s1-unsaved-" + self.root.name + ".json")
+        self.addCleanup(lambda: s1_unsaved.exists() and s1_unsaved.unlink())
+        s1_retry = self.cli("save.py", s1_code, "--keep-unsaved", str(s1_unsaved),
+                            stdin=json.dumps(s1_changed), config=relay_cfg)
+        self.assertEqual((s1_retry.returncode, s1_retry.stdout), (1, ""))
+        self.assertNotIn("There is nothing new to save.", s1_retry.stderr)
+        self.assertTrue(s1_unsaved.exists(), "changed evidence keeps unsaved proposal instead of falsely claiming already saved")
+
+        # 2. S2: cross-note replacement retry after an independent edit to old.md requires renewed review.
+        self.save(self.proposal(self.decision(text="S2 old rule"), note="decisions/s2-old.md", title="S2Old"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            s2_loc = m.note(VAULT, "decisions/s2-old.md")["lines"][0]["loc"]
+        s2_bundle = self.base / ("s2-" + self.root.name + ".json")
+        self.addCleanup(lambda: s2_bundle.exists() and s2_bundle.unlink())
+        s2_prop = {"note": "decisions/s2-new.md", "title": "S2New",
+                   "claims": [self.decision(text="S2 new rule", supersedes={"note": s2_loc["note"], "line_id": s2_loc["line_id"]})]}
+        s2_code, _ = self.bind(s2_prop, s2_bundle, config=relay_cfg)
+        self.assertEqual(self.cli("save.py", s2_code, "--bound", str(s2_bundle), config=relay_cfg).returncode, 0)
+        self.save(self.proposal(self.decision(text="Extra context in S2 old"), note="decisions/s2-old.md"))
+        s2_retry = self.cli("save.py", s2_code, "--bound", str(s2_bundle), config=relay_cfg)
+        s2_cmp = self.cli("check.py", "--compare", str(s2_bundle), config=relay_cfg)
+        self.assertIn("Renewed review required before saving:", s2_retry.stderr)
+        self.assertNotIn("There is nothing new to save.", s2_retry.stderr)
+        self.assertEqual(s2_cmp.returncode, 1)
+        self.assertIn("renewed review required", s2_cmp.stdout)
+        self.assertNotIn("nothing new to save", s2_cmp.stdout)
+
+        # 3. S3: destination changed between approved() and write() is caught before note_append (0 append attempts).
+        self.save(self.proposal(self.decision(text="S3 base"), note="decisions/s3-dest.md", title="S3Dest"))
+        s3_bundle = self.base / ("s3-dest-" + self.root.name + ".json")
+        self.addCleanup(lambda: s3_bundle.exists() and s3_bundle.unlink())
+        s3_prop = self.proposal(self.decision(text="S3 second"), note="decisions/s3-dest.md")
+        s3_code, _ = self.bind(s3_prop, s3_bundle, config=relay_cfg)
+        opt_s3 = self.root / "s3-dest-opt.json"
+        opt_s3.write_text(json.dumps(relay_cfg))
+        s3_file = self.root / "vaults/person/mara/decisions/s3-dest.md"
+        orig_approved = save.approved
+
+        def edit_dest_after_approved(*args, **kwargs):
+            res = orig_approved(*args, **kwargs)
+            s3_file.write_text(s3_file.read_text(encoding="utf-8") + "- [fact] Between sessions #stated (unsourced - owner fiat, call)\n")
+            return res
+
+        before_appends = calls("note_append")
+        given_s3 = {"argv": ["save.py", s3_code, "--bound", str(s3_bundle), "--config", str(opt_s3)]}
+        with mock.patch.object(save, "approved", edit_dest_after_approved), mock.patch.multiple(sys, **given_s3):
+            with self.assertRaisesRegex(SystemExit, r"Renewed review required before saving:\n  mismatch  destination decisions/s3-dest\.md: changed"):
+                save.main()
+        self.assertEqual(calls("note_append"), before_appends, "pre-append destination recheck prevented any note_append RPC")
+
+        # 4. S4: bare git repository is rejected as a proposal destination (HEAD untouched).
+        bare_repo = self.base / ("bare-" + self.root.name + ".git")
+        bare_repo.mkdir()
+        self.addCleanup(lambda: bare_repo.exists() and shutil.rmtree(bare_repo))
+        git(bare_repo, "init", "--bare", "-q")
+        head_file = bare_repo / "HEAD"
+        orig_head = head_file.read_bytes()
+        bad_bare = self.cli("check.py", "--bind", str(head_file), stdin=json.dumps(self.proposal(self.decision())))
+        self.assertEqual(bad_bare.returncode, 1)
+        self.assertIn("outside the memory directory and checkout", bad_bare.stderr)
+        self.assertEqual(head_file.read_bytes(), orig_head)
+
+        # 5. S5: source-only bound proposal with missing repository produces classified missing result.
+        src_bundle = self.base / ("src-only-" + self.root.name + ".json")
+        self.addCleanup(lambda: src_bundle.exists() and src_bundle.unlink())
+        src_prop = self.proposal(self.decision(text="Source-only decision"), note="decisions/src-only.md", title="SrcOnly")
+        src_code, _ = self.bind(src_prop, src_bundle, config=relay_cfg)
+        toml = self.root / "exograph.toml"
+        orig_toml = toml.read_text(encoding="utf-8")
+        try:
+            toml.write_text(orig_toml.split("[[repo]]")[0])
+            sync(self.root)
+            miss_save = self.cli("save.py", src_code, "--bound", str(src_bundle), config=relay_cfg)
+            miss_cmp = self.cli("check.py", "--compare", str(src_bundle), config=relay_cfg)
+            self.assertEqual((miss_save.returncode, miss_save.stdout), (1, ""))
+            self.assertIn("missing   project %s: cannot verify repository" % PROJECT, miss_save.stderr)
+            self.assertEqual(miss_cmp.returncode, 1)
+            self.assertIn("missing   project %s: cannot verify repository" % PROJECT, miss_cmp.stdout)
+            self.assertIn("0 mismatch, 1 missing/unreadable", miss_cmp.stdout)
+        finally:
+            toml.write_text(orig_toml)
+            sync(self.root)
+
+        # 6. S6: paginated note_lookup rejects resolved path switch across pages even with identical checksums.
+        same_sum = "sha256:" + "a" * 64
+        pages = iter([
+            (True, {"loc": {"vault": VAULT, "note": "sources/alt.md", "checksum": same_sum},
+                    "text": "# Issue 7\n", "lines": [], "truncated": True, "next": [2, 2]}),
+            (True, {"loc": {"vault": VAULT, "note": "sources/issue-7.md", "checksum": same_sum},
+                    "text": "m1 mara: same\n", "lines": [], "truncated": False}),
+        ])
+        fake_session = object.__new__(Session)
+        fake_session.call = lambda tool, **kwargs: next(pages)
+        status, msg = fake_session.note_lookup(VAULT, "Issue 7")
+        self.assertEqual(status, "error")
+        self.assertIn("changed or came shortened", msg)
 
 
 if __name__ == "__main__":

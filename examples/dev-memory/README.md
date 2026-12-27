@@ -100,10 +100,15 @@ memory, even a copy, whatever your client's own connection is set to. The author
 acting for you. A save sent twice adds nothing the second time and says where the lines are.
 
 It also holds on to that directory. A link switched during the save changes nothing, and if
-another directory takes its place, the save stops. One gap is left: the few milliseconds in
-which the server puts the note in place. Whoever can rename the memory, or a folder above it,
-could swap it just then. `save.py` then says that it was replaced, not that it saved. For the
-length of a save the memory has an empty `.save-...` folder. If one stays behind, delete it.
+another directory takes its place before the pre-append identity check (or without the temporary
+`.save-...` marker), the save stops. Because the server opens files by pathname and has no
+client-supplied root-inode precondition, a local actor with write permission on the parent
+directory who copies the live memory (including `.save-...`), swaps the copy into place after
+the pre-append identity check (including while waiting on `.lock`), and restores the original
+before `note_append` returns can still race the write; if the directory is still replaced when
+`note_append` returns, `save.py` reports that it was replaced rather than claiming it saved. For
+the length of a check or save the memory has an empty `.save-...` folder. If one stays behind,
+delete it.
 
 **What is kept.** The preview prints each line as it will stand in the note. The passages you see
 beside it are there for you to judge, and are not kept. The server also records what it showed the
@@ -137,9 +142,12 @@ python3 examples/dev-memory/save.py <code> --bound /path/to/pending.json
 
 For a shared vault, pass `--share team/<name>` to every command. Both `check.py --bind` and
 `save.py --keep-unsaved` write atomically with mode `0600` using descriptor-relative operations
-on the validated parent directory, fail closed if directory ancestry cannot be established, and
-refuse symlinks and paths inside any memory root, vault, or git repository (`--keep-unsaved` also
-refuses to overwrite existing files). Note the difference between
+on a parent directory whose ancestors are checked before creation and again before placement, fail
+closed if ancestry cannot be verified, and refuse symlinks and paths inside any memory root,
+vault, or git repository (including bare git repositories; `--keep-unsaved` also refuses to
+overwrite existing files). This is a client-side guard against misconfiguration, not a kernel
+rename lock against a concurrent local process moving the external output directory into a vault
+mid-write. Note the difference between
 what the server keeps and what the local proposal file keeps: the memory and write log never keep
 quotes, passages, or `read_not_cited`, whereas a local `--bind` or `--keep-unsaved` JSON file
 retains the full proposal (including quotes, passages, and `read_not_cited`) so you can compare
@@ -193,8 +201,15 @@ narrows the staleness window but does not close it completely:
 - **Access change in the final gap**: the server re-reads `exograph.toml` per call, so access
   removed before `note_append` is refused by the server with no write; access removed after
   `note_append` does not undo an already-landed append.
-- **Root directory swap**: the milliseconds-long window after the server resolves the write log
-  path remains, as described above.
+- **Root directory copy/swap race**: because `exograph` opens files by pathname without a
+  client-supplied root-inode precondition, `save.py`'s `.save-...` pinning and pre/post `same_dir`
+  inode checks cannot stop a local actor with parent-directory write permission from copying the
+  live memory (including `.save-...`), swapping it into place after the pre-append identity check
+  (including while waiting on `.lock`), and restoring the original before `note_append` returns.
+- **Output-directory rename race**: `check.py --bind` and `save.py --keep-unsaved` hold the output
+  parent directory descriptor and re-check its ancestry before placement, but cannot lock the
+  filesystem against a concurrent local process moving that external directory into a vault
+  between the check and placement.
 - **Scope**: revision binding detects byte-level changes to cited sources, superseded notes, cited
   code/head, and the destination note, as well as title ambiguity and cross-note supersession. It
   does not track uncited notes (`read_not_cited`) or decide whether prose still follows logically.
@@ -281,5 +296,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-69 tests in about fifty-five seconds, on invented code and notes, against a real server. CI does not
+70 tests in about sixty seconds, on invented code and notes, against a real server. CI does not
 run them.
