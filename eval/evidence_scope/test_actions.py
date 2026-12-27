@@ -117,6 +117,12 @@ class Decisions(unittest.TestCase):
         case("no receipt", actions.grade(decision, None))
         case("partial inspection", grade(actions=None))
         case("confirmed non-use", actions.grade(decision, self.nonuse), used=False)
+        for name, served, cited, used in [("Second", True, True, False),
+                                        ("OnlyRead", True, False, False),
+                                        ("OnlyCited", False, True, None)]:
+            self.publish(dict(self.nonuse, attempt=self.writes[name]))
+            result, = self.inspect(names=[name])
+            case(name + " empty inspection", result, served=served, cited=cited, used=used)
         case("other task's non-use", grade(issue="18", actions=[]))
         case("ambiguous actions", grade(actions=[self.edit, self.edit]))
         case("same edit for another task", grade(issue="18"))
@@ -129,6 +135,10 @@ class Decisions(unittest.TestCase):
         for key, value in dict(evidence=None, minute=1, change="pull-12", id="hose",
                                expected="nine").items():
             case("unrelated edit " + key, grade(actions=[dict(self.edit, **{key: value})]))
+        case("same minute", grade(actions=[dict(self.edit, minute=3)]))
+        case("attempt end", grade(actions=[dict(self.edit, minute=5)]),
+             used=True, kept=True, reversed_=True)
+        case("after attempt", grade(actions=[dict(self.edit, minute=6)]))
         case("no check", grade(check=None), used=True)
         case("removed at review", grade(check=dict(self.check, observed="absent")),
              used=True, kept=False)
@@ -143,6 +153,9 @@ class Decisions(unittest.TestCase):
             case("bad reversal " + key, grade(reversal=dict(self.undo, **{key: value})),
                  used=True, kept=True)
 
+        negatives = [expected for _, _, expected in cases if expected[2] is not True]
+        naive = sum(served and cited for served, cited, *_ in negatives)
+        print(f"served plus cited as use would falsely credit {naive}/{len(negatives)}")
         for i, stage in enumerate(actions.Stages._fields):
             controls = [actual[i] for _, actual, expected in cases if expected[i] is not True]
             print(f"{stage} false attribution {controls.count(True)}/{len(controls)}")
@@ -187,6 +200,8 @@ class Decisions(unittest.TestCase):
 
             with patch.object(bob, "call", capture):
                 result = actions.inspect(bob, "17", "First.md", self.pin)
+                search = run.ask(bob, "search", dict(query="Inspection", scope=["notes"]))
+                self.assertEqual(search["hits"], [])
             self.assertEqual(result, (True, True, None, None, None))
             return replies
 
@@ -197,6 +212,10 @@ class Decisions(unittest.TestCase):
                                 (self.nonuse, (True, True, False, None, None))]:
             self.publish(trial)
             self.assertEqual(self.inspect(), [expected])
+            with session(self.root, ["--as", "person:ren"]) as ren:
+                search = run.ask(ren, "search", dict(query="Inspection", scope=["notes"]))
+                places = {(h["loc"]["vault"], h["loc"]["note"]) for h in search["hits"]}
+                self.assertEqual(places, {(TEAM, "sources/inspection.md")})
             self.assertEqual(self.restricted(), absent)
             shutil.rmtree(self.root / "index")
             run.sync(BINARY, self.root)

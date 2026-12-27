@@ -6,7 +6,7 @@ source, and the server records apart from it what the session was served.
 [transcript.md](transcript.md) shows both for eleven lines, one of them
 reviewed twice.
 
-## What the words mean
+## What the words mean in the original transcript
 
 | Word | What is recorded | Where to read it |
 |---|---|---|
@@ -70,20 +70,22 @@ goes to standard output, `PASS` or `FAIL` to standard error. A failure exits 1, 
 an error of the run itself, with Python's message in place of `FAIL`. After a wanted change
 of wording, save the output as `transcript.md`.
 
-Not covered: requests without a session (protocol `2026-07-28`), the web UI's write
-sessions, `[[...#^id]]` pointers between lines, and answers of `map` and `history`. CI does
-not run it.
+The original `run.py` skips requests without a session (protocol `2026-07-28`),
+the web UI's write sessions, `[[...#^id]]` pointers between lines, and answers
+of `map` and `history`. CI does not run it.
 
 ## Which timer change used the garden result?
 
 Two sessions of Scout read the same garden rule and both cite its exact
-line in a decision to water at seven. The original transcript would say “cited and
-served” for both. Only the first attempt has a separate record attributing a
+line in a decision to water at seven. Both have the same serving and citation
+records. Only the first attempt has a separate record attributing a
 timer edit to that result. Did the setting survive acceptance, and was it
 removed later?
 
 Run the original transcript and the extra controls from the repository root
-with Python 3.11 or later and the portable binary.
+with Python 3.11 or later (`TestCase.enterContext`) and the portable binary.
+To reuse the original build above, set `EXOGRAPH_BINARY=target/debug/exograph`
+instead. Without the variable the tests look for `exograph` on `PATH`.
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
@@ -94,7 +96,8 @@ python3 -B eval/evidence_scope/test_actions.py -v
 
 The tests create temporary homes and invented vaults. The control table in
 [`test_actions.py`](test_actions.py) prints false credits per stage over cases
-where that stage should be false **or unknown**. The assertions also catch
+where that stage should be false **or unknown**. It also prints how often
+counting every served and cited pair as use would be wrong. The assertions catch
 missed positives and any exchange of false and unknown. A failure exits nonzero.
 Replacement and access tests run separately from those counts.
 
@@ -105,7 +108,9 @@ Replacement and access tests run separately from those counts.
    **Inspect reviewed receipt** only with its own reviewed receipt format.
    This exercise compares Factory observations separately. In this
    fixture, `links` shows **served** for the note and checksum in the write's
-   read-set and **cited** for a mention of the line. The fixture also checks
+   read-set. Here **cited** specifically requires a `mentions` edge to
+   `[[Walk#^id]]`. The original transcript scores `src:` and `code://`
+   citations, neither of which identifies this observation. The fixture also checks
    the actual detailed reads. A served location alone cannot establish what
    someone read.
 2. Keep an authorized inventory for one repository and task. Bind the
@@ -116,12 +121,12 @@ Replacement and access tests run separately from those counts.
    old. Preserve the historical observation and withhold current credit.
 3. Compare with an independently collected
    [Factory outcomes trial](https://github.com/bigthonk/factory/pull/209).
-   Match its issue, assigned worker, attempt and evidence. For this question
-   **used** requires both earlier stages and an explicitly attributed edit
-   to the expected artifact and change after the decision. An identical
-   setting elsewhere proves nothing. Only a complete, matching inspection
-   with `actions: []` establishes non-use. Missing or mismatched observations
-   leave use unknown.
+   Match its issue, assigned worker, attempt and evidence. To mark the result
+   **used**, require both earlier stages and an explicitly attributed
+   edit to the expected artifact and change after the decision. An identical
+   setting elsewhere proves nothing. After delivery, a complete, matching
+   inspection with `actions: []` establishes non-use even without a citation.
+   A read alone, missing delivery or a mismatched receipt leaves use unknown.
 4. Check the specific value independently in the accepted revision.
    **Retained** records that comparison. A later inspection tied back to
    that revision can show **reversed** without erasing the earlier result.
@@ -132,10 +137,11 @@ Replacement and access tests run separately from those counts.
 [`actions.py`](actions.py) evaluates these fixed controls, with a synthetic
 projection of the assignment, action and checks in a team-only source note.
 The later reversal is an extra observation beyond Factory's acceptance check.
-The fixture supplies trusted
-identities, attribution, timings and accepted revisions. It does not authenticate
-receipts, resolve aliases, import live data or test concurrent changes.
+The fixture supplies trusted identities, attribution, timings and accepted
+revisions. It does not authenticate receipts, resolve aliases, import live
+data or test concurrent changes.
 Keep real inventories and results private and recheck access on both sides.
-Bob can see the decisions. His complete stdio tool replies and scores must
+Bob can see the decisions. His scores and the complete replies to the
+inspection's `read` and `links` calls and a search for the inspection must
 stay identical with no inspection, a hidden reversal or hidden non-use, also
 after rebuilding the index. This checks reply contents only, excluding timing.
