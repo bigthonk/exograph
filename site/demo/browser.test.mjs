@@ -9,15 +9,37 @@ const { chromium, expect } = require('@playwright/test');
 const { default: AxeBuilder } = require('@axe-core/playwright');
 const demo = new URL('index.html', import.meta.url);
 const home = new URL('../index.html', demo);
+const favicon = new URL('favicon.svg', home);
 const assets = new Set([
   'index.html', 'demo.css', 'demo.js', 'replay.js',
   '../index.html', '../style.css', '../favicon.svg', '../copy.js', '../launch-hero/atlas.svg',
 ].map(file => new URL(file, demo).href));
 
+// Only print known site assets, never absolute file URLs or arbitrary sources.
+function source(url) {
+  if (!url) return '(none)';
+  return assets.has(url) ? url.slice(new URL('.', home).href.length) : '(unexpected)';
+}
+
 async function identity(page) {
   const mark = page.locator('header img');
   assert.ok(await mark.isVisible());
-  assert.ok(await mark.evaluate(img => img.naturalWidth > 0));
+  // The link click can return while the fixed-size header box is still empty.
+  const { status, src, currentSrc, complete, width, height } = await mark.evaluate(async img => {
+    let timer;
+    const status = await Promise.race([
+      img.decode().then(() => 'decoded', () => 'failed'),
+      new Promise(resolve => { timer = setTimeout(() => resolve('timed out'), 3000); }),
+    ]);
+    clearTimeout(timer);
+    return {
+      status, src: img.src, currentSrc: img.currentSrc, complete: img.complete,
+      width: img.naturalWidth, height: img.naturalHeight,
+    };
+  });
+  assert.ok(status === 'decoded' && currentSrc === favicon.href && complete && width > 0 && height > 0,
+    `${source(page.url())} header image ${status}, expected favicon.svg, src=${source(src)} ` +
+    `currentSrc=${source(currentSrc)} complete=${complete} size=${width}x${height}`);
   return page.evaluate(() => ({
     mark: document.querySelector('header img').src,
     header: getComputedStyle(document.querySelector('header')).backgroundColor,
@@ -46,7 +68,8 @@ for (const [width, height, colorScheme] of [
     const homeLink = page.getByRole('link', { name: 'Exograph', exact: true });
     assert.ok(await homeLink.isVisible());
     const brand = await identity(page);
-    await homeLink.click();
+    if (process.env.DEMO_DELAY_MARK === '1') await withPendingMark(page, () => homeLink.click());
+    else await homeLink.click();
     assert.equal(page.url(), home.href);
     assert.deepEqual(brand, await identity(page));
     await homeLink.click();
@@ -142,6 +165,46 @@ for (const [width, height, colorScheme] of [
     assert.deepEqual(errors, []);
   });
 }
+
+async function withPendingMark(page, navigate) {
+  const gate = Promise.withResolvers();
+  await page.route(favicon.href, async route => {
+    await gate.promise;
+    await route.continue();
+  }, { times: 1 });
+  await navigate();
+  const mark = page.locator('header img');
+  assert.ok(await mark.isVisible());
+  assert.deepEqual(await mark.evaluate(img => [img.complete, img.naturalWidth]), [false, 0]);
+  // Release the actual file only once the check starts decoding it.
+  await page.exposeFunction('releaseMark', gate.resolve);
+  await mark.evaluate(img => {
+    const decode = img.decode.bind(img);
+    img.decode = () => {
+      window.releaseMark();
+      return decode();
+    };
+  });
+}
+
+test('the visible homepage mark can still be loading', { timeout: 10_000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 375, height: 812 } });
+  await withPendingMark(page, () => page.goto(home.href, { waitUntil: 'domcontentloaded' }));
+  assert.equal((await identity(page)).mark, favicon.href);
+});
+
+test('a failed header request and a decoded substitute both fail the handoff', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  await page.route(favicon.href, route => route.abort());
+  await page.goto(home.href);
+  await assert.rejects(identity(page), /failed.*currentSrc=favicon\.svg complete=true size=0x0/);
+  await page.locator('header img').evaluate(img => { img.src = 'launch-hero/atlas.svg'; });
+  await assert.rejects(identity(page), /decoded.*currentSrc=launch-hero\/atlas\.svg complete=true size=[1-9]/);
+});
 
 test('the launch day stays legible as the viewport narrows', async t => {
   const browser = await chromium.launch();
