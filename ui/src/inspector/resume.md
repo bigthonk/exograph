@@ -19,8 +19,9 @@ if needed, then choose **Confirm copy** (or **Copy Markdown** again after an
 edit). Confirmation checks again. If the evidence still matches, it copies
 exactly the displayed draft, without adding the warning or linked text.
 
-A check covers up to 64 distinct lines and 64 corrections, with one page of
-up to 50 incoming relations per line. A partial page, missing correction,
+Citations and corrections share a limit of 64 distinct line IDs across notes.
+Resume checks at most 64 correction links in total and one page of up to
+50 incoming relations per line. A partial page, missing correction,
 unknown correction dates, access loss or a limit hit leaves the check
 incomplete. Retry when available. To check fewer citations, save any edits
 before using **Reset draft** and narrowing the selection.

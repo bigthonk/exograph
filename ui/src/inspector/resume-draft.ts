@@ -303,7 +303,7 @@ function timing(valid: ObsLine['valid'], day: string) {
   return `${state} · from ${from}${to ? ` until ${to} (exclusive)` : ''}`;
 }
 
-async function incomingAt(api: ApiClient, fresh: NoteView, line: ObsLine, signal: AbortSignal) {
+async function incomingAt(api: ApiClient, line: ObsLine, signal: AbortSignal) {
   const { vault, note, line_id } = line.loc;
   if (!line_id) throw new Error('Missing line id');
   const page: Partial<LinksResult> = await api.call(
@@ -343,12 +343,7 @@ async function incomingAt(api: ApiClient, fresh: NoteView, line: ObsLine, signal
       !('note' in from) ||
       from.vault !== vault ||
       !('note' in to) ||
-      to.line_id !== line_id ||
-      !(
-        sameLine(to, line.loc) ||
-        (note === fresh.path &&
-          fresh.rows.some((row) => row.kind === 'observation' && sameLine(row.line.loc, to)))
-      )
+      !sameLine(to, line.loc)
     )
       throw new Error('Inconsistent links');
     if (edge.name === 'supersedes') found.push(from);
@@ -372,10 +367,11 @@ async function corrections(
   const revisions = new Map([[path, fresh.checksum]]);
   const queue = new Map<string, (typeof local)[number]>();
   const key = (loc: NoteLoc) => JSON.stringify([loc.note, loc.line_id]);
-  // Identical observations share an id and an incoming links list (contract 4.4).
+  // Identical observations share an id (contract 4.4). Incoming links point to
+  // the first copy. Verify each occurrence, but expand the earliest one only.
   const ids = new Set(citations.map(({ id }) => id));
   for (const row of local) {
-    if (row.line.loc.line_id && ids.has(row.line.loc.line_id)) queue.set(key(row.line.loc), row);
+    if (row.line.loc.line_id && ids.delete(row.line.loc.line_id)) queue.set(key(row.line.loc), row);
   }
   if (queue.size > MAX_LINES) throw new Error('Too many citations');
 
@@ -422,7 +418,7 @@ async function corrections(
       row = span.rows.find((item) => item.kind === 'observation');
     }
     if (!row?.raw || !sameLine(row.line.loc, loc)) throw new Error('Missing replacement');
-    queue.set(key(loc), row);
+    if (!known || row.number < known.number) queue.set(key(loc), row);
     return row;
   };
 
@@ -433,7 +429,7 @@ async function corrections(
     const { note, line_id } = line.loc;
     if (!line_id || !raw) throw new Error('Missing statement');
     check();
-    const found = await incomingAt(api, fresh, line, signal);
+    const found = await incomingAt(api, line, signal);
     check();
     for (const from of found) {
       if (evidence.length >= MAX_LINES) throw new Error('Too many corrections');

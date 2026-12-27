@@ -808,6 +808,39 @@ it('walks only generated citations and rechecks a withdrawal before copying the 
   expect(await navigator.clipboard.readText()).toBe(edit);
 });
 
+it('checks both copies of an identical correction and follows their shared withdrawal once', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const duplicate = noteLoc(12, 'x', VAULT, change.note);
+  const { client, view } = projectClient((tool, args) => {
+    if (tool === 'links') {
+      if (args.line_id === 'a')
+        return { more: false, edges: [incoming(change, original), incoming(duplicate, original)] };
+      return { more: false, edges: args.line_id === 'x' ? [incoming(withdrawal, change)] : [] };
+    }
+    if (args.note === withdrawal.note)
+      return correction(withdrawal, 'x', 'Withdraw Saturday', { from: '2026-12-09' });
+    const [number] = args.lines as [number, number];
+    return correction(number === 8 ? change : duplicate, 'a', 'Saturday', {
+      from: '2027-01-01',
+      to: '2026-12-09',
+    });
+  });
+  render(view());
+  await user.click(screen.getByRole('button', { name: 'Resume' }));
+  const text = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    /changes.md L8.*changes.md L12.*Withdraw Saturday/,
+  );
+  expect(
+    client.calls.filter(({ tool, args }) => tool === 'links' && args.line_id === 'x'),
+  ).toHaveLength(1);
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(text);
+});
+
 it('withholds the entire result for incomplete, foreign or unverifiable links and lines', async () => {
   const user = userEvent.setup();
   await navigator.clipboard.writeText('untouched');
