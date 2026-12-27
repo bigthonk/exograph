@@ -6,8 +6,8 @@ Reads the files of a stopped schema-2 root and changes nothing in it. A finding 
 a record or log file that is not at its path. It is "unexplained" when a loss would look
 like this but so would something harmless.
 What older versions never recorded is counted apart and is not a finding. The command
-names lost records by id and leaves them lost. The drill also calls approval_review to
-check whether the records still support a specific attribution.
+names lost records by id and leaves them lost. The drill calls approval_review for
+one attribution and decision_review to combine sign-offs for a particular choice.
 
 Records and log lines are taken only in the form and the place in which a server writes
 them (docs/CONTRACT.md 5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and
@@ -615,6 +615,36 @@ def approval_review(root, read, receipt, approver):
             or line["author"]["origin"] != "record" or line["author"]["actor"] != approver):
         return hold("attribution")
     return []
+
+
+def decision_review(root, read, action, rule, reviewers, receipts):
+    """Return the outcome and counts of verified approvals and denials in the drill.
+
+    The policy names the reviewers independently of which receipts survived.
+    Only count a vote after verifying its exact occurrence for this reader.
+    """
+    if rule not in ("any", "all") or not reviewers or len(set(reviewers)) != len(reviewers):
+        raise ValueError("expected any or all and distinct reviewers")
+    approvals = denials = 0
+    for person in reviewers:
+        receipt = receipts.get(person)
+        if not receipt or receipt["note"] != f"{action}.md":
+            continue
+        if approval_review(root, read, receipt, person) != []:
+            continue
+        statement = receipt["text"][0].rpartition(" #stated ")[0]
+        if statement == f"- [decision] Approve the {action}.":
+            approvals += 1
+        elif statement == f"- [decision] Deny the {action}.":
+            denials += 1
+
+    needed = 1 if rule == "any" else len(reviewers)
+    outcome = "hold"
+    if approvals >= needed:
+        outcome = "approved"
+    elif len(reviewers) - denials < needed:
+        outcome = "denied"
+    return outcome, approvals, denials
 
 
 def check(root):
