@@ -1,6 +1,7 @@
 """Only a scoped, reviewed, representable inspection can leave as v1."""
 
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,8 @@ import unittest
 from unittest.mock import patch
 
 import demo as d
+import export_request
+import priority
 
 BINARY = Path(os.environ.get("EXOGRAPH", d.HERE.parents[1] / "rattle/rust/target/debug/exograph")).resolve()
 
@@ -51,6 +54,9 @@ class Export(unittest.TestCase):
             import investigate
 
         raw = self.export()
+        # Pin the bytes accepted by Factory at abee1fe even on offline runs.
+        self.assertEqual(sha256(raw.encode()).hexdigest(),
+                         "60d4c09875ad4b94a6c6785f726617d90a2de7b066ab88f4cba1e16b4b3ad842")
         request = json.loads(raw, object_pairs_hook=investigate.unique)
         self.assertEqual(set(request), {"version", "id", "question", "decision_refs",
                                        "evidence_refs", "test_id", "hypotheses",
@@ -58,6 +64,7 @@ class Export(unittest.TestCase):
         self.assertEqual((request["version"], request["max_attempts"]), (1, 1))
         self.assertEqual(request["test_id"], "gap_direct_replay")
         self.assertIn("Does South meet the depth threshold?", request["question"])
+        self.assertNotIn("rebuild affected outputs", request["question"])
         plan = json.loads(request["question"].splitlines()[-1])
         self.assertEqual(plan, dict(name="independent survey", cost=2, max_cost=2,
                                     replace=self.survey["replace"], failed=["east", "west"],
@@ -102,6 +109,47 @@ class Export(unittest.TestCase):
         request = parse_request(parse_json(raw))
         self.assertEqual(request, json.loads(raw))
         self.assertNotIn(request["test_id"], TESTS)
+
+    def test_wire_limits_before_emission(self):
+        fields = json.loads(self.export())
+        del fields["id"]
+        # Exercise each parser limit independently, even where the selector
+        # or the full prediction bound would already rule a large design out.
+        for key, value, reason in [
+            ("evidence_refs", ["r"] * 33, "32 references"),
+            ("decision_refs", ["x" * 257], "256 characters"),
+            ("hypotheses", ["h" * 1001], "hypothesis"),
+            ("evidence_refs", ["\U0001f600" * 256] * 32, "64 KiB"),
+        ]:
+            with self.subTest(key=key, reason=reason), self.assertRaisesRegex(
+                    export_request.Unsupported, reason):
+                export_request.encode(dict(fields, **{key: value}))
+
+    def test_second_pass_cut_withholds_the_request(self):
+        d.sync(BINARY, self.root)
+        args = ["priority.py", "--binary", str(BINARY), "--root", str(self.root),
+                "--as", "person:reader", *d.INSPECTION, "--budget", "2", "--export-request"]
+        original = priority.Reader.must
+        reads = []
+
+        def cut(reader, tool, **params):
+            body = original(reader, tool, **params)
+            if params.get("note") == self.review["source"]:
+                reads.append(reader.chain)
+                if len(reads) == 2:
+                    body["loc"]["cut"] = True
+            return body
+
+        data = io.BytesIO(json.dumps(self.review).encode())
+        with patch.object(priority.Reader, "must", cut), patch.object(sys, "argv", args), \
+                patch.dict(os.environ, d.environment(self.root), clear=True), \
+                patch.object(sys, "stdin", buffer=data), patch("builtins.print") as output, \
+                patch.object(sys, "stderr", io.StringIO()) as errors, self.assertRaises(SystemExit) as stop:
+            priority.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("Coverage incomplete", errors.getvalue())
+        output.assert_not_called()
+        self.assertEqual(reads, [["person:reader"]] * 2)
 
     def test_equivalent_orders_and_changed_premises(self):
         other = d.observation("decision", "Send crew " + d.pointer("Checks", d.DEPTH))

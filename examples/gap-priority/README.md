@@ -195,8 +195,9 @@ limits of 100 characters per observation key, 1,000 per question or
 hypothesis, 32 references per list, 256 characters per reference and
 64 KiB per file. It refuses oversized values without truncation.
 To include that parser in the tests above, set `FACTORY_ROOT` to a
-trusted checkout of Factory at that revision. The ordinary tests use the
-local exploration history reader and check the retry importer's refusal.
+trusted checkout of Factory at that revision. The ordinary tests pin the
+digest of the exact bytes Factory accepted, use the local exploration
+history reader and check the retry importer's refusal.
 
 ## How the ranking works
 
