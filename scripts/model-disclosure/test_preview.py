@@ -63,12 +63,112 @@ class Preview(unittest.TestCase):
             self.assertNotIn("receipt", result)
         return result
 
+    def release(self, refs, allow, *flags, dest=DEST, policy_dest=DEST, error=None):
+        self.policy.write_text(json.dumps(dict(destination=policy_dest, allow=allow)), encoding="utf-8")
+        job = subprocess.run(
+            [sys.executable, "-B", HERE / "preview.py", "--binary", BINARY, *self.caller,
+             "--policy", self.policy, "--destination", dest, "--release", *flags],
+            input=json.dumps(refs).encode(), capture_output=True, env=self.env,
+            timeout=15 + 20 * len(refs),
+        )
+        if error:
+            self.assertEqual(job.stdout, b"")
+            self.assertEqual(job.returncode, 2 if error == "invalid_input" else 1, job)
+            self.assertEqual(job.stderr, f"Review required: {error}\n".encode())
+        else:
+            self.assertEqual(job.returncode, 0, job)
+            self.assertEqual(job.stderr, b"")
+        return job.stdout
+
+    def test_release_requires_explicit_matching_approval(self):
+        args = ([self.loc], self.allow)
+        receipt = self.preview(*args)["receipt"]
+        for flags in ([], [""], ["--help"], [receipt, "--check", receipt],
+                      [receipt, "--destination", DEST],
+                      [receipt, "--release", receipt]):
+            self.release(*args, *flags, error="invalid_input")
+        self.release(*args, "sha256:" + "0" * 64, error="approval_mismatch")
+        self.release(*args, receipt, dest="other", error="wrong_destination")
+        self.release(*args, receipt, dest="other", policy_dest="other", error="approval_mismatch")
+        self.release([self.loc], [dict(loc=self.loc, quote="Rehearse")], receipt,
+                     error="approval_mismatch")
+        self.release([self.loc, self.location(16)], self.allow, receipt, error="approval_mismatch")
+        self.caller[1] = shutil.copytree(FIXTURE, self.root.with_name("copy"))
+        self.release(*args, receipt, error="approval_mismatch")
+        self.caller[1] = self.root
+        self.caller[-1] = "person:jonas"
+        self.release(*args, receipt, error="approval_mismatch")
+        self.caller[-1] = "person:mira"
+        with (self.team / "projects/tern.md").open("a") as note:
+            note.write("\nChanged elsewhere\n")
+        self.release(*args, receipt, error="changed")
+
+    def test_release_rechecks_other_notes_before_writing_any_quote(self):
+        first = self.location(15)
+        refs = [first, self.loc]
+        allow = [dict(loc=first, quote="Syncing over mobile data"), *self.allow]
+        report = self.preview(refs, allow)
+        receipt = report["receipt"]
+        self.assertEqual(self.release(refs, allow, receipt), report["payload"].encode())
+        for category, error in (("supersedes", "replaced"), ("contradiction", "contradicted"),
+                                ("endorsed", None)):
+            (self.team / "review.md").write_text(
+                "---\ntitle: Review\n---\n## Observations\n\n"
+                f"- [{category}] Private correction [[Tern#^{self.loc['line_id']}]] "
+                "#stated (by:mira 2026-11-22) (2026-11-22)\n", encoding="utf-8",
+            )
+            self.assertEqual(self.location(20), self.loc)
+            self.assertEqual(self.preview(refs, allow, check=receipt), report)
+            output = self.release(refs, allow, receipt, error=error)
+            if not error:
+                self.assertEqual(output, report["payload"].encode())
+
+    def test_release_refuses_incomplete_vault_and_revoked_read(self):
+        args = ([self.loc], self.allow)
+        receipt = self.preview(*args)["receipt"]
+        skipped = self.team / "skipped.md"
+        skipped.symlink_to("projects/tern.md")
+        self.release(*args, receipt, error="unavailable")
+        skipped.unlink()
+        config = self.root / "exograph.toml"
+        config.write_text(config.read_text().replace('teams = ["survey"]', 'teams = []'))
+        self.release(*args, receipt, error="unavailable")
+        shutil.copyfile(FIXTURE / "exograph.toml", config)
+        (self.team / "projects/tern.md").unlink()
+        self.release(*args, receipt, error="unavailable")
+
+    def test_release_needs_complete_scoped_evidence(self):
+        options = argparse.Namespace(binary=BINARY, root=self.root, actor="person:mira",
+                                     owners=[], destination=DEST,
+                                     check=self.preview([self.loc], self.allow)["receipt"])
+        policy = dict(destination=DEST, allow=self.allow)
+        command = [BINARY, "call", f"--root={self.root}", "--as=person:mira"]
+        query = dict(vault="team/survey", note="projects/tern.md", lines=[20, 20], verbosity="detailed")
+        with patch.dict(os.environ, self.env, clear=True):
+            status = preview.verify.call(command, "status", {})
+            read = preview.verify.call(command, "read", query)
+        line, = read["lines"]
+        links = dict(vaults=status["server"]["vaults"], more=False, edges=[])
+        for body, incoming in (
+            (dict(read, truncated=True), links),
+            (dict(read, lines=[dict(line, superseded_by=[self.loc])]), links),
+            (dict(read, lines=[dict(line, pointers=[dict(resolved=False)])]), links),
+            (read, dict(links, more=True)),
+            (read, dict(links, vaults=[])),
+            (read, dict(links, edges=[dict(cut=True)])),
+            (read, dict(links, edges=None)),
+        ):
+            with patch.object(preview.verify, "call", side_effect=[status, body, incoming]):
+                report = preview.preview(options, [self.loc], policy, release=True)
+                self.assertEqual(report, preview.empty("unavailable"))
+
     def test_export_1(self):
         refs = [self.location(16), self.loc]
         result = self.preview(refs, self.allow)
         self.assertEqual(result["payload"], json.dumps([NEXT]))
         self.assertEqual(result["included"], [2])
         self.assertEqual(result["omitted"], {"unapproved": [1]})
+        self.assertEqual(self.release(refs, self.allow, result["receipt"]), result["payload"].encode())
         self.assertIn("sources", result["excluded"])
         self.assertNotIn("Tern", json.dumps(result))
         self.assertNotIn("500 queued", json.dumps(result))
@@ -112,10 +212,12 @@ class Preview(unittest.TestCase):
         expected = '["Wait for \\"Sørvágur\\""]'.encode()
         self.assertEqual(result["payload"].encode(), expected)
         self.assertEqual(result["bytes"], len(expected))
+        self.assertEqual(self.release([loc], json.loads(policy)["allow"], result["receipt"]), expected)
         self.assertEqual(raw, self.invoke(*args))
         shutil.rmtree(self.root / "index")
         subprocess.check_output(sync, env=self.env)
         self.assertEqual(raw, self.invoke(*args))
+        self.assertEqual(self.release([loc], json.loads(policy)["allow"], result["receipt"]), expected)
 
     def test_only_explicit_refs_in_order_under_agent_chain(self):
         with (self.root / "exograph.toml").open("a") as config:
@@ -126,7 +228,9 @@ class Preview(unittest.TestCase):
         allowed = [dict(loc=old, quote=load_test), *self.allow]
         one = self.preview([self.loc], allowed)
         self.assertEqual(json.loads(one["payload"]), [NEXT])
+        self.assertEqual(self.release([self.loc], allowed, one["receipt"]), one["payload"].encode())
         both = self.preview([self.loc, old], allowed)
+        self.release([self.loc, old], allowed, both["receipt"], error="replaced")
         self.assertEqual(json.loads(both["payload"]), [NEXT, load_test])
         self.assertEqual(both["payload"].encode(), f'["{NEXT}","{load_test}"]'.encode())
         reordered = self.preview([old, self.loc], allowed, check=both["receipt"], code=1)

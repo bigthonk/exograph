@@ -75,15 +75,56 @@ provider framing and transport.
   and misleading partial sentences yourself. **Anything you put in an
   approved quote can appear verbatim.** There is no general secret detector.
 - Review the exact payload and retain its receipt separately if approved.
-  Run again with `--check "$APPROVED"` using that saved value, including
-  `sha256:`. The command re-reads each permitted observation and checks
+  To compare previews run again with `--check "$APPROVED"` using that
+  saved value, including `sha256:`. The command checks
   a digest over the resolved root path, caller chain, ordered references
   including revisions, complete policy including destination, selection
   report and exact payload bytes. A mismatch withholds the entire payload.
+  On a match it re-reads each permitted observation.
   This is a comparison against a trusted receipt, without signature or
-  destination authentication. Anyone can generate a new preview.
+  destination authentication. Anyone can generate a new preview. A new
+  note can challenge the quote without changing this receipt.
 
-## Read the result
+## Release the approved bytes locally
+
+Use `--release` at handoff. Keep the same inputs and supply the **separately
+approved receipt**, including `sha256:`. Never take approval automatically
+from a fresh preview. To try this, insert the following before the closing
+`)` of the offline block above and run the combined example. Review the
+report before pasting the approved receipt at the prompt.
+
+```sh
+printf 'Approved receipt: ' >&2
+IFS= read -r APPROVED
+preview --release "$APPROVED" > "$work/payload.json" || exit $?
+jq -j .payload "$work/report.json" | cmp - "$work/payload.json"
+wc -c < "$work/payload.json"
+```
+
+On success stdout contains exactly the reviewed UTF-8 JSON array, without
+the envelope or a trailing newline (72 bytes here). Check the exit status
+before using any output. Use a fresh private file because shell redirection
+creates or truncates it even on refusal. Keep stderr separate. The command
+does not send the bytes anywhere or verify who receives stdout.
+
+Release checks the receipt and destination, then calls local `status` under
+the same caller chain. A skipped file in any readable vault could hide a
+correction. For each included location it repeats the scoped revision and
+quote check, rejects unresolved source or review pointers and checks
+both replacement lists in `read`. A one-hop `links` query for incoming
+relations catches explicit contradictions too. It requests no linked
+text. Any visible replacement or contradiction, even a future one, stops
+the whole release. Review the evidence and make a fresh selection. A new
+receipt alone cannot override a challenge.
+
+On refusal stdout is empty and stderr says `Review required` with a status
+from below, `replaced` or `contradicted`. A skipped file, incomplete or
+paged response, lost access or missing evidence means `unavailable`, never
+proof that no correction exists. Refusal exits 1, or 2 for invalid input
+(`invalid_input`). Supply exactly one receipt and one
+destination. Combining `--check` and `--release` is invalid.
+
+## Read the preview result
 
 Check the exit status. Only **0** (`preview`) has a payload and receipt.
 `included` and `omitted.unapproved` use one-based input positions. Only
@@ -100,11 +141,16 @@ quote (`quote_mismatch`), wrong destination (`wrong_destination`) or
 failed receipt check (`approval_mismatch`) also stops the whole preview.
 **2** means invalid input.
 
-Use a stable root and grants. Reads are separate calls with a ten-second
-timeout each. Local process arguments can reveal paths. Protect the policy,
-references, preview and receipts like the notes. The tool checks excerpts,
-not currency, truth, completeness or whether a quote supports an answer.
-Use the citation verifier separately for dated corrections. No copy tracks
-later edits or access changes, and no other tool is forced to honor this
+## Limits
+
+Keep the root and grants stable. Calls are separate, with a ten-second
+timeout each. Release uses up to 33 calls and cannot prevent concurrent
+changes or undo a write to stdout. Local process arguments can reveal paths.
+Protect the policy, references, preview, receipts and output like the notes.
+Only explicit, visible links to the selected lines are checked. Unlinked
+disagreements, hidden notes, source contents, code drift, truth and semantic
+support are outside this check. Use the citation verifier separately for
+effective dates. No copy tracks later edits or access changes, and no
+other tool is forced to honor this
 preview. This extends the [export-1 question](../../eval/context-export.md)
 to destination-specific evidence selection only.
