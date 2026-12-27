@@ -41,6 +41,13 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(hosted.recover(client, prior, False), ("abstain", None))
             client.tool.assert_not_called()
 
+    def test_sequence_counts_writes_in_the_session(self):
+        old = [{"write_id": "111111111111.2"}]
+        prior = {"finding": "test", "checksum": "old", "rows": old}
+        new = {"write_id": "111111111111.3"}
+        with patch.object(hosted, "inspect", return_value=("changed", old + [new])):
+            self.assertEqual(hosted.recover(Mock(), prior, False), ("found", new))
+
     @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for the hosted fixture")
     def test_refused_write_and_incomplete_reads(self):
         root = hosted.LocalRoot(BINARY)
@@ -72,7 +79,8 @@ class Recovery(unittest.TestCase):
             def run():
                 return subprocess.run(
                     [sys.executable, "-B", str(HERE / "hosted.py"), "--state", home,
-                     "--binary", str(args.binary)], env={"HOME": home, "TMPDIR": home},
+                     "--binary", str(args.binary)],
+                    env={"HOME": home, "TMPDIR": home, "PATH": os.environ.get("PATH", os.defpath)},
                     capture_output=True, text=True, timeout=90)
 
             args.token = investigate.cycle(args, None)["proposal"]
@@ -83,8 +91,11 @@ class Recovery(unittest.TestCase):
             self.assertEqual(run().returncode, 1)  # pending result cannot authorize the follow-up
             args.command = "accept"
             investigate.cycle(args, result)
+            ledger = args.state / request["id"]
+            before = ledger.read_bytes()
             done = run()
             self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(ledger.read_bytes(), before)
             self.assertNotIn("exg_", done.stdout + done.stderr)
             report = json.loads(done.stdout)
             self.assertEqual(report["evidence"], result["attempt_id"])

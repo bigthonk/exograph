@@ -1,7 +1,8 @@
 """Replay an accepted duplicate-save finding on disposable hosted roots."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 import fcntl
 import hashlib
 import http.client
@@ -99,12 +100,11 @@ def disconnect(writer, request, before):
                "Accept": "application/json, text/event-stream",
                "Authorization": "Bearer " + writer.token, "Mcp-Session-Id": writer.session,
                "MCP-Protocol-Version": writer.version}
-    with socket.create_server((writer.endpoint.host, 0)) as listener:
+    with (socket.create_server((writer.endpoint.host, 0)) as listener,
+          closing(http.client.HTTPConnection(*listener.getsockname(), timeout=WAIT)) as downstream):
         listener.settimeout(WAIT)
-        downstream = http.client.HTTPConnection(*listener.getsockname(), timeout=WAIT)
         downstream.connect()
         relay, peer = listener.accept()
-    try:
         with relay, relay.makefile("rb") as incoming:
             require(peer == downstream.sock.getsockname())
             relay.settimeout(WAIT)
@@ -115,8 +115,6 @@ def disconnect(writer, request, before):
         except http.client.RemoteDisconnected:
             return receipt
         raise ValueError("reply reached sender")
-    finally:
-        downstream.close()
 
 
 def inspect(client, finding):
@@ -163,9 +161,10 @@ def recover(client, prior, blind):
             new = rows[len(old):]
             if new:
                 # Only A writes in this interval. An earlier answer pins its write session.
-                prefix = old[0]["write_id"].split(".")[0]
+                prefix, sequence = old[-1]["write_id"].split(".")
                 require(len(new) == 1 and checksum != prior["checksum"]
-                        and new[0]["write_id"] == f"{prefix}.{len(old) + 1}")
+                        and all(row["write_id"].startswith(prefix + ".") for row in old)
+                        and new[0]["write_id"] == f"{prefix}.{int(sequence) + 1}")
                 return "found", new[0]
             require(checksum == prior["checksum"])
             action = "saved"
@@ -250,7 +249,11 @@ def main():
         finding = f"Investigation {attempt} counted 1, 2, 2. Check before retrying."
         report = {"evidence": attempt}
         for case in ("blind", "lost", "before", "identical", "ambiguous", "denied"):
+            day = datetime.now(UTC).date()
             report[case] = scenario(args.binary.resolve(), case, finding)
+            if case == "identical" and day != datetime.now(UTC).date():
+                # The server stamps each line with its UTC day. Repeat on a new root.
+                report[case] = scenario(args.binary.resolve(), case, finding)
         print(json.dumps(report, indent=2))
     except (Failure, OSError, ValueError, KeyError, TypeError, IndexError,
             AttributeError, subprocess.SubprocessError, http.client.HTTPException):
