@@ -179,6 +179,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
 def _cmd_adapt(args: argparse.Namespace) -> int:
     allowed = set(args.allowed_scope) if args.allowed_scope else None
     if args.format == "exograph":
+        if args.expected_sources is not None or args.export_dir is not None:
+            raise ValueError("--expected-sources and --export-dir are not supported with --format exograph.")
         if args.request is None or args.result is None:
             raise ValueError("exograph adapter requires --request and --result.")
         outcome = adapt_exograph_export(
@@ -189,8 +191,10 @@ def _cmd_adapt(args: argparse.Namespace) -> int:
             scope_label=args.scope_label,
         )
     elif args.format == "factory":
-        if args.export_dir is None:
-            raise ValueError("factory adapter requires --export-dir.")
+        if args.result is not None or args.ledger is not None or args.scope_label is not None:
+            raise ValueError("--result, --ledger, and --scope-label are not supported with --format factory.")
+        if args.export_dir is None or args.request is None:
+            raise ValueError("factory adapter requires both --export-dir and --request.")
         expected_sources: dict[str, str] | None = None
         if args.expected_sources is not None:
             loaded_sources, _ = load_json_file(args.expected_sources, limit=MAX_ENVELOPE_BYTES)

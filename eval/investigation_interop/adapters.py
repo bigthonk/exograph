@@ -32,7 +32,7 @@ from .schema import (
 
 
 def _exograph_attempt_to_result(request: dict[str, Any], attempt: dict[str, Any]) -> dict[str, Any]:
-    """Reconstruct the v1 result envelope that examples/investigations/investigate.py emits."""
+    """Reconstruct the exact v1 result envelope emitted by examples/investigations/investigate.py."""
     counts = attempt["counts"]
     error = attempt["error"]
     limitations = ["Synthetic local note and discarded reply only."]
@@ -59,6 +59,25 @@ def _exograph_attempt_to_result(request: dict[str, Any], attempt: dict[str, Any]
     }
 
 
+def _fail_report(
+    report: dict[str, Any],
+    code: str,
+    message: str,
+    attempt_index: int | None = None,
+) -> None:
+    entry: dict[str, Any] = {"code": code, "message": message}
+    if attempt_index is not None:
+        entry["attempt_index"] = attempt_index
+    report["findings"].append(entry)
+    report["conformant"] = False
+    report["hypothesis_mapping"] = None
+    if attempt_index is not None and 1 <= attempt_index <= len(report["attempts"]):
+        att = report["attempts"][attempt_index - 1]
+        if not att.get("redacted"):
+            att["evidence_class"] = "rejected"
+            att["is_negative_result"] = False
+
+
 def adapt_exograph_export(
     request_path: Path,
     result_path: Path,
@@ -70,6 +89,9 @@ def adapt_exograph_export(
     """Verify a local Exograph #915 export (request.json, result.json, optional state ledger).
 
     Reads local files only. Never executes examples/investigations/ or any test.
+    Matches Exograph's own acceptance semantics:
+    - The submitted result must canonically match the latest attempt in the ledger.
+    - Every preceding attempt in a retry history must have `accepted: true`.
     """
     request, _ = load_json_file(request_path, limit=MAX_ENVELOPE_BYTES)
     result, _ = load_json_file(result_path, limit=MAX_ENVELOPE_BYTES)
@@ -101,12 +123,10 @@ def adapt_exograph_export(
     if type(raw_attempts) is not list or not raw_attempts:
         raise ValueError("Exograph ledger must contain at least one recorded attempt.")
 
-    req_errors = validate_request(ledger_req)
-    if req_errors:
+    if validate_request(ledger_req):
         raise ValueError("Exograph ledger embeds an invalid v1 request.")
 
-    res_errors = validate_result(result)
-    if res_errors:
+    if validate_result(result):
         report = check_exchange(
             request,
             [AttemptRecord(result=result, receipt=None)],
@@ -119,52 +139,32 @@ def adapt_exograph_export(
             "adapter_notes": notes,
         }
 
-    target_attempt_id = result["attempt_id"]
-    matching_indices: list[int] = []
-    for idx, row in enumerate(raw_attempts, 1):
+    for row in raw_attempts:
         if type(row) is not dict or set(row) != {"id", "ref", "accepted", "counts", "error"}:
             raise ValueError("Exograph ledger contains a malformed attempt row.")
         if type(row["accepted"]) is not bool:
             raise ValueError("Exograph ledger attempt 'accepted' must be a boolean.")
-        if row["id"] == target_attempt_id:
-            matching_indices.append(idx)
-
-    if not matching_indices:
-        # Target attempt is absent from the ledger: let check_exchange report missing_receipt.
-        report = check_exchange(
-            request,
-            [AttemptRecord(result=result, receipt=None)],
-            allowed_scopes=allowed_scopes,
-        )
-        notes.append("Target attempt_id was not found in the supplied Exograph ledger.")
-        return {
-            "mode": "local_export_adapter",
-            "adapter": "exograph_915",
-            "report": report,
-            "adapter_notes": notes,
-        }
-
-    # Include up through the last matching index so duplicate attempt IDs are never hidden.
-    target_idx = matching_indices[-1]
-
-    records: list[AttemptRecord] = []
-    prev_ref: str | None = None
-    for idx in range(1, target_idx + 1):
-        row = raw_attempts[idx - 1]
-        row_ref = row["ref"]
-        row_id = row["id"]
-        if not is_result_ref(row_ref) or not is_id(row_id):
+        if not is_result_ref(row["ref"]) or not is_id(row["id"]):
             raise ValueError("Exograph ledger attempt has invalid id or ref.")
         if row["error"] is not None and not is_text(row["error"]):
             raise ValueError("Exograph ledger attempt error must be null or a non-empty string.")
 
+    latest_idx = len(raw_attempts)
+    records: list[AttemptRecord] = []
+    prev_ref: str | None = None
+    unaccepted_prior_indices: list[int] = []
+
+    for idx, row in enumerate(raw_attempts, 1):
+        if idx < latest_idx and not row["accepted"]:
+            unaccepted_prior_indices.append(idx)
+
         execution = "error" if row["error"] is not None else "completed"
-        att_num = parse_attempt_number(ledger_req["id"], row_id)
+        att_num = parse_attempt_number(ledger_req["id"], row["id"])
         receipt = Receipt(
             format="exograph_ledger_v1",
-            receipt_ref=row_ref,
+            receipt_ref=row["ref"],
             request_id=ledger_req["id"],
-            attempt_id=row_id,
+            attempt_id=row["id"],
             attempt_number=att_num,
             previous_ref=prev_ref,
             test_id=ledger_req["test_id"],
@@ -175,23 +175,33 @@ def adapt_exograph_export(
             scope=scope_label,
             counts=row["counts"],
         )
-        envelope = result if idx == target_idx else _exograph_attempt_to_result(ledger_req, row)
+        envelope = result if idx == latest_idx else _exograph_attempt_to_result(ledger_req, row)
         records.append(AttemptRecord(result=envelope, receipt=receipt))
-        prev_ref = row_ref
+        prev_ref = row["ref"]
 
     report = check_exchange(
         request,
         records,
         allowed_scopes=allowed_scopes,
     )
-    if len(result["result_refs"]) != 1:
-        report["findings"].append({
-            "code": "result_evidence_mismatch",
-            "message": "Exograph #915 results reference exactly one local ledger receipt.",
-            "attempt_index": len(records),
-        })
-        report["conformant"] = False
-        report["hypothesis_mapping"] = None
+
+    for prior_idx in unaccepted_prior_indices:
+        _fail_report(
+            report,
+            "invalid_attempt_chain",
+            "Exograph cannot authorize a retry before every preceding attempt is accepted.",
+            prior_idx,
+        )
+
+    expected_latest = _exograph_attempt_to_result(ledger_req, raw_attempts[-1])
+    if canonical_json(result) != canonical_json(expected_latest):
+        _fail_report(
+            report,
+            "result_evidence_mismatch",
+            "Submitted result does not canonically match the latest Exograph ledger attempt.",
+            latest_idx,
+        )
+
     notes.append(
         "Exograph ledger proves 3-count consistency ([first, after_retry, rebuilt]) and request binding; "
         "unlike Factory exports, it does not embed an inspectable event trace of the dropped reply."
@@ -337,29 +347,42 @@ def _factory_evidence_to_result(ev: dict[str, Any], ref: str) -> dict[str, Any]:
     }
 
 
+def _approved_identity(ev: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "project": ev["project"],
+        "queue_item": ev["queue_item"],
+        "request": ev["request"],
+        "test": ev["test"],
+        "approval_digest": ev["approval"]["digest"],
+    }
+
+
 def adapt_factory_export(
     export_dir: Path,
     *,
-    request_path: Path | None = None,
+    request_path: Path,
     expected_source_digests: dict[str, str] | None = None,
     allowed_scopes: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Verify a local Factory #110 export directory (result.json + evidence/<sha256>.json).
+    """Verify a local Factory #110 export directory against the caller's original request.json.
 
-    Reads local files only inside export_dir (and optional request_path). Never executes tests.
+    Reads local files only inside export_dir and request_path. Never executes tests.
+    Requires request_path so an export cannot certify itself without the caller's request.
     """
+    if request_path is None:
+        raise ValueError(
+            "Factory adapter requires request_path (an export cannot certify itself without the original request)."
+        )
+    caller_request, _ = load_json_file(request_path, limit=MAX_ENVELOPE_BYTES)
+
     export_dir = Path(export_dir)
     if export_dir.is_symlink() or not export_dir.is_dir():
         raise ValueError("Factory export path must be a non-symlink local directory.")
 
     latest_result, _ = load_json_file(export_dir / "result.json", limit=MAX_ENVELOPE_BYTES, base_dir=export_dir)
-    res_errors = validate_result(latest_result)
-    if res_errors:
-        external_req = load_json_file(request_path, limit=MAX_ENVELOPE_BYTES)[0] if request_path else None
-        if external_req is None:
-            raise ValueError("Factory export result.json is invalid.")
+    if validate_result(latest_result):
         report = check_exchange(
-            external_req,
+            caller_request,
             [AttemptRecord(result=latest_result, receipt=None)],
             expected_source_digests=expected_source_digests,
             allowed_scopes=allowed_scopes,
@@ -405,19 +428,17 @@ def adapt_factory_export(
     if chain[0][0]["attempt"] != 1:
         raise ValueError("Factory evidence chain does not start at attempt 1.")
 
-    # Verify latest result.json matches the latest sealed evidence envelope.
     latest_ev, _, latest_ref = chain[-1]
     expected_latest = _factory_evidence_to_result(latest_ev, latest_ref)
-    notes: list[str] = []
     envelope_diverged = canonical_json(latest_result) != canonical_json(expected_latest)
 
-    if request_path is not None:
-        caller_request, _ = load_json_file(request_path, limit=MAX_ENVELOPE_BYTES)
-    else:
-        caller_request = latest_ev["request"]
-        notes.append(
-            "No separate caller request.json was supplied; verified against the request embedded in the export."
-        )
+    # Check continuity of approved experiment identity across retries (project, queue_item,
+    # test settings including timeout_seconds, approval digest, and request).
+    first_identity = _approved_identity(chain[0][0])
+    inconsistent_indices: list[int] = []
+    for idx, (ev_data, _, _) in enumerate(chain[1:], 2):
+        if _approved_identity(ev_data) != first_identity:
+            inconsistent_indices.append(idx)
 
     records: list[AttemptRecord] = []
     for idx, (ev_data, receipt, ref) in enumerate(chain):
@@ -430,19 +451,25 @@ def adapt_factory_export(
         expected_source_digests=expected_source_digests,
         allowed_scopes=allowed_scopes,
     )
+    for bad_idx in inconsistent_indices:
+        _fail_report(
+            report,
+            "inconsistent_retry_approval",
+            "Retry attempt changed project, queue_item, test settings, or approval digest.",
+            bad_idx,
+        )
     if envelope_diverged:
-        report["findings"].append({
-            "code": "result_evidence_mismatch",
-            "message": "Exported result.json does not match the sealed evidence file.",
-            "attempt_index": len(records),
-        })
-        report["conformant"] = False
-        report["hypothesis_mapping"] = None
+        _fail_report(
+            report,
+            "result_evidence_mismatch",
+            "Exported result.json does not match the sealed evidence file.",
+            len(records),
+        )
     return {
         "mode": "local_export_adapter",
         "adapter": "factory_110",
         "report": report,
-        "adapter_notes": notes,
+        "adapter_notes": [],
     }
 
 

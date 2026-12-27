@@ -719,6 +719,174 @@ def build_vectors() -> list[ConformanceVector]:
         expected_source_digests=PINNED_SOURCES,
     ))
 
+    # 23. Receipt omitting original request binding cannot certify reversed hypotheses
+    req = base_request(request_id="inv-no-req-binding")
+    att_unbound = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "supported",
+            "result_refs": ["rcpt-unbound-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="standalone_v1",
+            receipt_ref="rcpt-unbound-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="counts",
+            request=None,
+            test_digest=PINNED_TEST_DIGEST,
+            scope="team/dock",
+            counts=[1, 2, 2],
+            conditions={"ack_lost": True, "retry_performed": True},
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="standalone_missing_request_binding",
+        category="hypothesis_mapping",
+        description="Receipt omitting the approved request cannot certify hypothesis binding.",
+        request=req,
+        attempts=[att_unbound],
+        expect_conformant=False,
+        expected_codes=("missing_request_binding",),
+    ))
+
+    # 24. Known retry test cannot bypass count/trace decoders using generic conditions
+    req = base_request(request_id="inv-bypass-decoder")
+    att_bypass = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "refuted",
+            "result_refs": ["rcpt-bypass-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="standalone_v1",
+            receipt_ref="rcpt-bypass-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="conditions",
+            request=req,
+            test_digest=PINNED_TEST_DIGEST,
+            scope="team/dock",
+            conditions={
+                "preconditions_met": True,
+                "evidence_complete": True,
+                "observed_condition": "single_save",
+                "ack_lost": False,
+            },
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="retry_bypass_with_conditions_decoder",
+        category="wrong_condition",
+        description="retry_after_ack_loss rejects generic conditions decoder bypass.",
+        request=req,
+        attempts=[att_bypass],
+        expect_conformant=False,
+        expected_codes=("invalid_receipt",),
+    ))
+
+    # 25. Standalone counts receipt without affirmative condition flags is rejected
+    req = base_request(request_id="inv-counts-no-conds")
+    att_no_conds = AttemptRecord(
+        result={
+            "version": 1,
+            "request_id": req["id"],
+            "attempt_id": f"{req['id']}:1",
+            "outcome": "refuted",
+            "result_refs": ["rcpt-no-conds-1"],
+            "limitations": ["synthetic_fixture: Disposable local note only."],
+        },
+        receipt=Receipt(
+            format="standalone_v1",
+            receipt_ref="rcpt-no-conds-1",
+            request_id=req["id"],
+            attempt_id=f"{req['id']}:1",
+            attempt_number=1,
+            previous_ref=None,
+            test_id=req["test_id"],
+            execution="completed",
+            evidence_kind="counts",
+            request=req,
+            test_digest=PINNED_TEST_DIGEST,
+            scope="team/dock",
+            counts=[1, 1, 1],
+            conditions=None,
+        ),
+    )
+    vectors.append(ConformanceVector(
+        name="standalone_counts_missing_conditions",
+        category="wrong_condition",
+        description="Standalone counts receipt without affirmative ack_lost/retry_performed cannot refute.",
+        request=req,
+        attempts=[att_no_conds],
+        expect_conformant=False,
+        expected_codes=("wrong_condition",),
+    ))
+
+    # 26. Extra unverified receipt reference in result_refs is rejected
+    req = base_request(request_id="inv-extra-refs")
+    att_base, _ = make_counts_attempt(req, attempt_number=1, outcome="supported", counts=[1, 2, 2])
+    att_extra = AttemptRecord(
+        result=dict(att_base.result, result_refs=[att_base.result["result_refs"][0], "rcpt-nonexistent"]),
+        receipt=att_base.receipt,
+    )
+    vectors.append(ConformanceVector(
+        name="unverified_extra_result_ref",
+        category="receipt_presence",
+        description="Result carrying an extra unverified receipt reference fails conformance.",
+        request=req,
+        attempts=[att_extra],
+        expect_conformant=False,
+        expected_codes=("unverified_extra_receipt_refs",),
+    ))
+
+    # 27. Valid retry after unmapped observation (missing_data -> decisive_support)
+    req = base_request(
+        request_id="inv-retry-after-unmapped",
+        max_attempts=2,
+        outcome_rules={"duplicate_save": "supported"},
+    )
+    att1, ref1 = make_counts_attempt(
+        req,
+        attempt_number=1,
+        outcome="inconclusive",
+        counts=[1, 1, 1],
+        limitations=["no_rule: Request assigns no meaning to single_save."],
+    )
+    att2, _ = make_counts_attempt(
+        req,
+        attempt_number=2,
+        outcome="supported",
+        counts=[1, 2, 2],
+        previous_ref=ref1,
+    )
+    vectors.append(ConformanceVector(
+        name="valid_retry_after_unmapped_observation",
+        category="valid_retry",
+        description="Retry is allowed after attempt 1 produced an unmapped inconclusive outcome.",
+        request=req,
+        attempts=[att1, att2],
+        expect_conformant=True,
+        expected_evidence_class="decisive_support",
+        expected_negative=False,
+        expected_test_digest=PINNED_TEST_DIGEST,
+        allowed_scopes={"team/dock"},
+    ))
+
     return vectors
 
 
@@ -739,16 +907,33 @@ def run_fixture_suite() -> dict[str, Any]:
         got_codes = [f["code"] for f in report["findings"]]
         matched = report["conformant"] == vec.expect_conformant
         if matched and not vec.expect_conformant:
+            if report["hypothesis_mapping"] is not None:
+                matched = False
             for code in vec.expected_codes:
                 if code not in got_codes:
                     matched = False
                     break
-        if matched and vec.expect_conformant and report["hypothesis_mapping"] is not None:
+            # Every rejected attempt must never be classified as decisive or negative.
+            failed_indices = {
+                f["attempt_index"] for f in report["findings"] if "attempt_index" in f
+            }
+            for att_row in report["attempts"]:
+                if att_row["index"] in failed_indices:
+                    if att_row.get("is_negative_result") is True:
+                        matched = False
+                    if att_row.get("evidence_class") in ("decisive_support", "decisive_refutation"):
+                        matched = False
+        if matched and vec.expect_conformant:
             hm = report["hypothesis_mapping"]
-            if vec.expected_evidence_class is not None and hm["evidence_class"] != vec.expected_evidence_class:
+            if hm is None:
                 matched = False
-            if vec.expected_negative is not None and hm["is_negative_result"] != vec.expected_negative:
-                matched = False
+            else:
+                if vec.expected_evidence_class is not None and hm["evidence_class"] != vec.expected_evidence_class:
+                    matched = False
+                if vec.expected_negative is not None and hm["is_negative_result"] != vec.expected_negative:
+                    matched = False
+                if hm.get("decision_change_authorized") is not False:
+                    matched = False
 
         if not matched:
             all_passed = False

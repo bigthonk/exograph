@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 from typing import Any
 
 MAX_ENVELOPE_BYTES = 64 * 1024
@@ -96,43 +97,123 @@ def parse_json_bytes(raw: bytes) -> Any:
         raise ValueError(f"invalid JSON: {exc}") from None
 
 
+def _open_dir_nofollow(path_or_part: str | Path, dir_fd: int | None = None) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    if dir_fd is None:
+        return os.open(path_or_part, flags)
+    return os.open(path_or_part, flags, dir_fd=dir_fd)
+
+
+def _open_file_nofollow_nonblock(name: str, dir_fd: int) -> int:
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    return os.open(name, flags, dir_fd=dir_fd)
+
+
+def _resolve_walk_start(path: Path, label: str) -> tuple[int, tuple[str, ...]]:
+    """Open the starting directory safely and return (dir_fd, remaining_parts)."""
+    if path.is_absolute():
+        raw_tmp = Path(tempfile.gettempdir())
+        real_tmp = Path(os.path.realpath(raw_tmp))
+        if raw_tmp != real_tmp:
+            try:
+                rel_tmp = path.relative_to(raw_tmp)
+                return _open_dir_nofollow(real_tmp), rel_tmp.parts
+            except ValueError:
+                pass
+        return _open_dir_nofollow(path.anchor or os.sep), path.parts[1:]
+    return _open_dir_nofollow("."), path.parts
+
+
+def _open_dir_safe(directory: Path) -> int:
+    """Open a directory descriptor-by-descriptor without following any symlink component."""
+    directory = Path(directory)
+    label = directory.name or "directory"
+    try:
+        cur_fd, parts = _resolve_walk_start(directory, label)
+    except OSError:
+        raise ValueError(f"cannot open directory safely: {label}") from None
+    if any(p in ("", ".", "..") for p in parts):
+        os.close(cur_fd)
+        raise ValueError(f"invalid directory path: {label}")
+    try:
+        for part in parts:
+            try:
+                next_fd = _open_dir_nofollow(part, dir_fd=cur_fd)
+            except OSError:
+                raise ValueError(f"refusing symlink or inaccessible directory: {label}") from None
+            os.close(cur_fd)
+            cur_fd = next_fd
+    except BaseException:
+        os.close(cur_fd)
+        raise
+    return cur_fd
+
+
+def _walk_and_open_regular(path: Path, base_dir: Path | None) -> int:
+    """Traverse components descriptor-by-descriptor without following symlinks or blocking on FIFOs."""
+    path = Path(path)
+    label = path.name or "path"
+
+    if base_dir is not None:
+        base_path = Path(base_dir)
+        try:
+            rel = path.relative_to(base_path)
+        except ValueError:
+            raise ValueError(f"path escapes boundary: {label}") from None
+        parts = rel.parts
+        if not parts or any(p in ("", ".", "..") for p in parts):
+            raise ValueError(f"invalid relative path: {label}")
+        cur_fd = _open_dir_safe(base_path)
+    else:
+        try:
+            cur_fd, parts = _resolve_walk_start(path, label)
+        except OSError:
+            raise ValueError(f"cannot open path safely: {label}") from None
+        if not parts or any(p in ("", ".", "..") for p in parts):
+            os.close(cur_fd)
+            raise ValueError(f"invalid path: {label}")
+
+    try:
+        for part in parts[:-1]:
+            try:
+                next_fd = _open_dir_nofollow(part, dir_fd=cur_fd)
+            except OSError:
+                raise ValueError(f"refusing symlink or inaccessible parent for: {label}") from None
+            os.close(cur_fd)
+            cur_fd = next_fd
+
+        try:
+            fd = _open_file_nofollow_nonblock(parts[-1], dir_fd=cur_fd)
+        except OSError:
+            raise ValueError(f"cannot open file safely (missing or symlink): {label}") from None
+    finally:
+        os.close(cur_fd)
+
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            raise ValueError(f"not a regular file: {label}")
+    except OSError:
+        os.close(fd)
+        raise ValueError(f"cannot stat file: {label}") from None
+
+    return fd
+
+
 def read_safe_file(
     path: Path,
     limit: int = MAX_ENVELOPE_BYTES,
     base_dir: Path | None = None,
 ) -> bytes:
-    """Read a regular local file within size and directory bounds, refusing symlinks."""
+    """Read a regular local file within size and directory bounds, refusing symlinks and FIFOs."""
     path = Path(path)
-    if base_dir is not None:
-        base_path = Path(base_dir)
-        if base_path.is_symlink():
-            raise ValueError("base directory must not be a symlink")
-        base_resolved = base_path.resolve()
-        try:
-            rel = path.relative_to(base_path)
-        except ValueError:
-            raise ValueError(f"path escapes boundary: {path.name}") from None
-        current = base_path
-        for part in rel.parts:
-            current = current / part
-            if current.is_symlink():
-                raise ValueError(f"refusing symlink: {path.name}")
-        target_resolved = path.resolve()
-        if not target_resolved.is_relative_to(base_resolved):
-            raise ValueError(f"path escapes boundary: {path.name}")
-    elif path.is_symlink():
-        raise ValueError(f"refusing symlink: {path.name}")
-
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = _walk_and_open_regular(path, base_dir=base_dir)
     try:
-        fd = os.open(path, flags)
-    except OSError:
-        raise ValueError(f"cannot open file: {path.name}") from None
-
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f"not a regular file: {path.name}")
         with os.fdopen(fd, "rb") as handle:
             fd = -1
             data = handle.read(limit + 1)

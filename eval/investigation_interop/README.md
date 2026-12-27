@@ -8,8 +8,9 @@ run a different test, miss the experimental fault, invert the hypotheses, repeat
 or present missing data as a negative result.
 
 This directory is a standalone, read-only conformance suite for the documented v1 exchange.
-It uses only the Python 3.9+ standard library and public synthetic vectors independent of
-both implementations. It never executes a test named in untrusted input.
+The conformance suite, CLI checks, and export adapters use only the Python 3.9+ standard
+library and public synthetic vectors independent of both implementations. They never execute
+a test named in untrusted input.
 
 ## Run it
 
@@ -55,6 +56,7 @@ python3 -B eval/investigation_interop/run.py adapt --format exograph \
   --allowed-scope team/dock
 
 # Factory #110 export directory (result.json + evidence/<sha256>.json)
+# --request is required so an export cannot certify itself without the caller's original request.
 python3 -B eval/investigation_interop/run.py adapt --format factory \
   --export-dir OUT \
   --request WORK/request.json \
@@ -66,7 +68,8 @@ python3 -B eval/investigation_interop/run.py adapt --format factory \
 Fixture conformance (`"mode": "fixture_conformance"`) and end-to-end execution
 (`"mode": "end_to_end_execution"`) are always reported under separate labels. To run the
 local `examples/investigations/` cycle against a freshly built portable Exograph binary in
-an isolated temporary `HOME` and verify its exported files through the Exograph adapter:
+an isolated temporary `HOME` and verify its exported files through the Exograph adapter
+(requires Python 3.11+ on Linux, Git, and Cargo, matching `examples/investigations/README.md`):
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
@@ -151,9 +154,10 @@ Five divergences prevent direct cross-consumption without an adapter (also avail
   produced the export. Receive exports over a trusted channel.
 - An Exograph `#915` ledger records counts rather than a raw event trace, so verifying the
   dropped-reply precondition for `#915` still depends on trusting the local binary/executor.
-- Standalone `check --receipt-dir` looks up `sha256:<hex>.json` for content-addressed
-  standalone receipts (which omit `receipt_ref` so the file hash matches `result_refs[0]`).
-  Use `adapt --format factory` for Factory's sealed `evidence/<sha256>.json` layout.
+- Standalone `check --receipt-dir` looks up `<hex>.json` for a `sha256:<hex>` reference on
+  content-addressed standalone receipts (which omit `receipt_ref` so the file hash matches
+  `result_refs[0]`). Use `adapt --format factory` for Factory's sealed
+  `evidence/<sha256>.json` layout.
 - Only `retry_after_ack_loss` has built-in count and trace decoders; other test IDs use the
   generic `conditions` receipt kind (`preconditions_met`, `evidence_complete`,
   `observed_condition`).

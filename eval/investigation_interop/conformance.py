@@ -2,10 +2,11 @@
 
 Verifies that a returned result actually answers the original request:
 - Identifiers match across request, result envelope, attempt chain, and supporting receipt.
-- Hypothesis mapping and outcome rules match the original request and recomputed observation.
+- Every receipt binds back to the exact original request (including ordered hypotheses and rules).
+- Permitted evidence decoders are selected by test_id and receipt provenance.
 - Experimental preconditions were met (missing/inconclusive evidence is never treated as refuted).
 - Test identity and digests did not silently change.
-- Access scope boundaries are respected and no untrusted test is ever executed.
+- Access scope boundaries stop processing immediately and redact disallowed evidence.
 """
 
 from __future__ import annotations
@@ -50,9 +51,12 @@ FACTORY_RETRY_COPIES: dict[str, int] = {
     "duplicate_save": 2,
 }
 
+# Required fields for standalone receipts. `request` is mandatory so a receipt cannot
+# bypass hypothesis-order and outcome-rule binding by omitting the original request.
 STANDALONE_RECEIPT_FIELDS = frozenset({
     "version",
     "request_id",
+    "request",
     "attempt_id",
     "attempt_number",
     "previous_ref",
@@ -63,7 +67,6 @@ STANDALONE_RECEIPT_FIELDS = frozenset({
 })
 STANDALONE_OPTIONAL_FIELDS = frozenset({
     "receipt_ref",
-    "request",
     "hypotheses",
     "target_hypothesis",
     "outcome_rules",
@@ -75,6 +78,17 @@ STANDALONE_OPTIONAL_FIELDS = frozenset({
     "conditions",
     "trace",
     "saved",
+})
+
+GENERIC_CONDITIONS_KEYS = frozenset({
+    "preconditions_met",
+    "evidence_complete",
+    "observed_condition",
+})
+COUNTS_CONDITIONS_KEYS = frozenset({
+    "ack_lost",
+    "retry_performed",
+    "same_checksum_retry",
 })
 
 
@@ -140,8 +154,11 @@ def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Rec
         receipt_ref = expected_ref
     else:
         raise ValueError("receipt missing fields: receipt_ref")
+
     if not is_id(data["request_id"]):
         raise ValueError("receipt request_id is invalid")
+    if type(data["request"]) is not dict:
+        raise ValueError("receipt request snapshot must be a JSON object")
     if not is_id(data["attempt_id"]):
         raise ValueError("receipt attempt_id is invalid")
     if not (type(data["attempt_number"]) is int and data["attempt_number"] >= 1):
@@ -196,10 +213,6 @@ def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Rec
     if claimed_obs is not None and not is_id(claimed_obs):
         raise ValueError("receipt claimed_observation must be null or an identifier")
 
-    request_snap = data.get("request")
-    if request_snap is not None and type(request_snap) is not dict:
-        raise ValueError("receipt request snapshot must be a JSON object")
-
     counts = data.get("counts")
     if counts is not None and type(counts) is not list:
         raise ValueError("receipt counts must be an array or null")
@@ -227,7 +240,7 @@ def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Rec
         execution=data["execution"],
         evidence_kind=data["evidence_kind"],
         raw_bytes=raw,
-        request=request_snap,
+        request=data["request"],
         hypotheses=hypotheses,
         target_hypothesis=target_hypothesis,
         outcome_rules=outcome_rules,
@@ -241,6 +254,17 @@ def parse_standalone_receipt(raw: bytes, expected_ref: str | None = None) -> Rec
         trace=trace,
         saved=saved,
     )
+
+
+def _allowed_evidence_kinds(receipt_format: str, test_id: str) -> tuple[str, ...]:
+    """Select permitted evidence decoders by test_id and receipt provenance."""
+    if receipt_format == "exograph_ledger_v1":
+        return ("counts",)
+    if receipt_format == "factory_evidence_v1":
+        return ("factory_trace",)
+    if test_id == "retry_after_ack_loss":
+        return ("counts", "factory_trace")
+    return ("conditions",)
 
 
 def _tokenize_factory_trace(trace: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any] | None]:
@@ -270,7 +294,6 @@ def _tokenize_factory_trace(trace: list[dict[str, Any]]) -> tuple[list[str], dic
         token_map[canonical_json({"event": "read", "records": n})] = f"R{n}"
 
     tokens = [token_map.get(canonical_json(row), "?") for row in trace]
-    # Preserve the decision key check for saved records.
     return tokens, {"decision_key": decision_key}
 
 
@@ -285,8 +308,17 @@ def recompute_observation(
     - "execution_failed": execution != "completed"
     - "wrong_condition": required experimental condition was not established
     - "inconclusive_evidence": evidence is missing or inconsistent
-    - "invalid_receipt": structural corruption in the receipt payload
+    - "invalid_receipt": structural corruption or disallowed decoder for test_id
     """
+    allowed_kinds = _allowed_evidence_kinds(receipt.format, test_id)
+    if receipt.evidence_kind not in allowed_kinds:
+        return (
+            None,
+            "invalid_receipt",
+            f"evidence_kind {receipt.evidence_kind!r} is not permitted for test {test_id!r} "
+            f"under format {receipt.format!r}.",
+        )
+
     if receipt.execution != "completed":
         if (
             receipt.evidence_kind == "factory_trace"
@@ -309,8 +341,30 @@ def recompute_observation(
         ):
             return None, "invalid_receipt", "Counts evidence must be a 3-element array of non-negative integers or null."
 
-        conds = receipt.conditions or {}
-        for key in ("ack_lost", "retry_performed", "same_checksum_retry"):
+        if receipt.format == "exograph_ledger_v1":
+            # Documented exception: Exograph #915's local ledger stores only counts and relies
+            # on the trusted local executor for the discarded-reply precondition.
+            conds = receipt.conditions or {}
+        else:
+            # Standalone counts receipts must affirmatively record boolean preconditions.
+            conds = receipt.conditions
+            if type(conds) is not dict:
+                return (
+                    None,
+                    "wrong_condition",
+                    "Standalone counts receipt must affirmatively record experimental conditions.",
+                )
+            extra_keys = set(conds) - COUNTS_CONDITIONS_KEYS
+            if extra_keys:
+                return None, "invalid_receipt", f"Unknown condition keys: {', '.join(sorted(extra_keys))}."
+            if "ack_lost" not in conds or "retry_performed" not in conds:
+                return (
+                    None,
+                    "wrong_condition",
+                    "Standalone counts receipt must explicitly record boolean ack_lost and retry_performed.",
+                )
+
+        for key in COUNTS_CONDITIONS_KEYS:
             if key in conds and type(conds[key]) is not bool:
                 return None, "invalid_receipt", f"Condition flag {key!r} must be a boolean."
         if conds.get("ack_lost") is False:
@@ -321,7 +375,7 @@ def recompute_observation(
             return None, "wrong_condition", "Retry reused the original checksum instead of testing the requested condition."
 
         if test_id != "retry_after_ack_loss":
-            return None, "inconclusive_evidence", f"No count-based observation decoder for test {test_id!r}."
+            return None, "invalid_receipt", f"No count-based observation decoder for test {test_id!r}."
 
         if counts == [1, 2, 2]:
             return "duplicate_save", None, None
@@ -333,7 +387,7 @@ def recompute_observation(
 
     if receipt.evidence_kind == "factory_trace":
         if test_id != "retry_after_ack_loss":
-            return None, "inconclusive_evidence", f"No trace decoder for test {test_id!r}."
+            return None, "invalid_receipt", f"No trace decoder for test {test_id!r}."
         if receipt.trace is None:
             return None, "inconclusive_evidence", "Trace is missing from the receipt."
         tokens, meta = _tokenize_factory_trace(receipt.trace)
@@ -359,17 +413,21 @@ def recompute_observation(
 
     if receipt.evidence_kind == "conditions":
         conds = receipt.conditions
-        if type(conds) is not dict:
-            return None, "invalid_receipt", "Conditions receipt must provide a conditions object."
-        pre_met = conds.get("preconditions_met")
-        complete = conds.get("evidence_complete")
+        if type(conds) is not dict or set(conds) != GENERIC_CONDITIONS_KEYS:
+            return (
+                None,
+                "invalid_receipt",
+                "Generic conditions receipt must provide exactly preconditions_met, evidence_complete, and observed_condition.",
+            )
+        pre_met = conds["preconditions_met"]
+        complete = conds["evidence_complete"]
         if type(pre_met) is not bool or type(complete) is not bool:
             return None, "invalid_receipt", "preconditions_met and evidence_complete must be booleans."
         if not pre_met:
             return None, "wrong_condition", "Required experimental preconditions were not met."
         if not complete:
             return None, "inconclusive_evidence", "Supporting evidence is incomplete."
-        obs = conds.get("observed_condition")
+        obs = conds["observed_condition"]
         if obs is None:
             return None, "inconclusive_evidence", "No decisive condition was observed."
         if not is_id(obs):
@@ -392,54 +450,61 @@ def _check_request_snapshot(
     findings: list[dict[str, Any]],
     attempt_idx: int,
 ) -> None:
-    """Compare receipt's embedded request/hypotheses/rules against the original request."""
+    """Require and verify exact binding between receipt and the original request."""
     snap = receipt.request
-    if snap is not None:
+    if snap is None:
+        _add(
+            findings,
+            "missing_request_binding",
+            "Receipt must bind to the original approved request (hypotheses and outcome_rules).",
+            attempt_idx,
+        )
+    else:
         snap_errors = validate_request(snap)
         if snap_errors:
             _add(findings, "invalid_receipt", "Receipt embeds an invalid request snapshot.", attempt_idx)
-            return
-        if snap["id"] != request["id"]:
-            _add(
-                findings,
-                "receipt_request_mismatch",
-                "Receipt embeds a different request id than the original request.",
-                attempt_idx,
-            )
-        if snap["test_id"] != request["test_id"]:
-            _add(
-                findings,
-                "changed_test",
-                "Receipt ran a different test_id than the original request.",
-                attempt_idx,
-            )
-        if snap["hypotheses"] != request["hypotheses"]:
-            _add(
-                findings,
-                "hypothesis_mapping_mismatch",
-                "Receipt hypotheses differ in content or order from the original request.",
-                attempt_idx,
-            )
-        if snap["outcome_rules"] != request["outcome_rules"]:
-            _add(
-                findings,
-                "outcome_rule_mismatch",
-                "Receipt outcome_rules differ from the original request.",
-                attempt_idx,
-            )
-        if (
-            snap["id"] == request["id"]
-            and snap["test_id"] == request["test_id"]
-            and snap["hypotheses"] == request["hypotheses"]
-            and snap["outcome_rules"] == request["outcome_rules"]
-            and canonical_json(snap) != canonical_json(request)
-        ):
-            _add(
-                findings,
-                "receipt_request_mismatch",
-                "Receipt request content (question, refs, or max_attempts) differs from the original request.",
-                attempt_idx,
-            )
+        else:
+            if snap["id"] != request["id"]:
+                _add(
+                    findings,
+                    "receipt_request_mismatch",
+                    "Receipt embeds a different request id than the original request.",
+                    attempt_idx,
+                )
+            if snap["test_id"] != request["test_id"]:
+                _add(
+                    findings,
+                    "changed_test",
+                    "Receipt ran a different test_id than the original request.",
+                    attempt_idx,
+                )
+            if snap["hypotheses"] != request["hypotheses"]:
+                _add(
+                    findings,
+                    "hypothesis_mapping_mismatch",
+                    "Receipt hypotheses differ in content or order from the original request.",
+                    attempt_idx,
+                )
+            if snap["outcome_rules"] != request["outcome_rules"]:
+                _add(
+                    findings,
+                    "outcome_rule_mismatch",
+                    "Receipt outcome_rules differ from the original request.",
+                    attempt_idx,
+                )
+            if (
+                snap["id"] == request["id"]
+                and snap["test_id"] == request["test_id"]
+                and snap["hypotheses"] == request["hypotheses"]
+                and snap["outcome_rules"] == request["outcome_rules"]
+                and canonical_json(snap) != canonical_json(request)
+            ):
+                _add(
+                    findings,
+                    "receipt_request_mismatch",
+                    "Receipt request content (question, refs, or max_attempts) differs from the original request.",
+                    attempt_idx,
+                )
 
     if receipt.hypotheses is not None and receipt.hypotheses != request["hypotheses"]:
         _add(
@@ -560,13 +625,19 @@ def check_exchange(
     last_mapping: dict[str, Any] | None = None
 
     for idx, entry in enumerate(attempts, 1):
+        findings_before = len(findings)
         res = entry.result
         rcpt = entry.receipt
         res_errors = validate_result(res)
         if res_errors:
             for err in res_errors:
                 _add(findings, err["code"], f"{err['field']}: {err['message']}", idx)
-            attempt_summaries.append({"index": idx, "valid_envelope": False})
+            attempt_summaries.append({
+                "index": idx,
+                "valid_envelope": False,
+                "evidence_class": "rejected",
+                "is_negative_result": False,
+            })
             continue
 
         # 1. Request and attempt identifier correlation.
@@ -630,17 +701,26 @@ def check_exchange(
                 idx,
             )
 
-        primary_ref = res["result_refs"][0]
-        if primary_ref in seen_receipt_refs:
+        # Reject extra unverified receipt references and track duplicates across all refs.
+        if len(res["result_refs"]) != 1:
             _add(
                 findings,
-                "duplicate_attempt",
-                f"Receipt reference {primary_ref!r} is reused across multiple attempts.",
+                "unverified_extra_receipt_refs",
+                "Each attempt must reference exactly one verifiable supporting receipt.",
                 idx,
             )
-        seen_receipt_refs.add(primary_ref)
+        for ref_item in res["result_refs"]:
+            if ref_item in seen_receipt_refs:
+                _add(
+                    findings,
+                    "duplicate_attempt",
+                    f"Receipt reference {ref_item!r} is reused across multiple attempts.",
+                    idx,
+                )
+            seen_receipt_refs.add(ref_item)
+        primary_ref = res["result_refs"][0]
 
-        # 2. Supporting receipt presence and integrity.
+        # 2. Supporting receipt presence.
         if rcpt is None:
             _add(
                 findings,
@@ -652,6 +732,9 @@ def check_exchange(
                 "index": idx,
                 "attempt_id": attempt_id,
                 "outcome": res["outcome"],
+                "recomputed_observation": None,
+                "evidence_class": "rejected",
+                "is_negative_result": False,
                 "receipt_present": False,
             })
             prev_receipt_ref = primary_ref
@@ -659,6 +742,29 @@ def check_exchange(
                 prev_conclusive = True
             continue
 
+        # 3. Access scope boundary check BEFORE inspecting or reporting receipt evidence.
+        if allowed_scopes is not None:
+            if rcpt.scope is None or rcpt.scope not in allowed_scopes:
+                _add(
+                    findings,
+                    "scope_boundary_violation",
+                    "Receipt scope is missing or outside the allowed access boundary; evidence redacted.",
+                    idx,
+                )
+                attempt_summaries.append({
+                    "index": idx,
+                    "attempt_id": attempt_id,
+                    "outcome": None,
+                    "recomputed_observation": None,
+                    "evidence_class": "redacted",
+                    "is_negative_result": False,
+                    "receipt_present": True,
+                    "redacted": True,
+                })
+                prev_receipt_ref = primary_ref
+                continue
+
+        # 4. Receipt reference, digest, and chain integrity.
         if rcpt.receipt_ref != primary_ref:
             _add(
                 findings,
@@ -719,24 +825,7 @@ def check_exchange(
                     idx,
                 )
 
-        # 3. Access scope boundary check.
-        if allowed_scopes is not None:
-            if rcpt.scope is None:
-                _add(
-                    findings,
-                    "scope_boundary_violation",
-                    "Receipt omits scope while an allowed-scope boundary is enforced.",
-                    idx,
-                )
-            elif rcpt.scope not in allowed_scopes:
-                _add(
-                    findings,
-                    "scope_boundary_violation",
-                    f"Receipt scope {rcpt.scope!r} is outside the allowed boundary.",
-                    idx,
-                )
-
-        # 4. Request snapshot, hypothesis mapping, and test identity checks.
+        # 5. Request snapshot, hypothesis mapping, and test identity checks.
         _check_request_snapshot(request, rcpt, findings, idx)
 
         if rcpt.test_id != request["test_id"]:
@@ -779,12 +868,14 @@ def check_exchange(
         elif rcpt.subject is not None:
             baseline_subject = rcpt.subject
 
-        # 5. Recompute observation and verify outcome rules + missing-data distinction.
+        # 6. Recompute observation and verify outcome rules + missing-data distinction.
         recomputed_obs, gap_kind, gap_detail = recompute_observation(rcpt, request["test_id"])
+        verified_outcome: str | None = None
 
         if gap_kind == "invalid_receipt":
             _add(findings, "invalid_receipt", gap_detail or "Receipt payload is structurally invalid.", idx)
         elif gap_kind == "execution_failed":
+            verified_outcome = "failed"
             if res["outcome"] != "failed":
                 _add(
                     findings,
@@ -800,6 +891,7 @@ def check_exchange(
                     idx,
                 )
         elif recomputed_obs is None:
+            verified_outcome = "inconclusive"
             if res["outcome"] in ("supported", "refuted"):
                 code = "wrong_condition" if gap_kind == "wrong_condition" else "inconclusive_claimed_decisive"
                 _add(
@@ -839,6 +931,7 @@ def check_exchange(
                     idx,
                 )
             expected_outcome = request["outcome_rules"].get(recomputed_obs, "inconclusive")
+            verified_outcome = expected_outcome
             if res["outcome"] != expected_outcome:
                 _add(
                     findings,
@@ -854,21 +947,36 @@ def check_exchange(
                     idx,
                 )
 
-        mapping = _classify_outcome(res["outcome"], request, recomputed_obs)
-        last_mapping = mapping
-        attempt_summaries.append({
-            "index": idx,
-            "attempt_id": attempt_id,
-            "outcome": res["outcome"],
-            "recomputed_observation": recomputed_obs,
-            "evidence_class": mapping["evidence_class"],
-            "is_negative_result": mapping["is_negative_result"],
-            "receipt_present": True,
-            "receipt_format": rcpt.format,
-        })
+        attempt_failed = len(findings) > findings_before
+        if attempt_failed or verified_outcome is None:
+            attempt_summaries.append({
+                "index": idx,
+                "attempt_id": attempt_id,
+                "outcome": res["outcome"],
+                "recomputed_observation": recomputed_obs,
+                "evidence_class": "rejected",
+                "is_negative_result": False,
+                "receipt_present": True,
+                "receipt_format": rcpt.format,
+            })
+        else:
+            mapping = _classify_outcome(verified_outcome, request, recomputed_obs)
+            last_mapping = mapping
+            attempt_summaries.append({
+                "index": idx,
+                "attempt_id": attempt_id,
+                "outcome": verified_outcome,
+                "recomputed_observation": recomputed_obs,
+                "evidence_class": mapping["evidence_class"],
+                "is_negative_result": mapping["is_negative_result"],
+                "receipt_present": True,
+                "receipt_format": rcpt.format,
+            })
 
         prev_receipt_ref = primary_ref
-        if recomputed_obs is not None or res["outcome"] in ("supported", "refuted"):
+        # Retry eligibility depends on the verified outcome: inconclusive/failed (including
+        # unmapped observations classified as missing_data) remains eligible for retry.
+        if verified_outcome in ("supported", "refuted"):
             prev_conclusive = True
 
     return {
