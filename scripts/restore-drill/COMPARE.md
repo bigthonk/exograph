@@ -53,8 +53,8 @@ row. Use the numbers to look up the detailed records in the two answers.
 | Classification | Manual review |
 | --- | --- |
 | `shared_history` | The write ID, recorded author and ordered observation bodies agree. Check the common backup to confirm where they diverged. |
-| `independent_attempt` | A write seen on one side has at least one matching line under another ID opposite. Keep both receipts and check whether a retry was intentional. |
-| `one_sided` | No corresponding ID or matching body appears opposite. Check the other copy and baseline for edits or loss. |
+| `independent_attempt` | Each side has a different, unshared write with at least one matching line. Keep both receipts and check whether a retry was intentional. |
+| `one_sided` | A write appears on only one side. Any matching lines opposite belong to shared history. Check the other copy and baseline for edits or loss. |
 | `conflicting_attribution` | A write ID has inconsistent authors or surviving batches, or the same body has incompatible recorded authors. Inspect the records before trusting either attribution. |
 | `incomplete_lineage` | An ID or recorded author needed for comparison is unavailable. Recover a fuller copy before drawing conclusions. |
 

@@ -39,6 +39,13 @@ class Comparison(unittest.TestCase):
             cls.receipts.append(receipt)
             fixture.sync(binary, root)
             cls.reads.append(fixture.call(binary, root, "read", detail, "bob"))
+        repeated = home / "repeated"
+        fixture.backup(root, repeated)
+        fixture.rebuild(binary, repeated, head)
+        fixture.call(binary, repeated, "note_append", dict(
+            fixture.SHARED, expected_checksum=receipt["checksum"], observations=[fact]))
+        fixture.sync(binary, repeated)
+        cls.repeated = fixture.call(binary, repeated, "read", detail, "bob")
         # Bob cannot read the private source. Retain only his error response.
         cls.denied = fixture.call(binary, root, "read", fixture.PRIVATE, "bob", missing=True)
         fixture.log_file(root, "org", receipt["write_id"]).unlink()
@@ -59,7 +66,8 @@ class Comparison(unittest.TestCase):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(proc.returncode, status, proc)
         self.assertFalse(proc.stderr)
-        for secret in ("trial", "timing", "alice", "scout", "timer", "person", "org",
+        for secret in ("trial", "timing", "alice", "scout", "timer", "Check the", "earlier",
+                       "person", "org",
                        self.shared["write_id"], self.receipts[0]["write_id"], str(self.home)):
             self.assertNotIn(secret.encode(), proc.stdout)
         return json.loads(proc.stdout)
@@ -93,6 +101,15 @@ class Comparison(unittest.TestCase):
         self.assertNotEqual(self.left["loc"]["checksum"], self.right["loc"]["checksum"])
         self.assertEqual([w["classification"] for w in self.check()["preview"]],
                          ["shared_history", "one_sided"])
+
+    def test_one_sided_repeat_of_a_copied_batch(self):
+        self.left = self.repeated
+        self.assertEqual(self.left["lines"][-1]["loc"]["line_id"],
+                         self.right["lines"][-1]["loc"]["line_id"])
+        for _ in range(2):
+            self.assertEqual([w["classification"] for w in self.check()["preview"]],
+                             ["shared_history", "shared_history", "one_sided"])
+            self.left, self.right = self.right, self.left
 
     def test_shared_and_independent_occurrences_of_the_same_line(self):
         # Each occurrence now has a separate ID. The common one moved.
@@ -134,6 +151,10 @@ class Comparison(unittest.TestCase):
 
     def test_partial_batch_and_missing_id(self):
         self.right["lines"][1]["write_id"] = self.receipts[0]["write_id"]
+        self.assertEqual(self.check()["preview"][1]["classification"], "conflicting_attribution")
+        # The other ID still excludes this occurrence from the first batch,
+        # even if its own attribution is incomplete.
+        self.right["lines"][2]["author"]["origin"] = "implicit"
         self.assertEqual(self.check()["preview"][1]["classification"], "conflicting_attribution")
         del self.right["lines"][2]["write_id"]
         self.assertEqual(self.check()["preview"][1]["classification"], "incomplete_lineage")

@@ -98,7 +98,7 @@ def positions(rows):
     return {side: [row.number for row in rows if row.side == side] for side in ("left", "right")}
 
 
-def classify(rows, by_body):
+def classify_write(rows, by_body):
     if any(not row.write or not row.author for row in rows):
         return "incomplete_lineage"
     author = rows[0].author
@@ -116,12 +116,20 @@ def classify(rows, by_body):
         if any(not peer.write for peer in peers):
             return "incomplete_lineage"
         return "conflicting_attribution"
-    if left and right:
-        return "shared_history"
-    opposite = [peer for peer in peers if peer.side != rows[0].side]
-    if any(not peer.write or not peer.author for peer in opposite):
+    return "shared_history" if left and right else "one_sided"
+
+
+def classify_attempt(rows, by_body, writes):
+    # Only two unmatched writes can establish separate attempts. A match
+    # already present in both copies may predate either client's new work.
+    opposite = {writes.get(peer.write, "incomplete_lineage")
+                for body in {row.body for row in rows}
+                for peer in by_body[body] if peer.side != rows[0].side}
+    if "one_sided" in opposite:
+        return "independent_attempt"
+    if opposite - {"shared_history"}:
         return "incomplete_lineage"
-    return "independent_attempt" if opposite else "one_sided"
+    return "one_sided"
 
 
 def compare(left, right):
@@ -136,8 +144,13 @@ def compare(left, right):
         # A missing ID never groups two occurrences, even in the same note.
         by_write[row.write or (row.side, row.number)].append(row)
         by_body[row.body].append(row)
-    preview = [dict(positions(rows), classification=classify(rows, by_body))
-               for rows in by_write.values()]
+    writes = {key: classify_write(rows, by_body) for key, rows in by_write.items()}
+    preview = []
+    for key, rows in by_write.items():
+        result = writes[key]
+        if result == "one_sided":
+            result = classify_attempt(rows, by_body, writes)
+        preview.append(dict(positions(rows), classification=result))
     matches = [positions(rows) for rows in by_body.values() if len(rows) > 1]
     return {"preview": preview, "matching_lines": matches}
 
