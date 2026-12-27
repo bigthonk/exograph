@@ -340,6 +340,62 @@ describe('palette citations', () => {
     );
   });
 
+  it.each([2, 3, 4, 5])(
+    'shows decisions around a shared fact across a split after line %i',
+    async (split) => {
+      const text = [
+        '# Flexible location',
+        '- [decision] Three days',
+        '- [fact] Reviewed weekly',
+        '- [fact] Applies to staff',
+        '- [decision] Book by Friday',
+      ];
+      const client = fakeClient();
+      const page = (start: number, end: number) => ({
+        loc: { ...loc, lines: [start, end] },
+        text: text.slice(start - 1, end).join('\n'),
+        lines: ['99bba4ed0de2', sharedId, '111111111111', '222222222222']
+          .map((id, i) => ({
+            ...NOTE.line,
+            category: i === 0 || i === 3 ? 'decision' : 'fact',
+            loc: { ...loc, line_id: id, lines: [i + 2, i + 2] },
+          }))
+          .slice(Math.max(0, start - 2), end - 1),
+        truncated: end < text.length,
+        ...(end < text.length ? { next: [end + 1, text.length] } : {}),
+      });
+      client.call = (_, args) =>
+        Promise.resolve(('lines' in args ? page(split + 1, text.length) : page(1, split)) as never);
+      const result = await resolveCitation(
+        client,
+        session,
+        {
+          note: 'Flexible location',
+          vault: undefined,
+          line: sharedId,
+          choice: { vault: loc.vault, note: loc.note },
+        },
+        new AbortController().signal,
+      );
+      expect('found' in result && result.preview).toMatch(
+        /Reviewed weekly.*Three days.*Applies to staff.*Book by Friday/s,
+      );
+    },
+  );
+
+  it('opens a unique title without depending on observation metadata', async () => {
+    const { dialog } = await paste(
+      '[[Flexible location]]',
+      fakeClient(
+        {
+          read: { ...answer, lines: [{ ...NOTE.line, loc }] },
+        },
+        session,
+      ),
+    );
+    await dialog.findByRole('option', { name: /Open exact note/ });
+  });
+
   it.each(['revoked', 'changed'])(
     'drops a %s preview on Enter without opening another vault',
     async (change) => {

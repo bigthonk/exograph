@@ -21,14 +21,16 @@ This leaves questions like “who wrote README.md” in general search.
 1. Paste a reference such as `[[Flexible location#^974d9ed39090]]`. If several
    notes match, use the arrow keys to choose a vault and path. Enter on the
    instructions does nothing. Enter on **Preview** checks just that note.
-2. Compare the cited line and its number with the nearest nonblank lines above
-   and below it in the same read span. Two vaults can share the exact line but
-   make different decisions beside it. Without an ID, the preview shows the
-   first observation if one was read.
+2. Compare the cited line with the nearest nonblank line above and below it.
+   For a duplicate, the preview also looks for the closest `[decision]` or
+   `[supersedes]` observation on each side, even across read spans. These are
+   nearby statements and may concern a different topic. Without an ID, the
+   preview starts at the first observation if one was read.
 3. Choose **Check another note with this name** to compare another result, or
    press Enter on **Open exact line** or **Open exact note** to open this one.
    A fresh read checks access, the match and the note version. If the note
-   changed, preview it again before opening.
+   changed, choose **Check another note with this name** and select the same
+   path again, or clear the field and paste the citation again.
 
 A title alone cannot identify the sender's vault. When in doubt, ask for the
 full vault and path. The server gives paths priority over titles and may report
@@ -40,8 +42,9 @@ It opens the cited line even if another line replaced it. Identical lines share
 an ID. The Inspector selects the first. **No exact match** means the title
 differed or the note has no such observation. Files in `sources/` have no
 observation IDs. Omit the anchor to open one. **Could not verify** includes
-unavailable notes, lost access, changed previews, incomplete replies and checks that would take
-more than 25 read requests. It says nothing about whether a private note exists.
+unavailable notes, lost access, changed previews, incomplete replies and checks
+that would take more than 25 read requests, including the search for a nearby
+decision. It says nothing about whether a private note exists.
 
 Use ordinary words or search facets for general search. The palette does not
 follow URLs, expand aliases or run pasted code. Previews leave the current page

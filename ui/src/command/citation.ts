@@ -79,18 +79,24 @@ function inScope(loc: NoteLoc, citation: Citation, session: Session): boolean {
 }
 
 // Identical observations share an ID, even when the surrounding decisions
-// differ. Keep the nearest nonblank line on either side in this read span.
-function linePreview(text: Map<number, string>, number: number): string | undefined {
+// differ. Show the nearest nonblank line and decision on either side.
+function linePreview(
+  text: Map<number, string>,
+  decisions: Set<number>,
+  number: number,
+): string | undefined {
   const raw = text.get(number);
   if (!raw?.trim()) return undefined;
   const rows = [`Preview · Line ${String(number)} · ${raw}`];
   for (const step of [-1, 1]) {
+    let adjacent = true;
     for (let i = number + step; text.has(i); i += step) {
       const neighbor = text.get(i)?.trim();
-      if (neighbor) {
-        rows.push(`${step < 0 ? 'Above' : 'Below'} · ${neighbor}`);
-        break;
-      }
+      if (!neighbor) continue;
+      if (adjacent || decisions.has(i))
+        rows.push(`${step < 0 ? 'Above' : 'Below'} · Line ${String(i)} · ${neighbor}`);
+      if (decisions.has(i)) break;
+      adjacent = false;
     }
   }
   return rows.join('\n');
@@ -112,8 +118,11 @@ export async function resolveCitation(
     verbosity: 'detailed',
   };
   let first: NoteLoc | undefined;
-  let titleText = note.endsWith('.md') ? null : new Map<number, string>();
-  let preview: string | undefined;
+  const text = new Map<number, string>();
+  const decisions = new Set<number>();
+  let titleVerified = note.endsWith('.md');
+  let matched: number | undefined;
+  let decisionBelow = false;
   try {
     // Bound the work one paste can trigger, even on a file of short lines.
     for (let span = 0; span < 25; span++) {
@@ -143,47 +152,64 @@ export async function resolveCitation(
       // Sources contain plain text only. A detailed read omits lines for them
       // because no observation ID can refer to a line of source text.
       if (line && isSource(loc.note)) return { message: missing };
-      const text = textByLine(read);
-      if (range && text.size !== range[1] - range[0] + 1) return { message: unavailable };
-      if (titleText) {
-        for (const [n, raw] of text) titleText.set(n, raw);
+      const page = textByLine(read);
+      if (range && page.size !== range[1] - range[0] + 1) return { message: unavailable };
+      for (const [n, raw] of page) text.set(n, raw);
+      if (!titleVerified) {
         // A heading or closed frontmatter can establish the title early. The
         // filename fallback is safe only once the whole note has been read.
         const front =
-          titleText
+          text
             .get(1)
             ?.replace(/^\uFEFF+/, '')
             .trimEnd() === '---';
-        if (!read.truncated || !front || parseFrontmatter([...titleText.values()]).lines) {
-          const title = noteTitle(titleText, read.truncated ? '' : loc.note);
+        if (!read.truncated || !front || parseFrontmatter([...text.values()]).lines) {
+          const title = noteTitle(text, read.truncated ? '' : loc.note);
           if (title && title !== note) return { message: missing };
-          if (title === note) titleText = null;
+          titleVerified = title === note;
         }
       }
-      if (
-        (line && !read.lines) ||
-        read.lines?.some(
-          (row) =>
+      if (line || citation.choice) {
+        if (line && !read.lines) return { message: unavailable };
+        for (const row of read.lines ?? []) {
+          if (
             row.cut ||
             row.loc.cut ||
             !row.loc.line_id ||
             row.loc.vault !== loc.vault ||
             row.loc.note !== loc.note ||
-            row.loc.checksum !== loc.checksum,
-        )
-      )
-        return { message: unavailable };
-      if (!preview && (line || citation.choice)) {
-        const match = line ? read.lines?.find((row) => row.loc.line_id === line) : read.lines?.[0];
-        if (match) {
-          const at = match.loc.lines;
-          if (!at || at[0] !== at[1] || !Number.isSafeInteger(at[0]))
+            row.loc.checksum !== loc.checksum
+          )
             return { message: unavailable };
-          preview = linePreview(text, at[0]);
-          if (!preview) return { message: unavailable };
+          const target = matched === undefined && (!line || row.loc.line_id === line);
+          const decision =
+            citation.choice && (row.category === 'decision' || row.category === 'supersedes');
+          if (!target && !decision) continue;
+          const at = row.loc.lines;
+          if (!at || at[0] !== at[1] || !Number.isSafeInteger(at[0]) || !page.get(at[0])?.trim())
+            return { message: unavailable };
+          if (target) matched = at[0];
+          if (decision) {
+            decisions.add(at[0]);
+            if (matched !== undefined && at[0] > matched) decisionBelow = true;
+          }
         }
       }
-      if ((!line || preview) && !titleText) return { found, checksum: loc.checksum, preview };
+      // Only a chosen duplicate needs a look ahead for disambiguating context.
+      // A direct citation can still open as soon as the title and ID match.
+      if (
+        titleVerified &&
+        (!line || matched !== undefined) &&
+        (!citation.choice || !read.truncated || decisionBelow || isSource(loc.note))
+      ) {
+        const preview =
+          matched === undefined
+            ? citation.choice
+              ? `Preview · ${note}`
+              : undefined
+            : linePreview(text, decisions, matched);
+        return { found, checksum: loc.checksum, preview };
+      }
       if (!read.truncated || !next) return { message: missing };
       args = { ...args, ...found, lines: next };
     }
