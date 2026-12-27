@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a JSON list of observation locations from detailed Exograph reads."""
+"""Verify observation locations or check explicit predicates at pinned code anchors."""
 
 import argparse
 from datetime import date, datetime, timezone
@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 MAX_BYTES = 65536
 MAX_CITATIONS = 16
@@ -197,6 +198,124 @@ def verify(command, citations, on):
     return results
 
 
+# Split at the first # and final @ before decoding any escapes (§4.3).
+PIN = re.compile(r"code://([^#\s]+)(?:#(\S+))?@([0-9a-f]{40}|[0-9a-f]{64})")
+SPAN = re.compile(r"L([0-9]+)(?:-L([0-9]+))?")
+
+
+def predicate(entry):
+    """A plain file, line or symbol pin and two independent expectations."""
+    if (not isinstance(entry, dict) or entry.keys() != {"anchor", "symbol", "quote"}
+            or not all(isinstance(s, str) and s.strip() for s in entry.values())):
+        return False
+    anchor = entry["anchor"]
+    pin = PIN.fullmatch(anchor)
+    if (not pin or len(anchor) > 4096 or not anchor.isprintable()
+            or not entry["symbol"].isprintable() or "\0" in entry["quote"]):
+        return False
+    place = unquote(pin[1], errors="strict")
+    if "/" not in place or any(p in ("", ".", "..") for p in place.split("/")):
+        return False
+    unquote(pin[2] or "", errors="strict")  # Validate escaped UTF-8 before any reads.
+    entry["quote"].encode("utf-8")  # Reject lone surrogates even in escaped JSON.
+    span = SPAN.fullmatch(pin[2] or "")
+    return not span or 1 <= int(span[1]) <= int(span[2] or span[1]) <= 2**32 - 1
+
+
+def bounds(lines):
+    if (not isinstance(lines, list) or len(lines) != 2 or not all(type(n) is int for n in lines)
+            or not 1 <= lines[0] <= lines[1] <= 2**32 - 1):
+        raise Incomplete
+    return lines
+
+
+def code_lines(text):
+    # Exograph counts LF, including a final LF as part of the last line.
+    return text.removesuffix("\n").split("\n") if text else []
+
+
+def code_span(body, anchor):
+    """Check what read actually served, including a line pin clipped at EOF."""
+    place, fragment, commit = PIN.fullmatch(anchor).groups()
+    loc = body["loc"]
+    text = body["text"]
+    if (body["truncated"] is not False or not isinstance(text, str)
+            or loc["commit"] != commit
+            or loc["repo"] + "/" + loc["path"] != unquote(place, errors="strict")):
+        raise Incomplete
+    lines = code_lines(text)
+    if fragment is None:
+        if "lines" in loc or "symbol" in loc:
+            raise Incomplete
+        return 1, lines
+    first, last = bounds(loc["lines"])
+    span = SPAN.fullmatch(fragment)
+    if span:
+        if "symbol" in loc or [first, last] != [int(span[1]), int(span[2] or span[1])]:
+            raise Incomplete
+    elif loc["symbol"] != unquote(fragment, errors="strict"):
+        raise Incomplete
+    if last - first + 1 != len(lines):
+        raise Incomplete
+    return first, lines
+
+
+def symbol_spans(body, name, first, last):
+    """Only the detailed outline at this pin supplies symbol context."""
+    loc = body["loc"]
+    if not isinstance(body["outline"], list) or not body["outline"]:
+        raise Incomplete
+    symbols = []
+    found_anchor = "symbol" not in loc
+    for item in body["outline"]:
+        target = item["loc"]
+        if (any(target[k] != loc[k] for k in ("repo", "path", "commit"))
+                or not isinstance(target["symbol"], str) or not target["symbol"]):
+            raise Incomplete
+        start, end = bounds(target["lines"])
+        if end < first or start > last or ("lines" not in loc and end > last):
+            raise Incomplete
+        if target == loc:
+            found_anchor = True
+        if target["symbol"] == name:
+            symbols.append((start, end))
+    if not found_anchor:
+        raise Incomplete
+    return symbols
+
+
+def evidence(body, entry, first, lines):
+    """Only complete, verbatim lines inside the requested symbol can match."""
+    symbols = symbol_spans(body, entry["symbol"], first, first + len(lines) - 1)
+    if not symbols or body["loc"].get("symbol", entry["symbol"]) != entry["symbol"]:
+        return dict(support="mismatch", reason="symbol")
+    if len(symbols) > 1:
+        return dict(support="ambiguous", reason="symbol")
+    start, end = symbols[0]
+    quote = code_lines(entry["quote"])
+    size = len(quote)
+    hits = [first + i for i in range(len(lines) - size + 1) if lines[i:i + size] == quote]
+    if not hits:
+        return dict(support="mismatch", reason="quote")
+    if len(hits) > 1:
+        return dict(support="ambiguous", reason="quote")
+    last = hits[0] + size - 1
+    if hits[0] < start or last > end:
+        return dict(support="mismatch", reason="outside_symbol")
+    return dict(support="matched", lines=[hits[0], last])
+
+
+def check_code(command, entry):
+    address = "incomplete"
+    try:
+        body = call(command, "read", dict(anchor=entry["anchor"], verbosity="detailed"))
+        first, lines = code_span(body, entry["anchor"])
+        address = "verified"
+        return dict(address=address, **evidence(body, entry, first, lines))
+    except (Invalid, *UNAVAILABLE):
+        return dict(address=address, support="incomplete")
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError
@@ -208,8 +327,12 @@ def main():
     parser.add_argument("--root", required=True)
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="owners", action="append", default=[])
-    parser.add_argument("--on", default=datetime.now(timezone.utc).date().isoformat(),
-                        help="effective day YYYY-MM-DD (default today UTC)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--support", action="store_true",
+                      help="check exact symbol and quoted lines at each code anchor")
+    mode.add_argument("--on", default=datetime.now(timezone.utc).date().isoformat(),
+                      help="effective day YYYY-MM-DD (default today UTC)")
+    check = "predicates" if "--support" in sys.argv[1:] else "structure"
     try:
         args = parser.parse_args()
         on = day(args.on)
@@ -220,15 +343,20 @@ def main():
             raise ValueError
         citations = decode(raw)
         if (not isinstance(citations, list) or not 1 <= len(citations) <= MAX_CITATIONS
-                or not all(map(location, citations))):
+                or not all(map(predicate if args.support else location, citations))):
             raise ValueError
     except (OSError, ValueError, RecursionError):
-        print(json.dumps({"ok": False, "check": "structure", "error": "invalid_input"}))
+        print(json.dumps({"ok": False, "check": check, "error": "invalid_input"}))
         return 2
 
     command = [args.binary, "call", "--root", args.root, "--as", args.actor]
     for owner in args.owners:
         command.extend(["--for", owner])
+    if args.support:
+        results = [check_code(command, entry) for entry in citations]
+        ok = all(result["support"] == "matched" for result in results)
+        print(json.dumps(dict(ok=ok, check=check, semantic_support="not_checked", results=results)))
+        return 0 if ok else 1
     results = verify(command, citations, on)
     ok = all(result["status"] == "verified" for result in results)
     print(json.dumps({"ok": ok, "check": "structure", "on": args.on, "results": results}))
