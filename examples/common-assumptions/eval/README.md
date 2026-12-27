@@ -21,3 +21,19 @@ Bob's whole answer should match the one with the bridge absent.
 The [reproduction checker](../../reproduction-check/) groups by claim.
 Even within one claim, direct fixture matching misses the calendar's
 input. Run the [colocated tests](../README.md) to compare the two readers.
+
+## Which replay separates the explanations?
+
+Both failed checks use the old day and rely on the same clock premise.
+Neither control uses either input. Suppose the missing hour comes from
+the day itself, or instead the two clocks disagree and skip 02:00.
+Given [these predictions and permitted substitutions](replays.json),
+what is the cheapest distinguishing replay at budgets 2 and 1? Cite
+each route to each input. What can Bob propose?
+
+Discovery alone suggests checking each input in turn. It cannot tell
+that the ready-made clean environment (cost 1) predicts two passes
+under **both** explanations. At 2, expect only the isolated day swap.
+The day explanation predicts two passes and the clock explanation two
+failures. Both require the original controls to pass. At 1, expect no
+proposal. Bob lacks complete evidence at either budget.

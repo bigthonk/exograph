@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import sys
 
+import protocol
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reproduction-check"))
 import check  # noqa: E402
 
@@ -176,20 +178,29 @@ def main():
     parser.add_argument("--failed", action="append", required=True)
     parser.add_argument("--control", action="append", default=[])
     parser.add_argument("--limit", type=int, default=MAX_EDGES)
+    parser.add_argument("--budget", type=int,
+                        help="propose a replay within this cost from JSON on stdin")
     args = parser.parse_args()
     if set(args.failed).intersection(args.control) or not 1 <= args.limit <= MAX_EDGES:
         parser.error(f"choose disjoint cohorts and a limit from 1 to {MAX_EDGES}")
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
     try:
+        if args.budget is not None:
+            data = sys.stdin.buffer.read(protocol.MAX_BYTES + 1)
+            if len(data) > protocol.MAX_BYTES or args.budget < 0:
+                parser.error("choose a nonnegative budget and at most 64 KiB of JSON")
+            spec = json.loads(data, object_pairs_hook=check.unique_object)
         with check.why.connect(args.binary, args.root, caller) as server:
             runs, runs_ok = check.collect(server, args.runs, True)
             reports, reports_ok = check.collect(server, args.reports, False)
         result = discover(runs, reports, args.failed, args.control, args.limit, runs_ok, reports_ok)
+        if args.budget is not None:
+            result = protocol.propose(result, spec, args.budget)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
         print("Unavailable. Check the server and inputs.", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True, indent=2))
-    return int(result["status"] == "partial")
+    return int(result["status"] in ("partial", "incomplete", "unresolved"))
 
 
 if __name__ == "__main__":
