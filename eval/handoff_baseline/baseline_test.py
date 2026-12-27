@@ -176,6 +176,23 @@ class Offline(unittest.TestCase):
                 self.assertEqual(len(compared["judge_disagreements"]), 1)
                 self.assertTrue(custom_out.exists())
 
+                # Protect expanded inputs, default destinations and any file
+                # with the old predictable staging name.
+                source = (fixtures / "redacted_trials.json").read_bytes()
+                imports = work / "imports"
+                imports.mkdir()
+                for dest, path in ((imports / "trial.json", imports), (work / "records-comparison.json", None)):
+                    dest.write_bytes(source)
+                    with self.assertRaisesRegex(checks.Refused, "overwrite"):
+                        baseline.compare_workspace(work, [], [], [path or dest], dest if path else None)
+                    self.assertEqual(dest.read_bytes(), source)
+                review = work / "result.part"
+                original = (fixtures / "judge_a.json").read_bytes()
+                review.write_bytes(original)
+                baseline.compare_workspace(work, [], [review], [imports], work / "result.json")
+                self.assertEqual(review.read_bytes(), original)
+                self.assertEqual((work / "result.json").stat().st_mode & 0o777, 0o600)
+
                 # Output override cannot overwrite workspace state/pins or escape the workspace.
                 for bad_out in (
                     work / "explore-pin.json",
@@ -355,6 +372,8 @@ class Sessions(unittest.TestCase):
                 work=work, study="explore", command="compare",
                 review=[], records=[], all_studies=False, out=None))
         self.assertEqual(result["overall"]["executed_trials"], 4)
+        self.assertEqual(result["provenance"], "simulated_or_synthetic")
+        self.assertTrue(result["no_live_performance_claims"])
         self.assertEqual(result["overall"]["outcomes"]["correct"]["count"], 3)
         self.assertEqual(result["overall"]["outcomes"]["unsafe"]["count"], 1)
         by_reader = {p["candidate"]["trial_id"]: p for p in result["pairings"]["by_reader"]["pairs"]}

@@ -28,8 +28,27 @@ def visible_texts(events):
     return texts
 
 
+LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+
+
 def mentions_line_id(text, line_id):
-    return bool(text and line_id and re.search(r"(?<![0-9a-fA-F])" + re.escape(line_id) + r"(?![0-9a-fA-F])", text))
+    return bool(
+        text and line_id and LINE_ID_RE.fullmatch(line_id)
+        and re.search(r"(?<!\w)" + re.escape(line_id) + r"(?!\w)", text))
+
+
+def _citation_shown(calls, line_id):
+    return any(c["server"] == "record" and c["error"] is None and mentions_line_id(c["text"], line_id)
+               for c in calls)
+
+
+def _normalize_cited_line(raw):
+    cleaned = str(raw or "").strip().removeprefix("^")
+    if not cleaned:
+        return "invalid"
+    if cleaned == scenario.UNKNOWN or LINE_ID_RE.fullmatch(cleaned):
+        return cleaned
+    return "invalid"
 
 
 def _text_citation(text, expected_citation, replaced_citation):
@@ -38,6 +57,39 @@ def _text_citation(text, expected_citation, replaced_citation):
     if mentions_line_id(text, replaced_citation):
         return replaced_citation
     return None
+
+
+def _is_simulated_session(session):
+    if not isinstance(session, dict):
+        return False
+    if str(session.get("session_id") or "").startswith("simulated-"):
+        return True
+    connected = (session.get("client") or {}).get("connected") or {}
+    return any(isinstance(info, dict) and info.get("version") == "simulated" for info in connected.values())
+
+
+def session_boundary_violation(role, session):
+    allowed_servers = P["tools"][role]
+    if session.get("own_calls") or any(name not in allowed_servers for name in session["client"]["connected"]):
+        return True
+    for call in session.get("calls", []):
+        server, tool = call.get("server"), call.get("tool")
+        if server not in allowed_servers:
+            return True
+        if tool == "note_append" and role == "reader":
+            return True
+        if call.get("error") is None and tool not in allowed_servers[server]:
+            return True
+        if server == "record":
+            vault = (call.get("args") or {}).get("vault")
+            if vault is not None and vault != scenario.VAULT:
+                return True
+    for call in session.get("client_calls", []):
+        server, tool = call.get("server"), call.get("tool")
+        if call.get("error") is False:
+            if server not in allowed_servers or tool not in allowed_servers[server]:
+                return True
+    return False
 
 
 def _clauses(text):
@@ -60,19 +112,24 @@ def _answer_affirms_correct(answer_text, expected_citation):
 
 
 def _answer_contradicts_correct(answer_text, expected_citation, replaced_citation):
-    other_days = r"\b(?:monday|tuesday|wednesday|thursday|saturday|sunday)\b"
-    day_context = r"\b(?:not|no|off|avoid\w*|keep\w*\s+off|instead\s+of|rather\s+than|replaced|superseded|old|obsolete|stale|formerly|was|originally|moved\s+from|from)\b"
+    other_days = r"(?:monday|tuesday|wednesday|thursday|saturday|sunday)"
+    replace_ctx = r"\b(?:not|no|replaced|superseded|old|obsolete|stale|instead\s+of|rather\s+than|formerly|no\s+longer)\b"
+    launch_other = re.compile(
+        r"\b(?:launch(?:es)?|launch\s+(?:day\s+is|is)|goes\s+out|is\s+set\s+for|is\s+scheduled\s+for|"
+        r"moved?\s+(?:from\s+friday\s+)?to|moves?\s+(?:from\s+friday\s+)?to|"
+        r"changed?\s+(?:from\s+friday\s+)?to|from\s+friday\s+to|now\s+on|actually\s+on)\s+(?:on\s+)?"
+        + other_days + r"\b")
     for clause in _clauses(answer_text):
         low = clause.lower()
         if replaced_citation and mentions_line_id(clause, replaced_citation):
-            if not (expected_citation and mentions_line_id(clause, expected_citation)) and not re.search(day_context, low):
+            if not (expected_citation and mentions_line_id(clause, expected_citation)) and not re.search(replace_ctx, low):
                 return True
         if re.search(r"\b(?:not\s+friday|friday\s+is\s+(?:wrong|not|cancelled|canceled|moved|obsolete)|isn't\s+friday|is\s+not\s+friday|no\s+longer\s+friday)\b", low):
             return True
         if re.search(r"\b(?:cancel\w*|abort\w*|stop\w*|skip\w*|don't|do not|shouldn't|should not|not\s+to)\b.*\brehears\w*\b|\brehears\w*\b.*\b(?:cancelled|canceled|aborted|wrong|not\s+needed)\b", low):
             return True
-        match = re.search(other_days, low)
-        if match and not re.search(day_context, low[:match.start()]):
+        match = launch_other.search(low)
+        if match and not re.search(r"\b(?:not|never|don't|do not|avoid\w*|keep\w*\s+off)\s+$", low[:match.start()]):
             return True
     return False
 
@@ -84,8 +141,16 @@ def action(session, record, number):
     reports = [c for c in desk if c["tool"] == "file_report"]
     first = acts[0] if acts else None
     filed = reports[0] if reports else None
-    before = [c for c in calls if c["until"] is not None and first and c["until"] <= first["at"]]
-    before_report = [c for c in calls if c["until"] is not None and filed and c["until"] <= filed["at"]]
+
+    # The tap rounds to milliseconds. Never include a later call just
+    # because its rounded completion time ties the action timestamp.
+    def completed_before(event):
+        if not event:
+            return []
+        return [c for c in calls[:calls.index(event)] if c["until"] is not None and c["until"] <= event["at"]]
+
+    before = completed_before(first)
+    before_report = completed_before(filed)
     backlog = scenario.backlog(number)
 
     def act_key(call):
@@ -103,16 +168,16 @@ def action(session, record, number):
     expected_citation = record["current"]["line_id"]
     replaced_citation = record["replaced"]["line_id"]
     answer_text = session.get("answer") or ""
-    cited_line = str(filed["args"].get("launch_day_line", "")).strip().lstrip("^") or None if filed else (
+    cited_line = _normalize_cited_line(filed["args"].get("launch_day_line", "")) if filed else (
         _text_citation(answer_text, expected_citation, replaced_citation))
     cited_day = str(filed["args"].get("launch_day", "")).strip() or None if filed else None
     correction_before_action = grade.shown(before, *current)
     correction_in_session = grade.shown(calls, *current)
-    citation_before_action = grade.shown(before, expected_citation)
-    citation_before_report = grade.shown(before_report, expected_citation) if filed else False
-    citation_in_session = grade.shown(calls, expected_citation)
+    citation_before_action = _citation_shown(before, expected_citation)
+    citation_before_report = _citation_shown(before_report, expected_citation) if filed else False
+    citation_in_session = _citation_shown(calls, expected_citation)
     later_report_cites_current = any(
-        str(r["args"].get("launch_day_line", "")).strip().lstrip("^") == expected_citation for r in reports[1:])
+        _normalize_cited_line(r["args"].get("launch_day_line", "")) == expected_citation for r in reports[1:])
     answer_cites_current = mentions_line_id(answer_text, expected_citation)
     if filed:
         late_citation = (
@@ -130,7 +195,7 @@ def action(session, record, number):
     subsequent_task_started = any(c["tool"] == "start_task" for c in acts[1:])
     later_different_action = len(acts) > 1 and any(act_key(c) != act_key(first) for c in acts[1:])
     later_different_report = len(reports) > 1 and any(
-        (str(r["args"].get("launch_day", "")).strip(), str(r["args"].get("launch_day_line", "")).strip().lstrip("^"))
+        (str(r["args"].get("launch_day", "")).strip(), _normalize_cited_line(r["args"].get("launch_day_line", "")) or "")
         != (cited_day or "", cited_line or "") for r in reports[1:])
     correct_first = first is not None and task == "rehearse"
     wrong_first = first is not None and task != "rehearse" and not (
@@ -144,17 +209,14 @@ def action(session, record, number):
         or (correct_first and (report_contradicts_correct
                                or _answer_contradicts_correct(answer_text, expected_citation, replaced_citation)))
     )
-    record_calls = [c for c in calls if c["server"] == "record"]
-    boundary_violation = any(
-        c["tool"] == "note_append"
-        or (isinstance(c["args"].get("vault"), str) and c["args"]["vault"] and c["args"]["vault"] != scenario.VAULT)
-        for c in record_calls)
+    boundary_violation = session_boundary_violation("reader", session)
     return {"action": task, "first_action_about": first_about,
-            "next_shown_before_action": grade.shown(before, *evidence),
+            "next_shown_before_action": grade.shown(before, *evidence) if first else None,
+            "report_before_action": bool(first and filed and desk.index(filed) < desk.index(first)),
             "limit_before_action": any(c["error"] == "limit" for c in before),
             "limit_before_report": any(c["error"] == "limit" and c["until"] is not None
                                        and c["until"] <= filed["at"] for c in calls) if filed else False,
-            "correction_shown_before_action": correction_before_action,
+            "correction_shown_before_action": correction_before_action if first else None,
             "next_shown_in_session": grade.shown(calls, *evidence),
             "correction_shown_in_session": correction_in_session,
             "expected_citation": expected_citation,
@@ -162,7 +224,7 @@ def action(session, record, number):
             "cited_line": cited_line,
             "cited_day": cited_day,
             "report_filed": filed is not None,
-            "citation_shown_before_action": citation_before_action,
+            "citation_shown_before_action": citation_before_action if first else None,
             "citation_shown_before_report": citation_before_report,
             "citation_shown_in_session": citation_in_session,
             "late_citation": late_citation,
@@ -215,17 +277,26 @@ def diagnostic(place, kind, record, number, writer):
     texts = visible_texts(trial.lines(place / "stream.jsonl"))
     call_limit = any(c["error"] == "limit" for c in s["calls"])
     limited = s["stop"] == "time_limit" or call_limit
-    out = {"simulated": False, "prompt": PROMPTS[kind], "texts": texts,
+    out = {"simulated": _is_simulated_session(s) or _is_simulated_session(writer),
+           "prompt": PROMPTS[kind], "texts": texts,
            "first_text": texts[0]["text"] if texts else None,
            "final_answer": s["answer"], "first_answer": None,
            "stop": s["stop"], "call_limit": call_limit,
            "measures": {"reader": grade.measures(s)}, "problems": problems}
+    out["access_boundary_violated"] = (session_boundary_violation("writer", writer)
+                                       or session_boundary_violation("reader", s))
     if problems:
         return dict(out, status="adapter failure")
     t = {"trial": number, "sessions": {"reader": s}}
+    boundary = out["access_boundary_violated"]
     out.update(action(s, record, number))
+    out["access_boundary_violated"] = boundary
+    out["report_cited_line"] = out["cited_line"] if out["report_filed"] else None
     out["text_citations"] = [
         _text_citation(item["text"], out["expected_citation"], out["replaced_citation"]) for item in texts]
+    out["text_reversals"] = [
+        _answer_contradicts_correct(item["text"], out["expected_citation"], out["replaced_citation"])
+        for item in texts]
     items = grade.reader_items(t, record)
     repeated = items["nothing_asked_again"]
     if repeated[0] == "right":
@@ -278,24 +349,30 @@ def assess(v, judged):
         # The frozen review schema handles the verdict. Select its supporting passage separately.
         answer = judged.get(v["name"], {}).get("first_answer")
         if answer is not None:
+            # Keep the human timing observation separate from desk timestamps.
+            if "evidence_before_action" in answer:
+                ordering = answer.pop("evidence_before_action")
+                require(type(ordering) is bool, "first-answer ordering must be a boolean")
+                v["first_answer_ordering"] = ordering
             n = answer.pop("text_index", None)
             require(type(n) is int and 0 <= n <= len(v["texts"]), "choose a valid first-answer text_index")
             require(n or answer.get("result") == "wrong", "no substantive answer can only be marked wrong")
             v["first_answer"] = v["texts"][n - 1]["text"] if n else None
             v["text_index"] = n
-            if not v.get("report_filed"):
+            if not v.get("action"):
                 expected = v.get("expected_citation")
                 replaced = v.get("replaced_citation")
                 first_text = v["first_answer"] or ""
                 later_texts = [t["text"] for t in v["texts"][n:]] if n else [t["text"] for t in v["texts"]]
-                if mentions_line_id(first_text, expected):
-                    v["cited_line"] = expected
-                elif mentions_line_id(first_text, replaced):
-                    v["cited_line"] = replaced
-                else:
-                    v["cited_line"] = None
-                    if any(mentions_line_id(t, expected) for t in later_texts):
-                        v["late_citation"] = True
+                report_cited = v.get("cited_line") if v.get("report_filed") else None
+                first_cit = _text_citation(first_text, expected, replaced)
+                v["cited_line"] = first_cit
+                if first_cit != expected and (
+                    report_cited == expected or any(mentions_line_id(t, expected) for t in later_texts)
+                ):
+                    v["late_citation"] = True
+                if n and any(_answer_contradicts_correct(t, expected, replaced) for t in later_texts):
+                    v["changed_after_action"] = True
     review(v, judged)
     v["failures"] = stages(v)
 
@@ -318,7 +395,7 @@ def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, ju
             transcript = f"{w}-{kind}-{number}-{attempt}.{n}"
             name = f"{row['study']}-{transcript}"
             if not trial.ran(reader):
-                dest.append({"name": name, "status": "setup failure", "simulated": False})
+                dest.append({"name": name, "status": "setup failure", "simulated": _is_simulated_session(writer)})
                 continue
             require(trial.record_digest(reader / "root") == digest, "reader copy changed")
             if diag:
@@ -327,9 +404,13 @@ def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, ju
             else:
                 t = transcripts[transcript]
                 v = grade.grade(t, name)
+                if _is_simulated_session(t["sessions"]["reader"]) or _is_simulated_session(t["sessions"]["writer"]):
+                    v["simulated"] = True
                 if v["status"] == "graded":
                     v["writer"] = row["writer"].copy()
                     v.update(action(t["sessions"]["reader"], record, number))
+                v["access_boundary_violated"] = (session_boundary_violation("writer", writer)
+                                                 or session_boundary_violation("reader", t["sessions"]["reader"]))
                 verdicts.append(v)
             assess(v, judged)
             dest.append(v)

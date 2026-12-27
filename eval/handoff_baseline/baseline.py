@@ -33,7 +33,7 @@ def counts(rows):
 def collect(base, root, review):
     scenario.case()
     try:
-        judgments = trial.load(review) if review else {}
+        judgments = compare_mod.parse_json_strict(review.read_text()) if review else {}
     except (OSError, ValueError) as error:
         raise Refused("could not read the review file as JSON") from error
     result = report.collect(root, judgments)
@@ -54,13 +54,10 @@ def _safe_workspace_output(base, out_path, protected_inputs):
     raw = out_path if out_path.is_absolute() else base / out_path
     require(not raw.is_symlink(), "comparison output cannot be a symlink")
     target = raw.resolve()
+    require(raw == target, "comparison output must not traverse symlinks or parent references")
     require(target.is_relative_to(base) and target != base,
             "comparison output must be a file inside the private workspace")
     rel = target.relative_to(base)
-    probe_dir = base
-    for part in rel.parts[:-1]:
-        probe_dir = probe_dir / part
-        require(not probe_dir.is_symlink(), "comparison output path cannot traverse a symlink")
     require(rel.parts[0] not in study.STUDIES, "comparison output cannot write inside study trial directories")
     require(not (len(rel.parts) == 1 and rel.parts[0] in RESERVED_WORKSPACE_FILES),
             "comparison output cannot overwrite workspace state or pin files")
@@ -73,8 +70,9 @@ def _safe_workspace_output(base, out_path, protected_inputs):
 
 def compare_workspace(base, studies, reviews, records_paths, out_path):
     scenario.case()
+    files = compare_mod.expand_record_paths(records_paths)
     if records_paths:
-        records = compare_mod.load_records(records_paths)
+        records = compare_mod.load_records(files)
         label = "records"
     else:
         records = []
@@ -89,10 +87,10 @@ def compare_workspace(base, studies, reviews, records_paths, out_path):
             records.extend(compare_mod.records_from_baseline_report(report.collect(root, {})))
         label = "all" if len(studies) > 1 else studies[0]
     judged = compare_mod.load_reviews(reviews) if reviews else {}
-    protected = {Path(p).resolve() for p in (*reviews, *records_paths)}
-    dest = _safe_workspace_output(base, out_path, protected) if out_path is not None else base / (label + "-comparison.json")
+    protected = {Path(p).resolve() for p in (*reviews, *files)}
+    dest = _safe_workspace_output(base, out_path or Path(label + "-comparison.json"), protected)
     result = compare_mod.compare(records, judged)
-    study.save(dest, result)
+    compare_mod.atomic_save_json(dest, result)
     return result
 
 
@@ -163,7 +161,7 @@ def main():
     commands.add_parser("collect").add_argument("--review", type=Path)
     comp = commands.add_parser("compare")
     comp.add_argument("--review", action="append", default=[], type=Path)
-    comp.add_argument("--records", nargs="*", default=[], type=Path)
+    comp.add_argument("--records", nargs="+", default=[], type=Path)
     comp.add_argument("--all-studies", action="store_true")
     comp.add_argument("--out", type=Path)
     for name in ("preflight", "freeze", "run"):
@@ -182,6 +180,8 @@ def main():
     except BlockingIOError:
         sys.exit("another session is running")
     except Refused as error:
+        if a.command == "compare":
+            sys.exit("comparison refused, check private inputs, workspace and output path")
         sys.exit(str(error))
     except (Exception, SystemExit):
         # Upstream errors can contain client output, paths and model text.
