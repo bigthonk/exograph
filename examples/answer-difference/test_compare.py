@@ -101,6 +101,13 @@ class Comparison(unittest.TestCase):
         self.assertEqual(result["left"]["replay"], "unknown")
         self.assertEqual(result["right"]["replay"], "unknown")
 
+    def test_shared_evidence_contradicts_one_definite_answer(self):
+        rows = [DISPATCH, FAILED]
+        result = report(receipt("yes", rows), receipt("no", rows))
+        self.assertEqual(result["left"]["replay"], "no")
+        self.assertEqual(result["right"]["replay"], "no")
+        self.assertEqual(result["status"], "unexplained")
+
     def test_refuse_unshared_mismatched_or_malformed_inputs_without_echo(self):
         good = receipt("yes", [])
         duplicate = json.dumps(good).replace('"share":', '"share": false, "share":')

@@ -36,8 +36,9 @@ and the difference is `unexplained`.
 
    Use your existing authorized session for a hosted memory. Local
    `--as` trusts the operator. Never run a lookup as the other person.
-   Keep the earlier responses if you need the old revision. Today's
-   effective-date search cannot recover an earlier snapshot.
+   Keep the earlier responses if you need the old revision. The old
+   line may still be visible today with a different `valid.to` after a
+   correction. A search by effective date uses today's snapshot.
 3. Make one private file per caller following the examples. Set
    `effective` to the day asked about, `revision` to the snapshot used,
    `rule` to the actual rule (`all` or `any`) and `answer` to `yes`, `no`
@@ -63,7 +64,9 @@ has no effect. No rejected rows, identifiers or counts appear in the report.
 
 | Field | Meaning |
 | --- | --- |
+| `status` | Whether the two answers differ and the replay explains the difference. |
 | `differences` | Which of the effective day, snapshot revision and explicit rule differ. When several differ, the replay tests them together. |
+| `effective`, `revision`, `rule` | Each participant's approved inputs to the replay. |
 | `reported` | The answer the participant agreed to disclose. |
 | `checks`, `evidence` | Each check's result and the jointly approved lines applying in that exact snapshot on that day. Dates are full ISO days, inclusive from and exclusive to. |
 | `replay` | What the stated rule yields from those checks alone. |
@@ -76,8 +79,16 @@ suffices and every check must say no for no. Other cases stay unknown.
 `unexplained` means the shared material cannot establish why they differ,
 including when someone abstained. It says nothing about whether other
 records exist. `same_answer` only compares the reports. Exit 0 covers all
-three outcomes. Exit 2 means the files cannot be compared (including
-malformed JSON, over 64 KiB per file, over 32 checks or missing consent).
+three outcomes. Exit 2 means the files cannot be compared.
+
+Use the exact JSON fields shown in the samples, with no duplicate keys.
+Each file can hold up to 64 KiB of UTF-8. Give 1 to 32 distinct checks.
+Question, revision, check and citation labels must each have 1 to 256
+printable characters without surrounding whitespace. Use a short agreed
+question in place of a whole prompt. Citations use the
+[decision watch](../decision-watch/) form, such as
+`team/harbor:decisions/refund limit.md#^0ca6a6b41913`. The last 12 digits
+are lowercase hexadecimal. The command checks the form only.
 
 This is a replay of human classifications. It cannot authenticate consent,
 check snapshot completeness, verify a citation, recover permissions, or
@@ -92,6 +103,9 @@ Run from the repository root with Git, Python and the portable binary.
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 EXOGRAPH=rattle/rust/target/debug/exograph python3 -B examples/answer-difference/test_compare.py -v
 ```
+
+With Exograph 0.2.0 on PATH, run `python3 -B examples/answer-difference/test_compare.py -v`
+instead of building it.
 
 The [Kestrel evaluation](../../eval/reasoning_gate/) asks which plan may
 sail. Its search baseline picks a plan even in `absent` and `restricted`.
