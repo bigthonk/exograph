@@ -3,11 +3,14 @@
 import json
 import os
 from pathlib import Path
+import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "eval/launch_upgrade"))
@@ -57,8 +60,15 @@ class Inventory(unittest.TestCase):
             [sys.executable, "-IB", HERE / "inventory.py", *args], capture_output=True,
             text=True, cwd=self.home, env={"HOME": str(self.home)}, timeout=8)
         self.assertEqual(result.returncode, code, result.stderr)
+        output = result.stdout
+        if "--snapshot" in args:
+            for digit in "abcde":
+                self.assertNotIn(digit * 64, output)
+            # An opaque capture ID or fingerprint can contain a short hex
+            # canary by chance. Still reject raw IDs, paths and checksums.
+            output = re.sub(r'"(?:[a-f0-9]{32}|[a-f0-9]{64})"', '""', output)
         for secret in (SECRET, SESSION, "fedcba98", "sha256:", "Traceback"):
-            self.assertNotIn(secret, result.stdout + result.stderr)
+            self.assertNotIn(secret, output + result.stderr)
         if code == 2:
             self.assertFalse(result.stdout)
             return
@@ -114,6 +124,19 @@ class Inventory(unittest.TestCase):
         self.assertEqual(report["current"]["new_only"], [2])
         self.assertEqual(report["old"]["missing_from_peer"], [])
         self.assertEqual(trees(), unchanged)
+
+    def test_attempt_order_is_independent_of_directory_listing(self):
+        earlier = self.log.parent.with_name("2026-11")
+        earlier.mkdir()
+        for folder, session in ((earlier, "cccccccccccc"), (self.log.parent, "aaaaaaaaaaaa")):
+            (folder / (session + ".jsonl")).write_text(self.log.read_text().replace(SESSION, session))
+        module = runpy.run_path(str(HERE / "inventory.py"))
+        listing = os.listdir
+        with patch("os.listdir", lambda fd: sorted(listing(fd), reverse=True)):
+            with module["directory"](self.main) as root:
+                attempts = module["history"](root, "org")
+        self.assertEqual([w.id for w in attempts],
+                         ["cccccccccccc.1", SESSION + ".1", "aaaaaaaaaaaa.1"])
 
     def test_alias_change_and_retargeted_export(self):
         alias = self.home / "alias"

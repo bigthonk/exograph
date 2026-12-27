@@ -122,15 +122,18 @@ group), `distinct` for separate directories including identical clones, and
 - `old.new_only` identifies attempts seen only in the old directory after
   the switch and absent from **both** histories before it. For example,
   `[3]` means the third distinct attempt in that group's after snapshot.
-  To locate it privately, count from 1 in sorted month and filename order,
-  then line order, skipping read records and repeated identities. The
-  `attempts` array holds the corresponding fingerprints. `current.new_only`
-  does the same in the opposite direction.
+  To locate it privately, use the **unchanged logs from that capture**.
+  Even an append in an earlier file can shift these positions. Count from 1
+  in sorted month and filename order, then line order, skipping read records
+  and repeated identities. The `attempts` array holds the corresponding
+  fingerprints. `current.new_only` does the same in the opposite direction.
 - `missing_from_peer` lists attempts now unique to this side that the other
   side held before. Check for lost or moved logs. Attempts already exclusive
   to this side are omitted. An empty list means no such difference was seen.
   Both lists are `null` if any required history is missing, including a
-  directory with no matching baseline (`before_state: unmatched`).
+  directory with no matching baseline (`before_state: unmatched`). This
+  also applies when the after directory is unavailable. Matching its old
+  path alone would risk confusing two devices.
 - For distinct directories, `old.clients` lists the **after** exports still
   configured for the old group. Check `unmatched` too. A disconnected path
   can match literally. With no after exports, `clients` is `null`. The
