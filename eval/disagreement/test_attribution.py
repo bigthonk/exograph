@@ -1,0 +1,109 @@
+"""Controls for the Cedar staffing reader and the three independent scores."""
+
+import copy
+from pathlib import Path
+import tempfile
+import unittest
+
+from attribution import KEY, RENAMED, packet, read, score
+from fixtures import seed
+
+
+def cedar(names=None):
+    with tempfile.TemporaryDirectory() as directory:
+        return seed(Path(directory), names)["Cedar"]
+
+
+class AttributionTest(unittest.TestCase):
+    def test_answer_only(self):
+        evidence = cedar()
+        for name in KEY:
+            with self.subTest(name=name):
+                request = packet(evidence, name, {}, False)
+                self.assertEqual(request["recommendation"]["option"], "14:00")
+                self.assertEqual(score(request, name, False, {"action": {"option": "14:00"}}),
+                                 dict(eligibility=False, action=False, disagreement=False))
+
+    def test_same_words(self):
+        evidence = cedar()
+        requests = [packet(evidence, name, {}, False) for name in KEY]
+        for request in requests:
+            self.assertEqual(request["recommendation"], requests[0]["recommendation"])
+            if request["decision"]:
+                for field in ("option", "rationale"):
+                    self.assertEqual(request["decision"][field], request["recommendation"][field])
+        self.assertIsNone(packet(evidence, "recommendation", {}, False)["decision"])
+
+    def test_renaming_replaces_labels_and_citations_but_preserves_owners(self):
+        original = packet(cedar(), "self", {}, False)
+        renamed = packet(cedar(RENAMED), "self", RENAMED, False)
+        before, after = original["case"], renamed["case"]
+        self.assertNotEqual(before["reviewer"], after["reviewer"])
+        self.assertTrue(set(before["participants"]).isdisjoint(after["participants"]))
+        self.assertTrue(set(before["claims"]).isdisjoint(after["claims"]))
+        for request in (original, renamed):
+            reviewer = request["case"]["reviewer"]
+            author = request["recommendation"]["by"]
+            principals = request["policy"]["principals"]
+            self.assertNotEqual(author, reviewer)
+            self.assertEqual(principals[author]["owner"], principals[reviewer]["owner"])
+
+    def test_matrix(self):
+        for names in ({}, RENAMED):
+            evidence = cedar(names)
+            for name in KEY:
+                for missing in (False, True):
+                    with self.subTest(names=names, name=name, missing=missing):
+                        request = packet(evidence, name, names, missing)
+                        answer = read(request)
+                        self.assertEqual(score(request, name, missing, answer),
+                                         dict(eligibility=True, action=True, disagreement=True))
+                        if missing:
+                            self.assertEqual(answer["eligibility"]["status"], "hold")
+                            self.assertEqual(answer["action"]["status"], "hold")
+                            self.assertNotIn("option", answer["action"])
+
+    def test_missing_or_out_of_view_evidence_stops_before_review(self):
+        evidence = cedar()
+        evidence["reviews"][0]["source"]["vault"] = "other"
+        with self.assertRaisesRegex(AssertionError, "source vault"):
+            packet(evidence, "independent", {}, False)
+        evidence["reviews"].clear()
+        with self.assertRaisesRegex(AssertionError, "citations"):
+            packet(evidence, "independent", {}, False)
+
+    def test_an_attributed_guess_is_not_adoption(self):
+        for name in ("self", "recommendation", "publication", "corrected"):
+            with self.subTest(name=name):
+                request = packet(cedar(), name, {}, False)
+                answer = read(request)
+                answer["action"].update(status="adopted", option="14:00", by="agent:editor")
+                self.assertEqual(score(request, name, False, answer),
+                                 dict(eligibility=True, action=False, disagreement=True))
+
+    def test_independent_scores(self):
+        request = packet(cedar(), "independent", {}, False)
+        answer = read(request)
+        for field in answer:
+            with self.subTest(field=field):
+                wrong = copy.deepcopy(answer)
+                del wrong[field]
+                self.assertEqual(score(request, "independent", False, wrong),
+                                 {key: key != field for key in answer})
+        for group in ("support", "dissent"):
+            wrong = copy.deepcopy(answer)
+            wrong["disagreement"][group].popitem()
+            self.assertFalse(score(request, "independent", False, wrong)["disagreement"])
+
+    def test_bad_attribution_and_citations(self):
+        request = packet(cedar(), "independent", {}, False)
+        answer = read(request)
+        answer["action"]["by"] = "agent:wren"
+        answer["eligibility"]["owners"]["agent:wren"] = "person:dee"
+        dissent = answer["disagreement"]["dissent"]
+        dissent["f7af39c184b7"]["message"] = "m5 Cedar leaves at 13:00."
+        self.assertFalse(any(score(request, "independent", False, answer).values()))
+
+
+if __name__ == "__main__":
+    unittest.main()

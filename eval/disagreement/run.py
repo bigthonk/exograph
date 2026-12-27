@@ -15,9 +15,10 @@ HERE = Path(__file__).resolve().parent
 
 
 def ask(binary, root, topics):
-    result = subprocess.check_output(
-        [sys.executable, HERE / "reader.py", binary, root],
-        input=json.dumps(list(topics)), text=True, timeout=90)
+    with tempfile.TemporaryDirectory() as home:
+        result = subprocess.check_output(
+            [sys.executable, HERE / "reader.py", binary, root],
+            input=json.dumps(list(topics)), text=True, timeout=90, env={"HOME": home})
     return json.loads(result)
 
 
@@ -37,12 +38,13 @@ def check(want, got, path):
         raise AssertionError(f"{path}: expected {want!r}, got {got!r}")
 
 
-def evaluate(binary, root):
-    expected = seed(root)
+def evaluate(binary, root, names=None):
+    expected = seed(root, names)
     for phase in ("initial", "rebuilt"):
         if phase == "rebuilt":
             shutil.rmtree(root / "index")
-        sync = subprocess.check_output([binary, "sync", "--root", root, "--no-fetch"], timeout=60)
+        sync = subprocess.check_output([binary, "sync", "--root", root, "--no-fetch"],
+                                       timeout=60, env={"HOME": str(root)})
         check(True, json.loads(sync)["ok"], "sync")
         result = ask(binary, root, expected)
         check(expected, result["answers"], phase)
