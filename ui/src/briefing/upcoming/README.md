@@ -26,3 +26,37 @@ When a replacement takes effect, the old rule stops and the new one starts.
   again** or **Read every note**. Missing dates or unread replacements may
   prevent a reliable forecast. An empty listing gives no answer. Even a complete
   reading shows only what the notes say now. Schedules can change.
+
+## Will the approval still apply?
+
+In **Upcoming decisions**, look below a start date. Follow the review link to
+the exact approval in the Inspector. A withdrawal has its own link. Check the
+dates and ask the reviewer to confirm or renew the approval before relying on it.
+
+For example, Harbor's Quay shipping decision starts on April 1. A reviewer can
+record an endorsement in the same project using the decision's line ID. This
+example uses the [Harbor fixture](../../../../eval/briefing/README.md).
+
+```md
+- [endorsed] @effective[2026-03-10,2026-04-01) Quay review [[Harbor shipping#^ec366db4bb10]] #stated (by:alice@8f5c015b 2026-03-10) src:[[Harbor sync 2026-03-02]] @m2 (2026-03-10)
+```
+
+- **Approval gap** means the dated approvals in this reading miss the start.
+  April 1 is already outside the example's range. A stated human
+  `[supersedes]` pointing at the endorsement can withdraw it earlier.
+- **Recorded approval** means at least one stated human endorsement covers
+  the start. A second endorsement of the same decision starting April 1
+  leaves no gap. A replacement decision needs its own endorsement.
+- **Approval coverage unknown** means the reading, dates, links or cited
+  evidence are incomplete. Try reading the whole vault under **Coverage**.
+- **Confirmation needed** means the record needs a person to check it.
+  Examples include an inference, a future write stamp or changed code.
+
+Only direct `[endorsed]` pointers to the scheduled line count. An ordinary
+mention or a planned review says nothing about coverage. With no visible
+pointer there is no assessment. The preview checks the start day alone.
+It cannot tell which people must approve, enforce a quorum or see reviews
+outside the selected project. It makes no additional requests or writes.
+
+Run `npm test -- src/briefing/upcoming` from `ui/` for the calendar, approval
+and access cases.

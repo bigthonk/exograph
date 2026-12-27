@@ -1,0 +1,193 @@
+import { act, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { ObsLine } from '../../api/generated';
+import { quietCanvas, renderApp } from '../../atlas/test-helpers';
+import { readSeen, viewerOf } from '../../recap/morning/seen';
+import { STORAGE_KEY, resetMemory } from '../memory';
+import { briefingHref } from '../scope';
+import {
+  HARBOR,
+  LINE,
+  PROJECT,
+  REFUNDS,
+  SHIPPING,
+  TODAY,
+  harborClient,
+  harborRead,
+} from '../testing';
+
+const start = '2026-04-01';
+const preview = () => screen.findByRole('region', { name: 'Upcoming decisions' });
+
+function fixture() {
+  const reviews = structuredClone(harborRead(REFUNDS));
+  const decision = harborRead(SHIPPING).lines?.find((l) => l.loc.line_id === LINE.scheduled);
+  if (!decision || !reviews.lines || !('note' in reviews.loc))
+    throw new Error('Missing Harbor observations');
+  const loc = reviews.loc;
+  const lines = reviews.lines;
+  const original = decision;
+  function append(id: string, valid: NonNullable<ObsLine['valid']>, withdraw?: ObsLine) {
+    const category = withdraw ? 'supersedes' : 'endorsed';
+    const target = withdraw ? 'Harbor refunds' : 'Harbor shipping';
+    const line_id = withdraw?.loc.line_id ?? LINE.scheduled;
+    const number = reviews.text.trimEnd().split('\n').length + 1;
+    const effective = valid.to ? `[${valid.from},${valid.to})` : ':' + valid.from;
+    reviews.text =
+      reviews.text.trimEnd() +
+      `\n- [${category}] @effective${effective} Quay review [[${target}#^${line_id}]] #stated (by:alice@8f5c015b 2026-03-10) src:[[Harbor sync 2026-03-02]] @m2 (2026-03-10)\n`;
+    const line: ObsLine = {
+      ...structuredClone(original),
+      category,
+      valid,
+      loc: { ...loc, line_id: id, lines: [number, number] },
+      pointers: [{ type: withdraw ? 'supersedes' : 'endorses', target, line_id, resolved: true }],
+    };
+    if (withdraw) withdraw.superseded_by = [line.loc];
+    lines.push(line);
+    return line;
+  }
+  const approval = append('aaaaaaaaaaaa', { from: '2026-03-10', to: start });
+  const api = harborClient({
+    override: ({ route, args }) => {
+      if (route === 'read' && (args as { note: string }).note === REFUNDS) return reviews;
+      if (route === 'review' && !(args as { kind?: string }).kind)
+        return { total: 0, items: [], more: false };
+      if (route === 'links') return { more: false, edges: [] };
+      return undefined;
+    },
+  });
+  const open = () => renderApp(api, briefingHref(PROJECT, TODAY));
+  return { approval, append, api, open, reviews };
+}
+
+beforeEach(() => {
+  quietCanvas();
+  vi.stubEnv('TZ', 'Europe/Paris');
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-11T09:00:00+01:00') });
+  resetMemory();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  resetMemory();
+});
+
+it('briefing-1 and endorsement-over: warns on the exclusive end and opens the exact approval without marking progress', async () => {
+  const { api, open } = fixture();
+  const router = open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval gap');
+  expect(panel).toHaveTextContent('ends on 2026-04-01, the start day');
+  expect(screen.getByRole('region', { name: 'Effective changes' })).not.toHaveTextContent('Quay');
+  const before = localStorage.getItem(STORAGE_KEY);
+  await userEvent.click(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ }));
+  expect(router.state.location.search).toContain('line=aaaaaaaaaaaa');
+  expect(await screen.findByRole('option', { selected: true })).toHaveTextContent('Quay review');
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+  expect(readSeen(viewerOf(HARBOR.session))).toBeNull();
+  expect(api.calls.some(({ route }) => route === 'note_append')).toBe(false);
+});
+
+it('uses an explicit renewal starting on the same day', async () => {
+  const { append, open } = fixture();
+  append('bbbbbbbbbbbb', { from: start });
+  open();
+  const panel = await preview();
+  expect(panel).not.toHaveTextContent(/Approval gap|Confirmation needed/);
+  expect(panel).toHaveTextContent('Recorded approval on 2026-04-01');
+  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toHaveAttribute(
+    'href',
+    expect.stringContaining('line=bbbbbbbbbbbb'),
+  );
+});
+
+it('does not borrow a renewal for an identical line in another note', async () => {
+  const { append, open } = fixture();
+  const other = append('bbbbbbbbbbbb', { from: start });
+  other.pointers = other.pointers.map((p) => ({ ...p, target: 'Other' }));
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval gap');
+  expect(panel).not.toHaveTextContent('bbbbbbbbbbbb');
+});
+
+it('withholds a gap when a shortened reading could hide a renewal', async () => {
+  const { reviews, open } = fixture();
+  reviews.cut = true;
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval coverage unknown');
+  expect(panel).not.toHaveTextContent('Approval gap');
+});
+
+it('shows when the only approval starts too late', async () => {
+  const { approval, open } = fixture();
+  approval.valid = { from: '2026-04-02' };
+  open();
+  expect(await preview()).toHaveTextContent('starts on 2026-04-02, 1 day after the start');
+});
+
+it('does not rely on a future stamp or an unresolved citation', async () => {
+  const { approval, append, open } = fixture();
+  approval.written = start;
+  approval.valid = { from: TODAY };
+  const renewal = append('bbbbbbbbbbbb', { from: start });
+  renewal.sources = [{ target: 'Missing', resolved: false }];
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval coverage unknown');
+  expect(panel).not.toHaveTextContent(/Recorded approval|Approval gap|Missing/);
+});
+
+it('links an earlier withdrawal and counts calendar days across the clock change', async () => {
+  const { approval, append, open } = fixture();
+  append('bbbbbbbbbbbb', { from: '2026-03-28' }, approval);
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('withdrawn on 2026-03-28, 4 days before the start');
+  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toHaveAttribute(
+    'href',
+    expect.stringContaining('line=bbbbbbbbbbbb'),
+  );
+  expect(panel).toHaveTextContent('aaaaaaaaaaaa');
+});
+
+it('briefing-3: withholds the result and never fetches or names a hidden withdrawal', async () => {
+  const { approval, open, api } = fixture();
+  approval.superseded_by = [
+    { ...approval.loc, vault: 'private', note: 'secret.md', line_id: 'cccccccccccc' },
+  ];
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval coverage unknown');
+  expect(panel).not.toHaveTextContent(/Approval gap|private|secret|cccccccccccc/);
+  expect(api.calls.some(({ args }) => (args as { vault?: string }).vault === 'private')).toBe(
+    false,
+  );
+});
+
+it('requests confirmation for an inference and never assumes a promised approval', async () => {
+  const { approval, open } = fixture();
+  approval.provenance = 'inferred';
+  approval.valid = { from: TODAY };
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Confirmation needed');
+  expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval/);
+});
+
+it('removes the warning when the decision starts at local midnight', async () => {
+  vi.setSystemTime(new Date('2026-03-31T23:59:00+02:00'));
+  fixture().open();
+  expect(await preview()).toHaveTextContent('Approval gap');
+  vi.setSystemTime(new Date('2026-04-01T00:01:00+02:00'));
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(await preview()).not.toHaveTextContent(/Approval gap|Quay/);
+  expect(screen.getByRole('region', { name: 'Effective changes' })).toHaveTextContent('Quay');
+});

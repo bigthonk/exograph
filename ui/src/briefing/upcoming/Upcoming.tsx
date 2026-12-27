@@ -1,9 +1,16 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
+import { Link } from 'react-router';
 
+import { LINK } from '../../provenance';
 import type { Change } from '../effective-changes/compare';
+import { evidenceHref } from '../links';
+import type { Loaded } from '../load';
+import { daysBetween } from '../rediscovery/day';
 import { addDays } from '../time';
+import { approvalChecks, type Check } from './approval';
 
 interface Props {
+  project: Loaded;
   changes: Change[];
   today: string;
   through: string;
@@ -13,7 +20,56 @@ interface Props {
   evidence: (change: Change) => ReactNode;
 }
 
+function Approval({ check, vault, day }: { check: Check; vault: string; day: string }) {
+  const source = (entry: NonNullable<Check['approval']>) => (
+    <Link className={LINK} to={evidenceHref({ vault, note: entry.note, line: entry.line })}>
+      {entry.title} #{entry.line}
+    </Link>
+  );
+  if (check.status === 'unknown')
+    return (
+      <p>
+        Approval coverage unknown.{' '}
+        {check.approval ? <>Check {source(check.approval)}.</> : 'Check the records.'}
+      </p>
+    );
+  const link = source(check.approval);
+  switch (check.status) {
+    case 'confirm':
+      return <p>Confirmation needed. Check the approval in {link}.</p>;
+    case 'covered':
+      return (
+        <p>
+          Recorded approval on {day} · {link}
+        </p>
+      );
+    case 'late': {
+      const days = daysBetween(day, check.from);
+      return (
+        <p>
+          <strong>Approval gap.</strong> {link} starts on {check.from}, {String(days)}{' '}
+          {days === 1 ? 'day' : 'days'} after the start.
+        </p>
+      );
+    }
+    case 'gap': {
+      const days = daysBetween(check.end, day);
+      return (
+        <p>
+          <strong>Approval gap.</strong> {link} {check.withdrawal ? 'is withdrawn' : 'ends'} on{' '}
+          {check.end},{' '}
+          {days === 0
+            ? 'the start day'
+            : `${String(days)} ${days === 1 ? 'day' : 'days'} before the start`}
+          .{check.withdrawal ? <> Withdrawal · {source(check.withdrawal)}</> : null}
+        </p>
+      );
+    }
+  }
+}
+
 export function Upcoming({
+  project,
   changes,
   today,
   through,
@@ -22,15 +78,20 @@ export function Upcoming({
   uncertain,
   evidence,
 }: Props) {
-  const row = (change: Change) => (
-    <li key={JSON.stringify([change.note, change.line, change.day])} className="mt-1">
-      <span className="font-medium tabular-nums">
-        {change.active ? 'Starts on' : 'Stops applying on'}{' '}
-        <time dateTime={change.day}>{change.day}</time>
-      </span>{' '}
-      {evidence(change)}
-    </li>
-  );
+  const checks = useMemo(() => approvalChecks(project, changes, today), [project, changes, today]);
+  const row = (change: Change) => {
+    const check = checks.get(change);
+    return (
+      <li key={JSON.stringify([change.note, change.line, change.day])} className="mt-1">
+        <span className="font-medium tabular-nums">
+          {change.active ? 'Starts on' : 'Stops applying on'}{' '}
+          <time dateTime={change.day}>{change.day}</time>
+        </span>{' '}
+        {evidence(change)}
+        {check ? <Approval check={check} vault={project.scope.vault} day={change.day} /> : null}
+      </li>
+    );
+  };
   return (
     <section
       aria-labelledby="briefing-upcoming"
