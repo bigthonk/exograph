@@ -73,13 +73,17 @@ def read(client, target):
     return answer
 
 
-def evidence(reader):
+def check_private(reader):
     try:
         read(reader, PRIVATE)
     except ToolError as error:
         require(error.reason == "tool_not_found", "unexpected private read result")
     else:
         raise Mismatch("private source exposed")
+
+
+def evidence(reader):
+    check_private(reader)
 
     def find():
         answer = reader.tool("search", {"query": "sandpiper", "scope": ["notes"], "path": NOTE["note"]})
@@ -195,7 +199,7 @@ def exercise(host, case):
     print("  same evidence, one append")
 
 
-def check(binary, case):
+def check(binary, case, exercise=exercise):
     print(case, flush=True)
     try:
         host = LocalRoot(str(Path(binary).resolve()))
