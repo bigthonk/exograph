@@ -139,8 +139,10 @@ reads the entries.
    the JSON produced by `json.dumps({"request_ref": request_ref, "attempt":
    trial["attempt"]})`, where `trial` is the parsed private record. Keep
    this new line's full reference as `receipt_ref`. The attempt holds the
-   executor's `id`, opaque `ref`, three `counts` and `error` (null on
-   success). Review errors and limitations for the intended readers too.
+   executor's `id`, opaque `ref`, `counts` and `error`. A measurement has
+   three counts (null where missing) and a null error. Failed or
+   interrupted attempts have null counts and an error message. Review
+   errors and limitations for the intended readers too.
 3. Once verified, append a `[closed]` entry in `history.md` using
    `json.dumps({"closed_seq": 9, "receipt_ref": receipt_ref, "result":
    trial["result"]})`. Use the actual closure sequence in your register.
@@ -189,7 +191,8 @@ Do not rerun the handoff with an empty state directory to recover it.
   a hypothesis. The skipped-file count in `status` covers all readable
   vaults. Even a skip elsewhere stops collection because that count
   cannot rule out a missing correction here.
-- This narrow format takes direct dated statements and explicit copies.
+- This narrow format takes direct dated statements, including retry
+  receipts, and explicit copies.
   A date after today on the local machine stops collection.
   It does not interpret prose, author stamps, sources, code anchors or
   effective intervals. Handwritten statements without evidence can
@@ -228,8 +231,11 @@ Do not rerun the handoff with an empty state directory to recover it.
   observations and closures, including when backfilling old records.
   Only an original failure observed strictly after the latest closure
   reopens the question. A later success alone does not, even after a
-  supported result. Keep trial outputs in `result_refs` with their original
-  identities. The selector excludes them and their copies from discovery.
+  supported result. In manual snapshots, keep trial outputs in
+  `result_refs` with their original identities. For recovered trials
+  the collector uses the shared receipt line here and preserves the
+  executor's ID in `recovery.result_ref`. The selector excludes trial
+  outputs and their copies from discovery.
   A result that lists its own request's inputs as outputs makes the
   snapshot incomplete. A trial record can describe a timeout even when
   neither expected outcome was observed.

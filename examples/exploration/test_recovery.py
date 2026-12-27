@@ -25,7 +25,8 @@ class Recovery(unittest.TestCase):
         self.addCleanup(home.cleanup)
         self.reader = Vault(Path(home.name), self.projects)
 
-    def transfer(self, *, counts=None, outcome="supported", close=True, paraphrase=False):
+    def transfer(self, *, counts=(1, 2, 2), error=None, outcome="supported",
+                 close=True, paraphrase=False, full_sample=False):
         # The public handoff uses short evidence aliases and an opaque result ID.
         # Retain its request ID when resolving aliases to the shared findings.
         with tempfile.TemporaryDirectory() as first:
@@ -35,15 +36,22 @@ class Recovery(unittest.TestCase):
             self.originals = [writer.add(row["project"], "finding",
                                          "{seq} {trigger} {symptom}".format(**row))
                               for row in snapshot["records"][:3]]
+            if full_sample:
+                writer.repeat("Atlas", self.originals[0])
+                for row in snapshot["records"][4:]:
+                    writer.add(row["project"], "finding", "{seq} {trigger} {symptom}".format(**row))
             request["evidence_refs"] = self.originals.copy()
             if paraphrase:
                 request.update(id="another-name", question="Did retrying store a second copy?")
                 request["evidence_refs"][0] = writer.repeat("Atlas", self.originals[0])
-            attempt = dict(id="a" * 32, ref="b" * 32, error=None,
-                           counts=[1, 2, 2] if counts is None else counts)
+            attempt = dict(id="a" * 32, ref="b" * 32, error=error, counts=counts)
             result = dict(version=1, request_id=request["id"], attempt_id=attempt["id"],
                           result_refs=[attempt["ref"]], outcome=outcome,
                           limitations=["Synthetic local note and discarded reply only."])
+            if outcome == "failed":
+                result["limitations"].append(error)
+            elif outcome == "inconclusive":
+                result["limitations"].append("Missing or inconsistent counts.")
             state = Path(first) / "trial.json"
             state.write_text(json.dumps(dict(attempt=attempt, result=result)))
             saved = json.loads(state.read_text())
@@ -86,6 +94,7 @@ class Recovery(unittest.TestCase):
             return collect.collect(call, "org", ["person:alex"], self.policy,
                                    allow_cross_project=True)
 
+        # Alex and Bob independently see the same public org lines.
         self.assertEqual(read(record), report)
         self.assertEqual(len(calls), 26)
 
@@ -98,6 +107,24 @@ class Recovery(unittest.TestCase):
                 patch("socket.socket", side_effect=AssertionError):
             self.assertEqual(read(replay), report)
             self.assertFalse(calls)
+
+    def test_interruption_exhausts_retry_but_leaves_other_questions(self):
+        result = self.transfer(counts=None, error="Attempt interrupted.", outcome="failed",
+                               full_sample=True)
+        report = self.recover()
+        prior, = report["prior"]
+        self.assertEqual(prior["outcome"], "failed")
+        self.assertIsNone(prior["recovery"]["counts"])
+        self.assertEqual(prior["limitations"], result["limitations"])
+        self.assertEqual([p["request"]["test_id"] for p in report["candidates"]], ["rename"])
+
+    def test_missing_measurement_is_inconclusive(self):
+        self.transfer(counts=[1, 2, None], outcome="inconclusive")
+        report = self.recover()
+        prior, = report["prior"]
+        self.assertEqual(prior["outcome"], "inconclusive")
+        self.assertEqual(prior["recovery"]["counts"], [1, 2, None])
+        self.assertEqual(report["candidates"], [])
 
     def test_paraphrase_copy_and_material_change(self):
         self.transfer(paraphrase=True, counts=[1, 1, 1], outcome="refuted")
