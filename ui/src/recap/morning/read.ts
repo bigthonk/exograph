@@ -13,7 +13,8 @@ import { buildScene, buildWorld, onlyVault, type LoadedVault } from '../../atlas
 import type { GraphEdge, GraphFolder, GraphNote } from '../../atlas/types';
 import type { RecapChange, RecapGraph, RecapPlace } from '../player';
 import { loadWindow, type RecapWindow, type Visit, type WriteChange } from '../window';
-import { questionsIn, type Question } from './questions';
+import { readEvidence } from './evidence';
+import { questionsIn, type Question, type Ref } from './questions';
 import { READS, readReplaced, type Replaced } from './replaced';
 import { viewerOf } from './seen';
 
@@ -26,6 +27,7 @@ export interface Reading {
   /** What became of the lines of the writes: whether a later line replaced one. */
   replaced: Replaced;
   questions: Question[];
+  evidence: Awaited<ReturnType<typeof readEvidence>>;
   /** What the player shows; null when there is no change, or no map to show it on. */
   play: { changes: RecapChange[]; graph: RecapGraph } | null;
 }
@@ -36,6 +38,7 @@ export interface ReadingRequest {
   root: string;
   now: number;
   acknowledged: Visit | null;
+  saved?: Ref[];
   /** How many times the usual number of pages to read. */
   further?: number;
   signal?: AbortSignal;
@@ -222,7 +225,7 @@ function playOf({ changes }: RecapWindow, { places, notes, edges }: RecapMap): R
 /** Reads what changed since `acknowledged`. It writes nothing and moves no cutoff. */
 export async function readMorning(
   api: Pick<ApiClient, 'get' | 'session' | 'call'>,
-  { session, root, now, acknowledged, further = 1, signal }: ReadingRequest,
+  { session, root, now, acknowledged, saved = [], further = 1, signal }: ReadingRequest,
 ): Promise<Reading> {
   const pages = recorded(api);
   const window = await loadWindow(pages.api, {
@@ -245,23 +248,28 @@ export async function readMorning(
   const writes = [...window.changes, ...window.late].filter((change) => change.kind === 'write');
   const rowOf: Reading['rowOf'] = ({ vault, writeId }) =>
     pages.writes.get(writeKey(vault, writeId));
-  const { questions, citations, detailed } = questionsIn(
+  const { questions, citationsOf, detailed, carried } = questionsIn(
     writes,
     rowOf,
     window.coverage.graph === 'complete' ? listed.values() : [],
     window.since,
+    saved.filter(
+      ({ vault, note }) => session.vaults.read.includes(vault) && listed.has(noteKey(vault, note)),
+    ),
   );
   const replaced = await readReplaced(
     api,
-    writes,
+    [...writes, ...carried.map(({ vault, note, line }) => ({ vault, note, lineIds: [line] }))],
     (vault, path) => {
       const key = noteKey(vault, path);
       if (detailed.has(key)) return undefined;
       const note = listed.get(key);
       return note?.cut ? undefined : note?.superseded;
     },
-    { citations, budget: READS * further, ...(signal ? { signal } : {}) },
+    { citations: citationsOf, budget: READS * further, ...(signal ? { signal } : {}) },
   );
+  const items = [...questions.values()];
+  const evidence = await readEvidence(api, items, replaced, READS * further, signal);
   // The window reader made sure of the access before these reads. They took time as well.
   if (
     replaced.reads > 0 &&
@@ -272,7 +280,8 @@ export async function readMorning(
   return {
     window,
     rowOf,
-    questions,
+    questions: items,
+    evidence,
     titleOf: (end) => map.places.get(endKey(end))?.title,
     replaced,
     play: playOf(window, map),

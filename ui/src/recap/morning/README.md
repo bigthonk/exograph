@@ -28,8 +28,9 @@ Choose **Unresolved only** again to return to all changes. Only there can you ma
 whole recap as seen. Switching views neither saves a mark nor assigns or escalates work.
 
 This asks [briefing-1](../../../../eval/briefing/README.md) of the morning recap (#974).
-It covers explicit `[question]` and `[contradiction]` lines in this window. Older questions
-and questions written by hand may appear in the project’s Open questions instead.
+It covers explicit `[question]` and `[contradiction]` lines in this window and questions
+you deferred here. Other older questions and questions written by hand may appear in
+the project’s Open questions instead.
 
 - A link like `[[Berth plan#^abcdef123456]]` groups questions under that exact decision
   or correction, even if it predates the recap. The listing must identify one note in
@@ -45,12 +46,47 @@ and questions written by hand may appear in the project’s Open questions inste
   nothing remains. Use “Read further” for a reading limit or “Read the recap again”
   after access or records change.
 
+## Bring a question back later
+
+In **Unresolved only**, pick a future date under **Defer until** beside a question
+or disagreement, then choose **Defer**. Review **Your deferrals** below the list,
+inspect a source or choose **Undo defer**. Deferring leaves the original write in
+all changes. It neither marks anything seen nor changes the shared memory.
+
+- The question returns on that day in your browser’s time zone, even on an open
+  page. A changed record brings it back earlier. Look for the reminder beside
+  **Unresolved only**. A confirmed answer appears as **No longer open** in your
+  deferrals. Remove the reminder with **Undo defer**, or set a new date on a
+  question that is still open. Once removed, an older question leaves the next
+  reading if it falls outside the recap window.
+- On each reading, including after **Mark as seen**, the recap checks the exact
+  vault, path and line again. It checks explicit line citations, replacements,
+  incoming reviews (including rebuttals), linked source checksums and code drift
+  status. An unrelated write in the same note leaves the question deferred.
+  There is no background job. Changes appear after indexing and a fresh reading
+  (live refresh, reopening the page or **Read the recap again**). Edits that
+  change a line ID and moves cannot be followed automatically.
+- Incomplete readings pause deferrals. Missing records stay unavailable, with
+  no saved words to display. The recap skips vaults you can no longer read.
+  **Read further** increases the budgets for detailed records and relation
+  checks (60 calls each to start). A relation answer with more than one page
+  (up to 100 edges per line), a cut answer or missing Web Crypto prevents
+  verification.
+- The browser keeps `exograph.recap.deferred:<viewer>` separately from the seen
+  mark. It contains references, days and revision fingerprints, with the same
+  viewer and origin limits as the mark below. Clearing browser storage or using
+  **Forget what this browser keeps** in Briefing removes both. **Forget the last
+  recap** alone leaves deferrals in place.
+
 ## How it is put together
 
 | File               | What it holds                                                                                                                                                              |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read.ts`          | One reading: [`../window`](../window/README.md) for what changed, and the titles, lines and places from the same answers, as [`../player`](../player/README.md) takes them |
 | `questions.ts`     | The question and citation records to check, and which still need a look                                                                                                    |
+| `deferred.ts`      | Personal references and dates in this browser                                                                                                                              |
+| `evidence.ts`      | Line revisions from detailed records and one hop of `links`                                                                                                                |
+| `queue.ts`         | Which questions are deferred, due or changed                                                                                                                               |
 | `replaced.ts`      | What became of the lines the recap shows: whether a later line replaced one, and which holds instead                                                                       |
 | `seen.ts`          | The last recap marked as seen, in `localStorage`                                                                                                                           |
 | `useMorning.ts`    | The viewer's access as it is now, and the reading that goes with it                                                                                                        |

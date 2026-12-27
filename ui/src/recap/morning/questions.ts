@@ -7,7 +7,7 @@ import { linkTarget, textParts } from '../../provenance';
 import type { WriteChange } from '../window';
 import type { Replaced } from './replaced';
 
-interface Ref {
+export interface Ref {
   vault: string;
   note: string;
   line: string;
@@ -19,7 +19,7 @@ export interface Question extends Ref {
   links: { title: string; id: string; ref: Ref | undefined }[];
 }
 
-const keyOf = ({ vault, note, line }: Ref) => JSON.stringify([vault, note, line]);
+export const keyOf = ({ vault, note, line }: Ref) => JSON.stringify([vault, note, line]);
 
 /** Ask for detailed records even in an untouched note: Activity has neither validity
  * nor the state of a citation. Only a unique name in a complete listing is safe. */
@@ -28,6 +28,7 @@ export function questionsIn(
   rowOf: (write: WriteChange) => ActivityWrite | undefined,
   listed: Iterable<GraphNote>,
   since: number,
+  saved: Ref[],
 ) {
   let names: Map<string, string | null> | undefined;
   const pathOf = (vault: string, title: string) => {
@@ -46,29 +47,45 @@ export function questionsIn(
   const citations: Ref[] = [];
   const detailed = new Set<string>();
   const questions = new Map<string, Question>();
+  const add = (
+    { vault, note }: Pick<Ref, 'vault' | 'note'>,
+    activity: ActivityLine,
+    late: boolean,
+  ) => {
+    if (activity.category !== 'question' && activity.category !== 'contradiction') return;
+    const here = { vault, note, line: activity.line_id };
+    if (questions.has(keyOf(here))) return;
+    detailed.add(noteKey(vault, note));
+    const links = textParts(activity.text).flatMap((part) => {
+      if (part.kind !== 'link') return [];
+      const { title, lineId } = linkTarget(part.target);
+      if (!lineId) return [];
+      const path = pathOf(vault, title);
+      const ref = path ? { vault, note: path, line: lineId } : undefined;
+      if (ref) {
+        citations.push(ref);
+        detailed.add(noteKey(vault, ref.note));
+      }
+      return [{ title, id: lineId, ref }];
+    });
+    questions.set(keyOf(here), { ...here, activity, late, links });
+  };
   for (const write of writes) {
-    const { vault, note } = write;
-    for (const activity of rowOf(write)?.lines ?? []) {
-      if (activity.category !== 'question' && activity.category !== 'contradiction') continue;
-      const here = { vault, note, line: activity.line_id };
-      if (questions.has(keyOf(here))) continue;
-      detailed.add(noteKey(vault, note));
-      const links = textParts(activity.text).flatMap((part) => {
-        if (part.kind !== 'link') return [];
-        const { title, lineId } = linkTarget(part.target);
-        if (!lineId) return [];
-        const path = pathOf(vault, title);
-        const ref = path ? { vault, note: path, line: lineId } : undefined;
-        if (ref) {
-          citations.push(ref);
-          detailed.add(noteKey(vault, ref.note));
-        }
-        return [{ title, id: lineId, ref }];
-      });
-      questions.set(keyOf(here), { ...here, activity, late: write.at <= since, links });
-    }
+    for (const activity of rowOf(write)?.lines ?? []) add(write, activity, write.at <= since);
   }
-  return { questions: [...questions.values()], citations, detailed };
+  const carried = saved.filter((ref) => !questions.has(keyOf(ref)));
+  for (const ref of carried) detailed.add(noteKey(ref.vault, ref.note));
+  // Past the window the only words we can show are those we read again now.
+  function citationsOf(recordOf: Replaced['recordOf']) {
+    for (const ref of carried) {
+      const found = recordOf(ref.vault, ref.note, ref.line);
+      if (found?.raw === undefined || found.line.cut) continue;
+      const { category, provenance } = found.line;
+      add(ref, { line_id: ref.line, category, provenance, text: found.raw }, false);
+    }
+    return citations;
+  }
+  return { questions, citationsOf, detailed, carried };
 }
 
 function support(line: ObsLine) {

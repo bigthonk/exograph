@@ -13,6 +13,7 @@ import type { GraphEdge } from '../../api/generated';
 import { decisionText } from '../../atlas/decisionText';
 import { useLocalDay } from '../../briefing/rediscovery/day';
 import { noteName } from '../../briefing/scope';
+import { addDays, isDay } from '../../briefing/time';
 import { Button } from '../../components/Button';
 import { ErrorState, LoadingState } from '../../components/states';
 import {
@@ -30,7 +31,9 @@ import {
 import { useTheme } from '../../theme/theme-context';
 import { RecapPlayer } from '../player';
 import type { RecapChange, RecapWindow, WriteChange } from '../window';
-import { openQuestions } from './questions';
+import { clearReminders, updateReminder, useReminders } from './deferred';
+import { queueOf } from './queue';
+import type { Ref } from './questions';
 import { isCut, type Reading } from './read';
 import type { Fate, Successor } from './replaced';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
@@ -307,22 +310,66 @@ const LINK_WORDS: Record<GraphEdge['kind'], string> = {
   anchor: 'points to code',
 };
 
-function Questions({ reading, partial }: { reading: Reading; partial: boolean }) {
-  useLocalDay();
-  const { groups, incomplete } = openQuestions(
-    reading.questions,
-    reading.replaced,
-    currentDay(reading.replaced.written),
+function Defer({ today, save }: { today: string; save: (until: string) => void }) {
+  const [until, setUntil] = useState('');
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <label>
+        Defer until{' '}
+        <input
+          type="date"
+          value={until}
+          min={addDays(today, 1)}
+          max="9999-12-31"
+          className="rounded-md border border-line-control bg-surface px-2 py-1 text-fg"
+          onChange={(event) => setUntil(event.target.value)}
+        />
+      </label>
+      <Button disabled={!isDay(until) || until <= today} onClick={() => save(until)}>
+        Defer
+      </Button>
+    </span>
   );
+}
+
+function Questions({
+  reading,
+  queue,
+  viewer,
+  today,
+}: {
+  reading: Reading;
+  queue: ReturnType<typeof queueOf>;
+  viewer: string;
+  today: string;
+}) {
+  const { groups, incomplete, deferred, notices, revisions } = queue;
+  const [failed, setFailed] = useState(false);
+  const status = useRef<HTMLParagraphElement>(null);
+  const change = (ref: Ref, save?: { until: string; revision: string }) => {
+    setFailed(!updateReminder(viewer, ref, save));
+    status.current?.focus();
+  };
   return (
     <>
-      <p role="status" className="mt-3 text-md text-fg-muted">
-        {partial || incomplete
+      <p role="status" ref={status} tabIndex={-1} className="mt-3 text-md text-fg-muted">
+        {incomplete
           ? 'The list may be incomplete. Some records or citations could not be checked.'
-          : groups.length === 0
-            ? 'No open questions or disagreements in the agent writes in this recap.'
-            : 'Open questions and disagreements in this recap, grouped by the decisions they cite.'}
+          : groups.length === 0 && deferred.length
+            ? 'No other open questions or disagreements. Review your deferrals below.'
+            : groups.length === 0
+              ? 'No open questions or disagreements in the agent writes in this recap.'
+              : 'Open questions and disagreements in this recap, grouped by the decisions they cite.'}
       </p>
+      {failed ? (
+        <p role="alert">This browser could not save the change. Your deferrals are unchanged.</p>
+      ) : null}
+      {groups.length || deferred.length ? (
+        <p className="mt-2 text-sm text-fg-muted">
+          Deferrals are yours in this browser. A question comes back on the chosen local day or when
+          its evidence changes.
+        </p>
+      ) : null}
       <Rows title="What still needs a decision" items={groups} keyOf={(group) => group.key}>
         {({ vault, note, decision, items }) => {
           const title = reading.titleOf({ vault, note }) ?? noteName(note);
@@ -343,12 +390,14 @@ function Questions({ reading, partial }: { reading: Reading; partial: boolean })
               <ul className="mt-2 flex flex-col gap-3">
                 {[...items].map(([key, item]) => {
                   const words = parseLine(item.activity.text).body || item.activity.text;
+                  const revision = revisions.get(key);
                   return (
                     <li
                       key={key}
                       className="flex flex-wrap items-center gap-2 text-sm text-fg-muted"
                     >
                       <span className="font-medium text-fg">{item.reason}</span>
+                      {notices.has(key) ? <strong>{notices.get(key)}</strong> : null}
                       {item.late ? <span>Arrived late</span> : null}
                       <ProvenanceChip provenance={item.activity.provenance} />
                       {item.support}
@@ -356,6 +405,13 @@ function Questions({ reading, partial }: { reading: Reading; partial: boolean })
                       <span className="basis-full">
                         <LineText text={words} />
                       </span>
+                      {revision && !incomplete ? (
+                        <Defer
+                          key={revision}
+                          today={today}
+                          save={(until) => change(item, { until, revision })}
+                        />
+                      ) : null}
                     </li>
                   );
                 })}
@@ -363,6 +419,35 @@ function Questions({ reading, partial }: { reading: Reading; partial: boolean })
             </article>
           );
         }}
+      </Rows>
+      <Rows title="Your deferrals" items={deferred} keyOf={({ key }) => key}>
+        {({ key, reminder, question, resolved }) => (
+          <article className="rounded-md border border-line p-3">
+            <p className="text-sm text-fg-muted">
+              {notices.has(key)
+                ? `Originally deferred until ${reminder.until}`
+                : `Deferred until ${reminder.until}`}
+            </p>
+            {question ? (
+              <>
+                <LineText text={parseLine(question.activity.text).body || question.activity.text} />
+                <p className="text-sm text-fg-muted">
+                  {reading.titleOf(question) ?? noteName(question.note)} ({question.vault}){' '}
+                  <Source
+                    of={question.activity.text}
+                    vault={question.vault}
+                    note={question.note}
+                    line={question.line}
+                  />
+                </p>
+              </>
+            ) : null}
+            {!question || resolved ? <p>{notices.get(key)}</p> : null}
+            <Button className="mt-2" onClick={() => change(reminder)}>
+              Undo defer
+            </Button>
+          </article>
+        )}
       </Rows>
     </>
   );
@@ -478,6 +563,24 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const said = useRef<HTMLParagraphElement>(null);
   const gaps = gapsOf(window);
   const unchecked = reading.replaced.gap;
+  const today = useLocalDay();
+  const saved = useReminders(viewer);
+  const queue = queueOf(
+    reading,
+    (saved ?? []).filter(
+      ({ vault }) => session.vaults.read.includes(vault) && coverage.graph !== 'denied',
+    ),
+    today,
+    !session.vaults.read.length ||
+      !candidate ||
+      !!unchecked ||
+      counts.observations === null ||
+      window.late.some((write) => write.lineIds.length === 0) ||
+      coverage.baseline === 'scope-changed' ||
+      !!morning.error ||
+      morning.loading ||
+      !saved,
+  );
   const furtherHelps = gaps.some(({ help }) => help === 'further');
   // This button goes away once everything was read.
   const further = (
@@ -491,7 +594,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
       Read further
     </Button>
   );
-  const says = verdict(window);
+  const says = queue.notices.size ? '' : verdict(window);
   const first = coverage.baseline === 'first-visit';
   return (
     <>
@@ -644,19 +747,20 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
       >
         Unresolved only
       </Button>
+      {!unresolved && queue.notices.size ? (
+        <p role="status" className="mt-2 text-md text-fg">
+          Deferred items need attention. Choose Unresolved only to review them.
+        </p>
+      ) : null}
+      {!saved ? (
+        <p role="alert">
+          This browser could not read your deferrals.{' '}
+          <Button onClick={() => clearReminders(viewer)}>Clear deferrals</Button>
+        </p>
+      ) : null}
+      {reading.evidence.limited && !furtherHelps && unchecked !== 'budget' ? further : null}
       {unresolved ? (
-        <Questions
-          reading={reading}
-          partial={
-            !session.vaults.read.length ||
-            !candidate ||
-            !!unchecked ||
-            counts.observations === null ||
-            window.late.some((write) => write.lineIds.length === 0) ||
-            coverage.baseline === 'scope-changed' ||
-            !!morning.error
-          }
-        />
+        <Questions reading={reading} queue={queue} viewer={viewer} today={today} />
       ) : (
         <Changes reading={reading} />
       )}
