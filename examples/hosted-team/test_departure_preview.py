@@ -51,9 +51,9 @@ class DeparturePreview(unittest.TestCase):
                               title=CANARY, observations=[self.entry("question", "Owner person:dana " + CANARY)])
         self.assertTrue(ok)
         self.revision = None
-        self.add("question", "Owner person:lee Ask person:dana about dates")
-        done = self.add("question", "Owner person:dana Old work")
-        self.add("supersedes", f"Closed [[Work#^{done}]]")
+        self.other = self.add("question", "Owner person:lee Ask person:dana about dates")
+        self.done = self.add("question", "Owner person:dana Old work")
+        self.add("supersedes", f"Closed [[Work#^{self.done}]]")
         self.question = self.add("question", "Owner person:dana Which day?")
         self.request = self.add("approval-request", "Owner person:dana Release", writer=omar)
         self.policy = {
@@ -82,7 +82,9 @@ class DeparturePreview(unittest.TestCase):
                                         checksum=self.revision, duties=self.policy)))
         command = [sys.executable, "-I", "-B", SCRIPT, "--port", port or self.server.address.split(":")[-1],
                    "--plan", plan, "--departing", DANA, "--candidate", candidate]
-        env = dict(os.environ, EXOGRAPH_TOKEN=self.tokens[token_for or candidate])
+        env = dict(os.environ)
+        if token_for != "":
+            env["EXOGRAPH_TOKEN"] = self.tokens[token_for or candidate]
         if reviewer:
             command.extend(["--reviewer", reviewer, "EDITOR_TOKEN"])
             env["EDITOR_TOKEN"] = self.tokens[reviewer_token_for or reviewer]
@@ -152,6 +154,13 @@ class DeparturePreview(unittest.TestCase):
         report = self.preview(code=1)
         self.assertEqual(report["items"][1]["independent_review"], "unknown")
 
+    def test_unknown_roster_and_no_reviewers_are_different(self):
+        duty = self.policy[self.request]
+        del duty["reviewers"]
+        self.assertEqual(self.preview(code=1)["items"][1]["independent_review"], "unknown")
+        duty["reviewers"] = []
+        self.assertEqual(self.preview()["items"][1]["independent_review"], "no")
+
     def test_unavailable_is_distinct_from_no_access(self):
         self.evidence["vault"] = "person/dana"
         self.evidence["note"] = "notes/private.md"
@@ -172,11 +181,30 @@ class DeparturePreview(unittest.TestCase):
             self.assertEqual(self.preview(code=1), {"status": "unavailable"})
 
     def test_empty_evidence_does_not_confirm_access(self):
-        self.policy[self.request]["evidence"] = []
+        duty = self.policy[self.request]
+        duty["evidence"] = []
+        for omitted in (False, True):
+            if omitted:
+                del duty["evidence"]
+            report = self.preview(code=1)
+            self.assertEqual(report["status"], "incomplete")
+            self.assertEqual(report["checklist"], [
+                dict(line_id=self.request, uncovered=[], verify=["evidence", "independent_review"])])
+
+    def test_plan_keys_must_match_current_duties_of_the_departing_person(self):
+        for ident in (self.other, self.done):
+            self.policy[ident] = self.policy[self.question]
+            self.assertEqual(self.preview(code=1), {"status": "unavailable"})
+            del self.policy[ident]
+        self.policy.clear()
         report = self.preview(code=1)
-        self.assertEqual(report["status"], "incomplete")
-        self.assertEqual(report["checklist"], [
-            dict(line_id=self.request, uncovered=[], verify=["evidence", "independent_review"])])
+        self.assertEqual([row["line_id"] for row in report["items"]], [self.question, self.request])
+
+    def test_questions_cannot_have_review_fields(self):
+        for key in ("participants", "reviewers"):
+            self.policy[self.question][key] = []
+            self.assertEqual(self.preview(code=1), {"status": "unavailable"})
+            del self.policy[self.question][key]
 
     def test_port_and_parser_errors(self):
         for port in ("0", "65536"):
@@ -190,7 +218,7 @@ class DeparturePreview(unittest.TestCase):
 
     def test_no_inventory_without_verified_access(self):
         for options in (dict(candidate=OUTSIDE), dict(token_for=FOR_DANA), dict(token_for=OMAR),
-                        dict(candidate=DANA), dict(note="notes/absent.md")):
+                        dict(token_for=""), dict(candidate=DANA), dict(note="notes/absent.md")):
             self.assertEqual(self.preview(code=1, **options), {"status": "unavailable"})
 
     def test_changed_note_or_ambiguous_work_cannot_reuse_a_grant(self):

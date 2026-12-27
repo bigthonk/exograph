@@ -170,9 +170,13 @@ for the plan and each session should run the check or see the report.
    stamp gives nobody a duty. Supersede a line to close or withdraw it.
    Assignments and approvals alone leave it open.
 2. Use detailed `read` in an authorized session to get the work note location,
-   its checksum and the open line IDs. Check the evidence and roles with the
-   team. Prepare a private JSON plan outside the checkout. Replace the example
-   IDs and checksums below. Pin each required evidence note to its own exact
+   checksum and line IDs. In `duties`, use **only the departing person's
+   current open question and approval-request IDs**. Any other key, including
+   a closed line or another person's open line, makes the plan unavailable.
+   You can start with `"duties": {}` to list the matching lines. Omitted
+   duties still appear with unknown checks. Check the evidence and roles with
+   the team. Prepare a private JSON plan outside the checkout. Replace the
+   example IDs and checksums below. Pin each required evidence note to its own exact
    location and checksum. Use only references approved for this check.
    The visible evidence links in the incoming teammate preview can omit
    private sources. Never assume they list everything required. The example
@@ -202,7 +206,8 @@ for the plan and each session should run the check or see the report.
 3. List the people authorized to finish each item. For an `approval-request`
    also list all participants and authorized reviewers. Include anyone who
    influenced the choice, including people responsible for agents. Use
-   canonical person IDs. An empty list of people explicitly means nobody. Keep the
+   lowercase canonical person IDs. An empty list of people explicitly means
+   nobody. Omit a list if you cannot confirm its membership. Keep the
    plan under the team's control. The server cannot attest to these roles.
 4. Supply the candidate's credential in `EXOGRAPH_TOKEN`. For each available
    reviewer, repeat `--reviewer` with their ID and the **name** of a different
@@ -227,6 +232,8 @@ person's current work in this one note, identified by line ID.
 | `authority` | The candidate is in `finishers` and can write the team vault. This grants no rights. |
 | `independent_review` | An eligible reviewer other than the departing person, candidate, author or a participant can write the team vault and independently read the work and evidence. Questions say `not_required`. |
 
+**Check the JSON even on exit 0.** Only `status: "reviewed"` with an empty
+`checklist` indicates no known gap within this scope.
 For each line in `checklist`, find cover for `uncovered` checks and investigate
 `verify` checks with the relevant people. A missing grant list, uncertain
 authorship or an unverified remaining reviewer can leave checks unknown.
