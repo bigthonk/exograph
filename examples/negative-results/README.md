@@ -4,6 +4,10 @@ The Maps team tried caching tiles. The median fell from 100 ms to 98 ms.
 Someone else wants to run the same benchmark. What exactly did the team rule
 out? Does the answer still apply after a model upgrade?
 
+If the decision depends on something **not happening**, use the
+[read-only inspection check](ABSENCE.md) to distinguish a measured absence
+from a gap in the record.
+
 Use this example at the start and end of the [memory workflow](../memory-workflow/WORKFLOW.md).
 It uses the existing local stdio tools and a single derived note in an explicitly
 chosen vault. Each invocation starts a fresh session. There is no chat history,
