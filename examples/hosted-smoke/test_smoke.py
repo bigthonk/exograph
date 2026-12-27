@@ -333,6 +333,119 @@ class Remote(Case):
         self.assertFailed(verdict, "read", "wrong_answer", "another_revision", "B")
         self.assertEqual(self.probe(visibility="pass")[0], 0)
 
+    def observation(self, note, category, text, previous=None, date="2020-01-01"):
+        """Seed the temporary service outside the probe, retaining the acknowledged line id."""
+        args = {"vault": "team/smoke", "note": note, "observations": [
+            dict(category=category, text=text, date=date, provenance="stated", unsourced="invented")]}
+        if previous:
+            args["expected_checksum"] = previous["checksum"]
+        else:
+            args["title"] = note.removesuffix(".md").title()
+        author = "person:ben" if note == "review.md" else "person:ada"
+        answer = subprocess.check_output([BINARY, "call", "--root", self.service.root, "--as", author,
+                                          "note_append", json.dumps(args)], env=self.service.env)
+        result = json.loads(answer)
+        return dict(result, id=result["written"][0]["line_id"])
+
+    def decision(self, rule, approval, outcome):
+        self.proxy.seen.clear()
+        code, verdict = self.probe("--decision", rule["id"], "review.md", approval["id"],
+                                   "--expect-checksum", rule["checksum"], decision=outcome,
+                                   visibility="pass", revision="pass")
+        for private in ("review.md", "Alder", "approved", "other.md", rule["id"], approval["id"]):
+            self.assertNotIn(private, self.output)
+        self.assertTrue(self.phase(verdict, "tools")["evidence"]["search_answers"])
+        for call in self.proxy.tools("read") + self.proxy.tools("links"):
+            self.assertTrue(call["token"] == self.tokens["B"])
+            self.assertEqual(call["arguments"]["vault"], "team/smoke")
+        self.assertEqual(code, 0 if outcome == "pass" else 19)
+        return verdict
+
+    def test_decision_requires_the_selected_current_endorsement(self):
+        old = self.observation("rota.md", "decision", "Alder uses gate one.")
+        approval = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % old["id"])
+        rule = self.observation("rota.md", "supersedes", "Alder uses gate two [[Rota#^%s]]" % old["id"], old)
+        code, _ = self.probe("--expect-checksum", rule["checksum"], visibility="pass", revision="pass")
+        self.assertEqual(code, 0)
+        verdict = self.decision(rule, approval, "fail")
+        self.assertFailed(verdict, "read", "decision", "different_target", "B")
+        verdict = self.decision(dict(old, checksum=rule["checksum"]), approval, "fail")
+        self.assertFailed(verdict, "read", "decision", "decision_inactive", "B")
+        fresh = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % rule["id"], approval)
+        verdict = self.decision(rule, fresh, "pass")
+        self.assertEqual(verdict["verdict"], "pass_read_only")
+        self.assertEqual([s["arguments"]["note"] for s in self.proxy.tools("read")], ["rota.md", "review.md"])
+        self.assertEqual([s["arguments"]["line_id"] for s in self.proxy.tools("links")], [fresh["id"]])
+        self.assertFailed(self.decision(rule, approval, "fail"), "read", "decision", "different_target", "B")
+        self.observation("review.md", "supersedes", "Alder withdrawn [[Review#^%s]]" % fresh["id"], fresh)
+        self.assertFailed(self.decision(rule, fresh, "fail"), "read", "decision", "endorsement_inactive", "B")
+
+    def test_decision_and_review_in_one_note(self):
+        original = self.observation("rota.md", "decision", "Alder uses gate one.")
+        approval = self.observation("rota.md", "endorsed", "Alder approved [[Rota#^%s]]" % original["id"], original)
+        code, _ = self.probe("--decision", original["id"], "rota.md", approval["id"],
+                             visibility="pass", decision="pass")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        _, verdict = self.probe("--decision", original["id"], "rota.md", original["id"],
+                                visibility="pass", decision="fail")
+        self.assertFailed(verdict, "read", "decision", "wrong_category", "B")
+
+    def test_decision_missing_dependency_is_unknown(self):
+        rule = self.observation("rota.md", "decision", "Alder uses gate one.")
+        verdict = self.decision(rule, {"id": "0123456789ab"}, "unknown")
+        self.assertFailed(verdict, "read", "wrong_answer", "tool_not_found", "B")
+        self.assertEqual(self.proxy.tools("links"), [])
+        unresolved = self.observation("review.md", "endorsed", "Alder approved [[Rota#^0123456789ab]]")
+        self.assertFailed(self.decision(rule, unresolved, "unknown"), "read", "wrong_answer",
+                          "decision_unverified", "B")
+        self.assertEqual(self.proxy.tools("links"), [])
+        self.proxy.change = lambda s, b: (s["tool"] == "read" and s["arguments"]["note"] == "review.md"
+                                           and b.update(error={"code": "refused", "message": CANARY}))
+        self.assertFailed(self.decision(rule, unresolved, "unknown"), "read", "permission", "tool_refused", "B")
+
+    def test_decision_checks_the_note_even_when_line_ids_match(self):
+        rule = self.observation("rota.md", "decision", "Alder uses gate one.")
+        other = self.observation("other.md", "decision", "Alder uses gate one.")
+        self.assertEqual(rule["id"], other["id"])
+        approval = self.observation("review.md", "endorsed", "Alder approved [[Other#^%s]]" % other["id"])
+        self.assertFailed(self.decision(rule, approval, "fail"), "read", "decision", "different_target", "B")
+        self.assertEqual([s["arguments"]["note"] for s in self.proxy.tools("read")], ["rota.md", "review.md"])
+
+    def test_decision_requires_complete_consistent_evidence(self):
+        rule = self.observation("rota.md", "decision", "Alder uses gate one.")
+        approval = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % rule["id"])
+        self.decision(rule, approval, "pass")
+        for tool, change in [
+                ("read", lambda b: b["lines"].clear()),
+                ("read", lambda b: b["lines"].append(b["lines"][0])),
+                ("read", lambda b: b["lines"][0]["loc"].update(lines=[1, 1])),
+                ("read", lambda b: b["lines"][0].pop("valid")),
+                ("read", lambda b: b["lines"][0]["pointers"][0].update(resolved=False)),
+                ("links", lambda b: b.update(more=True)),
+                ("links", lambda b: b["edges"].clear()),
+                ("links", lambda b: b["edges"][0]["from"].update(note=CANARY)),
+                ("links", lambda b: b["edges"][0]["to"].update(checksum="sha256:" + "a" * 64)),
+                ("links", lambda b: b["edges"][0]["to"].update(vault="person/ada"))]:
+            self.proxy.change = lambda s, b: (s["tool"] == tool and s["arguments"]["note"] == "review.md"
+                                               and change(b))
+            self.assertFailed(self.decision(rule, approval, "unknown"), "read", "wrong_answer",
+                              "decision_unverified", "B")
+        self.proxy.change = lambda *_: None
+        future = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % rule["id"],
+                                  approval, date="2099-12-31")
+        self.assertFailed(self.decision(rule, future, "fail"), "read", "decision", "endorsement_inactive", "B")
+
+    def test_decision_does_not_disclose_paths_outside_receiver_access(self):
+        args = ("--decision", "0123456789ab", "review.md", "fedcba987654")
+        _, verdict = self.probe(*args, vault="person/ada", visibility="fail", decision="unknown")
+        self.assertFailed(verdict, "read", "permission", "vault_out_of_reach", "B")
+        _, verdict = self.probe(*args, "--expect-actor", "agent:smoke-writer",
+                                actor="fail", credential="fail", decision="unknown")
+        self.assertFailed(verdict, "status", "permission", "another_identity", "B")
+        self.assertEqual(self.proxy.tools("read") + self.proxy.tools("links"), [])
+        self.assertNotIn("review.md", self.output)
+
     def test_empty_and_missing_vault_lists_are_distinct(self):
         def change(seen, body):
             if seen["token"] == self.tokens["B"]:
@@ -472,6 +585,7 @@ class Remote(Case):
         self.assertEqual(self.proxy.tools("note_append"), [])
 
     def test_what_is_asked_for_wrongly_sends_nothing(self):
+        decision = ["--decision", "123456789abc", "review.md", "123456789abc"]
         loose = os.path.join(self.folder, "loose")
         with open(loose, "w") as file:
             file.write(self.tokens["A"])
@@ -490,6 +604,11 @@ class Remote(Case):
                      ["--expect-version", CANARY], ["--expect-checksum", "sha256:" + "0" * 64],
                      ["--reference", "team/*", "rota.md"], ["--reference", "org", "../rota.md"],
                      ["--reference", "team/pLatform", "rota.md"], ["--reference", "org", ".git/rota.md"],
+                     decision, ["--reference", "org", "rota.md", *decision[:-1]],
+                     ["--reference", "org", "rota.md", *decision, *decision],
+                     ["--reference", "org", "rota.md", *decision[:-1], CANARY],
+                     ["--reference", "org", "rota.md", "--decision", "123456789abc", "../x.md", "123456789abc"],
+                     ["--reference", "org", "rota.md", *decision, "--allow-writes", "--disposable-vault", "team/smoke"],
                      ["--reference", "org", "rota.md", "--expect-checksum", "sha256:" + "A" * 64],
                      ["--reference", "org", "rota.md", "--allow-writes", "--disposable-vault", "team/smoke"]):
             code, verdict = self.check(*args)

@@ -26,6 +26,7 @@ import sys
 import time
 import urllib.parse
 
+from decision_probe import CHECKSUM, LINE_ID, verify_decision
 from local_root import CHAINS, PUBLIC_NAME, VAULT, LocalRoot
 from mcp_http import (EVENTS, TOKEN, Client, Endpoint, Failure, ToolError, dig, http_failure,
                       is_service_refusal, not_refused, until, wrong)
@@ -55,7 +56,6 @@ FOLDER = "hosted-smoke/"                    # every note this script writes is u
 WRITE_WAIT = 40         # a write may wait 30 seconds for the root's lock (contract 7.4)
 PAGES = 50              # of 200 notes: how far the look at the disposable vault goes
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
-LINE_ID, CHECKSUM = re.compile(r"[0-9a-f]{12}"), re.compile(r"sha256:[0-9a-f]{64}")
 TEAM_VAULT = re.compile(r"team/[a-z0-9][a-z0-9-]*")
 STATUS_VAULT = re.compile(r"org|(?:person|agent|team)/[a-z0-9][A-Za-z0-9-]*")
 IDENTITY = re.compile(r"(person|agent):[a-z0-9][A-Za-z0-9-]*")
@@ -89,6 +89,8 @@ def arguments(argv):
     parser.add_argument("--ca-file", help="PEM file of the authorities to trust instead of the system's")
     parser.add_argument("--reference", nargs=2, metavar=("VAULT", "NOTE"),
                         help="read this existing note as B, by vault and relative .md path")
+    parser.add_argument("--decision", nargs=3, action="append", metavar=("LINE_ID", "REVIEW_NOTE", "ENDORSEMENT_ID"),
+                        help="check this line of --reference and its required endorsement in the same vault")
     parser.add_argument("--expect-checksum", help="expected sha256: checksum of --reference")
     parser.add_argument("--expect-version", help="exact server version in B's authenticated status")
     parser.add_argument("--expect-actor", help="last identity in B's credential chain")
@@ -108,13 +110,25 @@ def arguments(argv):
     checks = (options.reference, options.expect_checksum, options.expect_version, options.expect_actor)
     if any(value is not None for value in checks) and (options.url is None or options.allow_writes):
         raise misused("the reference, checksum, version and actor checks require read-only --url")
+    paths = []
+    if options.decision:
+        if len(options.decision) != 1:
+            raise misused("supply only one --decision")
+        options.decision = options.decision[0]
+        line, review, endorsement = options.decision
+        if not options.reference or not LINE_ID.fullmatch(line) or not LINE_ID.fullmatch(endorsement):
+            raise misused("--decision needs --reference and two line ids of 12 lowercase hex digits")
+        paths.append(review)
     if options.reference:
         vault, note = options.reference
         # The read input schema requires lowercase even though status can list mixed-case names.
-        if (not STATUS_VAULT.fullmatch(vault) or vault != vault.lower()
-                or not note.endswith(".md") or "\\" in note or not note.isprintable()
-                or any(not part or part.startswith(".") for part in note.split("/")[:-1])):
-            raise misused("--reference takes one lowercase vault id and a relative .md path")
+        if not STATUS_VAULT.fullmatch(vault) or vault != vault.lower():
+            raise misused("--reference takes one lowercase vault id")
+        paths.append(note)
+    for path in paths:
+        if (not path.endswith(".md") or "\\" in path or not path.isprintable()
+                or any(not part or part.startswith(".") for part in path.split("/")[:-1])):
+            raise misused("each selected note needs a relative .md path")
     if options.expect_checksum is not None and (
             not options.reference or not CHECKSUM.fullmatch(options.expect_checksum)):
         raise misused("--expect-checksum needs --reference and sha256: followed by 64 lowercase hex digits")
@@ -199,6 +213,8 @@ class Run:
         self.chains, self.vaults = {}, {}
         self.layers = dict.fromkeys(("transport", "protocol", "credential", "actor", "version",
                                     "visibility", "revision"), "unknown")
+        if options.decision:
+            self.layers["decision"] = "unknown"
         self.results = []
         self.failed = None              # the exit code of the first failure
         self.closed = 0
@@ -260,6 +276,8 @@ class Run:
             self.layers["protocol"] = "fail"
         if failure.reason in ("token_refused", "another_identity", "one_identity"):
             self.layers["credential"] = "fail"
+        if failure.kind == "decision":
+            self.layers["decision"] = "fail"
         if self.failed is None or code == INTERRUPTED:
             self.failed = code
 
@@ -538,18 +556,11 @@ class Run:
                 raise wrong("author", "the hit does not name client A as its author")
         return dict(waited, vault=True, line_id=True, author=True)
 
-    def read_reference(self):
-        """Read only the selected vault as B. An absent note alone proves no denial."""
-        vault, note = self.options.reference
-        if vault not in self.vaults["B"]:
-            self.layers["visibility"] = "fail"
-            raise Failure("permission", "vault_out_of_reach", "B cannot read the selected vault")
-        try:
-            body = self.b.tool("read", {"vault": vault, "note": note})
-        except ToolError as error:
-            if error.reason == "tool_refused":
-                self.layers["visibility"] = "fail"
-            raise
+    def read_note(self, vault, note):
+        args = {"vault": vault, "note": note}
+        if self.options.decision:
+            args["verbosity"] = "detailed"
+        body = self.b.tool("read", args)
         loc, text = body.get("loc"), body.get("text")
         checksum = dig(loc, "checksum")
         try:
@@ -562,12 +573,31 @@ class Run:
                 or not isinstance(checksum, str) or not CHECKSUM.fullmatch(checksum)
                 or "sha256:" + hashlib.sha256(data).hexdigest() != checksum):
             raise wrong("reference_unverified", "read did not give the complete selected note and its checksum")
+        return body
+
+    def read_reference(self):
+        """Read only the selected vault as B. An absent note alone proves no denial."""
+        vault, note = self.options.reference
+        if vault not in self.vaults["B"]:
+            self.layers["visibility"] = "fail"
+            raise Failure("permission", "vault_out_of_reach", "B cannot read the selected vault")
+        try:
+            body = self.read_note(vault, note)
+        except ToolError as error:
+            if error.reason == "tool_refused":
+                self.layers["visibility"] = "fail"
+            raise
         self.layers["visibility"] = "pass"
         if self.options.expect_checksum:
-            if checksum != self.options.expect_checksum:
+            if body["loc"]["checksum"] != self.options.expect_checksum:
                 self.layers["revision"] = "fail"
                 raise wrong("another_revision", "the note checksum differs from the expected revision")
             self.layers["revision"] = "pass"
+        if self.options.decision:
+            line, review, endorsement = self.options.decision
+            other = body if review == note else self.read_note(vault, review)
+            verify_decision(self.b, self.vaults["B"], body, line, other, endorsement)
+            self.layers["decision"] = "pass"
         return {"vault": True, "text": True, "checksum": True}
 
     def check_read(self):

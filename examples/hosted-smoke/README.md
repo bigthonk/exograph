@@ -76,6 +76,45 @@ outside hidden directories, and a note short enough to fit one uncut response.
 A different checksum fails revision even when visibility passes. It cannot tell you which
 copy is newer, whether search has caught up or whether a new write would work.
 
+### Does the endorsement cover this decision?
+
+A search can answer and the rule file can have the expected checksum while the approval
+still points to yesterday's line. For one **public** decision, add `--decision` to the
+read-only reference check. From trusted detailed reads, take the decision's
+`lines[].loc.line_id`, the review note's relative path in the same vault and the required
+`[endorsed]` line's ID, in that order. Both IDs are 12 lowercase hex digits. For example,
+with the two IDs in shell variables and the expected reader chain pinned, run
+
+```sh
+python3 examples/hosted-smoke/smoke.py --url https://memory.example.org/mcp \
+  --token-a env:SMOKE_A --token-b file:/run/secrets/smoke-b \
+  --expect-b 'person:ben > agent:two' --reference team/platform decisions/rota.md \
+  --decision "$RULE_ID" reviews/rota.md "$ENDORSEMENT_ID"
+```
+
+The usual random search still tests whether search answers. B reads both selected notes,
+checks the file and line hashes and asks `links` for the endorsement's outgoing relations.
+A matching line ID alone can occur in two files. The resolved edge must join the exact
+locations, including vault, paths, spans and checksums. `--expect-checksum` still pins
+only the decision file. Neither output stream includes the selected paths, IDs or text.
+Use public examples because command arguments and service logs may be visible to others.
+
+Only this option adds `layers.decision`. If the earlier phases passed, either a failure
+or an unknown result here exits 19, even when `transport` and `visibility` passed.
+
+| Result | Meaning |
+|---|---|
+| `pass` | B saw the specified endorsement of this active decision line. |
+| `fail` | The endorsement points elsewhere (`different_target`), a line is inactive, or a category is wrong. |
+| `unknown` | B could not verify the pair. Check the failed phase for access, a missing note, incomplete evidence or an unresolved pointer. Missing evidence says nothing about approval. |
+
+Use small notes with unique, dated lines and a single literal `[[Title#^id]]` pointer
+on each `[endorsed]` or `[supersedes]` line being checked. Supply a `[decision]` or its
+explicit `[supersedes]` replacement. Both selected lines must be unsuperseded and valid
+today in UTC (start inclusive, end exclusive). The probe takes your choice of replacement
+as given. It checks no other decisions, reviewer authority, disputes or policy. Calls
+are separate observations and cannot establish an atomic snapshot or authorize an action.
+
 ### Test a new write
 
 To see whether one client sees what another just wrote, make a team for this check alone,
@@ -130,6 +169,7 @@ signal. A failure has a `kind`, a finer `reason` and a sentence of advice in `de
 | `stale_index` | The service answers, and its index did not show the note within `--lag-wait` |
 | `unavailable` | The service, or a proxy for it, answers that it cannot serve now: `5xx`, `429` or an internal error |
 | `wrong_answer` | An answer that the [contract](../../docs/CONTRACT.md#74-credentials-and-transports) does not allow |
+| `decision` | The selected lines fail the requested decision check |
 | `configuration`, `interrupted`, `internal` | An option or credential, a signal, or a fault of this script |
 
 `repositories_behind` and `max_lag_seconds` in the evidence of `status` are for you to judge.
