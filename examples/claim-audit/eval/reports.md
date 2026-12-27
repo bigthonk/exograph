@@ -20,3 +20,5 @@
 {"id":"field","claim":"Relay R trips above 30 C at idle","certainty":"inferred","text":"A second rig stayed on at 32 C.","derived_from":["org","sources/reports.md","brief"],"run":"job-10"}
 {"id":"loop-a","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"Relay trip possible.","derived_from":["org","sources/reports.md","loop-b"]}
 {"id":"loop-b","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"Relay trip possible.","derived_from":["org","sources/reports.md","loop-a"]}
+{"id":"alarm","claim":"Relay R trips above 30 C at idle","certainty":"inferred","text":"Field team thinks only the alarm tripped. The relay stayed on.","change":"inference","derived_from":["org","sources/reports.md","cautious"]}
+{"id":"lab","claim":"Relay R trips above 30 C at idle","certainty":"confirmed","text":"Lab team concludes the relay trips above 30 C at idle.","derived_from":["org","sources/reports.md","reused"]}
