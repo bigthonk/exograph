@@ -408,6 +408,7 @@ const REVIEW = 'reviews/harbor.md';
 const reviewLoc = {
   ...lateLine().loc,
   note: REVIEW,
+  checksum: `sha256:${'8'.repeat(64)}`,
   lines: [7, 7] as [number, number],
   line_id: 'abcdefabcdef',
 };
@@ -457,7 +458,8 @@ function withReview(
 
 it('separates a later endorsement from the original citation until its stamp day', async () => {
   const user = userEvent.setup();
-  const client = withReview(review);
+  // A repeated edge still describes just one supporting line.
+  const client = withReview(review, { more: false, edges: [support, support] });
   renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
   const before = await side(/^Before/);
   const by = within(await before.findByRole('group', { name: 'Stamped by 2026-02-20' }));
@@ -479,11 +481,30 @@ it('separates a later endorsement from the original citation until its stamp day
     lines: [7, 7],
     verbosity: 'detailed',
   });
-  expect((await side(/^After/)).queryByText(/Checked the original limit/)).toBeNull();
+  const after = await side(/^After/);
+  expect(after.queryByText(/Checked the original limit/)).toBeNull();
+  expect(after.getByRole('group', { name: 'Stamped later' })).toHaveTextContent('Harbor call');
   await user.click(screen.getByRole('button', { name: '2026-03-10 stamp of the replacement' }));
   const march = within(await before.findByRole('group', { name: 'Stamped by 2026-03-10' }));
   expect(march.getByText(/Checked the original limit/)).toBeVisible();
   expect(before.queryByRole('group', { name: 'Stamped later' })).toBeNull();
+  expect(after.getByRole('group', { name: 'Stamped by 2026-03-10' })).toHaveTextContent(
+    'Harbor call',
+  );
+});
+
+it('distinguishes a shortened citation from an unavailable source without opening a partial name', async () => {
+  const client = harborClient(
+    withFirst(() => ({
+      sources: [{ target: 'Harbor sync', resolved: true, cut: true }],
+    })),
+  );
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
+  const before = await side(/^Before/);
+  expect(before.getByText(/Citation shortened by the server/)).toBeVisible();
+  expect(before.queryByText('Source unavailable')).toBeNull();
+  expect(before.queryByRole('button', { name: 'Harbor sync' })).toBeNull();
+  expect(client.reads).not.toContain('Harbor sync');
 });
 
 it('separates imprecise and absent stamps from incomplete pages and unavailable sources', async () => {

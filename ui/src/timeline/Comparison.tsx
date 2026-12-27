@@ -691,12 +691,21 @@ function Citations({
       {line.sources.length > 0 ? (
         <ul className="flex flex-col gap-2" aria-label={`Sources of the ${role}`}>
           {line.sources.map((source, i) => {
-            const open =
-              inline && source.resolved && !source.cut && cites(source.target, inline.quote);
+            const key = `${source.target}-${String(i)}`;
+            // Even a resolved citation can have a shortened target. It could now
+            // name a different note, so never offer a lookup of the fragment.
+            if (source.cut) {
+              return (
+                <li key={key} className="text-fg-muted">
+                  Citation shortened by the server. Its exact location is unknown.
+                </li>
+              );
+            }
+            const open = inline && source.resolved && cites(source.target, inline.quote);
             return (
-              <li key={`${source.target}-${String(i)}`}>
+              <li key={key}>
                 <span className="text-fg-muted">Cites </span>
-                {source.resolved && !source.cut ? (
+                {source.resolved ? (
                   inline ? (
                     <button
                       type="button"
@@ -825,7 +834,7 @@ function EvidenceByDay({
       partial = true;
       continue;
     }
-    locations.push(from);
+    if (!locations.some((known) => sameLine(known, from))) locations.push(from);
   }
   // Reset the span reads when returning to Now, even if we later reopen the same day.
   const reviews = useElsewhere(vault, page ? line.loc.checksum : '', locations);

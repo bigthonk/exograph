@@ -81,8 +81,9 @@ shortened answer is labelled. Unavailable or changed lines cannot be dated
 here. Only records visible to you now can appear. Missing evidence tells us
 neither what a person saw nor whether they took reasonable care.
 
-The [Harbor exercise](../../../eval/time_axes/README.md) gains an endorsement
-of the €50 decision effective on 16 February but stamped 10 March. It belongs
+The keyboard test adds an endorsement to a temporary copy of the
+[Harbor exercise](../../../eval/time_axes/README.md). The endorsement of
+the €50 decision applies from 16 February but is stamped 10 March. It belongs
 under **Stamped later** on 20 February and **Stamped by** on 10 March.
 To check this by keyboard at 360 pixels in local and hosted modes, run from
 the repository root with the UI dependencies and Playwright Chromium installed.

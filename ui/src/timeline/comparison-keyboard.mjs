@@ -42,11 +42,15 @@ try {
       await page.getByRole('button', { name: 'Compare', exact: true }).press('Enter');
       const panel = page.getByRole('region', { name: /^Before and after/ });
       const before = panel.getByRole('article', { name: /^Before/ });
+      const after = panel.getByRole('article', { name: /^After/ });
       const by = before.getByRole('group', { name: 'Stamped by 2026-02-20' });
       const later = before.getByRole('group', { name: 'Stamped later' });
       const source = by.getByRole('button', { name: 'Harbor sync 2026-02-02' });
       await expect(later).toContainText('Checked the original limit');
       await expect(later).toContainText('Applies from 2026-02-16');
+      await expect(after.getByRole('group', { name: 'Stamped later' })).toContainText(
+        'Harbor call',
+      );
       await source.press('Enter');
       await expect(by).toContainText('anything above needs a second person');
       await page.keyboard.press('Escape');
@@ -69,10 +73,14 @@ try {
       const march = before.getByRole('group', { name: 'Stamped by 2026-03-10' });
       await expect(march).toContainText('Checked the original limit');
       await expect(later).toHaveCount(0);
+      await expect(after.getByRole('group', { name: 'Stamped by 2026-03-10' })).toContainText(
+        'Harbor call',
+      );
       await march.getByRole('link', { name: /harbor-refunds.md.*line 16/ }).press('Enter');
       await expect(page.getByRole('option', { selected: true })).toContainText(
         'Checked the original limit',
       );
+      assert.equal(new URL(page.url()).searchParams.get('as_of'), '2026-03-10');
       console.log(mode, 'Harbor comparison at 360px, keyboard, dates and exact line OK');
     } finally {
       await page.close();
