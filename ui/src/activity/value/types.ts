@@ -39,7 +39,7 @@ export interface Unread {
    * `unsupported`: the server has no such route. `failed`: the call failed or was refused.
    * `empty`: the server holds none, and does not say whether it deleted any.
    */
-  why: 'not-asked' | 'unsupported' | 'failed' | 'empty';
+  why: 'not-asked' | 'unsupported' | 'failed' | 'empty' | 'provenance';
 }
 
 /** Records of things that happened, and the time they cover: after `since`, up to `until`. */

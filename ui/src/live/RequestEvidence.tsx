@@ -1,38 +1,10 @@
 import { useEffect, useRef } from 'react';
 
+import { counts, location, MAX_PLACES, observedScope, targetOf, written } from './evidence';
 import type { LiveEvent, Place } from './types';
 import type { LiveTrace } from './useLiveTrace';
 
-const MAX_PLACES = 50; // Event.touched in api-v1
 const MAX_LATER = 20;
-
-function location(place: Place): string | undefined {
-  if (place.kind === 'note' && place.vault && place.note) {
-    return `${place.vault} · ${place.note}${place.line_id ? ` · line ${place.line_id}` : ''}`;
-  }
-  if (!place.repo || !['code', 'repo', 'commit'].includes(place.kind)) return undefined;
-  return [place.repo, place.path, place.symbol, place.commit && `commit ${place.commit}`]
-    .filter(Boolean)
-    .join(' · ');
-}
-
-function counts({ counts }: LiveEvent) {
-  const parts = [];
-  if (counts?.hits !== undefined)
-    parts.push(`${String(counts.hits)} visible ${counts.hits === 1 ? 'hit' : 'hits'}`);
-  if (counts?.edges !== undefined)
-    parts.push(`${String(counts.edges)} visible ${counts.edges === 1 ? 'edge' : 'edges'}`);
-  if (counts?.lines !== undefined)
-    parts.push(`${String(counts.lines)} visible ${counts.lines === 1 ? 'line' : 'lines'}`);
-  return parts.join(' · ') || 'Count unavailable';
-}
-
-function written(event: LiveEvent) {
-  const write = event.write;
-  if (!write) return undefined;
-  const ids = write.line_ids.slice(0, MAX_PLACES).join(', ');
-  return `${write.vault} · ${write.note} · ${ids || 'Line IDs unavailable'}${write.line_ids.length > MAX_PLACES ? ' …' : ''}`;
-}
 
 // Match whole notes or files. A later read may cover a different span, and
 // a new line in the same note need not supersede any of the returned lines.
@@ -49,11 +21,6 @@ function sameTarget(a: Place, b: Place): boolean {
     : a.repo === b.repo && a.path === b.path;
 }
 
-function targetOf(event: LiveEvent): Place | undefined {
-  if (event.write) return { kind: 'note', vault: event.write.vault, note: event.write.note };
-  return event.subject;
-}
-
 function laterCalls(request: LiveEvent, visible: readonly LiveEvent[], places: Place[]) {
   return visible
     .filter((event) => {
@@ -65,7 +32,29 @@ function laterCalls(request: LiveEvent, visible: readonly LiveEvent[], places: P
     .sort((a, b) => a.seq - b.seq);
 }
 
-export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: LiveTrace }) {
+export function TraceWarnings({ trace }: { trace: LiveTrace }) {
+  return (
+    <>
+      {trace.status === 'lost' || trace.status === 'connecting' ? (
+        <p>Disconnected. New calls may be missing.</p>
+      ) : trace.reconnected ? (
+        <p>Reconnected. Calls may be missing.</p>
+      ) : null}
+      {trace.gap ? <p>Gap in trace. Some steps may be missing.</p> : null}
+      {trace.limited ? <p>History limit reached. Older steps may be missing.</p> : null}
+    </>
+  );
+}
+
+export function RequestEvidence({
+  event,
+  trace,
+  children,
+}: {
+  event: LiveEvent;
+  trace: LiveTrace;
+  children: React.ReactNode;
+}) {
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     const row = panel.current?.closest('li');
@@ -74,11 +63,6 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
   const touched = event.touched?.slice(0, MAX_PLACES) ?? [];
   const target = targetOf(event);
   const places = target ? [target, ...touched] : touched;
-  const scopes = new Set<string>();
-  for (const p of places) {
-    if (p.kind === 'note' && p.vault) scopes.add(`vault ${p.vault}`);
-    if (p.repo) scopes.add(`repository ${p.repo}`);
-  }
   const targets = places.filter(comparable);
   const later = event.ok && targets.length ? laterCalls(event, trace.visible, targets) : [];
   const omittedWrites = later.slice(MAX_LATER).filter((call) => call.write).length;
@@ -92,26 +76,21 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
       aria-label="Request evidence"
       className="mx-3 mb-2 space-y-2 rounded-md border border-line bg-surface-2 p-3 text-sm text-fg wrap-anywhere"
     >
+      {children}
       <h3>
         <span className="font-semibold">
           #{event.seq} {event.tool}
         </span>{' '}
         · {event.t} · {event.transport ?? 'Transport unknown'}
       </h3>
-      {trace.status === 'lost' || trace.status === 'connecting' ? (
-        <p>Disconnected. New calls may be missing.</p>
-      ) : trace.reconnected ? (
-        <p>Reconnected. Calls may be missing.</p>
-      ) : null}
-      {trace.gap ? <p>Gap in trace. Some steps may be missing.</p> : null}
-      {trace.limited ? <p>History limit reached. Older steps may be missing.</p> : null}
+      <TraceWarnings trace={trace} />
       {!event.ok ? (
         <p>Request failed. No result to inspect.</p>
       ) : (
         <>
           <p>
-            <span className="font-semibold">Observed scope</span> ·{' '}
-            {[...scopes].join(', ') || 'Unknown'}. Full filters unavailable.
+            <span className="font-semibold">Observed scope</span> · {observedScope(places)}. Full
+            filters unavailable.
           </p>
           {subject ? <p>Target · {subject}</p> : null}
           <div>

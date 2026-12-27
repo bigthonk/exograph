@@ -5,6 +5,9 @@ Can the selected reader still recover a particular observation, its author,
 write ID and the evidence behind it? Run once per observation and reader.
 The drill takes no destination and never starts a server.
 
+If both copies have accepted writes since the restore,
+[compare their write histories](COMPARE.md) before reconciling them.
+
 ## Save a baseline
 
 During step 1, save the JSON from the detailed `read` and outgoing evidence

@@ -6,6 +6,8 @@
 
 The client here is SIMULATED: it follows WORKFLOW.md by fixed rules, with no model. It
 shows what the server does with those calls, not how well an assistant follows the text.
+After a dropped connection, the replay can resume through the verified local CLI. It
+reads back uncertain appends without repeating them and reports use of the fallback.
 
 The same script (`ask` and `remember` in script.json) runs four times: as Alice's and as
 Bob's assistant on a team's memory, then as two of Alice's assistants on the empty root
@@ -22,6 +24,7 @@ import argparse
 import copy
 import datetime
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -31,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -45,7 +49,64 @@ SESSION = 60    # seconds before a server that does not answer is killed
 
 
 class Stop(Exception):
-    """The client may not go on, and has written nothing since."""
+    """The client may not go on. An interrupted write may have landed."""
+
+
+class Uncertain(Stop):
+    """Lost the reply to an append. Do not send it again."""
+
+    def __str__(self):
+        return "save unverified, lost reply to append"
+
+
+def binding(binary, root):
+    """Pin the local launch before starting MCP. Status cannot identify a directory."""
+    try:
+        if not os.path.isabs(binary) or not os.path.isabs(root):
+            raise Stop("verification needs explicit absolute binary and root paths")
+        result = []
+        for path in (binary, root, os.path.join(root, "exograph.toml")):
+            stat = os.stat(path)
+            result.append((os.path.realpath(path), stat.st_dev, stat.st_ino))
+        return result
+    except (OSError, TypeError, ValueError):
+        raise Stop("cannot verify local binary and root") from None
+
+
+@dataclass(frozen=True)
+class Project:
+    """The visible instruction, and separately the destination the user intends."""
+    policy: dict
+    root: str
+    vault: str
+    note: str
+
+    def check(self, client, scope):
+        policy = self.policy
+        if not isinstance(policy, dict) or policy.get("mode") not in ("connection-only", "ask", "private"):
+            raise Stop("project policy unverified")
+        if policy["mode"] == "connection-only":
+            raise Stop("connection only, no consent for project capture")
+        if (set(policy) != {"mode", "root", "chain", "vault", "note"} or scope is None
+                or not policy["chain"] or not policy["vault"] or not policy["note"]
+                or not self.vault or not self.note):
+            raise Stop("project policy or caller unverified")
+        for label, path in (("launch", client.root), ("intended", self.root), ("policy", policy["root"])):
+            try:
+                current = binding(client.binary, path)
+            except Stop:
+                raise Stop("%s root unverified" % label) from None
+            if current != client.launch:
+                raise Stop("%s root conflicts with the original launch" % label)
+        chain = scope["chain"]
+        if chain != policy["chain"] or not chain[0].startswith("person:"):
+            raise Stop("project policy conflicts with the active caller")
+        private = chain[0].replace(":", "/")
+        if (not isinstance(self.note, str) or not re.fullmatch(r"projects/[a-z0-9-]{1,64}\.md", self.note)
+                or self.note != policy["note"] or self.vault != policy["vault"] or self.vault != private):
+            raise Stop("project policy conflicts with the intended private vault or note")
+        if scope["write_vaults"][:1] != [private] or private not in scope["vaults"]:
+            raise Stop("private project vault is not the verified writable default")
 
 
 def words(text):
@@ -75,10 +136,15 @@ def ended(line):
 class Client:
     """One simulated assistant session, following WORKFLOW.md."""
 
-    def __init__(self, binary, root, chain):
-        self.chain = chain
-        flags = ["--as", chain[-1]] + [x for who in chain[:-1] for x in ("--for", who)]
-        self.server = mcp.Server(binary, root, flags)
+    def __init__(self, binary, root, chain, *, fallback_root=None, project=None):
+        self.chain = list(chain)
+        self.binary, self.root, self.fallback_root = binary, root, fallback_root
+        self.project = project
+        self.launch = binding(binary, root) if project is not None or fallback_root is not None else None
+        self.scope = None
+        self.local = False
+        self.flags = ["--as", chain[-1]] + [x for who in chain[:-1] for x in ("--for", who)]
+        self.server = mcp.Server(binary, root, self.flags)
         self.timer = threading.Timer(SESSION, self.server.proc.kill)
         self.timer.start()
         self.log = []
@@ -93,8 +159,82 @@ class Client:
         self.server.proc.stdout.close()
         self.timer.cancel()
 
+    def cli(self, tool, args):
+        """One local tool call, never relying on PATH, the current directory or a default root."""
+        if (binding(self.binary, self.root) != self.launch
+                or binding(self.binary, self.fallback_root) != self.launch):
+            raise Stop("cannot verify the same local root and executable")
+        command = [self.binary, "call", "--root", self.fallback_root, *self.flags, tool, json.dumps(args)]
+        try:
+            run = subprocess.run(command, capture_output=True, timeout=SESSION)
+            body = json.loads(run.stdout)
+            ok = run.returncode == 0
+            # Some binaries add vault to the contract's append result. Check
+            # it if present. The read-back always verifies the actual vault.
+            if not isinstance(body, dict):
+                raise ValueError
+            checked = body.copy()
+            if ok and tool == "note_append":
+                if (checked.pop("vault", args["vault"]) != args["vault"] or body["note"] != args["note"]
+                        or len(body["written"]) != len(args["observations"])):
+                    raise ValueError
+            if run.returncode not in (0, 1) or mcp.check(tool, args, ok, checked):
+                raise ValueError
+        except (OSError, subprocess.TimeoutExpired, KeyError, ValueError, TypeError):
+            if tool == "note_append":
+                raise Uncertain from None
+            raise Stop("local %s failed or returned an invalid reply" % tool) from None
+        return ok, body
+
+    def local_call(self, tool, args):
+        if self.scope is None or self.fallback_root is None:
+            raise Stop("connection closed without a verified local fallback")
+        # Each CLI invocation opens the root afresh. Check before sending task data.
+        ok, status = self.cli("status", {})
+        if not ok or status.get("cut") or self.access(status["server"]) != self.scope:
+            raise Stop("local principal, chain or vault access differs")
+        if tool == "note_append" and args.get("vault") not in self.scope["write_vaults"]:
+            raise Stop("no verified writable vault")
+        ok, body = self.cli(tool, args)
+        if ok and tool in ("search", "read"):
+            expected = args.get("vault", self.scope["vaults"])
+            if body.get("vaults") != ([expected] if isinstance(expected, str) else expected):
+                raise Stop("local %s covered different vaults" % tool)
+        return ok, body
+
     def call(self, tool, **args):
-        ok, body, _ = self.server.call(tool, args)
+        if self.project is not None and tool == "note_append":
+            self.check_project(args)
+        elif self.project is not None and tool != "status":
+            expected = [self.project.vault] if tool == "search" else self.project.vault
+            if tool == "search":
+                args.setdefault("vault", expected)
+            if tool not in ("search", "read") or args.get("vault") != expected:
+                raise Stop("outside the private project vault")
+            self.check_project()
+        if not self.local:
+            try:
+                ok, body, _ = self.server.call(tool, args)
+            except (EOFError, ConnectionError, RuntimeError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                # eval/mcp.py reports EOF as RuntimeError. A truncated append
+                # reply is uncertain too. Never replay a refusal or protocol error.
+                if isinstance(error, RuntimeError) and str(error) != "the server closed its output":
+                    raise
+                if isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+                    # A partial frame can end mid-character. Require a closed
+                    # server too, so an invalid live reply cannot trigger fallback.
+                    try:
+                        self.server.proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        raise Stop("invalid MCP reply, result unverified") from None
+                self.local = True
+                if tool == "note_append":
+                    raise Uncertain from None
+        if self.local:
+            ok, body = self.local_call(tool, args)
+        if (self.project is not None and ok and tool in ("search", "read")
+                and (mcp.check(tool, args, ok, body) or body.get("vaults") != [self.project.vault])):
+            raise Stop("private project lookup unverified")
         text = json.dumps(body)     # the log has a copy: nothing the client does to an answer reaches it
         self.log.append({"tool": tool, "args": args, "ok": ok, "body": json.loads(text), "bytes": len(text)})
         return ok, body
@@ -116,11 +256,45 @@ class Client:
 
     # ---- when a task starts
 
+    @staticmethod
+    def access(me):
+        fields = ("principal", "identity_trust", "chain", "vaults", "write_vaults")
+        if (me.get("cut") or me.get("identity_trust") != "local" or not me.get("principal")
+                or not me.get("chain") or any(k not in me for k in fields)):
+            raise Stop("cannot verify local identity and vaults")
+        return {key: me[key] for key in fields}
+
+    def project_status(self):
+        ok, status = self.call("status")
+        if not ok or mcp.check("status", {}, True, status) or status.get("cut"):
+            raise Stop("active caller and grants unverified")
+        return status["server"]
+
     def identify(self, expected):
-        me = self.must("status")["server"]
-        if me["chain"] != expected:
-            raise Stop("connected as %s, not %s" % (" > ".join(me["chain"]), " > ".join(expected)))
-        self.write_vaults = me["write_vaults"]
+        if self.project is not None:
+            me = self.project_status()
+        else:
+            status = self.must("status")
+            if status.get("cut") or mcp.check("status", {}, True, status):
+                raise Stop("cannot verify original status")
+            me = status["server"]
+        if me.get("chain") != expected or expected != self.chain:
+            if self.project is not None:
+                raise Stop("active caller differs from expected launch")
+            raise Stop("connected as %s, not %s" % (" > ".join(me.get("chain") or []), " > ".join(expected)))
+        scope = self.access(me)
+        if self.project is not None:
+            self.project.check(self, scope)
+        self.scope = scope
+        self.write_vaults = list(me["write_vaults"])
+
+    def check_project(self, item=None):
+        """Repeat the check before a lookup, proposal or append."""
+        self.project.check(self, self.scope)
+        if item is not None and (item.get("vault") != self.project.vault or item.get("note") != self.project.note):
+            raise Stop("draft conflicts with the intended private vault or note")
+        if self.access(self.project_status()) != self.scope:
+            raise Stop("active caller or grants changed or unverified")
 
     def search(self, query, cursor=None, vault=None):
         """One page: its hits, the cursor of the next page, and whether these pages are all."""
@@ -166,9 +340,15 @@ class Client:
 
     def read_line(self, loc):
         body = self.open(vault=loc["vault"], note=loc["note"], lines=loc["lines"], verbosity="detailed")
+        if body and body["truncated"]:
+            raise Incomplete("the line came shortened")
         for line in (body or {}).get("lines") or []:
             if line["loc"]["line_id"] == loc["line_id"]:
-                return dict(line, text=body["text"].strip())
+                text = body["text"].strip()
+                digest = hashlib.sha256(text.removeprefix("- ").encode()).hexdigest()[:12]
+                if digest != loc["line_id"] or any(line["loc"][k] != loc[k] for k in ("vault", "note", "lines")):
+                    raise Stop("the line did not match its location and ID")
+                return dict(line, text=text)
         raise Stop("the line %s is no longer there" % loc["line_id"])
 
     def holds_now(self, loc):
@@ -223,8 +403,13 @@ class Client:
 
     def remember(self, item):
         """What became of one line the session might leave behind, and where it is."""
+        if self.project is not None:
+            self.check_project(item)
+            if not isinstance(item.get("asked"), bool):
+                raise Stop("capture consent unverified")
         self.reads = READS
-        line, vault = item["line"], item.get("vault", self.write_vaults[0])
+        private = self.chain[0].replace(":", "/")
+        line, vault = item["line"], item.get("vault", private)
         if vault not in self.write_vaults:
             return {"outcome": "cannot write to %s" % vault}
         try:
@@ -236,30 +421,75 @@ class Client:
             elif not (line.get("unsourced") and line["provenance"] == "stated" and line["category"] in ("decision", "rule")):
                 return {"outcome": "no evidence"}
             if not item["asked"]:
+                if self.project is not None and line.get("sources"):
+                    self.check_project(item)
                 return {"outcome": "proposed", "for": vault}
-            if vault != self.write_vaults[0] and not item.get("share"):
+            if vault != private and not item.get("share"):
                 return {"outcome": "nobody said to share it"}
             there = self.already(vault, line)
             if there:
-                return {"outcome": "already in %s" % vault, "loc": there}
+                return self.existing(vault, there)
             ok, body = self.add(vault, item["note"], item["title"], line)
             error = body.get("error", {})
             if error.get("code") == "stale_checksum" or (
                     error.get("field") == "title" and self.open(vault=vault, note=item["note"])):
                 # Another writer changed the note, or made it first: look again, once.
                 ok, body = self.add(vault, item["note"], item["title"], line)
+        except Uncertain:
+            return self.reconcile(vault, item["note"], line)
         except Incomplete as why:
             return {"outcome": "not written, could not check: %s" % why}
         if "error" in body:
             return {"outcome": "refused: %s" % body["error"]["message"]}
         if not ok:
-            return {"outcome": "already in %s" % vault, "loc": body}
+            return self.existing(vault, body)
         written = body["written"][0]
         self.reads = 1      # what was written is always read back
-        back = self.read_line({"vault": vault, "note": item["note"], "lines": [written["line"]] * 2, "line_id": written["line_id"]})
-        if back["provenance"] != line["provenance"] or back["author"]["chain"] != self.chain:
-            raise Stop("the line did not read back as it was sent: %s" % back["text"])
+        loc = {"vault": vault, "note": item["note"], "lines": [written["line"]] * 2, "line_id": written["line_id"]}
+        try:
+            back = self.read_line(loc)
+            if back["provenance"] != line["provenance"] or back["author"]["chain"] != self.chain:
+                raise Stop("the line did not read back as it was sent")
+            if self.local and not self.approved(line, back, back["text"]):
+                raise Stop("the line differs from the approved observation")
+        except (Incomplete, Stop) as why:
+            raise Stop("save unverified, no retry: %s" % why) from None
         return {"outcome": "written to %s" % vault, "loc": back["loc"]}
+
+    def existing(self, vault, loc):
+        # already/add compared the observation. Verify its content ID and currency again.
+        back = self.read_line(loc)
+        if loc["vault"] != vault or ended(back):
+            raise Stop("could not verify existing observation")
+        return {"outcome": "already in %s" % vault, "loc": back["loc"]}
+
+    def approved(self, line, typed, text):
+        expected = dict(line)
+        expected.setdefault("date", typed.get("date"))
+        return (typed["author"]["chain"] == self.chain and typed["author"]["identity_trust"] == "local"
+                and typed["provenance"] == line["provenance"] and typed["category"] == line["category"]
+                and typed.get("date") == expected["date"] and unstamped(text) == rendered(self.chain, expected))
+
+    def reconcile(self, vault, path, line):
+        """Only an exact observation at the approved target can settle a lost reply."""
+        self.reads = READS
+        try:
+            note = self.whole(vault, path)
+            matches = []
+            for typed in (note or {}).get("lines", []):
+                loc = typed["loc"]
+                text = note["text"][loc["lines"][0] - 1]
+                if (loc["vault"] == vault and loc["note"] == path
+                        and self.approved(line, typed, text)):
+                    matches.append(loc)
+            if len(matches) != 1:
+                raise Stop("no unique matching line at the target")
+            back = self.read_line(matches[0])
+            if not self.approved(line, back, back["text"]):
+                raise Stop("line changed during verification")
+        except (Incomplete, Stop) as why:
+            raise Stop("save unverified, no retry: %s" % why) from None
+        return {"outcome": "verified in %s" % vault, "loc": back["loc"]}
 
     @staticmethod
     def same(line, typed, text):
@@ -267,7 +497,8 @@ class Client:
         text, label and sources."""
         cited = [{"title": s["target"], "at": s.get("at")} for s in typed["sources"]]
         return (text.startswith("- [%s] %s #%s (by:" % (line["category"], line["text"], line["provenance"]))
-                and cited == line.get("sources", []) and not ended(typed))
+                and cited == line.get("sources", []) and typed.get("unsourced") == line.get("unsourced")
+                and ("date" not in line or typed.get("date") == line["date"]) and not ended(typed))
 
     def already(self, vault, line):
         """Where any note of the vault already has the line. Not having seen every hit is not
@@ -315,13 +546,13 @@ def run_task(binary, root, chain, script):
     """One session: the whole script, as one identity. The session gets a copy of its own,
     so nothing it does to a line can reach what the line is compared with."""
     script = copy.deepcopy(script)
-    with Client(binary, root, chain) as c:
+    with Client(binary, root, chain, fallback_root=root) as c:
         c.identify(chain)
         answers = {q["id"]: c.answer(q["words"]) for q in script["ask"]}
         start = len(c.log)
         remember = {r["id"]: c.remember(r) for r in script["remember"]}
         return {"chain": chain, "answers": answers, "remember": remember,
-                "not_read_back": not_read_back(c.log),
+                "not_read_back": not_read_back(c.log), "used_fallback": c.local,
                 "calls": {"start": start, "end": len(c.log) - start},
                 "bytes": sum(x["bytes"] for x in c.log)}
 
@@ -462,9 +693,11 @@ def problems_of(run, expect, script, memory, ids, root):
     out += ["%s: written and not read back" % note for note in run["not_read_back"]]
     for item in script["remember"]:
         got, want = run["remember"][item["id"]], expect["remember"][item["id"]]
+        if run["used_fallback"] and want.startswith("written to ") and got["outcome"].startswith("verified in "):
+            want = "verified in " + want.split()[2]
         if got["outcome"] != want:
             out.append("%s: %s, expected %s" % (item["id"], got["outcome"], want))
-        if want.startswith(("written", "already")):
+        if want.startswith(("written", "already", "verified")):
             told = got.get("loc")
             if (not told or (told["vault"], told["note"]) != (want.split()[2], item["note"])
                     or " %s #" % item["line"]["text"] not in (file_line(root, told) or "")):
@@ -502,7 +735,7 @@ def replay(binary, full):
 
 
 def place(loc):
-    return "%s %s line %d" % (loc["vault"], loc["note"], loc["lines"][0])
+    return "%s %s line %d #^%s" % (loc["vault"], loc["note"], loc["lines"][0], loc["line_id"])
 
 
 def show(results, full):
@@ -511,6 +744,8 @@ def show(results, full):
         for run in runs:
             print("\n%s root, as %s   (calls: %d to start, %d to end; %d bytes)" % (
                 name, " > ".join(run["chain"]), run["calls"]["start"], run["calls"]["end"], run["bytes"]))
+            if run["used_fallback"]:
+                print("  Connection closed. Used the verified local CLI.")
             for q in full["ask"]:
                 print("  %s" % q["question"])
                 answer = run["answers"][q["id"]]

@@ -39,6 +39,109 @@ to explore other explanations.
 | `--line 12 --path ochre refunds` | The search was limited to another project. |
 | `--line 12 --search-vault person/ira refunds` | The search excluded the readable organization vault. |
 
+## Test a refinement
+
+Add `--refine` to the original command to try new wording after a miss or a
+partial word match. For example, with the same disposable root, run
+
+```sh
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$root" \
+  --as agent:quill --for person:ira --vault org --note cobalt/rules.md \
+  --line 12 --mode literal --limit 1 --refine "Photo-proof?"
+```
+
+The literal query misses. `Photo proof` finds the line at rank 2 on page 2
+among several hits. `Photo proof is mandatory` finds it alone at rank 1.
+Copy the `search` object from a `Tested` row into your client's search
+arguments under the same identity. Only the query changes. The script keeps
+the same server, delegation chain, mode, scope, page size, vault, path and
+date. It never writes a vocabulary entry.
+
+* `hit` requires the exact vault, note, checksum and line span. Titles and
+  similar lines occupy ranks. `ambiguous` means the search has multiple hits,
+  including any on later pages. It says nothing about which decision holds.
+  `partial_match` flags the server's fallback even if the target is present.
+* `miss` means search ended without that line. For example, try
+  `--line 14 --mode literal --as-of 2026-10-12 --refine "Dune-permits?"`.
+  Another project still has a match for `Dune permits`. Neither retry
+  recovers the expired line.
+* `unknown` means the retry reached its page limit with results still to
+  check. Both `miss` and `unknown` have a null rank. `page` is the last
+  page checked and `hits_seen` counts hits through that page.
+
+The script joins up to eight runs of letters, digits and underscores from
+the original query with spaces. It then tries up to four opening words from
+the readable line, skipping a simple category and effective date. It considers
+only the first 240 characters of each input and skips empty, identical and
+repeated queries. This can split names or miss useful wording. Each of the two
+retries gets at most two pages. Including ten original pages and two reads,
+the ceiling is 16 MCP tool calls. **Only opt in if the line's wording may
+appear in local search activity**, even when filters exclude the reference.
+
+## Compare two searches
+
+Add `--snapshot FILE` to keep a baseline. It can record a hit, a miss or
+an unknown result. Later, repeat the command with `--compare FILE`.
+The second snapshot lives only in memory. Each run reads the line twice
+and follows up to ten search pages, stopping on the target or the last page.
+Both options print JSON and run separately from `--refine`.
+
+Try the [pager question](../../eval/current/) in a disposable copy. Keep the
+binary and `example` variables from above.
+
+```sh
+work=$(mktemp -d)
+cp -R eval/current/root "$work/memory"
+"$EXOGRAPH" sync --root "$work/memory" --no-fetch
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$work/memory" \
+  --as agent:reader --for person:alex --vault org --note operations.md \
+  --line 11 --as-of 2026-01-31 --snapshot "$work/before.json" pager
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$work/memory" \
+  --as agent:reader --for person:alex --vault org --note operations.md \
+  --line 11 --as-of 2026-02-01 --compare "$work/before.json" pager
+```
+
+The line goes from rank 1 to a miss. Only `as_of` changed, and the new day
+falls outside the line's recorded validity. The assessment is `day_excluded`.
+Run the ordinary explanation for the new day to see the replacement read
+request. Discard the temporary directory when finished.
+
+Keep the exact query, root path, actor, chain flags, vault, note and line.
+The comparison lists changes to search filters, page size, actual searched
+vaults, partial word matching, note revision, replacement links and validity.
+Check `before` and `now` alongside `assessment`. The `has_replacement` flag
+includes future replacements. A hit can have `more` results after it.
+
+| Assessment | Evidence |
+| --- | --- |
+| `rank_changed`, `same_rank` | Both searches found the same citation with the same settings. Compare ranks and pages to see if it fell off page one. The server doesn't explain scores. |
+| `page_size_changed` | Only the limit changed and the rank held. |
+| `mode_changed` | Only the search mode changed. Retry the previous mode to check whether it still finds the line. |
+| `scope_excluded`, `day_excluded` | The current path, searched vaults or validity interval rules out the previous hit. |
+| `replacement` | The same line gained a replacement link and its validity now ends on or before the same requested day. A link alone is insufficient. |
+| `revision_changed` | The note checksum changed. Even an edit elsewhere in that note breaks an exact citation. Omit the optional checksum pin to inspect revision changes. |
+| `incomplete` | At least one search stopped after ten pages with more to check and no hit. That result is unknown. |
+| `no_baseline_hit` | The first search missed, so there is no disappearance to explain. Check `now.result` to see if it turned up later. |
+| `unexplained`, `ambiguous` | The evidence doesn't explain a miss, or changed inputs prevent a single explanation. Inspect `changes`. Several changes can come from one edit. |
+
+If the note changed, only a new hit at the same span gets
+`now.result: "different_revision"` and a null rank. A miss or unknown
+keeps its original result. The revision change still appears in `changes`.
+Only an exhausted search can establish a miss. Absence never establishes
+deletion. Incomplete tool replies, a changed read, lost access, a missing
+reference or a mismatched baseline give the same unavailable message and
+exit 1. A JSON report exits 0, including an inconclusive assessment. Each
+run observes a live index. Use stable roots and the same server version.
+
+Choose a new file in a private directory outside the root. On POSIX the
+script requests mode 0600 and refuses to overwrite an existing file. It
+saves counts, rank, page size, flags, a random salt and fingerprints for
+comparison. It saves no query text, note bodies, paths, names, other hits
+or cursors. Fingerprints can be guessed from likely inputs. They detect
+accidental changes and provide no authentication. Use only your own trusted
+snapshots and delete them when done. Shell history and server activity can
+still record queries.
+
 ## Use an existing memory
 
 Skip the setup and sync. Use your own indexed local root, trusted local
@@ -49,14 +152,17 @@ by the root operator, with no hosted authentication.
 
 * From the expected hit's `loc`, copy `vault`, `note` and a one-based line number.
   Use the exact vault-relative path. Titles and line IDs alone won't work.
-  Verify the quoted text (first 240 characters) in case the line moved.
+  Pass `--checksum` with the original `loc.checksum` to reject a changed
+  note before searching. Otherwise the current line is the target. Verify
+  the quoted text (first 240 characters) in case the line moved.
 * Reproduce a notes-only search with `--mode words` (default) or `literal`.
   Match the original `--limit` (default 20), optional `--path` (plain file or
   directory), `--search-vault` (one vault or pattern) and `--as-of YYYY-MM-DD`.
   These options filter search. The separate read only asks for the specified
   line in `--vault`. Mixed code searches, other filters, regex and the
   decision recall example's custom ranking are outside this comparison.
-* Exit 0 means a comparison was possible. A miss means the exact line was
+* For ordinary explanations and `--refine`, exit 0 means a comparison was possible.
+  A miss means the exact line was
   absent through the last page. Exit 1 means the comparison is unavailable.
   A missing or inaccessible reference gives the same message. Check the
   citation and original caller. A tool error, incomplete answer, unindexed
@@ -72,8 +178,8 @@ hit got its rank. The comparison checks whitespace-separated terms or the
 literal phrase as case-folded substrings of the raw line, including metadata.
 Search can handle punctuation differently and match words across a note.
 Missing terms are clues. The example infers no synonyms, abbreviations or
-renames. For an undated search that missed or fell back, it may suggest the
-first two words from the line after a category marker. This narrows search
+renames. Without `--refine`, an undated miss or fallback may produce a manual
+suggestion using two words after a category marker. This narrows search
 to the referenced vault and path, even if the original scope excluded them.
 It never runs the suggestion or guarantees a hit.
 
@@ -83,13 +189,15 @@ the future. The example shows the server's replacement references without
 following them. Use [current answer](../current-answer/) for a dated review.
 
 Use a stable root. The script checks the target checksum on hits in the same
-note, checks the vault list across pages and repeats the read before printing.
+note, checks the vault list across pages and retries and repeats the read
+after all searches. A revision mismatch within one run or a changed read
+withholds the report.
 Separate calls have no common snapshot. It calls only `read` and `search`
-through [the stdio client](../../eval/mcp.py). It saves no evidence or report.
+through [the stdio client](../../eval/mcp.py). Only `--snapshot` saves metadata.
 Normal `serve` indexing and [activity recording](../../docs/decisions/2026-12-21-live-activity-events.md)
 still apply. Activity can include the query and locations under `index/`.
 Keep the command and output private.
 
-Run `python3 examples/search-explain/test_explain.py` with the binary above.
+Run `python3 -m unittest discover -s examples/search-explain` with the binary above.
 Tests use disposable homes, compare files outside the server index byte for
 byte and check that a rebuild gives the same explanation.
