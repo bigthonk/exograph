@@ -4,6 +4,7 @@ import argparse
 from datetime import date, datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -200,6 +201,69 @@ def evaluate(server, data):
     return checks
 
 
+def fingerprint(value):
+    return digest(json.dumps(value, sort_keys=True, separators=(",", ":")))
+
+
+def terms(data, root, session):
+    # Treat vault names returned by status as opaque, including mixed-case person ids.
+    reads, writes = session["vaults"], session["write_vaults"]
+    if (session["identity_trust"] != "local" or "config_error" in session
+            or not isinstance(session["principal"], str) or not session["principal"]
+            or not isinstance(reads, list) or not reads or not isinstance(writes, list)
+            or not all(isinstance(v, str) and v for v in reads + writes)
+            or not set(writes).issubset(reads)):
+        raise RuntimeError("unverified scope")
+    # Only version 1 with no questions can pass. Preserve list positions, not JSON key order.
+    return {
+        "version": 1,
+        "caller": fingerprint([session["chain"], session["identity_trust"]]),
+        "scope": fingerprint([str(root), session["principal"], reads, writes]),
+        "action": fingerprint(data["action"]),
+        "expires": fingerprint(data["expires"]),
+        "requirement": fingerprint(data["requirement"]),
+        "evidence": [fingerprint(pin) for pin in data["evidence"]],
+        "approvals": [fingerprint(pin) for pin in data["approvals"]],
+    }
+
+
+def positions(receipt):
+    """Only generate report keys locally, never echo fields from a receipt."""
+    single = ("caller", "scope", "action", "expires", "requirement")
+    groups = ("evidence", "approvals")
+    if (not isinstance(receipt, dict) or receipt.keys() != {"version", *single, *groups}
+            or type(receipt["version"]) is not int or receipt["version"] != 1):
+        raise ValueError("invalid receipt")
+    result = {key: receipt[key] for key in single}
+    for group in groups:
+        items = receipt[group]
+        if not isinstance(items, list) or not items:
+            raise ValueError("invalid receipt")
+        result.update((f"{group}[{i}]", item) for i, item in enumerate(items))
+    if not all(matches(r"[0-9a-f]{64}", value) for value in result.values()):
+        raise ValueError("invalid fingerprint")
+    return result
+
+
+def compare(previous, current, checks):
+    # Receipt creation requires every previous check to have passed.
+    before, after = positions(previous), positions(current)
+    changes = {}
+    for key in sorted(before.keys() | after.keys() | checks.keys()):
+        change = {}
+        if key not in before:
+            change["term"] = "added"
+        elif key not in after:
+            change["term"] = "removed"
+        elif before[key] != after[key]:
+            change["term"] = "changed"
+        if key in checks and (change or checks[key] != "ok"):
+            change["now"] = checks[key]
+        if change:
+            changes[key] = change
+    return changes
+
+
 def receive(args):
     with open(args.manifest, encoding="utf-8") as file:
         data = json.load(file, object_pairs_hook=unique_object)
@@ -207,17 +271,39 @@ def receive(args):
     caller = ["--as", args.actor]
     if args.owner:
         caller.extend(["--for", args.owner])
-    server = mcp.Server(args.binary, args.root, caller)
+    root = Path(args.root).resolve(strict=True)
+    server = mcp.Server(args.binary, root, caller)
     try:
         server.handshake("handoff-acceptance", "1")
         ok, status, _ = server.call("status", {})
         expected = [args.owner, args.actor] if args.owner else [args.actor]
         if not ok or status["server"]["chain"] != expected:
             raise RuntimeError("unverified identity")
-        return evaluate(server, data)
+        checks = evaluate(server, data)
     finally:
         server.close()
         server.proc.stdout.close()
+
+    accepted = all(value == "ok" for value in checks.values())
+    report = {"accepted": accepted, "checks": checks}
+    path = args.save_receipt or args.compare
+    if path is None:
+        return report
+    if path.resolve().is_relative_to(root):
+        raise ValueError("keep receipts outside the root")
+    if cut(status):
+        raise RuntimeError("unverified scope")
+    current = terms(data, root, status["server"])
+    if args.compare:
+        with path.open(encoding="utf-8") as file:
+            previous = json.load(file, object_pairs_hook=unique_object)
+        report["changes"] = compare(previous, current, checks)
+        report["accepted"] = accepted and not report["changes"]
+    elif accepted:
+        with open(path, "x", encoding="utf-8",
+                  opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+            json.dump(current, file)
+    return report
 
 
 def main():
@@ -227,16 +313,23 @@ def main():
     parser.add_argument("--binary", default="exograph")
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="owner")
+    receipt = parser.add_mutually_exclusive_group()
+    receipt.add_argument("--save-receipt", type=Path, metavar="FILE",
+                         help="create a private receipt only on acceptance")
+    receipt.add_argument("--compare", type=Path, metavar="FILE",
+                         help="require both fresh acceptance and unchanged terms")
     args = parser.parse_args()
     try:
-        checks = receive(args)
+        report = receive(args)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, RecursionError):
         # No raw server errors, manifest strings or note contents in the report.
-        print(json.dumps({"accepted": False, "error": "invalid_manifest_or_session"}))
+        error = "invalid_manifest_or_session"
+        if args.compare or args.save_receipt:
+            error = "invalid_manifest_session_or_receipt"
+        print(json.dumps({"accepted": False, "error": error}))
         return 2
-    accepted = all(value == "ok" for value in checks.values())
-    print(json.dumps({"accepted": accepted, "checks": checks}))
-    return 0 if accepted else 1
+    print(json.dumps(report))
+    return 0 if report["accepted"] else 1
 
 
 if __name__ == "__main__":

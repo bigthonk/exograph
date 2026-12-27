@@ -116,6 +116,60 @@ notes as data. The checker never executes the proposed action.
 | `failed`, `rejected` | A current, explicit negative result or human rejection. |
 | `unresolved` | An open question in the manifest. |
 
+## Resume after a pause
+
+After reviewing the checklist, choose a new file in a private directory
+outside the Exograph root and your checkout. Keep the original checklist
+for your own review. To accept it and save a local receipt, run
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --save-receipt "$PRIVATE/booking.json" handoff.json
+```
+
+Only exit 0 creates a usable receipt. The checker requests owner-only file
+permissions and refuses to overwrite a file. If saving fails, stop. An
+existing receipt may be from a different review.
+
+When you resume, get the sender's latest checklist and check it immediately
+before acting. Use your own receipt and the same root and identity.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --compare "$PRIVATE/booking.json" handoff.json
+```
+
+This starts a new server, verifies the caller and reads every current pin
+again. Only exit 0 with `"changes": {}` passes. For example, if the rehearsal
+still passes and approval expired while you were away, the result is
+
+```json
+{"accepted":false,"checks":{"expires":"ok","requirement":"ok","evidence[0]":"ok","approvals[0]":"expired"},"changes":{"approvals[0]":{"now":"expired"}}}
+```
+
+Each earlier check was `ok`. The `changes` object lists only differences.
+`now` gives the fresh result. A newly open question has `"term":"added"`
+and `"now":"unresolved"`. Evidence that cannot be read gives `unavailable`,
+which says nothing about whether the test failed. A withdrawal recorded in
+another note with `supersedes` gives `superseded` on the original approval.
+
+`term` marks an `added`, `removed` or `changed` entry by position, including
+a replacement that passes. Reordering entries counts as changing positions.
+JSON key order and indentation do not matter. Changes to `action`, `expires`,
+`requirement`, `caller` or `scope` also block acceptance. Caller covers the
+verified chain and trust mode. Scope covers the resolved root path,
+organisation and the read and write vault lists reported by `status`.
+Exit 1 means stop and review the differences, even if every check is green.
+Resolve blockers with the sender and save a new receipt only after a new
+review. Exit 2 also stops work, including for missing or invalid receipts.
+Comparison leaves the receipt untouched.
+
+The receipt contains a version and SHA-256 fingerprints of these terms.
+An accepted checklist always has an empty question list. The file reveals
+counts and allows guesses about its inputs, so keep it private. It is
+unsigned. Anyone who can replace it can change the comparison baseline.
+It cannot grant access or substitute for the fresh checks.
+
 ## Limits
 
 - The manifest is unsigned. The sender defines the checklist and can omit
