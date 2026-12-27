@@ -37,7 +37,9 @@ decision in the recipient root.
 ```sh
 (
   set -eu
-  export HOME="$(mktemp -d)"
+  HOME=$(mktemp -d)
+  export HOME XDG_CONFIG_HOME="$HOME"
+  trap 'rm -rf "$HOME"' EXIT
   binary="${EXOGRAPH_BINARY:-exograph}"
   origin="$HOME/origin-cedar"
   recipient="$HOME/recipient-kestrel"
@@ -131,7 +133,6 @@ EOF
     --mappings "$HOME/mappings.json" --notice "$HOME/notice-2.json" \
     --state "$HOME/receipts.json"
 
-  rm -rf "$HOME"
 )
 ```
 
@@ -143,11 +144,10 @@ EOF
    [memory workflow](../memory-workflow/WORKFLOW.md) and `note_append` to
    append a `stated` `[supersedes]` line pointing at the previous revision
    (`[[Note Title#^<line_id>]]`) with a full `@effective:YYYY-MM-DD` date.
-   The supersession history must be linear (forked competing supersessions are
-   rejected as `ambiguous_chain`, including on `--historical` re-exports), and
-   every intermediate `[supersedes]` ancestor must also be human-reviewed
-   (`unreviewed_ancestor` is rejected so unreviewed drafts cannot create
-   permanently unfillable sequence gaps). If an AI agent drafted a correction,
+   The history must be linear. Forks and merges cause `ambiguous_chain`,
+   including on `--historical` re-exports. Each intermediate `[supersedes]`
+   ancestor also needs human review. An `unreviewed_ancestor` would leave a
+   gap that a recipient could never fill. If an AI agent drafted a correction,
    a human must review it by appending a `stated` `[endorsed]` line pointing at
    that `[supersedes]` line. Active (unsuperseded) `[contradiction]` lines
    block emission until withdrawn.
@@ -155,9 +155,11 @@ EOF
    `origin:<16..64 lowercase hex>` (not your organization name, hostname, or
    URL) and a `stable_ref` (`[a-z0-9][a-z0-9._-]{2,63}`, rejected if it exposes
    a raw line ID, author ID, or organization name) that stays fixed across
-   revisions. Optionally create an owner-only (`0600`) random binary
-   `--salt-file` (16..1,024 raw bytes, read unchanged) so published `rev:...`
-   hashes cannot be tested against guessed Markdown lines.
+   revisions. The same checks apply to the hex part of `origin_id`. Use random
+   public identifiers independent of the private ones. Optionally create an
+   owner-only (`0600`) random binary `--salt-file` (16..1,024 raw bytes, read
+   unchanged). Keep it private and use the same salt for the baseline and
+   every revision of that reference.
 3. **Share the baseline descriptor once.** Run `describe-ref` on the initial
    published observation to give external consumers `(origin_id, stable_ref,
    revision, sequence, effective_date)` without exposing internal vault paths
@@ -166,15 +168,16 @@ EOF
    first. Inspect the exact `notice` JSON, `withheld_structured_fields`, and
    `operator_review_required`. Automated checks block URI schemes
    (`<scheme>://`, `mailto:`), vault prefixes, and known internal identifiers
-   collected across the target observation, all inspected ancestors, and any
-   endorsing or disputing records (root path, organization name, note paths and
-   titles, raw line IDs, author IDs, actor names, and cited source titles), but
-   the operator must still review the free-text `--explanation` (1..240
-   printable single-line characters) to ensure it contains only permitted
-   public text. Re-run `publish` with `--out <file>` (pinned outside the origin
-   root and distinct from `--salt-file`) and `--confirm <digest>`, then deliver
-   the resulting `0600` JSON file through your normal authenticated offline
-   channel. By default `publish` refuses already-superseded revisions; pass
+   collected from the target observation, its ancestors, successors inspected
+   for historical export, and the review or dispute records read for approval.
+   These include the root path, organization name, note paths and titles, raw
+   line IDs, author IDs, actor names and cited source titles. Review the
+   free-text `--explanation` (1..240 printable single-line characters) for
+   permission to share it. Re-run `publish` with `--out <file>` and
+   `--confirm <digest>`. Use a dedicated file outside the origin root in an
+   existing directory, separate from `--salt-file`. Transfer the resulting
+   `0600` JSON file through your authenticated offline channel. By default
+   `publish` refuses already-superseded revisions. Pass
    `--historical` only when intentionally re-exporting an earlier reviewed
    revision from a linear history to help a recipient fill a missing gap.
 
@@ -190,27 +193,32 @@ EOF
 2. **Preview affected local references.** Run `preview` with your normal local
    caller identity (`--as person:<you>` or `--as agent:<name> --for
    person:<you>`), `--mappings`, `--notice`, and an optional `--state` receipt
-   ledger path (pinned outside the recipient root). Review:
+   ledger path (in an existing directory outside the recipient root). Without
+   a ledger, delivery is relative to the mapped baseline alone. Keep the mapping,
+   ledger, and all preview output private to the recipient. Review these fields
+   before recording receipt.
+
    - `delivery` (see below),
-   - `local_refs_checked` and `complete` (`true` only when local reference
-     verification ran and every mapped reference succeeded across two matching
-     full-mapping passes; `false` when verification failed or any mapped
-     reference was unavailable; `null` when classification did not require
-     opening the recipient vault),
+   - `local_refs_checked` (whether inspection ran) and `complete` (whether
+     every mapped reference verified across two matching passes, or `null`
+     for a classification that skips inspection),
    - each entry of `affected_refs` and its same-vault `dependents` (including
      explicit incoming line pointers from non-observation Markdown lines) and
      `local_supersessions`.
+
    `preview` never calls `note_append` and never modifies the vault or state
    file.
 3. **Optionally record local receipt.** When `complete` is `true` and
    `ack_token` is present, run `ack --token <ack_token> --state <state>` to
-   record receipt in your local `0600` receipt ledger. `ack` resolves the
-   recipient root identity once, pins the destination directory descriptor
-   before verification, re-runs the full preview under an exclusive lock using
-   the exact same validated mapping, and refuses a stale token if the baseline,
-   mapping, verified note checksums (including edits beyond the excerpt
-   boundary), local graph, or access changed. `ack` still writes nothing to any
-   Exograph vault (`vault_writes: 0`).
+   record receipt. Supply the same root, caller, mapping, notice and ledger
+   flags as for `preview`. The ledger is private (`0600`), with a separate
+   profile for each root path and inode, server principal and caller chain.
+   `ack` pins the output directory, takes an exclusive ledger lock, reads
+   the notice and mapping again, repeats the preview, and checks the inputs
+   again before recording a new receipt. A changed baseline, mapping, note
+   checksum, local graph or principal invalidates the token. Lost access
+   prevents acknowledgement. The only writes by `ack` are to the ledger
+   and its adjacent private lock file.
 4. **Decide locally.** Reopen the affected local notes with `read` and record
    whatever local decision (`[supersedes]`, `[decision]`, `[contradiction]`, or
    no change) fits your project via your normal `note_append` workflow. A
@@ -255,13 +263,21 @@ EOF
   mapped reference reports `{"ref": "...", "status": "unavailable",
   "dependents": null}` (never `dependents: []`). No note title, text, excerpt,
   or existence distinction is revealed for inaccessible vaults.
-- **Metadata-only classification (no vault read required):** unchanged
+- **Metadata-only classification (no mapped note inspection):** unchanged
   `duplicate`, at-or-before-baseline `stale`, `unknown_publisher`,
   `unmapped_reference`, and `conflict` report `local_refs_checked: false` and
   `complete: null` so unchecked references are never confused with a verified
-  vault inspection.
+  vault inspection. Mapped deliveries still use local `status` to identify the
+  principal before consulting that caller's receipts.
 
 ## Limitations
+
+- **Offline operation.** The only transfer is the descriptor and notice from
+  publisher to recipient. The example opens no callback or remote connection
+  and supplies no notice data to a network client. Use roots without configured
+  remote repositories as in the replay, or run disconnected. The existing
+  `exograph serve` process can update its derived index and fetch repositories
+  independently according to the root's own configuration.
 
 - **No cryptographic signature:** `notice_id` detects accidental corruption and
   identifies duplicates, but it is a plain SHA-256 digest, not a digital
@@ -282,13 +298,17 @@ EOF
   `line_id` from the raw observation line, someone who guesses the exact
   Markdown line (including author stamp and date) could test guesses against
   unsalted revision IDs. Pass an owner-only `--salt-file` (16..1,024 raw bytes)
-  on the publisher side to prevent offline guessing.
+  with random contents on the publisher side to prevent offline guessing.
 - **Bounded budgets and file safety:**
-  - Read/graph/file limits fail closed with `status: "unavailable"` (exit `2`):
-    notes over 2,000 lines or the server byte cap (`cut`), > 8 pages of 100
-    relation edges per line, local dependent graph over 64 lines (counting both
-    observation and non-observation lines) or 128 edges, publisher supersession
-    chain over 64 revisions, notices over 16 KiB, mappings/state over 512 KiB,
+  - Exceeding a read, graph or file limit exits with `2`. For a single
+    mapped reference, that entry is `unavailable` and the preview is
+    `incomplete`. Failure to verify the session or load a required file
+    makes the whole operation `unavailable`.
+  - Limits include notes over 2,000 lines or the server byte cap (`cut`),
+    more than eight pages of 100 relations per line, more than 64 distinct
+    source lines (including the mapped observation and every line in a prose
+    span) or 128 incoming edges per mapped reference, more than 64 publisher
+    revisions across both directions, notices over 16 KiB, mappings/state over 512 KiB,
     non-regular or symlinked files (e.g. FIFOs), or hard-linked private files
     (`--salt-file`, `--state`, `.lock`, `--out`).
   - Sequence validation rejects `sequence > 10,000` with
@@ -296,14 +316,18 @@ EOF
     `status: "unavailable"` (in state), and delivery classification rejects a
     sequence jump `> 256` above baseline with `delivery: "conflict"` (exit `1`).
 - **No atomic multi-tool snapshot in MCP:** both publisher and recipient
-  compare two full-mapping read-only passes and re-verify `status` before and
+  compare two read-only passes and re-verify `status` before and
   after each pass. This detects edits or revocations that persist between
-  passes, but because MCP provides no atomic transaction, an edit made and
-  reverted between passes could still go undetected.
+  passes. An edit made and reverted between reads or made after the last
+  check may go undetected. Keep the mapping and notice stable during review.
 - **Local identity trust:** local `--as` trusts the OS user. Keep roots,
   `mappings.json`, `--salt-file`, and `--state` in private directories (`0700`)
   and private files (`0600`). Destination parent directories for `--out` and
-  `--state` are pinned via open file descriptors outside the Exograph root.
+  `--state` must exist already. The example opens each resolved directory
+  component without following symlinks and uses a pinned descriptor outside
+  the active root. Keep these directories separate from all vaults. This
+  assumes trusted local directories, with no bind mounts into vaults or
+  concurrent moves of the directories themselves.
 
 ## Replay
 
@@ -327,7 +351,8 @@ negative results, out-of-order/multi-gap/partially-connected/duplicate/stale
 delivery, unknown publishers (including with `--state` and a nonexistent root),
 unmapped references, conflicting histories, sequence bounds, isolated
 baseline-bound and note-checksum-bound ack tokens (including edits beyond the
-160-char excerpt boundary), single root-identity resolution across `ack`,
+160-char excerpt boundary), principal changes, mapping edits during lock acquisition or verification,
+single root-identity resolution across `ack`,
 real-server and contract-checked non-observation incoming `mentions` and
 64-line budget boundaries, mid-pass snapshot mismatches, pinned destination
 directory symlink-swap protection, hard-linked lock protection, and

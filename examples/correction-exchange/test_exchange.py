@@ -812,7 +812,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(not_ackable["status"], "not_ackable")
 
     def test_disconnected_and_partially_connected_multi_gap_histories(self):
-        # Round 2 Fix #3 + Round 3 Fix #3:
         # 1) Baseline 1A -> ack 5E (supersedes 4D) -> ack 3C (supersedes 2B) -> receive 2B (supersedes 1A).
         #    Even though 2B connects to 3C, notice 4D is still missing so 2B is NOT connected to 5E!
         #    Must remain out_of_order, disconnected_from_highest: True, action_needed: True.
@@ -1039,7 +1038,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         n2_path = self.home / "notice-2.json"
         _, n2 = self.emit_notice(l2_ref, "Thermal limit reduced to 35 C.", n2_path)
 
-        # Round 3 Fix #11: unknown publisher rejected BEFORE resolving --root or opening --state!
+        # unknown publisher rejected BEFORE resolving --root or opening --state!
         unknown = dict(n2, origin_id=UNKNOWN_ORIGIN_ID)
         unknown["notice_id"] = exchange.compute_notice_id(unknown)
         unknown_path = self.home / "unknown.json"
@@ -1182,7 +1181,9 @@ class CorrectionExchangeTests(unittest.TestCase):
 
         # Duplicate JSON key in notice -> invalid_notice (exit 2).
         dup_json_path = self.home / "dup-keys.json"
-        dup_json_path.write_text('{"schema":"exograph-correction-notice/1","schema":"x"}', encoding="utf-8")
+        duplicate = '{"schema":"wrong",' + json.dumps(n2)[1:]
+        self.assertEqual(json.loads(duplicate), n2)
+        dup_json_path.write_text(duplicate, encoding="utf-8")
         res_dup_key = self.run_cli(
             "preview",
             "--root", str(self.recipient),
@@ -1192,9 +1193,10 @@ class CorrectionExchangeTests(unittest.TestCase):
             code=2,
         )
         self.assertEqual(res_dup_key["status"], "invalid_notice")
+        self.assertEqual(res_dup_key["error"], "duplicate JSON field")
 
     def test_publisher_guards_dispute_fork_salt_and_explanation_filters(self):
-        # Endorse L2 using both a unique source and a 2-char source ("QA") (Round 3 Fix #5).
+        # Endorse L2 using both a unique source and a 2-char source ("QA").
         l2_id, l2_ref = self.add_correction_l2(
             endorse=True,
             endorse_source={"title": "QA", "at": "m1"},
@@ -1260,7 +1262,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.sync(self.origin)
 
-        # Independently test every forbidden internal identifier and URI scheme (Round 3 Fix #5).
+        # Independently test every forbidden internal identifier and URI scheme.
         for bad_expl in (
             "See https://origin.example.test/callback for details",
             "See git://origin.example.test/results for details",
@@ -1291,7 +1293,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             )
             self.assertEqual(res["status"], "invalid_input", bad_expl)
 
-        # Round 3 Fix #5: --stable-ref equal to target raw line_id is rejected on both commands.
+        # --stable-ref equal to target raw line_id is rejected on both commands.
         for cmd in (
             ("describe-ref", "--line", self.l1_ref, "--stable-ref", self.l1_id),
             ("publish", "--line", l2_ref, "--stable-ref", l2_id, "--explanation", "Thermal limit lowered."),
@@ -1368,7 +1370,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(salted_notice["superseded_revision"], salted_ref["revision"])
 
-        # Round 3 Fix #6: --out equal to --salt-file is rejected and original salt stays intact!
+        # --out equal to --salt-file is rejected and original salt stays intact!
         overwrite_salt = self.run_cli(
             "publish",
             "--root", str(self.origin),
@@ -1427,6 +1429,86 @@ class CorrectionExchangeTests(unittest.TestCase):
                 code=1,
             )
             self.assertEqual(forked, {"status": "ineligible", "reason": "ambiguous_chain"})
+
+    def test_historical_successor_identifiers_merges_and_combined_budget(self):
+        l2_id, l2_ref = self.add_correction_l2()
+        cfg = self.origin / "exograph.toml"
+        cfg.write_text(
+            cfg.read_text(encoding="utf-8") + '[people.iris]\nteams = ["pub"]\n',
+            encoding="utf-8",
+        )
+        (self.origin / "vaults/team/pub/sources/review.md").write_text(
+            "# C++\n\nm1 Successor review.\n", encoding="utf-8",
+        )
+        l3_id, self.origin_cs, iris_id = append_obs(
+            self.origin, ["--as", "person:iris"], "team/pub", "public/results.md",
+            {
+                "category": "supersedes",
+                "text": f"New threshold [[Public Results#^{l2_id}]]",
+                "provenance": "stated", "date": "2026-03-05", "effective_from": "2026-03-05",
+                "sources": [{"title": "C++", "at": "m1"}],
+            },
+            expected_checksum=self.origin_cs,
+        )
+        self.sync(self.origin)
+        historical = [
+            "publish", "--historical", "--root", str(self.origin), "--as", "person:clara",
+            "--origin-id", ORIGIN_ID, "--stable-ref", STABLE_REF, "--line", l2_ref,
+        ]
+        for token in (l3_id, iris_id, "C++", "Iris"):
+            with self.subTest(token=token):
+                blocked = self.run_cli(*historical, "--explanation", f"Reviewed by {token} yesterday.", code=2)
+                self.assertEqual(blocked["status"], "invalid_input")
+
+        for command, ref, extra in (
+            ("describe-ref", self.l1_ref, []),
+            ("publish", l2_ref, ["--historical", "--explanation", "Threshold lowered."]),
+        ):
+            blocked = self.run_cli(
+                command, "--root", str(self.origin), "--as", "person:clara", "--line", ref,
+                "--stable-ref", STABLE_REF, "--origin-id", f"origin:{self.l1_id}0000", *extra, code=2,
+            )
+            self.assertEqual(blocked["status"], "invalid_input")
+        old_cfg = cfg.read_text(encoding="utf-8")
+        cfg.write_text(old_cfg.replace("cedar-lab", "abc"), encoding="utf-8")
+        short_principal = self.run_cli(
+            "describe-ref", "--root", str(self.origin), "--as", "person:clara",
+            "--line", self.l1_ref, "--stable-ref", "abc", "--origin-id", ORIGIN_ID, code=2,
+        )
+        self.assertEqual(short_principal["status"], "invalid_input")
+        cfg.write_text(old_cfg, encoding="utf-8")
+
+        historical.extend(["--explanation", "Threshold lowered."])
+        args = exchange.build_parser().parse_args([*historical, "--binary", str(BINARY)])
+        # Both halves fit separately at two, while their union needs three.
+        with patch.object(exchange, "MAX_CHAIN", 3):
+            self.assertEqual(exchange.run_publish(args)[1]["notice"]["sequence"], 2)
+        with patch.object(exchange, "MAX_CHAIN", 2):
+            with self.assertRaises(exchange.Unavailable):
+                exchange.run_publish(args)
+
+        other, self.origin_cs, _ = append_obs(
+            self.origin, ["--as", "person:clara"], "team/pub", "public/results.md",
+            {
+                "category": "result", "text": "Unrelated test outcome",
+                "provenance": "stated", "date": "2026-03-06", "unsourced": "review",
+            },
+            expected_checksum=self.origin_cs,
+        )
+        append_obs(
+            self.origin, ["--as", "person:clara"], "team/pub", "public/results.md",
+            {
+                "category": "supersedes",
+                "text": f"Combined [[Public Results#^{l3_id}]] and [[Public Results#^{other}]]",
+                "provenance": "stated", "date": "2026-03-07", "effective_from": "2026-03-07",
+                "unsourced": "review",
+            },
+            expected_checksum=self.origin_cs,
+        )
+        self.sync(self.origin)
+        self.assertEqual(self.run_cli(*historical, code=1), {
+            "status": "ineligible", "reason": "ambiguous_chain",
+        })
 
     def test_unreviewed_ancestor_historical_reexport_and_historical_target_fork(self):
         l2_id, l2_ref = self.add_correction_l2(endorse=False)
@@ -1511,7 +1593,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertIs(p2["fills_gap"], True)
         self.assertEqual(p2["missing_sequences"], [])
 
-        # Round 3 Fix #4: adding a competing L3b superseding L2 creates a fork at L2 ->
+        # adding a competing L3b superseding L2 creates a fork at L2 ->
         # `publish --historical` on L2 MUST be rejected as ambiguous_chain!
         _, self.origin_cs, _ = append_obs(
             self.origin,
@@ -1543,7 +1625,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(forked_hist, {"status": "ineligible", "reason": "ambiguous_chain"})
 
     def test_real_server_prose_dependent_and_beyond_excerpt_edit_invalidates_ack(self):
-        # Round 3 Fix #2 & Fix #8: real Exograph server prose-only Markdown note referencing R1
+        # real Exograph server prose-only Markdown note referencing R1
         # with safety instructions beyond the 160-char excerpt boundary.
         _, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
@@ -1605,8 +1687,36 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(stale["status"], "stale_token")
         self.assertFalse(self.state_path.exists())
 
+    def test_destination_walk_rejects_swapped_ancestor_and_never_creates_parents(self):
+        outside = self.home / "outside"
+        export = outside / "export"
+        (export / "pub").mkdir(parents=True)
+        vaults = self.origin / "vaults"
+        target = export / "pub" / "notice.json"
+        before = vault_snapshot(self.origin)
+        real_open = os.open
+
+        def swap_before_open(path, *args, **kwargs):
+            if path == "export":
+                export.rename(outside / "saved")
+                export.symlink_to(vaults / "team")
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(exchange.os, "open", side_effect=swap_before_open):
+            with self.assertRaises(exchange.Unavailable):
+                with exchange.pin_output_dir(target, self.origin):
+                    self.fail("followed an intermediate symlink")
+        self.assertTrue(export.is_symlink())
+        missing = outside / "missing" / ".." / ".." / self.origin.name
+        with self.assertRaises((OSError, exchange.ValidationError, exchange.Unavailable)):
+            with exchange.pin_output_dir(missing / "vaults/team/pub/new/notice.json", self.origin):
+                self.fail("accepted nonexistent parent")
+        self.assertFalse((outside / "missing").exists())
+        self.assertFalse((vaults / "team/pub/new").exists())
+        self.assertEqual(vault_snapshot(self.origin), before)
+
     def test_pinned_destination_dir_prevents_symlink_swap_into_vaults(self):
-        # Round 3 Fix #1 (Blocker): swapping a directory symlink into vaults/ mid-command
+        # swapping a directory symlink into vaults/ mid-command
         # MUST NOT redirect either `ack --state` or `publish --out` into a vault!
         _, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
@@ -1692,6 +1802,17 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertFalse((self.origin / "vaults/team/pub/emitted.json").exists())
         self.assertEqual(vault_snapshot(self.origin), before_origin)
 
+    def assert_recipient_unavailable(self, result):
+        self.assertEqual(result, {
+            "status": "unavailable",
+            "authority": "advisory_only",
+            "remote_authority_claimed": False,
+            "vault_writes": 0,
+            "complete": False,
+            "local_refs_checked": False,
+            "affected_refs": None,
+        })
+
     def test_stale_ack_token_local_supersession_and_state_hardening(self):
         _, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
@@ -1724,12 +1845,24 @@ class CorrectionExchangeTests(unittest.TestCase):
                 "--token", "sha256:" + "0" * 64,
                 code=2,
             )
-            self.assertEqual(hl_res, {"status": "unavailable"})
+            self.assert_recipient_unavailable(hl_res)
             self.assertEqual(stat.S_IMODE(vault_note.stat().st_mode), 0o644)
             self.assertEqual(vault_snapshot(self.recipient), before_vault)
         finally:
             hardlink_lock.unlink(missing_ok=True)
             vault_note.chmod(0o600)
+
+        # The private mode alone is insufficient. A second link must still block the lock.
+        os.link(vault_note, hardlink_lock)
+        try:
+            self.assert_recipient_unavailable(self.run_cli(
+                "ack", "--root", str(self.recipient), "--as", "person:dana",
+                "--mappings", str(self.mappings_path), "--notice", str(n2_path),
+                "--state", str(hardlink_state), "--token", prev["ack_token"], code=2,
+            ))
+            self.assertFalse(hardlink_state.exists())
+        finally:
+            hardlink_lock.unlink()
 
         # FIFO at --notice or state lock path fails fast without hanging!
         fifo_notice = self.home / "notice.fifo"
@@ -1743,7 +1876,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             code=2,
             timeout=5,
         )
-        self.assertEqual(fifo_res, {"status": "unavailable"})
+        self.assert_recipient_unavailable(fifo_res)
 
         fifo_state = self.home / "fifo-state.json"
         fifo_state.write_text(json.dumps({"schema": exchange.STATE_SCHEMA, "profiles": {}}), encoding="utf-8")
@@ -1759,7 +1892,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             code=2,
             timeout=5,
         )
-        self.assertEqual(fifo_lock_res, {"status": "unavailable"})
+        self.assert_recipient_unavailable(fifo_lock_res)
 
         # Locally supersede R1 and add a new dependent pointing at the local supersession.
         r1_v2_id, self.r1_cs, _ = append_obs(
@@ -1846,7 +1979,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--state", str(self.state_path),
             code=2,
         )
-        self.assertEqual(corrupt, {"status": "unavailable"})
+        self.assert_recipient_unavailable(corrupt)
 
         self.state_path.write_text(
             json.dumps(
@@ -1882,7 +2015,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--state", str(self.state_path),
             code=2,
         )
-        self.assertEqual(bad_seq_state, {"status": "unavailable"})
+        self.assert_recipient_unavailable(bad_seq_state)
 
         self.state_path.write_text(
             json.dumps({"schema": exchange.STATE_SCHEMA, "profiles": {}}), encoding="utf-8"
@@ -1897,7 +2030,85 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--state", str(self.state_path),
             code=2,
         )
-        self.assertEqual(loose, {"status": "unavailable"})
+        self.assert_recipient_unavailable(loose)
+
+    def test_ack_rechecks_mapping_after_lock_and_binds_recipient_principal(self):
+        notice_path = self.home / "notice.json"
+        notice = make_synthetic_notice(2, "rev:" + "1" * 16, self.base_ref["revision"])
+        notice_path.write_text(json.dumps(notice), encoding="utf-8")
+        common = [
+            "--as", "person:dana", "--mappings", str(self.mappings_path),
+            "--notice", str(notice_path), "--state", str(self.state_path),
+        ]
+        self.assert_recipient_unavailable(self.run_cli(
+            "preview", "--root", str(self.home / "absent"), *common, code=2,
+        ))
+        common.extend(["--root", str(self.recipient)])
+        full = self.mappings_path.read_bytes()
+        entries = json.loads(full)["mappings"]
+        entries[0]["local_refs"] = [self.r1_ref]
+        self.write_mappings(entries)
+        preview = self.run_cli("preview", *common)
+        args = exchange.build_parser().parse_args([
+            "ack", *common, "--binary", str(BINARY), "--token", preview["ack_token"],
+        ])
+        real_flock = exchange.fcntl.flock
+
+        def acquire_after_edit(fd, operation):
+            self.assertEqual(operation, exchange.fcntl.LOCK_EX)
+            self.mappings_path.write_bytes(full)
+            real_flock(fd, operation)
+
+        with patch.object(exchange.fcntl, "flock", side_effect=acquire_after_edit):
+            code, result = exchange.run_ack(args)
+        self.assertEqual((code, result["status"]), (1, "stale_token"))
+        self.assertFalse(self.state_path.exists())
+
+        self.write_mappings(entries)
+        real_inspect = exchange.inspect_mapping_refs
+
+        def edit_during_verification(*a, **kw):
+            result = real_inspect(*a, **kw)
+            self.mappings_path.write_bytes(full)
+            return result
+
+        with patch.object(exchange, "inspect_mapping_refs", side_effect=edit_during_verification):
+            code, result = exchange.run_ack(args)
+        self.assertEqual((code, result["status"]), (1, "stale_token"))
+        self.assertFalse(self.state_path.exists())
+
+        with patch.object(exchange, "MAX_GRAPH_LINES", 1):
+            code, limited = exchange.run_preview(args)
+        self.assertEqual((code, limited["status"]), (2, "incomplete"))
+        self.assertTrue(limited["local_refs_checked"])
+        self.assertFalse(limited["complete"])
+        self.assertNotIn("ack_token", limited)
+        self.assertEqual(limited["affected_refs"][0], {
+            "ref": self.r1_ref, "status": "unavailable", "dependents": None,
+        })
+        self.assertEqual(limited["affected_refs"][1]["dependents"], [])
+
+        original = self.run_cli("preview", *common)
+        cfg = self.recipient / "exograph.toml"
+        saved = cfg.read_text(encoding="utf-8")
+        cfg.write_text(saved.replace("kestrel-ops", "second-ops"), encoding="utf-8")
+        stale = self.run_cli("ack", *common, "--token", original["ack_token"], code=1)
+        self.assertEqual(stale["status"], "stale_token")
+        self.assertFalse(self.state_path.exists())
+        second = self.run_cli("preview", *common)
+        self.assertEqual(second["affected_refs"], original["affected_refs"])
+        self.assertNotEqual(second["ack_token"], original["ack_token"])
+        self.run_cli("ack", *common, "--token", second["ack_token"])
+        self.assertEqual(self.run_cli("preview", *common)["delivery"], "duplicate")
+        cfg.write_text(saved, encoding="utf-8")
+        self.assertEqual(self.run_cli("preview", *common), original)
+
+        # A change during verification also invalidates the entire pass.
+        with patch.object(exchange, "verify_status", side_effect=[
+            (set(), "kestrel-ops"), (set(), "second-ops"),
+        ]):
+            with self.assertRaises(exchange.Unavailable):
+                exchange.single_mapping_pass(Mock(), [], "kestrel-ops")
 
     def test_run_ack_resolves_root_identity_once(self):
         _, l2_ref = self.add_correction_l2(endorse=True)
@@ -1908,8 +2119,10 @@ class CorrectionExchangeTests(unittest.TestCase):
         other_root.mkdir()
         root_link = self.home / "recipient-link"
         root_link.symlink_to(self.recipient)
-        _, profile_a = exchange.resolve_root_identity(self.recipient, ["person:dana"])
-        _, profile_b = exchange.resolve_root_identity(other_root, ["person:dana"])
+        _, identity_a = exchange.resolve_root_identity(self.recipient, ["person:dana"])
+        _, identity_b = exchange.resolve_root_identity(other_root, ["person:dana"])
+        profile_a = exchange.receipt_profile(identity_a, "kestrel-ops")
+        profile_b = exchange.receipt_profile(identity_b, "kestrel-ops")
         self.assertNotEqual(profile_a, profile_b)
 
         prev = self.run_cli(
@@ -1943,7 +2156,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertNotIn(profile_b, saved["profiles"])
 
     def test_contract_checked_prose_omitted_lines_and_line_budget(self):
-        # Round 3 Fix #7 & Fix #8: contract-valid mocked responses (checked via mcp.check)
+        # contract-valid mocked responses (checked via mcp.check)
         # where prose-only note omits `lines`, testing both 63 non-obs dependents (passes: 64 total)
         # and 64 non-obs dependents (exceeds MAX_GRAPH_LINES=64 -> Unavailable).
         obs_row = "- [decision] Adopt external thermal threshold 50 C #stated (2026-01-20)"
@@ -1961,7 +2174,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             "origin": "record",
         }
 
-        def run_with_prose_count(count):
+        def run_with_prose_count(count, *, single_span=False):
             prose_lines = [f"Line {i} references [[Cedar Threshold#^{lid}]]." for i in range(1, count + 1)]
             prose_text = "# Runbook\n\n" + "\n".join(prose_lines) + "\n"
             prose_cs = "sha256:" + hashlib.sha256(prose_text.encode("utf-8")).hexdigest()
@@ -1987,6 +2200,10 @@ class CorrectionExchangeTests(unittest.TestCase):
                 }
                 for i in range(1, count + 1)
             ]
+
+            if single_span:
+                edges = edges[:1]
+                edges[0]["from"]["lines"] = [3, count + 2]
 
             def checked_must(tool, **kwargs):
                 if tool == "read" and kwargs["note"] == "external/cedar.md":
@@ -2042,6 +2259,10 @@ class CorrectionExchangeTests(unittest.TestCase):
         # 1 mapped obs + 64 prose lines = 65 > MAX_GRAPH_LINES -> fails closed!
         with self.assertRaises(exchange.Unavailable):
             run_with_prose_count(exchange.MAX_GRAPH_LINES)
+        ok_span, _ = run_with_prose_count(exchange.MAX_GRAPH_LINES - 1, single_span=True)
+        self.assertEqual(len(ok_span["dependents"]), 1)
+        with self.assertRaises(exchange.Unavailable):
+            run_with_prose_count(exchange.MAX_GRAPH_LINES, single_span=True)
 
     def test_full_mapping_double_snapshot_catches_mid_pass_change(self):
         ref_a = ("team/ops", "a.md", "a" * 12)
@@ -2057,7 +2278,7 @@ class CorrectionExchangeTests(unittest.TestCase):
                 ([ok_a2, ok_b], [[(("team/ops", "a.md"), "sha256:3")], [(("team/ops", "b.md"), "sha256:2")]]),
             ],
         ):
-            merged, revs = exchange.inspect_mapping_refs(Mock(), [ref_a, ref_b])
+            merged, revs = exchange.inspect_mapping_refs(Mock(), [ref_a, ref_b], "kestrel-ops")
         self.assertEqual(
             merged[0],
             {"ref": exchange.format_ref(ref_a), "status": "unavailable", "dependents": None},
