@@ -3,7 +3,8 @@
 You kept engineering decisions in a private Exograph, and now a team shares a hosted one.
 This carries over the lines you name, one by one or a note at a time, and nothing else. You
 first see the exact lines, and which of them need a look. Nothing is sent until somebody
-approves the manifest by its digest.
+approves the transfer by its digest. Keep a private record with the manifest to check for local
+corrections when you apply it.
 
 **This is a local prototype** on invented data. It copies: your own notes are only read, and
 stay as they are.
@@ -104,27 +105,70 @@ having a name that the line uses.
 
 What `plan.py` prints is for you alone. It quotes your lines, and names what held one back.
 
-## 3. Approve and apply
+## 3. Approve and apply with a fresh local check
 
-On the server's host, make a copy first: [Undo](#undo) needs it. Then look at the hosted side,
-which writes nothing either:
+After settling the selection, make two new files on the machine with the private memory.
+Keep them outside the vaults.
+
+```sh
+python3 examples/hosted-seed/plan.py --root <your root> --as person:<you> selection.toml \
+  --out manifest.json --bind private.json
+```
+
+The **manifest** is the same file as before. The team can review it and confirm its digest.
+**Keep the record and its digest private.** The record includes selected paths, line ids,
+findings and hashes that could test guesses about private material. Its digest covers the
+manifest digest too. Both files are created with owner-only permissions.
+
+Make a copy on the server's host first, as in [Undo](#undo). From the local machine, check
+the record and look at the destination without writing.
 
 ```sh
 python3 examples/hosted-seed/apply.py manifest.json --url https://memory.example.org/mcp \
-  --token env:SEED_TOKEN
+  --token env:SEED_TOKEN --bind private.json --selection selection.toml \
+  --root <your root> --as person:<you>
 ```
 
-It says who the lines will be from, and how many are new. Whoever answers for the shared vault
-reads the manifest, and gives its digest back:
+It says who the lines will be from and how many are new. After reviewing the plan and
+confirming approval of that manifest, give the **private record digest** back locally.
+Use the same `--for` and `--binary` as when planning if you gave them.
 
 ```sh
 python3 examples/hosted-seed/apply.py manifest.json --url https://memory.example.org/mcp \
-  --token env:SEED_TOKEN --approve sha256:<digest>
+  --token env:SEED_TOKEN --bind private.json --selection selection.toml \
+  --root <your root> --as person:<you> --approve sha256:<record digest>
 ```
+
+Each run starts a fresh local session **before contacting the host**. It repeats the plan,
+checks the root, caller, readable vaults and exact selection file, and follows linked
+replacements, objections and endorsements in both directions, including reviews in other
+notes. Even a second objection to a line you accepted as disputed changes the record.
+An unrelated edit that changes none of these or the plan can pass.
+
+If the check stops, look at the first difference it names locally. For example,
+`projects/queue.md line 86e6638ededa: linked reviews changed` means to inspect that line's
+`read` and `links`. No correction is substituted automatically. Plan to **new files** and
+review and approve again, even if the manifest digest stayed the same. Missing or
+inaccessible evidence, an incomplete answer or files reported skipped by local `status`
+cannot establish that there are no corrections. Restore access and retry the check.
+
+**After an interruption**, use the identical bound command. It rechecks even the lines
+already written. If the check fails, earlier batches stay on the host and the last attempted
+write may have landed. Inspect those notes before approving a new plan. A changed line
+gets another import key and can land alongside the old one. Use [Undo](#undo) or explicitly
+supersede the old hosted line as appropriate.
+
+### Applying a snapshot without the private memory
+
+The original workflow still works. Omit `--bind` at planning, give apply only the manifest,
+`--url` and `--token`, then add `--approve sha256:<manifest digest>` to write.
+This checks **no local evidence**. Use it only when deliberately transferring a snapshot.
+The host cannot enforce which workflow you used.
+
+### What both workflows check
 
 - **It writes only the manifest that was approved.** One that was edited is refused; plan again.
   The digest says what was approved, and not by whom: anybody who has the file can compute it.
-- **It never opens your memory.** The manifest is all it reads.
 - **The importer is the author.** Every line is stamped with the identity of the credential, as
   any line is. Who wrote it first is said in its text:
 
@@ -178,9 +222,11 @@ teammates or their agents have read by then cannot be taken back.
   repositories in your config are fetched as in any session. The notes are not touched.
 - A chat is known by its folder, such as `chats/` or `transcripts/`, or by the `type` in its
   frontmatter. Under another name it is not noticed.
-- The manifest is as old as the plan. If you corrected a line since, plan again and compare
-  the digests.
-- A changed line is another line. Planned and applied again, it is added beside the first.
+- The local check sees only resolved review links visible to the caller. An unlinked
+  correction in prose or a pointer that never resolved can go unnoticed. Cited source
+  documents are checked for availability as in planning. Their contents are not compared.
+- There is no lock across the two memories. Keep the source still from the start of the
+  check through the last write. A correction during that interval may only surface on retry.
 - Names of people in a line are not looked for.
 
 ## Checks

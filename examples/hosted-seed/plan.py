@@ -6,8 +6,8 @@
 
 The selection names every note or line that may go. This prints the lines as the hosted vault
 would hold them, and those held back for you to look at. The memory is read through its own
-server, by `read` and `links`; no vault is changed. With --out the lines go into a manifest,
-which apply.py sends once somebody approved its digest. README.md has the rest.
+server, by `read`, `links` and `status`. With --out the lines go into a manifest.
+Add --bind to check the source again on apply. README.md has the rest.
 
 Exits 0 when every chosen line can go, 1 when some are held back, 2 when nothing could be planned.
 Python 3.11 or later, standard library only.
@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path[:0] = [os.path.join(REPO, "eval"), os.path.join(REPO, "examples", "context-export")]
 import mcp  # noqa: E402
-from context_export import ExportError, read_note, unseen, visible, write  # noqa: E402
+from context_export import ExportError, is_cut, read_note, unseen, visible, write  # noqa: E402
 
 BINARY = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
 
@@ -76,7 +76,8 @@ class Memory(mcp.Server):
     """The private root, read through its own server. What that server says is not passed on."""
 
     def __init__(self, binary, root, who, principal=None):
-        self.who = " > ".join(name for name in (principal, who) if name)
+        self.chain = [name for name in (principal, who) if name]
+        self.who = " > ".join(self.chain)
         super().__init__(binary, root, ["--as", who] + (["--for", principal] if principal else []))
         try:
             self.handshake("hosted-seed-plan", "1")
@@ -86,9 +87,12 @@ class Memory(mcp.Server):
                           "says why" % self.who) from None
 
     def call(self, tool, args):
-        if tool not in ("read", "links"):
+        if tool not in ("read", "links", "status"):
             raise ValueError("planning only reads")
-        return super().call(tool, args)[:2]
+        ok, body = super().call(tool, args)[:2]
+        if ok and "vault" in args and args["vault"] not in body["vaults"]:
+            raise Refused("the local answer did not cover the selected vault")
+        return ok, body
 
     def close(self):
         super().close()
@@ -190,22 +194,31 @@ def front(text):
     return {key: value.strip(" [],>|-\"'") for key, value in values.items()}, "\n".join(lines[end + 1:])
 
 
-def names_on_disk(root):
+def names_on_disk(root, readable=None):
     """What each note of the root may be called: its title, first heading and file name. Used to
     notice a name in a chosen line, and never shown."""
     names = {}
     vaults = os.path.join(root, "vaults")
+
+    def allowed(path):
+        if readable is None:
+            return True
+        relative = os.path.relpath(path, vaults).replace(os.sep, "/") + "/"
+        return any(relative.startswith(v + "/") or (v + "/").startswith(relative) for v in readable)
+
     for folder, folders, files in os.walk(vaults):
-        folders[:] = [name for name in folders if not name.startswith(".")]
+        folders[:] = [name for name in folders if not name.startswith(".") and allowed(os.path.join(folder, name))]
         for file in files:
             path = os.path.join(folder, file)
-            if not file.endswith(".md") or not os.path.isfile(path):
+            if not file.endswith(".md") or not allowed(path) or os.path.islink(path) or not os.path.isfile(path):
                 continue
             found = {file[:-3], re.sub(r"[-_]+", " ", file[:-3])}
             try:
                 with open(path, "rb") as f:
                     head = f.read(65536).decode("utf-8", "replace")
             except OSError:
+                if readable is not None:
+                    raise Refused("could not check local note names") from None
                 head = ""
             values, body = front(head)
             heading = re.search(r"^#{1,6}[ \t]+(.+?)[ \t#]*\r?$", body, re.M)
@@ -228,10 +241,13 @@ def naming(names):
 
 
 class Planner:
-    def __init__(self, memory, root, selection):
+    def __init__(self, memory, root, selection, readable=None):
         self.memory, self.selection = memory, selection
         self.found = {}         # the target of a link -> the path of the note it leads to, or None
-        self.names = names_on_disk(root)
+        self.names = names_on_disk(root, readable)
+        self.reviews = {}
+        self.bound = readable is not None
+        self.revisions = {}
         for source in selection.sources:
             self.meet(source, "a source")
         self.chosen = {}        # path -> the lines of the note that were chosen
@@ -239,6 +255,9 @@ class Planner:
         for path, wanted in selection.notes.items():
             self.meet(path, "a note")
             note = read_note(memory, path, selection.vault)
+            if (note.vault, note.path) != (selection.vault, path):
+                raise Refused("the memory returned a different note")
+            self.revisions[path] = note.checksum
             missing = set(wanted["lines"]) - set(note.by_id)
             if missing:
                 raise Refused("%s has no line %s; an edited line has a new id" % (path, ", ".join(sorted(missing))))
@@ -248,7 +267,15 @@ class Planner:
             twice = {line.id for line in lines if len(note.by_id[line.id]) > 1}
             if twice:
                 raise Refused("%s holds the line %s more than once" % (path, ", ".join(sorted(twice))))
-        self.objections = {(path, line.id): self.objected(path, line) for path in self.chosen for line in self.chosen[path]}
+        for path, lines in self.chosen.items():
+            for line in lines + (self.replaced[path] if self.bound else []):
+                self.reviews[path, line.id] = self.related(path, line.id)
+                if self.bound:
+                    replacements = {(loc["note"], loc["line_id"]) for loc in line.obs.get("superseded_by", [])}
+                    linked = {source for name, source, target in self.reviews[path, line.id]
+                              if name == "supersedes" and target == (path, line.id)}
+                    if replacements != linked:
+                        raise Refused("read and links disagree about replacements")
         # A link to a chosen note stays a link while that note has a line that goes. Holding a
         # line back can empty a note, which can hold back another line: until nothing changes.
         carried = set(self.chosen)
@@ -269,8 +296,10 @@ class Planner:
     def meet(self, path, what):
         """Refuses a chosen file that is not there, and one that is a chat."""
         body = self.ask("read", note=path, max_lines=200)
-        if not body or body["loc"]["note"] != path:
-            raise Refused("%s holds no note %s" % (self.selection.vault, path))
+        if not body or (body["loc"]["vault"], body["loc"]["note"]) != (self.selection.vault, path):
+            raise Refused("%s holds no note %s visible to this caller (missing or inaccessible)" % (self.selection.vault, path))
+        if self.bound and is_cut(body):
+            raise Refused("the local answer about %s was cut short" % path)
         kinds = re.findall(r"[a-z]+", front(body["text"])[0].get("type", "").casefold())
         if {part.casefold() for part in path.split("/")[:-1]} & CHATS or CHATS & set(kinds):
             raise Refused("%s is a chat or a transcript, which is never %s of an import" % (path, what))
@@ -282,16 +311,33 @@ class Planner:
             self.found[target] = body and body["loc"]["note"]
         return self.found[target]
 
-    def objected(self, path, line):
-        """Whether a line of any note that this caller reads objects to the line."""
-        args = {"note": path, "line_id": line.id, "direction": "in", "kind": ["relation"]}
+    def related(self, path, ident):
+        """Every review at this line. A failed lookup is never an empty list of reviews."""
+        args = {"note": path, "line_id": ident, "direction": "both" if self.bound else "in", "kind": ["relation"]}
+        reviews, cursors = [], set()
         while True:
             body = self.ask("links", **args)
-            if any(edge.get("name") == "contradicts" for edge in (body or {}).get("edges", ())):
-                return True
-            if not body or not body.get("more"):
-                return False
-            args["cursor"] = body["cursor"]
+            if not body or is_cut(body) or not isinstance(body.get("edges"), list) or type(body.get("more")) is not bool:
+                raise Refused("could not check all linked reviews (missing, inaccessible or incomplete)")
+            for edge in body["edges"]:
+                if edge["name"] in ("supersedes", "contradicts", "endorses"):
+                    ends = [edge["from"], edge["to"]]
+                    for loc in ends:
+                        if loc["vault"] != self.selection.vault:
+                            raise Refused("a review is outside the selected vault")
+                        if self.revisions.setdefault(loc["note"], loc["checksum"]) != loc["checksum"]:
+                            raise Refused("a note changed while checking linked reviews")
+                    source, target = [(loc["note"], loc["line_id"]) for loc in ends]
+                    if (path, ident) not in (source, target):
+                        raise Refused("a review does not match the requested line")
+                    reviews.append((edge["name"], source, target))
+            if not body["more"]:
+                return sorted(reviews)
+            cursor = body.get("cursor")
+            if not cursor or cursor in cursors:
+                raise Refused("could not finish reading linked reviews")
+            cursors.add(cursor)
+            args["cursor"] = cursor
 
     def judge(self, carried):
         inside = set().union(*(self.names.get("%s/%s" % (self.selection.vault, path), set()) for path in carried)) if carried else set()
@@ -330,7 +376,7 @@ class Planner:
             hold("form", "it has no date, and would be given the day of the import")
         if obs.get("superseded_by"):
             hold("replaced", "a later line replaces it; choose that one")
-        if self.objections[path, line.id]:
+        if any(name == "contradicts" and target == (path, line.id) for name, _, target in self.reviews[path, line.id]):
             hold("disputed", "another line objects to it")
         self.screen(line, made, links, hold)
         if not reasons.keys() & {"form", "credential", "category"}:
@@ -456,6 +502,66 @@ class Planner:
         return sum(bool(held) for judged in self.judged.values() for _, _, held, _ in judged)
 
 
+def access(memory, vault):
+    """A skipped note could hold a correction. Status counts only vaults this caller reads."""
+    ok, body = memory.call("status", {})
+    if not ok or is_cut(body) or "config_error" in body["server"]:
+        raise Refused("could not establish local access")
+    server = body["server"]
+    if server["chain"] != memory.chain or vault not in server["vaults"]:
+        raise Refused("the selected vault is missing or inaccessible")
+    if body["vault"]["skipped"] != {"oversize": 0, "unreadable": 0}:
+        raise Refused("the local server skipped files, so a correction could be missing")
+    return server["chain"], sorted(server["vaults"])
+
+
+def review_digests(planner):
+    """Follow both ends of each review, including corrections of corrections. A cycle is
+    one component. Only its digest goes into the private record, never a neighbouring title."""
+    digests = {}
+    for start in planner.reviews:
+        if start in digests:
+            continue
+        pending, seen, edges = [start], set(), set()
+        while pending:
+            node = pending.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            related = planner.reviews[node] if node in planner.reviews else planner.related(*node)
+            for edge in related:
+                edges.add(edge)
+                pending.extend(edge[1:])
+        digest = manifest.digest(manifest.spell(sorted(edges)))
+        for node in seen:
+            digests[node] = digest
+    return digests
+
+
+def prepare(args):
+    """Plan and, when requested, bind the exact output to fresh evidence kept locally."""
+    with open(args.selection, "rb") as f:
+        data = f.read()
+    selection = Selection(data)
+    with Memory(args.binary, args.root, args.who, args.principal) as memory:
+        if not args.bind:
+            return Planner(memory, args.root, selection), None
+        caller = access(memory, selection.vault)
+        planner = Planner(memory, args.root, selection, caller[1])
+        reviews = review_digests(planner)
+        if caller != access(memory, selection.vault):
+            raise Refused("local access changed during planning")
+    lines = {}
+    for path, judged in planner.judged.items():
+        lines[path] = {line.id: {"reviews": reviews[path, line.id], "held": sorted(held), "accepted": sorted(accepted)}
+                       for line, _, held, accepted in judged}
+        for line in planner.replaced[path]:
+            lines[path][line.id] = {"reviews": reviews[path, line.id], "held": ["replaced"]}
+    source = [os.path.realpath(args.root), caller, manifest.digest(data)]
+    return planner, {"version": 1, "source": manifest.digest(manifest.spell(source)), "lines": lines,
+                     "manifest": manifest.digest(manifest.spell(planner.manifest()))}
+
+
 def random_looking(word):
     """Whether a long word has the letters of a key: both cases and digits, much mixed."""
     if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", word):
@@ -507,6 +613,7 @@ def main(argv=None):
     parser.add_argument("--as", dest="who", required=True, metavar="IDENTITY", help="who reads it, as for `exograph serve`")
     parser.add_argument("--for", dest="principal", metavar="PERSON", help="whom an agent reads for")
     parser.add_argument("--out", metavar="FILE", help="write the manifest to this new file")
+    parser.add_argument("--bind", metavar="FILE", help="with --out, also write a private record for rechecking the source")
     parser.add_argument("--skip-held", action="store_true", help="with --out: write it without the lines held back")
     parser.add_argument("--binary", default=BINARY, help="default: the release build in rattle/rust")
     args = parser.parse_args(argv)
@@ -516,10 +623,9 @@ def main(argv=None):
             print(visible(line)[0], flush=True)
 
     try:
-        with open(args.selection, "rb") as f:
-            selection = Selection(f.read())
-        with Memory(args.binary, args.root, args.who, args.principal) as memory:
-            planner = Planner(memory, args.root, selection)
+        if args.bind is not None and (not args.out or not args.bind):
+            raise Refused("--bind needs a new file and --out")
+        planner, record = prepare(args)
         report(planner, say)
         made, held = planner.manifest(), planner.held
         lines = sum(len(note["lines"]) for note in made["notes"])
@@ -530,11 +636,18 @@ def main(argv=None):
                 write(args.out, data.decode())
                 say("Wrote %s. It holds what is under GOES, and nothing of the rest." % args.out)
             say("Digest of the manifest: %s" % manifest.digest(data))
+            if record:
+                private = manifest.spell(record)
+                write(args.bind, private.decode())
+                say("Keep %s private. For source-bound apply approve this digest: %s" % (args.bind, manifest.digest(private)))
         elif args.out:
             say("No manifest was written." + (" Settle what is held back, or add --skip-held to leave it out." if lines else ""))
         return 1 if held or not lines else 0
     except (Refused, ExportError, OSError, RuntimeError) as why:
         print("plan: %s" % visible(str(why))[0], file=sys.stderr)
+        return 2
+    except (KeyError, TypeError, AttributeError, ValueError):
+        print("plan: incomplete local evidence", file=sys.stderr)
         return 2
 
 
