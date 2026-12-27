@@ -19,6 +19,9 @@ import routes
 HERE = Path(__file__).resolve().parent
 CLAIM = "No steps on accessible routes"
 RETRY = "Saved copies after retry"
+GUARDED = "check for saved decision before retry"
+BLIND = "refresh checksum then retry once"
+TRIAL = ["retry_policy", GUARDED, BLIND]
 
 
 def fixture(name):
@@ -26,7 +29,109 @@ def fixture(name):
             for i, line in enumerate((HERE / name).read_text().splitlines(), 1) if i > 2]
 
 
+def selected(rows, left="guarded", right="append"):
+    claims = check.group(rows, [])
+    return dict(claims=claims, complete=True, pair=check.explain(claims, RETRY, left, right))
+
+
 class Reproduction(unittest.TestCase):
+    def test_invalid_retest_requests_are_usage_errors(self):
+        cmd = [sys.executable, HERE / "check.py", "--root", ".", "--as", "person:alex",
+               "--runs", "org", "sources/retry.md"]
+        pair = ["--compare", RETRY, "guarded", "append"]
+        for args in [["--allow-trial", *TRIAL], pair + ["--verify-retest", "old"],
+                     pair + ["--allow-trial", "unit", "ms", "s"],
+                     pair + ["--allow-trial", "retry_policy", BLIND, BLIND]]:
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as home:
+                result = subprocess.run(cmd + args, capture_output=True, cwd=home,
+                                        env={"HOME": home, "PATH": os.environ["PATH"]})
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"usage:", result.stderr)
+                self.assertEqual(result.stdout, b"")
+
+    def test_retest_blind_retry_after_ack_loss(self):
+        # Adapt eval/exploration_handoff's two predictions for the count after rebuild.
+        guarded, = fixture("guarded.md")
+        append, create = fixture("retry.md")
+        result = selected([guarded, append, create])
+        allowed = [["retry_policy", BLIND, GUARDED], TRIAL]
+        answer = check.retest(result, allowed)
+        self.assertEqual(answer["status"], "proposed")
+        proposal = answer["proposal"]
+        self.assertEqual(proposal["max_runs"], 1)
+        self.assertEqual(proposal["claim"], RETRY)
+        self.assertEqual(proposal["baseline"], dict(run="guarded", result="1",
+                                                    locations=[guarded["loc"]]))
+        self.assertEqual(proposal["comparison"], dict(run="append", result="2",
+                                                      locations=[append["loc"]]))
+        self.assertEqual(proposal["change"], dict(factor="retry_policy", before=GUARDED,
+                                                   after=BLIND))
+        self.assertEqual(proposal["fixed"], dict(
+            test="retry_after_ack_loss", unit="copies", measurement_point="after index rebuild",
+            operation="note_append", fixtures=["disposable note v1"],
+            conditions=["first acknowledgement lost"], assumptions=["single writer"]))
+        self.assertEqual(proposal["predictions"], dict(unchanged="1", follows_change="2"))
+        self.assertEqual(answer, check.retest(result, [TRIAL]))
+
+        reader = HERE.parents[1] / "eval/exploration_handoff/reader.py"
+        decide = runpy.run_path(str(reader))["decide"]
+        for name, expected in [("unchanged", "consider one retry"),
+                               ("follows_change", "check first")]:
+            copies = int(proposal["predictions"][name])
+            finding = dict(current=True, failed=False, source=dict(counts=[1, copies, copies]))
+            self.assertEqual(decide(dict(complete=True, findings=[finding]))["recommendation"],
+                             expected)
+
+    def test_retest_requires_independent_matched_receipts_and_exact_transition(self):
+        guarded, = fixture("guarded.md")
+        append, _ = fixture("retry.md")
+        mirror = dict(guarded, loc=dict(note="mirror.md"))
+
+        def blocked(result, reason, allowed=None, status="blocked"):
+            answer = check.retest(result, [TRIAL] if allowed is None else allowed)
+            self.assertEqual(answer["status"], status)
+            self.assertIsNone(answer["proposal"])
+            self.assertIn(reason, answer["reason"])
+
+        blocked(selected([guarded, mirror], "guarded", "guarded"), "second execution")
+        blocked(selected([guarded, mirror]), "receipts", status="unavailable")
+        conflict = dict(mirror, record=dict(guarded["record"], result="2"))
+        blocked(selected([guarded, append, conflict]), "receipts", status="unavailable")
+        matched = selected([guarded, append])
+        blocked(dict(matched, complete=False), "inputs", status="unavailable")
+        for allowed in [[], [["retry_policy", BLIND, GUARDED]], [["operation", GUARDED, BLIND]],
+                        [["retry_policy", GUARDED, "other"]]]:
+            blocked(matched, "allowlist", allowed)
+        for field, value in [("test", "v2"), ("unit", "bytes"), ("fixtures", ["v2"]),
+                             ("conditions", []), ("assumptions", [])]:
+            changed = dict(append, record=dict(append["record"], **{field: value}))
+            blocked(selected([guarded, changed]), field)
+            changed["record"]["retry_policy"] = GUARDED
+            blocked(selected([guarded, changed]), "keep " + field + " fixed")
+        append["record"]["result"] = "1"
+        blocked(selected([guarded, append]), "distinct predictions")
+        append["record"]["retry_policy"] = GUARDED
+        blocked(selected([guarded, append]), "no factor")
+        del append["record"]["conditions"]
+        blocked(selected([guarded, append]), "controls", status="unavailable")
+
+    def test_retest_categorical_failure_and_set_order(self):
+        first, second = fixture("retry.md")
+        row = first["record"]
+        del row["unit"]
+        row.update(result="pass", conditions=["b", "a", "a"])
+        second["record"] = dict(row, run="late", result="fail", conditions=["a", "b"],
+                                measurement_point="later")
+        result = selected([first, second], "append", "late")
+        trial = ["measurement_point", row["measurement_point"], "later"]
+        answer = check.retest(result, [trial])
+        self.assertEqual(answer["status"], "proposed")
+        plan = answer["proposal"]
+        self.assertEqual(plan["predictions"], dict(unchanged="pass", follows_change="fail"))
+        self.assertIsNone(plan["fixed"]["unit"])
+        self.assertEqual(plan["fixed"]["conditions"], ["a", "b"])
+        self.assertEqual(plan["fixed"]["retry_policy"], BLIND)
+
     def test_each_protocol_field_separates_groups_and_conflicts(self):
         first, _ = fixture("retry.md")
         for field in ("measurement_point", "retry_policy", "operation"):
@@ -349,6 +454,71 @@ class Reproduction(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for portable server checks")
 class Portable(unittest.TestCase):
+    def test_retest_is_bound_to_both_visible_source_versions(self):
+        binary = Path(os.environ["EXOGRAPH"]).resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {"HOME": directory, "PATH": os.environ["PATH"]}
+            routes.seed(binary, root, env)
+            public = root / "vaults/org/sources/retry.md"
+            private = root / "vaults/person/alex/sources/guarded.md"
+            for path in (public, private):
+                path.write_bytes((HERE / path.name).read_bytes())
+
+            def sync():
+                subprocess.run([binary, "sync", "--root", root, "--no-fetch"],
+                               env=env, check=True, stdout=subprocess.DEVNULL)
+
+            def read(actor="alex", expected=None, code=0):
+                cmd = [sys.executable, HERE / "check.py", "--binary", binary, "--root", root,
+                       "--as", "person:" + actor, "--runs", "org", "sources/retry.md",
+                       "--runs", "person/alex", "sources/guarded.md",
+                       "--compare", RETRY, "guarded", "append", "--allow-trial", *TRIAL]
+                if expected is not None:
+                    cmd.extend(["--verify-retest", expected])
+                result = subprocess.run(cmd, env=env, capture_output=True)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(result.stderr, b"")
+                answer = json.loads(result.stdout)
+                self.assertIsNone(answer["pair"]["rerun"])
+                return answer
+
+            sync()
+            original = read()
+            self.assertEqual(original["retest"]["status"], "proposed")
+            plan = original["retest"]["proposal"]
+            self.assertEqual(plan["change"], dict(factor="retry_policy", before=GUARDED,
+                                                  after=BLIND))
+            self.assertEqual(plan["fixed"]["measurement_point"], "after index rebuild")
+            self.assertEqual(plan["predictions"], dict(unchanged="1", follows_change="2"))
+            for side, path, vault in [("baseline", private, "person/alex"),
+                                      ("comparison", public, "org")]:
+                checksum = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+                location = dict(vault=vault, note="sources/" + path.name, checksum=checksum,
+                                lines=[3, 3])
+                self.assertEqual(plan[side]["locations"], [location])
+            fingerprint = original["retest"]["fingerprint"]
+            hidden = read("bob", fingerprint, 1)
+            self.assertEqual(hidden["retest"]["status"], "unavailable")
+            self.assertIsNone(hidden["retest"]["proposal"])
+            self.assertNotIn("guarded", json.dumps(hidden))
+            shutil.rmtree(root / "index")
+            sync()
+            self.assertEqual(original, read(expected=fingerprint))
+            for path in (public, private):
+                # Even if the selected records are unchanged, the cited version has gone.
+                data = path.read_bytes()
+                path.write_bytes(data + b"\n")
+                sync()
+                stale = read(expected=fingerprint, code=1)
+                self.assertEqual(stale["retest"]["status"], "stale")
+                self.assertIsNone(stale["retest"]["proposal"])
+                self.assertNotEqual(read()["retest"]["fingerprint"], fingerprint)
+                path.write_bytes(data)
+            private.unlink()
+            sync()
+            self.assertEqual(hidden, read("bob", fingerprint, 1))
+
     def test_retry_comparison_cites_each_side(self):
         binary = Path(os.environ["EXOGRAPH"]).resolve()
         with tempfile.TemporaryDirectory() as directory:
@@ -378,6 +548,14 @@ class Portable(unittest.TestCase):
             self.assertEqual(pair["rerun"], dict(
                 baseline="append", change_only="measurement_point", before="after index rebuild",
                 after="after closing and reopening the file"))
+            trial = ["--allow-trial", "retry_policy", BLIND, "retry same create once"]
+            strict = json.loads(subprocess.check_output(cmd + trial, env=env))
+            self.assertTrue(strict["complete"])
+            self.assertIsNone(strict["pair"]["rerun"])
+            self.assertEqual(strict["retest"]["status"], "blocked")
+            self.assertIsNone(strict["retest"]["proposal"])
+            for field in pair["differences"]:
+                self.assertIn(field, strict["retest"]["reason"])
             for side, run, result, line in [("left", "append", "2", 3), ("right", "create", "1", 4)]:
                 loc = dict(vault="org", note="sources/retry.md", lines=[line, line],
                            checksum="sha256:" + hashlib.sha256(data).hexdigest())

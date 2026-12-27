@@ -198,6 +198,50 @@ def explain(claims, claim, left, right):
                 status=status, differences=differences, missing=missing, rerun=rerun)
 
 
+def retest(result, allowed, expected=None):
+    """Offer at most one new run, with the left receipt as the control."""
+    pair = result["pair"]
+    if pair["status"] == "unavailable":
+        return dict(status="unavailable", proposal=None, reason="need two unambiguous receipts")
+    if pair["missing"]:
+        return dict(status="unavailable", proposal=None, reason="need complete controls")
+    if not result["complete"]:
+        return dict(status="unavailable", proposal=None, reason="need complete inputs")
+
+    def blocked(reason):
+        return dict(status="blocked", proposal=None, reason=reason)
+
+    if pair["distinct_runs"] != 2:
+        return blocked("need a second execution beyond copies of this run")
+    differences = pair["differences"]
+    if not differences:
+        return blocked("no factor differs")
+    if len(differences) > 1:
+        return blocked("match all but one of " + ", ".join(differences))
+    factor, = differences
+    if factor not in PROTOCOL:
+        return blocked("keep " + factor + " fixed")
+    left, right = pair["left"], pair["right"]
+    if left["result"] == right["result"]:
+        return blocked("need distinct predictions")
+    before, after = differences[factor]["left"], differences[factor]["right"]
+    if [factor, before, after] not in allowed:
+        return blocked("transition absent from allowlist")
+
+    row = result["claims"][pair["claim"]]["receipts"][left["run"]][0]["record"]
+    fixed = controls(comparison_key(row))
+    del fixed[factor]
+    proposal = dict(claim=pair["claim"], max_runs=1, baseline=left, comparison=right,
+                    fixed=fixed, change=dict(factor=factor, before=before, after=after),
+                    predictions=dict(unchanged=left["result"], follows_change=right["result"]))
+    # Both sets of locations include the checksums of the whole source notes.
+    encoded = json.dumps(proposal, sort_keys=True).encode()
+    fingerprint = "sha256:" + hashlib.sha256(encoded).hexdigest()
+    if expected is not None and expected != fingerprint:
+        return dict(status="stale", proposal=None, reason="proposal or source version changed")
+    return dict(status="proposed", proposal=proposal, fingerprint=fingerprint)
+
+
 def compare(runs, reports):
     receipts = index(runs, "run")
     executions = {}
@@ -271,10 +315,22 @@ def main():
     parser.add_argument("--for", dest="parents", action="append", default=[])
     parser.add_argument("--compare", nargs=3, metavar=("CLAIM", "LEFT_RUN", "RIGHT_RUN"),
                         help="explain a pair of executions in one claim")
+    parser.add_argument("--allow-trial", nargs=3, action="append", default=[],
+                        metavar=("FACTOR", "BEFORE", "AFTER"),
+                        help="limit --compare to a matched retest (repeat for alternatives)")
+    parser.add_argument("--verify-retest", metavar="FINGERPRINT",
+                        help="require the same proposal from fresh reads")
     for flag in ("--runs", "--reports"):
         parser.add_argument(flag, nargs=2, metavar=("VAULT", "NOTE"),
                             action="append", required=flag == "--runs", default=[])
     args = parser.parse_args()
+    if args.allow_trial and not args.compare:
+        parser.error("--allow-trial requires --compare")
+    if args.verify_retest is not None and not args.allow_trial:
+        parser.error("--verify-retest requires --allow-trial")
+    for factor, before, after in args.allow_trial:
+        if factor not in PROTOCOL or not label(before) or not label(after) or before == after:
+            parser.error("expected a protocol factor and two distinct settings")
     if not args.reports and not args.compare:
         parser.error("--reports is required unless comparing a pair")
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
@@ -286,10 +342,15 @@ def main():
             result["pair"] = pair
             if pair["status"] == "unavailable" or pair.get("missing"):
                 result["complete"] = False
+            if args.allow_trial:
+                pair["rerun"] = None  # Never offer the unconstrained hint in this mode.
+                result["retest"] = retest(result, args.allow_trial, args.verify_retest)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
         print("Unavailable. Check the server and inputs.", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True, indent=2))
+    if args.verify_retest is not None and result["retest"]["proposal"] is None:
+        return 1
     return 0 if result["complete"] else 1
 
 
