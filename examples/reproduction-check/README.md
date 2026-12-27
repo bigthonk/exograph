@@ -98,6 +98,72 @@ append operation, retry policy and all other inputs fixed. Change only
 point. It cannot explain the other differences or establish a safe retry
 policy.
 
+## Would one matched retest help?
+
+For a stricter check, give `--compare` a list of feasible changes. This
+replaces the `pair.rerun` hint with a separate `retest` answer. Start with
+the same two runs, then compare a [synthetic guarded append](guarded.md)
+with the blind retry. Both append runs count saved copies after rebuilding.
+
+```sh
+(
+  set -eu
+  home=$(mktemp -d)
+  trap 'rm -rf "$home"' EXIT
+  export HOME="$home"
+  root="$home/retry"
+  mkdir -p "$root/vaults/org/sources"
+  printf 'schema = 2\norganisation = "retry"\n[people.alex]\n' > "$root/exograph.toml"
+  cp examples/reproduction-check/retry.md examples/reproduction-check/guarded.md \
+    "$root/vaults/org/sources/"
+  "$EXOGRAPH" sync --root "$root" --no-fetch >/dev/null
+  compare_retry() {
+    python3 examples/reproduction-check/check.py --binary "$EXOGRAPH" --root "$root" \
+      --as person:alex --runs org sources/retry.md --runs org sources/guarded.md \
+      --compare "Saved copies after retry" "$@"
+  }
+  blind="refresh checksum then retry once"
+  compare_retry append create --allow-trial retry_policy "$blind" "retry same create once"
+  set -- guarded append --allow-trial retry_policy "check for saved decision before retry" "$blind"
+  compare_retry "$@" > "$home/preview.json"
+  fingerprint=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["retest"]["fingerprint"])' \
+    < "$home/preview.json")
+  compare_retry "$@" --verify-retest "$fingerprint"
+)
+```
+
+The first answer is **blocked**. Even allowing the retry policy change
+leaves the operation, fixture and measurement point unmatched. For the
+second pair, **proposed** means a single new run on a fresh copy of the
+guarded fixture. Hold `fixed` constant and substitute the blind retry.
+If the policy makes no difference, expect **1** copy as in the baseline.
+If the count follows the change, expect **2** as in the comparison.
+Any other count is inconclusive. These predictions address the
+[blind retry question](../../eval/exploration_handoff/). One match cannot
+prove causality or justify a production retry.
+
+Repeat `--allow-trial FACTOR BEFORE AFTER` for each feasible transition
+on this pair, in the direction from left to right. Only `retry_policy`,
+`operation` and `measurement_point` can vary. The test version, unit,
+fixtures, assumptions and conditions must match. A copy supplies no
+second execution. Equal outcomes supply no distinct predictions. Either
+case or a missing transition gives **blocked** and exit 0 with complete
+evidence. A recorded `fail` is a usable result. Missing controls, unresolved
+receipts or partial inputs give **unavailable** and exit 1. No trial is
+run or scheduled. The caller must judge feasibility and use consistent
+result labels. The checker compares exact strings.
+
+In the [memory workflow](../memory-workflow/WORKFLOW.md), check the two
+original receipts and keep the preview within the same audience. Before
+using it, repeat the command with the same identity, root, notes, pair and
+allowlist, adding `--verify-retest` with the saved `retest.fingerprint`.
+This rereads the sources and compares the entire proposal, including all
+cited locations and whole-note checksums. Even a blank line added elsewhere
+in either source makes an otherwise identical proposal **stale**. Verification
+exits 1 and withholds the proposal if it changed or can no longer be made.
+Review a fresh preview separately. The fingerprint checks content only.
+It grants no authority and cannot detect changes after the reads.
+
 ## Check your own records
 
 Use the same identity and acting chain as in the
@@ -165,7 +231,7 @@ difference, gaps give **unknown**. Only distinct runs with matching,
 complete controls can be **consistent** or **disputed** in this view.
 Results never determine which controls match.
 
-When all fields are known, `rerun.change_only` picks one differing field,
+Without `--allow-trial`, when all fields are known, `rerun.change_only` picks one differing field,
 preferring measurement point, then retry policy, then operation. For sets
 it adds, drops or substitutes just one sorted item. This is a suggestion
 for a disposable offline fixture only. Check that the change makes sense
@@ -200,7 +266,8 @@ Each `loc` gives the vault, path, checksum and one-based line for `read`.
 
 Exit 0 means all supplied notes were usable and all links resolved, even
 when a test failed or executions disagree. Exit 1 means partial evidence,
-including an unavailable pair or missing pair controls when selected.
+including an unavailable pair or missing pair controls when selected,
+or a failed `--verify-retest` check. Check `complete` separately in that mode.
 If `inputs_complete` is false, at least one requested note was unavailable,
 malformed, cut, longer than 2,000 lines or inconsistent with its checksum.
 The whole affected note is omitted. Exit 2 indicates a usage or server error.
