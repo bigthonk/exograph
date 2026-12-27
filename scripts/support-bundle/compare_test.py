@@ -35,9 +35,11 @@ class Compare(unittest.TestCase):
         self.left.write_text(json.dumps(healthy()))
         self.right.write_text(json.dumps(MCP))
 
-    def private(self, *streams):
+    def private(self, *streams, report=False):
         for stream in streams:
-            for marker in (PRIVATE, str(self.home), LABEL, "7654321", "Operations",
+            if not report:
+                self.assertNotRegex(stream, rb"[0-9a-f]{24}")
+            for marker in (PRIVATE, str(self.home), "7654321", "Operations",
                            "Bearer", "person/", "alex", "reader", "Traceback"):
                 self.assertNotIn(marker.encode(), stream)
 
@@ -107,7 +109,29 @@ class Compare(unittest.TestCase):
                                (self.home / "missing", None)):
             self.assertIs(self.compare("--verified-local-roots", one, path)["same_root"], expected)
         self.right.write_text(json.dumps(dict(MCP, transport="mcp-http")))
-        self.assertIsNone(self.compare("--verified-local-roots", one, alias)["same_root"])
+        result = self.compare("--verified-local-roots", one, alias)
+        self.assertIsNone(result["same_root"])
+        self.assertEqual(result["protocol"]["right"], "mcp-http")
+
+    def test_relative_root_is_unknown_and_config_symlinks_are_followed(self):
+        one = shutil.copytree(FIXTURE, self.home / "one")
+        config = one / "exograph.toml"
+        config.rename(one / "config")
+        config.symlink_to("config")
+        self.assertIs(self.compare("--verified-local-roots", one, one)["same_root"], True)
+        self.assertIsNone(self.compare("--verified-local-roots", one, "one")["same_root"])
+
+    def test_documented_invocation_and_file_size_limit(self):
+        self.right.write_bytes(self.right.read_bytes().ljust(1024 * 1024))
+        command = [sys.executable, "scripts/support-bundle/compare.py", self.left, self.right]
+        result = subprocess.run(command, cwd=SCRIPT.parents[2], env=self.env,
+                                input=b"", capture_output=True, timeout=10)
+        self.private(result.stdout, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["status"]["right"], "interrupted")
+        with self.right.open("ab") as stream:
+            stream.write(b" ")
+        self.compare(fails=True)
 
     def test_rejects_bad_reports_and_arguments_privately(self):
         secret = f"Operations Bearer {PRIVATE} {self.home}"
@@ -124,9 +148,6 @@ class Compare(unittest.TestCase):
         self.compare(fails=True)
         self.compare("--" + PRIVATE, fails=True)
         self.right.symlink_to(self.left)
-        self.compare(fails=True)
-        self.right.unlink()
-        self.right.write_bytes(self.left.read_bytes() + b" " * (1024 * 1024))
         self.compare(fails=True)
 
     def test_private_fields_cannot_escape(self):
@@ -181,7 +202,7 @@ class Compare(unittest.TestCase):
                        "agent:" + agent, "--for", "person:alex", "--save", destination]
             result = subprocess.run(command, env=self.env, input=b"save\n", cwd=self.home,
                                     capture_output=True, timeout=25)
-            self.private(result.stdout, result.stderr)
+            self.private(result.stdout, result.stderr, report=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         result = self.compare()
         for key in ("cli_version", "server_version", "identity_matches"):

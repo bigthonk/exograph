@@ -84,17 +84,20 @@ This records only the interruption. Never paste a transcript, raw status
 or credentials, or relabel a CLI result as MCP. The comparison makes no
 calls, checks no credentials and can't authenticate either report.
 
-- `protocol` compares the interface used for each attempt. The negotiated
-  MCP version is unknown. `status` compares the observed outcomes above.
+- `protocol` compares the transport recorded in each report. Two probes
+  from `report.py` always show `local-call`, even if the live clients use
+  different transports. The negotiated MCP version remains unknown.
+  `status` compares the observed outcomes above.
   For example, `ok` next to `interrupted` shows which attempt got a
   complete reply. Whether the second server was reachable remains unknown.
 - Each row shows both values and `same`, `different` or `unobserved`.
   Even two missing values give `unobserved`. A `null` on one side leaves
   the other observation intact. A zero or `false` still counts.
   Check CLI and server releases separately.
-- `identity_matches` checks each caller against its own expected chain
-  and trust. Only `mismatch` gives `false`. A partial report with access
-  data passed this check. Equal results cannot identify the same caller.
+- `identity_matches` summarizes the chain and trust check made by
+  `report.py`. The comparison infers success from the presence of access
+  data, even in a partial report. Only `mismatch` gives `false`. The
+  comparison cannot repeat the check or identify the same caller.
   Compare readable and writable vault counts and the two private-vault
   checks even when releases agree. Equal counts can hide different
   scopes. The comparison discards random labels and note totals.
@@ -102,14 +105,15 @@ calls, checks no credentials and can't authenticate either report.
   launch paths as in step 1 of the guide and supply them in report order
   with `--verified-local-roots "$left_root" "$right_root"`. Keep this
   command private too. The check compares filesystem identity of the two
-  absolute directories now, following aliases. It only checks for the
-  presence of a regular `exograph.toml` in each. Missing evidence or an
+  absolute directories now. Each `exograph.toml` must resolve to a regular
+  file. Both checks follow symlinks. Missing evidence or an
   HTTP report leaves the result unknown. This can't establish what a
   running client loaded or bind a report to a path.
 
 Review the exact preview for sensitive differences before typing `save`.
 The same cancellation, private file and preview-only options apply as
-above. A failed comparison exits nonzero. Share only the approved result.
+above. Differences and missing observations still exit 0. Argument,
+input or output errors exit nonzero. Share only the approved result.
 
 ## Offline test
 
