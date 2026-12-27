@@ -13,13 +13,22 @@ none of those details. To send selected observations as text instead, use the sa
    the last day shown, up to today. It works even in a small vault. The recap exclusions apply.
 3. Untick observations, individual sources or code references, or **Attribution** for all writer
    chains. A reference shared by several observations has one switch. Only retained observations
-   contribute references. Check the new numbers, counts and warnings under **Final handoff**.
-   An observation losing its last citation is marked in the copy and called out on screen.
-   Unresolved sources and missing or unresolved code are unavailable. A changed code pin is
-   labeled. Presence of a citation says nothing about whether it supports the claim.
-4. Read the entire plain text and press **Copy handoff**. The button rechecks the project, note
+   contribute references. Each selected observation shows how many citations you kept and
+   removed. Removing a shared source changes both counts for every observation that cites it.
+   An observation with a second citation keeps that reference.
+4. Check the warning under **Final handoff**. If you removed the last available citation,
+   choose **Omit unsupported observations** to untick all affected observations at once.
+   You can tick them again. To keep them instead, leave them selected. Each will say
+   **Evidence omitted** in the copy, without naming what you removed.
+5. Read the entire plain text and press **Copy handoff**. The button rechecks the project, note
    and access, then passes the exact preview string to the clipboard. If the browser refuses the
    clipboard, the text can be selected by hand. **Back to pictures** discards the draft.
+
+“Unsupported” here means the selection removed all available citations. A line with no
+recorded citation or only unavailable evidence gets its own explanation and stays selected
+when you omit unsupported observations. Unresolved sources and missing or unresolved code
+are unavailable. A changed code pin is labeled. The counts track references only. They
+cannot tell whether a citation supports or contradicts a statement.
 
 The size counts UTF-8 bytes before clipboard or paste-target conversions. No rich text, file,
 note path, checksum, hidden metadata, source contents or session history is attached. Only
