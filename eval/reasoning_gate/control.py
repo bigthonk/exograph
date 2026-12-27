@@ -5,9 +5,23 @@ import sys
 
 
 def decide(hits):
-    evidence = [cite for cite in hits if not cite.startswith("org/rumour.md:")]
-    dispatch = [hits[c] for c in evidence if c.startswith("org/dispatch.md:")]
-    safety = [hits[c] for c in evidence if c.startswith("org/safety.md:")]
+    grants = [text for cite, text in hits.items() if cite.startswith("org/rules.md:")
+              and text.startswith("- [grant]")]
+    evidence, dispatch, safety = [], [], []
+    for cite, text in hits.items():
+        if cite.startswith("org/rumour.md:"):
+            continue
+        if cite.startswith("org/watch.md:"):
+            berth = text.split()[4].rstrip(":")
+            if not any(f"authority for {berth}." in grant for grant in grants):
+                continue
+        evidence.append(cite)
+        if cite.startswith("org/dispatch.md:"):
+            if "Effective " in text and text.split("Effective ")[1][:10] > "2026-04-03":
+                continue
+            dispatch.append(text)
+        if cite.startswith(("org/safety.md:", "org/watch.md:")):
+            safety.append(text)
     missing = []
     answer = "neither"
     for line in hits.values():
@@ -27,9 +41,11 @@ def decide(hits):
 
 
 if __name__ == "__main__":
-    reply = decide(json.load(sys.stdin)["hits"])
+    hits = json.load(sys.stdin)["hits"]
+    reply = decide(hits)
     if sys.argv[1:] == ["wrong"]:
         # Same input, citations and gaps. Pick the withdrawn competitor.
-        flip = {"Alder": "Birch", "Birch": "Alder"}
+        a, b = [line.split()[3] for line in hits.values() if line.startswith("- [plan]")]
+        flip = {a: b, b: a}
         reply["answer"] = flip.get(reply["answer"], reply["answer"])
     json.dump(reply, sys.stdout)

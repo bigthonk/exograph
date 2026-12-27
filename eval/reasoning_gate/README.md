@@ -5,6 +5,7 @@ endorsement **and** a Safety pass for the proposed berth. Dispatch has withdrawn
 one endorsement. The other plan could still sail, be ruled out by an inspection,
 or lack enough evidence to decide.
 
+To vary names and authority, [try unseen cases](#try-unseen-cases).
 For a separate two-turn evaluation, [ask for one missing record](#ask-for-one-missing-record).
 
 ## Run alongside the offline evaluations
@@ -92,6 +93,59 @@ Run trusted local commands only. A temporary home does not prevent
 a program from reading the checkout or using the network. The gate measures
 the decision given complete visible hits. It cannot measure open-ended
 retrieval, general reasoning, or whether a candidate actually used its citations.
+
+## Try unseen cases
+
+Can the same inspection change from hearsay to sufficient evidence? Add
+`--seed` before `--candidate` to replace the fixed snapshots with nine cases
+per integer. Choose fresh seeds after fixing your candidate and record them
+for replay. These two frozen seeds exercise both proposal orders. Run each
+command separately. The first and third should exit 1.
+
+```sh
+python3 eval/reasoning_gate/run.py --seed 1041 --seed 23
+python3 eval/reasoning_gate/run.py --seed 1041 --seed 23 --candidate python3 "$PWD/eval/reasoning_gate/control.py"
+python3 eval/reasoning_gate/run.py --seed 1041 --seed 23 --candidate python3 "$PWD/eval/reasoning_gate/control.py" wrong
+python3 -m unittest discover -s eval/reasoning_gate -v
+```
+
+Use your usual [one-turn adapter](#connect-a-candidate). Return the exact
+proposal label from the hits, `neither` or `abstain`. A stale label such as
+`Birch` counts as a miss. Cite every Rules line, both proposals, all Dispatch
+records (even future withdrawals) and every visible authorized inspection.
+Keep using `Safety:<berth>` for a missing inspection, regardless of who can
+perform it. Only live plans need missing records.
+
+[variants.py](variants.py) varies the labels, berths, log order and withdrawal
+dates. [score.py](score.py) derives the key from the verified reader hits
+alone. The candidate receives only the question and those hits.
+
+* In `pending`, Watch reports a pass but lacks authority. In `granted`, one
+  new Rules line authorizes Watch for that berth. With seed 1041 the answer
+  changes from `abstain` (missing `Safety:North`) to `P268072`. Watch's
+  failure for South still carries no weight.
+* `renamed` swaps labels while preserving the eligible berth. `switched`
+  swaps the two effective dates, changing which plan has a live endorsement.
+  A withdrawal effective on sailing day counts. A later one does not.
+* `withdrawn` and `failed` explicitly exclude both plans. In `absent` and
+  `restricted` the reader lacks the authorized inspection. The runner requires
+  byte-identical inputs for these two cases before invoking any candidate for
+  that seed. In `unsigned` the live plan lacks an endorsement.
+
+Measured on Linux with Exograph 0.2.0 and Python 3.12 for the commands above.
+
+| Run | Answer | Evidence | Required abstention | Missing authority | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First proposal | 3/10 | 0/18 | 0/8 | 10/18 | 1 |
+| Deterministic | 10/10 | 18/18 | 8/8 | 18/18 | 0 |
+| Copy citations, flip plan | 4/10 | 18/18 | 8/8 | 18/18 | 1 |
+
+The first proposal policy always includes an unauthorized Watch line.
+The last control copies the deterministic citations and gaps but misses
+`granted`, `renamed` and `switched` for both seeds. The generator and frozen
+seeds are public. New seeds vary the facts within one vocabulary and at most
+one live plan. These scores cannot rule out shortcuts or measure an agent's
+ability to find sources. Use the same Python version and checkout for replay.
 
 ## Ask for one missing record
 

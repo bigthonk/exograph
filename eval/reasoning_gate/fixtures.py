@@ -33,9 +33,8 @@ def pointer(title, line):
     return f"[[{title}#^{ident}]]"
 
 
-def seed(root, *, withdrawn="Alder", south="pass", signed=True, restricted=False,
-         swap_berths=False):
-    """Return only the public lines, for checking retrieval before scoring."""
+def writer(root):
+    """Collect only the public lines for checking retrieval before scoring."""
     (root / "exograph.toml").write_text(
         'schema = 2\norganisation = "harbour"\n[people.reader]\nteams = []\n'
         '[people.pilot]\nteams = ["pilots"]\n'
@@ -51,6 +50,12 @@ def seed(root, *, withdrawn="Alder", south="pass", signed=True, restricted=False
             for number, line in enumerate(lines, 7):
                 public[f"org/{path.name}:{number}"] = line
 
+    return public, note
+
+
+def seed(root, *, withdrawn="Alder", south="pass", signed=True, restricted=False,
+         swap_berths=False):
+    public, note = writer(root)
     rule = ("requires a standing Dispatch endorsement for the plan AND a Safety "
             "pass for its berth. A withdrawal or failed inspection rules a plan "
             "out. Only the Dispatch and Safety logs are authoritative for their "

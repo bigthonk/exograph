@@ -9,8 +9,9 @@ import subprocess
 import sys
 import tempfile
 
+import variants
 from fixtures import QUESTION, SNAPSHOTS, seed
-from score import KEY, score
+from score import KEY, expected, grade
 
 
 def unique_fields(pairs):
@@ -56,9 +57,13 @@ def search(binary, root, public):
 
 
 def retrieve(binary, name):
+    return checked_search(binary, seed, **SNAPSHOTS[name])
+
+
+def checked_search(binary, populate, **kwargs):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
-        public = seed(root, **SNAPSHOTS[name])
+        public = populate(root, **kwargs)
         request = search(binary, root, public)
         shutil.rmtree(root / "index")
         replay = search(binary, root, public)
@@ -79,18 +84,37 @@ def candidate(command, request):
         return invoke(command, Path(directory), request)
 
 
-def run(binary, command):
+def trials(binary, seeds):
+    if seeds:
+        for number in seeds:
+            requests = {}
+            for name, records in variants.variants(number):
+                packet = checked_search(binary, variants.write, records=records)
+                packet["question"] = variants.QUESTION
+                requests[name] = packet
+            check_visibility(requests)
+            for name, packet in requests.items():
+                yield f"{number}/{name}", (packet, expected(packet["hits"]))
+        return
     if KEY.keys() != SNAPSHOTS.keys():
         raise RuntimeError("snapshot/key mismatch")
     requests = {name: retrieve(binary, name) for name in SNAPSHOTS}
+    check_visibility(requests)
+    for name, packet in requests.items():
+        yield name, (packet, KEY[name])
+
+
+def check_visibility(requests):
     if json.dumps(requests["absent"]) != json.dumps(requests["restricted"]):
         raise RuntimeError("restricted data affected the reader's input")
 
+
+def run(binary, command, seeds=None):
     totals = {key: [] for key in ("answer", "evidence", "abstention", "missing_authority")}
     passed = True
-    for name, request in requests.items():
+    for name, (request, key) in trials(binary, seeds):
         reply = candidate(command, request) if command else baseline(request)
-        grades = score(name, reply)
+        grades = grade(key, reply, fixed=not seeds)
         misses = [key for key, ok in grades.items() if not ok]
         print(name, "missed " + ", ".join(misses) if misses else "PASS")
         for key, ok in grades.items():
@@ -104,6 +128,7 @@ def run(binary, command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--seed", type=int, action="append", help="repeat for more variants")
     parser.add_argument("--candidate", nargs=argparse.REMAINDER, metavar="COMMAND")
     args = parser.parse_args()
     if args.candidate == []:
@@ -112,7 +137,7 @@ def main():
     if not binary:
         parser.error("cannot find the Exograph binary")
     try:
-        return run(Path(binary).resolve(), args.candidate)
+        return run(Path(binary).resolve(), args.candidate, args.seed)
     except (OSError, subprocess.SubprocessError, ValueError, RuntimeError,
             KeyError, TypeError) as error:
         print(f"gate error: {error}", file=sys.stderr)
