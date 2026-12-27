@@ -542,6 +542,11 @@ class PreflightTest(unittest.TestCase):
         self.assertFalse(err)
         return json.loads(out)
 
+    def materialize_all_visible_vaults(self):
+        # Without an inventory, completeness requires every reachable vault
+        # to exist, including the agent vault that Scout has never written to.
+        fixture.git(self.backup, "init", "-q", "vaults/agent/scout")
+
     def test_intact_stopped_hosted_control_without_disposable_index(self):
         self.assertFalse((self.backup / "index").exists())
         report = self.run_preflight(0)
@@ -560,6 +565,7 @@ class PreflightTest(unittest.TestCase):
                     "redacted_read_logs": "ok",
                 },
                 "revisions": {
+                    "served_notes": "ok",
                     "write_checksums": "ok",
                     "git_integrity": "ok",
                     "hosted_commits": "ok",
@@ -583,6 +589,7 @@ class PreflightTest(unittest.TestCase):
         self.assertTrue(report["rehearsal_ready"])
 
     def test_absent_capture_metadata_not_consistent_from_timestamps_alone(self):
+        self.materialize_all_visible_vaults()
         # Force identical mtime/atime on every file and directory in the backup.
         ts = 1798286400
         for p in sorted(self.backup.rglob("*"), reverse=True):
@@ -783,6 +790,7 @@ class PreflightTest(unittest.TestCase):
         # at the pre-append commit (hosted commit had not run yet).
         shutil.rmtree(self.backup)
         fixture.backup(self.step_after, self.backup)
+        self.materialize_all_visible_vaults()
         for vault in ("org", "person/alice"):
             shutil.rmtree(self.backup / "vaults" / vault / ".git")
             shutil.copytree(
@@ -856,6 +864,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_mirror_revision_skew_absent_and_corrupt(self):
         with self.subTest("mirror_missing_pinned_commit"):
+            self.materialize_all_visible_vaults()
             mirror = self.backup / "mirrors" / (fixture.REPO + ".git")
             # Rebuild mirror containing only the commit before Scout's pinned commit.
             older = self.hosted["older_commit"]
@@ -1166,6 +1175,71 @@ class PreflightTest(unittest.TestCase):
         self.capture_data = make_capture(self.backup)
         self.run_preflight(0)
 
+    def test_partial_inventory_without_attestation(self):
+        shutil.rmtree(self.backup)
+        fixture.backup(self.step_before, self.backup)
+        self.capture_data = make_capture(self.backup)
+        shutil.rmtree(self.backup / "vaults/person/alice")
+        # No redacted read yet, so only the inventory can establish loss.
+        self.assertEqual(self.run_preflight(capture=False)["completeness"], "unverifiable")
+        self.assertEqual(self.run_preflight()["completeness"], "incomplete")
+        # A trusted inventory can also establish that only org existed.
+        del self.capture_data["vault_heads"]["person/alice"]
+        self.run_preflight(0)
+
+    def test_crash_then_successful_retry(self):
+        shutil.rmtree(self.backup)
+        fixture.backup(self.local_original, self.backup)
+        self.capture_data = make_capture(self.backup, mode="local")
+        logs = self.backup / "vaults/org/.exograph/writes"
+        log, = logs.glob("*/*.jsonl")
+        landed = json.loads(log.read_text())
+        retry = dict(landed, order=landed["order"] + 1)
+        # The first process crashed before copying the redacted read or note.
+        # Only the retry has a private read line and the final checksum.
+        for identical in (False, True):
+            with self.subTest(identical=identical):
+                first = dict(landed, session="abcdabcdabcd", id="abcdabcdabcd.1")
+                if not identical:
+                    first.update(after="sha256:" + "f" * 64, lines=["Earlier attempt"])
+                log.with_name("abcdabcdabcd.jsonl").write_text(json.dumps(first) + "\n")
+                log.write_text(json.dumps(retry) + "\n")
+                report = self.run_preflight(0)
+                self.assertEqual(report["counts"]["abandoned_retries"], 1)
+                self.assertEqual(report["counts"]["missing_redacted_reads"], 0)
+
+    def test_visible_served_note_skew(self):
+        path = fixture.log_file(self.backup, "org", self.hosted["first_shared"]["write_id"])
+        entry = json.loads(path.read_text())
+        note, = entry["served"]["notes"]
+        self.assertEqual(note["path"], fixture.SOURCE["note"])
+        note["checksum"] = "sha256:" + "f" * 64
+        path.write_text(json.dumps(entry) + "\n")
+        fixture.commit(self.backup / "vaults/org")
+        self.capture_data = make_capture(self.backup)
+        report = self.run_preflight()
+        self.assertEqual(report["checks"]["revisions"]["served_notes"], "unverifiable")
+        self.assertEqual(report["counts"]["unverifiable_served_notes"], 1)
+        self.assertFalse(report["rehearsal_ready"])
+
+    def test_merged_vault_can_repeat_order_but_not_write_id(self):
+        shutil.rmtree(self.backup)
+        fixture.backup(self.local_original, self.backup)
+        self.capture_data = make_capture(self.backup, mode="local")
+        org = self.backup / "vaults/org"
+        first, = (org / ".exograph/writes").glob("*/*.jsonl")
+        original = json.loads(first.read_text())
+        receipt = fixture.call(self.binary, self.backup, "note_append", dict(
+            vault="org", note="parallel.md", title="Parallel", verbosity="detailed",
+            observations=[dict(category="fact", text="Another trial.", provenance="stated",
+                               unsourced="Personal observation")]))
+        other = fixture.log_file(self.backup, "org", receipt["write_id"])
+        entry = dict(json.loads(other.read_text()), order=original["order"])
+        other.write_text(json.dumps(entry) + "\n")
+        self.run_preflight(0)
+        other.write_text(json.dumps(entry) + "\n" + json.dumps(entry) + "\n")
+        self.assertEqual(self.run_preflight()["counts"]["order_anomalies"], 1)
+
     def test_legacy_session_numbers_are_numeric(self):
         # Preserve the original write IDs and trailers from one hosted session.
         token = issue_token(self.binary, self.backup, "--as", "person:alice")
@@ -1405,6 +1479,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(report["capture_metadata"], "attested")
         self.assertEqual(report["checks"]["revisions"]["hosted_commits"], "ok")
 
+        self.materialize_all_visible_vaults()
         unattested = self.run_preflight(1, capture=False)
         self.assertEqual(unattested["capture_metadata"], "absent")
         self.assertEqual(unattested["completeness"], "complete")

@@ -36,7 +36,8 @@ STAMP_RE = re.compile(
     r"\(by:[^\s@()]+@([a-f0-9]{8}) [0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?\)"
 )
 RFC3339_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:(?:[0-5]\d|60)(?:\.\d+)?(?:Z|[+-]\d{2}:[0-5]\d)$",
+    r"^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|60)"
+    r"(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$",
     re.ASCII | re.IGNORECASE,
 )
 
@@ -464,6 +465,22 @@ def in_write_order(entries):
     yield from legacy
 
 
+def superseded_attempts(entries, current):
+    """Apply exo_notes::build::possible_writes to one note in write order."""
+    witnessed = {current, *(e["before"] for e in entries)}
+    landed_from = {e["before"] for e in entries if e["after"] in witnessed}
+    later = set()
+    for entry in reversed(entries):
+        attempt = entry["before"], entry["after"], tuple(entry["lines"])
+        # An identical retry gets credit. For differing outcomes from the
+        # same starting point only discard an outcome when another landed.
+        if attempt in later or (
+            entry["before"] in landed_from and entry["after"] not in witnessed
+        ):
+            yield entry["id"]
+        later.add(attempt)
+
+
 def is_git_temp_name(name):
     return name.startswith(("tmp_obj_", "tmp_pack_", "incoming-"))
 
@@ -634,6 +651,9 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             "missing_redacted_reads": 0,
             "uncorroborated_redacted_reads": 0,
             "unverifiable_redacted_reads": 0,
+            "uncorroborated_served_notes": 0,
+            "unverifiable_served_notes": 0,
+            "abandoned_retries": 0,
             "orphan_read_lines": 0,
             "unlanded_writes": 0,
             "missing_logged_notes": 0,
@@ -665,6 +685,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         vault_note_checksums = {}
         vault_oversize_notes = {}
         committed_writes = {}
+        abandoned = set()
         actual_vault_heads = {}
         vault_dirty = {}
         hosted_signals = set()
@@ -807,7 +828,6 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
 
             writes_dir = exo_dir / "writes"
             seen_ids = set()
-            seen_orders = set()
             if writes_dir.exists():
                 if not writes_dir.is_dir():
                     corrupt_internal_structure = True
@@ -847,10 +867,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                                         counts["order_anomalies"] += 1
                                         continue
                                     seen_ids.add(obj["id"])
-                                    if "order" in obj:
-                                        if obj["order"] in seen_orders:
-                                            counts["order_anomalies"] += 1
-                                        seen_orders.add(obj["order"])
+                                    # Merged clones may repeat order numbers, but not IDs.
                                     if "credential" in obj:
                                         hosted_signals.add(vault_id)
                                     vault_entries[vault_id].append(obj)
@@ -989,6 +1006,9 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 if actual_sum is None:
                     counts["missing_logged_notes"] += 1
                 actual_lines = note_line_sets.get(note_rel, set())
+                ignored = set(superseded_attempts(entries, actual_sum))
+                abandoned.update((vault_id, wid) for wid in ignored)
+                entries = [e for e in entries if e["id"] not in ignored]
                 befores = {e["before"] for e in entries if e["before"] is not None}
                 for idx, entry in enumerate(entries):
                     if idx > 0 and entry["before"] != entries[idx - 1]["after"]:
@@ -999,11 +1019,10 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                             counts["unlanded_writes"] += 1
                         else:
                             counts["checksum_mismatches"] += 1
-                    elif idx == len(entries) - 1:
-                        if entry["after"] != actual_sum:
-                            counts["checksum_mismatches"] += 1
-                        elif not all(line.rstrip() in actual_lines for line in entry["lines"]):
-                            counts["checksum_mismatches"] += 1
+                    elif (idx == len(entries) - 1 and entry["after"] != actual_sum) or not all(
+                        line.rstrip() in actual_lines for line in entry["lines"]
+                    ):
+                        counts["checksum_mismatches"] += 1
 
             # Check committed Exograph-Write trailers against write logs.
             for wid in committed_writes[vault_id]:
@@ -1018,6 +1037,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 )
 
         counts["missing_authors"] = len(missing_author_pairs)
+        counts["abandoned_retries"] = len(abandoned)
 
         # 5. Hosted commit discipline check.
         if mode_arg != "auto":
@@ -1038,10 +1058,13 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                     if any(child.name != ".git" for child in vdir.iterdir()):
                         counts["uncommitted_hosted_vaults"] += 1
 
-        # 6. Cross-vault redacted read logs (strictly respecting caller access boundaries).
+        # 6. Check visible and redacted read evidence for possible writes only.
         all_write_entries = {}
         for vault_id, entries in vault_entries.items():
-            for entry in entries:
+            vault_entries[vault_id] = [
+                e for e in entries if (vault_id, e["id"]) not in abandoned
+            ]
+            for entry in vault_entries[vault_id]:
                 all_write_entries[(vault_id, entry["id"])] = entry
 
         found_reads = {}
@@ -1049,6 +1072,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         for src_vault, rlines in vault_read_lines.items():
             for rl in rlines:
                 key = (rl["vault"], rl["write"])
+                if key in abandoned:
+                    continue
                 if rl["vault"] not in visible_set:
                     counts["unverifiable_redacted_reads"] += len(rl["notes"])
                     continue
@@ -1087,6 +1112,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         git_blob_history_cache = {}
 
         def corroborate_read_target(src_vault, rel_path, expected_checksum):
+            if src_vault not in visible_set:
+                return "unverifiable"
             if rel_path in vault_oversize_notes.get(src_vault, set()):
                 return "unverifiable"
             # 1. Exact match on disk now.
@@ -1148,6 +1175,14 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
 
         for (vault_id, wid), entry in all_write_entries.items():
             served = entry.get("served", entry.get("read_set"))
+            for item in served["notes"]:
+                verdict = corroborate_read_target(
+                    item.get("vault", vault_id), item["path"], item["checksum"]
+                )
+                if verdict == "inconsistent":
+                    counts["uncorroborated_served_notes"] += 1
+                elif verdict == "unverifiable":
+                    counts["unverifiable_served_notes"] += 1
             redacted = served.get("redacted", 0)
             total_notes = len(served["notes"]) + redacted
             matched = found_reads.get((vault_id, wid), [])
@@ -1350,6 +1385,13 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         else:
             redacted_status = "ok"
 
+        if counts["uncorroborated_served_notes"]:
+            served_status = "inconsistent"
+        elif counts["unverifiable_served_notes"]:
+            served_status = "unverifiable"
+        else:
+            served_status = "ok"
+
         if counts["unlanded_writes"] > 0 or counts["checksum_mismatches"] > 0 or counts["order_anomalies"] > 0:
             write_checksums_status = "inconsistent"
         elif unverifiable_notes > 0 or rebuild_status != "ok":
@@ -1403,6 +1445,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 "redacted_read_logs": redacted_status,
             },
             "revisions": {
+                "served_notes": served_status,
                 "write_checksums": write_checksums_status,
                 "git_integrity": git_status,
                 "hosted_commits": hosted_status,
@@ -1417,12 +1460,9 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         }
 
         # 10. Report completeness and consistency separately.
-        empty_unattested_vaults = (
-            not vaults_dir_missing
-            and not present_vaults
-            and bool(visible)
-            and not vault_inventory_attested
-        )
+        # Vaults are created on first write. Without a trusted inventory an
+        # absent reachable vault could be either lost or never created.
+        unknown_inventory = not vault_inventory_attested and len(present_vaults) < len(visible)
         if (
             vaults_dir_missing
             or counts["missing_logged_notes"] > 0
@@ -1440,11 +1480,12 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         ):
             completeness = "incomplete"
         elif (
-            empty_unattested_vaults
+            unknown_inventory
             or rebuild_status == "unverifiable"
             or author_status == "unverifiable"
             or write_log_status == "unverifiable"
-            or redacted_status == "unverifiable"
+            or counts["unverifiable_redacted_reads"] > 0
+            or counts["unverifiable_served_notes"] > 0
             or git_status == "unverifiable"
             or note_encoding_status == "unverifiable"
             or capture_status == "unverifiable"
@@ -1455,6 +1496,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
 
         if (
             write_checksums_status == "inconsistent"
+            or served_status == "inconsistent"
             or git_status in ("inconsistent", "incomplete")
             or hosted_status == "inconsistent"
             or mirror_pins_status == "inconsistent"
@@ -1470,7 +1512,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             consistency = "inconsistent"
         elif (
             vaults_dir_missing
-            or empty_unattested_vaults
+            or unknown_inventory
+            or served_status == "unverifiable"
             or capture_status in ("absent", "unstopped", "unverifiable")
             or rebuild_status != "ok"
             or author_status == "unverifiable"

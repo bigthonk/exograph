@@ -69,8 +69,11 @@ required. `vault_heads` and `mirror_heads` are optional. Unknown fields and
 duplicate keys are rejected. A configuration-only capture file without `vault_heads` cannot
 independently establish the expected vault inventory, so preflight reports
 `capture_metadata: "unverifiable"` and `rehearsal_ready: false` until
-`vault_heads` attests the expected vaults. In `mirror_heads`, `"HEAD"` is also
-accepted for a ready mirror.
+`vault_heads` attests the expected vaults. A reachable vault might never have
+been created, so an absent directory without inventory makes completeness
+unverifiable. A missing vault listed in the inventory makes it incomplete.
+In `mirror_heads`, `"HEAD"` is also accepted for a ready mirror. Vault Git
+checks support SHA-1 and SHA-256. Exograph's mirror reader requires SHA-1.
 
 ### What preflight checks and how to read the JSON
 
@@ -85,8 +88,15 @@ opens vaults outside the caller's reach and never reads `credentials/` or the
 disposable `index/`. It reuses `exograph sync --no-fetch`,
 `exograph call status`, `exograph call read` and `git fsck` / `git diff --cached`
 / `git status` / `git log` / `git cat-file` / `git merge-base` on the private
-copy, corroborating redacted read-log targets against disk, write logs and Git
-history and distinguishing unreachable mirror pins from missing commit objects.
+copy. It checks the recorded checksums of both visible and redacted note reads
+against disk, write logs and Git history. An unknown checksum for a note that
+has since changed is unverifiable. A missing pin and an unreachable commit
+are counted separately.
+
+As in [the write log contract](../../docs/CONTRACT.md#52-write-log), two
+merged clones can repeat order numbers. Duplicate write IDs are still an
+error. If a retry landed, the check disregards the superseded attempt and
+its read evidence. A final write that never reached disk still fails.
 
 The copied Git index is checked for staged changes. Preflight then builds a
 fresh index with `git read-tree` so flags such as `skip-worktree` cannot hide
@@ -231,7 +241,10 @@ The drill checks what the selected reader can recover through the tools.
   intact backup as stale. Without `mirror_heads` it checks configured refs and
   logged pins but cannot compare original mirror tips. Keep the independent
   observation baseline for rehearsal. Notes over 8 MiB are unverifiable.
-  Log files over 64 MiB fail the framing check.
+  Log files over 64 MiB fail the framing check. Verification requires
+  schema-2 write entries with `before` and `after` checksums (`before` can
+  be null for creation). A legacy entry without `after` fails this check
+  even if the reader could recover some lines from it.
 - Local `--as` selects a view and does not authenticate a user. The operator
   already has filesystem access to all vaults. Do not expose either command as
   a service. `preflight.py` stages and inspects only vaults inside that
