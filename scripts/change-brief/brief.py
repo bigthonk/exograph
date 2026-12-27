@@ -1,4 +1,4 @@
-"""Find current decisions linked to files before editing, using local Git and development memory."""
+"""Find decisions for proposed files or recheck them against a local Git diff."""
 import argparse
 import datetime
 import json
@@ -25,6 +25,13 @@ def git(*args):
         raise Stop("Could not read local Git metadata. Check the checkout, revision and UTF-8 paths.") from None
 
 
+def check_paths(paths):
+    if len(paths) > MAX_PATHS:
+        raise Stop(f"Give at most {MAX_PATHS} distinct paths at once.")
+    if any(not isinstance(p, str) or "\0" in p or set(p.split("/")) & {"", ".", ".."} for p in paths):
+        raise Stop("Use exact repository-relative paths without . or .. components.")
+
+
 def proposal(args):
     if git("rev-parse", "--show-prefix", "--is-inside-work-tree") != "\ntrue\n":
         raise Stop("Run in the top directory of the proposed checkout.")
@@ -34,10 +41,7 @@ def proposal(args):
         names = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--")
         paths = names.rstrip("\0").split("\0") if names else []
     paths = sorted(set(paths))
-    if len(paths) > MAX_PATHS:
-        raise Stop(f"Give at most {MAX_PATHS} distinct paths at once.")
-    if any(set(p.split("/")) & {"", ".", ".."} for p in paths):
-        raise Stop("Use exact repository-relative paths without . or .. components.")
+    check_paths(paths)
     return base, paths
 
 
@@ -137,7 +141,7 @@ class Lookup:
                 continue
             if dst["note"] == loc["note"] and ("line_id" not in dst or dst["line_id"] == loc["line_id"]):
                 yield "in", edge["name"], src
-            if src == loc and "line_id" in dst:
+            if src == loc:
                 yield "out", edge["name"], dst
 
     def record(self, line, via):
@@ -168,7 +172,7 @@ class Lookup:
             reviewed = loc["note"] == REVIEWS and line["category"] == "linked"
             found = False
             for direction, name, other in self.edges(loc):
-                if name not in ("mentions", "src"):
+                if name not in ("mentions", "src") or "line_id" not in other:
                     continue
                 if reviewed and direction == "out":
                     found = True
@@ -187,17 +191,20 @@ class Lookup:
         conflicts = [{"kind": "competing replacement", "loc": citation(other["loc"]),
                       "provenance": other["provenance"], "statement": claim(other["text"])}
                      for other in self.alternatives.get(key(loc), {}).values()]
+        versions = []
         for direction, name, other in self.edges(loc):
+            if direction == "out" and name == "src":
+                versions.append(other)
             if direction == "in" and name == "contradicts":
                 dispute = self.line(other)
                 if dispute and not later(dispute, self.today) and not over(dispute, self.today):
                     conflicts.append({"kind": name, "loc": citation(other), "statement": claim(dispute["text"]),
                                       "provenance": dispute["provenance"]})
-        if any(not s["resolved"] for s in line["sources"]):
+        if any(not s["resolved"] for s in line["sources"]) or (line["sources"] and not versions):
             self.gaps.add("Unresolved source citation")
         return {"loc": citation(loc), "category": category(line), "provenance": line["provenance"],
                 "statement": statement, "reason": reason,
-                "sources": line["sources"], "via": via, "conflicts": conflicts,
+                "sources": line["sources"], "source_versions": versions, "via": via, "conflicts": conflicts,
                 "inspect": [{"tool": "read", "arguments": {"vault": loc["vault"], "note": loc["note"],
                                                            "lines": loc["lines"], "verbosity": "detailed"}},
                             {"tool": "read", "arguments": {"anchor": via["pin"]["anchor"]}}]}
@@ -218,6 +225,15 @@ class Lookup:
             self.gaps.add("Index skipped some inputs")
         if git("rev-parse", "--is-shallow-repository").strip() == "true":
             self.gaps.add("Shallow Git history")
+        missing = self.visit(base, paths)
+        rows = sorted(self.matches.values())
+        decisions = [self.describe(line, via) for _, line, via in rows[:limit]]
+        return {"repo": repo, "base": base, "indexed": project["indexed"], "as_of": self.today,
+                "paths": paths, "decisions": decisions, "omitted": len(rows) - len(decisions),
+                "no_visible_pin": missing, "gaps": sorted(self.gaps)}
+
+    def visit(self, base, paths):
+        repo = self.memory.repo
         missing = []
         for path in paths:
             pinned = False
@@ -230,11 +246,125 @@ class Lookup:
                         self.consider(edge, path)
             if not pinned:
                 missing.append(path)
-        rows = sorted(self.matches.values())
-        decisions = [self.describe(line, via) for _, line, via in rows[:limit]]
-        return {"repo": repo, "base": base, "indexed": project["indexed"], "as_of": self.today,
-                "paths": paths, "decisions": decisions, "omitted": len(rows) - len(decisions),
-                "no_visible_pin": missing, "gaps": sorted(self.gaps)}
+        return missing
+
+
+def identity(loc):
+    # A line can move. Its ID alone is not unique across notes or vaults.
+    return loc["vault"], loc["note"], loc["line_id"]
+
+
+def read_prior(path, repo, base):
+    """Read a bounded local snapshot. Never replay a saved tool call."""
+    try:
+        with open(path, "rb") as saved:
+            raw = saved.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise ValueError
+        prior = json.loads(raw.decode("utf-8"))
+        if prior["repo"] != repo or prior["base"] != base:
+            raise Stop("Prior brief must match the configured repository and resolved base.")
+        if (not isinstance(prior["paths"], list) or not isinstance(prior["gaps"], list)
+                or type(prior["omitted"]) is not int or prior["omitted"] < 0
+                or not isinstance(prior["decisions"], list) or len(prior["decisions"]) > 20):
+            raise ValueError
+        check_paths(prior["paths"])
+        for row in prior["decisions"]:
+            span = row["loc"]["lines"]
+            if (not all(isinstance(s, str) and s for s in identity(row["loc"]))
+                    or not isinstance(span, list) or len(span) != 2 or not all(type(n) is int and n > 0 for n in span)
+                    or row["via"]["path"] not in prior["paths"]
+                    or not isinstance(row["via"]["pin"]["anchor"], str)
+                    or not row["via"]["pin"]["anchor"].startswith(f"code://{repo}/")
+                    or not isinstance(row["sources"], list) or not isinstance(row["conflicts"], list)):
+                raise ValueError
+        return prior
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        raise Stop("Prior brief unavailable or invalid. Supply the saved JSON (at most 64 KiB).") from None
+
+
+def pair_occurrences(rows, lookup):
+    """Reserve exact occurrences before pairing moved copies of the same line (§4.4)."""
+    available = {k: line for k, line in sorted(lookup.lines.items())
+                 if line and (k in lookup.matches or over(line, lookup.today))}
+    pairs, moved = {}, []
+    for row in rows:
+        k = key(row["loc"])
+        if k in available:
+            pairs[k] = row
+            del available[k]
+        else:
+            moved.append(row)
+    for row in moved:
+        ref = identity(row["loc"])
+        match = next((k for k, line in available.items() if identity(line["loc"]) == ref), None)
+        if match is None:
+            lookup.gaps.add("Prior reference unavailable in current lookup")
+        else:
+            pairs[match] = row
+            del available[match]
+    return pairs
+
+
+def changed_fields(row, old):
+    return [k for k in ("loc", "via", "sources", "source_versions", "conflicts", "statement", "reason")
+            if k in old and old[k] != row[k]]
+
+
+def recheck(prior, result, lookup, limit):
+    """Rank the patch first. Revisit every remaining proposal, even one with no previous pin."""
+    patch = set(lookup.matches)
+    untouched = sorted(set(prior["paths"]).difference(result["paths"]))
+    lookup.visit(result["base"], untouched)
+    previous = pair_occurrences(prior["decisions"], lookup)
+    extra = []
+    for _, line, via in sorted(lookup.matches.values()):
+        k = key(line["loc"])
+        if k in patch:
+            continue
+        row = lookup.describe(line, via)
+        if k in previous and not changed_fields(row, previous[k]):
+            continue
+        if len(extra) == limit:
+            lookup.gaps.add("Untouched decisions omitted")
+            break
+        extra.append(row)
+    return previous, extra
+
+
+def compare(prior, result, lookup, previous, extra):
+    """Only emit citations from this lookup."""
+    proposed, touched = set(prior["paths"]), set(result["paths"])
+    gaps = lookup.gaps
+    if prior["omitted"] or prior["gaps"]:
+        gaps.add("Prior brief incomplete")
+    if result["omitted"]:
+        gaps.add("Current decisions omitted")
+    if any(row["sources"] and "source_versions" not in row for row in prior["decisions"]):
+        gaps.add("Prior source versions unavailable")
+
+    superseded = []
+    for k in sorted(previous):
+        line = lookup.lines[k]
+        if over(line, lookup.today):
+            superseded.append(citation(line["loc"]))
+        if any(not source["resolved"] for source in line["sources"]):
+            gaps.add("Unresolved source citation")
+
+    new, changed = [], []
+    for row in result["decisions"] + extra:
+        old = previous.get(key(row["loc"]))
+        if not old:
+            new.append(row["loc"])
+            continue
+        fields = changed_fields(row, old)
+        if fields:
+            changed.append({"loc": row["loc"], "fields": fields})
+    result["comparison"] = {"new_paths": sorted(touched - proposed),
+                            "untouched_paths": sorted(proposed - touched),
+                            "untouched_decisions": extra,
+                            "new_decisions": new, "changed_evidence": changed, "superseded": superseded}
+    result["gaps"] = sorted(gaps)
 
 
 def main():
@@ -242,29 +372,43 @@ def main():
     parser.add_argument("--config", help="trusted development memory configuration")
     parser.add_argument("--repo", required=True, help="exact configured project ID")
     parser.add_argument("--base", required=True, help="local Git revision")
+    parser.add_argument("--compare", metavar="FILE", help="compare --diff with a saved brief at the same base")
     parser.add_argument("--limit", type=int, choices=range(1, 21), default=5, metavar="1..20")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--path", action="append", help="proposed repository-relative file (repeatable)")
     group.add_argument("--diff", action="store_true", help="tracked local changes since base")
     args = parser.parse_args()
+    if args.compare is not None and not args.diff:
+        parser.error("--compare requires --diff")
     try:
         config = load(args.config)
         if config["project"] != args.repo:
             raise Stop("Repository does not match the configured project.")
         base, paths = proposal(args)
+        prior = read_prior(args.compare, args.repo, base) if args.compare is not None else None
         with Session(config, [config["person"], config["agent"]]) as memory:
-            result = Lookup(memory, datetime.date.today().isoformat()).run(base, paths, args.limit)
+            lookup = Lookup(memory, datetime.date.today().isoformat())
+            result = lookup.run(base, paths, args.limit)
+            if prior is not None:
+                previous, extra = recheck(prior, result, lookup, args.limit)
         while True:
+            if prior is not None:
+                compare(prior, result, lookup, previous, extra)
             answer = json.dumps(result, separators=(",", ":"))
             if len(answer) + 1 <= MAX_BYTES:
                 print(answer)
                 return
+            if prior is not None and extra:
+                extra.pop()
+                lookup.gaps.add("Untouched decisions omitted")
+                continue
             if not result["decisions"]:
                 raise Stop("Brief metadata exceeds 64 KiB. Narrow the path list.")
             result["decisions"].pop()
             result["omitted"] += 1
     except (Stop, OSError) as why:
-        sys.exit(shown(str(why)))
+        prefix = "Comparison incomplete: " if args.compare is not None else ""
+        sys.exit(prefix + shown(str(why)))
 
 
 if __name__ == "__main__":
