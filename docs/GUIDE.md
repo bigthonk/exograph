@@ -104,7 +104,8 @@ path from that entry. On Linux x86-64 the published 0.2.0 archive reported
 on the same platform reported the same version and had the command.
 Check your own build on every platform.
 
-- **Unknown command?** Keep the connection or
+- **Unknown command?** [Remove any old managed instructions](../examples/memory-workflow/clients/codex.md#remove-managed-instructions)
+  before switching policies. Keep the connection or
   [add instructions to one project by hand](../examples/memory-workflow/clients/codex.md#manual-project-instructions).
 - **Workflow help lists the modes?** You can also
   [opt into ask-before-saving or private project capture](../examples/memory-workflow/clients/codex.md#managed-instructions).
