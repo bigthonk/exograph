@@ -273,7 +273,8 @@ trusted digest and `TAG` to the complete tag, including the ID and dot.
 
 From the requesting home, use the same root and caller chain. Repeat the
 exact note argument and vault selection, even if a title and path would
-open the same note. Keep the **original** pair and digest on the first two lines.
+open the same note. Give `--copy`, `--manifest` and `--approved` the **original**
+pair and digest. Put each revised pair, its digest and its tag after `--reply`.
 Use your own retained request. Repeat `--reply` for more requested items.
 The live command checks today by default. For the offline Tern example
 replace `--root "$ROOT" --as person:jonas` with `--replay --on 2026-12-01`.
@@ -296,12 +297,13 @@ verified item that no longer verifies.
 | `newly_changed` | A reply is already outdated, or a previously verified item has changed or lost confirmation, including a source that no longer resolves. This describes the check, without diagnosing access or asserting the claim is false. |
 
 Exit 0 means all reported items are addressed, 1 signals changes and 2 means
-unknowns or a rejected input. An unrelated exchange, sender, damaged pair or
-duplicate reply gives `Packet unverifiable`. No result grants acceptance.
+unknowns or a rejected input. A different exchange or sender, a damaged pair,
+a duplicate reply or a reply for an unrelated claim in the same note gives
+`Packet unverifiable`. No result grants acceptance.
 Check different supporting material manually. The check cannot establish
 what a source says, whether a rewrite means the same thing or which revision
-is newer. In the offline example, the rehearsal verifies by itself but leaves the load test's source
-out, so the repair stays `still_unknown`.
+is newer. In the offline example, the rehearsal verifies by itself but leaves
+the load test's source out, so the repair stays `still_unknown`.
 
 `--retain` creates a private `received-*` file under `~/.context-export/`.
 It records which positions were requested or verified and a key derived
@@ -309,8 +311,9 @@ from the invitation and exact request for checking replies. The filename
 binds the request, original digest and local scope. The reply tag binds the
 requested ID and new digest to this exchange. Neither side needs the invitation
 again. Keep receipts private and delete them when finished. Anyone with the
-invitation or receipt can generate tags. The sender label comes from the
-approved Markdown and the local binary trusts the supplied identity. Use an
+receipt, or with the invitation and the exact request, can generate reply
+tags. The sender label comes from the approved Markdown and the local
+binary trusts the supplied identity. Use an
 authenticated channel even with matching tags. For old requests without a
 receipt, use the standalone recipient check or start a new exchange.
 

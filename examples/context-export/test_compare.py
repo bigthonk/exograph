@@ -166,12 +166,12 @@ class Packet(unittest.TestCase):
         return self.command("compare.py", note, "--copy", self.copy, "--manifest", self.manifest,
                             "--approved", approved, "--exchange", invite, "--resolve", request, **kwargs)
 
-    def export_preview(self, out, note):
+    def export_preview(self, out, note, name="fixed.md"):
         decision = re.search(r"--decision ([0-9a-f]{12})", out)[1]
         digest = re.search(r"Digest of the pair: (sha256:[0-9a-f]{64})", out)[1]
         # Keep the two test processes on the same copy day even across midnight.
         copied = re.search(r"copied word for word from an Exograph memory on ([0-9-]+)", out)[1]
-        fixed = self.home / "fixed.md"
+        fixed = self.home / name
         self.command("context_export.py", note, "--decision", decision, "--manifest",
                      "--copied", copied, "--out", fixed, "--approve", digest)
         self.assertIn(fixed.read_text(), out)
@@ -266,8 +266,8 @@ class Packet(unittest.TestCase):
         Path(reply[1]).write_text("private")
         self.assertEqual(self.recheck(approved, request, *reply), invalid)
 
-    def test_same_claim_can_verify_after_its_start_date(self):
-        approved = self.approved("--decision", "aea5d5944a75")
+    def test_two_bound_replies_verify_after_their_start_dates(self):
+        approved = self.approved()
         invite = self.invite(approved)
         sender = self.home, self.copy, self.manifest
         self.home = self.folder / "receiver"
@@ -275,19 +275,23 @@ class Packet(unittest.TestCase):
         self.copy = Path(shutil.copy(self.copy, self.home))
         self.manifest = Path(shutil.copy(self.manifest, self.home))
         receiver = self.home, self.copy, self.manifest
-        entry, = self.report(approved, ["missing_confirmation"], day="2026-11-11", code=2)
+        early = "2026-11-01"
+        ids = self.report(approved, ["missing_confirmation"] * 7, day=early, code=2)
         request = self.home / "request"
-        self.recipient(approved, "--exchange", invite, "--refresh", entry, "--retain", "--out",
-                       request, answer="export\n", day="2026-11-11")
+        self.recipient(approved, "--exchange", invite, "--refresh", ids[0], "--refresh", ids[5],
+                       "--retain", "--out", request, answer="export\n", day=early)
         self.home, self.copy, self.manifest = sender
         out = self.resolve(approved, invite, shutil.copy(request, self.home))
-        fixed, digest = self.export_preview(out, "Tern")
+        _, first, second = out.split("LOCAL PREVIEW")
+        one = self.export_preview(first, "Tern", "one.md")
+        two = self.export_preview(second, "Tern", "two.md")
         self.home, self.copy, self.manifest = receiver
-        reply = self.reply(out, fixed, digest)
-        self.assertEqual(self.recheck(approved, request, *reply, code=0), entry + " addressed\n")
+        replies = self.reply(second, *two) + self.reply(first, *one)
+        self.assertEqual(self.recheck(approved, request, *replies, code=0),
+                         ids[0] + " addressed\n" + ids[5] + " addressed\n")
         receipt, = (self.home / ".context-export").iterdir()
-        receipt.write_bytes(receipt.read_bytes().replace(b"\nr\n", b"\nv\n"))
-        self.assertEqual(self.recheck(approved, request, *reply), "Packet unverifiable\n")
+        receipt.write_bytes(receipt.read_bytes().replace(b"r", b"v", 1))
+        self.assertEqual(self.recheck(approved, request, *replies), "Packet unverifiable\n")
 
     def test_correction_cannot_hide_an_unresolved_pointer(self):
         note = ce.read_note(ce.Replay(ce.RESPONSES), "Tern")
@@ -568,6 +572,9 @@ class Packet(unittest.TestCase):
         self.source[-1] = "person:jonas"
         reply = self.reply(out, fixed, digest)
         self.assertEqual(self.recheck(approved, request, *wrong, note="Gannet"), "Packet unverifiable\n")
+        for change in (("--for", "person:mira"), ("--vault", "team/survey")):
+            self.assertEqual(self.recheck(approved, request, *reply, *change, note="Gannet"),
+                             "Packet unverifiable\n")
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet", code=0),
                          asked + " addressed\n")
         corrected = note.read_text()
