@@ -711,6 +711,9 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
             status = "rewritten"
         elif checks["lines"] == "missing":
             status = "absent"
+        elif checks["lines"] == UNKNOWN:
+            # Damage to an evidence target cannot establish whether the write survived.
+            status = UNKNOWN
         else:
             ev_values = []
             for item in checks["evidence"]:

@@ -91,8 +91,11 @@ line's evidence with the writer's full `served` set. A missing private read
 log or a narrower view can make that comparison fail. Never use empty
 output as a receipt or share the writer's private inventory with other readers.
 
-For paginated links, escaped anchor names, concise acknowledgements or a
-different authorized view, assemble the inventory separately. Account for
+For a long note, request a line range covering all the written observations
+within the 2,000-line limit. If that still requires multiple reads, assemble
+the inventory separately from the complete set of ranges at the same checksum.
+Do the same for paginated links, escaped anchor names, concise acknowledgements
+or a different authorized view. Account for
 every written observation using the original request and acknowledgement.
 Check the complete set of expected targets against an independent record of
 the session's served locations, restricted to that reader's authorized view.
@@ -178,6 +181,9 @@ findings and `oldest_unrecovered` back to your private inventory.
 
 An incomplete rebuild prevents a clean exit. It can leave a missing target
 unverifiable even when a full read of another note directly shows a rewrite.
+If the write's lines are unverifiable, the receipt stays `unverifiable`.
+A changed or missing evidence target appears only in its checks and does
+not affect `unrecovered` or `oldest_unrecovered` for that receipt.
 
 - `counts.total == counts.in_window + counts.after_cutoff`
 - `counts.in_window == counts.covered + counts.absent + counts.partial + counts.rewritten + counts.unverifiable`

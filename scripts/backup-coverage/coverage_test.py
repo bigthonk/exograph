@@ -114,11 +114,14 @@ class Coverage(unittest.TestCase):
         self.assertEqual(proc.returncode, status, (out, err))
         combined = out + err
         for secret in (b"trial.md", b"timing.md", b"saffron", b"minutes", b"browned",
-                       b"person/alice", b"synthetic"):
+                       b"person/alice", b"synthetic", b"sha256:"):
             self.assertNotIn(secret, combined)
         for receipt in self.inventory_data.get("receipts", []):
             if isinstance(receipt, dict) and isinstance(receipt.get("write_id"), str):
                 self.assertNotIn(receipt["write_id"].encode(), combined)
+                self.assertNotIn(receipt["author"]["id"].encode(), combined)
+                for entry in receipt["written"]:
+                    self.assertNotIn(entry["line_id"].encode(), combined)
         if status == 2:
             self.assertFalse(out)
             return None
@@ -204,6 +207,8 @@ class Coverage(unittest.TestCase):
             "acknowledged_at": "2026-12-20T13:45:00+02:00",
             "status": "absent",
         })
+        self.inventory_data["receipts"][1]["acknowledged_at"] = "2026-12-20T11:45:00Z"
+        self.assertEqual(self.check()["oldest_unrecovered"]["index"], 1)
 
     def test_identical_duplicate_line_missing_second_write_is_absent(self):
         # Two separate writes append identical observation lines (same line_id) to one note.
@@ -503,6 +508,63 @@ class Coverage(unittest.TestCase):
         report_chain = self.check(0, actor="agent:scout", delegators=("person:alice",))
         self.assertEqual(report_chain["counts"]["covered"], 2)
 
+    def delete_pinned_blob(self):
+        mirror = self.backup / "mirrors" / (fixture.REPO + ".git")
+        commit = self.shared_evidence[2]["commit"]
+        blob = fixture.git(mirror, "rev-parse", commit + ":timer.py")
+        objects = mirror / "objects"
+        packs = objects / "pack"
+        packs.rename(self.work / "packs")
+        for pack in (self.work / "packs").glob("*.pack"):
+            subprocess.run(["git", "-C", mirror, "unpack-objects", "-q"],
+                           input=pack.read_bytes(), check=True)
+        (objects / blob[:2] / blob[2:]).unlink()
+
+    def test_unconfirmed_append_with_damaged_evidence(self):
+        live = self.work / "live"
+        shutil.copytree(self.backup, live)
+        fixture.sync(self.binary, live)
+        server = fixture.mcp.Server(self.binary, live, ["--as", "person:alice"])
+        try:
+            server.handshake()
+            for target in (fixture.SOURCE, {"anchor": self.anchor}):
+                ok, _, _ = server.call("read", target)
+                self.assertTrue(ok)
+            ok, appended, _ = server.call("note_append", dict(
+                fixture.SHARED, expected_checksum=self.shared_receipt["checksum"],
+                observations=[{"category": "decision", "text": f"Check the timer {self.anchor}",
+                               "provenance": "inferred"}]))
+            self.assertTrue(ok)
+        finally:
+            server.close()
+            server.proc.stdout.close()
+
+        org = self.backup / "vaults/org"
+        with (org / "unrelated.md").open("wb") as handle:
+            handle.truncate(8 * 1024 * 1024 + 1)
+        for kind, target, failure in (("note", self.shared_evidence[0], "changed"),
+                                      ("code", self.shared_evidence[2], "missing")):
+            with self.subTest(kind=kind):
+                if kind == "note":
+                    (org / "sources/recipe.md").write_text("# Recipe\nChanged.\n")
+                else:
+                    self.delete_pinned_blob()
+                self.inventory_data["receipts"] = [
+                    make_receipt("2026-12-20T11:45:00Z", appended, evidence=[target])
+                ]
+                report = self.check(1)
+                self.assertEqual(report["rebuild"], "unverifiable")
+                receipt, = report["receipts"]
+                self.assertEqual(receipt["checks"]["lines"], "unverifiable")
+                self.assertEqual(receipt["checks"]["evidence"], [
+                    {"kind": kind, "link": "unverifiable", "target": failure}
+                ])
+                self.assertEqual(receipt["status"], "unverifiable")
+                self.assertEqual(report["counts"]["unverifiable"], 1)
+                self.assertEqual(report["counts"]["partial"], 0)
+                self.assertEqual(report["counts"]["unrecovered"], 0)
+                self.assertIsNone(report["oldest_unrecovered"])
+
     def test_distinguish_missing_data_from_negative_result(self):
         # Oversized source file makes vault rebuild incomplete: missing write log AND
         # missing appended line on an existing note must both report unverifiable, not absent/partial.
@@ -556,16 +618,7 @@ class Coverage(unittest.TestCase):
         # Intact mirror missing just the pinned old blob -> link retained, target missing -> partial.
         shutil.rmtree(self.backup)
         fixture.backup(self.original, self.backup)
-        mirror = self.backup / "mirrors" / (fixture.REPO + ".git")
-        commit = self.shared_evidence[2]["commit"]
-        blob = fixture.git(mirror, "rev-parse", commit + ":timer.py")
-        objects = mirror / "objects"
-        packs = objects / "pack"
-        packs.rename(self.work / "packs")
-        for pack in (self.work / "packs").glob("*.pack"):
-            subprocess.run(["git", "-C", mirror, "unpack-objects", "-q"],
-                           input=pack.read_bytes(), check=True)
-        (objects / blob[:2] / blob[2:]).unlink()
+        self.delete_pinned_blob()
         report_blob = self.check(1)
         self.assertEqual(report_blob["rebuild"], "retained")
         self.assertEqual(report_blob["receipts"][1]["status"], "partial")
