@@ -69,8 +69,10 @@ class Routing(unittest.TestCase):
 
             check(base, renamed, "full")  # Old name matters too.
             check(base, head, "full")  # Last commit alone is editorial.
-            check(renamed, head, "editorial")
-            check(head, deleted, "editorial")
+            # A push to main runs everything: a newer push cancels the older main
+            # runs, which may have needed the full route.
+            check(renamed, head, "full")
+            check(head, deleted, "full")
             check(renamed, merge(renamed, head), "editorial", "pull_request", "refs/pull/1/merge")
             check(renamed, head, "full", "pull_request", "refs/pull/1/merge")
             # A stale event base can hide a change. The merge restores src.rs

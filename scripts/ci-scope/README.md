@@ -4,9 +4,11 @@ To force full coverage on any branch, select **Actions → CI → Run workflow**
 choose the branch, or run `gh workflow run ci.yml --ref BRANCH`. Dispatching
 **Web** by itself still runs the entire Web matrix.
 
-[CI](../../.github/workflows/ci.yml) starts on every PR and push to main. The
+[CI](../../.github/workflows/ci.yml) starts on every PR and push to main. A push
+to main always runs everything, because a newer push to main cancels the older
+main runs, which may have needed the full route. For a PR, the
 scope job gets full history and compares the PR base with the tested merge
-commit, or the push's previous tip with its new tip. If the PR base differs
+commit. If the PR base differs
 from the merge's first parent, it runs everything. Git lists every changed
 path between those trees, including deletions and both names of a move. No
 event file list, path filter or last-commit shortcut is involved.
@@ -31,8 +33,8 @@ from the checkout in that checkout's portable Rust build.
 Unknown paths, workflows, shared build inputs, contracts, audit harnesses,
 `docs/ASSUMPTIONS.md`, `docs/ui/DESIGN.md` and the demo's scorecard sources
 (`docs/EVAL.md` and `docs/landscape/matrix.md`) take the full route. So do
-empty ranges, missing or unrelated history and events other than PR merges
-and pushes to main. Release and Pages workflows remain independent.
+empty ranges, missing or unrelated history and events other than PR merges.
+Release and Pages workflows remain independent.
 
 **Required checks** runs even after a failed dependency. It checks the scope
 result and every selected job, including the entire reusable Web workflow
@@ -143,12 +145,12 @@ journeys. Actual savings need comparable post-change runs.
 
 From the repository root, run `python3 scripts/ci-scope/test_scope.py` and
 `actionlint .github/workflows/ci.yml .github/workflows/web.yml`. To replay a
-push, substitute commit IDs for the two arguments (the parent and commit
+pull request merge, substitute commit IDs for the two arguments (the first parent and merge
 below are a website change).
 
 ```sh
 PYTHONPATH=scripts/ci-scope python3 -c '
 import sys, scope
-print(scope.classify("push", "refs/heads/main", *sys.argv[1:]))
+print(scope.classify("pull_request", "refs/pull/1/merge", *sys.argv[1:]))
 ' $(git rev-parse ce997f4be^ ce997f4be)
 ```

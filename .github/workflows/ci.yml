@@ -23,8 +23,8 @@ permissions:
   contents: read
 
 jobs:
-  # No workflow path filter. Compare the PR merge to its base, or all of a
-  # push to main to its previous tip. See scripts/ci-scope/README.md.
+  # No workflow path filter. Compare the PR merge to its base. A push to main
+  # runs everything. See scripts/ci-scope/README.md.
   scope:
     name: CI scope
     runs-on: ubuntu-24.04
