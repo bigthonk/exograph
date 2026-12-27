@@ -18,7 +18,6 @@ class Replay(unittest.TestCase):
 
     def setUp(self):
         self.server = what_if.lineage.Replay()
-        self.before = json.dumps(self.server.rows)
         self.hidden = None
         self.missing_edge = False
         self.cut_incoming = False
@@ -39,9 +38,51 @@ class Replay(unittest.TestCase):
         return self.server.call(tool, args)
 
     def compare(self, decision=("claims.md", "41dd9bed37a1")):
+        before = json.dumps(self.server.rows)
         report = what_if.compare(self, "org", decision, ("digest.md", "59d8a6ff7488"))
-        self.assertEqual(json.dumps(self.server.rows), self.before)
+        self.assertEqual(json.dumps(self.server.rows), before)
         return report
+
+    def claim_and_edges(self):
+        for tool, args, body in self.server.rows:
+            if args["note"] != "claims.md":
+                continue
+            if tool == "read":
+                claim = body["lines"][1]
+            elif args["line_id"] == "41dd9bed37a1" and "anchor" in args["kind"]:
+                return claim, body["edges"]
+        self.fail("missing replay")
+
+    def test_file_versions_share_an_origin_but_whole_commits_do_not(self):
+        claim, edges = self.claim_and_edges()
+        for digit in ("a", "b"):
+            commit = digit * 40
+            for path in ("lib.rs", None):
+                target = dict(repo="city/app", commit=commit)
+                if path:
+                    target["path"] = path
+                pin = "code://city/app" + ("/lib.rs" if path else "") + "@" + commit
+                drift = dict(anchor=pin, drift="none")
+                claim["anchors"].append(drift)
+                edges.append({"kind": "anchor", "depth": 1, "drift": drift,
+                              "from": claim["loc"], "to": target})
+        report = self.compare()
+        self.assertEqual(report["result"], "support remains")
+        self.assertEqual(report["origins_remaining"], 5)
+        self.assertEqual(sum(p[-1]["via"] == "anchor" for p in report["remaining"]), 4)
+
+    def test_different_review_targets_with_the_same_id_need_both_edges(self):
+        claim, edges = self.claim_and_edges()
+        claim["category"] = "contradiction"
+        claim["pointers"] = [dict(type="contradicts", target=title, line_id="59d8a6ff7488",
+                                  resolved=True) for title in ("Digest", "Twin")]
+        digest = next(body["lines"][0]["loc"] for tool, args, body in self.server.rows
+                      if tool == "read" and args["note"] == "digest.md")
+        edges.append({"kind": "relation", "name": "contradicts", "depth": 1,
+                      "from": claim["loc"], "to": digest})
+        report = self.compare()
+        self.assertEqual(report["result"], "unknown")
+        self.assertEqual(len(report["reviews"]), 1)
 
     def test_continuity_lift_excluding_only_the_digest(self):
         report = self.compare()

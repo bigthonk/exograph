@@ -104,12 +104,14 @@ class Graph:
         children, problems = lineage.citations(obs, links)
         for problem in problems:
             self.gap(problem, loc)
-        for pointer in obs["pointers"]:
-            if not pointer["resolved"] or not any(
-                    edge.get("name") == pointer["type"]
-                    and edge["to"].get("line_id") == pointer["line_id"] for edge in links):
-                self.gap("unresolved or missing pointer", loc)
-                break
+        # Links omit titles. Two different notes can contain the same line ID.
+        # Count distinct declared targets before comparing IDs, as for endorsements.
+        pointers = {(p["type"], p["target"], p["line_id"]) for p in obs["pointers"]}
+        expected = sorted((kind, ident) for kind, _, ident in pointers)
+        actual = sorted((e["name"], e["to"]["line_id"]) for e in links
+                        if e.get("name") in ("endorses", "contradicts", "supersedes"))
+        if expected != actual or any(not p["resolved"] for p in obs["pointers"]):
+            self.gap("unresolved or missing pointer", loc)
 
         # A stated reason points TO the decision. Other mentions carry no support.
         replacements = []
