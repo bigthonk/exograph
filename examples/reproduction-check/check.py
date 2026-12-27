@@ -26,9 +26,14 @@ def valid(row, runs):
     if not isinstance(row, dict) or not label(row.get("claim")):
         return False
     if runs:
-        if set(row) != {"claim", "run", "test", "result", "fixtures", "assumptions"}:
+        required = {"claim", "run", "test", "result", "fixtures", "assumptions"}
+        if set(row) - {"unit", "conditions"} != required:
             return False
-        for field in ("fixtures", "assumptions"):
+        if "unit" in row and not label(row["unit"]):
+            return False
+        for field in ("fixtures", "assumptions", "conditions"):
+            if field not in row:
+                continue
             if not isinstance(row[field], list) or not all(map(label, row[field])):
                 return False
         return all(label(row[k]) for k in ("run", "test", "result"))
@@ -100,8 +105,39 @@ def shared(executions, field):
     return {item: ids for item, ids in uses.items() if len(ids) > 1}
 
 
+def comparison_key(row):
+    """Within one claim, compare only like tests and recorded inputs."""
+    def labels(field):
+        return tuple(sorted(set(row[field]))) if field in row else None
+
+    return (row["test"], row.get("unit"), labels("conditions"),
+            labels("fixtures"), labels("assumptions"))
+
+
 def measurement(row):
-    return (row["test"], row["result"], set(row["fixtures"]), set(row["assumptions"]))
+    return comparison_key(row), row["result"]
+
+
+def comparisons(executions, receipts):
+    """Each unambiguous run contributes once, with every visible receipt location."""
+    groups = {}
+    for run, row in executions.items():
+        outcomes = groups.setdefault(comparison_key(row), {})
+        outcomes.setdefault(row["result"], {})[run] = [e["loc"] for e in receipts[run]]
+
+    result = []
+    for (test, unit, conditions, fixtures, assumptions), outcomes in groups.items():
+        if len(outcomes) > 1:
+            status = "disputed"
+        elif sum(len(runs) for runs in outcomes.values()) > 1:
+            status = "consistent"
+        else:
+            status = "single"
+        result.append(dict(test=test, unit=unit, fixtures=list(fixtures),
+                           assumptions=list(assumptions),
+                           conditions=list(conditions) if conditions is not None else None,
+                           outcomes=outcomes, status=status))
+    return result
 
 
 def compare(runs, reports):
@@ -134,6 +170,7 @@ def compare(runs, reports):
             rows.append(row)
 
     return dict(executions=list(executions), receipts=receipts, reports=rows, by_test=by_test,
+                comparisons=comparisons(executions, receipts),
                 conflicting_runs=sorted(conflicts),
                 shared_fixtures=shared(executions, "fixtures"),
                 shared_assumptions=shared(executions, "assumptions"),
