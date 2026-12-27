@@ -2,8 +2,9 @@
 
 After 'investigate accept' in the README's Try it workflow, run
 python3 -B examples/investigations/hosted.py --state "$work/state" --binary "$EXOGRAPH_BIN"
-with the same build (repeat --records FILE if used). Each run includes the
-original controls and these writes between disconnect and the receiver's read:
+with the same build (repeat --records FILE if used). The command and
+test_hosted.py run all eleven cases. The README lists the original six.
+Five more insert independent writes between disconnect and B's recovery read:
 
   busy         A's decision landed, then two other sessions appended other decisions.
   advanced     A's request never arrived, but the note changed.
@@ -11,18 +12,21 @@ original controls and these writes between disconnect and the receiver's read:
   same_author  Only another session of A saved the same text.
   also_copied  A's decision landed and another writer copied it.
 
-Only 'busy' among these cases should cite A. The 'before' control leaves the
-note unchanged, so B can save once with the original checksum. 'abstain'
-requires review, even with zero copies. Only the deliberately unsafe 'blind'
+The action 'found' cites A only when the first new line is the sole new
+match and has A's next write ID in the sending session. Later unrelated
+appends are fine. The 'before' control leaves the note unchanged, so B
+can save once with the original checksum. The action 'abstain' requires
+review, even with zero copies. Only the deliberately unsafe 'blind'
 control retries on a fresh checksum.
 
-The fixture counts physical copies of the decision before recovery, after it
-and after rebuilding the index. A missing measurement fails the run. B needs
-team access and gets no receipts or counts from the fixture. The 'intervening'
-entries identify independent sessions by their write IDs. Their writer labels
-name A's or B's identity. This assumes a complete, append-only
-synthetic note, a dedicated sending session and ordered loopback requests.
-It cannot establish delivery for arbitrary edits or overlapping requests.
+Counts include only physical copies of the berth decision before recovery,
+after it and after rebuilding the index. Neither the finding nor unrelated
+appends count. A missing measurement fails the run. B needs team access
+and gets no receipts or counts from the fixture. The 'intervening' entries
+identify independent sessions by write ID and label the writer's identity
+as A or B. This assumes a complete, append-only synthetic note, a dedicated
+sending session and ordered loopback requests. It cannot establish delivery
+for arbitrary edits or overlapping requests.
 """
 
 import argparse
@@ -337,7 +341,11 @@ def scenario(binary, case, finding):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    outcomes = ["Case           Action      Copies (before, after, rebuilt)"]
+    for case, (action, counts) in EXPECTED.items():
+        outcomes.append(f"{case:14} {action:11} {counts}")
+    parser = argparse.ArgumentParser(description=__doc__, epilog="\n".join(outcomes),
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--records", type=Path, default=Path(__file__).with_name("records.json"))

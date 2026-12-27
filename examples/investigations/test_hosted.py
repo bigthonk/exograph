@@ -33,6 +33,12 @@ def binary():
 
 
 class Recovery(unittest.TestCase):
+    def test_help_lists_the_checked_outcomes_without_accessing_a_root(self):
+        help_text = subprocess.check_output(
+            [sys.executable, "-B", HERE / "hosted.py", "--help"], text=True, timeout=10)
+        for case, (action, counts) in hosted.EXPECTED.items():
+            self.assertIn(f"{case} {action} {counts}", " ".join(help_text.split()))
+
     def test_intervening_writer_does_not_hide_a_lost_reply(self):
         root = hosted.LocalRoot(str(binary()))
         self.addCleanup(root.remove)
