@@ -81,6 +81,8 @@ The fixture's plain `sources/stall.md` has no message numbers. Never pass a
 line number off as a message number. If you cannot provide a stable citation,
 stop at the plain preview.
 
+Supply `--source` and `--at` together only on a preview or export.
+Giving them during a scan returns `invalid_source`.
 Repeat the preview with the scan token and the citation. Check the proposed
 wording, the paste and the source. Both locations include the vault, path,
 inclusive line numbers and checksum. Use the resulting `export` value in the
@@ -127,8 +129,8 @@ Export requires a writable vault and plain text of at most 2,000 characters.
 It trims outer spaces on each line and joins wrapped lines with one space.
 The source message must equal that text after its `m<number>` and one space.
 Missing or ambiguous markers and mismatches return `invalid_source`.
-Controls, wiki links and observation metadata such as stamps or citations
-can give `unsupported_text`. The server checks the actual append.
+Controls, wiki links, code anchors and observation metadata such as stamps
+or citations can give `unsupported_text`. The server checks the actual append.
 
 ### What the check can establish
 

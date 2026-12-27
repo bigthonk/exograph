@@ -146,6 +146,11 @@ class Recovery(unittest.TestCase):
         selection = self.invoke()["passages"][0]["preview"]
         token = self.invoke("--preview", selection, *CITE)["export"]
         args = ("--export", token, *CITE)
+        copy = shutil.copytree(self.root, self.root.parent / "copy")
+        with patch.object(self, "root", copy):
+            self.assertEqual(self.invoke("--preview", selection, error=True), {"status": "stale"})
+            self.assertEqual(self.invoke(*args, error=True), {"status": "stale"})
+        self.assertEqual(self.invoke(*CITE, error=True), {"status": "invalid_source"})
         self.assertEqual(self.invoke("--export", selection, *CITE, error=True), {"status": "stale"})
         self.assertEqual(self.invoke("--export", token, error=True), {"status": "invalid_source"})
         self.assertEqual(self.invoke(*args, actor="person:bob", error=True), {"status": "stale"})
@@ -174,6 +179,8 @@ class Recovery(unittest.TestCase):
         # A source in a readable private vault cannot support a shared draft.
         public = self.invoke()["passages"][0]["preview"]
         self.assertEqual(self.invoke("--preview", public, *CITE, error=True), {"status": "unavailable"})
+        (self.vault / SOURCE).write_text("m2 A different message.")
+        self.assertEqual(self.invoke("--preview", public, *CITE, error=True), {"status": "invalid_source"})
         token = self.invoke(vault=vault)["passages"][0]["preview"]
         export = self.invoke("--preview", token, *CITE, vault=vault)["export"]
         args = ("--export", export, *CITE)
@@ -218,7 +225,10 @@ class Recovery(unittest.TestCase):
                          {"status": "incomplete_search"})
 
     def test_rejects_metadata_and_oversize_text(self):
-        for text in ("Text (by:scout 2026-01-01)", "Text #inferred", "Text [[other]]", "x" * 2001):
+        for text in ("Text (by:scout 2026-01-01)", "Text #inferred", "Text #stated", "Text #hunch",
+                     "Text [[other]]", "Text @effective:2026", "Text src:other", "Text (2026-01-01)",
+                     "Text (unsourced - owner fiat, meeting)", "See code://repo/file@" + "a" * 40,
+                     "x" * 2001):
             self.note.write_text(text)
             (self.vault / SOURCE).write_text("m2 " + text)
             selection = self.invoke()["passages"][0]["preview"]
