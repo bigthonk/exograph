@@ -288,7 +288,7 @@ def investigation_args(parser, *, allow_register=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="parents", action="append", default=[])

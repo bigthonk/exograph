@@ -154,8 +154,9 @@ class Register(unittest.TestCase):
         def policies(view):
             # Compare every proposal and path by role. Trial IDs change the line hashes.
             return [(r["project"], r["dependency"], r["status"], r["proposed"],
-                     r["decision"].split(" #stated")[0], r["other_paths"],
-                     [loc["note"] for loc in r["path"][1:]],
+                     r["decision"].split(" #stated")[0],
+                     [[loc["note"] for loc in path[1:]]
+                      for path in [r["path"], *r["other_paths"]]],
                      [c["by"]["note"] for c in r["changes"]]) for r in view["reviews"]]
 
         self.assertEqual(policies(report), policies(self.private))
@@ -278,3 +279,30 @@ class Register(unittest.TestCase):
         self.assertEqual(self.read(code=1)["reviews"], [])
         (self.notes / impact.ORIGIN / self.fixture.source).unlink()
         self.unavailable()
+
+    def test_withdrawal_and_ambiguous_premise_leave_reviews_open(self):
+        self.fixture.revoke()
+        report = self.read()
+        self.assertTrue(report["revoked"])
+        self.assertEqual([r["status"] for r in report["reviews"]], ["open", "open"])
+        self.fixture.note("team/mail", "risk.md", "Risk",
+                          f"- [premise] First. {STAMP} {self.fixture.cite} ({INITIAL})\n"
+                          f"- [premise] Second. {STAMP} ({INITIAL})")
+        report = self.read(code=1)
+        mail, orders = report["reviews"]
+        self.assertTrue(report["revoked"])
+        self.assertEqual(report["ambiguous_premises"], [mail["path"][1]])
+        self.assertIn("ambiguous", " ".join(mail["proposed"]))
+        self.assertNotIn("ambiguous", " ".join(orders["proposed"]))
+
+    def test_unrelated_dangling_source_and_search_limit(self):
+        vault = "team/other"
+        self.fixture.note(vault, "extra.md", "Extra",
+                          f"- [premise] Unrelated. {STAMP} src:[[Missing]] ({INITIAL})")
+        self.assertEqual(self.read([vault], code=1)["reviews"], [])
+        self.fixture.note(vault, "sources/other.md", "Other", "Unrelated.")
+        lines = [f"- [premise] Item {i}. {STAMP} src:[[Other]] ({INITIAL})" for i in range(101)]
+        self.fixture.note(vault, "extra.md", "Extra", "\n".join(lines[:100]))
+        self.assertEqual(self.read([vault])["status"], "none recorded")
+        self.fixture.note(vault, "extra.md", "Extra", "\n".join(lines))
+        self.assertEqual(self.read([vault], code=1)["reviews"], [])

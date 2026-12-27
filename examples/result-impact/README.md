@@ -176,7 +176,9 @@ Only the owner can apply a change. The read starts no trial.
    ```
 
 4. Keep the same local identity. Repeat `--for` for acting parents and
-   `--project` for each allowed consumer, up to eight.
+   `--project` for each allowed consumer, up to eight. For shared evidence,
+   use the [register command](#review-from-the-shared-register-after-losing-the-executor).
+   For a local result with its private ledger, run
 
    ```sh
    python3 -B examples/result-impact/impact.py --state "$work/state" \
@@ -227,9 +229,11 @@ Only the owner can apply a change. The read starts no trial.
   including repeats and cycle closures. A path never repeats a line.
   Each incoming query gets four pages of 50 relations. Observation reads
   allow 2,000 lines within server response limits. Usage errors exit 2.
-- Trust the local machine, asserted identity, records and ledger. The
-  receipt check cannot authenticate an operator or a control. Keep output
-  private to the reader. Calls have no shared snapshot. A deleted bridge,
-  never-recorded dependency, unresolved link with no incoming edge or
-  entirely invisible project can escape discovery. No comparison proves
+- Trust the local machine, asserted identity and either the private records
+  and ledger or the shared register keeper. The receipt check cannot
+  authenticate an operator or a control. Keep output private to the reader.
+  Calls have no shared snapshot. Private reads can miss a deleted bridge
+  with no incoming edge. Register reads flag surviving unresolved `src:`
+  citations as incomplete. Neither mode can discover a dependency with no
+  surviving record or an entirely invisible project. No comparison proves
   causation. There is no persisted review queue or live monitoring.
