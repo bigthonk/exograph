@@ -1,6 +1,6 @@
 """Each receipt runs a new client and server over an invented team's notes."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -29,6 +29,7 @@ class Receipt(unittest.TestCase):
         self.addCleanup(home.cleanup)
         self.enterContext(patch.dict(os.environ, HOME=home.name, XDG_CONFIG_HOME=home.name))
         self.root = Path(home.name) / "root"
+        self.receipt = Path(home.name) / "accepted.json"
         self.root.mkdir()
         (self.root / "exograph.toml").write_text(
             'schema = 2\norganisation = "workshop"\n'
@@ -73,11 +74,24 @@ class Receipt(unittest.TestCase):
                          caller=caller or ["--as", person])
         return dict(pin, person=person)
 
-    def run_cli(self, contents, caller, code):
+    def run_cli(self, contents, caller, code, *options, today=None):
         path = self.root.parent / "handoff.json"
         path.write_text(contents)
-        proc = subprocess.run([sys.executable, HERE / "check.py", "--root", self.root,
-                               "--binary", BINARY, *caller, path], capture_output=True, text=True)
+        command = [sys.executable, HERE / "check.py"]
+        if today:
+            # Move only the test client's clock, still starting a fresh client and server.
+            command = [sys.executable, "-c", """
+import sys
+from datetime import datetime, timezone
+from unittest.mock import patch
+sys.path.insert(0, sys.argv.pop(1))
+import check
+with patch.object(check, "datetime") as clock:
+    clock.now.return_value = datetime.fromisoformat(sys.argv.pop(1)).replace(tzinfo=timezone.utc)
+    sys.exit(check.main())
+""", HERE, today.isoformat()]
+        proc = subprocess.run([*command, "--root", self.root, "--binary", BINARY, *caller,
+                               *options, path], capture_output=True, text=True)
         self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
         self.assertEqual(proc.stderr, "")
         return json.loads(proc.stdout)
@@ -86,6 +100,115 @@ class Receipt(unittest.TestCase):
         result = self.run_cli(json.dumps(self.manifest), caller, 0 if accepted else 1)
         self.assertIs(result["accepted"], accepted)
         return result["checks"]
+
+    def save(self, caller=RECEIVER, **kwargs):
+        report = self.run_cli(json.dumps(self.manifest), caller, 0,
+                              "--save-receipt", self.receipt, **kwargs)
+        self.assertTrue(report["accepted"])
+        return self.receipt.read_bytes()
+
+    def compare(self, changes, caller=RECEIVER, **kwargs):
+        report = self.run_cli(json.dumps(self.manifest, sort_keys=True), caller, int(bool(changes)),
+                              "--compare", self.receipt, **kwargs)
+        self.assertIs(report["accepted"], not changes)
+        self.assertEqual(report["changes"], changes)
+        return report["checks"]
+
+    def test_receipt_after_restart_and_withdrawal(self):
+        saved = self.save()
+        self.assertEqual(self.receipt.stat().st_mode & 0o077, 0)
+        for private in (str(self.root), TEAM, "omar", "booking", "nora", self.rule, "rehearsal"):
+            self.assertNotIn(private.encode(), saved)
+        shutil.rmtree(self.root / "index")
+        self.assertEqual(self.compare({}), self.receive(True))
+        approval = self.manifest["approvals"][0]["line_id"]
+        self.write("Withdrawal", "supersedes", f"Approval withdrawn [[Review#^{approval}]]")
+        checks = self.compare({"approvals[0]": {"now": "superseded"}})
+        self.assertEqual(checks["evidence[0]"], "ok")
+        self.assertEqual(self.receipt.read_bytes(), saved)
+
+    def test_permission_that_ran_out(self):
+        # Reuse the end boundary of eval/resolution_cases' permission-that-ran-out.
+        cases = json.loads((EVAL / "resolution_cases/cases.json").read_text())
+        end = date.fromisoformat(cases["lines"]["yard-parking"]["to"])
+        self.manifest["approvals"] = [self.approval("Ending", end=end.isoformat())]
+        self.save(today=end - timedelta(days=1))
+        self.compare({"approvals[0]": {"now": "expired"}}, today=end)
+
+    def test_new_question_and_lost_evidence(self):
+        self.save()
+        self.manifest["questions"] = ["Is support on call?"]
+        self.compare({"questions[0]": {"term": "added", "now": "unresolved"}})
+        self.manifest["questions"].clear()
+        (self.vault / self.manifest["evidence"][0]["note"]).unlink()
+        self.compare({"evidence[0]": {"now": "unavailable"}})
+
+    def test_substituted_manifest(self):
+        self.save()
+        self.manifest["approvals"] = [self.approval("Alternate", person="person:omar")]
+        checks = self.compare({"approvals[0]": {"term": "changed", "now": "ok"}})
+        self.assertEqual(checks, self.receive(True))
+        self.manifest["approvals"] = [self.approval("Refusal", verb="Reject")]
+        self.compare({"approvals[0]": {"term": "changed", "now": "rejected"}})
+
+    def test_changed_action_and_replaced_requirement(self):
+        self.save()
+        self.manifest["action"] = "publish"
+        self.compare({"action": {"term": "changed"}, "evidence[0]": {"now": "unconfirmed"},
+                      "approvals[0]": {"now": "not_approved"}})
+        self.manifest["action"] = "booking"
+        self.write("Changes", "supersedes", f"Rehearse twice [[Rules#^{self.rule}]]")
+        self.compare({"requirement": {"now": "superseded"}})
+
+    def test_removed_condition_and_changed_expiry(self):
+        self.manifest["approvals"].append(self.approval("Second", person="person:omar"))
+        self.save()
+        self.manifest["approvals"].pop()
+        self.compare({"approvals[1]": {"term": "removed"}})
+        self.manifest["expires"] = "2098-01-01"
+        self.compare({"approvals[1]": {"term": "removed"},
+                      "expires": {"term": "changed", "now": "ok"}})
+
+    def test_caller_and_scope(self):
+        self.save()
+        self.compare({"caller": {"term": "changed"}}, caller=["--as", "person:omar"])
+        original = self.root
+        self.root = self.root.parent / "copy"
+        shutil.copytree(original, self.root)
+        self.compare({"scope": {"term": "changed"}})
+        self.root = original
+        config = self.root / "exograph.toml"
+        before = config.read_text()
+        omar = '[people.omar]\nteams = ["quay"]'
+        config.write_text(before.replace(omar, '[people.omar]\nteams = ["quay", "dock"]'))
+        self.compare({"scope": {"term": "changed"}})
+        config.write_text(before.replace(omar, '[people.omar]'))
+        self.compare({"scope": {"term": "changed"}, "requirement": {"now": "unavailable"},
+                      "approvals[0]": {"now": "unavailable"},
+                      "evidence[0]": {"now": "unavailable"}})
+
+    def test_mixed_case_receiver(self):
+        caller = ["--as", "person:noraB"]
+        self.save(caller)
+        self.compare({}, caller)
+
+    def test_receipt_errors(self):
+        manifest = json.dumps(self.manifest)
+        self.run_cli(manifest, RECEIVER, 2, "--compare", self.receipt)
+        self.run_cli(manifest, RECEIVER, 2, "--save-receipt", self.vault / "secret.md")
+        self.assertFalse((self.vault / "secret.md").exists())
+        saved = self.save()
+        self.run_cli(manifest, RECEIVER, 2, "--save-receipt", self.receipt)
+        self.assertEqual(self.receipt.read_bytes(), saved)
+        for bad in (b"{}", saved[:-10], b'{"accepted":true}', b'{"secret":1,"secret":2}'):
+            self.receipt.write_bytes(bad)
+            report = self.run_cli(manifest, RECEIVER, 2, "--compare", self.receipt)
+            self.assertFalse(report["accepted"])
+            self.assertNotIn("secret", json.dumps(report))
+        self.receipt.unlink()
+        self.manifest["questions"] = ["Unresolved"]
+        self.run_cli(json.dumps(self.manifest), RECEIVER, 1, "--save-receipt", self.receipt)
+        self.assertFalse(self.receipt.exists())
 
     def test_complete_and_rebuilt(self):
         def notes():
