@@ -93,7 +93,7 @@ def packet(copy, manifest, approved):
     return data, markdown
 
 
-def sender(data, markdown):
+def checked_copy(data, markdown):
     """Cross-check the same approved bytes, without opening any names from the copy."""
     copy = reader.parse(markdown.decode())
     location = ce.digest(json.dumps([copy["vault"], copy["note"]]).encode())
@@ -102,7 +102,7 @@ def sender(data, markdown):
     if (location != data["location"] or copy["checksum"] != data["revision"]
             or items != data["items"] or not all(row["intact"] for row in copy["items"])):
         raise ValueError
-    return copy["by"]
+    return copy
 
 
 def evidence(line, kind):
@@ -209,21 +209,36 @@ def recipient_report(args, results, entries, key):
     return int("outdated" in rows.values())
 
 
+def related(old, revised):
+    """Check the claimed link even if the local note is missing. Only a
+    fresh scoped read can establish that the correction actually holds."""
+    if old["text"] == revised["text"]:
+        return old["kind"] == revised["kind"]
+    links = re.findall(r"(?<!src:)\[\[([^\[\]]+)\]\]", revised["text"])
+    return ("stated" in revised["cite"]
+            and any(re.fullmatch(r"replaces L[0-9]+", part) for part in revised["cite"])
+            and any(link.partition("|")[0].strip().endswith("#^" + old["line_id"]) for link in links))
+
+
 def replies(args, data, markdown, entries):
     """Check the local request and every reply before making a scoped read."""
     raw = read_file(args.recheck, len(exchange.request(b"", args.approved, entries)))
     path = exchange.receipt(args, raw)
     saved = read_file(path, exchange.RECEIPT_OVERHEAD + len(entries))
     secret, baseline = exchange.retained(path, saved, entries)
-    requested = {entry for entry, state in zip(entries, baseline) if state == "r"}
-    original = sender(data, markdown)
+    original = checked_copy(data, markdown)
+    requested = {entry: item for entry, item, state in zip(entries, original["items"], baseline)
+                 if state == "r"}
     pairs = {}
     for copy, manifest, digest, tag in args.reply:
         new, text = packet(copy, manifest, digest)
         entry = tag.partition(".")[0]
         if (entry not in requested or entry in pairs or len(new["items"]) != 1
-                or new["location"] != data["location"] or sender(new, text) != original
+                or new["location"] != data["location"]
                 or not hmac.compare_digest(tag, exchange.reply_tag(secret, entry, digest))):
+            raise ValueError
+        reply = checked_copy(new, text)
+        if reply["by"] != original["by"] or not related(requested[entry], reply["items"][0]):
             raise ValueError
         pairs[entry] = new
     return baseline, pairs

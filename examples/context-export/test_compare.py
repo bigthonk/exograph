@@ -541,9 +541,9 @@ class Packet(unittest.TestCase):
                            "--retain", "--out", path, note="Gannet", answer="export\n")
             (self.home / ticket.name).unlink()
         self.home, self.copy, self.manifest = sender
-        plan.write_bytes(saved)
+        # Rephrase the very same decision, keeping its unavailable citation.
         note.write_text(original + (
-            "- [supersedes] Use the drive [[Gannet#^%s]] #stated "
+            "- [supersedes] This month, move ringing records to the shared drive [[Gannet#^%s]] #stated "
             "(by:mira 2026-11-20) src:[[Gannet plan]] @m1 (2026-11-20)\n"
             % line_id(original, "[decision]")))
         # The other caller can produce a real, tagged preview for the same note.
@@ -572,18 +572,30 @@ class Packet(unittest.TestCase):
         self.source[-1] = "person:jonas"
         reply = self.reply(out, fixed, digest)
         self.assertEqual(self.recheck(approved, request, *wrong, note="Gannet"), "Packet unverifiable\n")
+        corrected = note.read_text()
+        note.write_text(re.sub(r"^- \[next\].*\n", "", corrected, flags=re.M))
+        self.assertEqual(self.recheck(approved, request, *wrong, note="Gannet"), "Packet unverifiable\n")
+        note.write_text(corrected)
+        self.assertEqual(self.recheck(approved, request, *reply, note="projects/gannet.md"),
+                         "Packet unverifiable\n")
+        self.source[3] = self.folder / "other-root"
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"), "Packet unverifiable\n")
+        self.source[3] = root
         for change in (("--for", "person:mira"), ("--vault", "team/survey")):
             self.assertEqual(self.recheck(approved, request, *reply, *change, note="Gannet"),
                              "Packet unverifiable\n")
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
+                         asked + " still_unknown\n")
+        # Restore just the source, leaving the replacement packet unchanged.
+        plan.write_bytes(saved)
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet", code=0),
                          asked + " addressed\n")
-        corrected = note.read_text()
         # An older local root cannot establish withdrawal of the correction.
         note.write_text(original)
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
                          asked + " still_unknown\n")
         # The sender's preview cannot settle a second, competing correction.
-        note.write_text(corrected + corrected[len(original):].replace("the drive", "a binder"))
+        note.write_text(corrected + corrected[len(original):].replace("the shared drive", "a binder"))
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
                          asked + " still_unknown\n")
         note.write_text(corrected)

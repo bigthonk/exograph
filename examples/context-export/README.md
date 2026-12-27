@@ -275,7 +275,8 @@ From the requesting home, use the same root and caller chain. Repeat the
 exact note argument and vault selection, even if a title and path would
 open the same note. Give `--copy`, `--manifest` and `--approved` the **original**
 pair and digest. Put each revised pair, its digest and its tag after `--reply`.
-Use your own retained request. Repeat `--reply` for more requested items.
+Use your own retained request. Supply at least one `--reply`. Repeat it for
+more requested items. Any other requested IDs stay unknown.
 The live command checks today by default. For the offline Tern example
 replace `--root "$ROOT" --as person:jonas` with `--replay --on 2026-12-01`.
 
@@ -294,10 +295,11 @@ verified item that no longer verifies.
 |---|---|
 | `addressed` | The same claim or its unique direct stated correction verifies now. A correction must retain the original source targets and positions and code anchors. The original line's own pointers must still resolve. |
 | `still_unknown` | Confirmation is missing. Examples include a missing reply, a local note without the correction, a dropped or substituted citation, ambiguous lineage, a failed read or loss of note access. |
-| `newly_changed` | A reply is already outdated, or a previously verified item has changed or lost confirmation, including a source that no longer resolves. This describes the check, without diagnosing access or asserting the claim is false. |
+| `newly_changed` | A reply line is present but already outdated, or a previously verified item has changed or lost confirmation, including a source that no longer resolves. This describes the check, without diagnosing access or asserting the claim is false. |
 
-Exit 0 means all reported items are addressed, 1 signals changes and 2 means
-unknowns or a rejected input. A different exchange or sender, a damaged pair,
+Exit 0 means all reported items are addressed. Exit 1 signals changes with
+no unknowns. A rejected input or any unknown gives 2, even alongside changes.
+A different exchange or sender, a damaged pair,
 a duplicate reply or a reply for an unrelated claim in the same note gives
 `Packet unverifiable`. No result grants acceptance.
 Check different supporting material manually. The check cannot establish
