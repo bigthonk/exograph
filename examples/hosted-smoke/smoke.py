@@ -57,7 +57,7 @@ PAGES = 50              # of 200 notes: how far the look at the disposable vault
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
 LINE_ID, CHECKSUM = re.compile(r"[0-9a-f]{12}"), re.compile(r"sha256:[0-9a-f]{64}")
 TEAM_VAULT = re.compile(r"team/[a-z0-9][a-z0-9-]*")
-READ_VAULT = re.compile(r"org|(?:person|agent|team)/[a-z0-9][A-Za-z0-9-]*")
+STATUS_VAULT = re.compile(r"org|(?:person|agent|team)/[a-z0-9][A-Za-z0-9-]*")
 IDENTITY = re.compile(r"(person|agent):[a-z0-9][A-Za-z0-9-]*")
 VERSION = re.compile(r"\d{1,5}\.\d{1,5}\.\d{1,5}(-[a-z]{1,10}(\.\d{1,5})?)?")
 
@@ -110,9 +110,11 @@ def arguments(argv):
         raise misused("the reference, checksum, version and actor checks require read-only --url")
     if options.reference:
         vault, note = options.reference
-        if not READ_VAULT.fullmatch(vault) or not note.endswith(".md") or "\\" in note \
-                or not note.isprintable() or any(not part or part.startswith(".") for part in note.split("/")[:-1]):
-            raise misused("--reference takes one vault id and a relative .md path")
+        # The read input schema requires lowercase even though status can list mixed-case names.
+        if (not STATUS_VAULT.fullmatch(vault) or vault != vault.lower()
+                or not note.endswith(".md") or "\\" in note or not note.isprintable()
+                or any(not part or part.startswith(".") for part in note.split("/")[:-1])):
+            raise misused("--reference takes one lowercase vault id and a relative .md path")
     if options.expect_checksum is not None and (
             not options.reference or not CHECKSUM.fullmatch(options.expect_checksum)):
         raise misused("--expect-checksum needs --reference and sha256: followed by 64 lowercase hex digits")
@@ -409,7 +411,7 @@ class Run:
                 self.chains[client.label], self.vaults[client.label] = chain, vaults
                 version, totals = dig(server, "version"), body.get("totals")
                 if client is self.b and self.options.reference and (
-                        server.get("vaults") != vaults or not all(READ_VAULT.fullmatch(v) for v in vaults)):
+                        server.get("vaults") != vaults or not all(STATUS_VAULT.fullmatch(v) for v in vaults)):
                     raise wrong("status", "status lacks a usable list of readable vaults")
                 evidence = {
                     "identity_trust": "credential", "identities_as_expected": all(self.expected.values()),

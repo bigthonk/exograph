@@ -486,6 +486,8 @@ class Remote(Case):
                      ["--ca-file", loose], ["--expect-a", "ada"], ["--expect-actor", "ada"],
                      ["--expect-version", CANARY], ["--expect-checksum", "sha256:" + "0" * 64],
                      ["--reference", "team/*", "rota.md"], ["--reference", "org", "../rota.md"],
+                     ["--reference", "team/pLatform", "rota.md"], ["--reference", "org", ".git/rota.md"],
+                     ["--reference", "org", "rota.md", "--expect-checksum", "sha256:" + "A" * 64],
                      ["--reference", "org", "rota.md", "--allow-writes", "--disposable-vault", "team/smoke"]):
             code, verdict = self.check(*args)
             self.assertEqual((code, verdict["failure"]["kind"]), (2, "configuration"), args)

@@ -71,7 +71,8 @@ still gives a nonzero exit. See the failed phase for the reason. For example, a 
 credential can prevent a handshake. A vault outside B's reported access fails visibility
 without sending the note path. A `not_found` answer leaves visibility unknown because missing
 and inaccessible notes can look alike. The script never retries as A or in another vault.
-Use an exact relative `.md` path and a note short enough to fit one uncut `read` response.
+Use a lowercase vault id as required by `read`, an exact printable relative `.md` path
+outside hidden directories, and a note short enough to fit one uncut response.
 A different checksum fails revision even when visibility passes. It cannot tell you which
 copy is newer, whether search has caught up or whether a new write would work.
 
