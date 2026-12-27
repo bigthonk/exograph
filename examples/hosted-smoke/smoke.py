@@ -408,9 +408,8 @@ class Run:
                         names(dig(server, "write_vaults")) if client is self.a else vaults):
                     raise Failure("permission", "vault_out_of_reach",
                                   "A must be able to write the disposable vault and B to read it")
-                self.chains[client.label], self.vaults[client.label] = chain, vaults
                 version, totals = dig(server, "version"), body.get("totals")
-                if client is self.b and self.options.reference and (
+                if self.options.reference and (
                         server.get("vaults") != vaults or not all(STATUS_VAULT.fullmatch(v) for v in vaults)):
                     raise wrong("status", "status lacks a usable list of readable vaults")
                 evidence = {
@@ -419,6 +418,7 @@ class Run:
                     else "unrecognised",
                     "repositories": number(totals, "repos"), "repositories_behind": number(totals, "behind"),
                     "max_lag_seconds": number(totals, "max_lag_seconds")}
+                self.chains[client.label], self.vaults[client.label] = chain, vaults
         if self.chains["A"] == self.chains["B"]:
             raise Failure("configuration", "one_identity",
                           "both credentials are of one identity, so an author would not tell A from B")

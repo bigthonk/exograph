@@ -344,9 +344,12 @@ class Remote(Case):
         self.proxy.change = change
         _, verdict = self.probe(visibility="fail")
         self.assertFailed(verdict, "read", "permission", "vault_out_of_reach", "B")
-        self.proxy.change = lambda seen, body: seen["tool"] == "status" and body["server"].pop("vaults")
-        _, verdict = self.probe(credential="unknown")
-        self.assertFailed(verdict, "status", "wrong_answer", "status", "B")
+        for client in "AB":
+            self.proxy.change = lambda seen, body: (seen["tool"] == "status" and seen["token"] == self.tokens[client]
+                                                    and body["server"].pop("vaults"))
+            _, verdict = self.probe(credential="unknown")
+            self.assertFailed(verdict, "status", "wrong_answer", "status", client)
+            self.assertEqual(self.phase(verdict, "tools")["result"], "pass")
         self.assertEqual(len(self.proxy.tools("read")), 0)
 
     def test_unverified_and_refused_references_are_distinct(self):
