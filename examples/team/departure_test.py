@@ -20,7 +20,7 @@ NOTE = "notes/work.md"
 OUTSIDER = "person:ivy"
 
 
-class Departure(unittest.TestCase):
+class WorkNote(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -58,6 +58,8 @@ class Departure(unittest.TestCase):
             body = session.must("note_append", vault=vault, note=NOTE, observations=[entry], **revision)
         return body["written"][0]["line_id"]
 
+
+class Departure(WorkNote):
     def command(self, who, note, *allowed):
         cmd = [sys.executable, str(Path(run.HERE) / "departure.py"), "--binary", BINARY,
                "--root", self.root, "--as", who, "--vault", TEAM, "--note", note,

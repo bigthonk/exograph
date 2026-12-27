@@ -203,6 +203,63 @@ separately with the appropriate people. Local trust limits below still apply.
 The [departure test](#how-it-is-checked) plays the complete handoff, including
 the separate writes, in temporary homes.
 
+### Who took this work?
+
+After the writes above, give the next assistant the team vault, note and
+**original work line id**. Run [assignment.py](assignment.py) with the current
+team policy. For example, replace the sample id with the one from Bob's review.
+
+```sh
+WORK=0123456789ab
+python3 examples/team/assignment.py --binary target/release/exograph \
+  --root "$ROOT" --as agent:release-bot --for person:bob \
+  --vault team/platform --note notes/work.md --work "$WORK" \
+  --allow "person:bob=$WORK"
+```
+
+Bob can also run this as `--as person:bob` alone. For a longer chain, give
+`--for` once per earlier identity, in order. Each lookup starts a fresh
+local client as the reader, checks its chain and reach with `status`, and
+requests one detailed team note. It never switches to the claimant's identity,
+follows links, writes a note or changes permissions. The server can maintain
+its index. The reader can be an agent. Only a person acting alone can take
+the work or approve it.
+
+Supply a grant for each person authorised to take this work. If Cara also
+has permission, add `--allow "person:cara=$WORK"`. The flags attest to policy
+for this note and work, including eligibility to write. Check that policy
+beforehand. The example cannot check another person's current membership,
+authenticate a local caller or detect a stale grant. Withdraw an obsolete
+assignment with `supersedes` before relying on its replacement.
+
+Exit 0 means the lookup completed. Only JSON `status` of `accepted` confirms
+the transfer and any required consent. The `work` citation identifies the
+line naming the original `owner`. Citations use `vault/note#^line_id`.
+
+| Status | What the assistant can say |
+| --- | --- |
+| `pending` | Nobody has taken it, or the named `assignee` took it but still owes approval. |
+| `disputed` | Several live assignments overlap. Check the cited `assignments` with the team. Even a later approval cannot break a tie. |
+| `accepted` | One live `assignment` identifies the assignee. For an approval request, `approval` cites that person's later consent to this exact assignment. A question needs only the assignment. |
+| `revoked` | The cited work, assignment or approval ended. Withdrawing approval alone leaves the assignment in place. |
+
+Use the append order and exact statements above. Once conflicts are resolved,
+only the surviving assignment counts. The latest matching approval controls,
+including its withdrawal. The lookup also recognises full-day effective dates
+and intervals with an exclusive end, using the local day. A same-note
+withdrawal takes effect on its start day, even within an interval. Use default
+dates for compatibility with the departure preview. Keep the whole history
+in this one append-only note. A grant or a citation alone cannot approve a
+release.
+
+Exit 1 means abstain. `unavailable` covers refused sessions and absent or
+inaccessible notes alike. `missing` means a complete read had no work line
+with that id, even if it identifies an assignment. `incomplete` includes
+no grants, a partial read, ambiguous ids or unclear validity. It also
+covers a missing grant for any live claimant or, if none survives, for
+the last withdrawn assignment. Exit 2 means bad arguments, including a
+grant for a different work id.
+
 ## Local identities assume a trusted machine
 
 A local server believes the `--as` and `--for` it is started with, and `status` says so:
@@ -236,20 +293,24 @@ for ids gives.
 ```sh
 python3 examples/team/run_test.py     # about a minute, on a busy machine
 python3 examples/team/departure_test.py -v
+python3 examples/team/assignment_test.py -v
 ```
 
 The first test script breaks the example in one way after another and expects the run to name each. It also
 checks the output above, the edits above on a root that `init` made, the server that is
 still running, and the other ways to leave. The second checks Bob's review and
 an outsider's before and after departure, a fresh approval and an index rebuild.
+The third replays competing claims, replacement, expiry and withdrawn consent
+through a returning assistant in temporary homes.
 CI does not run these scripts.
 
-Both tests default to the release binary built at the top of this page.
-To try the departure test with the portable rewrite instead, run both commands
+All three default to the release binary built at the top of this page.
+To try the handoff tests with the portable rewrite instead, run these commands
 below from the repository root. For the walkthrough or the review, pass
 `--binary rattle/rust/target/debug/exograph` to use that build.
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/departure_test.py -v
+EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/assignment_test.py -v
 ```
