@@ -1,4 +1,5 @@
 """Run directly. Set EXOGRAPH to exercise the real fixture as well."""
+from contextlib import chdir
 import hashlib
 import json
 import os
@@ -7,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import fixture
 
 PROBE = Path(__file__).with_name("probe.py").resolve()
 
@@ -72,9 +75,24 @@ sys.exit("private canary")
         self.assertEqual(no_root["results"][0]["status"], "missing_prerequisite")
         self.assertEqual(no_root["results"][0]["step"], "init")
 
+    def test_requires_a_binary(self):
+        result = subprocess.run([sys.executable, "-B", PROBE], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--binary", result.stderr)
+
+    def test_snapshot_ignores_access_time(self):
+        with chdir(self.home):
+            note = Path("note")
+            note.write_text("Synthetic note")
+            os.utime(note, ns=(0, note.stat().st_mtime_ns))
+            before = fixture.snapshot()
+            note.read_bytes()
+            self.assertEqual(before, fixture.snapshot())
+
     def test_independent_read_must_be_complete_consistent_and_read_only(self):
         for change, status, step in (
             ("", "pass", None),
+            ('new["write_id"] = "bbbbbbbbbbbb.4294967296"', "incompatible_response", "observation"),
             ('read["truncated"] = True', "missing_prerequisite", "read"),
             ('new.pop("write_id")', "missing_prerequisite", "read"),
             ('read["lines"].append(new)', "incompatible_response", "observation"),
@@ -101,7 +119,7 @@ if args[1] == "capture":
     sys.exit(print(json.dumps(dict(status="captured"))))
 if not Path("sent").exists():
     sys.exit(print(json.dumps(dict(status="unchanged"))))
-match = dict(status="matched", line=2, write_id="bbbbbbbbbbbb.1", line_id="c" * 12)
+match = dict(status="matched", line=2, write_id="bbbbbbbbbbbb.01", line_id="c" * 12)
 if args[1] == "check":
     if not Path(args[2]).exists():
         print(json.dumps(dict(status="unresolved")))
@@ -124,6 +142,11 @@ print(json.dumps(read))
                 if step:
                     expected["step"] = step
                 self.assertEqual(report["results"], [expected])
+                if not change:
+                    absent = self.binary("old", """sys.exit('exograph: unknown command "reconcile-append"')""")
+                    good, old = self.probe(binary, absent)
+                    self.assertEqual(good, report)
+                    self.assertEqual(old["results"][0]["status"], "unavailable_command")
 
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for live checks")
     def test_live_and_broken_recovery(self):

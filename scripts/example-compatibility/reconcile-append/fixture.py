@@ -81,10 +81,11 @@ def expected_match(seed):
 
     old, new = read["lines"]
     loc = new["loc"]
+    write = re.fullmatch(r"[0-9a-f]{12}\.([0-9]+)", new["write_id"])
     if (any(read["loc"][key] != value or loc[key] != value for key, value in TARGET.items())
             or loc["checksum"] != read["loc"]["checksum"]
             or old["write_id"] != seed["write_id"] or new["write_id"] == old["write_id"]
-            or not re.fullmatch(r"[0-9a-f]{12}\.[1-9][0-9]*", new["write_id"])
+            or not write or not 0 < int(write[1]) < 2**32
             or not re.fullmatch(r"[0-9a-f]{12}", loc["line_id"])):
         raise Contradiction
 
