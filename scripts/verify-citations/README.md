@@ -236,8 +236,10 @@ Run the observation check first. Follow the [review steps above](#compare-a-revi
 for **each** pin. In the trusted job, put every premise in a local JSON array.
 Keep the original predicate intact. Set `repo` to the exact configured ID
 and `reviewed_candidate` to the complete pin you reviewed, even for an
-unchanged path. Both pins must resolve to that repository. Use one reviewed
-commit per repository. Different repositories can be at different revisions.
+unchanged path. Both pins must resolve to that repository and include a
+file path. A whole-commit pin makes the manifest invalid (exit 2). Use one
+reviewed commit per repository. Different repositories can be at different
+revisions.
 
 For example, does the [webhook retry](../../eval/drift_review.md) still
 wait 30 seconds between attempts? Save the two checks below as `decision.json`

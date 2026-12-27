@@ -581,6 +581,7 @@ done
             self.assertEqual(body, dict(ok=False, check="comparison", error="invalid_input"))
         else:
             self.assertEqual(body["semantic_support"], "not_checked")
+            self.assertEqual(list(body), ["ok", "check", "semantic_support", "before", "after"])
         return body
 
     def test_reviewed_rename_and_guard(self):
@@ -805,6 +806,7 @@ done
         for bad in (dict(item, binary="other"), dict(item, command="sync"),
                     dict(item, original=dict(original, condition="")),
                     dict(item, original=dict(original, tool="note_append")),
+                    dict(item, reviewed_candidate=f'code://{self.repo}@{self.commits["moved"]}'),
                     dict(item, reviewed_candidate=self.pin[:-1]),
                     dict(item, reviewed_candidate=self.pin.replace(self.repo, "other")),
                     dict(item, repo=None), self.premise(self.repo, "guard")):
@@ -814,6 +816,16 @@ done
             self.batch(bad, 2)
         for extra in (["--support"], ["--on", "2026-01-01"], ["--reviewed-candidate", self.pin]):
             self.batch([item], 2, extra=extra)
+
+    def test_batch_limit_and_escaped_path(self):
+        pin = self.entry("@scope/my%20%23file%25.py#%4C7", "probe", "L7", "    return 42")
+        escaped = dict(repo=self.repo, original=dict(pin, condition="def L7():"),
+                       reviewed_candidate=pin["anchor"])
+        report = self.batch([escaped, self.premise(self.archive)] * 8, 0)
+        self.assertEqual(report["matched"], 16)
+        for result in report["results"][::2]:
+            self.assertEqual(result["after"]["anchor"], pin["anchor"])
+            self.assertEqual(result["after"]["quote"]["lines"], [2, 2])
 
     def test_batch_manifest_is_only_data(self):
         item = self.premise(self.repo)

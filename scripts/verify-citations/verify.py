@@ -503,8 +503,9 @@ def main():
             report = compare_batch(command, citations)
         else:
             report = compare(command, citations[0], args.reviewed_candidate[0])
-        print(json.dumps(dict(check=check, semantic_support="not_checked", **report)))
-        return 0 if report["ok"] else 1
+        ok = report.pop("ok")
+        print(json.dumps(dict(ok=ok, check=check, semantic_support="not_checked", **report)))
+        return 0 if ok else 1
     if args.support:
         results = [check_code(command, entry) for entry in citations]
         ok = all(result["support"] == "matched" for result in results)
