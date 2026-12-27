@@ -32,8 +32,9 @@ from an advertised tool fails the drill. The matrix covers
 
 Both controls and the upgrade passed with the published Linux x86-64
 musl binaries, including a restore with the old release in each run.
-Run the two-path command above to verify your own pair. The live tests
-use one executable to inject faults independently of a version change.
+Run all three `--interrupt` commands for your pair to compare recovery
+with and without a version change. The live tests use one executable
+to inject faults independently of a version change.
 
 ## The stopped upgrade
 

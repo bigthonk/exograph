@@ -50,7 +50,9 @@ def require(condition, message):
 
 
 class Session(client.Session):
-    attempts = 0
+    def __init__(self, address, token):
+        super().__init__(address, token)
+        self.attempts = 0
 
     def post(self, message, token=None):
         if message.get("params", {}).get("name") == "note_append":

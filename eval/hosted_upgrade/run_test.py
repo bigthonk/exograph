@@ -22,14 +22,15 @@ def invoke(old, new, *options):
 
 class Inputs(unittest.TestCase):
     def test_missing_operation_or_incomplete_discovery(self):
-        session = Mock(number=1)
         tools = [{"name": name} for name in ("status", "read", "note_append")]
-        for result, error in ((dict(tools=tools), run.Unsupported),
-                              (dict(tools=tools, nextCursor="more"), run.Failure)):
+        for result, ending, error in ((dict(tools=tools), "\n\n", run.Unsupported),
+                                      (dict(tools=tools, nextCursor="more"), "\n\n", run.Failure),
+                                      (dict(tools=tools), "\n", run.Failure)):
+            session = run.Session("localhost", None)
             body = json.dumps(dict(jsonrpc="2.0", id=1, result=result))
-            session.post.return_value = Mock(status=200, body=f"data: {body}\n\n")
-            with self.assertRaises(error) as raised:
-                run.Session.check_tools(session)
+            answer = Mock(status=200, body=f"data: {body}{ending}")
+            with patch.object(run.client, "send_on", return_value=answer), self.assertRaises(error) as raised:
+                session.check_tools()
             self.assertIs(type(raised.exception), error)
 
     def test_missing(self):
