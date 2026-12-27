@@ -42,6 +42,9 @@ through 14:00 covers both reports. Nothing establishes the actual sailing time.
 
 ## From a disputed result
 
+If a replay already settled the prediction and only the policy question
+remains, [refer that question](#after-a-replay) first.
+
 1. Start with a `disputed` answer from [resolve](../resolve-mcp/README.md)
    or [current-answer](../current-answer/README.md). Check the current lines,
    reviews, source passages and replacement links with detailed reads and
@@ -151,15 +154,21 @@ preserve the cited positions and observations and request zero trials.
    the decision vault alone cannot establish this.
 4. Repeat `--reviewer` in preference order. The first eligible candidate
    gets `referred` (exit 0). If none qualifies or the list is empty,
-   `pending` has the required role and no destination. Missing evidence,
-   a changed plan or an unknown principal gives `hold`. A failed control
+   `pending` has the required role and no destination. The `rejections`
+   list collects the first failed check for each candidate without names
+   or duplicates. If a human was considered under a human-only rule,
+   `reason` explains why the human candidates failed. Mixed ownership and
+   role failures give `no_eligible_reviewer`. An empty list gives
+   `no_candidates`. Missing evidence, a changed plan or an unknown
+   principal gives `hold`. A failed control
    or a complete result matching neither prediction gives `unresolved`.
    These three statuses exit 1. Invalid command syntax exits 2.
 
 The command reads only the supplied files. It compares two predictions
 and keeps 2–256 competing positions with at least two authors and options.
 A match distinguishes these predictions without proving causation. The
-digest detects changes only with a trusted receipt. The command cannot
+digest covers the plan alone. The observed outcomes must come from a
+trusted receipt. The command cannot
 check source freshness, identities, permissions, execution or approval.
 It sends nothing, schedules nothing and grants no authority. To consider
 a choice, use the [disputed result workflow](#from-a-disputed-result)

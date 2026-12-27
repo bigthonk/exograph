@@ -83,9 +83,12 @@ class ReferralTest(unittest.TestCase):
         self.assertEqual(agent["destination"], "agent:reader")
         unavailable = self.refer("pending", ["reed-alt", "agent:lark"])
         self.assertIsNone(unavailable["destination"])
-        self.assertEqual(unavailable, self.refer("pending", []))
+        self.assertEqual(unavailable["reason"], "participant")
+        nobody = self.refer("pending", [])
+        self.assertIsNone(nobody["destination"])
+        self.assertEqual(nobody["reason"], "no_candidates")
         evidence = human["evidence"]
-        for other in (agent, unavailable, need_person):
+        for other in (agent, unavailable, need_person, nobody):
             self.assertEqual(evidence, other["evidence"])
         self.assertEqual(evidence["confirmed"], "day")
         self.assertEqual(evidence["receipt"], self.case["receipt"])
@@ -97,11 +100,21 @@ class ReferralTest(unittest.TestCase):
                 self.plan["disagreement"]["propositions"], self.case["attributions"])])
 
     def test_no_owner_or_role_bypass(self):
-        self.case["participants"].append("agent:reader")
-        self.assertIsNone(self.refer("pending")["destination"])
-        self.case["participants"].pop()
+        for participant in ("agent:reader", "person:dee"):
+            self.case["participants"].append(participant)
+            blocked = self.refer("pending")
+            self.assertIsNone(blocked["destination"])
+            self.assertEqual(blocked["reason"], "participant")
+            self.case["participants"].pop()
         self.policy["principals"]["person:dee"]["roles"] = []
-        self.assertIsNone(self.refer("pending")["destination"])
+        blocked = self.refer("pending")
+        self.assertIsNone(blocked["destination"])
+        self.assertEqual(blocked["reason"], "missing_role")
+        self.policy["classes"]["publication"]["human_only"] = False
+        mixed = self.refer("pending", ["person:dee", "reed-alt"])
+        self.assertEqual(mixed["reason"], "no_eligible_reviewer")
+        self.assertEqual(mixed["rejections"], ["missing_role", "participant"])
+        self.assertEqual(self.refer("pending", ["reed-alt", "person:dee"]), mixed)
         self.refer("hold", ["unknown"])
         self.case["participants"].remove("agent:reed")
         self.refer("hold")
@@ -146,7 +159,10 @@ class ReferralTest(unittest.TestCase):
         self.refer("hold")
 
     def test_ambiguous_or_incomplete_plan(self):
-        for change in ("identical", "missing", "citation", "dissent"):
+        for change, reason in (("identical", "ambiguous_predictions"),
+                               ("missing", "incomplete_comparison"),
+                               ("citation", "missing_citation"),
+                               ("dissent", "missing_attribution")):
             with self.subTest(change=change):
                 self.plan = json.loads(self.alex)
                 predictions = self.plan["protocol"]["predict"]
@@ -160,7 +176,16 @@ class ReferralTest(unittest.TestCase):
                 else:
                     rows.pop()
                 self.repin()
-                self.refer("hold")
+                self.assertEqual(self.refer("hold")["reason"], reason)
+
+    def test_invalid_flag_is_a_usage_error(self):
+        run = subprocess.run([sys.executable, "-I", "-B", HERE / "refer.py",
+                              "--plan", "plan", "--policy", "policy", "--case", "case", "--bogus"],
+                             cwd=self.home, env={"HOME": str(self.home)},
+                             capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("--bogus", run.stderr)
 
 
 if __name__ == "__main__":

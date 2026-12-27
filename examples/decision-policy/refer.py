@@ -73,9 +73,9 @@ def positions(disagreement, credits, predictions, participants, aliases):
     result = []
     for row, credit in zip(rows, credits):
         require(row["kind"] in expected, "invalid_proposition")
+        check_location(row.get("loc"))
         fields(row, expected[row["kind"]], "invalid_proposition")
         fields(credit, "by option" if "question" in row else "by", "invalid_attribution")
-        check_location(row["loc"])
         require(valid_name(row["claim"]), "invalid_proposition")
         require(valid_name(credit["by"]) and aliases.get(credit["by"]) in participants,
                 "unlisted_author")
@@ -90,6 +90,23 @@ def positions(disagreement, credits, predictions, participants, aliases):
     require(2 <= len(choices) <= 256 and len({row["option"] for row in choices}) >= 2
             and len({aliases[row["by"]] for row in choices}) >= 2, "no_disagreement")
     return result
+
+
+def destination_for(principals, rule, participants, candidates):
+    """Select in preference order, explaining an empty route without naming rejects."""
+    rejections = set()
+    for candidate in candidates:
+        status, reason = reviewer_status(principals, rule, participants, candidate)
+        if status == "eligible":
+            return dict(status="referred", destination=candidate, reason="independent_reviewer")
+        rejections.add("human_required" if status == "human_required" else reason)
+
+    # When humans were considered, explain what kept those humans out.
+    reasons = rejections - {"human_required"} or rejections
+    reason = "no_candidates"
+    if reasons:
+        reason = next(iter(reasons)) if len(reasons) == 1 else "no_eligible_reviewer"
+    return dict(status="pending", destination=None, reason=reason, rejections=sorted(rejections))
 
 
 def refer(policy, case, plan, reviewers):
@@ -112,17 +129,9 @@ def refer(policy, case, plan, reviewers):
         return facts
 
     # Even someone who made only a prediction counts for independence.
-    destination = None
-    for reviewer in reviewers:
-        candidate = aliases[reviewer]
-        status, _ = reviewer_status(policy["principals"], rule, participants, candidate)
-        if status == "eligible":
-            destination = candidate
-            break
-    reason = "independent_reviewer" if destination else (
-        "human_required" if rule["human_only"] else "no_eligible_reviewer")
-    return dict(status="referred" if destination else "pending", reason=reason,
-                destination=destination, required_role=rule["role"],
+    route = destination_for(policy["principals"], rule, participants,
+                            [aliases[name] for name in reviewers])
+    return dict(route, required_role=rule["role"],
                 human_only=rule["human_only"], identity_trust="self_report",
                 policy_version=policy["version"], vault=case["vault"],
                 decision_class=case["class"], question=case["scope"],
