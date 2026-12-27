@@ -124,8 +124,12 @@ def evidence(case, aliases, participants):
     return {k: sorted(v) for k, v in cited_by.items() if len(v) > 1}
 
 
-def evaluate(policy, case, decision):
-    aliases = directory(policy)
+def digest(*records):
+    encoded = json.dumps(records, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def route_case(policy, case, aliases):
     fields(case, "vault scope class complete participants reviewer observations claims corrections",
            "invalid_case")
     require(case["vault"] == policy["vault"], "wrong_vault")
@@ -140,7 +144,8 @@ def evaluate(policy, case, decision):
     principals = policy["principals"]
     candidate = principals[reviewer]
     shared = evidence(case, aliases, participants)
-    route = dict(reviewer=reviewer, kind=candidate["kind"], required_role=rule["role"],
+    route = dict(identity_trust="self_report", reviewer=reviewer,
+                 kind=candidate["kind"], required_role=rule["role"],
                  human_only=rule["human_only"], policy_version=policy["version"],
                  shared_sources=shared)
     if rule["human_only"] and candidate["kind"] != "human":
@@ -152,29 +157,38 @@ def evaluate(policy, case, decision):
 
     # A correction reopens the original snapshot. All other edits require fresh review.
     original = dict(case, corrections={})
-    encoded = json.dumps([policy, original], sort_keys=True, separators=(",", ":"))
-    snapshot = hashlib.sha256(encoded.encode()).hexdigest()
+    snapshot = digest(policy, original)
     result = dict(route, case=case, snapshot=snapshot, status="eligible",
                   reason="independent_owner_and_authorized_role")
     if case["corrections"]:
         result.update(status="reconsider", reason="corrected_evidence")
-    if decision is None:
+    return result
+
+
+def evaluate(policy, case, decision):
+    result = route_case(policy, case, directory(policy))
+    if decision is None or result["status"] not in ("eligible", "reconsider"):
         return result
 
-    fields(decision, "by snapshot option rationale", "invalid_decision")
-    require(decision["by"] == reviewer, "wrong_reviewer")
-    require(decision["snapshot"] == snapshot, "stale_decision")
-    require(text(decision["rationale"]), "missing_rationale")
-    claims = case["claims"]
-    supports = sorted(k for k, c in claims.items() if c["option"] == decision["option"])
-    require(supports, "unknown_option")
-    choice = dict(decision, supports=supports, dissent=sorted(claims.keys() - set(supports)),
-                  reopen_if="A correction to any cited observation warrants reconsideration.")
+    choice = check_choice(result, decision)
+    result["proposal"] = digest(policy, case, decision)
     if case["corrections"]:
         result["previous_decision"] = choice
     else:
         result.update(status="adopted", reason="reviewer_choice", decision=choice)
     return result
+
+
+def check_choice(route, decision):
+    fields(decision, "by snapshot option rationale", "invalid_decision")
+    require(decision["by"] == route["reviewer"], "wrong_reviewer")
+    require(decision["snapshot"] == route["snapshot"], "stale_decision")
+    require(text(decision["rationale"]), "missing_rationale")
+    claims = route["case"]["claims"]
+    supports = sorted(k for k, c in claims.items() if c["option"] == decision["option"])
+    require(supports, "unknown_option")
+    return dict(decision, supports=supports, dissent=sorted(claims.keys() - set(supports)),
+                reopen_if="A correction to any cited observation warrants reconsideration.")
 
 
 def main():
