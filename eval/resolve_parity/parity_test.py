@@ -1,14 +1,52 @@
 """Offline counterexamples for the judge. No binary needed."""
 
+from dataclasses import replace
 from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
 
-from cases import (ARRIVED, BASE, BEFORE, BOTH, CHAIN, CHANGED, EDIT, LATE,
-                   OLD, PENDING, PUBLIC, TEAM, cases)
-from checker import Missing, check_links, check_read
+from cases import (
+    ALPHA,
+    ARRIVED,
+    BARN,
+    BARN_HOURS,
+    BASE,
+    BEFORE,
+    BOTH,
+    CHAIN,
+    CHANGED,
+    EDIT,
+    HTTP_INITIAL,
+    HTTP_REPLACED,
+    HTTP_RESTORED,
+    HTTP_REVOKED,
+    LATE,
+    MID,
+    OLD,
+    OMEGA,
+    ORG_HOURS,
+    PENDING,
+    PUBLIC,
+    SHED_HOURS,
+    TEAM,
+    WARM_EDIT,
+    WARM_FS_INITIAL,
+    WARM_FS_REPLACED,
+    WARM_FS_RESTORED,
+    WARM_FS_VANISHED,
+    cases,
+)
+from checker import (
+    Missing,
+    check_ambiguous,
+    check_links,
+    check_no_leak,
+    check_not_found,
+    check_read,
+)
 from run import READERS, call, samples
+from warm import _ensure_unreadable, forbidden_tokens, probe_step, unpack_tool_result
 
 
 def links():
@@ -28,15 +66,38 @@ def read():
 
 class Judge(unittest.TestCase):
     def test_every_edge_has_two_visible_ends(self):
-        for case in [*cases(), BEFORE, LATE, CHAIN, PENDING, ARRIVED, CHANGED, PUBLIC, BOTH]:
+        all_cases = [
+            *cases(),
+            BEFORE,
+            LATE,
+            CHAIN,
+            PENDING,
+            ARRIVED,
+            CHANGED,
+            PUBLIC,
+            BOTH,
+            WARM_FS_INITIAL,
+            WARM_FS_VANISHED,
+            WARM_FS_REPLACED,
+            WARM_FS_RESTORED,
+            HTTP_INITIAL,
+            HTTP_REVOKED,
+            HTTP_REPLACED,
+            HTTP_RESTORED,
+        ]
+        for case in all_cases:
             rows = [(line.name, (note, line)) for note in case.notes for line in note.lines]
             lines = dict(rows)
             self.assertEqual(len(rows), len(lines))
+            visible_paths = {(note.vault, note.path) for note in case.notes}
             for src, dst in case.edges:
                 note, edit = lines[src]
                 target, old = lines[dst]
                 self.assertEqual(note.vault, target.vault)
                 self.assertEqual(edit.pin, old.id)
+            for src, path in case.citations:
+                note, _ = lines[src]
+                self.assertIn((note.vault, path), visible_paths)
 
     def test_exact_edges(self):
         def check(reply):
@@ -116,6 +177,315 @@ class Judge(unittest.TestCase):
         issues, _ = dict(samples(None, False))["limited"]
         self.assertTrue(issues)
         self.assertNotIn("private data", str(issues))
+
+    def test_reverse_links_and_citations(self):
+        edit_line, cite_line = WARM_EDIT.lines
+        alpha_old = ALPHA.lines[0]
+        omega_old = OMEGA.lines[0]
+        in_alpha = {
+            "edges": [
+                {
+                    "kind": "relation",
+                    "name": "supersedes",
+                    "depth": 1,
+                    "from": WARM_EDIT.loc(edit_line),
+                    "to": ALPHA.loc(alpha_old),
+                },
+                {
+                    "kind": "relation",
+                    "name": "src",
+                    "depth": 1,
+                    "from": WARM_EDIT.loc(cite_line),
+                    "to": ALPHA.loc(),
+                },
+            ],
+            "more": False,
+            "vaults": READERS["ali"],
+        }
+        self.assertEqual(
+            check_links(WARM_FS_INITIAL, ALPHA, in_alpha, READERS["ali"], direction="in"),
+            [],
+        )
+        # Dropping one reverse edge or keeping an obsolete reverse edge on OMEGA after restore fails.
+        self.assertTrue(
+            check_links(
+                WARM_FS_INITIAL,
+                ALPHA,
+                dict(in_alpha, edges=in_alpha["edges"][:1]),
+                READERS["ali"],
+                direction="in",
+            )
+        )
+        stale_in_omega = {
+            "edges": [
+                {
+                    "kind": "relation",
+                    "name": "supersedes",
+                    "depth": 1,
+                    "from": WARM_EDIT.loc(edit_line),
+                    "to": OMEGA.loc(omega_old),
+                }
+            ],
+            "more": False,
+            "vaults": READERS["ali"],
+        }
+        self.assertEqual(
+            check_links(WARM_FS_REPLACED, OMEGA, stale_in_omega, READERS["ali"], direction="in"),
+            [],
+        )
+        self.assertTrue(
+            check_links(WARM_FS_RESTORED, OMEGA, stale_in_omega, READERS["ali"], direction="in")
+        )
+        with self.assertRaises(ValueError):
+            check_links(WARM_FS_INITIAL, ALPHA, in_alpha, READERS["ali"], direction="both")
+
+    def test_stale_expected_edge_detected(self):
+        edit_line, cite_line = WARM_EDIT.lines
+        vanished_read = {
+            "loc": WARM_EDIT.loc(),
+            "text": WARM_EDIT.text,
+            "truncated": False,
+            "vaults": ["org"],
+            "lines": [
+                {
+                    "loc": WARM_EDIT.loc(edit_line),
+                    "category": "supersedes",
+                    "pointers": [
+                        {
+                            "type": "supersedes",
+                            "line_id": OLD.id,
+                            "target": "Hours",
+                            "resolved": False,
+                        }
+                    ],
+                    "valid": {"from": "2026-03-01"},
+                    "sources": [],
+                },
+                {
+                    "loc": WARM_EDIT.loc(cite_line),
+                    "category": "rule",
+                    "pointers": [],
+                    "valid": {"from": "2026-03-01"},
+                    "sources": [{"target": "Hours#day", "resolved": True}],
+                },
+            ],
+        }
+        vanished_links = {
+            "edges": [
+                {
+                    "kind": "relation",
+                    "name": "src",
+                    "depth": 1,
+                    "from": WARM_EDIT.loc(cite_line),
+                    "to": MID.loc(),
+                }
+            ],
+            "more": False,
+            "vaults": READERS["ali"],
+        }
+        self.assertEqual(check_read(WARM_FS_VANISHED, WARM_EDIT, vanished_read), [])
+        self.assertEqual(
+            check_links(WARM_FS_VANISHED, WARM_EDIT, vanished_links, READERS["ali"], direction="out"),
+            [],
+        )
+        stale_case = replace(WARM_FS_VANISHED, edges=(("edit", "alpha_old"),))
+        self.assertEqual(check_read(stale_case, WARM_EDIT, vanished_read), ["edit.pointers"])
+        errors = check_links(stale_case, WARM_EDIT, vanished_links, READERS["ali"], direction="out")
+        self.assertIn("edit supersedes alpha_old", str(errors))
+
+    def test_ambiguous_title_and_hidden_candidate_leak(self):
+        reply = {
+            "error": {
+                "code": "ambiguous",
+                "message": '2 notes have the title "Hours"',
+                "candidates": [ORG_HOURS.loc(), SHED_HOURS.loc()],
+            }
+        }
+        self.assertEqual(check_ambiguous(reply, (ORG_HOURS, SHED_HOURS)), [])
+        self.assertEqual(check_ambiguous(reply, (ORG_HOURS, BARN_HOURS)), ["ambiguous.candidates"])
+        with self.assertRaises(Missing):
+            check_ambiguous({"error": {"code": "not_found"}}, (ORG_HOURS, SHED_HOURS))
+        with self.assertRaises(Missing):
+            check_ambiguous(
+                {"error": {"code": "ambiguous", "candidates": [ORG_HOURS.loc()]}},
+                (ORG_HOURS, SHED_HOURS),
+            )
+        check_not_found({"error": {"code": "not_found"}})
+        with self.assertRaises(Missing):
+            check_not_found({"error": {"code": "ambiguous"}})
+
+    def test_no_leak_hides_secret_values(self):
+        vis_forbid, den_forbid = forbidden_tokens((ALPHA, OMEGA), WARM_FS_VANISHED.notes)
+        # Pointer pin OLD.id appears in changes.md, so it is not flagged as a hidden leak,
+        # while hidden sentinel claims, line ids, paths and checksums remain forbidden.
+        self.assertNotIn("note#0.line#0.id", vis_forbid)
+        self.assertIn("note#0.line#1.claim", vis_forbid)
+        self.assertIn("note#0.line#1.claim", den_forbid)
+        self.assertIn("note#0.checksum", den_forbid)
+        self.assertIn("note#0.path", vis_forbid)
+        self.assertNotIn("note#0.path", den_forbid)
+        leaked_text = f"bad {ALPHA.path} {ALPHA.lines[1].claim} {ALPHA.loc()['checksum']}"
+        issues = check_no_leak(leaked_text, vis_forbid)
+        self.assertTrue(issues)
+        self.assertNotIn(ALPHA.path, str(issues))
+        self.assertNotIn(ALPHA.lines[1].claim, str(issues))
+        self.assertNotIn(ALPHA.loc()["checksum"], str(issues))
+
+    def test_warm_vs_clean_mismatch_and_hidden_content_caught(self):
+        edit_line, cite_line = WARM_EDIT.lines
+        alpha_old = ALPHA.lines[0]
+        clean_edit_read = {
+            "loc": WARM_EDIT.loc(),
+            "text": WARM_EDIT.text,
+            "truncated": False,
+            "vaults": ["org"],
+            "lines": [
+                {
+                    "loc": WARM_EDIT.loc(edit_line),
+                    "category": "supersedes",
+                    "pointers": [
+                        {
+                            "type": "supersedes",
+                            "line_id": OLD.id,
+                            "target": "Hours",
+                            "resolved": False,
+                        }
+                    ],
+                    "valid": {"from": "2026-03-01"},
+                    "sources": [],
+                },
+                {
+                    "loc": WARM_EDIT.loc(cite_line),
+                    "category": "rule",
+                    "pointers": [],
+                    "valid": {"from": "2026-03-01"},
+                    "sources": [{"target": "Hours#day", "resolved": True}],
+                },
+            ],
+        }
+        clean_mid_read = {
+            "loc": MID.loc(),
+            "text": MID.text,
+            "truncated": False,
+            "vaults": ["org"],
+            "lines": [
+                {
+                    "loc": MID.loc(MID.lines[0]),
+                    "category": "rule",
+                    "pointers": [],
+                    "valid": {"from": "2026-01-01"},
+                    "sources": [],
+                }
+            ],
+        }
+        clean_edit_out = {
+            "edges": [
+                {
+                    "kind": "relation",
+                    "name": "src",
+                    "depth": 1,
+                    "from": WARM_EDIT.loc(cite_line),
+                    "to": MID.loc(),
+                }
+            ],
+            "more": False,
+            "vaults": READERS["ali"],
+        }
+        stale_warm_out = {
+            "edges": clean_edit_out["edges"]
+            + [
+                {
+                    "kind": "relation",
+                    "name": "supersedes",
+                    "depth": 1,
+                    "from": WARM_EDIT.loc(edit_line),
+                    "to": ALPHA.loc(alpha_old),
+                }
+            ],
+            "more": False,
+            "vaults": READERS["ali"],
+        }
+        empty_links = {"edges": [], "more": False, "vaults": READERS["ali"]}
+        nf = {"error": {"code": "not_found", "message": "not found"}}
+
+        def answer(stale, tool, args):
+            note = args["note"]
+            if note in (ALPHA.path, OMEGA.path):
+                return False, nf
+            if tool == "read":
+                return True, clean_edit_read if note == WARM_EDIT.path else clean_mid_read
+            direction = args["direction"]
+            if note == WARM_EDIT.path and direction == "out":
+                return True, stale_warm_out if stale else clean_edit_out
+            if note == MID.path and direction == "in":
+                return True, clean_edit_out
+            return True, empty_links
+
+        class FakeSession:
+            def call(self, tool, args):
+                return answer(True, tool, args)
+
+        def fake_clean(binary, root, env, reader, tool, args):
+            ok, body = answer(False, tool, args)
+            return ok, body, ""
+
+        issues, _ = probe_step(
+            FakeSession(),
+            None,
+            Path("."),
+            {},
+            "ali",
+            WARM_FS_VANISHED,
+            READERS["ali"],
+            hidden_notes=(ALPHA, OMEGA),
+            title_probe={"note": "Hours", "vault": "org", "verbosity": "detailed"},
+            title_expected=(MID,),
+            clean_runner=fake_clean,
+        )
+        joined = "\n".join(issues)
+        self.assertIn("warm reader differed from clean process", joined)
+        self.assertIn("leaked hidden note#0.checksum", joined)
+        self.assertIn("edit supersedes ?", joined)
+        self.assertNotIn(ALPHA.path, joined)
+        self.assertNotIn(ALPHA.loc()["checksum"], joined)
+        self.assertNotIn(ALPHA.lines[1].claim, joined)
+
+    def test_missing_data_vs_negative_result(self):
+        with self.assertRaises(Missing):
+            unpack_tool_result({"structuredContent": {"a": 1}, "content": [{"type": "text", "text": '{"a": 2}'}]})
+        with self.assertRaises(Missing):
+            unpack_tool_result({"structuredContent": {"a": 1}, "content": []})
+        with self.assertRaises(Missing):
+            unpack_tool_result("not a dict")
+
+        class BrokenSession:
+            def call(self, tool, args):
+                raise Missing("timeout")
+
+        issues, _ = probe_step(
+            BrokenSession(),
+            None,
+            Path("."),
+            {},
+            "ali",
+            WARM_FS_VANISHED,
+            READERS["ali"],
+            hidden_notes=(ALPHA,),
+            clean_runner=lambda *a: (True, {}, ""),
+        )
+        self.assertTrue(issues)
+        self.assertTrue(all("no usable result (timeout)" in item for item in issues))
+
+        with patch("warm.os.geteuid", return_value=0, create=True):
+            with self.assertRaises(Missing):
+                _ensure_unreadable(Path("nonexistent"))
+
+        # Vault name leakage must still be caught when hidden vault is out of reach.
+        vis_forbid, _ = forbidden_tokens((BARN_HOURS,), HTTP_INITIAL.notes, include_paths=False, include_vaults=True)
+        self.assertIn("note#0.vault", vis_forbid)
+        leaks = check_no_leak(f"seen {BARN}", vis_forbid)
+        self.assertTrue(leaks)
+        self.assertNotIn(BARN, str(leaks))
 
 
 if __name__ == "__main__":

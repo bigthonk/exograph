@@ -15,6 +15,7 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 binary=rattle/rust/target/debug/exograph
 python3 eval/resolve_parity/run.py --binary "$binary"
 python3 eval/resolve_parity/run.py --binary "$binary" --wrong-edge  # expect exit 1
+python3 eval/resolve_parity/run.py --binary "$binary" --stale-edge  # expect exit 1
 ```
 
 On x86-64 Linux with AVX2 and the [Rattle toolchain](../../rattle/TOOLCHAIN.md),
@@ -66,8 +67,69 @@ labels and replace unknown locations with `?`.
 
 To replay a counterexample, rerun the same command and look up the named case.
 `--wrong-edge` changes just the expectation for `holder` to `edit supersedes copy`.
-The real edge should read `edit supersedes old`. [parity_test.py](parity_test.py)
-also supplies reversed, duplicated, omitted and cross-vault edges to the judge.
+The real edge should read `edit supersedes old`. `--stale-edge` keeps the obsolete
+`edit supersedes alpha_old` expectation on `warm_fs_vanished` after `a/hours.md`
+disappears, proving detection on both `read` pointers and `links` edges.
+[parity_test.py](parity_test.py) also supplies reversed, duplicated, omitted,
+stale-reverse, ambiguous-title, leaking and cross-vault replies to the judge.
+
+## Warm readers and access changes
+
+[warm.py](warm.py) extends the one-shot examples with long-lived readers whose
+in-memory `NotesState` cache holds settled note bodies (`exograph sync` followed
+by a 4.2 s settle wait past `exo_git::SETTLE_SECONDS = 3`). Every step checks
+forward links (`links direction="out"` and `read` pointers), reverse links
+(`links direction="in"`, `read` `superseded_by`, `superseded` and `valid.to`),
+title-only `read` lookups, explicit `not_found` answers on hidden notes, zero
+leakage of hidden sentinel claims, line ids, checksums, paths or vaults, and
+exact JSON equality with a fresh `exograph call` process.
+
+- **Filesystem permission changes over one stdio session (`warm_fs_*`):** One
+  `exograph serve --as person:ali` process stays connected while three
+  duplicate-titled `Hours` notes in `org` change readability without reconnect:
+  1. `warm_fs_initial`: `a/hours.md` (holds `old` + sentinel) and `m/hours.md`
+     (lacks `old`) are readable; `z/hours.md` (holds `old` + sentinel) is
+     `chmod 000`. Both `edit` (`supersedes`) and `cite` (`src`) target `a/hours.md`.
+  2. `warm_fs_vanished`: `chmod 000 a/hours.md` while `changes.md` and
+     `m/hours.md` stay settled. `edit` becomes explicitly unresolved (`resolved: false`),
+     its outgoing edge drops, `cite` shifts to `m/hours.md` (forward and reverse),
+     `read(note="Hours", vault="org")` resolves unambiguously to `m/hours.md`,
+     and neither hidden note leaks.
+  3. `warm_fs_replaced`: `chmod 600 z/hours.md` while `a/hours.md` stays hidden.
+     `edit` resolves to `z/hours.md` (forward and reverse `superseded_by`/`links in`),
+     `cite` remains on `m/hours.md`, and title lookup lists only `[m/hours.md, z/hours.md]`.
+  4. `warm_fs_restored`: `chmod 600 a/hours.md`. Both `edit` and `cite` switch
+     back to `a/hours.md` (path order), `z/hours.md` drops its reverse
+     `supersedes` edge, `superseded_by` and `valid.to`, and `m/hours.md` drops
+     its reverse `src` edge.
+- **Team membership changes over one HTTP MCP session (`warm_http_*`):** One
+  `exograph serve --http 127.0.0.1:0` session (`Mcp-Session-Id`, bearer token
+  from `exograph credential issue`) stays connected across atomic `exograph.toml`
+  edits moving `ali`'s teams through `["shed"]` (`warm_http_initial`), `[]`
+  (`warm_http_revoked`), `["barn"]` (`warm_http_replaced`) and `["shed"]`
+  (`warm_http_restored`). Three vaults (`org`, `team/shed`, `team/barn`) each
+  hold a duplicate-titled `Hours` note with distinct sentinels. Each step checks
+  forward/reverse links, cross-vault title resolution (`read(note="Hours")`
+  without `vault`), `vaults` scope lists, explicit `not_found` for hidden vaults,
+  zero leaks (including server logs and tokens), and exact parity with `exograph call`.
+- **Session boundaries requiring reconnect (`stdio_boundary`):**
+  - **Stdio `exograph serve`:** `[people.*]`, `[agents.*]`, `organisation` and
+    `--as`/`--for` identity are read once at process start (`Follow` reloads only
+    `[[repo]]`). Membership changes in `exograph.toml` therefore require
+    reconnecting (starting a new `exograph serve` process); `stdio_boundary`
+    verifies both that an open stdio session keeps its startup `team/shed` reach
+    after `exograph.toml` removes `shed` and that a reconnected stdio session
+    immediately drops `team/shed` and matches `exograph call`. Filesystem
+    permission changes (`chmod`) on notes inside reachable vaults do not require
+    reconnect.
+  - **HTTP `exograph serve --http`:** `SessionTools::refresh_access` reloads
+    `exograph.toml` people, agents and organisation on every request for an open
+    `Mcp-Session-Id`, so team changes apply without reconnect. Reconnecting or
+    re-authenticating is still required when a bearer token is revoked or expires
+    or when the caller's person/agent is removed from `exograph.toml` (HTTP 401);
+    an unreadable or invalid `exograph.toml` fails closed with HTTP 503 until fixed.
+  - **Pagination cursors:** Cursors expire when readable vault contents change,
+    requiring a fresh query from the first page.
 
 ## Limits
 
@@ -78,9 +140,19 @@ the id. Real vaults cannot supply duplicate identical paths in one vault.
 The [parser](../../rattle/rust/crates/exo_vault/src/parse.rs) trims the target
 before resolution, so the padded example cannot isolate `strip_lead`'s trim.
 These calls cannot establish the trim laws, arbitrary byte handling, or behavior
-on invalid UTF-8. The examples omit live refresh in a running server, write
-warnings, multi-hop traversal and deciding which claim to believe. The access
-checks cover these calls and readers only.
+on invalid UTF-8. The examples omit write warnings, multi-hop traversal,
+network filesystems, concurrent write races and deciding which claim to believe.
+The access checks cover these calls, transports and readers only.
+
+`warm_fs_*` requires a non-root POSIX user on a filesystem that enforces
+`chmod 000`; running as `uid 0` fails with `no usable result` rather than
+reporting a false pass or a false leak. Settled-cache warmups wait 4.2 s per
+root using local filesystem timestamps. `warm_http_*` binds loopback
+`127.0.0.1:0` and issues a temporary local credential inside an isolated
+temporary root; the token is never written to output or diagnostics. The
+portable HTTP server exits 0 on `SIGTERM`; the native `exograph_rt` binary
+currently uses the default `SIGTERM` disposition (`-SIGTERM`), so shutdown
+accepts both and rejects any other exit status.
 
 The runner pins the bytes of `Resolve.antt` to catch drift. If they change,
 review the table and fixtures against the new clauses before updating `DIGEST`

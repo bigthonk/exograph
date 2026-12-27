@@ -3,15 +3,23 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
-CONFIG = """schema = 2
-organisation = "garden"
-[people.ali]
-teams = ["shed"]
-[people.bo]
-[legacy]
-ali = "human"
-"""
+def config_for(ali_teams=("shed",)):
+    teams = ", ".join(f'"{team}"' for team in ali_teams)
+    team_line = f"teams = [{teams}]\n" if ali_teams else ""
+    return (
+        'schema = 2\n'
+        'organisation = "garden"\n'
+        '[people.ali]\n'
+        f"{team_line}"
+        '[people.bo]\n'
+        '[legacy]\n'
+        'ali = "human"\n'
+    )
+
+
+CONFIG = config_for()
 TEAM = "team/shed"
+BARN = "team/barn"
 
 
 @dataclass(frozen=True)
@@ -151,3 +159,80 @@ BOTH = Case("vaults", PUBLIC.notes + (
         Line("private", "Staff start at noon", "2026-04-01", "Hours", OTHER.id),
     ), TEAM),
 ), PUBLIC.edges + (("private", "other"),))
+
+
+# Warm stdio reader across filesystem permission changes (chmod) on settled
+# notes within one vault. Three duplicate-titled notes compete for "Hours":
+# a/hours.md (holds OLD), m/hours.md (lacks OLD), and z/hours.md (holds OLD,
+# initially hidden). Sentinel claims verify no hidden content leaks.
+ALPHA_OLD = Line("alpha_old", OLD.claim)
+ALPHA_SECRET = Line("alpha_secret", "Alpha sentinel lantern")
+MID_OTHER = Line("mid_other", OTHER.claim)
+OMEGA_OLD = Line("omega_old", OLD.claim)
+OMEGA_SECRET = Line("omega_secret", "Omega sentinel compass")
+ALPHA = Note("a/hours.md", "Hours", (ALPHA_OLD, ALPHA_SECRET))
+MID = Note("m/hours.md", "Hours", (MID_OTHER,))
+OMEGA = Note("z/hours.md", "Hours", (OMEGA_OLD, OMEGA_SECRET))
+WARM_EDIT = Note("changes.md", "Changes", (
+    Line("edit", "Open at nine", "2026-03-01", "Hours", OLD.id),
+    Line("cite", "Check hours", "2026-03-01", source="Hours#day"),
+))
+
+WARM_FS_INITIAL = Case(
+    "warm_fs_initial", (ALPHA, MID, WARM_EDIT),
+    edges=(("edit", "alpha_old"),),
+    citations=(("cite", ALPHA.path),),
+)
+WARM_FS_VANISHED = Case(
+    "warm_fs_vanished", (MID, WARM_EDIT),
+    edges=(),
+    citations=(("cite", MID.path),),
+)
+WARM_FS_REPLACED = Case(
+    "warm_fs_replaced", (MID, OMEGA, WARM_EDIT),
+    edges=(("edit", "omega_old"),),
+    citations=(("cite", MID.path),),
+)
+WARM_FS_RESTORED = Case(
+    "warm_fs_restored", (ALPHA, MID, OMEGA, WARM_EDIT),
+    edges=(("edit", "alpha_old"),),
+    citations=(("cite", ALPHA.path),),
+)
+
+
+# Warm HTTP MCP session across exograph.toml team membership changes. Three
+# vaults hold duplicate-titled "Hours" notes with distinct line ids and
+# sentinel claims. Access moves: shed -> none -> barn -> shed.
+SHED_OLD = Line("shed_old", "Shed open at seven")
+SHED_SECRET = Line("shed_secret", "Shed sentinel trowel")
+BARN_OLD = Line("barn_old", "Barn open at six")
+BARN_SECRET = Line("barn_secret", "Barn sentinel hinge")
+ORG_HOURS = Note("rules/hours.md", "Hours", (OLD,))
+ORG_EDIT = Note("changes.md", "Changes", (
+    Line("org_edit", "Org open at nine", "2026-03-01", "Hours", OLD.id),
+))
+SHED_HOURS = Note("rules/hours.md", "Hours", (SHED_OLD, SHED_SECRET), TEAM)
+SHED_EDIT = Note("changes.md", "Changes", (
+    Line("shed_edit", "Shed open at nine", "2026-03-01", "Hours", SHED_OLD.id),
+), TEAM)
+BARN_HOURS = Note("rules/hours.md", "Hours", (BARN_OLD, BARN_SECRET), BARN)
+BARN_EDIT = Note("changes.md", "Changes", (
+    Line("barn_edit", "Barn open at nine", "2026-03-01", "Hours", BARN_OLD.id),
+), BARN)
+
+HTTP_INITIAL = Case(
+    "warm_http_initial", (ORG_HOURS, ORG_EDIT, SHED_HOURS, SHED_EDIT),
+    edges=(("org_edit", "old"), ("shed_edit", "shed_old")),
+)
+HTTP_REVOKED = Case(
+    "warm_http_revoked", (ORG_HOURS, ORG_EDIT),
+    edges=(("org_edit", "old"),),
+)
+HTTP_REPLACED = Case(
+    "warm_http_replaced", (ORG_HOURS, ORG_EDIT, BARN_HOURS, BARN_EDIT),
+    edges=(("org_edit", "old"), ("barn_edit", "barn_old")),
+)
+HTTP_RESTORED = Case(
+    "warm_http_restored", (ORG_HOURS, ORG_EDIT, SHED_HOURS, SHED_EDIT),
+    edges=(("org_edit", "old"), ("shed_edit", "shed_old")),
+)
