@@ -80,7 +80,72 @@ measurement. The second reports `new question`, with both model versions in
 or a new checksum at the same path also opens a new question. Record the
 new run separately. The original measurement stays with its original premises.
 
+## Withdraw one measurement
+
+Suppose a calibration check shows the clock stopped during the first run.
+At the end of the workflow, import the report in the **same vault** and
+check that it identifies the faulty run. For the offline example, run
+
+```sh
+printf '%s\n' '# Calibration' 'The clock stopped during the 98 ms run.' \
+  > "$root/vaults/team/maps/sources/calibration.md"
+"$EXOGRAPH_BINARY" sync --root "$root" --no-fetch
+```
+
+Save this as `$work/correction.json`. Copy the original measurement's
+`line_id` from `lookup` in place of `PASTE_LINE_ID`. The ID must identify
+exactly one current measurement. Include a trial label in `result` when
+recording otherwise identical runs, since identical lines share an ID.
+
+```json
+{
+  "line_id": "PASTE_LINE_ID",
+  "verdict": "withdraw",
+  "reason": "The clock stopped during this run",
+  "sources": ["sources/calibration.md"]
+}
+```
+
+Review the original run, author, correction and cited revision in the
+preview. Only after approval, use its confirmation for the same input.
+Then have the next investigator look up the original proposal again.
+
+```sh
+python3 "$example" preview --root "$root" --as person:jonas --vault team/maps < "$work/correction.json"
+python3 "$example" save --root "$root" --as person:jonas --vault team/maps \
+  --confirm PASTE_CONFIRMATION < "$work/correction.json"
+python3 "$example" lookup --root "$root" --as person:tomas --vault team/maps < "$work/proposal.json"
+```
+
+The original run remains visible with `assessment` set to `invalidated`.
+`corrections` gives the reason, evidence, author and line ID of each review.
+Retrying the same correction as the same writer with the same evidence
+reports the existing correction ID and writes nothing.
+
+The helper appends a cited `[contradiction]` pointing at the measurement.
+To contest a withdrawal, follow the same steps with `"verdict": "uphold"`,
+your reason and evidence, targeting the **original run**. This adds an
+`[endorsed]` line. Both reviews remain visible. Only this helper's
+`experiment-review-v1` convention in this note contributes to the assessment.
+General notes search can still find the original claim. Use `lookup` before
+relying on it.
+
 ## Reading the answer
+
+Check `assessment` before using the historical `outcome`.
+
+- `invalidated` requires an unopposed withdrawal by the original human
+  writer. Both lines must have a write ID and recorded authorship with the
+  same person acting alone. Other runs keep their own assessments.
+- `disputed` means the withdrawal lacks the original writer's authority,
+  or both verdicts appear. Order and vote counts never break a tie. Review
+  the evidence with the writers or record a fresh run.
+- `unknown` includes ambiguous review targets, superseded corrections and
+  unavailable evidence. A correction's `verified` flag checks the
+  resolved pointer and current citations against the saved checksums.
+  A changed or inaccessible report cannot restore a refutation.
+- With no withdrawal and available evidence, compare the premises and
+  read the outcome as before.
 
 | Recorded outcome | Meaning for an exact retry |
 | --- | --- |
@@ -92,7 +157,7 @@ The writer chooses the outcome. The helper checks the sample threshold and
 shows `sufficient_sample` for the proposal. It cannot judge statistical power,
 verify the measurement against the report or settle conflicting runs. Review
 each returned run. An `unknown` status means no matching record was available.
-An `unknown` assessment means evidence for that run was unavailable.
+An `unknown` assessment means the helper could not verify that run or its reviews.
 Neither is evidence against the hypothesis. A tool error stops the command.
 
 ## Scope and limitations
@@ -106,14 +171,15 @@ Neither is evidence against the hypothesis. A tool error stops the command.
   against mistakes. Anyone able to act as the writer can compute it.
 - Use ordinary notes search for discovery. Look for the hypothesis in
   `experiments/negative-results.md`, then use its exact wording in `lookup`.
-  The helper reads that note in full and skips superseded lines. Each
+  The helper reads that note in full and skips superseded runs. Each
   `[experiment-v1]` observation is a writer's `#stated` account. It carries
   searchable JSON and ordinary source citations. Lookup compares all premise
   values exactly, including sample size and minimum. Key and source order
   do not matter.
 - Cite 1–20 distinct `sources/…md` paths with simple names in that vault.
-  The JSON including checksums must fit 2,000 characters. This is for small
-  ledgers. The helper checks indexed whole-file checksums, even for a change
+  Observation text including checksums and any pointer must fit 2,000
+  characters. This is for small ledgers. The helper checks indexed
+  whole-file checksums, even for a change
   outside the measurement. Sync after importing or correcting sources.
   Prefer separate paths for new revisions. A source read and a result append
   are separate calls, so avoid concurrent edits. On interruption, look up
@@ -128,5 +194,7 @@ python3 examples/negative-results/test_results.py -v
 The tests use temporary homes and the binary above (or `exograph` on PATH).
 They include the [continuity crash question](../../eval/continuity/timeline.py#L52).
 Jonas saw a crash with the store off on just one phone. The reader recovers
-both reports and the dispute stays open. The benchmark tests also delete
-and rebuild the index and compare the answers.
+both reports and another writer's objection leaves the cause disputed.
+The benchmark tests withdraw one of two measurements, retry the correction,
+check conflicting reviews and hidden evidence, then compare answers after
+an index rebuild.

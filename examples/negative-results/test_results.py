@@ -23,9 +23,19 @@ PROPOSAL = {
     "sources": [SOURCE],
 }
 RUN = dict(PROPOSAL, outcome="refuted", result="98 ms versus 100 ms baseline")
+CALIBRATION = "sources/calibration.md"
 
 
 class Convention(unittest.TestCase):
+    def test_authority_requires_a_recorded_person_acting_alone(self):
+        actor = "person:jonas"
+        author = dict(actor=actor, chain=[actor], origin="record", kind="human")
+        self.assertIsNone(results.author_of_record(dict(author=author)))
+        for edit in [dict(origin="implicit"), dict(kind="ai"), dict(chain=[actor, "agent:scout"]),
+                     dict(actor="agent:scout", chain=["agent:scout"])]:
+            line = dict(author=dict(author, **edit), write_id="recorded")
+            self.assertIsNone(results.author_of_record(line))
+
     def test_duplicate_fields_never_choose_an_outcome(self):
         with self.assertRaises(results.Stop):
             json.loads('{"outcome":"failed","outcome":"refuted"}',
@@ -78,9 +88,15 @@ class Handoff(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def save(self, data):
-        preview = self.call("preview", data)
-        return self.call("save", data, "--confirm", preview["confirmation"])
+    def save(self, data, person="jonas"):
+        preview = self.call("preview", data, person=person)
+        return self.call("save", data, "--confirm", preview["confirmation"], person=person)
+
+    def withdrawal(self, saved):
+        (self.vault / CALIBRATION).write_text("# Calibration\n\nClock stopped on rig A.\n")
+        self.sync()
+        return dict(line_id=saved["line_id"], verdict="withdraw",
+                    reason="Rig A clock stopped", sources=[CALIBRATION])
 
     def lookup(self, **changes):
         return self.call("lookup", dict(PROPOSAL, **changes), person="tomas")
@@ -107,6 +123,116 @@ class Handoff(unittest.TestCase):
         self.assertIn("disputed", answer["run"]["result"])
         self.assertEqual(set(answer["run"]["sources"]), set(refs))
         self.assertEqual(len(refs), 2)
+
+        # A second investigator challenges the measurement, without settling it.
+        objection = dict(line_id=answer["line_id"], verdict="withdraw",
+                         reason="One phone cannot isolate the cause", sources=refs)
+        self.save(objection, person="tomas")
+        self.assertEqual(self.lookup(**question)["runs"][0]["assessment"], "disputed")
+
+    def test_withdraw_one_measurement_and_retry(self):
+        first = self.save(RUN)
+        second = self.save(dict(RUN, result="Rig B measured 99 ms"))
+        correction = self.withdrawal(first)
+        before = self.lookup()
+        preview = self.call("preview", correction)
+        self.assertEqual(self.lookup(), before)
+        self.assertEqual(preview["run"], RUN)
+        observation, = preview["note_append"]["observations"]
+        self.assertEqual(observation["category"], "contradiction")
+        self.assertIn(f"[[{results.NOTE}#^{first['line_id']}]]", observation["text"])
+        self.assertEqual(observation["sources"], [{"title": CALIBRATION}])
+        token = preview["confirmation"]
+        for edit in (dict(line_id=second["line_id"]), dict(reason="Other"), dict(verdict="uphold")):
+            self.call("save", dict(correction, **edit), "--confirm", token, error=True)
+        self.call("save", correction, "--confirm", token, person="tomas", error=True)
+        receipt = self.call("save", correction, "--confirm", token)
+        self.call("save", correction, "--confirm", token, error=True)
+        self.assertIn(receipt["line_id"], self.call("preview", correction, error=True))
+        after = self.lookup()
+        a, b = after["runs"]
+        self.assertEqual(a["assessment"], "invalidated")
+        self.assertEqual(a["run"], RUN)
+        self.assertEqual(a["line_id"], first["line_id"])
+        review, = a["corrections"]
+        self.assertEqual(review["line_id"], receipt["line_id"])
+        self.assertEqual(review["actor"], "person:jonas")
+        self.assertEqual(review["reason"], correction["reason"])
+        self.assertEqual(review["sources"], [CALIBRATION])
+        self.assertEqual(b, before["runs"][1])
+        self.assertEqual(b["assessment"], "previously refuted under these premises")
+        shutil.rmtree(self.root / "index")
+        self.sync()
+        self.assertEqual(after, self.lookup())
+
+    def test_conflicting_corrections_never_choose_the_last_writer(self):
+        for order in [("withdraw", "uphold"), ("uphold", "withdraw")]:
+            saved = self.save(dict(RUN, result="Trial " + order[0]))
+            correction = self.withdrawal(saved)
+            for verdict in order:
+                reason = "Clock checked out" if verdict == "uphold" else correction["reason"]
+                self.save(dict(correction, verdict=verdict, reason=reason))
+            row = self.lookup()["runs"][-1]
+            self.assertEqual(row["assessment"], "disputed")
+            self.assertEqual([r["verdict"] for r in row["corrections"]], list(order))
+
+    def test_only_the_original_writer_can_withdraw_a_failure(self):
+        failed = dict(RUN, outcome="failed", sample=0, result="Timeout on rig A")
+        saved = self.save(failed)
+        self.save(dict(failed, result="Timeout on rig B"))
+        correction = self.withdrawal(saved)
+        self.save(correction, person="tomas")
+        a, b = self.lookup(sample=0)["runs"]
+        self.assertEqual(a["assessment"], "disputed")
+        self.assertFalse(a["corrections"][0]["by_original_writer"])
+        self.assertEqual(b["assessment"], "open")
+        self.save(correction)
+        a, other = self.lookup(sample=0)["runs"]
+        self.assertEqual(a["assessment"], "invalidated")
+        self.assertTrue(a["corrections"][1]["by_original_writer"])
+        self.assertEqual(other, b)
+
+    def test_correction_evidence_and_visibility(self):
+        correction = self.withdrawal(self.save(RUN))
+        token = self.call("preview", correction)["confirmation"]
+        report = self.vault / CALIBRATION
+        evidence = "# Calibration\n\nClock stopped twice on rig A.\n"
+        report.write_text(evidence)
+        self.sync()
+        self.call("save", correction, "--confirm", token, error=True)
+        self.save(correction)
+        hidden = self.call("lookup", PROPOSAL, person="lee")
+        self.assertEqual(hidden, self.call("lookup", PROPOSAL, person="lee", vault="team/absent"))
+        self.assertNotIn(correction["reason"], json.dumps(hidden))
+        self.call("preview", correction, person="lee", error=True)
+        report.write_text("# Calibration\n\nRevised.\n")
+        self.sync()
+        self.assertEqual(self.lookup()["runs"][0]["assessment"], "unknown")
+        private = self.root / "vaults/person/jonas" / CALIBRATION
+        private.parent.mkdir(parents=True, exist_ok=True)
+        report.unlink()
+        private.write_text(evidence)
+        self.sync()
+        self.call("preview", correction, error=True)
+        self.assertEqual(self.lookup()["runs"][0]["assessment"], "unknown")
+        self.assertEqual(self.call("lookup", PROPOSAL)["runs"][0]["assessment"], "unknown")
+
+    def test_correction_requires_one_exact_run(self):
+        saved = self.save(RUN)
+        correction = self.withdrawal(saved)
+        for edit in [dict(line_id="a" * 12), dict(line_id=[]), dict(reason=" "),
+                     dict(verdict="delete"), dict(sources=[]), dict(actor="person:jonas")]:
+            self.call("preview", dict(correction, **edit), error=True)
+        receipt = self.save(correction)
+        self.call("preview", dict(correction, line_id=receipt["line_id"]), error=True)
+        # Duplicate the exact bytes, even if the test crosses a day boundary.
+        note = self.vault / results.NOTE
+        text = note.read_text()
+        original, = [s for s in text.splitlines(keepends=True) if s.startswith("- [experiment-v1]")]
+        note.write_text(text.replace(original, original * 2))
+        self.sync()
+        self.call("preview", dict(correction, reason="Both?"), error=True)
+        self.assertEqual([r["assessment"] for r in self.lookup()["runs"]], ["unknown"] * 2)
 
     def test_repeat_and_changed_premises(self):
         self.assertEqual(self.lookup()["status"], "unknown")
