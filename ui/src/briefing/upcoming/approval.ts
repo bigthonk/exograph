@@ -111,11 +111,16 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
     if (known) known.push(path);
     else names.set(name, [path]);
   }
-  function candidates(target: string) {
-    const name = target.trim().replace(/^\.\//, '').replace(/^\//, '');
+  function named(name: string) {
     if (paths.has(name)) return [name];
     if (paths.has(name + '.md')) return [name + '.md'];
     return titles.get(name) ?? stems.get(name) ?? [];
+  }
+  function candidates(target: string) {
+    const name = target.trim().replace(/^\.\//, '').replace(/^\//, '');
+    const exact = named(name);
+    const heading = name.indexOf('#');
+    return exact.length || heading <= 0 ? exact : named(name.slice(0, heading).trim());
   }
   for (const { vault, path, title } of project.listed) {
     if (!inScope(scope, vault, path)) continue;
@@ -145,6 +150,11 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
     }
   }
 
+  // Missing notes can hide all evidence, or just a renewal. A complete
+  // endorsement that covers the start still establishes recorded coverage.
+  if (incomplete) {
+    for (const change of starts.values()) checks.set(change, { status: 'unknown' });
+  }
   // Pointer targets are vault-local. An id alone can also occur in a copy.
   for (const approval of index.values()) {
     if (approval.record.category !== 'endorsed') continue;
@@ -155,7 +165,7 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
         const change = starts.get(key(path, p.line_id));
         if (!change) continue;
         const result: Check =
-          incomplete || !p.resolved || p.cut || matches.length > 1
+          !p.resolved || p.cut || matches.length > 1
             ? { status: 'unknown' }
             : checkPeriod(approval, index, today, change.day);
         checks.set(change, combine(checks.get(change), result));

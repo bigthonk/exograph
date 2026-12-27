@@ -2,9 +2,12 @@ import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../../api/client';
 import type { ObsLine } from '../../api/generated';
 import { quietCanvas, renderApp } from '../../atlas/test-helpers';
 import { readSeen, viewerOf } from '../../recap/morning/seen';
+import { compare } from '../effective-changes/compare';
+import { loadProject } from '../load';
 import { STORAGE_KEY, resetMemory } from '../memory';
 import { briefingHref } from '../scope';
 import {
@@ -17,6 +20,7 @@ import {
   harborClient,
   harborRead,
 } from '../testing';
+import { approvalChecks } from './approval';
 
 const start = '2026-04-01';
 const preview = () => screen.findByRole('region', { name: 'Upcoming decisions' });
@@ -106,13 +110,58 @@ it('uses an explicit renewal starting on the same day', async () => {
 });
 
 it('does not borrow a renewal for an identical line in another note', async () => {
-  const { append, open } = fixture();
+  const { append, api } = fixture();
   const other = append('bbbbbbbbbbbb', { from: start });
-  other.pointers = other.pointers.map((p) => ({ ...p, target: 'Other' }));
-  open();
+  other.pointers = other.pointers.map((p) => ({ ...p, target: 'Harbor refunds' }));
+  const project = structuredClone(await loadProject(api, PROJECT));
+  const shipping = project.notes.find((n) => n.path === SHIPPING);
+  const refunds = project.notes.find((n) => n.path === REFUNDS);
+  const copy = shipping?.lines.find((l) => l.loc.line_id === LINE.scheduled);
+  const raw = copy?.loc.lines && shipping?.text.get(copy.loc.lines[0]);
+  if (!refunds || !copy || !raw) throw new Error('Missing Harbor line');
+  refunds.lines.push({ ...copy, loc: { ...copy.loc, note: REFUNDS, lines: [20, 20] } });
+  refunds.text.set(20, raw);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  const checks = approvalChecks(project, upcoming, TODAY);
+  expect(Object.fromEntries(upcoming.map((c) => [c.note, checks.get(c)?.status]))).toEqual({
+    [REFUNDS]: 'covered',
+    [SHIPPING]: 'gap',
+  });
+});
+
+it('distinguishes a failed read from a complete reading without endorsements', async () => {
+  const api = harborClient({
+    override: ({ route, args }) =>
+      route === 'read' && (args as { note: string }).note === REFUNDS
+        ? new ApiError(404, 'not_found', 'Note unavailable')
+        : undefined,
+  });
+  renderApp(api, briefingHref(PROJECT, TODAY));
   const panel = await preview();
-  expect(panel).toHaveTextContent('Approval gap');
-  expect(panel).not.toHaveTextContent('bbbbbbbbbbbb');
+  expect(panel).toHaveTextContent('Approval coverage unknown');
+  expect(panel).not.toHaveTextContent(/Approval gap|Harbor refunds/);
+  const complete = await loadProject(harborClient(), PROJECT);
+  expect(approvalChecks(complete, compare(complete, TODAY, TODAY).upcoming, TODAY).size).toBe(0);
+});
+
+it('keeps a visible approval despite an unread note and a later withdrawal', async () => {
+  const { api, approval, append } = fixture();
+  approval.valid = { from: TODAY };
+  append('bbbbbbbbbbbb', { from: '2026-04-02' }, approval);
+  const project = await loadProject(api, PROJECT);
+  project.gaps.push({ kind: 'unread', count: 1, watched: 0 });
+  const { upcoming } = compare(project, TODAY, TODAY);
+  const checks = approvalChecks(project, upcoming, TODAY);
+  expect([...checks.values()]).toMatchObject([{ status: 'covered' }]);
+  project.notes = project.notes.filter((n) => n.path === SHIPPING);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toEqual([{ status: 'unknown' }]);
+});
+
+it('matches the note before a heading if the full target is absent', async () => {
+  const { approval, open } = fixture();
+  approval.pointers = approval.pointers.map((p) => ({ ...p, target: 'Harbor shipping#Quay' }));
+  open();
+  expect(await preview()).toHaveTextContent('Approval gap');
 });
 
 it('withholds a gap when a shortened reading could hide a renewal', async () => {
@@ -170,15 +219,23 @@ it('briefing-3: withholds the result and never fetches or names a hidden withdra
   );
 });
 
-it('requests confirmation for an inference and never assumes a promised approval', async () => {
-  const { approval, open } = fixture();
-  approval.provenance = 'inferred';
-  approval.valid = { from: TODAY };
-  open();
-  const panel = await preview();
-  expect(panel).toHaveTextContent('Confirmation needed');
-  expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval/);
-});
+it.each(['inference', 'future stamp', 'AI', 'mixed', 'changed code'])(
+  'requests confirmation for %s',
+  async (reason) => {
+    const { approval, open } = fixture();
+    if (reason === 'inference') approval.provenance = 'inferred';
+    if (reason === 'future stamp') approval.written = start;
+    if (reason === 'AI') approval.author.kind = 'ai';
+    if (reason === 'mixed') approval.author.kind = 'mixed';
+    if (reason === 'changed code')
+      approval.anchors = [{ anchor: 'code://demo', line: 1, basis: 'lines', drift: 'changed' }];
+    approval.valid = { from: TODAY };
+    open();
+    const panel = await preview();
+    expect(panel).toHaveTextContent('Confirmation needed');
+    expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval/);
+  },
+);
 
 it('removes the warning when the decision starts at local midnight', async () => {
   vi.setSystemTime(new Date('2026-03-31T23:59:00+02:00'));

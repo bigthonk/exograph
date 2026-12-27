@@ -48,13 +48,15 @@ example uses the [Harbor fixture](../../../../eval/briefing/README.md).
   the start. A second endorsement of the same decision starting April 1
   leaves no gap. A replacement decision needs its own endorsement.
 - **Approval coverage unknown** means the reading, dates, links or cited
-  evidence are incomplete. Try reading the whole vault under **Coverage**.
+  evidence are incomplete. A skipped note can hold the only review or a
+  renewal. Use **Read every note** under **Coverage** for skipped notes.
+  For missing dates or broken citations, check the record with its author.
 - **Confirmation needed** means the record needs a person to check it.
   Examples include an inference, a future write stamp or changed code.
 
 Only direct `[endorsed]` pointers to the scheduled line count. An ordinary
-mention or a planned review says nothing about coverage. With no visible
-pointer there is no assessment. The preview checks the start day alone.
+mention or a planned review says nothing about coverage. A complete reading
+with no visible pointer gives no assessment. The preview checks the start day alone.
 It cannot tell which people must approve, enforce a quorum or see reviews
 outside the selected project. It makes no additional requests or writes.
 
