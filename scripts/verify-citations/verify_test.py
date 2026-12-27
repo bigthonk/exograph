@@ -434,9 +434,10 @@ done
             ("copy", source + b"\n\ndef send():\n    return False\n"),
             ("decoy", changed + b"\n\ndef other():\n    while True:\n" + guard + b"\n            pass\n"),
         ):
+            remove = b"D before.py\n" if name == "guard" else b""
             git("fast-import", "--quiet", "--done", input=(
                 b"commit refs/heads/main\ncommitter Ines <ines@example.test> 1785747800 +0000\n"
-                b"data 4\nTest\nfrom refs/heads/main^0\nD before.py\nM 100644 inline delivery.py\ndata "
+                b"data 4\nTest\nfrom refs/heads/main^0\n" + remove + b"M 100644 inline delivery.py\ndata "
                 + str(len(contents)).encode() + b"\n" + contents + b"\ndone\n"))
             cls.commits[name] = git("rev-parse", "HEAD").decode().strip()
         subprocess.check_call([BINARY, "sync", "--no-fetch", "--root", cls.root],
@@ -601,6 +602,7 @@ done
                    dict(address="verified", support="matched", lines=[2, 3]),
                    dict(address="verified", support="matched", lines=[27, 28]))
         result = self.compare(candidate, 1, [dict(entry, condition="if ready:")])
+        self.assertEqual(result["before"]["support"], "matched")
         self.assertEqual(result["before"]["condition"], dict(status="matched", lines=[1, 1]))
         self.assertEqual(result["after"]["condition"], dict(status="mismatch"))
         for key in ("symbol", "quote"):
@@ -622,6 +624,14 @@ done
         # The quote alone moved. Its guard is outside the reviewed line range.
         line = self.entry("delivery.py#L22", "moved")["anchor"]
         self.compare(line, 0)
+        separated = dict(self.original(), condition="        if post(event):")
+        result = self.compare(line, 1, [separated])
+        self.assertEqual(result["after"]["reason"], "not_adjacent")
+        block = dict(self.original(), condition="        if post(event):\n"
+                                                "            return True\n"
+                                                "        if attempt < ATTEMPTS:\n")
+        result = self.compare(line, 0, [block])
+        self.assertEqual(result["after"]["condition"], dict(status="matched", lines=[19, 21]))
         decoy = self.entry("delivery.py#L22", "decoy")["anchor"]
         self.assertEqual(self.compare(decoy, 1)["after"]["reason"], "not_adjacent")
         wrong = self.entry("delivery.py#L21", "moved")["anchor"]
@@ -664,6 +674,8 @@ done
         result = self.compare(missing, 1)
         self.assertEqual(result["before"]["support"], "matched")
         self.assertEqual(result["after"], withheld)
+        clipped = self.entry("delivery.py#L22-L99", "moved")["anchor"]
+        self.assertEqual(self.compare(clipped, 1)["after"], withheld)
         result = self.compare(candidate, 1, [dict(self.original(), anchor=missing)])
         self.assertEqual(result["before"], withheld)
         self.assertEqual(result["after"]["support"], "matched")

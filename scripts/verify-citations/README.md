@@ -176,8 +176,9 @@ and put the guard in `condition`. Both use the quotation rules above.
    JSON status is `confirmed`. Review the returned `candidate` at its exact
    commit, including any lines outside the proposed span.
 2. In the trusted job, supply the reviewed location as a complete
-   `code://` pin with `--reviewed-candidate`. Use its repo, path, symbol
-   or line range and full commit, preserving escapes. Never pass a proposal,
+   `code://` pin with `--reviewed-candidate`. Use its repo, path and full
+   commit, preserving escapes. Include the symbol or line range if present.
+   A file pin has no fragment. Never pass a proposal,
    use a moving ref or let an agent choose the flag. The flag records your
    choice for this comparison. It cannot authenticate a review or establish
    ancestry. It neither accepts a move nor edits a pin.

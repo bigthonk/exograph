@@ -204,7 +204,7 @@ SPAN = re.compile(r"L([0-9]+)(?:-L([0-9]+))?")
 
 
 def predicate(entry):
-    """A plain file, line or symbol pin and two independent expectations."""
+    """The --support fields shared by both code checks."""
     return (isinstance(entry, dict) and entry.keys() == {"anchor", "symbol", "quote"}
             and isinstance(entry["symbol"], str) and entry["symbol"].strip() != ""
             and entry["symbol"].isprintable() and literal(entry["quote"])
