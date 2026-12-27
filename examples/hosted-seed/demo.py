@@ -3,9 +3,9 @@
 
     python3 examples/hosted-seed/demo.py [--binary <exograph>]
 
-It plans, looks, applies, applies again, and puts the vault back from a copy, with the commands
-of README.md. No account and no network beyond this machine. Exits 1 if anything is not as
-README.md says.
+It plans with --bind, keeps the private root for both applies, approves the private record
+digest and restores the hosted vault from a copy. No account and no network beyond this
+machine. Exits 1 if anything is not as README.md says.
 """
 import argparse
 import contextlib

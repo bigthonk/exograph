@@ -825,10 +825,10 @@ class Bound(Private):
         self.put("personal/review.md", "# Review\n\n- [%s] %s [[Queue notes#^86e6638ededa]] %s %s\n"
                  % (category, words, STAMP, SAID))
 
-    def stopped(self, reason):
+    def stopped(self, reason, expected=1):
         with patch.object(apply, "Client", side_effect=AssertionError("contacted the destination")):
             code, said = self.send()
-        self.assertNotEqual(code, 0, said)
+        self.assertEqual(code, expected, said)
         self.assertIn(reason, said)
         self.assertIn("approv", said)
         self.assertNotIn("A private correction", said)
@@ -921,11 +921,17 @@ class Bound(Private):
         os.unlink(os.path.join(self.home, "vaults/person/alex/projects/queue.md"))
         self.stopped("missing or inaccessible")
 
+    def test_skipped_files_in_another_readable_vault_stop_apply(self):
+        self.put("notes.md", "# Helper notes\n", "agent/helper")
+        self.approve()
+        os.symlink("notes.md", os.path.join(self.home, "vaults/agent/helper/skip.md"))
+        self.stopped("skipped")
+
     def test_the_record_cannot_be_substituted_or_left_out(self):
         self.approve()
         with open(self.record, "ab") as f:
             f.write(b" ")
-        self.stopped("not the one approved")
+        self.stopped("not the one approved", expected=2)
         with patch.object(apply, "Client", side_effect=AssertionError("contacted the destination")):
             code, said = call(apply.main, self.out, "--url", self.shared.url, "--token", "env:" + VARIABLE,
                               "--approve", self.digest, token=self.shared.token)

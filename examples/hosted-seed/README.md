@@ -2,9 +2,10 @@
 
 You kept engineering decisions in a private Exograph, and now a team shares a hosted one.
 This carries over the lines you name, one by one or a note at a time, and nothing else. You
-first see the exact lines, and which of them need a look. Nothing is sent until somebody
-approves the transfer by its digest. Keep a private record with the manifest to check for local
-corrections when you apply it.
+first see the exact lines, and which of them need a look. With `--bind`, approve the
+**private record digest** and keep the local memory available so apply can check for
+corrections. To transfer a [snapshot without that check](#applying-a-snapshot-without-the-private-memory),
+omit `--bind` and approve the **manifest digest**.
 
 **This is a local prototype** on invented data. It copies: your own notes are only read, and
 stay as they are.
@@ -18,9 +19,11 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/hosted-seed/demo.py
 ```
 
-It makes an [invented private memory](fixture/home) and an empty hosted one in a temporary
-folder, plays every step below, and ends with `PASS`. It needs no account, and no network
-beyond this machine.
+The demo makes an [invented private memory](fixture/home) and a hosted one in a temporary
+folder. It plans with `--bind` and keeps the private memory available for the whole run.
+It checks the destination, applies twice with the same **private record digest**, then
+restores the hosted vault from a copy. The second apply writes nothing. A successful run
+ends with `PASS`. It needs no account and no network beyond this machine.
 
 ## 1. Choose
 
@@ -152,8 +155,9 @@ If the check stops, look at the first difference it names locally. For example,
 `projects/queue.md line 86e6638ededa: linked reviews changed` means to inspect that line's
 `read` and `links`. No correction is substituted automatically. Plan to **new files** and
 review and approve again, even if the manifest digest stayed the same. Missing or
-inaccessible evidence, an incomplete answer or files reported skipped by local `status`
-cannot establish that there are no corrections. Restore access and retry the check.
+inaccessible evidence or an incomplete answer cannot establish that there are no corrections.
+Local `status` counts skipped files across **all vaults the caller can read**. Even one
+skipped file in another readable vault stops the check. Restore access and retry.
 
 **After an interruption**, use the identical bound command. It rechecks even the lines
 already written. If the check fails, earlier batches stay on the host and the last attempted
