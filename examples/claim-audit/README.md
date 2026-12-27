@@ -97,10 +97,11 @@ means `partial`. Check `gaps` even if visible transitions remain. The walk
 stops at an unresolved pointer, cycle or 128 records. A malformed, cut,
 truncated, unavailable or checksum-mismatched note is omitted whole.
 Each note read requests up to 2,000 lines. A missing or conflicting
-receipt leaves verification unresolved. If both assertions are visible,
-the increase still gets a review question. A gap earlier in the path can
-also prevent deciding whether a passing receipt is new. Exit 2 indicates
-a usage or server error.
+receipt or an incomplete set of selected execution notes leaves verification
+unresolved. A gap earlier in the path can also prevent deciding whether
+a passing receipt is new (`unknown prior use`). In both cases a visible
+increase still gets a review question. Exit 2 indicates a usage or server
+error.
 
 The [stdio client](../why/) calls only `read` under the asserted identity.
 Use it on a trusted machine. The server enforces access and the audit

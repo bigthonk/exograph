@@ -140,6 +140,30 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.inspect("bench")["status"], "partial")
         self.assertTrue(self.inspect("bulletin")["candidates"])
 
+    def test_one_visible_pass_with_an_incomplete_receipt_set(self):
+        other = ("person/alex", "sources/other.md")
+        for text in (None, "# Executions\nbad"):
+            if text:
+                self.reader.notes[other] = text
+            result = audit.inspect(self.reader, (*PUBLIC, "bench"), [PUBLIC], [], [RUNS, other])
+            self.assertEqual(result["status"], "partial")
+            self.assertEqual(result["path"][-1]["kind"], "unresolved measurement")
+            self.assertEqual(result["candidates"][0]["after"]["id"], "bench")
+
+    def test_unknown_prior_use_keeps_the_visible_upgrade_for_review(self):
+        # The chamber test is visible but we cannot tell if the missing
+        # predecessor cited it already.
+        self.reader.notes[PUBLIC] = self.reader.notes[PUBLIC].replace(
+            '"id":"estimate"', '"id":"estimate","derived_from":["person/alex",'
+            '"sources/bridge.md","earlier"]')
+        del self.reader.notes[PRIVATE]
+        result = self.inspect("bench")
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["path"][-1]["kind"], "unknown prior use")
+        candidate, = result["candidates"]
+        self.assertEqual(candidate["before"]["id"], "estimate")
+        self.assertEqual(candidate["after"]["id"], "bench")
+
     def test_incomplete_note_is_omitted_whole(self):
         for change in [dict(cut=True), dict(truncated=True, next=[2, 4]), dict(loc={})]:
             self.reader.changes[PUBLIC] = change

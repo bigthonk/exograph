@@ -90,7 +90,7 @@ def chain(server, tip, claims, decisions):
         tip = tuple(row["derived_from"])
 
 
-def measurement(step, entries, used, gap):
+def measurement(step, entries, used, gap, complete):
     if not entries:
         return "unresolved measurement"
     first = entries[0]["record"]
@@ -101,6 +101,8 @@ def measurement(step, entries, used, gap):
         return "repeated measurement"
     if first["result"] != "pass":
         return "non-passing measurement"
+    if not complete:
+        return "unresolved measurement"
     return "unknown prior use" if gap else "new passing measurement"
 
 
@@ -124,17 +126,17 @@ def inspect(server, tip, claims, decisions, runs):
         step["kind"] = "copy" if previous or gap else "origin"
         if "run" in step:
             run = step["run"]
-            step["kind"] = measurement(step, by_run.get(run), used, gap)
+            step["kind"] = measurement(step, by_run.get(run), used, gap, complete)
             if step["kind"] == "unresolved measurement":
-                gaps.append("unavailable or conflicting execution")
+                gaps.append("verification unresolved")
             used.add(run)
 
-        if previous and LEVELS.index(step["certainty"]) > LEVELS.index(previous["certainty"]):
-            if step["kind"] not in ("new passing measurement", "unknown prior use"):
-                candidates.append(dict(
-                    before=previous, after=step,
-                    question="What new observation supports this increase in certainty, "
-                             "and where can the reviewer check it?"))
+        if (previous and LEVELS.index(step["certainty"]) > LEVELS.index(previous["certainty"])
+                and step["kind"] != "new passing measurement"):
+            candidates.append(dict(
+                before=previous, after=step,
+                question="What new observation supports this increase in certainty, "
+                         "and where can the reviewer check it?"))
         previous = step
     status = "partial" if gaps else "review" if candidates else "no candidates"
     return dict(status=status, path=path, gaps=gaps, candidates=candidates)
