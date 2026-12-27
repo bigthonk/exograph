@@ -136,8 +136,10 @@ python3 examples/dev-memory/save.py <code> --bound /path/to/pending.json
 ```
 
 For a shared vault, pass `--share team/<name>` to every command. Both `check.py --bind` and
-`save.py --keep-unsaved` write atomically with mode `0600` and refuse symlinks and paths inside
-the memory root or repository checkout. Note the difference between
+`save.py --keep-unsaved` write atomically with mode `0600` using descriptor-relative operations
+on the validated parent directory, fail closed if directory ancestry cannot be established, and
+refuse symlinks and paths inside any memory root, vault, or git repository (`--keep-unsaved` also
+refuses to overwrite existing files). Note the difference between
 what the server keeps and what the local proposal file keeps: the memory and write log never keep
 quotes, passages, or `read_not_cited`, whereas a local `--bind` or `--keep-unsaved` JSON file
 retains the full proposal (including quotes, passages, and `read_not_cited`) so you can compare
@@ -279,5 +281,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-68 tests in about fifty seconds, on invented code and notes, against a real server. CI does not
+69 tests in about fifty-five seconds, on invented code and notes, against a real server. CI does not
 run them.

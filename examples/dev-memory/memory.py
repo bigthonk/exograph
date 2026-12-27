@@ -60,6 +60,15 @@ def which(path, there):
     return [path, there.st_dev, there.st_ino]
 
 
+def same_dir(path, directory):
+    """Whether `path` still resolves to the exact directory inode recorded in `directory`."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return (st.st_dev, st.st_ino) == (directory[1], directory[2])
+
+
 @contextmanager
 def pinned(config):
     """The opt-in with a root that leads to the directory opened here and to no other, and

@@ -12,6 +12,7 @@ import os
 from contextlib import redirect_stdout
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -1749,15 +1750,60 @@ class DevMemory(unittest.TestCase):
         self.assertEqual(self.files(mem_a), before_a)
         self.assertEqual(self.files(mem_b), before_b)
 
-        # 2. --bind refuses a destination inside the repository checkout.
-        in_repo = REPO / "examples/dev-memory/should-not-exist.json"
+        # 2. Separate-session root switch BEFORE save.py starts cannot overwrite a file in memory A.
+        mem_a2 = Path(shutil.copytree(self.base / "seed", self.root / "mem-a2"))
+        mem_b2 = Path(shutil.copytree(self.base / "seed", self.root / "mem-b2"))
+        link2 = self.root / "mem-link2"
+        link2.symlink_to(mem_a2)
+        cfg_link2 = self.config(link2)
+        code2 = re.search(r"save\.py ([0-9a-f]{16})",
+                          self.cli("check.py", stdin=json.dumps(proposal), config=cfg_link2).stdout).group(1)
+        before_a2, before_b2 = self.files(mem_a2), self.files(mem_b2)
+        link2.unlink()
+        link2.symlink_to(mem_b2)
+        target_in_a2 = mem_a2 / "vaults/person/mara/sources/issue-7.md"
+        sep_res = self.cli("save.py", code2, "--keep-unsaved", str(target_in_a2),
+                           stdin=json.dumps(proposal), config=cfg_link2)
+        self.assertEqual((sep_res.returncode, sep_res.stdout), (1, ""))
+        self.assertIn("outside the memory directory and checkout", sep_res.stderr)
+        self.assertEqual(self.files(mem_a2), before_a2)
+        self.assertEqual(self.files(mem_b2), before_b2)
+
+        # 3. --bind refuses a destination inside the repository checkout (unique filename; never deletes pre-existing).
+        in_repo = REPO / ("examples/dev-memory/.test-exclude-%s.json" % secrets.token_hex(8))
+        self.assertFalse(in_repo.exists())
         self.addCleanup(lambda: in_repo.exists() and in_repo.unlink())
         bad_repo = self.cli("check.py", "--bind", str(in_repo), stdin=json.dumps(proposal))
         self.assertEqual(bad_repo.returncode, 1)
         self.assertIn("outside the memory directory and checkout", bad_repo.stderr)
         self.assertFalse(in_repo.exists())
 
-        # 3. Capture-off refuses save.py before reading/parsing stdin.
+        # 4. Replacing parent directory pathname after dir_fd validation cannot redirect write_json_file into a vault.
+        ext_dir = self.base / ("ext-" + self.root.name)
+        aside_dir = self.base / ("ext-aside-" + self.root.name)
+        ext_dir.mkdir()
+        self.addCleanup(lambda: [shutil.rmtree(d) for d in (ext_dir, aside_dir) if d.is_dir() and not d.is_symlink()]
+                        + [ext_dir.unlink() for _ in [0] if ext_dir.is_symlink()])
+        vault_sources = self.root / "vaults/person/mara/sources"
+        source_file = vault_sources / "issue-7.md"
+        orig_source = source_file.read_bytes()
+        orig_marker = check._has_protected_marker
+        swapped = {"done": False}
+
+        def swap_parent_after_validate(fd):
+            res = orig_marker(fd)
+            if not res and not swapped["done"]:
+                swapped["done"] = True
+                ext_dir.rename(aside_dir)
+                ext_dir.symlink_to(vault_sources)
+            return res
+
+        with mock.patch.object(check, "_has_protected_marker", swap_parent_after_validate):
+            check.write_json_file(ext_dir / "issue-7.md", {"ok": True}, [self.root, REPO], overwrite=True)
+        self.assertEqual(source_file.read_bytes(), orig_source, "vault source was untouched despite parent swap")
+        self.assertTrue((aside_dir / "issue-7.md").exists(), "write stayed inside original validated dir_fd")
+
+        # 5. Capture-off refuses save.py before reading/parsing stdin.
         off_cfg = dict(self.cfg, capture="off")
         off_res = self.cli("save.py", code, stdin="not valid json", config=off_cfg)
         self.assertEqual((off_res.returncode, off_res.stdout), (1, ""))
@@ -1770,30 +1816,47 @@ class DevMemory(unittest.TestCase):
         cfg_a = self.config(mem_a)
         proposal = self.proposal(self.decision())
         bundle_path = self.base / ("temp-rep-" + self.root.name + ".json")
-        self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
-        code, _ = self.bind(proposal, bundle_path, config=cfg_a)
+        bind_out = self.base / ("temp-bind-" + self.root.name + ".json")
+        self.addCleanup(lambda: [p.unlink() for p in (bundle_path, bind_out) if p.exists()])
+        self.bind(proposal, bundle_path, config=cfg_a)
 
         # Mutate A so its source is stale, while B keeps the reviewed revision.
         (mem_a / "vaults/person/mara/sources/issue-7.md").write_text(ISSUE + "m2 theo: Stale in A.\n")
         opt = self.root / "temp-opt.json"
         opt.write_text(json.dumps(cfg_a))
-        orig_enter = Session.__enter__
+        orig_enter, orig_call = Session.__enter__, Session.call
 
-        def swap_during_session(session):
-            mem_a.rename(aside)
-            mem_b.rename(mem_a)
-            try:
-                return orig_enter(session)
-            finally:
-                mem_a.rename(mem_b)
-                aside.rename(mem_a)
+        for mode, argv in (
+            ("preview", ["check.py", "--config", str(opt)]),
+            ("bind", ["check.py", "--bind", str(bind_out), "--config", str(opt)]),
+            ("compare", ["check.py", "--compare", str(bundle_path), "--config", str(opt)]),
+        ):
+            reads = []
 
-        given = {"argv": ["check.py", "--compare", str(bundle_path), "--config", str(opt)]}
-        with mock.patch.object(Session, "__enter__", swap_during_session), mock.patch.multiple(sys, **given):
-            with self.assertRaises(SystemExit) as exc:
-                check.main()
-        self.assertNotEqual(exc.exception.code, 0)
-        self.assertIn("Not saved.", str(exc.exception))
+            def spy_call(session, tool, **args):
+                ok, body = orig_call(session, tool, **args)
+                if tool == "read":
+                    reads.append((ok, body))
+                return ok, body
+
+            def swap_during_session(session):
+                mem_a.rename(aside)
+                mem_b.rename(mem_a)
+                try:
+                    return orig_enter(session)
+                finally:
+                    mem_a.rename(mem_b)
+                    aside.rename(mem_a)
+
+            with (mock.patch.object(Session, "__enter__", swap_during_session),
+                  mock.patch.object(Session, "call", spy_call),
+                  mock.patch.multiple(sys, argv=argv, stdin=io.StringIO(json.dumps(proposal)))):
+                with self.assertRaises(SystemExit) as exc:
+                    check.main()
+            self.assertNotEqual(exc.exception.code, 0, mode)
+            self.assertIn("Not saved.", str(exc.exception), mode)
+            self.assertEqual(reads, [], "zero read calls succeeded against swapped memory B during %s" % mode)
+        self.assertFalse(bind_out.exists(), "no bound file written on swapped preview")
 
     def test_second_pass_classification_and_replacement_retries_and_final_head_check(self):
         relay_cfg, calls = self.counting_relay("round2")
@@ -1891,6 +1954,122 @@ class DevMemory(unittest.TestCase):
         self.assertEqual(head_state["calls"], 4, "final head_lookup() on write session was reached")
         self.assertEqual(calls("note_append"), before_appends, "no note_append attempted when final head check fails")
         self.assertEqual(self.append_count(VAULT, "decisions/final-head.md"), 0)
+
+    def test_copy_with_marker_and_historical_reinstate_and_stdin_retry_and_stale_dest_classification(self):
+        relay_cfg, calls = self.counting_relay("round3")
+
+        # 1. B1: recursive copy of A (including its .save-... marker) replaces A before write session -> refused!
+        mem_a = Path(shutil.copytree(self.base / "seed", self.root / "copy-a"))
+        aside = self.root / "copy-aside"
+        cfg_a = self.config(mem_a, binary=relay_cfg["binary"])
+        prop_a = self.proposal(self.decision())
+        code_a = re.search(r"save\.py ([0-9a-f]{16})",
+                           self.cli("check.py", stdin=json.dumps(prop_a), config=cfg_a).stdout).group(1)
+        before_a = self.files(mem_a)
+        opt_a = self.root / "copy-opt.json"
+        opt_a.write_text(json.dumps(cfg_a))
+        orig_approved = save.approved
+
+        def copy_with_marker(*args, **kwargs):
+            res = orig_approved(*args, **kwargs)
+            mem_copy = self.root / "copy-b"
+            shutil.copytree(mem_a, mem_copy)      # includes the live .save-... marker directory!
+            mem_a.rename(aside)
+            mem_copy.rename(mem_a)
+            return res
+
+        before_appends = calls("note_append")
+        given_a = {"argv": ["save.py", code_a, "--config", str(opt_a)], "stdin": io.StringIO(json.dumps(prop_a))}
+        with mock.patch.object(save, "approved", copy_with_marker), mock.patch.multiple(sys, **given_a):
+            with self.assertRaisesRegex(SystemExit, "directory at root was replaced"):
+                save.main()
+        self.assertEqual(calls("note_append"), before_appends, "zero note_append sent to copy")
+        self.assertEqual(self.files(mem_a), before_a, "copy received nothing")
+        self.assertEqual(self.files(aside), before_a, "original memory received nothing")
+
+        # 2. S1: superseded historical line X is NOT mistaken for a standing save when reinstating X.
+        self.save(self.proposal(self.decision(text="Rule X holds"), note="decisions/hist.md", title="Hist"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            x_loc = m.note(VAULT, "decisions/hist.md")["lines"][0]["loc"]
+        self.save(self.proposal(self.decision(text="Rule Y replaces X",
+                                              supersedes={"note": x_loc["note"], "line_id": x_loc["line_id"]}),
+                                note="decisions/hist.md"))
+        reinstate_bundle = self.base / ("reinstate-" + self.root.name + ".json")
+        self.addCleanup(lambda: reinstate_bundle.exists() and reinstate_bundle.unlink())
+        reinstate_prop = self.proposal(self.decision(text="Rule X holds"), note="decisions/hist.md")
+        r_code, _ = self.bind(reinstate_prop, reinstate_bundle, config=relay_cfg)
+        # Unrelated append changes destination checksum while X remains superseded.
+        self.save(self.proposal(self.decision(text="Unrelated rule Z"), note="decisions/hist.md"))
+        r_save = self.cli("save.py", r_code, "--bound", str(reinstate_bundle), config=relay_cfg)
+        self.assertEqual((r_save.returncode, r_save.stdout), (1, ""))
+        self.assertIn("Renewed review required before saving:", r_save.stderr)
+        self.assertNotIn("There is nothing new to save.", r_save.stderr)
+        r_cmp = self.cli("check.py", "--compare", str(reinstate_bundle), config=relay_cfg)
+        self.assertEqual(r_cmp.returncode, 1)
+        self.assertIn("renewed review required", r_cmp.stdout)
+        self.assertNotIn("nothing new to save", r_cmp.stdout)
+
+        # 3. S2: stdin replacement retry with --keep-unsaved reports nothing new and writes no unsaved file.
+        self.save(self.proposal(self.decision(text="Stdin old rule"), note="decisions/stdin-old.md", title="StdinOld"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            s_loc = m.note(VAULT, "decisions/stdin-old.md")["lines"][0]["loc"]
+        s_prop = {"note": "decisions/stdin-new.md", "title": "StdinNew",
+                  "claims": [self.decision(text="Stdin new rule",
+                                           supersedes={"note": s_loc["note"], "line_id": s_loc["line_id"]})]}
+        s_preview = self.cli("check.py", stdin=json.dumps(s_prop), config=relay_cfg).stdout
+        s_code = re.search(r"save\.py ([0-9a-f]{16})", s_preview).group(1)
+        before_appends = calls("note_append")
+        self.assertEqual(self.cli("save.py", s_code, stdin=json.dumps(s_prop), config=relay_cfg).returncode, 0)
+        self.assertEqual(calls("note_append"), before_appends + 1)
+        unsaved_stdin = self.base / ("stdin-unsaved-" + self.root.name + ".json")
+        self.addCleanup(lambda: unsaved_stdin.exists() and unsaved_stdin.unlink())
+        s_retry = self.cli("save.py", s_code, "--keep-unsaved", str(unsaved_stdin),
+                           stdin=json.dumps(s_prop), config=relay_cfg)
+        self.assertEqual((s_retry.returncode, s_retry.stdout), (1, ""))
+        self.assertIn("There is nothing new to save.", s_retry.stderr)
+        self.assertFalse(unsaved_stdin.exists(), "already-applied stdin replacement writes no unsaved file")
+        self.assertEqual(calls("note_append"), before_appends + 1)
+
+        # 4. S3: evidence changed AFTER successful save -> BOTH save.py --bound and --compare require renewed review.
+        s3_bundle = self.base / ("s3-" + self.root.name + ".json")
+        self.addCleanup(lambda: s3_bundle.exists() and s3_bundle.unlink())
+        s3_prop = self.proposal(self.decision(text="Decision saved before source edit"), note="decisions/s3.md", title="S3")
+        s3_code, _ = self.bind(s3_prop, s3_bundle, config=relay_cfg)
+        self.assertEqual(self.cli("save.py", s3_code, "--bound", str(s3_bundle), config=relay_cfg).returncode, 0)
+        source = self.root / "vaults/person/mara/sources/issue-7.md"
+        source.write_text(ISSUE + "m2 theo: Contradictory follow-up.\n")
+        s3_save = self.cli("save.py", s3_code, "--bound", str(s3_bundle), config=relay_cfg)
+        s3_cmp = self.cli("check.py", "--compare", str(s3_bundle), config=relay_cfg)
+        self.assertIn("Renewed review required before saving:", s3_save.stderr)
+        self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", s3_save.stderr)
+        self.assertEqual(s3_cmp.returncode, 1)
+        self.assertIn("renewed review required", s3_cmp.stdout)
+        self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", s3_cmp.stdout)
+        self.assertNotIn("nothing new to save", s3_cmp.stdout)
+        source.write_text(ISSUE)
+
+        # 5. S4: late destination change hitting server stale_checksum is classified as destination mismatch.
+        self.save(self.proposal(self.decision(text="Base line for S4"), note="decisions/s4.md", title="S4"))
+        s4_bundle = self.base / ("s4-" + self.root.name + ".json")
+        self.addCleanup(lambda: s4_bundle.exists() and s4_bundle.unlink())
+        s4_prop = self.proposal(self.decision(text="Second line for S4"), note="decisions/s4.md")
+        s4_code, _ = self.bind(s4_prop, s4_bundle, config=relay_cfg)
+        opt_s4 = self.root / "s4-opt.json"
+        opt_s4.write_text(json.dumps(relay_cfg))
+        orig_call = Session.call
+        s4_file = self.root / "vaults/person/mara/decisions/s4.md"
+
+        def edit_dest_before_append(session, tool, **args):
+            if tool == "note_append":
+                s4_file.write_text(s4_file.read_text(encoding="utf-8") + "- [fact] Concurrent line #stated (unsourced - owner fiat, call)\n")
+            return orig_call(session, tool, **args)
+
+        given_s4 = {"argv": ["save.py", s4_code, "--bound", str(s4_bundle), "--config", str(opt_s4)]}
+        with mock.patch.object(Session, "call", edit_dest_before_append), mock.patch.multiple(sys, **given_s4):
+            with self.assertRaisesRegex(SystemExit,
+                                        r"Renewed review required before saving:\n  mismatch  destination decisions/s4\.md: changed during save"):
+                save.main()
+        self.assertEqual(self.append_count(VAULT, "decisions/s4.md"), 1, "stale_checksum wrote nothing new")
 
 
 if __name__ == "__main__":

@@ -16,13 +16,14 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
+import stat
 import sys
-import tempfile
 import unicodedata
 
 from memory import (OWN_WORD, RELATED, REPO, RESULT, REVIEWS, Session, Stop, WHOLE_COMMIT, category, claim, holds, kind,
-                    linked, load, parted, pinned, place, private, shown, spot, standing, which)
+                    linked, load, parted, pinned, place, private, same_dir, shown, spot, standing, which)
 
 FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related", "because"}
@@ -357,8 +358,8 @@ def as_approved(line, sent, agent):
 
 
 def already_saved(memory, vault, bundle, agent):
-    """When every approved observation in `bundle` is already recorded word-for-word in its
-    destination note (including replacements that superseded their targets), returns the
+    """When every approved observation in `bundle` is already recorded and standing word-for-word
+    in its destination note (including replacements that superseded their targets), returns the
     matching recorded lines; otherwise None."""
     dest_path = bundle["args"]["note"]
     status, note = memory.note_lookup(vault, dest_path)
@@ -367,7 +368,7 @@ def already_saved(memory, vault, bundle, agent):
     matched, used = [], set()
     for obs in bundle["args"].get("observations", ()):
         found = next((l for l in note["lines"]
-                      if (l["loc"]["lines"][0], l["loc"]["line_id"]) not in used
+                      if standing(l) and (l["loc"]["lines"][0], l["loc"]["line_id"]) not in used
                       and as_approved(l["text"], obs, agent)), None)
         if found is None:
             return None
@@ -386,6 +387,64 @@ def already_saved(memory, vault, bundle, agent):
         by = {(b["vault"], b["note"], b["line_id"]) for b in old[0].get("superseded_by") or []}
         if not (by & matched_locs):
             return None
+    return matched
+
+
+def already_saved_proposal(memory, vault, proposal, agent):
+    """For stdin replacement retries: returns matching standing lines when every claim of
+    `proposal` is already standing in `vault` and every `supersedes` pointer was already
+    replaced by that standing line in `proposal['note']`."""
+    try:
+        take(proposal, FIELDS, "A proposal")
+        dest_path = destination(words(proposal, "note", "A proposal"))
+        claims = listed(proposal, "claims", "A proposal")
+    except Stop:
+        return None
+    if not claims or not any(isinstance(c, dict) and "supersedes" in c for c in claims):
+        return None
+    status, dest_note = memory.note_lookup(vault, dest_path)
+    if status != "ok" or dest_note["path"] != dest_path:
+        return None
+    matched = []
+    for item in claims:
+        if not isinstance(item, dict):
+            return None
+        try:
+            text, sort, label = (words(item, k, "Claim") for k in ("text", "category", "provenance"))
+            because = words(item, "because", "Claim") if "because" in item else None
+        except Stop:
+            return None
+        if "supersedes" in item:
+            pointer = item["supersedes"]
+            if not isinstance(pointer, dict) or set(pointer) != {"note", "line_id"}:
+                return None
+            try:
+                sup_ref = words(pointer, "note", "Claim")
+            except Stop:
+                return None
+            line_id = pointer.get("line_id")
+            s_status, s_note = memory.note_lookup(vault, sup_ref)
+            if s_status != "ok":
+                return None
+            old = [l for l in s_note["lines"] if l["loc"]["line_id"] == line_id]
+            if not old or standing(old[0]):
+                return None
+            by_locs = {(b["vault"], b["note"], b["line_id"]) for b in old[0].get("superseded_by") or []}
+            found = next((l for l in dest_note["lines"]
+                          if standing(l)
+                          and (l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) in by_locs
+                          and parted(claim(l["text"]))[0] == claim(text)
+                          and repeats(l, item, because)
+                          and "(by:%s@" % agent.split(":")[1] in l["text"]), None)
+            if found is None:
+                return None
+            matched.append(found)
+        else:
+            same, _ = recorded(memory, vault, dest_note, text)
+            alike = [s for s in same if repeats(s, item, because)]
+            if not alike:
+                return None
+            matched.append(alike[0])
     return matched
 
 
@@ -543,63 +602,109 @@ def dir_identity(path):
         return None
 
 
-def write_json_file(target, payload, forbidden_roots):
-    """Writes a private JSON file atomically (0600), refusing symlinks and paths inside any
-    forbidden root (memory root(s) or repository checkout), checked by both path and inode."""
+def _has_protected_marker(dir_fd):
+    """True (fail closed) if dir_fd holds a memory, vault, or git marker or cannot be inspected."""
+    for name in ("exograph.toml", ".exograph", ".git"):
+        try:
+            os.lstat(name, dir_fd=dir_fd)
+            return True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
+
+
+def write_json_file(target, payload, forbidden_roots, overwrite=True):
+    """Writes a private JSON file atomically (0600) using descriptor-relative operations on a
+    validated parent directory, failing closed if ancestry cannot be verified or if any ancestor
+    matches a forbidden root or holds a memory, vault, or git repository marker."""
     path = Path(target)
+    if path.name in ("", ".", ".."):
+        raise Stop("Refusing to write proposal file %s: invalid name." % target)
     if path.is_symlink() or path.is_dir():
         raise Stop("Refusing to write proposal file %s: symlink or directory." % target)
-    parent = path.parent
-    if not parent.is_dir():
-        raise Stop("Directory does not exist for proposal file: %s" % parent)
-    parent_real = Path(os.path.realpath(parent))
     if isinstance(forbidden_roots, (str, Path)):
         forbidden_roots = [forbidden_roots]
-    forbidden_paths, forbidden_inodes = [], set()
+    forbidden_inodes = set()
     for item in forbidden_roots:
         if item is None:
             continue
         if isinstance(item, (list, tuple)) and len(item) == 3:
-            forbidden_paths.append(Path(item[0]))
             forbidden_inodes.add((item[1], item[2]))
         else:
-            real = Path(os.path.realpath(item))
-            forbidden_paths.append(real)
             try:
-                st = os.stat(real)
+                st = os.stat(os.path.realpath(item))
                 forbidden_inodes.add((st.st_dev, st.st_ino))
             except OSError:
-                pass
-    for root_real in forbidden_paths:
-        if parent_real == root_real or root_real in parent_real.parents:
-            raise Stop("Keep proposal files outside the memory directory and checkout (%s)." % root_real)
-    cur = parent_real
-    while True:
-        try:
-            st = os.stat(cur)
-        except OSError:
-            break
-        if (st.st_dev, st.st_ino) in forbidden_inodes:
-            raise Stop("Keep proposal files outside the memory directory and checkout.")
-        if cur.parent == cur:
-            break
-        cur = cur.parent
+                raise Stop("Could not verify excluded root %s for proposal file." % item) from None
+    try:
+        dir_fd = os.open(str(path.parent), os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as why:
+        raise Stop("Directory cannot be opened for proposal file %s: %s" % (target, why)) from None
     tmp_name = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=str(parent_real),
-                                         prefix=".exograph-proposal-", delete=False) as tmp:
-            tmp_name = tmp.name
-            json.dump(payload, tmp, indent=2, sort_keys=True, ensure_ascii=False)
-            tmp.write("\n")
-        os.chmod(tmp_name, 0o600)
-        os.replace(tmp_name, str(parent_real / path.name))
-    except OSError as why:
-        if tmp_name and os.path.exists(tmp_name):
+        cur_fd = os.dup(dir_fd)
+        seen = set()
+        try:
+            while True:
+                st = os.fstat(cur_fd)
+                key = (st.st_dev, st.st_ino)
+                if key in forbidden_inodes or _has_protected_marker(cur_fd):
+                    raise Stop("Keep proposal files outside the memory directory and checkout.")
+                if key in seen:
+                    break
+                seen.add(key)
+                parent_fd = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=cur_fd)
+                p_st = os.fstat(parent_fd)
+                os.close(cur_fd)
+                cur_fd = parent_fd
+                if (p_st.st_dev, p_st.st_ino) == key:
+                    break
+        except OSError as why:
+            raise Stop("Could not verify directory ancestry for proposal file %s: %s" % (target, why)) from None
+        finally:
+            os.close(cur_fd)
+        try:
+            existing = os.lstat(path.name, dir_fd=dir_fd)
+        except FileNotFoundError:
+            existing = None
+        except OSError as why:
+            raise Stop("Could not inspect proposal file %s: %s" % (target, why)) from None
+        if existing is not None:
+            if not overwrite:
+                raise Stop("Refusing to overwrite existing proposal file %s." % target)
+            if not stat.S_ISREG(existing.st_mode):
+                raise Stop("Refusing to write proposal file %s: symlink or directory." % target)
+        tmp_name = ".exograph-proposal-" + secrets.token_hex(12)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        try:
+            fd = os.open(tmp_name, flags, 0o600, dir_fd=dir_fd)
+        except OSError as why:
+            tmp_name = None
+            raise Stop("Could not create proposal file %s: %s" % (target, why)) from None
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+                json.dump(payload, tmp, indent=2, sort_keys=True, ensure_ascii=False)
+                tmp.write("\n")
+            if overwrite:
+                os.replace(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            else:
+                os.link(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            tmp_name = None
+        except FileExistsError:
+            raise Stop("Refusing to overwrite existing proposal file %s." % target) from None
+        except OSError as why:
+            raise Stop("Could not write proposal file %s: %s" % (target, why)) from None
+    finally:
+        if tmp_name is not None:
             try:
-                os.unlink(tmp_name)
+                os.unlink(tmp_name, dir_fd=dir_fd)
             except OSError:
                 pass
-        raise Stop("Could not write proposal file %s: %s" % (target, why)) from None
+        os.close(dir_fd)
 
 
 def _is_int(value):
@@ -769,15 +874,17 @@ def compare_bundle(memory, config, vault, bundle, path, options="", directory=No
     findings = context_issues if wrong_target else context_issues + verify_revisions(memory, vault, bundle["revisions"])
     check_error, nothing_new = None, False
     problems = [f for f in findings if f[0] != "unchanged"]
-    if not context_issues and problems and all(kind in ("destination", "supersedes") for _, kind, _, _ in problems):
+    only_write_effects = all(kind in ("destination", "supersedes") for _, kind, _, _ in problems)
+    if not context_issues and problems and only_write_effects:
         if already_saved(memory, vault, bundle, config["agent"]) is not None:
             nothing_new = True
     if not context_issues and not nothing_new:
         try:
             args, _, _, current_revisions = check(memory, bundle["proposal"], vault)
-            nothing_new = args is None
-            if args is not None and (args != bundle["args"] or current_revisions != bundle["revisions"]
-                                     or token(config, bundle["proposal"], args, current_revisions, current_dir) != bundle["code"]):
+            if args is None and only_write_effects:
+                nothing_new = True
+            elif args is not None and (args != bundle["args"] or current_revisions != bundle["revisions"]
+                                       or token(config, bundle["proposal"], args, current_revisions, current_dir) != bundle["code"]):
                 refreshed = verify_revisions(memory, vault, bundle["revisions"])
                 if any(s != "unchanged" for s, *_ in refreshed):
                     findings = context_issues + refreshed
@@ -863,7 +970,7 @@ def main():
             with pinned(config) as (pinned_config, directory):
                 with Session(pinned_config, [config["person"], config["agent"]]) as memory:
                     ok, report = compare_bundle(memory, config, vault, bundle, options.compare, same, directory=directory)
-                if not os.path.exists(pinned_config["root"]) or root_directory(config) != directory:
+                if not same_dir(pinned_config["root"], directory) or root_directory(config) != directory:
                     raise Stop("The directory at root changed while the proposal was compared. Try again.")
             print(shown(report))
             if not ok:
@@ -884,11 +991,11 @@ def main():
         with pinned(config) as (pinned_config, directory):
             with Session(pinned_config, [config["person"], config["agent"]]) as memory:
                 args, lines, unused, revisions = check(memory, proposal, vault)
-            if not os.path.exists(pinned_config["root"]) or root_directory(config) != directory:
+            if not same_dir(pinned_config["root"], directory) or root_directory(config) != directory:
                 raise Stop("The directory at root changed while the proposal was checked. Try again.")
             if options.bind and args is not None:
                 bundle = make_bundle(config, vault, proposal, args, revisions, directory=directory)
-                write_json_file(options.bind, bundle, [directory, dir_identity(config["root"]), REPO])
+                write_json_file(options.bind, bundle, [directory, dir_identity(config["root"]), REPO], overwrite=True)
             print(shown(preview(config, vault, proposal, args, lines, unused, revisions, same,
                                 bind_path=options.bind if args is not None else None, directory=directory)))
     except Stop as why:

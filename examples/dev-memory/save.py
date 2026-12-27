@@ -15,9 +15,9 @@ import os
 import shlex
 import sys
 
-from check import (BUNDLE_VERSION, already_saved, as_approved, check, dir_identity, format_findings, load_bundle, opened,
-                   token, verify_revisions, write_json_file)
-from memory import REPO, Session, Stop, pinned, place, shown
+from check import (BUNDLE_VERSION, already_saved, already_saved_proposal, as_approved, check, dir_identity,
+                   format_findings, load_bundle, opened, token, verify_revisions, write_json_file)
+from memory import REPO, Session, Stop, pinned, place, same_dir, shown
 
 
 def approved(memory, config, vault, proposal, code, directory, bound=None):
@@ -63,6 +63,11 @@ def approved(memory, config, vault, proposal, code, directory, bound=None):
             refreshed = [f for f in verify_revisions(memory, vault, bound["revisions"]) if f[0] != "unchanged"]
             if refreshed:
                 raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(refreshed))) from None
+        elif "was superseded already" in str(why):
+            matched = already_saved_proposal(memory, vault, proposal, config["agent"])
+            if matched is not None:
+                raise Stop("\n".join(["There is nothing new to save."]
+                                     + ["  Already recorded at %s" % place(l["loc"]) for l in matched])) from None
         raise
     if args is None:
         raise Stop("\n".join(["There is nothing new to save."] + lines))
@@ -76,7 +81,7 @@ def approved(memory, config, vault, proposal, code, directory, bound=None):
     return args, revisions
 
 
-def write(memory, config, args, revisions):
+def write(memory, config, args, revisions, directory):
     """Re-reads every bound supporting revision under the saving identity immediately before
     append, then appends the lines over a connection that was shown the cited sources and nothing
     else, since the server keeps beside a line all that its connection was shown."""
@@ -113,15 +118,26 @@ def write(memory, config, args, revisions):
             raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([
                 ("mismatch", "code_head", "code repo %s" % memory.repo,
                  "indexed commit changed (reviewed %s, now %s)" % (expected_head[:12], value[:12]))])))
+    if not same_dir(config["root"], directory):
+        raise Stop("The directory at root was replaced while this waited. Check it again and show the new preview.")
     try:
         ok, body = memory.call("note_append", **args)
     except Stop:
         sys.exit("It is not known whether this was saved. Look at %s in %s before you try again."
                  % (args["note"], args["vault"]))
-    there = os.path.exists(config["root"])      # the pinned link still leads to the memory
+    there = same_dir(config["root"], directory)     # the pinned link still leads to the exact reviewed memory inode
     if not ok:
-        raise Stop("note_append: %s" % body["error"]["message"] if there else
-                   "The directory at root was replaced while this waited. Check it again and show the new preview.")
+        if not there:
+            raise Stop("The directory at root was replaced while this waited. Check it again and show the new preview.")
+        err = body["error"]
+        if err["code"] == "stale_checksum":
+            dest = revisions.get("destination", {})
+            path, expected = dest.get("note", args["note"]), dest.get("checksum")
+            detail = ("reviewed as new note, now exists" if expected is None
+                      else "changed during save (reviewed %s)" % expected[:19])
+            raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([
+                ("mismatch", "destination", "destination %s" % path, detail)])))
+        raise Stop("note_append: %s" % err["message"])
     if not there:
         sys.exit("The directory at root was replaced during the save. The lines may be in the old one or in the "
                  "one there now: look at %s in %s in both." % (args["note"], args["vault"]))
@@ -167,7 +183,7 @@ def keep_note(bound_path, keep_path, config, vault, code, proposal, reason, same
             "reason": reason,
         }
         roots = list(forbidden_roots) + [dir_identity(config["root"]), REPO]
-        write_json_file(keep_path, payload, roots)
+        write_json_file(keep_path, payload, roots, overwrite=False)
         return ("\nUnsaved proposal kept at %s\nRe-preview with: "
                 "python3 examples/dev-memory/check.py --from %s%s" % (keep_path, shlex.quote(keep_path), same))
     return ""
@@ -209,8 +225,10 @@ def main():
             forbidden_roots.append(directory)
             with Session(pinned_config, chain) as memory:
                 args, revisions = approved(memory, pinned_config, vault, proposal, code, directory, bound=bound)
+            if not same_dir(pinned_config["root"], directory):
+                raise Stop("The directory at root was replaced while this waited. Check it again and show the new preview.")
             with Session(pinned_config, chain) as memory:
-                body = write(memory, pinned_config, args, revisions)
+                body = write(memory, pinned_config, args, revisions, directory)
                 print(shown("\n".join(not_replaced(body) + [read_back(memory, args, body, config["agent"])])))
     except Stop as why:
         msg = str(why)
