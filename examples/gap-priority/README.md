@@ -60,9 +60,88 @@ python3 -IB examples/gap-priority/priority.py --binary "$EXOGRAPH" \
    no can rule one out. Never treat a possible outcome as permission.
 4. Review the questions alongside the [exploration proposals](../exploration/).
    Recurrence can suggest a new inquiry even without a decision. This
-   command ranks only questions linked to your selected choices. Take any
+   command ranks only questions linked to your selected choices. For a
+   measurable first question, [review one test](#review-a-blocking-inspection). Take any
    investigation, approval, or recording step separately. Run again
    after the evidence changes.
+
+## Review a blocking inspection
+
+Two readings at South show insufficient depth. Is the gauge model biased,
+or is the channel shallow? Choosing a berth has priority 10. Permission
+to sail still rests with Safety. Try both limits in a temporary home.
+
+```sh
+python3 -IB examples/gap-priority/demo.py --binary "$EXOGRAPH" --budget 2
+python3 -IB examples/gap-priority/demo.py --binary "$EXOGRAPH" --budget 1
+```
+
+At cost 1 a spare of the same model predicts two failures either way.
+At cost 2 an independent survey could distinguish the alternatives.
+The [review](eval/review.json) maps each **full** prediction to a possible
+answer. Follow the matching key in `candidate.protocol.predict` to
+`candidate.effects` for each cited decision.
+
+| East | West | Reference tank | Interpretation | Berth action |
+| --- | --- | --- | --- | --- |
+| pass | pass | pass | yes, the original gauge read low | South |
+| fail | fail | pass | no, the channel is shallow | divert |
+| Missing, mixed or unexpected readings | | | unresolved | both remain possible |
+
+The demo then adds a synthetic yes. A fresh reader sees only South for
+the berth. The remaining clearance question gets `human review` at
+either budget. The demo never runs the inspection.
+
+To use this after step 3, give a factual yes/no question the literal
+prefix `measurable: ` when recording it. Leave permission requests and
+value judgments unmarked. A review alone cannot opt them in. For example,
+the inspection demo adds this line to Checks.
+
+```md
+- [question] measurable: Does South meet the depth threshold? #stated (unsourced - owner fiat, ferry log) (2026-04-01)
+```
+
+On a synced root with the inspection demo's notes and
+[receipts](eval/inspection.md) in `org` at `sources/inspection.md`, run
+
+```sh
+python3 -IB examples/gap-priority/priority.py --binary "$EXOGRAPH" \
+  --root "$ROOT" --as person:reader \
+  --choice 10 'org:choices.md#^af50a56044bb' South divert \
+  --choice 9 'org:choices.md#^0181e616415c' Birch neither \
+  --budget 2 < examples/gap-priority/eval/review.json
+```
+
+- Review one mapping within the reader's audience. Copy the top
+  `question_ref` from `ranked[0].ref` and all distinct `decision_refs`
+  from its effects. Bind a single same-vault execution note with its
+  path and current `read` checksum. List at least two failed runs and
+  one passing control. The [shared input checker](../common-assumptions/)
+  must find both named causes on every failure within 128 edges.
+- Use the checker's `causes` and `allowed` format. Name the alternatives
+  `yes` and `no` according to the answers they imply. Specify only
+  permitted substitutions, positive integer costs and predictions for
+  every run. Set `reviewed` to true after checking that mapping. The
+  [selector](../common-assumptions/protocol.py) considers up to 32 tests,
+  cheapest first, then fewest changes, then name. It protects controls
+  and rejects identical predictions. Supply a nonnegative budget in
+  those cost units and at most 64 KiB of JSON on stdin.
+- Only `proposal.status: proposed` gives a candidate. Review the cited
+  paths, substitutions and control receipts before deciding whether to
+  investigate. No lower question substitutes for the top one. No affected
+  decision gives `no impact`, a dispute or unmarked question gives
+  `human review`, and no eligible test gives `unresolved`. These are
+  complete assessments (exit 0). Unreviewed or stale mappings, missing
+  receipts and material gaps in predictions give `incomplete` with a null
+  candidate and exit 1. The ranking can still be complete. If the ranking
+  itself fails, no proposal field is returned. Invalid input exits 2.
+
+The same identity and two passes cover both ranking and receipt reads.
+The marker, review, predicted outcomes, costs and completeness of the
+dependency list are human assertions. The example cannot authenticate
+reviewers, detect a mislabeled judgment or prove either explanation.
+The candidate is for discussion only. No dispatch, result handling,
+decision changes or automatic permission follow from it.
 
 ## How the ranking works
 
@@ -111,7 +190,7 @@ For example, the question and its later answer in `checks.md` are
   It trusts the selected logs and assumptions. It cannot authenticate an
   author, detect entirely invisible relationships or infer unstated rules.
 
-Exit 0 gives complete coverage of the selected checks. An empty `ranked`
+Without `--budget`, exit 0 gives complete coverage of the selected checks. An empty `ranked`
 list then means no open question in that selection. Exit 1 gives
 `coverage: incomplete` with `ranked: null` and no partial data. This can
 mean missing or denied access, skipped inputs in any readable vault,

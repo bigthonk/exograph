@@ -45,14 +45,14 @@ class Ranking(unittest.TestCase):
         self.root = Path(temp.name)
         d.seed(self.root)
 
-    def read(self, choices=d.CHOICES, actor="person:reader", *extra, incomplete=False):
+    def read(self, choices=d.CHOICES, actor="person:reader", *extra, incomplete=False, review=None):
         d.sync(BINARY, self.root)
 
         def files():
             return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
         original = files()
-        result = d.run(BINARY, self.root, choices, actor, *extra)
+        result = d.run(BINARY, self.root, choices, actor, *extra, review=review)
         self.assertEqual(files(), original)
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.returncode, int(incomplete), result.stdout)
@@ -203,6 +203,12 @@ class Ranking(unittest.TestCase):
             d.note(self.root, "Checks", d.SOUTH, d.INK, *answers)
             report = self.read()
             self.assertEqual(report["choices"][d.CHOICES[2]]["possible"], expected)
+            review = (d.HERE / "eval/review.json").read_text()
+            checked = self.read(d.CHOICES, "person:reader", "--budget", "2", review=review)
+            proposal = checked.pop("proposal")
+            self.assertEqual(checked, report)
+            self.assertIsNone(proposal["candidate"])
+            self.assertEqual(proposal["status"], "human review" if len(expected) == 2 else "no impact")
             if case == "restricted":
                 self.assertEqual(report, previous)
             previous = report
