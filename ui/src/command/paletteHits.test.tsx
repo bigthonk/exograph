@@ -396,6 +396,31 @@ describe('palette citations', () => {
     await dialog.findByRole('option', { name: /Open exact note/ });
   });
 
+  it('uses file order for a title preview and refuses missing observation data', async () => {
+    const client = fakeClient();
+    const choice = { vault: loc.vault, note: loc.note };
+    const resolve = () =>
+      resolveCitation(
+        client,
+        session,
+        { note: 'Flexible location', vault: undefined, line: undefined, choice },
+        new AbortController().signal,
+      );
+    client.call = () =>
+      Promise.resolve({
+        ...answer,
+        text: answer.text + '\n- [fact] Reviewed weekly',
+        lines: [
+          { ...NOTE.line, category: 'fact', loc: { ...loc, line_id: sharedId, lines: [3, 3] } },
+          ...answer.lines,
+        ],
+      } as never);
+    const result = await resolve();
+    expect('found' in result && result.preview).toMatch(/^Preview · Line 2/);
+    client.call = () => Promise.resolve({ loc, text: answer.text, truncated: false } as never);
+    expect(await resolve()).toEqual({ message: unavailable });
+  });
+
   it.each(['revoked', 'changed'])(
     'drops a %s preview on Enter without opening another vault',
     async (change) => {
@@ -492,7 +517,9 @@ describe('palette citations', () => {
       session,
     );
     const { dialog } = await paste(`[[Flexible location#^${line_id}]]`, client);
-    await dialog.findByRole('option', { name: /Open exact line/ });
+    const row = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(row).toHaveTextContent(/Preview · Line 2.*Three days/);
+    expect(row).not.toHaveTextContent(/Above|Below/);
     expect(client.calls.filter((c) => c.tool === 'read')).toHaveLength(1);
   });
 

@@ -3,6 +3,8 @@
 Press Cmd+K (Ctrl+K outside macOS) and paste one reference. Wait for **Open exact
 line** or **Open exact note**, check the vault and path, then press Enter. Escape
 returns focus without leaving the page. After opening, use browser Back to return.
+For a single match with a line ID, the preview shows just the cited line and
+its number. You can open it without waiting for the rest of a long note.
 
 | Example                                           | What it checks                           |
 | ------------------------------------------------- | ---------------------------------------- |

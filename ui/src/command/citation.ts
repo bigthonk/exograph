@@ -82,12 +82,14 @@ function inScope(loc: NoteLoc, citation: Citation, session: Session): boolean {
 // differ. Show the nearest nonblank line and decision on either side.
 function linePreview(
   text: Map<number, string>,
-  decisions: Set<number>,
+  decisions: Set<number> | undefined,
   number: number,
 ): string | undefined {
-  const raw = text.get(number);
-  if (!raw?.trim()) return undefined;
-  const rows = [`Preview · Line ${String(number)} · ${raw}`];
+  const raw = text.get(number)?.trim();
+  if (!raw) return undefined;
+  const cited = `Preview · Line ${String(number)} · ${raw}`;
+  if (!decisions) return cited;
+  const rows = [cited];
   for (const step of [-1, 1]) {
     let adjacent = true;
     for (let i = number + step; text.has(i); i += step) {
@@ -119,10 +121,10 @@ export async function resolveCitation(
   };
   let first: NoteLoc | undefined;
   const text = new Map<number, string>();
-  const decisions = new Set<number>();
+  const decisions = citation.choice ? new Set<number>() : undefined;
   let titleVerified = note.endsWith('.md');
   let matched: number | undefined;
-  let decisionBelow = false;
+  let lastDecision = 0;
   try {
     // Bound the work one paste can trigger, even on a file of short lines.
     for (let span = 0; span < 25; span++) {
@@ -170,7 +172,7 @@ export async function resolveCitation(
         }
       }
       if (line || citation.choice) {
-        if (line && !read.lines) return { message: unavailable };
+        if (!read.lines && !isSource(loc.note)) return { message: unavailable };
         for (const row of read.lines ?? []) {
           if (
             row.cut ||
@@ -181,22 +183,22 @@ export async function resolveCitation(
             row.loc.checksum !== loc.checksum
           )
             return { message: unavailable };
-          const target = matched === undefined && (!line || row.loc.line_id === line);
-          const decision =
-            citation.choice && (row.category === 'decision' || row.category === 'supersedes');
-          if (!target && !decision) continue;
+          const target = !line || row.loc.line_id === line;
+          const decision = row.category === 'decision' || row.category === 'supersedes';
+          if (!target && !(decisions && decision)) continue;
           const at = row.loc.lines;
           if (!at || at[0] !== at[1] || !Number.isSafeInteger(at[0]) || !page.get(at[0])?.trim())
             return { message: unavailable };
-          if (target) matched = at[0];
-          if (decision) {
+          if (target && (matched === undefined || at[0] < matched)) matched = at[0];
+          if (decisions && decision) {
             decisions.add(at[0]);
-            if (matched !== undefined && at[0] > matched) decisionBelow = true;
+            lastDecision = Math.max(lastDecision, at[0]);
           }
         }
       }
       // Only a chosen duplicate needs a look ahead for disambiguating context.
       // A direct citation can still open as soon as the title and ID match.
+      const decisionBelow = matched !== undefined && lastDecision > matched;
       if (
         titleVerified &&
         (!line || matched !== undefined) &&
