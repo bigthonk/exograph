@@ -25,7 +25,11 @@ main branch is first put where it was on that day, and then:
 5. a further process asks for the lines of each category, the source files that hold a
    phrase and whether the mirror has a commit, and these are compared with the case.
 
-After the last reading the index is deleted and rebuilt and the engineer must get the same
+After the last reading a fork with colliding thread numbers is imported into a second
+team vault. Two readers with different access resolve the same references. A join by
+number alone must produce wrong attributions for both an issue and a pull request.
+
+The index is deleted and rebuilt and the engineers must get the same
 answers; the answers given after the first reading must be wrong by the last one's key
 wherever the case says they changed; what the forge dropped must still be in the vault;
 each fact of the rationale is looked for in the commit messages and diffs of the mirror,
@@ -418,9 +422,9 @@ def compare_with_git(mirror, case, out):
 
 
 def number_only(answer, threads):
-    """Broken control: keep the real citation, take the first project with this number."""
+    """Broken control: keep the real citation, join it to every project with this number."""
     number = answer["affects"].rsplit("/", 1)[1]
-    return dict(answer, affects=next(t for t in threads if t.rsplit("/", 1)[1] == number))
+    return [dict(answer, affects=t) for t in threads if t.rsplit("/", 1)[1] == number]
 
 
 def ask_identity(binary, root, case, exports, dispatch):
@@ -437,10 +441,11 @@ def ask_identity(binary, root, case, exports, dispatch):
         readers[person] = out
         if person == "sam":
             for key in ("link", "copy"):
-                wrong = number_only(got["answers"][key], got["threads"])
+                joined = number_only(got["answers"][key], got["threads"])
                 right = want["answers"][key]
-                if wrong == right or dict(wrong, affects=right["affects"]) != right:
-                    raise RuntimeError("identity: the number-only join must fail on the project alone")
+                if len(joined) != 2 or right not in joined:
+                    raise RuntimeError("identity: expected a real match and a same-number decoy for " + key)
+                wrong, = [claim for claim in joined if claim != right]
                 controls[key] = {"claim": wrong, "rejected": differences(right, wrong)[0]}
     return readers, controls
 

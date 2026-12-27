@@ -29,6 +29,8 @@ import run  # noqa: E402
 
 CASE, EXPORTS = run.load()
 FIRST, SECOND = EXPORTS["first.json"], EXPORTS["second.json"]
+with open(os.path.join(HERE, "fixture", CASE["identity"]["export"]), encoding="utf-8") as f:
+    DISPATCH = json.load(f)
 DAY = "2026-12-23"
 COMMENT = "example.test/juniper/webhooks/pull-14/review-comment-3001/"
 
@@ -737,7 +739,7 @@ class Key(unittest.TestCase):
         pull["review_comments"][0]["path"] = "docs/how to: retry.md"
         pull["user"] = "théo"
         odd["commits"][0].update(parents=[], files=[], message="One line, no newline")
-        for name, export in (("first.json", FIRST), ("second.json", SECOND), ("odd", odd)):
+        for name, export in (("first.json", FIRST), ("second.json", SECOND), ("dispatch.json", DISPATCH), ("odd", odd)):
             files, current = render.render(export)
             self.assertEqual(sorted(current), sorted(expected.items_of(export)), name)
             for ref, path in current.items():
@@ -905,8 +907,7 @@ class Scripted:
 
 class Identity(unittest.TestCase):
     def setUp(self):
-        with open(os.path.join(HERE, "fixture", CASE["identity"]["export"]), encoding="utf-8") as f:
-            self.dispatch = json.load(f)
+        self.dispatch = copy.deepcopy(DISPATCH)
 
     def replay(self, *exports):
         files = {}
@@ -940,7 +941,10 @@ class Identity(unittest.TestCase):
         old = "sources/forge/" + render.render(FIRST)[1]["pull-14/review-comment-3001"]
         self.assertEqual(answers["copy"]["origin"]["note"], old)
         for key in ("link", "copy"):
-            wrong = run.number_only(answers[key], out["threads"])
+            joined = run.number_only(answers[key], out["threads"])
+            self.assertCountEqual(joined, run.number_only(answers[key], reversed(out["threads"])))
+            self.assertIn(answers[key], joined)
+            wrong, = [claim for claim in joined if claim != answers[key]]
             self.assertEqual(wrong["origin"], answers[key]["origin"])
             self.assertIn("/dispatch/", wrong["affects"])
             changed = copy.deepcopy(out)

@@ -36,7 +36,7 @@ the mirror has a commit. A hit counts only where it was asked for: a note of tha
 a commit of that repository, in the scope of the search.
 
 The identity probes run separately for each reader. They get a map of question names to
-references and compare them against that reader's visible forge sources only.
+references and resolve them using only visible sources. The runner scores the results.
 
 In each process an answer that says it is not whole is an error: a search that names a
 scope it skipped, an index it lacks or a scan it stopped (`skipped`, `unindexed`,

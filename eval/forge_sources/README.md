@@ -84,8 +84,8 @@ references from `case.json` in a fresh process. [The reader](identity.py) uses o
 sources returned by that person's search and read calls. It never opens a URL. The key
 checks the complete set of visible files, including vault, forge, owner, repository,
 thread kind and number, item, revision and checksum. It also checks the affected
-thread's full URL. Joining on number alone keeps the exact citation but picks dispatch
-for both 12 and 14. The run must reject both claims.
+thread's full URL. Joining on number alone keeps the exact citation but also matches
+dispatch for both 12 and 14. The run must reject both extra claims.
 
 Lee gets `unavailable` on all three rows, even with the quote in hand. Both readers
 get the same result for missing issue 99. Missing evidence says nothing about whether a
@@ -225,6 +225,10 @@ never change" means, and for the deleted comment it is a problem. The run lists 
 do about it.
 
 ## Why the expected answers are independent
+
+For Sam and Lee, `expected.identities` builds the list of visible revisions from the
+exports and the two readers' expected access. It names the original items and the
+affected threads independently of how the reader follows a link.
 
 `expected.py` uses neither the renderer nor the linker, no search result, and no id that
 `note_append` returned. It predicts each line's bytes from the case and the contract

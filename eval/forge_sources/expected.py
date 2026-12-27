@@ -258,7 +258,7 @@ def identities(case, exports, dispatch, person):
                 ("link", local["issue-12/comment-2101"], "issues/12"),
                 ("transfer", local["issue-16/description"], "issues/18")):
             answers[key] = {"status": "attributed", "origin": origin,
-                            "affects": "https://example.test/juniper/webhooks/" + target}
+                            "affects": "https://%s/%s" % (case["repository"], target)}
     else:
         answers.update({key: {"status": "unavailable"} for key in ("copy", "link", "transfer")})
     return {"visible": [visible[k] for k in sorted(visible)], "threads": sorted(threads), "answers": answers}
