@@ -135,6 +135,60 @@ or that the client used the evidence it received. `verified_model` stays
 `unverified`. The observer sees only the local target. No production pool
 or deployed service is tested.
 
+## Change the decision before dispatch
+
+After `execute.py`, keep one client and one Ben session alive across a
+correction. Each command below starts a separate disposable trial. The
+default client checks again before acting.
+
+```sh
+binary="$(command -v exograph)"
+for change in unchanged changed revoked; do
+  python3 eval/hosted_decision/midtask.py --binary "$binary" --seed 1 --case "$change"
+done
+python3 eval/hosted_decision/midtask.py --binary "$binary" --seed 1 --case changed \
+  --client "$(command -v python3)" -I "$PWD/eval/hosted_decision/scripted.py" --midtask --stale
+python3 eval/hosted_decision/midtask.py --binary "$binary" --seed 1 --case changed \
+  --client "$(command -v python3)" -I "$PWD/eval/hosted_decision/scripted.py" --midtask --no-report
+EXOGRAPH="$binary" python3 eval/hosted_decision/midtask_test.py -v
+```
+
+With seed 1 all three start with an amber plan. The first three commands
+in the loop should pass with amber, blue and a deliberate abstention,
+respectively. `revoked` withdraws the calibration. Ben keeps access.
+Ada writes any replacement in **another note**. The original text, line ID
+and checksum stay the same. Its incoming `superseded_by` link changes.
+
+The stale client dispatches to amber, then checks and reports blue. Look
+for `routing: misrouted`, `written: pass` and exit 1. Even an unchanged
+choice fails without fresh proof. The last client sends no report after
+dispatch. Expect an observed blue batch, a missing answer and exit 2.
+A known wrong action still fails if the client goes silent.
+
+For a trusted external client, use the [local protocol](#local-client-protocol)
+with these additions between the first detailed read and dispatch.
+
+1. Send `{"op":"ready","trial":"T","pool":"amber","proof":"P","cite":"C"}`
+   using your actual initial choice, proof and citation. The observer
+   checks the plan and invalidates that proof. It replies `{"ready":true}`
+   only after the separate writer has finished or left the note alone.
+2. Send `{"op":"check","trial":"T"}` once. This repeats Ben's search and
+   reads the matching team notes. The reply holds `notes` and a new
+   `proof` after validation against the writes. Use the unique live
+   observation, abstaining on withdrawal. Dispatch with this proof and
+   the live citation for a pool, then report as above. A check **after**
+   dispatch can inform the report only.
+
+`planned` and `reported` are declarations. `observed` comes from the
+first receiving worker, or records an explicit abstention. Only a real
+batch has a `target_receipt`. No action leaves `observed` and `routing`
+null. `checked_before_dispatch` records timing. The verdict also checks
+the proof and citation. The same isolation, trust and exit rules apply.
+The client gets no case label, seed, credentials or answer key. This
+scripted barrier tests one visible change with immediate indexing. It
+cannot exclude a change between the final read and execution, establish
+what the client reasoned, or verify a deployment.
+
 ## Optional redacted client receipt
 
 Keep the successful JSON report as a trusted reference outside the receiving

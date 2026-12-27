@@ -50,19 +50,20 @@ def session(endpoint, tokens, label):
         client.close()
 
 
-def append(writer, text, previous=None, vault=VAULT):
-    args = dict(vault=vault, note=PATH, verbosity="detailed")
-    if previous:
+def append(writer, text, previous=None, vault=VAULT, *, path=PATH, title=TITLE):
+    args = dict(vault=vault, note=path, verbosity="detailed")
+    if previous and previous["note"] == path:
         args["expected_checksum"] = previous["checksum"]
-        text += f" [[{TITLE}#^{previous['written'][0]['line_id']}]]"
     else:
-        args["title"] = TITLE
+        args["title"] = title
+    if previous:
+        text += f" [[{TITLE}#^{previous['written'][0]['line_id']}]]"
     args["observations"] = [dict(category="supersedes" if previous else "fact", text=text,
                                  provenance="stated", unsourced="synthetic benchmark")]
     receipt = writer.tool("note_append", args)
     require(receipt["author"]["chain"] == CHAINS["A"].split(" > ")
             and receipt["author"]["identity_trust"] == "credential", "author")
-    require(receipt["vault"] == vault and receipt["note"] == PATH and not receipt.get("unresolved")
+    require(receipt["vault"] == vault and receipt["note"] == path and not receipt.get("unresolved")
             and len(receipt["written"]) == 1 and f" {text} " in receipt["text"][0], "write")
     return receipt
 
@@ -95,34 +96,45 @@ def shared(result):
     require(CANARY not in encoded and PRIVATE not in encoded, "private disclosure")
 
 
-def check_search(search, writes):
+def check_search(search, writes, paths=(PATH,)):
     shared(search)
     require(search["more"] is False and not any(search.get(k) for k in ("partial", "unindexed", "skipped"))
             and VAULT in search["vaults"] and len(search["hits"]) == len(writes), "search")
     for hit in search["hits"]:
-        require(hit["loc"]["vault"] == VAULT and hit["loc"]["note"] == PATH, "line location")
+        require(hit["loc"]["vault"] == VAULT and hit["loc"]["note"] in paths, "line location")
 
 
 def sources(search, note, writes):
-    check_search(search, writes)
-    shared(note)
     if not writes:
+        check_search(search, writes)
         require(note is None, "unexpected note")
         return [], []
-    place = dict(vault=VAULT, note=PATH, checksum=writes[-1]["checksum"])
-    require(note["loc"] == place and note["truncated"] is False and len(note["lines"]) == len(writes), "read")
+    return checked_sources(search, {PATH: note}, writes)
+
+
+def checked_sources(search, notes, writes):
+    """Validate one replacement chain, including links across notes."""
+    check_search(search, writes, notes)
+    shared(notes)
+    for path, note in notes.items():
+        local = [write for write in writes if write["note"] == path]
+        require(local and note["loc"] == dict(vault=VAULT, note=path, checksum=local[-1]["checksum"])
+                and note["truncated"] is False and len(note["lines"]) == len(local), "read")
     locations, rows = [], []
-    lines = note["text"].splitlines()
     for write in writes:
+        path = write["note"]
+        note = notes[path]
+        lines = note["text"].splitlines()
         stamp, = write["written"]
         number = stamp["line"]
         require(type(number) is int and 1 <= number <= len(lines), "line number")
         raw = lines[number - 1]
         line_id = hashlib.sha256(raw[2:].rstrip().encode()).hexdigest()[:12]
         require([raw] == write["text"] and line_id == stamp["line_id"], "line hash")
-        locations.append(dict(place, lines=[number, number], line_id=line_id))
-        rows.append(f"{VAULT}/{PATH}#^{line_id}")
+        locations.append(dict(note["loc"], lines=[number, number], line_id=line_id))
+        rows.append(f"{VAULT}/{path}#^{line_id}")
     for index, (write, loc) in enumerate(zip(writes, locations)):
+        note = notes[loc["note"]]
         matches = [item for item in note["lines"] if item["loc"] == loc]
         hits = [item for item in search["hits"] if item["loc"] == loc]
         require(len(matches) == len(hits) == 1, "line location")
