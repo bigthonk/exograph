@@ -158,7 +158,8 @@ note. The server can still maintain its index.
    original words, author and evidence in the team note. If team policy allows
    Bob to take a particular item, rerun with `--allow person:bob=LINE_ID` for
    that item. Repeat the flag for other items. Supply at most one person per
-   work line. The example id below stands for one actual id from the first run.
+   work line. Remove grants for closed items. The example id below stands for
+   one actual id from the first run.
 
    ```sh
    python3 examples/team/departure.py --binary target/release/exograph \
@@ -189,8 +190,9 @@ note. The server can still maintain its index.
 Exit 0 means a complete review of this convention. An empty `items` list means
 no matching open lines in this note. Exit 1 with `unavailable` covers refused
 sessions and absent or inaccessible notes alike. `incomplete` also exits 1, for
-example on a truncated read, a missing policy reference, an ambiguous id or a
-question without an owner. Exit 2 indicates invalid arguments.
+example on a truncated read, a grant outside the open set, an ambiguous id,
+two active assignments by the candidate or a question without an owner.
+Exit 2 indicates invalid arguments.
 
 Use a small append-only note, lowercase person and team names and full dates
 without effective intervals. The review uses local days and note order. It
@@ -198,13 +200,8 @@ cannot discover work in other notes, infer consent from prose, verify the policy
 or tell whether someone has actually left. Check unresolved or private sources
 separately with the appropriate people. Local trust limits below still apply.
 
-To try the full handoff, including the separate supervised writes, run the
-synthetic test in temporary homes from the repository root.
-
-```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/departure_test.py -v
-```
+The [departure test](#how-it-is-checked) plays the complete handoff, including
+the separate writes, in temporary homes.
 
 ## Local identities assume a trusted machine
 
@@ -238,8 +235,21 @@ for ids gives.
 
 ```sh
 python3 examples/team/run_test.py     # about a minute, on a busy machine
+python3 examples/team/departure_test.py -v
 ```
 
-It breaks the example in one way after another and expects the run to name each. It also
+The first test script breaks the example in one way after another and expects the run to name each. It also
 checks the output above, the edits above on a root that `init` made, the server that is
-still running, and the other ways to leave. CI does not run either script.
+still running, and the other ways to leave. The second checks Bob's review and
+an outsider's before and after departure, a fresh approval and an index rebuild.
+CI does not run these scripts.
+
+Both tests default to the release binary built at the top of this page.
+To try the departure test with the portable rewrite instead, run both commands
+below from the repository root. For the walkthrough or the review, pass
+`--binary rattle/rust/target/debug/exograph` to use that build.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/departure_test.py -v
+```

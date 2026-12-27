@@ -58,13 +58,16 @@ class Departure(unittest.TestCase):
             body = session.must("note_append", vault=vault, note=NOTE, observations=[entry], **revision)
         return body["written"][0]["line_id"]
 
-    def review(self, who=run.BOB, *allowed, note=NOTE, code=0):
+    def command(self, who, note, *allowed):
         cmd = [sys.executable, str(Path(run.HERE) / "departure.py"), "--binary", BINARY,
                "--root", self.root, "--as", who, "--vault", TEAM, "--note", note,
                "--departing", run.ALICE]
         for ident in allowed:
             cmd.extend(["--allow", who + "=" + ident])
-        result = subprocess.run(cmd, text=True, capture_output=True, timeout=70)
+        return subprocess.run(cmd, text=True, capture_output=True, timeout=70)
+
+    def review(self, who=run.BOB, *allowed, note=NOTE, code=0):
+        result = self.command(who, note, *allowed)
         self.assertEqual(result.returncode, code, result)
         self.assertEqual(result.stderr, "")
         return json.loads(result.stdout)
@@ -120,8 +123,35 @@ class Departure(unittest.TestCase):
         self.assertEqual(self.review(note="notes/absent.md", code=1), {"status": "unavailable"})
         self.assertEqual(self.review(run.BOB, "0123456789ab", code=1), {"status": "incomplete"})
         self.add(run.BOB, "supersedes", "Resolved [[Work#^" + self.question + "]]")
+        self.assertEqual(self.review(run.BOB, self.question, code=1), {"status": "incomplete"})
         self.add(run.BOB, "supersedes", "Cancelled [[Work#^" + self.request + "]]")
         self.assertEqual(self.review(), {"status": "reviewed", "items": []})
+
+    def test_bad_policy_and_non_person_callers_are_usage_errors(self):
+        for result in (self.command(run.BOB, NOTE, self.request, self.request),
+                       self.command(run.BOB, NOTE, "missing"),
+                       self.command(run.BOT, NOTE)):
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+
+    def test_ambiguous_assignments_and_reopening(self):
+        first = self.add(run.BOB, "assignment", "Take " + self.request)
+        self.add(run.BOB, "approval", "Approve " + first)
+        # A different client gives Bob's second statement a distinct line id.
+        with patch.object(run, "CLIENT", ("another-client", "1")):
+            second = self.add(run.BOB, "assignment", "Take " + self.request)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.review(run.BOB, self.request, code=1), {"status": "incomplete"})
+        self.add(run.BOB, "supersedes", "Withdrawn [[Work#^" + first + "]]")
+        item = self.review(run.BOB, self.request)["items"][1]
+        self.assertEqual(item["assignment"], second)
+        self.assertEqual(item["approval"], "required")
+        self.add(run.BOB, "supersedes", "Withdrawn [[Work#^" + second + "]]")
+        with patch.object(run, "CLIENT", ("third-client", "1")):
+            third = self.add(run.BOB, "assignment", "Take " + self.request)
+        item = self.review(run.BOB, self.request)["items"][1]
+        self.assertEqual(item["assignment"], third)
+        self.assertEqual(item["approval"], "required")
 
     def test_policy_cannot_make_alice_her_own_successor(self):
         result = self.review(run.ALICE, self.question)

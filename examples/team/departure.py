@@ -28,7 +28,7 @@ def cut(value):
     return False
 
 
-def records(body, args, allowed, today):
+def records(body, args, today):
     """Pair each current observation with its own line in the complete team read."""
     loc = body["loc"]
     if (mcp.check("read", args, True, body) or body["truncated"] or cut(body)
@@ -41,8 +41,6 @@ def records(body, args, allowed, today):
     prefixes = tuple(f"- [{kind}]" for kind in CATEGORIES)
     positions = [i for i, line in enumerate(lines, 1) if line.startswith(prefixes)]
     if positions != [o["loc"]["lines"][0] for o in observations]:
-        raise ValueError
-    if allowed.keys() - {o["loc"]["line_id"] for o in observations if o["category"] in WORK}:
         raise ValueError
     replaced = {s["line"] for s in body.get("superseded", [])}
     seen = set()
@@ -94,7 +92,7 @@ def review(session, vault, note, caller, departing, allowed):
 
     items, taken = {}, {}
     try:
-        for obs, raw in records(body, args, allowed, date.today()):
+        for obs, raw in records(body, args, date.today()):
             kind, ident = obs["category"], obs["loc"]["line_id"]
             if kind in WORK:
                 owner = re.match(r"- \[" + kind + r"\] Owner (" + PERSON + r") \S.* #stated ", raw)
@@ -124,6 +122,8 @@ def review(session, vault, note, caller, departing, allowed):
                 item = taken[target]
                 if item["kind"] == "approval-request":
                     item.update(approval="recorded", approval_line=ident)
+        if allowed.keys() - items.keys():
+            raise ValueError
     except (ValueError, KeyError, IndexError, TypeError):
         return {"status": "incomplete"}
     return {"status": "reviewed", "items": list(items.values())}
