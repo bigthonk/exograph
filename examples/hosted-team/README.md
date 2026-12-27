@@ -202,7 +202,7 @@ for the plan and each session should run the check or see the report.
 3. List the people authorized to finish each item. For an `approval-request`
    also list all participants and authorized reviewers. Include anyone who
    influenced the choice, including people responsible for agents. Use
-   canonical person IDs. An empty list explicitly means nobody. Keep the
+   canonical person IDs. An empty list of people explicitly means nobody. Keep the
    plan under the team's control. The server cannot attest to these roles.
 4. Supply the candidate's credential in `EXOGRAPH_TOKEN`. For each available
    reviewer, repeat `--reviewer` with their ID and the **name** of a different
@@ -223,7 +223,7 @@ person's current work in this one note, identified by line ID.
 
 | Check | What qualifies |
 | --- | --- |
-| `evidence` | The candidate can read every required note at the pinned version. An out-of-scope vault gives `no`. A missing note within reach, a changed checksum or no evidence list gives `unknown`. |
+| `evidence` | The candidate can read every required note at the pinned version. An out-of-scope vault gives `no`. A missing note within reach, a changed checksum or an omitted or empty evidence list gives `unknown`. |
 | `authority` | The candidate is in `finishers` and can write the team vault. This grants no rights. |
 | `independent_review` | An eligible reviewer other than the departing person, candidate, author or a participant can write the team vault and independently read the work and evidence. Questions say `not_required`. |
 
@@ -232,7 +232,8 @@ For each line in `checklist`, find cover for `uncovered` checks and investigate
 authorship or an unverified remaining reviewer can leave checks unknown.
 Exit 0 means `reviewed`, **including known gaps**. Exit 1 means `incomplete`
 with unknown checks, or `unavailable` without an inventory, for example after
-a changed or partial work read, an inaccessible note or an invalid plan.
+a changed or partial work read, an inaccessible work note or an invalid plan
+(including a malformed evidence reference or `null` in place of an array).
 An out-of-range port also returns `unavailable`. Exit 2 means the argument
 parser rejected the command, for example because a required flag was missing.
 

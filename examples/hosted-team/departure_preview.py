@@ -42,6 +42,18 @@ def location(ref):
     return ref
 
 
+def policy(duty, kind):
+    """Distinguish a malformed plan from incomplete information about a duty."""
+    roles = {"finishers"}
+    if kind == "approval-request":
+        roles.update(("reviewers", "participants"))
+    require(isinstance(duty, dict) and duty.keys() <= roles | {"evidence"})
+    refs = duty.get("evidence", [])
+    require(isinstance(refs, list))
+    return {"evidence": [location(ref) for ref in refs],
+            **{role: people(duty[role]) for role in roles if role in duty}}
+
+
 @contextlib.contextmanager
 def session(endpoint, organisation, person, variable):
     client = Client("departure", endpoint, token("env:" + variable, "credential"), 5)
@@ -63,11 +75,11 @@ def session(endpoint, organisation, person, variable):
 
 def access(reader, refs):
     """Only an explicit vault boundary establishes no access. Missing data is unknown."""
-    if not isinstance(refs, list) or not refs:
+    if not refs:
         return "unknown"
     client, server = reader
     try:
-        vaults = {location(ref)["vault"] for ref in refs}
+        vaults = {ref["vault"] for ref in refs}
         if not vaults.issubset(server["vaults"]):
             return "no"
         for ref in refs:
@@ -90,16 +102,16 @@ def review_coverage(obs, duty, work, args, reviewers, connect):
             or author["chain"] != [author["actor"]] or "participants" not in duty
             or "reviewers" not in duty):
         return "unknown"
-    excluded = {args.departing, args.candidate, author["actor"]} | people(duty["participants"])
+    excluded = {args.departing, args.candidate, author["actor"]} | duty["participants"]
     answer = "no"
-    for person in sorted(people(duty["reviewers"]) - excluded):
+    for person in sorted(duty["reviewers"] - excluded):
         try:
             with connect(person, reviewers[person]) as reader:
                 _, server = reader
                 if work["vault"] not in server["write_vaults"]:
                     continue
-                refs = duty.get("evidence")
-                seen = access(reader, [work, *refs]) if isinstance(refs, list) and refs else "unknown"
+                refs = duty["evidence"]
+                seen = access(reader, [work, *refs]) if refs else "unknown"
             if seen == "yes":
                 return "yes"
             if seen == "unknown":
@@ -145,16 +157,12 @@ def preview(args):
         require(duties.keys() <= {obs["loc"]["line_id"] for obs in opened})
         for obs in opened:
             ident = obs["loc"]["line_id"]
-            duty = duties.get(ident, {})
-            fields = {"finishers", "evidence"}
-            if obs["category"] == "approval-request":
-                fields.update(("reviewers", "participants"))
-            require(isinstance(duty, dict) and duty.keys() <= fields)
+            duty = policy(duties.get(ident, {}), obs["category"])
             authority = "unknown"
             if "finishers" in duty:
-                allowed = args.candidate in people(duty["finishers"])
+                allowed = args.candidate in duty["finishers"]
                 authority = "yes" if allowed and work["vault"] in server["write_vaults"] else "no"
-            checks = dict(evidence=access(reader, duty.get("evidence")), authority=authority,
+            checks = dict(evidence=access(reader, duty["evidence"]), authority=authority,
                           independent_review=review_coverage(obs, duty, work, args, reviewers, connect))
             items.append(dict(line_id=ident, kind=obs["category"], **checks))
             uncovered = [key for key, value in checks.items() if value == "no"]

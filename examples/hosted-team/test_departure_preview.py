@@ -76,11 +76,11 @@ class DeparturePreview(unittest.TestCase):
         return result["written"][0]["line_id"]
 
     def preview(self, candidate=OWNER, reviewer=EDITOR, code=0, token_for=None, note=NOTE,
-                reviewer_token_for=None):
+                reviewer_token_for=None, port=None):
         plan = self.root.parent / "plan.json"
         plan.write_text(json.dumps(dict(organisation="acme", vault=TEAM, note=note,
                                         checksum=self.revision, duties=self.policy)))
-        command = [sys.executable, "-I", "-B", SCRIPT, "--port", self.server.address.split(":")[-1],
+        command = [sys.executable, "-I", "-B", SCRIPT, "--port", port or self.server.address.split(":")[-1],
                    "--plan", plan, "--departing", DANA, "--candidate", candidate]
         env = dict(os.environ, EXOGRAPH_TOKEN=self.tokens[token_for or candidate])
         if reviewer:
@@ -107,9 +107,10 @@ class DeparturePreview(unittest.TestCase):
         self.assertEqual(report["checklist"], [
             dict(line_id=line, uncovered=["authority"], verify=[])
             for line in (self.question, self.request)])
-        report = self.preview()
-        self.assertEqual(report["checklist"], [])
-        self.assertEqual(report["items"][1]["authority"], "yes")
+        eligible = self.preview()
+        self.assertEqual(eligible["status"], "reviewed")
+        self.assertEqual(eligible["checklist"], [])
+        self.assertEqual(eligible["items"], [dict(item, authority="yes") for item in report["items"]])
 
     def test_departing_person_new_owner_author_and_participant_cannot_review(self):
         # Omar authored this request for Dana. Each excluded person has a
@@ -164,6 +165,28 @@ class DeparturePreview(unittest.TestCase):
         del self.policy[self.question]
         self.assertEqual(self.preview(code=1)["checklist"], [
             dict(line_id=self.question, uncovered=[], verify=["evidence", "authority"])])
+
+    def test_invalid_evidence_is_a_plan_error(self):
+        for refs in (None, [dict(vault=TEAM, note=NOTE)], [dict(self.evidence, checksum=CANARY)]):
+            self.policy[self.request]["evidence"] = refs
+            self.assertEqual(self.preview(code=1), {"status": "unavailable"})
+
+    def test_empty_evidence_does_not_confirm_access(self):
+        self.policy[self.request]["evidence"] = []
+        report = self.preview(code=1)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["checklist"], [
+            dict(line_id=self.request, uncovered=[], verify=["evidence", "independent_review"])])
+
+    def test_port_and_parser_errors(self):
+        for port in ("0", "65536"):
+            self.assertEqual(self.preview(port=port, code=1), {"status": "unavailable"})
+        args = [sys.executable, "-I", "-B", SCRIPT, "--plan", CANARY, "--departing", DANA]
+        for flags in (["--port", "1"], ["--port", CANARY, "--candidate", OWNER]):
+            result = subprocess.run(args + flags, capture_output=True, text=True, timeout=10)
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+            self.assertIn("usage", result.stderr)
+            self.assertNotIn(CANARY, result.stderr)
 
     def test_no_inventory_without_verified_access(self):
         for options in (dict(candidate=OUTSIDE), dict(token_for=FOR_DANA), dict(token_for=OMAR),
