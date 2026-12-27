@@ -190,21 +190,34 @@ def write_transfer(path_arg, definition, state_dir):
     dir_fd = open_no_symlink_dir(parent)
     try:
         require(not inside_dir(dir_fd, state_info))
-        tmp_name = f".watch-export-{secrets.token_hex(8)}.tmp"
-        fd = os.open(tmp_name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
+        stage = f".watch-export-{secrets.token_hex(8)}"
+        os.mkdir(stage, 0o700, dir_fd=dir_fd)
+        stage_fd = None
+        fd = None
         try:
+            stage_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            stage_info = os.fstat(stage_fd)
+            require(stage_info.st_uid == os.getuid() and not stage_info.st_mode & 0o077)
+            fd = os.open("def", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                         0o600, dir_fd=stage_fd)
             with os.fdopen(fd, "wb") as f:
                 fd = None
                 f.write(payload)
                 f.flush()
                 os.fsync(f.fileno())
-            os.link(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            os.link("def", name, src_dir_fd=stage_fd, dst_dir_fd=dir_fd)
         finally:
             if fd is not None:
                 os.close(fd)
+            if stage_fd is not None:
+                try:
+                    os.unlink("def", dir_fd=stage_fd)
+                except FileNotFoundError:
+                    pass
+                os.close(stage_fd)
             try:
-                os.unlink(tmp_name, dir_fd=dir_fd)
-            except FileNotFoundError:
+                os.rmdir(stage, dir_fd=dir_fd)
+            except OSError:
                 pass
     finally:
         os.close(dir_fd)
@@ -238,10 +251,12 @@ def find_watch(watches, principal, ref_str):
     matches = []
     for ident, entry in watches.items():
         require(valid_watch_id(ident) and isinstance(entry, dict)
-                and isinstance(entry.get("ref"), str)
-                and valid_text(entry.get("principal"), 256))
+                and isinstance(entry.get("ref"), str))
         parse(entry["ref"])
-        if entry["principal"] == principal and entry["ref"] == ref_str:
+        if entry["ref"] != ref_str:
+            continue
+        require(valid_text(entry.get("principal"), 256))
+        if entry["principal"] == principal:
             matches.append((ident, entry))
     require(len(matches) <= 1)
     return matches[0] if matches else (None, None)
@@ -440,19 +455,23 @@ def local_state():
 
 
 def run(args, state):
+    require(isinstance(state, dict))
     root = Path(args.root).resolve(strict=True)
     info = root.stat()
     chain = args.owners + [args.actor]
     profile = digest([str(root), info.st_dev, info.st_ino, chain])
-    watches = state.get(profile, {})
+    if profile in state:
+        watches = state[profile]
+        require(isinstance(watches, dict))
+    else:
+        watches = {}
     if args.command == "remove":
         del watches[args.id]
         if not watches:
             del state[profile]
         return {"status": "removed"}
     if args.command == "export":
-        require(isinstance(state, dict) and isinstance(watches, dict)
-                and (args.out is None) == (args.approve is None))
+        require((args.out is None) == (args.approve is None))
         entry = watches[args.id]
         require(isinstance(entry, dict) and isinstance(entry.get("ref"), str)
                 and valid_text(entry.get("principal"), 256))
@@ -470,7 +489,7 @@ def run(args, state):
         write_transfer(args.out, definition, Path.home() / ".exograph-decision-watch")
         return {"status": "exported", "id": args.id, "definition": definition, "digest": token}
     if args.command == "import":
-        require(isinstance(state, dict) and all(isinstance(v, dict) for v in state.values()))
+        require(all(isinstance(v, dict) for v in state.values()))
         definition = read_transfer(args.file)
         token = digest(definition)
         if args.approve is not None and args.approve != token:
@@ -496,10 +515,11 @@ def run(args, state):
         if args.approve is None:
             return {"status": "preview", "action": "keep" if existing_id is not None else "add",
                     "definition": definition, "digest": token, "ref": ref_str,
-                    "existing_id": existing_id, "transfers_ack": False, "requires_poll": True}
+                    "existing_id": existing_id, "transfers_ack": False,
+                    "requires_poll": existing_id is None}
         if existing_id is not None:
             return {"status": "unchanged", "id": existing_id, "ref": ref_str,
-                    "digest": token, "transfers_ack": False, "requires_poll": True}
+                    "digest": token, "transfers_ack": False, "requires_poll": False}
         ident = secrets.token_hex(8)
         while ident in watches:
             ident = secrets.token_hex(8)
@@ -513,7 +533,7 @@ def run(args, state):
 
     with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
         if args.command == "add":
-            require(isinstance(state, dict) and all(isinstance(v, dict) for v in state.values()))
+            require(all(isinstance(v, dict) for v in state.values()))
             principal, _ = server_scope(client)
             ident = secrets.token_hex(8)
             while ident in watches:
@@ -540,7 +560,8 @@ def run(args, state):
             try:
                 item, _ = poll(client, ident, entry, profile=profile)
             except (record.Stop, LookupError, TypeError, ValueError, AttributeError):
-                item = {"id": ident, "status": "unavailable"}
+                item = ({"id": ident, "status": "unavailable"} if valid_watch_id(ident)
+                        else {"status": "unavailable"})
             items.append(item)
         # Access can change while later watches are being checked.
         principal_end, available = server_scope(client)

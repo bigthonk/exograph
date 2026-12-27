@@ -374,6 +374,7 @@ class Replay(unittest.TestCase):
         second = self.run_cli("import", transfer, "--approve", imp_preview["digest"], root=root_b, env=env_b)
         self.assertEqual(second["status"], "unchanged")
         self.assertEqual(second["id"], first["id"])
+        self.assertFalse(second["requires_poll"])
         self.assertEqual(state_b.read_bytes(), saved_after_first)
 
         note_b = root_b / "vaults/team/harbor/decisions/harbor-refunds.md"
@@ -393,9 +394,11 @@ class Replay(unittest.TestCase):
         keep_preview = self.run_cli("import", transfer, root=root_b, env=env_b)
         self.assertEqual(keep_preview["action"], "keep")
         self.assertEqual(keep_preview["existing_id"], first["id"])
+        self.assertFalse(keep_preview["requires_poll"])
         third = self.run_cli("import", transfer, "--approve", imp_preview["digest"], root=root_b, env=env_b)
         self.assertEqual(third["status"], "unchanged")
         self.assertEqual(third["id"], first["id"])
+        self.assertFalse(third["requires_poll"])
         self.assertEqual(state_b.read_bytes(), acked_state)
         self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
 
@@ -481,16 +484,25 @@ class Replay(unittest.TestCase):
         self.assertEqual(by_id[source_id], {"id": source_id, "status": "unavailable"})
         self.assertEqual(by_id[in_place["id"]]["status"], "initial")
 
-        # An unbound legacy entry (missing principal) fails closed on poll, export and import until removed.
+        # Unbound legacy entries (missing principal) fail closed for their own ref, while allowing
+        # recovery of a removed watch even when another unrelated legacy watch remains in the profile.
+        courier_other = self.run_cli("add", COURIER)["id"]
         data = json.loads(self.state.read_bytes())
         watches, = data.values()
         watches[source_id].pop("principal")
+        watches[courier_other].pop("principal")
         self.state.write_text(json.dumps(data))
         self.assertEqual(self.run_cli("export", source_id, code=1), {"status": "unavailable"})
         self.assertEqual(self.run_cli("import", other_transfer, "--approve", other_digest, code=1),
                          {"status": "unavailable"})
+        # Removing source_id (and in_place) lets other-works REFUNDS be recovered even while
+        # unrelated legacy courier_other still lacks principal.
         self.assertEqual(self.run_cli("remove", source_id), {"status": "removed"})
-        self.assertEqual(self.poll()["id"], in_place["id"])
+        self.assertEqual(self.run_cli("remove", in_place["id"]), {"status": "removed"})
+        recovered = self.run_cli("import", other_transfer, "--approve", other_digest)
+        self.assertEqual(recovered["status"], "imported")
+        self.assertEqual(self.run_cli("remove", courier_other), {"status": "removed"})
+        self.assertEqual(self.poll()["id"], recovered["id"])
 
     def test_transfer_source_ack_token_cannot_bypass_destination_poll(self):
         source_id = self.run_cli("add", REFUNDS)["id"]
@@ -513,10 +525,17 @@ class Replay(unittest.TestCase):
                          {"status": "stale"})
         self.assertEqual(state_b.read_bytes(), before)
 
-        # A fresh destination poll yields a destination-bound token that succeeds.
-        dest_poll = self.poll(root=root_b, env=env_b)
-        self.assertNotEqual(dest_poll["ack"], forged)
-        self.assertEqual(self.run_cli("ack", dest_poll["ack"], root=root_b, env=env_b)["status"],
+        # Even when two different profiles share the exact same watch ID, principal, seen list
+        # and snapshot, profile binding makes their ack tokens distinct and non-transferable.
+        data_b = json.loads(state_b.read_bytes())
+        profile_b, = data_b.keys()
+        data_b[profile_b] = {source_id: data_b[profile_b][dest_id]}
+        state_b.write_text(json.dumps(data_b))
+        self.assertEqual(self.run_cli("ack", source_token, root=root_b, env=env_b, code=1),
+                         {"status": "stale"})
+        same_id_poll = self.poll(root=root_b, env=env_b)
+        self.assertNotEqual(same_id_poll["ack"], source_token)
+        self.assertEqual(self.run_cli("ack", same_id_poll["ack"], root=root_b, env=env_b)["status"],
                          "acknowledged")
         self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
 
@@ -676,6 +695,28 @@ class Replay(unittest.TestCase):
         self.assertEqual(race_path2.read_text(), "concurrently created")
         self.assertEqual([p.name for p in race_dir2.iterdir()], ["refunds.watch.json"])
 
+        # Replacing the staging directory name during fsync cannot publish an unrelated file
+        # or delete that replacement during cleanup (publication uses the pinned 0700 stage_fd).
+        stage_dir = self.home / "stage-drop"
+        stage_dir.mkdir()
+        stage_out = stage_dir / "refunds.watch.json"
+
+        def swap_stage_name(fd):
+            real_fsync(fd)
+            entries = [p for p in stage_dir.iterdir() if p.name.startswith(".watch-export-")]
+            self.assertEqual(len(entries), 1)
+            original_stage = entries[0]
+            shutil.move(str(original_stage), str(self.home / "moved-stage"))
+            original_stage.write_text("unrelated file at stage name")
+
+        with patch.object(watch.os, "fsync", side_effect=swap_stage_name):
+            watch.write_transfer(str(stage_out), valid, self.state.parent)
+        self.assertEqual(json.loads(stage_out.read_text()), valid)
+        unrelated = [p for p in stage_dir.iterdir() if p.name.startswith(".watch-export-")]
+        self.assertEqual(len(unrelated), 1)
+        self.assertEqual(unrelated[0].read_text(), "unrelated file at stage name")
+        self.assertEqual(list((self.home / "moved-stage").iterdir()), [])
+
         transfer = self.home / "valid.watch.json"
         self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
 
@@ -779,6 +820,30 @@ class Replay(unittest.TestCase):
                 self.assertEqual(self.run_cli("import", target_file, "--approve", target_digest,
                                               root=root_b, env=env_b, code=1),
                                  {"status": "unavailable"})
+
+        # Invalid watch IDs (including a leaked reference string) never echo back on poll.
+        data = json.loads(before_b)
+        watches_b, = data.values()
+        watches_b[REFUNDS] = {"principal": "harbor-works", "ref": REFUNDS, "seen": []}
+        state_b.write_text(json.dumps(data))
+        config_b = root_b / "exograph.toml"
+        orig_cfg_b = config_b.read_text()
+        config_b.write_text(orig_cfg_b.replace('["harbor"]', '[]'))
+        leaked_poll = self.run_cli("poll", root=root_b, env=env_b, code=1)
+        self.assertEqual(leaked_poll["status"], "unavailable")
+        self.assertNotIn("harbor", json.dumps(leaked_poll))
+        self.assertNotIn("refund", json.dumps(leaked_poll))
+        self.assertIn({"status": "unavailable"}, leaked_poll["watches"])
+        config_b.write_text(orig_cfg_b)
+
+        # Malformed profile containers (null, false, [], "") fail closed instead of returning empty.
+        for bad_profile in (None, False, [], ""):
+            with self.subTest(bad_profile=bad_profile):
+                raw = json.dumps({profile_b: bad_profile}).encode("utf-8")
+                state_b.write_bytes(raw)
+                self.assertEqual(self.run_cli("poll", root=root_b, env=env_b, code=1),
+                                 {"status": "unavailable"})
+                self.assertEqual(state_b.read_bytes(), raw)
 
         # A symlink or FIFO at local watches.json fails closed immediately without hanging or following.
         state_b.unlink()

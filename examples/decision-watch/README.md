@@ -115,23 +115,29 @@ watch_dest() {
    ```
 
    This resolves the identifier live under the destination scope without editing
-   local state. It reports `action: "add"` for a new watch or `action: "keep"`
-   when the watch already exists locally for the same organisation, and always
-   reports `transfers_ack: false` and `requires_poll: true`.
+   local state. It reports `action: "add"` (`requires_poll: true`) for a new
+   watch or `action: "keep"` (`requires_poll: false`) when the watch already
+   exists locally for the same organisation, and always reports
+   `transfers_ack: false`.
 4. Apply the merge with the preview digest:
 
    ```sh
    watch_dest import refunds.watch.json --approve DIGEST
    ```
 
-   A new watch returns `imported` with an empty acknowledgement list (`seen: []`)
-   and a fresh local `id`. Repeating the import—or importing into a client that
-   already watches and acknowledged a newer revision—returns `unchanged` and
-   leaves the existing local `id` and `seen` list byte-identical.
-5. Run `watch_dest poll` and then `watch_dest ack TOKEN` once you have reviewed
-   the changes. Acknowledgement tokens bind to the destination profile,
-   organisation and watch ID, so a source token cannot be replayed on the
-   destination without polling there first.
+   A new watch returns `imported` (`requires_poll: true`) with an empty
+   acknowledgement list (`seen: []`) and a fresh local `id`. Repeating the
+   import—or importing into a client that already watches and acknowledged a
+   newer revision—returns `unchanged` (`requires_poll: false`) and leaves the
+   existing local `id` and `seen` list byte-identical.
+5. For any newly imported watch (and whenever checking for new corrections on an
+   existing watch), run `watch_dest poll` and then `watch_dest ack TOKEN` once
+   you have reviewed the changes. Importing never transfers acknowledgements.
+   Acknowledgement tokens bind to the destination profile, organisation and
+   watch ID, so a source token cannot be replayed on the destination without
+   polling there first; on an idempotent `unchanged` import, an already-issued
+   destination token for that unchanged local watch remains valid only if the
+   live graph has not changed.
 
 ### Access boundaries and limitations
 
@@ -146,11 +152,13 @@ watch_dest() {
   fields, duplicate JSON keys in transfer or local state files, revoked or
   missing vault access, missing notes or lines, skipped files, offline servers,
   watch limits and damaged or unbound local entries. Older local entries created
-  without a `principal` field fail closed as `unavailable` until removed with
-  `remove ID` and added or imported again. Never treat `unavailable` or
-  `scope_mismatch` as a negative result (`quiet` or `unchanged`). Within an
-  organisation, a revoked vault and a missing line both return `unavailable`
-  with no cached note or vault names leaked.
+  without a `principal` field fail closed as `unavailable` on `poll`, `ack`,
+  `export` and matching `add`/`import` until removed with `remove ID` (an
+  unrelated legacy watch for a different reference does not block recovering a
+  removed watch). Never treat `unavailable` or `scope_mismatch` as a negative
+  result (`quiet` or `unchanged`). Within an organisation, a revoked vault and a
+  missing line both return `unavailable` with no cached note or vault names
+  leaked (malformed watch IDs in local state are omitted from `poll` errors).
 - `stale` (nonzero exit) means `--approve` does not match the definition digest.
   On `import`, `--approve` pins the canonical definition (not whether the watch
   is currently present locally) so repeating the same command stays idempotent;
