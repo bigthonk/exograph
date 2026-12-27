@@ -16,6 +16,7 @@ from cases import (
     ALPHA,
     ARRIVED,
     BARN,
+    BARN_EDIT,
     BARN_HOURS,
     BASE,
     BEFORE,
@@ -34,6 +35,7 @@ from cases import (
     ORG_HOURS,
     PENDING,
     PUBLIC,
+    SHED_EDIT,
     SHED_HOURS,
     TEAM,
     WARM_EDIT,
@@ -694,13 +696,21 @@ class Judge(unittest.TestCase):
                 ("read", "org", "Hours", None),
                 ("read", "org", WARM_EDIT.path, None),
                 ("links", "org", WARM_EDIT.path, "out"),
+                ("links", "org", ALPHA.path, "in"),
+                ("read", "org", OMEGA.path, None),
                 ("links", "org", OMEGA.path, "in"),
                 ("links", "org", MID.path, "in"),
             }),
             (warm_http_samples, "HttpSession", {
                 ("read", None, "Hours", None),
+                ("read", TEAM, SHED_HOURS.path, None),
                 ("links", TEAM, SHED_HOURS.path, "in"),
+                ("read", TEAM, SHED_EDIT.path, None),
+                ("links", TEAM, SHED_EDIT.path, "out"),
+                ("read", BARN, BARN_HOURS.path, None),
                 ("links", BARN, BARN_HOURS.path, "in"),
+                ("read", BARN, BARN_EDIT.path, None),
+                ("links", BARN, BARN_EDIT.path, "out"),
             }),
         ):
             readers = []
@@ -711,7 +721,7 @@ class Judge(unittest.TestCase):
             for reader in readers[1:]:
                 self.assertEqual(len(reader.calls), 4)
                 self.assertEqual(reader.calls, [reader.calls[0]] * 4)
-            self.assertLessEqual(expected, {reader.calls[0] for reader in readers[1:]})
+            self.assertCountEqual(expected, [reader.calls[0] for reader in readers[1:]])
 
     def test_missing_session_and_unenforced_permissions(self):
         class BrokenSession:

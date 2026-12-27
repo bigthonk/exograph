@@ -83,8 +83,9 @@ stale-reverse, ambiguous-title, leaking and cross-vault replies to the judge.
 sequence. It runs `exograph sync` and waits 4.2 seconds before opening the
 readers, past the [three-second threshold](../../rattle/rust/crates/exo_git/src/stamp.rs)
 for reusing unchanged note bodies (#949). At every step a fresh `exograph call`
-process must agree with each MCP tool reply. Both must also match the expected
-graph, including these observations.
+process must agree with each MCP tool reply. The primary reader checks the
+whole graph. Each extra reader checks one query against that same graph.
+Both the warm and fresh answers must meet the following expectations.
 
 - `read` returns the exact note, pointer flags, `superseded_by`, `superseded`
   and validity dates. Title lookup returns the unique note or the exact
