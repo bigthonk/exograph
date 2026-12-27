@@ -1,11 +1,12 @@
-import { useEffect, useId, useMemo, useState, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 
 import type { ApiError } from '../api/client';
 import { useRetryAfter } from '../api/useRetryAfter';
+import { useSession } from '../app/session-context';
 
 import { Button } from '../components/Button';
 import type { NoteView } from '../provenance';
-import { bytes, handoff } from './resume-draft';
+import { bytes, handoff, reread, review } from './resume-draft';
 
 const input = 'rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg';
 
@@ -126,7 +127,9 @@ export function Resume({
         ) : null}
       </div>
       <div id={id} hidden={!open || !ready}>
-        {open !== undefined ? <Editor {...props} ready={ready} onEdited={setEdited} /> : null}
+        {open !== undefined ? (
+          <Editor {...props} ready={ready} active={open && !notNow} onEdited={setEdited} />
+        ) : null}
       </div>
     </div>
   );
@@ -137,34 +140,91 @@ function Editor({
   day,
   historical,
   ready,
+  active,
   onEdited,
-}: Props & { onEdited: (edited: boolean) => void }) {
+}: Props & { active: boolean; onEdited: (edited: boolean) => void }) {
+  const { api, state } = useSession();
   const [limit, setLimit] = useState('4096');
   const [filter, setFilter] = useState('');
-  const [edit, setEdit] = useState<string>();
+  const [edit, setEdit] = useState<{
+    text: string;
+    source: NoteView;
+    citations: ReturnType<typeof handoff>['citations'];
+  }>();
   const edited = edit !== undefined;
   useEffect(() => {
     onEdited(edited);
   }, [onEdited, edited]);
-  const [status, setStatus] = useState('');
   const budget = Number(limit);
   const valid = Number.isInteger(budget) && budget >= 256 && budget <= 65536;
-  const { markdown, report } = useMemo(
+  const { markdown, report, citations } = useMemo(
     () =>
       ready
         ? handoff(note, day, filter, valid ? budget : 0, historical)
-        : { markdown: '', report: '' },
+        : { markdown: '', report: '', citations: [] },
     [note, day, filter, valid, budget, ready, historical],
   );
-  const text = edit ?? markdown;
+  const text = edit?.text ?? markdown;
   const size = bytes(text);
+  const enabled =
+    active && ready && state.status === 'ready' && valid && size <= budget && !!text.trim();
+  // A check and its confirmation belong to this exact draft and reader.
+  const draft = useMemo(
+    () => ({ api, state, enabled, note, day, historical, edit, citations, limit }),
+    [api, state, enabled, note, day, historical, edit, citations, limit],
+  );
+  const [result, setResult] = useState<{
+    draft: typeof draft;
+    checking?: boolean;
+    warning?: ReturnType<typeof review>;
+    message?: string;
+  }>();
+  if (result && result.draft !== draft) setResult(undefined);
+  const [failure, setFailure] = useState<unknown>();
+  const { wait } = useRetryAfter(failure);
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => pending.current?.abort(), [draft]);
 
   async function copy() {
+    if (!enabled || result?.checking || wait) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
+    const warning = result?.warning;
+    setResult({ draft, checking: true, ...(warning && { warning }) });
+    try {
+      const fresh = await reread(api, state.session, note, signal);
+      signal.throwIfAborted();
+      const source = edit?.source ?? note;
+      const checked = review(source, fresh, day, historical, edit?.citations ?? citations);
+      if (
+        warning
+          ? warning.key !== checked.key
+          : fresh.checksum !== source.checksum || checked.changes.length
+      ) {
+        setResult({ draft, warning: checked });
+        return;
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      setFailure(error);
+      setResult({
+        draft,
+        message:
+          'Could not verify this note and your access. Nothing copied. Try again when available.',
+      });
+      return;
+    }
     try {
       await navigator.clipboard.writeText(text);
-      setStatus('Markdown copied.');
+      if (!signal.aborted) setResult({ draft, message: 'Markdown copied.' });
     } catch {
-      setStatus('Clipboard unavailable. Select the Markdown and copy it by hand.');
+      if (!signal.aborted)
+        setResult({
+          draft,
+          message: 'Clipboard unavailable. Select the Markdown and copy it by hand.',
+        });
     }
   }
 
@@ -174,8 +234,12 @@ function Editor({
       <p>
         Review the draft before sharing. Only this note’s observations as of {day} are considered.
         Cited files may have changed. Source contents and session history stay out. Copy edits
-        before leaving Inspector, changing dates or updating the note. A new revision clears the
-        draft.
+        before leaving Inspector, changing dates or using Read again to load a new revision.
+      </p>
+      <p>
+        Copy Markdown rechecks the note and the original draft’s citations, even after edits. It
+        cannot verify new text or follow replacements in other notes. If evidence changes, review
+        your edits and choose Confirm copy to check again and copy the displayed text.
       </p>
       <div className="flex flex-wrap gap-3">
         <label className="flex min-w-0 flex-1 flex-col gap-1">
@@ -186,7 +250,6 @@ function Editor({
             disabled={edit !== undefined}
             onChange={(event) => {
               setFilter(event.target.value);
-              setStatus('');
             }}
           />
         </label>
@@ -200,7 +263,6 @@ function Editor({
             value={limit}
             onChange={(event) => {
               setLimit(event.target.value);
-              setStatus('');
             }}
           />
         </label>
@@ -222,27 +284,43 @@ function Editor({
             rows={12}
             value={text}
             onChange={(event) => {
-              setEdit(event.target.value);
-              setStatus('');
+              setEdit({
+                text: event.target.value,
+                source: edit?.source ?? note,
+                citations: edit?.citations ?? citations,
+              });
             }}
           />
         </label>
       ) : valid ? (
         <p>No eligible observations in this selection or budget.</p>
       ) : null}
+      {result?.warning ? (
+        <div role="alert" className="wrap-anywhere text-fg">
+          The note or its evidence changed. Nothing copied. Check the draft before confirming.
+          {result.warning.changes.length ? (
+            <ul>
+              {result.warning.changes.map((change, index) => (
+                <li key={index}>{change}</li>
+              ))}
+            </ul>
+          ) : (
+            ' No changes found in the cited statements.'
+          )}
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <Button
           variant="primary"
-          disabled={!valid || size > budget || !text.trim()}
+          disabled={!enabled || result?.checking || wait > 0}
           onClick={() => void copy()}
         >
-          Copy Markdown
+          {result?.warning ? 'Confirm copy' : 'Copy Markdown'}
         </Button>
         {edit !== undefined ? (
           <Button
             onClick={() => {
               setEdit(undefined);
-              setStatus('');
             }}
           >
             Reset draft
@@ -252,7 +330,8 @@ function Editor({
           {size} / {limit} bytes {valid && size > budget ? '· Over budget' : ''}
         </span>
       </div>
-      <p role="status">{status}</p>
+      <p role="status">{result?.checking ? 'Checking this note…' : result?.message}</p>
+      {wait > 0 ? <p>Try again in {wait} seconds.</p> : null}
     </section>
   );
 }

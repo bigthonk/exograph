@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
@@ -8,14 +8,27 @@ import '../test/views';
 import type { ReadResult } from '../api/generated';
 import { SessionProvider } from '../app/session';
 import { buildNote } from '../provenance';
-import { NOTE, NOTE_READ, VAULT, noteLoc, obsLine, scriptedClient } from '../provenance/testing';
+import {
+  NOTE,
+  NOTE_READ,
+  VAULT,
+  noteLoc,
+  obsLine,
+  scriptedClient,
+  withSession,
+} from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { bytes, complete, handoff } from './resume-draft';
 import { Resume } from './Resume';
 
-function inspect(read: ReadResult) {
-  const client = scriptedClient(() => read);
+function inspect(read: ReadResult, recheck: () => unknown = () => read) {
+  let first = true;
+  const client = scriptedClient(() => {
+    if (!first) return recheck();
+    first = false;
+    return read;
+  });
   client.session = () => Promise.resolve({ ...SESSION, vaults: { read: [VAULT], write: [] } });
   const router = createMemoryRouter(ROUTES, {
     initialEntries: [`/inspect?vault=${VAULT}&note=${NOTE}&as_of=2026-12-10`],
@@ -59,9 +72,8 @@ it('lets a read-only client edit and copy just the displayed handoff', async () 
   vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
   await user.click(screen.getByRole('button', { name: 'Copy Markdown' }));
   expect(await screen.findByText(/Clipboard unavailable/)).toBeVisible();
-  expect(client.calls).toEqual([
-    { tool: 'read', args: { vault: VAULT, note: NOTE, verbosity: 'detailed' } },
-  ]);
+  const request = { tool: 'read', args: { vault: VAULT, note: NOTE, verbosity: 'detailed' } };
+  expect(client.calls).toEqual([request, request, request]);
   fireEvent.change(screen.getByLabelText('As of date'), { target: { value: '2026-11-10' } });
   await user.click(await screen.findByRole('button', { name: 'Resume' }));
   const past = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Handoff Markdown' });
@@ -71,6 +83,252 @@ it('lets a read-only client edit and copy just the displayed handoff', async () 
 
 const note = buildNote([NOTE_READ]);
 if (!note) throw new Error('Missing fixture note');
+
+const copy = () => screen.getByRole('button', { name: 'Copy Markdown' });
+const confirm = () => screen.getByRole('button', { name: 'Confirm copy' });
+
+function decision(replacement?: string): ReadResult {
+  const checksum = replacement ?? 'original';
+  const loc = (n: number, id: string) => ({ ...noteLoc(n, id), checksum });
+  const valid = { from: '2026-01-01' };
+  return {
+    loc: { vault: VAULT, note: NOTE, checksum },
+    text: [
+      '- [decision] Friday #stated',
+      '- [next] Call Ada #stated',
+      ...(replacement ? [`- [supersedes] ${replacement} [[Launch#^a]] #stated`] : []),
+    ].join('\n'),
+    truncated: false,
+    lines: [
+      obsLine({
+        loc: loc(1, 'a'),
+        category: 'decision',
+        valid,
+        ...(replacement && { superseded_by: [loc(3, 'c')] }),
+      }),
+      obsLine({ loc: loc(2, 'b'), category: 'next', valid }),
+      ...(replacement
+        ? [
+            obsLine({
+              loc: loc(3, 'c'),
+              category: 'supersedes',
+              valid,
+              pointers: [
+                { type: 'supersedes' as const, target: 'Launch', line_id: 'a', resolved: true },
+              ],
+            }),
+          ]
+        : []),
+    ],
+  };
+}
+
+it('rechecks a correction from another session on every confirmation and keeps the exact edit', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  let current = decision();
+  inspect(current, () => current);
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const editor = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown');
+  const edited = editor.value + '🌳';
+  fireEvent.change(editor, { target: { value: edited } });
+  const budget = screen.getByLabelText('Budget in bytes');
+  fireEvent.change(budget, { target: { value: String(bytes(edited)) } });
+  current = decision('Saturday');
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  const warning = await screen.findByRole('alert');
+  expect(warning).toHaveTextContent(/L1 #\^a.*Friday.*L3 #\^c.*Saturday/);
+  expect(warning).not.toHaveTextContent(/Call Ada|#\^b/);
+  expect(editor).toHaveValue(edited);
+  current = decision('Sunday');
+  await user.click(confirm());
+  expect(warning).toHaveTextContent('Sunday');
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  fireEvent.change(budget, { target: { value: String(bytes(edited) - 1) } });
+  expect(copy()).toBeDisabled();
+  fireEvent.change(budget, { target: { value: String(bytes(edited)) } });
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(edited);
+});
+
+it('requires confirmation for a new note revision even when no cited statement changed', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const original = decision();
+  const checksum = 'new-footer';
+  inspect(original, () => ({
+    ...original,
+    loc: { vault: VAULT, note: NOTE, checksum },
+    text: original.text + '\nFooter',
+    lines: original.lines?.map((line) => ({ ...line, loc: { ...line.loc, checksum } })),
+  }));
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const text = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
+  await user.click(copy());
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'No changes found in the cited statements.',
+  );
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(text);
+});
+
+it('keeps the clipboard and draft intact offline or on a partial or foreign read, then retries', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  let answer: unknown;
+  inspect(NOTE_READ, () => answer);
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const editor = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown');
+  const text = editor.value;
+  for (answer of [
+    new Error('offline'),
+    { ...NOTE_READ, truncated: true },
+    { ...NOTE_READ, cut: true },
+    { loc: { vault: VAULT, note: NOTE, checksum: 'new' }, text: NOTE_READ.text, truncated: false },
+    { ...NOTE_READ, loc: noteLoc(1, 'a', 'other') },
+    { ...NOTE_READ, lines: [] },
+  ]) {
+    await user.click(copy());
+    expect(await screen.findByText(/Could not verify/)).toBeVisible();
+    expect(editor).toHaveValue(text);
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  }
+  answer = NOTE_READ;
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe(text);
+});
+
+it('checks all spans of one revision and does not follow a replacement outside this note', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const original = decision();
+  const start = { vault: VAULT, note: NOTE, checksum: 'original' };
+  const pages: ReadResult[] = [
+    {
+      loc: { ...start, lines: [1, 1] },
+      text: '- [decision] Friday #stated',
+      lines: [
+        obsLine({
+          loc: { ...start, lines: [1, 1], line_id: 'a' },
+          category: 'decision',
+          valid: { from: '2026-01-01' },
+          superseded_by: [noteLoc(8, 'x', VAULT, 'outside.md')],
+        }),
+      ],
+      truncated: true,
+      next: [2, 2],
+    },
+    {
+      loc: { ...start, lines: [2, 2] },
+      text: '- [next] Call Ada #stated',
+      lines: original.lines?.slice(1) ?? [],
+      truncated: false,
+    },
+  ];
+  const answers = [
+    ...pages,
+    pages[0],
+    { ...pages[1], loc: { ...start, checksum: 'mixed', lines: [2, 2] } },
+  ];
+  const client = inspect(original, () => answers.shift());
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.click(copy());
+  const warning = await screen.findByRole('alert');
+  expect(warning).toHaveTextContent(/Friday.*Replacement unverified/);
+  expect(warning).not.toHaveTextContent(/outside.md|Call Ada/);
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  expect(client.calls).toHaveLength(3);
+  expect(client.calls.at(-1)).toEqual({
+    tool: 'read',
+    args: { vault: VAULT, note: NOTE, lines: [2, 2], verbosity: 'detailed' },
+  });
+  await user.click(confirm());
+  expect(await screen.findByText(/Could not verify/)).toBeVisible();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it('flags changed anchor evidence separately from an existing unverified replacement', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const reading = (drift: 'none' | 'changed'): ReadResult => ({
+    ...NOTE_READ,
+    lines: (NOTE_READ.lines ?? []).map((line) =>
+      line.anchors.length
+        ? {
+            ...line,
+            anchors: line.anchors.map((pin) => ({ ...pin, drift })),
+            superseded_by: [noteLoc(1, 'x', VAULT, 'outside.md')],
+          }
+        : line,
+    ),
+  });
+  inspect(reading('none'), () => reading('changed'));
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.click(copy());
+  const warning = await screen.findByRole('alert');
+  expect(warning).toHaveTextContent(/L9 #\^7eb7bae91f7a.*Code anchor evidence changed/);
+  expect(warning).not.toHaveTextContent(/outside.md|Replacement evidence/);
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it.each(['switch', 'server access loss', 'reader revoked', 'edit', 'fold'])(
+  'drops a late read after %s',
+  async (change) => {
+    const user = userEvent.setup();
+    await navigator.clipboard.writeText('untouched');
+    let finish!: (read: ReadResult) => void;
+    const pending = new Promise<ReadResult>((resolve) => {
+      finish = resolve;
+    });
+    const client = scriptedClient(() => pending);
+    let session: typeof SESSION = { ...SESSION, vaults: { read: [VAULT], write: [] } };
+    client.session = () => Promise.resolve(session);
+    const access = vi.spyOn(client, 'session');
+    const read = vi.spyOn(client, 'call');
+    const view = (project = note, ready = true) =>
+      withSession(
+        <Resume note={project} day="2026-12-01" historical={false} ready={ready} />,
+        client,
+        {
+          session,
+        },
+      );
+    const { rerender } = render(view());
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await user.click(copy());
+    await waitFor(() => expect(client.calls).toHaveLength(1));
+    expect(access).toHaveBeenCalledTimes(1);
+    expect(access).toHaveBeenCalledBefore(read);
+    const signal = read.mock.calls[0]?.[2]?.signal;
+    expect(signal?.aborted).toBe(false);
+    if (change === 'switch') rerender(view({ ...note, path: 'other.md' }));
+    if (change === 'server access loss') session = SESSION;
+    if (change === 'reader revoked') {
+      rerender(view(note, false));
+      rerender(view());
+    }
+    if (change === 'edit')
+      fireEvent.change(screen.getByLabelText('Handoff Markdown'), { target: { value: 'edited' } });
+    if (change === 'fold') await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await act(async () => {
+      finish(NOTE_READ);
+      await pending;
+    });
+    if (change === 'server access loss') {
+      expect(await screen.findByText(/Could not verify/)).toBeVisible();
+      expect(access).toHaveBeenCalledTimes(2);
+    } else {
+      expect(signal?.aborted).toBe(true);
+      expect(screen.queryByText(/Checking this note/)).toBeNull();
+      expect(access).toHaveBeenCalledTimes(1);
+    }
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  },
+);
 
 it('does not offer a draft on an incomplete read', async () => {
   const user = userEvent.setup();
@@ -84,13 +342,14 @@ it('does not offer a draft on an incomplete read', async () => {
 it('preserves edits through a same-revision retry without showing them while unavailable', async () => {
   const user = userEvent.setup();
   const props = { note, day: '2026-12-01', historical: false };
-  const { rerender } = render(<Resume {...props} ready />);
+  const client = scriptedClient(() => NOTE_READ);
+  const { rerender } = render(withSession(<Resume {...props} ready />, client));
   await user.click(screen.getByRole('button', { name: 'Resume' }));
   fireEvent.change(screen.getByLabelText('Handoff Markdown'), { target: { value: 'edited' } });
-  rerender(<Resume {...props} ready={false} />);
+  rerender(withSession(<Resume {...props} ready={false} />, client));
   expect(screen.getByRole('button', { name: 'Resume' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByLabelText('Handoff Markdown')).toBeNull();
-  rerender(<Resume {...props} ready />);
+  rerender(withSession(<Resume {...props} ready />, client));
   expect(screen.getByLabelText('Handoff Markdown')).toHaveValue('edited');
 });
 
