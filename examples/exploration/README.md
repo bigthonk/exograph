@@ -112,6 +112,8 @@ the same `#stated (YYYY-MM-DD)` suffix with the actual date. After
 checking the result, append a `[closed]` line in the same format with
 the JSON object containing `closed_seq` and `result` from the
 [replay](#replay-a-negative-result). The result names the request ID.
+Use each attempt ID only once across the register, including when
+combining manual closures with recovered trials.
 Use exact finding or copy refs for evidence. Decision and result refs
 can also point to a project entry like
 `- [context] One durable save #stated (2026-03-21)`.
@@ -119,6 +121,54 @@ The [live tests](test_collect.py) build the full sample and exercise
 this sequence. Run the unittest command above with `EXOGRAPH` exported
 as shown to require the live tests. Without that variable, they skip
 when the default debug build is unavailable.
+
+### Recover a retry trial on another machine
+
+The [offline handoff](../../eval/exploration_handoff/README.md) keeps a
+private `trial.json`. Its result ID alone cannot tell a second reader what
+was measured. Before retiring that home, have the person responsible for
+the register verify the trial and review these three entries for sharing
+in the **same** authorized vault. Keep the private plan and approval local.
+Use the dated, single-line Markdown convention above. The collector only
+reads the entries.
+
+1. Record the scheduled v1 request in `history.md` as `[request]`. Keep its
+   ID. For the published sample, resolve `a1`, `b1` and `c1` in
+   `evidence_refs` to the exact Quill, Atlas and Loft lines after checking
+   each against the plan's project, sequence, trigger and symptom. Keep
+   the full vault, path and line ID of this request as `request_ref`.
+2. In a selected project note such as `Atlas.md`, add a `[receipt]` with
+   the JSON produced by `json.dumps({"request_ref": request_ref, "attempt":
+   trial["attempt"]})`, where `trial` is the parsed private record. Keep
+   this new line's full reference as `receipt_ref`. The attempt holds the
+   executor's `id`, opaque `ref`, `counts` and `error`. A measurement has
+   three counts (null where missing) and a null error. Failed or
+   interrupted attempts have null counts and an error message. Review
+   errors and limitations for the intended readers too.
+3. Once verified, append a `[closed]` entry in `history.md` using
+   `json.dumps({"closed_seq": 9, "receipt_ref": receipt_ref, "result":
+   trial["result"]})`. Use the actual closure sequence in your register.
+   Nine follows the eight events in the sample.
+
+On the second machine, sync the shared notes and run the same
+`collect.py` command above with the new root and reader. This receipt
+format uses the [investigation example](../investigations/investigate.py)
+on Linux. It checks the one-attempt retry rules and recomputes the v1
+result from the recorded attempt. In `prior`, `result_refs` cites the
+readable receipt. `recovery` gives the request and closure lines, original
+result ID and counts. For example, `[1, 2, 2]` supports a duplicate
+surviving rebuild. `[1, 1, 1]` refutes it for this fixture. Neither a new
+question wording nor a linked copy spends another attempt. A fresh
+independent failure after closure can justify a new proposal. Review its
+new evidence and seek separate approval.
+
+No local state is needed. A scope-only register explicitly reports no
+requests. A request alone stays pending. An orphan receipt, unavailable
+line, or mismatch stops the report as incomplete. Keep the work on hold
+and reconcile the record. The [two-home tests](test_recovery.py) cover
+these cases. This cannot recover an unshared trial, detect deletion of
+all traces, authenticate the writer or restore the executor's reservation.
+Do not rerun the handoff with an empty state directory to recover it.
 
 ### Limits of collection
 
@@ -143,7 +193,8 @@ when the default debug build is unavailable.
   a hypothesis. The skipped-file count in `status` covers all readable
   vaults. Even a skip elsewhere stops collection because that count
   cannot rule out a missing correction here.
-- This narrow format takes direct dated statements and explicit copies.
+- This narrow format takes direct dated statements, including retry
+  receipts, and explicit copies.
   A date after today on the local machine stops collection.
   It does not interpret prose, author stamps, sources, code anchors or
   effective intervals. Handwritten statements without evidence can
@@ -182,8 +233,11 @@ when the default debug build is unavailable.
   observations and closures, including when backfilling old records.
   Only an original failure observed strictly after the latest closure
   reopens the question. A later success alone does not, even after a
-  supported result. Keep trial outputs in `result_refs` with their original
-  identities. The selector excludes them and their copies from discovery.
+  supported result. In manual snapshots, keep trial outputs in
+  `result_refs` with their original identities. For recovered trials
+  the collector uses the shared receipt line here and preserves the
+  executor's ID in `recovery.result_ref`. The selector excludes trial
+  outputs and their copies from discovery.
   A result that lists its own request's inputs as outputs makes the
   snapshot incomplete. A trial record can describe a timeout even when
   neither expected outcome was observed.

@@ -15,6 +15,8 @@ if __name__ == "__main__":
 import explore
 from explore import require
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "investigations"))
+
 
 def checked(value):
     """Cuts can occur at any level, including inside a link or observation."""
@@ -96,10 +98,33 @@ def check_links(call, vault, paths, locations, copies):
         require(not expected)
 
 
-def history(entries, projects):
+def recover(request, request_ref, receipt, result):
+    """Check the disposable retry handoff without opening its private ledger."""
+    import investigate
+
+    require(set(receipt) == {"request_ref", "attempt"} and receipt["request_ref"] == request_ref)
+    require(request["test_id"] == investigate.TEST and request["decision_refs"] == [])
+    require(request["outcome_rules"] == investigate.PLAN["outcome_rules"])
+    require(explore.count(request["max_attempts"]) == 1)
+    explore.text(request["question"])
+    require(len(explore.strings(request["hypotheses"])) == len(request["hypotheses"]) == 2)
+    attempt = receipt["attempt"]
+    require(set(attempt) == {"id", "ref", "counts", "error"})
+    for key in ("id", "ref"):
+        require(re.fullmatch(r"[a-f0-9]{32}", attempt[key]))
+    if attempt["error"] is not None:
+        require(attempt["counts"] is None)
+        explore.text(attempt["error"])
+    expected = investigate.result(request, attempt)
+    require(investigate.canonical(result) == investigate.canonical(expected))
+    return dict(request_ref=request_ref, result_ref=attempt["ref"], counts=attempt["counts"])
+
+
+def history(entries, projects, receipts):
     """An explicit scope entry distinguishes an empty register from missing history."""
-    requests = {}
-    for i, (_, kind, data, pointers) in enumerate(entries):
+    requests, request_refs = {}, {}
+    attempts, outputs, used = set(), set(), set()
+    for i, (loc, kind, data, pointers) in enumerate(entries):
         require(pointers == [])
         if i == 0:
             require(kind == "scope" and sorted(data.split()) == sorted(projects))
@@ -108,11 +133,28 @@ def history(entries, projects):
         if kind == "request":
             require(item["id"] not in requests)
             requests[item["id"]] = {"request": item}
+            request_refs[item["id"]] = reference(loc)
+            continue
+        require(kind == "closed")
+        result = item["result"]
+        key = result["request_id"]
+        entry = requests[key]
+        require("result" not in entry and result["attempt_id"] not in attempts)
+        attempts.add(result["attempt_id"])
+        if "receipt_ref" in item:
+            ref = item.pop("receipt_ref")
+            verified = recover(entry["request"], request_refs[key], receipts[ref], result)
+            require(verified["result_ref"] not in outputs)
+            outputs.add(verified["result_ref"])
+            used.add(ref)
+            entry["recovery"] = dict(verified, closed_ref=reference(loc))
+            # Only the shared line is readable here. The executor ID is opaque.
+            result["result_refs"] = [ref]
         else:
-            require(kind == "closed" and set(item) == {"closed_seq", "result"})
-            entry = requests[item["result"]["request_id"]]
-            require("result" not in entry)
-            entry.update(item)
+            require(receipts.keys().isdisjoint(result["result_refs"]))
+        require(set(item) == {"closed_seq", "result"})
+        entry.update(item)
+    require(used == receipts.keys())
     return list(requests.values())
 
 
@@ -124,7 +166,7 @@ def _snapshot(call, vault, chain, policy):
     require(status["vault"]["skipped"] == {"oversize": 0, "unreadable": 0})
     projects = policy["projects"]
     revision, register = read_note(call, vault, "history")
-    prior = history(register, projects)
+    receipts = {}
     revisions = [revision]
     records, context, locations, copies = [], [], {}, {}
     for project in projects:
@@ -143,6 +185,10 @@ def _snapshot(call, vault, chain, policy):
                 require(data == f"repeats [[{target}]]")
                 copies[ref] = f"{vault}/{target}"
                 records.append(dict(ref=ref, repeats=copies[ref]))
+            elif kind == "receipt":
+                require(pointers == [])
+                receipts[ref] = json.loads(data, object_pairs_hook=explore.unique_object)
+                context.append(ref)
             elif kind == "context":
                 require(pointers == [] and data.strip())
                 context.append(ref)
@@ -154,6 +200,7 @@ def _snapshot(call, vault, chain, policy):
                                     trigger=trigger, symptom=symptom))
     paths = [f"exploration/{p}.md" for p in ["history", *projects]]
     check_links(call, vault, paths, locations, copies)
+    prior = history(register, projects, receipts)
     refs = [row["ref"] for row in records]
     return revisions, dict(policy=policy, complete=True, records=records, history=prior,
                            readable_refs=refs, readable_context_refs=context + refs)
@@ -170,9 +217,15 @@ def collect(call, vault, chain, policy, *, allow_cross_project=False):
         require(re.fullmatch(r"org|(?:person|agent|team)/[a-z0-9][a-z0-9-]*", vault))
         revisions, data = _snapshot(call, vault, chain, policy)
         require(_snapshot(call, vault, chain, policy) == (revisions, data))
-        return explore.propose(data)
+        report = explore.propose(data)
+        recovered = {entry["request"]["id"]: entry["recovery"]
+                     for entry in data["history"] if "recovery" in entry}
+        for item in report["prior"]:
+            if item["request_id"] in recovered:
+                item["recovery"] = recovered[item["request_id"]]
+        return report
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError,
-            OSError, subprocess.SubprocessError):
+            ImportError, OSError, subprocess.SubprocessError):
         return explore.propose({"complete": False})
 
 
