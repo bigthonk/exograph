@@ -7,6 +7,7 @@ nothing about whether the text supports the agent's claim.** Two conflicting
 observations can both pass. Use [`--support`](#check-a-code-quotation) separately
 to check a specific symbol and quotation against a code anchor. After a
 move, [compare the surrounding condition too](#compare-a-reviewed-move).
+For a decision with several pins, [check them together](#check-every-reviewed-pin).
 
 ## From an agent answer
 
@@ -228,6 +229,69 @@ and the tool's byte cap. Missing, refused, clipped or cut reads withhold
 that side's anchor and coordinates and return `incomplete`. Protect the
 command line and output like the source. No search, fallback to head,
 control-flow analysis or decision about correctness takes place.
+
+## Check every reviewed pin
+
+Run the observation check first. Follow the [review steps above](#compare-a-reviewed-move)
+for **each** pin. In the trusted job, put every premise in a local JSON array.
+Keep the original predicate intact. Set `repo` to the exact configured ID
+and `reviewed_candidate` to the complete pin you reviewed, even for an
+unchanged path. Both pins must resolve to that repository. Use one reviewed
+commit per repository. Different repositories can be at different revisions.
+
+For example, does the [webhook retry](../../eval/drift_review.md) still
+wait 30 seconds between attempts? Save the two checks below as `decision.json`
+for the [offline sample](../../examples/drift-review/README.md) at `doubled`.
+
+```json
+[
+  {
+    "repo": "example.test/juniper/webhooks",
+    "original": {
+      "anchor": "code://example.test/juniper/webhooks/retry.py#deliver@d4766c6a894fea84c36f78a5288e369542cdf78d",
+      "symbol": "deliver",
+      "quote": "            sleep(retry_delay(attempt))",
+      "condition": "        if attempt < ATTEMPTS:"
+    },
+    "reviewed_candidate": "code://example.test/juniper/webhooks/retry.py#deliver@f70b2196e42f9d4929242d6da20b4a80449b0650"
+  },
+  {
+    "repo": "example.test/juniper/webhooks",
+    "original": {
+      "anchor": "code://example.test/juniper/webhooks/retry.py#retry_delay@d4766c6a894fea84c36f78a5288e369542cdf78d",
+      "symbol": "retry_delay",
+      "quote": "    return 30",
+      "condition": "def retry_delay(attempt):"
+    },
+    "reviewed_candidate": "code://example.test/juniper/webhooks/retry.py#retry_delay@f70b2196e42f9d4929242d6da20b4a80449b0650"
+  }
+]
+```
+
+```sh
+python3 scripts/verify-citations/verify.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:ines --reviewed-batch < decision.json > verdict.json || exit 1
+```
+
+Here the call and guard still match, but the wait calculation changed.
+The verifier exits 1 with `matched: 1`, `partial: true` and `ok: false`.
+In `results`, premise 2 has a matched `before` and a mismatch in
+`after.quote`. Results follow manifest order, numbered from 1. Each has
+its own `ok` and the same two sides as a single comparison. Missing or
+refused reads give `incomplete` and withhold the affected location.
+If nothing matches, inspect both sides for each premise to distinguish
+missing evidence from a failed predicate.
+
+Only a match on both sides of **every** premise gives exit 0. All other
+valid batches exit 1. Malformed input exits 2 before any reads. Supply
+1–16 entries, at most 64 KiB, with exactly the fields shown. The manifest
+cannot set commands, identity or root. Keep the same caller chain and
+protect both files like the source. Allow up to four reads per premise.
+
+The verifier checks the supplied pins only. It cannot detect omitted
+premises, establish semantic support or tell whether a newer head exists.
+Compare the manifest with the decision and the current commits in the
+trusted job. Repeat the review if a revision or grant changes.
 
 ## Offline shell job
 
