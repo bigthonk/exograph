@@ -3,7 +3,9 @@
 Use `exograph reconcile-append` in the distributed Cargo binary around the
 [existing read, approve, append and verify workflow](../../../../../examples/memory-workflow/WORKFLOW.md).
 It answers the [interrupted write question](../../../../../eval/interrupted_writes/)
-for **one observation on an existing local note**. It cannot send or retry a write.
+for **one append of 1 to 50 observations on an existing local note**.
+Keep the observations together in their approved order throughout recovery.
+The command cannot send or retry a write.
 Use it only with permission for local recovery. Check the active launch
 and compare the initial status as described in that workflow. A refusal,
 a tool error or a hosted session is never a reason to switch to local access.
@@ -19,12 +21,14 @@ a tool error or a hosted session is never a reason to switch to local access.
      "vault": "person/alice",
      "note": "projects/bridge.md",
      "expected_checksum": "CHECKSUM",
-     "observations": [{
-       "category": "decision",
-       "text": "Use oak",
-       "provenance": "stated",
-       "unsourced": "Synthetic design review"
-     }]
+     "observations": [
+       {"category": "decision", "text": "Use oak", "provenance": "stated",
+        "unsourced": "Synthetic design review"},
+       {"category": "rule", "text": "Keep dry", "provenance": "stated",
+        "unsourced": "Synthetic design review"},
+       {"category": "decision", "text": "Inspect tomorrow", "provenance": "stated",
+        "unsourced": "Synthetic design review"}
+     ]
    }
    ```
 
@@ -52,9 +56,14 @@ a tool error or a hosted session is never a reason to switch to local access.
 
 | JSON `status` | What you can conclude |
 | --- | --- |
-| `matched` | One new observation matches the words, evidence, dates and full author. Verify `line`, `line_id` and `write_id` in the target. Do not repeat it. |
+| `matched` | One new write matches every observation, including the words, evidence, dates and full author. Verify its `write_id` and each line in the target. Do not repeat any part of it. |
 | `unchanged` | The original checksum and all prior line and write IDs still agree. The request could still be in flight. Keep the original checksum and review before deciding what to do. |
 | `unresolved` | Stop for review. This exits 1, with a reason on stderr. Missing data, lost access, unknown attribution, changed history and competing matches cannot establish a result. |
+
+For a batch, `matched` returns one `write_id` and a `written` array of
+`{"line": number, "line_id": string}` entries in request order, just like the
+append receipt. Read back each line with detailed verbosity. For a single
+observation, `line` and `line_id` remain at the top level.
 
 An invalid command line prints usage and exits 2. If capture fails after
 creating a file (for example, the disk filled up), discard that file. Use
@@ -72,11 +81,17 @@ It does not authenticate to a hosted service.
 
 The comparison needs an uncut detailed read (up to 2,000 lines and the
 tool's JSON size limit) and append-only history. Request JSON is limited
-to 256 KiB. Creation, relations, multiple observations and per-call `model`
+to 256 KiB. Creation, relations and per-call `model`
 are unsupported. Capture does not validate whether a write would succeed.
-An earlier identical observation can have the same line ID. Only a distinct
-new write ID with one observation qualifies. An unrelated multi-observation
-write does not rule out a match. Another session with the same author can send an
+
+An earlier identical batch can have the same line IDs. Only a distinct
+new write ID covering exactly the ordered batch qualifies. Partial, reordered,
+split or competing batches require review. The batch must be the first new
+write against the captured revision. Later unrelated observation appends are
+fine, but changes elsewhere in the note can prevent verification. The original
+single-observation check still searches all new lines for a unique match.
+
+Another session with the same author can send an
 identical request, and manual edits or restores can break attribution.
 The command identifies what the tools show now. It cannot prove delivery
 of a particular network request or recover a deleted write.
