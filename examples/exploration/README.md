@@ -34,8 +34,9 @@ hypothesis in that test only. A single save cannot prove a display bug.
    [source lineage](../source-lineage/README.md) of apparent repeats.
    Bring in the pending requests and checked results for the same reader
    and patterns. Never combine readers' views.
-2. Prepare a snapshot like the sample. This is a manual adapter. The
-   server enforces access, and the example trusts the supplied scope,
+2. [Collect from one vault](#collect-from-one-vault) or prepare a snapshot
+   like the sample by hand. The server enforces access. For a manual
+   snapshot the example trusts the supplied scope,
    labels, sequence numbers and history. Keep inputs and reports in that
    audience. Use stable opaque references you can resolve back to the
    observations. Supply only readable records. Set `complete` to false
@@ -46,13 +47,104 @@ hypothesis in that test only. A single save cannot prove a display bug.
    [Factory issue 110](https://github.com/bigthonk/factory/issues/110)
    and the observation names `single_save` and `duplicate_save` proposed
    in [Factory PR 118](https://github.com/bigthonk/factory/pull/118).
-   Rename and restart are local proposals
-   with no assumed executor. The program reads stdin and prints JSON.
-   It never runs a test, opens an issue or writes to memory.
+   Rename and restart are local proposals with no assumed executor.
+   Both commands print JSON. Neither runs a test, opens an issue or
+   writes to memory.
 4. Retain the full request in `history` when scheduled. After separately
    verifying a result, attach it to that entry and keep the original
    evidence and limitations. Include the updated history on every run.
    The report's `prior` is a summary and cannot replace that history.
+
+## Collect from one vault
+
+For a team keeping the labeled observations below, run the collector at
+step 2 on a stable, synced local root. Use your own identity. Repeat
+`--for` in chain order when acting for someone. Local identities are
+asserted, so use this only where you already have access. The example
+uses the portable binary's [one-shot calls](../../docs/CONTRACT.md#3-the-eight-mcp-tools)
+and never opens the vault files itself.
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+export EXOGRAPH=rattle/rust/target/debug/exograph
+python3 -I examples/exploration/collect.py --binary "$EXOGRAPH" \
+  --root "$ROOT" --as person:alex --vault org \
+  --project Quill --project Atlas --project Loft --allow-cross-project \
+  --topic writes --topic search --minutes 10 --limit 3 --per-topic 1
+```
+
+Use one dedicated set of notes per vault. These are plain Markdown
+conventions for this example. Each note starts with the filename stem
+as its heading. Use one entry per line, as in `exploration/Quill.md`.
+
+```md
+# Quill
+
+- [project] Quill #stated (2026-03-20)
+- [finding] 1 retry_after_ack_loss duplicate_save #stated (2026-03-20)
+```
+
+The project marker is required even for a project with no findings.
+A finding gives the shared sequence number, trigger and symptom.
+The request cites this one as `org/exploration/Quill.md#^d01356a04e09`.
+For a **copy**, use an explicit line pointer in the same vault. For
+example, Atlas could carry this line after its project marker.
+
+```md
+- [endorsed] repeats [[exploration/Quill.md#^d01356a04e09]] #stated (2026-03-20)
+```
+
+Keep a shared register at `exploration/history.md`. With no requests
+yet, its entire contents for the sample are
+
+```md
+# history
+
+- [scope] Quill Atlas Loft #stated (2026-03-20)
+```
+
+The selected projects must match that set exactly. Multiple projects
+also require `--allow-cross-project`. The flag cannot grant vault access.
+When someone schedules a question, append a line with category
+`[request]` and the complete request as single-line JSON, followed by
+the same `#stated (YYYY-MM-DD)` suffix with the actual date. After
+checking the result, append a `[closed]` line in the same format with
+the JSON object containing `closed_seq` and `result` from the
+[replay](#replay-a-negative-result). The result names the request ID.
+Use exact finding or copy refs for evidence. Decision and result refs
+can also point to a project entry like
+`- [context] One durable save #stated (2026-03-21)`.
+The [live tests](test_collect.py) build the full sample and exercise
+this sequence. Run the unittest command above after building the binary.
+The live tests skip if it is unavailable.
+
+### Limits of collection
+
+- Two passes check the caller's `status`, search each exact path,
+  compare every hit to a detailed `read` and check copy edges both
+  ways with `links`. The collector checks note checksums and line IDs
+  against the text. The two passes must agree. There is no atomic
+  snapshot across calls. Recheck before scheduling.
+- Select one to eight distinct project names of up to 64 ASCII letters,
+  digits, underscores or hyphens, starting with a letter or digit.
+  `history` is reserved. Each note must fit one read of 200 lines,
+  one search of 100 hits and one page of 100 relations. That allows
+  at most 56 calls with a ten-second timeout each.
+- Missing history, a skipped file, a cut or unfinished reply, an
+  unresolved copy, a revision mismatch or **any supersession** of
+  a collected line stops the whole report with `coverage: incomplete`
+  and exit 1. This includes a correction in a different note. Review
+  the correction and reconcile the inputs before asking again. Other
+  relations, including disputes, also stop collection. A complete
+  empty report means no question qualified. Neither outcome refutes
+  a hypothesis.
+- This narrow format takes direct dated statements and explicit copies.
+  It does not interpret prose, author stamps, sources, code anchors or
+  effective intervals. Handwritten statements without evidence can
+  appear as defects in `status`. Check origin and authorization separately.
+  The collector cannot detect an unmarked copy, an unrecorded or deleted
+  trial, or an incorrect event order. Keep the register complete and
+  retain prior evidence. Use the manual workflow for other note formats.
 
 ## Snapshot rules
 
