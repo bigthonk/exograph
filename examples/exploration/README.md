@@ -58,7 +58,8 @@ hypothesis in that test only. A single save cannot prove a display bug.
 ## Collect from one vault
 
 For a team keeping the labeled observations below, run the collector at
-step 2 on a stable, synced local root. Use your own identity. Repeat
+step 2 on a stable, synced local root. Set `ROOT` to that root's directory
+and replace `person:alex` with your own identity. Repeat
 `--for` in chain order when acting for someone. Local identities are
 asserted, so use this only where you already have access. The example
 uses the portable binary's [one-shot calls](../../docs/CONTRACT.md#3-the-eight-mcp-tools)
@@ -115,8 +116,9 @@ Use exact finding or copy refs for evidence. Decision and result refs
 can also point to a project entry like
 `- [context] One durable save #stated (2026-03-21)`.
 The [live tests](test_collect.py) build the full sample and exercise
-this sequence. Run the unittest command above after building the binary.
-The live tests skip if it is unavailable.
+this sequence. Run the unittest command above with `EXOGRAPH` exported
+as shown to require the live tests. Without that variable, they skip
+when the default debug build is unavailable.
 
 ### Limits of collection
 
@@ -129,7 +131,8 @@ The live tests skip if it is unavailable.
   digits, underscores or hyphens, starting with a letter or digit.
   `history` is reserved. Each note must fit one read of 200 lines,
   one search of 100 hits and one page of 100 relations. That allows
-  at most 56 calls with a ten-second timeout each.
+  at most 56 calls with a ten-second timeout each. A failed command also
+  prints a diagnostic on stderr without quoting its arguments or output.
 - Missing history, a skipped file, a cut or unfinished reply, an
   unresolved copy, a revision mismatch or **any supersession** of
   a collected line stops the whole report with `coverage: incomplete`
@@ -137,8 +140,11 @@ The live tests skip if it is unavailable.
   the correction and reconcile the inputs before asking again. Other
   relations, including disputes, also stop collection. A complete
   empty report means no question qualified. Neither outcome refutes
-  a hypothesis.
+  a hypothesis. The skipped-file count in `status` covers all readable
+  vaults. Even a skip elsewhere stops collection because that count
+  cannot rule out a missing correction here.
 - This narrow format takes direct dated statements and explicit copies.
+  A date after today on the local machine stops collection.
   It does not interpret prose, author stamps, sources, code anchors or
   effective intervals. Handwritten statements without evidence can
   appear as defects in `status`. Check origin and authorization separately.

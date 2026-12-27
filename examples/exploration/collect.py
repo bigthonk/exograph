@@ -86,6 +86,7 @@ def check_links(call, vault, paths, locations, copies):
                                             kind=["relation"], depth=1, limit=100)))
         require(isinstance(reply["vaults"], list) and vault in reply["vaults"])
         require(reply["more"] is False and "cursor" not in reply)
+        # Ungrouped replies must include the list even when empty (eval/mcp.py).
         require(isinstance(reply["edges"], list))
         for edge in reply["edges"]:
             require(edge["kind"] == "relation" and edge["name"] == "endorses" and edge["depth"] == 1)
@@ -194,8 +195,12 @@ def main():
         command.extend(["--for", identity])
 
     def call(tool, params):
-        run = subprocess.run([*command, tool, json.dumps(params)], stdin=subprocess.DEVNULL,
-                             capture_output=True, timeout=10, check=True)
+        try:
+            run = subprocess.run([*command, tool, json.dumps(params)], stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=10, check=True)
+        except (OSError, subprocess.SubprocessError):
+            print(f"Exograph {tool} failed. Check the binary, root and caller.", file=sys.stderr)
+            raise
         return json.loads(run.stdout, object_pairs_hook=explore.unique_object)
 
     policy = dict(projects=args.project, topics=args.topic, minutes=args.minutes,

@@ -24,7 +24,8 @@ class Vault:
         self.root = root
         self.env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root))
         (root / "exograph.toml").write_text(
-            'schema = 2\norganisation = "city"\n[people.alex]\n[people.bob]\n',
+            'schema = 2\norganisation = "city"\n[people.alex]\n[people.bob]\n'
+            '[agents.scout]\nowner = "person:alex"\n[agents.reader]\nowner = "person:alex"\n',
             encoding="utf-8")
         self.directory = root / "vaults/org/exploration"
         self.directory.mkdir(parents=True)
@@ -32,10 +33,10 @@ class Vault:
         for project in projects:
             self.add(project, "project", project)
 
-    def add(self, name, category, data):
+    def add(self, name, category, data, day="2026-03-20"):
         if isinstance(data, dict):
             data = json.dumps(data)
-        line = f"[{category}] {data} #stated (2026-03-20)"
+        line = f"[{category}] {data} #stated ({day})"
         path = self.directory / (name + ".md")
         if not path.exists():
             path.write_text(f"# {name}\n\n", encoding="utf-8")
@@ -50,9 +51,17 @@ class Vault:
         subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"],
                        env=self.env, capture_output=True, timeout=30, check=True)
 
-    def cli(self, projects, *extra, vault="org"):
+    def call(self, tool, args):
+        if tool not in ("status", "search", "read", "links"):
+            raise AssertionError(tool)
+        run = subprocess.run([BINARY, "call", "--root", self.root, "--as",
+                              "person:alex", tool, json.dumps(args)], check=True,
+                             env=self.env, capture_output=True, timeout=10)
+        return json.loads(run.stdout)
+
+    def cli(self, projects, *extra, vault="org", actor="person:alex"):
         command = [sys.executable, "-I", "-B", str(HERE / "collect.py"),
-                   "--binary", str(BINARY), "--root", str(self.root), "--as", "person:alex",
+                   "--binary", str(BINARY), "--root", str(self.root), "--as", actor,
                    "--vault", vault, "--minutes", "10", "--topic", "writes", "--topic", "search"]
         for project in projects:
             command.extend(["--project", project])
@@ -64,6 +73,19 @@ class Vault:
 
 
 class Permission(unittest.TestCase):
+    def test_missing_binary_has_a_safe_diagnostic(self):
+        with tempfile.TemporaryDirectory() as home:
+            missing = str(Path(home) / "absent")
+            run = subprocess.run([sys.executable, "-I", "-B", str(HERE / "collect.py"),
+                                  "--binary", missing, "--root", home, "--as", "person:alex",
+                                  "--vault", "org", "--project", "Solo", "--topic", "writes",
+                                  "--minutes", "10"], env={"HOME": home}, capture_output=True,
+                                 text=True, timeout=10)
+            self.assertEqual(run.returncode, 1)
+            self.assertEqual(json.loads(run.stdout), INCOMPLETE)
+            self.assertIn("Exograph status failed", run.stderr)
+            self.assertNotIn(home, run.stderr)
+
     def test_no_calls_before_scope_and_permission(self):
         def forbidden(*_):
             self.fail("called a tool")
@@ -77,7 +99,8 @@ class Permission(unittest.TestCase):
                                              allow_cross_project=allow), INCOMPLETE)
 
 
-@unittest.skipUnless(shutil.which(str(BINARY)), "build the portable binary or set EXOGRAPH")
+@unittest.skipUnless("EXOGRAPH" in os.environ or shutil.which(str(BINARY)),
+                     "build the portable binary or set EXOGRAPH")
 class Live(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -105,6 +128,9 @@ class Live(unittest.TestCase):
     def test_sample_rebuild_and_withdrawal_in_another_note(self):
         expected = explore.propose(self.data)
         self.assertEqual(self.run_live(), expected)
+        self.assertEqual(self.refs["a1"], "org/exploration/Quill.md#^d01356a04e09")
+        _, actual = collect._snapshot(self.vault.call, "org", ["person:alex"], self.data["policy"])
+        self.assertCountEqual(actual["records"], self.data["records"])
         shutil.rmtree(self.vault.root / "index")
         self.assertEqual(self.run_live(), expected)
         # The correction need not mention the pattern, or be in a project file.
@@ -144,16 +170,33 @@ class Live(unittest.TestCase):
         (self.vault.directory / "history.md").unlink()
         self.assertEqual(self.run_live(), INCOMPLETE)
 
+    def test_delegated_access_and_private_vault(self):
+        private = self.vault.root / "vaults/person/alex/exploration"
+        private.parent.mkdir(parents=True)
+        self.vault.directory.rename(private)
+        self.vault.sync()
+        report = self.vault.cli(self.projects, "--allow-cross-project", "--for", "person:alex",
+                                "--for", "agent:scout", actor="agent:reader", vault="person/alex")
+        expected = json.loads(json.dumps(self.data).replace("org/", "person/alex/"))
+        self.assertEqual(report, explore.propose(expected))
+        self.assertEqual(self.vault.cli(self.projects, "--allow-cross-project", actor="person:bob",
+                                        vault="person/alex"), INCOMPLETE)
+
+    def test_dispute_and_future_statement(self):
+        self.vault.add("review", "contradiction",
+                       f"Disputed [[Quill#^{self.refs['a1'].split('^')[1]}]]")
+        self.assertEqual(self.run_live(), INCOMPLETE)
+        (self.vault.directory / "review.md").unlink()
+        self.assertEqual(self.run_live(), explore.propose(self.data))
+        self.vault.add("Loft", "finding", "9 restart missing_save", day="9999-12-31")
+        self.assertEqual(self.run_live(), INCOMPLETE)
+
     def test_incomplete_traversal_and_revision_conflicts(self):
         self.vault.sync()
         answers = []
 
         def record(tool, args):
-            self.assertIn(tool, ("status", "search", "read", "links"))
-            run = subprocess.run([BINARY, "call", "--root", self.vault.root, "--as",
-                                  "person:alex", tool, json.dumps(args)], check=True,
-                                 env=self.vault.env, capture_output=True, timeout=10)
-            body = json.loads(run.stdout)
+            body = self.vault.call(tool, args)
             answers.append((tool, args, body))
             return body
 
@@ -177,6 +220,7 @@ class Live(unittest.TestCase):
                 ("read", "Quill", lambda b: b.update(text=b["text"] + "\n")),
                 ("read", "Loft", lambda b: b.update(superseded=[{"line": 4}])),
                 ("links", "Atlas", lambda b: b.update(more=True)),
+                ("links", "history", lambda b: b.pop("edges")),
                 ("links", "Atlas", lambda b: b["edges"].clear()),
                 ("links", "Quill", lambda b: b["edges"][0]["to"].update(checksum="other")),
                 ("links", "Quill", lambda b: b["edges"][0]["from"].update(vault="person:bob"))]:
@@ -225,7 +269,7 @@ class Live(unittest.TestCase):
         root = self.vault.root / "lift"
         root.mkdir()
         vault = Vault(root, projects)
-        refs = {}
+        refs, records = {}, []
         for window in story["windows"]:
             for source in window["sources"]:
                 if source not in sources:
@@ -233,11 +277,20 @@ class Live(unittest.TestCase):
                 name = projects[len(refs)]
                 if "repeats" in source:
                     ref = vault.repeat(name, refs[source["repeats"]])
+                    records.append(dict(ref=ref, repeats=refs[source["repeats"]]))
                 else:
                     ref = vault.add(name, "finding", f"{len(refs)} rename stale_hit")
+                    records.append(dict(ref=ref, project=name, seq=len(refs),
+                                        trigger="rename", symptom="stale_hit"))
                 refs[source["title"]] = ref
             vault.sync()
             report = vault.cli(projects, "--allow-cross-project")
+            policy = dict(self.data["policy"], projects=projects)
+            _, actual = collect._snapshot(vault.call, "org", ["person:alex"], policy)
+            self.assertCountEqual(actual["records"], records)
+            self.assertEqual(report, explore.propose(dict(complete=True, policy=policy,
+                                                         records=records, history=[],
+                                                         readable_refs=list(refs.values()))))
             self.assertEqual(report["coverage"], "complete")
             expected = story["expected"][window["cutoff"]]["lift"]
             self.assertEqual(len(refs), expected["reports"])
