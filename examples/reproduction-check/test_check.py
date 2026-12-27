@@ -37,6 +37,9 @@ class Reproduction(unittest.TestCase):
                 other = dict(record=changed, loc={"note": "other.md"})
                 claims = check.group([first, other], [])
                 self.assertEqual(claims[RETRY]["conflicting_runs"], ["append"])
+                omitted = dict(row)
+                del omitted[field]
+                self.assertNotEqual(check.measurement(row), check.measurement(omitted))
                 pair = check.explain(claims, RETRY, "append", "append")
                 self.assertEqual(pair["status"], "unavailable")
                 changed.update(run="second", result="1")
@@ -45,7 +48,10 @@ class Reproduction(unittest.TestCase):
                                  ["single", "single"])
                 pair = check.explain(claims, RETRY, "append", "second")
                 self.assertEqual(pair["differences"], {field: dict(left=row[field], right="other")})
-                self.assertEqual(pair["rerun"]["change_only"], field)
+                self.assertEqual(pair["rerun"], dict(baseline="append", change_only=field,
+                                                     before=row[field], after="other"))
+                self.assertEqual(pair["left"]["locations"], [first["loc"]])
+                self.assertEqual(pair["right"]["locations"], [other["loc"]])
 
     def test_missing_controls_do_not_become_differences(self):
         first, second = fixture("retry.md")
@@ -387,6 +393,20 @@ class Portable(unittest.TestCase):
             self.assertTrue(partial["inputs_complete"])
             self.assertFalse(partial["complete"])
             self.assertEqual(partial["pair"]["status"], "unavailable")
+
+            # The notes can be readable and both IDs resolved but one control missing.
+            incomplete = data.replace(b'"operation":"note_append",', b'')
+            (root / "vaults/org/sources/retry.md").write_bytes(incomplete)
+            subprocess.run([binary, "sync", "--root", root, "--no-fetch"],
+                           env=env, check=True, stdout=subprocess.DEVNULL)
+            result = subprocess.run(cmd, capture_output=True, env=env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            partial = json.loads(result.stdout)
+            self.assertTrue(partial["inputs_complete"])
+            self.assertFalse(partial["complete"])
+            self.assertEqual(partial["pair"]["missing"], {"operation": ["left"]})
+            self.assertEqual(partial["pair"]["status"], "incomparable")
+            self.assertIsNone(partial["pair"]["rerun"])
 
     def test_dispute_requires_visible_receipts(self):
         binary = Path(os.environ["EXOGRAPH"]).resolve()

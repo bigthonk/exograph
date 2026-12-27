@@ -84,17 +84,19 @@ compare them without executing either experiment, use the binary above.
 ```
 
 Look at `pair`. There are two distinct runs, but they are **incomparable**.
-Each entry in `differences` gives the values at the corresponding
-`left.locations` and `right.locations` (lines 3 and 4). The append used
+Follow each field in `differences` to `left.locations` and `right.locations`
+(lines 3 and 4). The checker sorts and deduplicates `fixtures`, `conditions`
+and `assumptions` for this comparison. The append used
 a fresh checksum while the file control repeated the same exclusive
 create. They also differ in fixture and measurement point. Neither result
 answers the other operation's retry question.
 
 The proposed `rerun` uses the left receipt as a baseline. Keep the note,
 append operation, retry policy and all other inputs fixed. Change only
-when you count copies, reading the reopened file before rebuilding the
-index. This isolates the measurement point. It cannot explain the other
-differences or establish a safe retry policy.
+`measurement_point` from `after index rebuild` to
+`after closing and reopening the file`. This isolates the measurement
+point. It cannot explain the other differences or establish a safe retry
+policy.
 
 ## Check your own records
 
@@ -135,7 +137,10 @@ Use nonempty strings without surrounding whitespace. Use the same exact
   `operation`, `retry_policy` (use `"none"` for no retries) and
   `measurement_point`. Include `conditions` even if empty. These optional
   protocol labels also separate the ordinary comparison groups and
-  participate in detecting conflicting receipts.
+  participate in detecting conflicting receipts. If only one copy of a
+  run has an `operation`, the two receipts conflict. Keep the same labels
+  on every copy, including those used by [common assumptions](../common-assumptions/)
+  and [claim audit](../claim-audit/), which share this identity check.
 - Each report records its own `report` ID, `claim` and stated `result`, with
   optional `model` and `text`. Include either a `run` or an explicit `copy_of`
   report ID, or omit both if unknown. A model name never establishes a run.
