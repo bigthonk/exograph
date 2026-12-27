@@ -299,6 +299,7 @@ def compare(prior, result, lookup):
             superseded.append(citation(line["loc"]))
             if any(not source["resolved"] for source in line["sources"]):
                 gaps.add("Unresolved source citation")
+    superseded.sort(key=key)
     accounted = live.union(identity(loc) for loc in superseded)
     for row in prior["decisions"]:
         if row["via"]["path"] in touched and identity(row["loc"]) not in accounted:

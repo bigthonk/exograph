@@ -57,8 +57,8 @@ Read `comparison` alongside the current `decisions` and `gaps`.
   replaced. Inspect the current rows to see what holds now.
 - `changed_evidence` names the fields that changed for the same vault, note
   and line ID. Check for moved lines, different routes or pin drift, conflicts
-  and citation changes. `source_versions` records the vault, path and checksum
-  of each resolved source note. A checksum change can be anywhere in that
+  and citation changes. `source_versions` records each resolved source's
+  `vault`, note path (`note`) and `checksum`. A change can be anywhere in that
   note. The command does not verify the cited passage.
 - `gaps` flags incomplete briefs, missing source versions in older snapshots
   and prior references on touched paths that the current walk couldn't see.

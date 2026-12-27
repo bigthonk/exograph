@@ -158,6 +158,12 @@ class Brief(unittest.TestCase):
         shutil.rmtree(self.h.root / "index")
         self.h.sync()
         self.assertEqual(self.compare(prior, "--limit", "20"), dict(result, comparison=delta))
+        direct = rows["direct.md"]["loc"]
+        correction.write_text(correction.read_text() + "- [supersedes] Limit markers replaces "
+                              f"[[direct.md#^{direct['line_id']}]] as decision #stated (2023-01-01)\n")
+        self.h.sync()
+        again = self.compare(prior, "--limit", "20")
+        self.assertEqual(again["comparison"]["superseded"], [current, direct])
 
     def test_compare_coverage(self):
         prior = self.invoke("--path", FILE)
@@ -224,7 +230,7 @@ class Brief(unittest.TestCase):
         path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
         prior = self.invoke("--path", "planned")
         prior["no_visible_pin"] = []
-        # Most of the saved budget is occupied by long names with visible pins.
+        # Synthetic untouched paths take up most of the comparison's byte budget.
         prior["paths"] = [("x" * 194 + "/") * 10 + str(i) for i in range(32)]
         result = self.compare(prior)
         self.assertLessEqual(size(result) + 1, 65536)
