@@ -151,7 +151,8 @@ The replay does not inspect a live editor, change registration or switch from
 hosted credentials to local access. Only the optional check below can resume
 a single save across sessions.
 
-Run the interruption tests alone with
+Run the in-session fallback tests with the command below. The separate
+[single-save tests](#prepare-one-save-for-recovery) also cover a restart.
 
 ```sh
 python3 examples/memory-workflow/replay_test.py -k recovery
@@ -177,9 +178,19 @@ after a successful capture. A definite refusal ends this attempt.
 If the reply disappears, check the original request before considering another
 save. The linked command guide gives the shell commands and input format.
 
-To try it in the [private project example](#check-a-private-project-after-a-switch),
-use the portable binary built below. Inside the temporary home, after seeding
-and defining `policy` and `chain`, replace the client block with the following.
+From the repository root, build the portable writer, select it explicitly
+and run the synthetic restart, conflict and unsupported-writer tests.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+export EXOGRAPH_BINARY="$PWD/rattle/rust/target/debug/exograph"
+python3 -B examples/memory-workflow/recovery_test.py
+```
+
+In the same shell, start the [private project example](#check-a-private-project-after-a-switch)
+from `examples/memory-workflow`. Use `binary = find_binary(os.environ["EXOGRAPH_BINARY"])`
+before seeding. Inside the temporary home, after defining `policy` and `chain`,
+replace the client block with the following.
 Assume approval for this observation on the existing estimate note. Choose a
 new directory in a private location outside the root for each save.
 
@@ -224,14 +235,6 @@ leaves the outcome unknown. Never resend on that basis. This option requires
 one observation, an existing note, append-only history and an uncut read
 within 2,000 lines and the tool size limit. It excludes relations and per-call
 models. Without `recovery`, the existing in-session presence check still applies.
-
-Run the synthetic restart, conflict and unsupported-writer tests from the
-repository root with the portable Cargo build.
-
-```sh
-cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH_BINARY="$PWD/rattle/rust/target/debug/exograph" python3 -B examples/memory-workflow/recovery_test.py
-```
 
 ## Tested and simulated
 

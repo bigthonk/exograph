@@ -201,7 +201,7 @@ class Client:
 
     def check_local(self):
         if self.scope is None or self.fallback_root is None:
-            raise Stop("connection closed without a verified local fallback")
+            raise Stop("cannot proceed without a verified local fallback")
         # Each CLI invocation opens the root afresh. Check before sending task data.
         ok, status = self.cli("status", {})
         if not ok or status.get("cut") or self.access(status["server"]) != self.scope:

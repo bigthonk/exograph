@@ -136,11 +136,30 @@ class Recovery(unittest.TestCase):
     def test_failure_saving_context_after_capture_never_sends(self):
         with self.client() as c:
             c.identify(ALICE)
-            with mock.patch("builtins.open", side_effect=OSError), self.assertRaisesRegex(replay.Stop, "inspect"):
+            with mock.patch("builtins.open", side_effect=OSError), self.assertRaisesRegex(replay.Stop, "inspect.*no retry"):
                 c.remember(self.item, recovery=self.pending)
         self.assertTrue((self.pending / "before").is_file())
         self.assertFalse((self.pending / "pending.json").exists())
         self.assert_writes(0, 0)
+
+    def test_stale_checksum_ends_the_prepared_attempt(self):
+        with self.client() as c:
+            c.identify(ALICE)
+            call = c.server.call
+
+            def race(tool, args):
+                if tool == "note_append" and not self.sends:
+                    self.assertTrue((self.pending / "before").is_file())
+                    other = dict(self.item["line"], text="Juniper rehearsal moves to Friday")
+                    self.assertTrue(call(tool, dict(args, observations=[other]))[0])
+                return call(tool, args)
+
+            c.server.call = race
+            with mock.patch.object(c, "recover", side_effect=AssertionError):
+                result = c.remember(self.item, recovery=self.pending)
+            self.assertTrue(result["outcome"].startswith("refused:"))
+            self.assertEqual(c.log[-1]["body"]["error"]["code"], "stale_checksum")
+        self.assert_writes(2, 0)  # competing write succeeded, approved request refused once
 
     def test_unresolved_check_cannot_fall_back_to_matching_words_even_on_restart(self):
         run = subprocess.run
@@ -248,7 +267,12 @@ class Recovery(unittest.TestCase):
                 return ok, body
 
             c.cli = lose_reply
-            self.assertIn("write_id", c.remember(self.item, recovery=self.pending))
+            result = c.remember(self.item, recovery=self.pending)
+            self.assertIn("write_id", result)
+        with self.client() as fresh:
+            fresh.identify(ALICE)
+            self.assertFalse(fresh.local)
+            self.assertEqual(fresh.recover(self.item, self.pending), result)
         self.assert_writes(1, 1)
 
     def test_same_words_different_evidence(self):

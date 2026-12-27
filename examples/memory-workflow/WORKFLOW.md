@@ -91,7 +91,9 @@ any unverified save. A refusal or a tool error is never a reason to switch.
    After verifying access, read the **whole target note** in the approved vault.
    Compare text, category, evidence, dates, provenance and author chain. Read any
    candidate back and compare its line and write IDs with the pre-save history if
-   available. A missing reply or a matching version never justifies a second append.
+   available. If exactly one observation checks out, report it as present with
+   its location and available IDs. The original attempt may still be unverified.
+   A missing reply or a matching version never justifies a second append.
    Before any later attempt resolve the uncertainty with the user and repeat all
    the approval, search and checksum steps below.
 
@@ -115,22 +117,23 @@ any unverified save. A refusal or a tool error is never a reason to switch.
    say where. If none of these fits, do not write the line. Tell the user what is missing.
 5. **Look before you write.** `search` the vault for the line, then `read` the whole note.
    If it is there, do not add it again. If the search did not finish, say so and do not
-   write. Send the checksum of that same `read`. On `stale_checksum` someone else wrote:
-   read the note again and look again, once.
-   For one observation on an existing note, optionally prepare for a lost reply
-   with approved local recovery. Probe the actual writer with `reconcile-append --help`.
-   In a fresh private directory outside the root, keep the approved request JSON
-   including checksum, the baseline, launch evidence and detailed `status.author`
-   harness for restart. Use owner-only permissions. Follow the
-   [capture steps](README.md#prepare-one-save-for-recovery) **before** sending
-   once. On a definite refusal including `stale_checksum`, report it and stop.
-   If support, capture or the original inputs are uncertain, stop for manual
-   inspection. Never reuse a baseline for a changed request. Remove private
-   recovery files when finished.
+   write. Send the checksum of that same `read`. Choose one path before sending.
+   - **Ordinary save.** On `stale_checksum` read the note again and look again, once.
+   - **Optional local recovery.** For one observation on an existing note, with
+     permission, probe the actual writer with `reconcile-append --help`. In a fresh
+     private directory outside the root, keep the approved request JSON including
+     checksum, the baseline, launch evidence and detailed `status.author` harness
+     for restart. Use owner-only permissions. Follow the
+     [capture steps](README.md#prepare-one-save-for-recovery) **before** sending
+     once. On a definite refusal including `stale_checksum`, report it and stop.
+     If support, capture or the original inputs are uncertain, stop for manual
+     inspection. Never reuse a baseline for a changed request. Remove private
+     recovery files when finished.
 6. **Correct by adding.** Use category `supersedes` and put `[[Note Title#^<line id>]]` of
    the old line in the text. Nothing is edited or deleted.
 7. **Report what happened.** `read` the line back, verify the content and `line_id`,
-   then name the vault, note, line number and ID. Explain any refusal or missing receipt.
+   then name the vault, note, line number and ID. For a recovered match also verify
+   and report the `write_id` as described above. Explain any refusal or missing receipt.
 
 The write is `note_append`. `note` is a path ending in `.md`, not the title. A new note
 takes `title` and no `expected_checksum`; a note that exists takes the opposite.
