@@ -3,6 +3,8 @@
 Press Cmd+K (Ctrl+K outside macOS) and paste one reference. Wait for **Open exact
 line** or **Open exact note**, check the vault and path, then press Enter. Escape
 returns focus without leaving the page. After opening, use browser Back to return.
+For a single match with a line ID, the preview shows just the cited line and
+its number. You can open it without waiting for the rest of a long note.
 
 | Example                                           | What it checks                           |
 | ------------------------------------------------- | ---------------------------------------- |
@@ -15,22 +17,42 @@ returns focus without leaving the page. After opening, use browser Back to retur
 Use `:` or `/` after the vault. A line ID is 12 hexadecimal digits after `#^`.
 Put a path with spaces in `[[double brackets]]` when it has no vault or line ID.
 This leaves questions like “who wrote README.md” in general search.
-For a duplicate name, use the arrow keys to pick a vault and path, then Enter to
-check it. Press Enter again to open the verified result or choose **Check another
-note with this name** to return to the list. When in doubt, copy the
+
+## Compare notes with the same title
+
+1. Paste a reference such as `[[Flexible location#^974d9ed39090]]`. If several
+   notes match, use the arrow keys to choose a vault and path. Enter on the
+   instructions does nothing. Enter on **Preview** checks just that note.
+2. Compare the cited line with the nearest nonblank line above and below it.
+   For a duplicate, the preview also looks for the closest `[decision]` or
+   `[supersedes]` observation on each side, even across read spans. These are
+   nearby statements and may concern a different topic. Without an ID, the
+   preview starts at the first observation if one was read. Looking for a
+   later decision can take extra time on a long note. After 25 reads, **More
+   context may follow** means you can still open the verified citation, but
+   the preview stops before the end of the note.
+3. Choose **Check another note with this name** to compare another result, or
+   press Enter on **Open exact line** or **Open exact note** to open this one.
+   A fresh read checks access, the match and the note version. If the note
+   changed, choose **Check another note with this name** and select the same
+   path again, or clear the field and paste the citation again.
+
+A title alone cannot identify the sender's vault. When in doubt, ask for the
 full vault and path. The server gives paths priority over titles and may report
 duplicates from just one vault. A vault prefix such as `team/quay/` always names
 a vault, even if there is a folder with that name.
 
-The palette reads the current note with your session and checks again on Enter.
+The palette reads the current note with your session.
 It opens the cited line even if another line replaced it. Identical lines share
 an ID. The Inspector selects the first. **No exact match** means the title
 differed or the note has no such observation. Files in `sources/` have no
 observation IDs. Omit the anchor to open one. **Could not verify** includes
-unavailable notes, lost access, incomplete replies and checks that would take
-more than 25 read requests. It says nothing about whether a private note exists.
+unavailable notes, lost access, changed previews, incomplete replies and checks
+that could not verify the title or cited line within 25 read requests. It
+says nothing about whether a private note exists.
 
 Use ordinary words or search facets for general search. The palette does not
-follow URLs, expand aliases or run pasted code. Citation visits stay out of
-palette recents. The Inspector address still includes the vault, path and any
-line ID in browser history.
+follow URLs, expand aliases or run pasted code. Previews leave the current page
+and search history alone. Citation visits stay out of palette recents. Browser
+history includes the opened Inspector address with the vault, path and any
+line ID.
