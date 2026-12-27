@@ -246,6 +246,128 @@ describe('palette citations', () => {
     });
   });
 
+  const sharedId = '15458cac6986';
+  const wiki = `[[Flexible location#^${sharedId}]]`;
+
+  function duplicateDecisions() {
+    const quay = { ...loc, vault: 'team/quay', checksum: 'sha256:' + 'b'.repeat(64) };
+    const client = fakeClient({ read: answer }, session);
+    const inner = client.call.bind(client);
+    const reads: unknown[] = [];
+    client.call = (tool, args, options) => {
+      if (tool !== 'read') return inner(tool, args, options);
+      reads.push(args);
+      if (!('vault' in args))
+        return Promise.reject(
+          new ApiError(409, 'ambiguous', 'private detail', {
+            error: {
+              code: 'ambiguous',
+              message: 'private detail',
+              candidates: [loc, quay, { ...loc, vault: 'person/other' }],
+            },
+          }),
+        );
+      const target = args.vault === 'org' ? loc : quay;
+      const days = target === loc ? 'Three' : 'Five';
+      // An identical observation has the same ID. The decision beside it differs.
+      return Promise.resolve({
+        ...answer,
+        loc: target,
+        text: `# Flexible location\n- [fact] Reviewed weekly\n\n- [decision] ${days} days`,
+        lines: [
+          { ...NOTE.line, category: 'fact', loc: { ...target, line_id: sharedId, lines: [2, 2] } },
+          {
+            ...NOTE.line,
+            loc: {
+              ...target,
+              line_id: target === loc ? '99bba4ed0de2' : '676c9729330d',
+              lines: [4, 4],
+            },
+          },
+        ],
+      } as never);
+    };
+    return { client, reads };
+  }
+
+  it('previews the chosen decision when two vaults share the title, path and line ID', async () => {
+    const { client, reads } = duplicateDecisions();
+    const { user, router, dialog } = await paste(wiki, client);
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{Enter}');
+    expect(reads).toEqual([{ note: 'Flexible location', verbosity: 'detailed' }]);
+    expect(dialog.queryByText(/person\/other|private detail/)).toBeNull();
+    await user.keyboard('{ArrowDown}{Enter}');
+    const first = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(first).toHaveTextContent(/Preview.*Reviewed weekly.*Three days/);
+    expect(first).not.toHaveTextContent('Five days');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{End}{Enter}');
+    const second = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(second).toHaveTextContent(/team\/quay.*Preview.*Reviewed weekly.*Five days/);
+    expect(second).not.toHaveTextContent('Three days');
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+    await user.keyboard('{Enter}');
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      vault: 'team/quay',
+      note: loc.note,
+      line: sharedId,
+      via: 'citation',
+    });
+    expect(reads.slice(3, 5)).toEqual(
+      Array(2).fill({
+        vault: 'team/quay',
+        note: loc.note,
+        verbosity: 'detailed',
+      }),
+    );
+    expect(JSON.stringify([...reads, ...client.calls])).not.toContain(wiki);
+    await act(() => router.navigate(-1));
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('previews the first observation for a duplicate without a line ID', async () => {
+    const { client } = duplicateDecisions();
+    const { user, dialog } = await paste('[[Flexible location]]', client);
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{End}{Enter}');
+    expect(await dialog.findByRole('option', { name: /Open exact note/ })).toHaveTextContent(
+      /Preview.*Reviewed weekly.*Five days/,
+    );
+  });
+
+  it.each(['revoked', 'changed'])(
+    'drops a %s preview on Enter without opening another vault',
+    async (change) => {
+      const { client } = duplicateDecisions();
+      const { user, router, dialog } = await paste(wiki, client);
+      await dialog.findByRole('option', { name: /Choose a vault/ });
+      await user.keyboard('{ArrowDown}{Enter}');
+      expect(await dialog.findByRole('option', { name: /Open exact line/ })).toHaveTextContent(
+        'Three days',
+      );
+      const updated = { ...loc, checksum: 'sha256:' + 'c'.repeat(64) };
+      client.call = () =>
+        change === 'revoked'
+          ? Promise.reject(new ApiError(404, 'not_found', 'private detail'))
+          : Promise.resolve({
+              ...answer,
+              loc: updated,
+              text: '# Flexible location\n- [fact] Reviewed weekly\n\n- [decision] Six days',
+              lines: [{ ...NOTE.line, loc: { ...updated, line_id: sharedId, lines: [2, 2] } }],
+            } as never);
+      await user.keyboard('{Enter}');
+      await dialog.findByRole('option', { name: /Could not verify/ });
+      expect(dialog.queryByText(/Three days|private detail|Open exact/)).toBeNull();
+      expect(router.state.location.search).toBe('?q=previous');
+      expect(recentNotes()).toEqual([]);
+    },
+  );
+
   it.each([
     [
       citation,
@@ -259,6 +381,12 @@ describe('palette citations', () => {
       /No exact match/,
     ],
     [citation, { loc, text: '# Spec', truncated: false }, /Could not verify/],
+    [citation, { ...answer, text: '# Flexible location' }, /Could not verify/],
+    [
+      citation,
+      { ...answer, lines: [{ ...NOTE.line, loc: { ...loc, line_id } }] },
+      /Could not verify/,
+    ],
     [citation, { ...answer, loc: { ...loc, vault: 'team/quay' } }, /Could not verify/],
     [citation, { ...answer, loc: { ...loc, note: 'other/' + loc.note } }, /Could not verify/],
     [citation, { ...answer, lines: [], cut: true }, /Could not verify/],
@@ -275,12 +403,16 @@ describe('palette citations', () => {
   });
 
   it('reads later spans of the same note for a line', async () => {
-    const client = fakeClient({ read: { ...answer, loc: { ...loc, lines: [2, 2] } } }, session);
+    const client = fakeClient(
+      { read: { ...answer, text: '- [supersedes] Three days', loc: { ...loc, lines: [2, 2] } } },
+      session,
+    );
     const inner = client.call.bind(client);
     client.call = (tool, args, options) =>
       tool === 'read' && !('lines' in args)
         ? Promise.resolve({
             ...answer,
+            text: '# Flexible location\n',
             loc: { ...loc, lines: [1, 1] },
             lines: [],
             truncated: true,
@@ -288,7 +420,9 @@ describe('palette citations', () => {
           } as never)
         : inner(tool, args, options);
     const { dialog } = await paste(`${loc.note}#^${line_id}`, client);
-    await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(await dialog.findByRole('option', { name: /Open exact line/ })).toHaveTextContent(
+      /Line 2.*Three days/,
+    );
     expect(client.calls.find((c) => c.tool === 'read')?.args).toMatchObject({
       vault: 'org',
       note: loc.note,
@@ -330,6 +464,7 @@ describe('palette citations', () => {
   it('does not infer absence from gaps, changed versions, cut lines or exhausted reads', async () => {
     const first = {
       ...answer,
+      text: '# Flexible location\n',
       lines: [],
       loc: { ...loc, lines: [1, 1] },
       truncated: true,

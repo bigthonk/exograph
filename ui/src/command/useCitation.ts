@@ -70,10 +70,10 @@ export function useCitation(query: string, close: () => void): Command[] | null 
   const suffix = citation.line ? '#^' + citation.line : '';
   if ('choices' in result)
     return [
-      status('Choose a vault and path to check with the arrow keys and Enter.'),
+      status('Choose a vault and path with the arrow keys. Press Enter to preview.'),
       ...result.choices.map(({ vault, note }): Command => ({
         id: JSON.stringify([vault, note]),
-        title: 'Check ' + note,
+        title: 'Preview ' + note,
         subtitle: vault,
         group: 'Citation',
         wrap: 'whole',
@@ -88,6 +88,7 @@ export function useCitation(query: string, close: () => void): Command[] | null 
       id: 'citation.open',
       title: citation.line ? 'Open exact line' : 'Open exact note',
       subtitle: vault + ' · ' + note + suffix,
+      ...(result.preview ? { preview: result.preview } : {}),
       group: 'Citation',
       wrap: 'whole',
       stayOpen: true,
@@ -98,7 +99,13 @@ export function useCitation(query: string, close: () => void): Command[] | null 
         setAnswer(null);
         void resolveCitation(api, session, citation, signal).then((checked) => {
           if (signal.aborted) return;
-          if ('found' in checked && checked.found.vault === vault && checked.found.note === note) {
+          if (
+            'found' in checked &&
+            checked.found.vault === vault &&
+            checked.found.note === note &&
+            checked.checksum === result.checksum &&
+            checked.preview === result.preview
+          ) {
             close();
             navigate(inspectHref({ vault, note, line: citation.line }) + '&via=citation');
           } else {
