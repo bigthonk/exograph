@@ -285,6 +285,16 @@ it('inspects a valid action with a failing independent check while leaving live 
   expect(stages).toHaveTextContent('Strongest evidence · Explicit citation');
 
   const callsBefore = api.calls.length;
+  const assertLiveUnchanged = () => {
+    const liveStages = screen.getByRole('region', { name: 'Transfer stages' });
+    expect(liveStages).toHaveTextContent('Strongest evidence · Explicit citation');
+    expect(liveStages).toHaveTextContent('Reported use Unavailable');
+    expect(liveStages).toHaveTextContent('Independent check Unavailable');
+    expect(countsLine()).toBe(countsBefore);
+    expect(usedMetric()).toBe(metricBefore);
+    expect(api.calls).toHaveLength(callsBefore);
+  };
+
   await user.click(screen.getByRole('button', { name: /Inspect reviewed receipt/ }));
   const inspector = screen.getByRole('region', { name: 'Reviewed receipt inspection' });
 
@@ -302,8 +312,9 @@ it('inspects a valid action with a failing independent check while leaving live 
   expect(result).toHaveTextContent('Negative result (Failed)');
   expect(result).toHaveTextContent('Staging restore failed on a migration lock.');
   expect(result).toHaveTextContent('Contradictory outcomeNone recorded');
+  assertLiveUnchanged();
 
-  // Even a passing external receipt must never elevate live stages or alter live counts.
+  // Even while a passing external receipt is displayed, live stages and counts stay unchanged.
   await user.click(within(inspector).getByRole('button', { name: 'Clear receipt' }));
   await user.type(within(inspector).getByLabelText('Expected task'), source.text);
   await user.click(jsonField);
@@ -323,6 +334,7 @@ it('inspects a valid action with a failing independent check while leaving live 
   expect(
     within(inspector).getByRole('region', { name: 'Receipt inspection result' }),
   ).toHaveTextContent('Corroborated locally · External receipt (live stage unchanged)');
+  assertLiveUnchanged();
 
   // Arbitrary JSON is rejected and leaves live stages untouched.
   await user.clear(jsonField);
@@ -330,14 +342,7 @@ it('inspects a valid action with a failing independent check while leaving live 
   await user.paste('{"stage":"Independently checked outcome","passed":true}');
   await user.click(within(inspector).getByRole('button', { name: 'Inspect receipt' }));
   expect(inspector).toHaveTextContent('Not inspected · Invalid receipt JSON');
-
-  // Live stages, live counts, and server calls are completely unchanged.
-  expect(stages).toHaveTextContent('Strongest evidence · Explicit citation');
-  expect(stages).toHaveTextContent('Reported use Unavailable');
-  expect(stages).toHaveTextContent('Independent check Unavailable');
-  expect(countsLine()).toBe(countsBefore);
-  expect(usedMetric()).toBe(metricBefore);
-  expect(api.calls).toHaveLength(callsBefore);
+  assertLiveUnchanged();
 });
 
 it('rejects mismatched revisions, self-attestation, and hidden source references in the inspector', async () => {
@@ -361,7 +366,9 @@ it('rejects mismatched revisions, self-attestation, and hidden source references
   await user.click(jsonField);
   await user.paste(JSON.stringify(stale));
   await user.click(inspectBtn);
-  expect(inspector).toHaveTextContent('Not corroborated · Citation revision or task mismatch');
+  expect(inspector).toHaveTextContent(
+    'Not corroborated · Receipt does not match this visible transfer',
+  );
   expect(inspector).toHaveTextContent('Source revision mismatch');
 
   // 2. Self-attestation (receiver checking its own action).

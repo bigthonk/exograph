@@ -188,7 +188,7 @@ describe('inspectReceipt', () => {
     });
   });
 
-  it('distinguishes a passing check without a reported action from full corroboration', () => {
+  it('distinguishes a passing check without a reported action and tests all four reported action statuses', () => {
     const transfer = handoffCitation();
     const checkOnly = makeReceipt(transfer);
     delete checkOnly.reported_action;
@@ -204,6 +204,122 @@ describe('inspectReceipt', () => {
     expect(result.verdict).toBe('independent-check-only');
     expect(result.selfReport.state).toBe('missing');
     expect(result.independentCheck.state).toBe('passed');
+
+    for (const [status, expectedVerdict] of [
+      ['completed', 'corroborated'],
+      ['attempted', 'action-not-completed'],
+      ['skipped', 'action-not-completed'],
+      ['declined', 'action-not-completed'],
+    ] as const) {
+      const receipt = makeReceipt(transfer, {
+        reported_action: {
+          actor: SECOND_AGENT.actor,
+          status,
+          summary: `Actor status: ${status}`,
+          at: '2026-12-03T10:15:00Z',
+        },
+      });
+      const evaluated = inspectReceipt(JSON.stringify(receipt), {
+        transfer,
+        readable: [VAULT],
+        expectedTask: TASK,
+      });
+      expect(evaluated.status).toBe('evaluated');
+      if (evaluated.status === 'evaluated') {
+        expect(evaluated.verdict).toBe(expectedVerdict);
+        expect(evaluated.independentCheck.state).toBe('passed');
+      }
+    }
+  });
+
+  it('distinguishes an inconclusive independent check from missing and negative results', () => {
+    const transfer = handoffCitation();
+    const inconclusive = makeReceipt(transfer, {
+      independent_check: {
+        checker: 'person:oncall-reviewer',
+        criterion: 'Staging restore completed within five minutes',
+        outcome: 'inconclusive',
+        at: '2026-12-03T10:40:00Z',
+        summary: 'Staging environment was offline during the check window.',
+      },
+    });
+    const result = inspectReceipt(JSON.stringify(inconclusive), {
+      transfer,
+      readable: [VAULT],
+      expectedTask: TASK,
+    });
+    expect(result.status).toBe('evaluated');
+    if (result.status !== 'evaluated') return;
+    expect(result.verdict).toBe('unverified-inconclusive-check');
+    expect(result.independentCheck.state).toBe('inconclusive');
+  });
+
+  it('refuses to corroborate a historical citation using only the current note checksum', () => {
+    // Second agent cites revision A without a read-set edge; a later append creates revision B.
+    const noReadSet = story([
+      { id: IDS.rehearse, by: FIRST_AGENT, text: TASK, t: '2026-12-01T09:00:00Z' },
+      {
+        id: IDS.rehearsed,
+        by: SECOND_AGENT,
+        note: LOG,
+        text: `Done [[Launch#^${IDS.rehearse}]]`,
+        t: '2026-12-02T10:00:00Z',
+        points: [{ name: 'mentions', to: IDS.rehearse }],
+      },
+      {
+        id: IDS.friday,
+        by: FIRST_AGENT,
+        text: 'Later unrelated update creating revision B',
+        t: '2026-12-03T09:00:00Z',
+      },
+    ]);
+    const transfer = classifyTransfers(noReadSet).transfers[0];
+    if (!transfer) throw new Error('Expected citation transfer without read-set');
+    const revisionB = noReadSet.reads?.find((r) => 'note' in r.loc && r.loc.note === LAUNCH)?.loc;
+    if (!revisionB || !('note' in revisionB)) throw new Error('Expected revision B');
+
+    const receiptNamingB: ReviewedReceipt = {
+      schema: RECEIPT_SCHEMA,
+      task: TASK,
+      citation: {
+        vault: VAULT,
+        note: LAUNCH,
+        line_id: IDS.rehearse,
+        checksum: revisionB.checksum,
+        destination: { vault: VAULT, note: LOG, line_id: IDS.rehearsed },
+      },
+      provenance: {
+        reviewed_by: 'person:alice',
+        reviewed_at: '2026-12-03T11:00:00Z',
+        source: 'desk-audit',
+      },
+      reported_action: {
+        actor: SECOND_AGENT.actor,
+        status: 'completed',
+        summary: 'Rehearsed rollback.',
+        at: '2026-12-02T10:15:00Z',
+      },
+      independent_check: {
+        checker: 'person:oncall-reviewer',
+        criterion: 'Restore succeeded',
+        outcome: 'passed',
+        at: '2026-12-03T10:30:00Z',
+      },
+    };
+    const result = inspectReceipt(JSON.stringify(receiptNamingB), {
+      transfer,
+      readable: [VAULT],
+      expectedTask: TASK,
+      expectedRevision: { sourceChecksum: revisionB.checksum },
+    });
+    expect(result.status).toBe('evaluated');
+    if (result.status !== 'evaluated') return;
+    expect(result.expectedSourceChecksum).toEqual({
+      checksum: revisionB.checksum,
+      basis: 'current-note',
+    });
+    expect(result.checks.sourceChecksum).toBe('missing-live-revision');
+    expect(result.verdict).toBe('unverified-missing-context');
   });
 
   it('distinguishes a negative independent check from missing check data', () => {
@@ -479,6 +595,10 @@ describe('inspectReceipt', () => {
       ...base,
       provenance: { ...base.provenance, source: 'sources/private-interview.md' },
     };
+    const pathLikeRefLineId = {
+      ...base,
+      references: [{ vault: VAULT, line_id: 'sources/private-interview.md' }],
+    };
 
     for (const candidate of [
       hiddenVaultCitation,
@@ -486,6 +606,7 @@ describe('inspectReceipt', () => {
       hiddenPath,
       traversalPath,
       pathLikeOrigin,
+      pathLikeRefLineId,
     ]) {
       const result = inspectReceipt(JSON.stringify(candidate), {
         transfer,
@@ -583,6 +704,42 @@ describe('inspectReceipt', () => {
           at: '2026-12-03T10:15:00Z',
         },
       }),
+      // Invisible formatting characters cannot bypass self-attestation checks.
+      JSON.stringify(
+        makeReceipt(transfer, {
+          independent_check: {
+            checker: `${SECOND_AGENT.actor}\u200B`,
+            criterion: 'Staging restore completed',
+            outcome: 'passed',
+            at: '2026-12-03T10:40:00Z',
+          },
+        }),
+      ),
+      JSON.stringify(
+        makeReceipt(transfer, {
+          provenance: {
+            reviewed_by: `person:alice\u202E`,
+            reviewed_at: '2026-12-03T11:00:00Z',
+            source: 'desk-audit',
+          },
+        }),
+      ),
+      // Non-12-hex line_id values are rejected.
+      JSON.stringify({
+        ...makeReceipt(transfer),
+        references: [{ vault: VAULT, line_id: 'not-a-hex-id' }],
+      }),
+      // Duplicate JSON object keys (including Unicode-escaped duplicates) cannot shadow failures or hidden refs.
+      JSON.stringify(makeReceipt(transfer)).replace(
+        '"outcome":"passed"',
+        '"outcome":"failed","outcome":"passed"',
+      ),
+      JSON.stringify(makeReceipt(transfer)).replace(
+        '"outcome":"passed"',
+        '"outcome":"failed","\\u006futcome":"passed"',
+      ),
+      `{"references":[{"vault":"team/secret"}],"references":[{"vault":"${VAULT}"}],` +
+        JSON.stringify(makeReceipt(transfer)).slice(1),
     ];
     for (const sample of samples) {
       const result = inspectReceipt(sample, {

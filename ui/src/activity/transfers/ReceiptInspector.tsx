@@ -34,6 +34,10 @@ const VERDICT_META: Record<ReceiptVerdict, { label: string; tone: string }> = {
     label: 'Independent check passed · No reported action in this receipt (live stage unchanged)',
     tone: 'bg-surface-2 text-fg',
   },
+  'action-not-completed': {
+    label: 'Unverified · Independent check passed, but actor did not report completing the action',
+    tone: 'bg-warning-soft text-warning',
+  },
   contradicted: {
     label: 'Contradicted · Contradictory outcome recorded (local receipt)',
     tone: 'bg-danger-soft text-danger',
@@ -47,11 +51,15 @@ const VERDICT_META: Record<ReceiptVerdict, { label: string; tone: string }> = {
     tone: 'bg-warning-soft text-warning',
   },
   mismatch: {
-    label: 'Not corroborated · Citation revision or task mismatch',
+    label: 'Not corroborated · Receipt does not match this visible transfer',
     tone: 'bg-danger-soft text-danger',
   },
   'unverified-missing-check': {
     label: 'Unverified · Missing independent check (not a negative result)',
+    tone: 'bg-surface-2 text-fg',
+  },
+  'unverified-inconclusive-check': {
+    label: 'Unverified · Inconclusive independent check (neither pass nor fail)',
     tone: 'bg-surface-2 text-fg',
   },
   'unverified-missing-context': {
@@ -296,7 +304,9 @@ function InspectorBody({
             <dt className="font-medium text-fg-muted">Expected revision</dt>
             <dd className="font-mono text-mono">
               {expectedSource
-                ? `${expectedSource.checksum} (${expectedSource.basis === 'served-revision' ? 'served revision' : 'current note'})`
+                ? expectedSource.basis === 'served-revision'
+                  ? `${expectedSource.checksum} (served revision)`
+                  : `${expectedSource.checksum} (current note only; no historical served revision — cannot corroborate)`
                 : 'Unavailable in live records'}
             </dd>
             {transfer.destination && (

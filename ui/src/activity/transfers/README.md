@@ -43,9 +43,13 @@ expand **Show handoff** (or **Explain transfer**) in **Activity → Knowledge re
 1. Check the **Visible source**, **Expected revision** checksum, and **Visible destination**
    shown for that row.
 2. Enter the **Expected task** you are assessing (exact match, trimmed).
-3. Paste a reviewed receipt JSON object (`schema: "exograph-review-receipt/1"`) — replacing
-   `citation.checksum` with the transfer’s displayed **Expected revision** 64-hex SHA-256
-   checksum — and choose **Inspect receipt**.
+3. Paste the reviewed receipt JSON object unchanged (`schema: "exograph-review-receipt/1"`)
+   and choose **Inspect receipt**. Never edit a genuine receipt’s checksum to make it match; a
+   checksum difference is a real revision mismatch.
+
+The example below uses a placeholder 64-hex SHA-256 checksum for synthetic testing only;
+replace it only when constructing a synthetic test fixture, never when inspecting a real
+receipt.
 
 ```json
 {
@@ -93,22 +97,24 @@ expand **Show handoff** (or **Explain transfer**) in **Activity → Knowledge re
 
 - **Exact citation revision and task.** The source `vault`, `note`, `line_id`, and `checksum`
   must match the visible transfer, along with `destination` and `transfer_id` when supplied,
-  and `task` must match the entered expected task. For citations with a recorded `read-set`
-  edge, the expected checksum is the exact revision served to the receiver; otherwise it falls
-  back to the loaded note checksum when available. Missing live checksums or blank expected
-  tasks stay unverified.
+  and `task` must match the entered expected task. Only a historically recorded `read-set`
+  revision can corroborate the cited revision; when no `read-set` edge is present, any current
+  note checksum is shown for comparison only and the receipt remains unverified. Missing live
+  revisions or blank expected tasks stay unverified.
 - **Provenance and separate evidence.** The panel displays `reviewed_by`, `reviewed_at`,
   `source` (an origin label, never a file path or URL), and optional `receipt_id` as a local
   import, and keeps **Reported action (self-report)**, **Independent check**, and
   **Contradictory outcome** in separate sections. Corroborating a receiver’s reported action
-  requires both a matching `reported_action` and an independent passing `independent_check`; a
-  passing check without a reported action is shown separately as **Independent check passed ·
-  No reported action in this receipt**.
-- **Unverified until corroborated, and self-attestation rejected.** Arbitrary JSON or unknown
-  fields are rejected. A self-report alone stays unverified (**Missing independent check**,
-  distinct from a failing check). If `independent_check.checker` or `provenance.reviewed_by`
-  matches the reporting actor or confirmed transfer receiver, the overall verdict stays
-  unverified (**Self-attestation**) regardless of the reported check outcome.
+  requires a matching `reported_action` with `status: "completed"` and an independent passing
+  `independent_check`; a passing check without a reported action or alongside an `attempted`,
+  `skipped`, or `declined` action stays distinct from full corroboration.
+- **Unverified until corroborated, and self-attestation rejected.** Arbitrary JSON, duplicate
+  object keys, invalid calendar dates, invisible formatting characters in identities, or
+  unknown fields are rejected. A self-report alone stays unverified (**Missing independent
+  check**, distinct from a failing check). If `independent_check.checker` or
+  `provenance.reviewed_by` matches the reporting actor or confirmed transfer receiver, the
+  overall verdict stays unverified (**Self-attestation**) regardless of the reported check
+  outcome.
 - **Missing data vs. negative result vs. contradiction.** Omitting `independent_check` or
   recording `inconclusive` is shown as missing/undetermined data. Recording `outcome: "failed"`
   is shown as a **Negative result** without fabricating a contradiction when the action itself

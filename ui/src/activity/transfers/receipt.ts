@@ -9,6 +9,8 @@ export const RECEIPT_SCHEMA = 'exograph-review-receipt/1';
 const MAX_RECEIPT_BYTES = 65_536;
 const MAX_SCAN_DEPTH = 16;
 const CHECKSUM = /^sha256:[0-9a-f]{64}$/;
+const LINE_ID = /^[0-9a-f]{12}$/;
+const IDENTITY = /^(?:[a-zA-Z][a-zA-Z0-9_-]*:)?[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const ORIGIN_LABEL = /^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,63}$/;
 const ISO_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|([+-])(\d{2}):(\d{2})))?$/;
@@ -135,11 +137,13 @@ export type TaskCheckState = 'matched' | 'mismatch' | 'missing-expected-task';
 export type ReceiptVerdict =
   | 'corroborated'
   | 'independent-check-only'
+  | 'action-not-completed'
   | 'contradicted'
   | 'negative'
   | 'self-attested'
   | 'mismatch'
   | 'unverified-missing-check'
+  | 'unverified-inconclusive-check'
   | 'unverified-missing-context';
 
 export type SelfReportResult =
@@ -224,6 +228,11 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function validIdentity(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  return IDENTITY.test(value) ? value : undefined;
+}
+
 function daysInMonth(year: number, month: number): number {
   if (month === 2) {
     const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
@@ -267,14 +276,140 @@ function isSafeNotePath(note: string): boolean {
   return !note.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
 }
 
-function isPathLikeOrigin(source: string): boolean {
+function isPathLikeValue(value: string): boolean {
   return (
-    source.includes('/') ||
-    source.includes('\\') ||
-    source.includes('..') ||
-    source.includes('://') ||
-    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(source)
+    value.includes('/') ||
+    value.includes('\\') ||
+    value.includes('..') ||
+    value.includes('://') ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)
   );
+}
+
+/**
+ * Scans raw JSON text before `JSON.parse` to detect duplicate object keys at any nesting
+ * depth (including Unicode-escaped duplicates such as `"outcome"` and `"\u006futcome"`).
+ */
+function scanJsonDuplicateKeys(text: string): 'ok' | 'duplicate' | 'syntax' | 'depth' {
+  let pos = 0;
+  const len = text.length;
+
+  const skipWs = () => {
+    while (pos < len) {
+      const ch = text[pos];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') pos += 1;
+      else break;
+    }
+  };
+
+  const readString = (): string | null => {
+    if (text[pos] !== '"') return null;
+    const start = pos;
+    pos += 1;
+    while (pos < len) {
+      const ch = text[pos];
+      if (ch === '\\') {
+        pos += 2;
+        continue;
+      }
+      if (ch === '"') {
+        pos += 1;
+        try {
+          return JSON.parse(text.slice(start, pos)) as string;
+        } catch {
+          return null;
+        }
+      }
+      pos += 1;
+    }
+    return null;
+  };
+
+  const readValue = (depth: number): 'ok' | 'duplicate' | 'syntax' | 'depth' => {
+    if (depth > MAX_SCAN_DEPTH) return 'depth';
+    skipWs();
+    if (pos >= len) return 'syntax';
+    const ch = text[pos];
+    if (ch === '"') {
+      return readString() === null ? 'syntax' : 'ok';
+    }
+    if (ch === '{') {
+      pos += 1;
+      skipWs();
+      if (text[pos] === '}') {
+        pos += 1;
+        return 'ok';
+      }
+      const keys = new Set<string>();
+      for (;;) {
+        skipWs();
+        const key = readString();
+        if (key === null) return 'syntax';
+        if (keys.has(key)) return 'duplicate';
+        keys.add(key);
+        skipWs();
+        if (text[pos] !== ':') return 'syntax';
+        pos += 1;
+        const inner = readValue(depth + 1);
+        if (inner !== 'ok') return inner;
+        skipWs();
+        if (text[pos] === ',') {
+          pos += 1;
+          continue;
+        }
+        if (text[pos] === '}') {
+          pos += 1;
+          return 'ok';
+        }
+        return 'syntax';
+      }
+    }
+    if (ch === '[') {
+      pos += 1;
+      skipWs();
+      if (text[pos] === ']') {
+        pos += 1;
+        return 'ok';
+      }
+      for (;;) {
+        const inner = readValue(depth + 1);
+        if (inner !== 'ok') return inner;
+        skipWs();
+        if (text[pos] === ',') {
+          pos += 1;
+          continue;
+        }
+        if (text[pos] === ']') {
+          pos += 1;
+          return 'ok';
+        }
+        return 'syntax';
+      }
+    }
+    // Primitive token (number, true, false, null): advance to delimiter; JSON.parse validates syntax.
+    const start = pos;
+    while (pos < len) {
+      const c = text[pos];
+      if (
+        c === ' ' ||
+        c === '\t' ||
+        c === '\n' ||
+        c === '\r' ||
+        c === ',' ||
+        c === '}' ||
+        c === ']'
+      ) {
+        break;
+      }
+      pos += 1;
+    }
+    return pos > start ? 'ok' : 'syntax';
+  };
+
+  const result = readValue(0);
+  if (result !== 'ok') return result;
+  skipWs();
+  return pos === len ? 'ok' : 'syntax';
 }
 
 function hasHiddenSourceReference(value: unknown, scope: ReadonlySet<string>, depth = 0): boolean {
@@ -318,19 +453,29 @@ function hasHiddenSourceReference(value: unknown, scope: ReadonlySet<string>, de
           const path = nonEmptyString(entry.path);
           if (path && !isSafeNotePath(path)) return true;
         }
+        if ('line_id' in entry && entry.line_id !== undefined) {
+          const id = nonEmptyString(entry.line_id);
+          if (id && isPathLikeValue(id)) return true;
+        }
         if (hasHiddenSourceReference(entry, scope, depth + 1)) return true;
       }
       continue;
     }
     if (key === 'citation' || key === 'destination') {
-      if (isRecord(item) && 'note' in item && item.note !== undefined) {
-        const note = nonEmptyString(item.note);
-        if (note && !isSafeNotePath(note)) return true;
+      if (isRecord(item)) {
+        if ('note' in item && item.note !== undefined) {
+          const note = nonEmptyString(item.note);
+          if (note && !isSafeNotePath(note)) return true;
+        }
+        if ('line_id' in item && item.line_id !== undefined) {
+          const id = nonEmptyString(item.line_id);
+          if (id && isPathLikeValue(id)) return true;
+        }
       }
     }
     if (key === 'provenance' && isRecord(item) && 'source' in item && item.source !== undefined) {
       const source = nonEmptyString(item.source);
-      if (source && isPathLikeOrigin(source)) return true;
+      if (source && isPathLikeValue(source)) return true;
     }
     if (hasHiddenSourceReference(item, scope, depth + 1)) return true;
   }
@@ -338,9 +483,11 @@ function hasHiddenSourceReference(value: unknown, scope: ReadonlySet<string>, de
 }
 
 /**
- * Returns the exact source note checksum known from live records for this transfer.
- * Prefers a unique `read-set` checksum pinned when the note was served; falls back to
- * an explicit `expectedRevision.sourceChecksum` when no `read-set` edge is present.
+ * Returns the source note checksum known from live records for this transfer.
+ * A unique `read-set` edge provides `basis: 'served-revision'` (historically pinned at
+ * citation time and eligible to corroborate). A fallback `expectedRevision.sourceChecksum`
+ * provides `basis: 'current-note'` (informational comparison only; cannot corroborate a
+ * historical citation on its own).
  */
 export function liveSourceChecksum(
   transfer: Transfer,
@@ -431,11 +578,18 @@ function parseReceiptObject(
   const note = nonEmptyString(parsed.citation.note);
   const line_id = nonEmptyString(parsed.citation.line_id);
   const checksum = nonEmptyString(parsed.citation.checksum);
-  if (!vault || !note || !line_id || !checksum || !CHECKSUM.test(checksum)) {
+  if (
+    !vault ||
+    !note ||
+    !line_id ||
+    !LINE_ID.test(line_id) ||
+    !checksum ||
+    !CHECKSUM.test(checksum)
+  ) {
     return {
       ok: false,
       message:
-        'Citation requires "vault", "note", "line_id", and a 64-hex "sha256:..." revision "checksum".',
+        'Citation requires "vault", "note", a 12-hex "line_id", and a 64-hex "sha256:..." revision "checksum".',
     };
   }
 
@@ -454,10 +608,10 @@ function parseReceiptObject(
     const dv = nonEmptyString(parsed.citation.destination.vault);
     const dn = nonEmptyString(parsed.citation.destination.note);
     const dl = nonEmptyString(parsed.citation.destination.line_id);
-    if (!dv || !dn || !dl) {
+    if (!dv || !dn || !dl || !LINE_ID.test(dl)) {
       return {
         ok: false,
-        message: 'Destination citation requires "vault", "note", and "line_id".',
+        message: 'Destination citation requires "vault", "note", and a 12-hex "line_id".',
       };
     }
     let dc: string | undefined;
@@ -483,14 +637,14 @@ function parseReceiptObject(
       message: `Provenance contains unsupported fields: ${extraProv.join(', ')}.`,
     };
   }
-  const reviewed_by = nonEmptyString(parsed.provenance.reviewed_by);
+  const reviewed_by = validIdentity(parsed.provenance.reviewed_by);
   const reviewed_at = validTimestamp(parsed.provenance.reviewed_at);
   const source = nonEmptyString(parsed.provenance.source);
   if (!reviewed_by || !reviewed_at || !source || !ORIGIN_LABEL.test(source)) {
     return {
       ok: false,
       message:
-        'Provenance requires "reviewed_by", a valid calendar timestamp "reviewed_at", and an origin label "source" (no paths or URLs).',
+        'Provenance requires a valid identity "reviewed_by", a valid calendar timestamp "reviewed_at", and an origin label "source" (no paths or URLs).',
     };
   }
   let receipt_id: string | undefined;
@@ -513,7 +667,7 @@ function parseReceiptObject(
         message: `Reported action contains unsupported fields: ${extraRep.join(', ')}.`,
       };
     }
-    const actor = nonEmptyString(parsed.reported_action.actor);
+    const actor = validIdentity(parsed.reported_action.actor);
     const status = nonEmptyString(parsed.reported_action.status);
     const summary = nonEmptyString(parsed.reported_action.summary);
     const at = validTimestamp(parsed.reported_action.at);
@@ -521,7 +675,7 @@ function parseReceiptObject(
       return {
         ok: false,
         message:
-          'Reported action requires "actor", "status" (completed|attempted|skipped|declined), "summary", and valid calendar timestamp "at".',
+          'Reported action requires a valid identity "actor", "status" (completed|attempted|skipped|declined), "summary", and valid calendar timestamp "at".',
       };
     }
     reported_action = { actor, status: status as ReportedActionStatus, summary, at };
@@ -539,7 +693,7 @@ function parseReceiptObject(
         message: `Independent check contains unsupported fields: ${extraCheck.join(', ')}.`,
       };
     }
-    const checker = nonEmptyString(parsed.independent_check.checker);
+    const checker = validIdentity(parsed.independent_check.checker);
     const criterion = nonEmptyString(parsed.independent_check.criterion);
     const outcome = nonEmptyString(parsed.independent_check.outcome);
     const at = validTimestamp(parsed.independent_check.at);
@@ -547,7 +701,7 @@ function parseReceiptObject(
       return {
         ok: false,
         message:
-          'Independent check requires "checker", "criterion", "outcome" (passed|failed|inconclusive), and valid calendar timestamp "at".',
+          'Independent check requires a valid identity "checker", "criterion", "outcome" (passed|failed|inconclusive), and valid calendar timestamp "at".',
       };
     }
     let summary: string | undefined;
@@ -581,14 +735,14 @@ function parseReceiptObject(
         message: `Contradictory outcome contains unsupported fields: ${extraContra.join(', ')}.`,
       };
     }
-    const observer = nonEmptyString(parsed.contradictory_outcome.observer);
+    const observer = validIdentity(parsed.contradictory_outcome.observer);
     const summary = nonEmptyString(parsed.contradictory_outcome.summary);
     const at = validTimestamp(parsed.contradictory_outcome.at);
     if (!observer || !summary || !at) {
       return {
         ok: false,
         message:
-          'Contradictory outcome requires "observer", "summary", and valid calendar timestamp "at".',
+          'Contradictory outcome requires a valid identity "observer", "summary", and valid calendar timestamp "at".',
       };
     }
     contradictory_outcome = { observer, summary, at };
@@ -618,10 +772,10 @@ function parseReceiptObject(
       if (entry.note !== undefined && !rn) {
         return { ok: false, message: 'Reference "note" must be a non-empty string when provided.' };
       }
-      if (entry.line_id !== undefined && !rl) {
+      if (entry.line_id !== undefined && (!rl || !LINE_ID.test(rl))) {
         return {
           ok: false,
-          message: 'Reference "line_id" must be a non-empty string when provided.',
+          message: 'Reference "line_id" must be a 12-hex line ID when provided.',
         };
       }
       references.push({ vault: rv, ...(rn ? { note: rn } : {}), ...(rl ? { line_id: rl } : {}) });
@@ -657,8 +811,8 @@ function parseReceiptObject(
 
 /**
  * Inspects a local JSON reviewed receipt against a single visible transfer.
- * Fails closed on hidden source references, arbitrary JSON, mismatched citation revisions or
- * tasks, self-attestation, and missing verification context.
+ * Fails closed on hidden source references, duplicate keys, arbitrary JSON, mismatched
+ * citation revisions or tasks, self-attestation, and missing verification context.
  */
 export function inspectReceipt(rawJson: string, context: ReceiptContext): ReceiptInspectionResult {
   const { transfer, readable, expectedTask, expectedRevision } = context;
@@ -685,6 +839,20 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
   const trimmed = rawJson.trim();
   if (!trimmed) {
     return { status: 'invalid', message: 'Paste a reviewed receipt JSON object to inspect.' };
+  }
+
+  const keyScan = scanJsonDuplicateKeys(trimmed);
+  if (keyScan === 'duplicate') {
+    return {
+      status: 'invalid',
+      message: 'Receipt JSON contains duplicate object keys and cannot be inspected.',
+    };
+  }
+  if (keyScan === 'depth') {
+    return {
+      status: 'invalid',
+      message: 'Receipt JSON exceeds the maximum nesting depth.',
+    };
   }
 
   let parsed: unknown;
@@ -739,7 +907,15 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
   if (!expectedSource) {
     sourceChecksum = 'missing-live-revision';
     missingContext.push(
-      'This transfer has no recorded source note checksum; the receipt revision cannot be corroborated.',
+      'This transfer has no recorded historical source revision; the receipt revision cannot be corroborated.',
+    );
+  } else if (expectedSource.basis !== 'served-revision') {
+    // A currently loaded note checksum cannot prove which historical revision was cited.
+    sourceChecksum = 'missing-live-revision';
+    missingContext.push(
+      receipt.citation.checksum === expectedSource.checksum
+        ? 'No historical served revision (read-set) is recorded for this transfer; matching only the current note checksum cannot corroborate the cited revision.'
+        : 'No historical served revision (read-set) is recorded for this transfer, and the receipt checksum also differs from the current note.',
     );
   } else if (receipt.citation.checksum !== expectedSource.checksum) {
     sourceChecksum = 'mismatch';
@@ -918,10 +1094,14 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     verdict = 'contradicted';
   } else if (independentCheck.state === 'negative') {
     verdict = 'negative';
-  } else if (independentCheck.state === 'missing' || independentCheck.state === 'inconclusive') {
+  } else if (independentCheck.state === 'missing') {
     verdict = 'unverified-missing-check';
+  } else if (independentCheck.state === 'inconclusive') {
+    verdict = 'unverified-inconclusive-check';
   } else if (selfReport.state === 'missing') {
     verdict = 'independent-check-only';
+  } else if (selfReport.status !== 'completed') {
+    verdict = 'action-not-completed';
   } else {
     verdict = 'corroborated';
   }
