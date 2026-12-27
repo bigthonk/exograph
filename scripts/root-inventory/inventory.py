@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 from datetime import datetime
+import hashlib
 from itertools import combinations
 import json
 import os
@@ -13,7 +14,7 @@ import sys
 import tomllib
 from typing import NamedTuple
 
-LIMIT = 16 << 20  # Per export or log record.
+LIMIT = 16 << 20  # Per export, log record or snapshot.
 INVALID = (OSError, ValueError, RecursionError, OverflowError)
 VAULT = re.compile(r"org|(?:team|person|agent)/[a-z0-9][a-zA-Z0-9-]*")
 CHECKSUM = re.compile(r"sha256:[a-f0-9]{64}")
@@ -100,25 +101,26 @@ def record(obj, vault, session):
 
 
 def history(root, vault):
-    writes = set()
+    # Snapshot ordinals follow the first occurrence in month/file/line order.
+    writes = {}
     with ExitStack() as stack:
         folder = root
         for part in ("vaults", *vault.split("/"), ".exograph", "writes"):
             # Exact spelling matters even on case-insensitive filesystems (7.2).
             require(part in os.listdir(folder))
             folder = stack.enter_context(directory(part, folder))
-        for month in os.listdir(folder):
+        for month in sorted(os.listdir(folder)):
             require(re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", month))
             with directory(month, folder) as sessions:
-                for name in os.listdir(sessions):
+                for name in sorted(os.listdir(sessions)):
                     require(re.fullmatch(r"[a-f0-9]{12}\.jsonl", name))
                     with regular(name, sessions) as log:
                         while line := log.readline(LIMIT + 1):
                             require(len(line) <= LIMIT)
                             entry = record(parse(line.decode("utf-8")), vault, name[:12])
                             if entry:
-                                writes.add(entry)
-    return writes
+                                writes[entry] = None
+    return writes.keys()
 
 
 def path_key(path):
@@ -190,6 +192,11 @@ def compare(left, right, a, b):
     return result
 
 
+def fingerprint(*fields):
+    encoded = json.dumps(fields, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def inventory(args):
     groups = {}
     histories = {}
@@ -202,11 +209,13 @@ def inventory(args):
             groups[selected[key]]["roots"].append(n)
             continue
         state = "unavailable"
+        identity = None
         writes = None
         try:
             with directory(path) as root:
                 info = os.fstat(root)
-                first = identities.setdefault((info.st_dev, info.st_ino), n)
+                identity = (info.st_dev, info.st_ino)
+                first = identities.setdefault(identity, n)
                 if first != n:
                     selected[key] = first
                     groups[first]["roots"].append(n)
@@ -217,9 +226,14 @@ def inventory(args):
         except INVALID:
             pass
         selected[key] = n
-        histories[n] = writes
-        groups[n] = dict(roots=[n], clients=[], state=state,
-                         writes=len(writes) if writes is not None else None,
+        group = groups[n] = dict(roots=[n], clients=[], state=state)
+        if args.snapshot:
+            group["directory"] = fingerprint("directory", identity) if identity else None
+            group["attempts"] = (None if writes is None else
+                                 [fingerprint("write", args.vault, w) for w in writes])
+        else:
+            histories[n] = writes
+            group.update(writes=len(writes) if writes is not None else None,
                          last_logged_utc=max(w.time for w in writes) if writes else None)
 
     for n, path in enumerate(args.client, 1):
@@ -233,8 +247,94 @@ def inventory(args):
             state = "unknown"
         unmatched.append(dict(client=n, state=state))
 
-    pairs = [compare(i, j, histories[i], histories[j]) for i, j in combinations(groups, 2)]
-    return dict(groups=list(groups.values()), unmatched=unmatched, comparisons=pairs)
+    report = dict(groups=list(groups.values()), unmatched=unmatched)
+    if args.snapshot:
+        report.update(version=1, vault=fingerprint("vault", args.vault),
+                      capture=os.urandom(16).hex())
+    else:
+        report["comparisons"] = [compare(i, j, histories[i], histories[j])
+                                 for i, j in combinations(groups, 2)]
+    return report
+
+
+def is_digest(value):
+    return isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value)
+
+
+def read_snapshot(path, vault):
+    """Validate the complete input before using any positions or returning fields."""
+    with regular(path) as stream:
+        raw = stream.read(LIMIT + 1)
+    require(len(raw) <= LIMIT)
+    data = parse(raw.decode("utf-8"))
+    require(set(data) == {"version", "vault", "capture", "groups", "unmatched"})
+    require(type(data["version"]) is int and data["version"] == 1)
+    require(data["vault"] == fingerprint("vault", vault))
+    require(isinstance(data["capture"], str) and re.fullmatch("[a-f0-9]{32}", data["capture"]))
+    require(isinstance(data["groups"], list) and data["groups"])
+    require(isinstance(data["unmatched"], list))
+    roots, clients, directories = [], [], set()
+    for group in data["groups"]:
+        require(isinstance(group, dict) and set(group) ==
+                {"roots", "clients", "state", "directory", "attempts"})
+        require(isinstance(group["roots"], list) and group["roots"])
+        require(isinstance(group["clients"], list))
+        roots.extend(group["roots"])
+        clients.extend(group["clients"])
+        state, key, attempts = group["state"], group["directory"], group["attempts"]
+        require(state in ("observed", "unavailable", "unknown"))
+        if state == "unavailable":
+            require(key is None)
+        else:
+            require(is_digest(key) and key not in directories)
+            directories.add(key)
+        if state == "observed":
+            require(isinstance(attempts, list) and all(map(is_digest, attempts)))
+            require(len(set(attempts)) == len(attempts))
+        else:
+            require(attempts is None)
+    for item in data["unmatched"]:
+        require(isinstance(item, dict) and set(item) == {"client", "state"})
+        require(item["state"] in ("unknown", "unselected", "no_named_entry"))
+        clients.append(item["client"])
+    for numbers in (roots, clients):
+        require(all(type(n) is int for n in numbers))
+        require(sorted(numbers) == list(range(1, len(numbers) + 1)))
+    return data
+
+
+def changes(args):
+    before, after = (read_snapshot(path, args.vault) for path in args.compare)
+    require(before["capture"] != after["capture"])
+    baseline = {g["directory"]: g for g in before["groups"] if g["directory"]}
+    selected = {n: g for g in after["groups"] for n in g["roots"]}
+    require(args.old in selected and args.current in selected and args.old != args.current)
+    old, current = selected[args.old], selected[args.current]
+    relation = "unknown"
+    if old["directory"] and current["directory"]:
+        relation = "alias" if old is current else "distinct"
+    report = dict(relation=relation, unmatched=after["unmatched"])
+    has_exports = bool(after["unmatched"] or any(g["clients"] for g in after["groups"]))
+    incomplete = any(c["state"] != "no_named_entry" for c in after["unmatched"])
+    for role, here, peer in (("old", old, current), ("current", current, old)):
+        prior = baseline.get(here["directory"], {})
+        other = baseline.get(peer["directory"], {})
+        side = dict(roots=here["roots"], state=here["state"],
+                    clients=here["clients"] if has_exports else None,
+                    before_roots=prior.get("roots"), before_state=prior.get("state", "unmatched"),
+                    new_only=None, missing_from_peer=None)
+        report[role] = side
+        if any(g.get("state") != "observed" for g in (here, peer, prior, other)):
+            incomplete = True
+            continue
+        # Partition newly one-sided identities. Losing a shared log on the
+        # peer must not be presented as a new write here.
+        exclusive = set(here["attempts"]) - set(peer["attempts"])
+        lost = exclusive.intersection(other["attempts"])
+        new = exclusive.difference(prior["attempts"], lost)
+        for name, ids in (("new_only", new), ("missing_from_peer", lost)):
+            side[name] = [n for n, key in enumerate(here["attempts"], 1) if key in ids]
+    return report, incomplete
 
 
 class Parser(argparse.ArgumentParser):
@@ -245,7 +345,13 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--root", action="append", required=True, help="absolute local path, repeatable")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--snapshot", action="store_true", help="emit a private comparison snapshot")
+    modes.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"),
+                       help="read only these two snapshots")
+    parser.add_argument("--old", type=int, help="previous root number in AFTER")
+    parser.add_argument("--current", type=int, help="intended root number in AFTER")
+    parser.add_argument("--root", action="append", help="absolute local path, repeatable")
     parser.add_argument("--vault", action="append", required=True, help="one authorized vault ID, e.g. org")
     parser.add_argument("--client", action="append", default=[], help="JSON or TOML export, repeatable")
     args = parser.parse_args()
@@ -253,12 +359,20 @@ def main():
         parser.error("vault")
     args.vault = args.vault[0]
     try:
-        report = inventory(args)
+        if args.compare:
+            require(not args.root and not args.client and args.old and args.current)
+            report, incomplete = changes(args)
+        else:
+            require(args.root and args.old is None and args.current is None)
+            report = inventory(args)
+            incomplete = (any(g["state"] != "observed" for g in report["groups"]) or
+                          any(c["state"] != "no_named_entry" for c in report["unmatched"]))
+        output = json.dumps(report, indent=2)
+        require(not args.snapshot or len(output) + 1 <= LIMIT)
     except INVALID:
         parser.error("input")
-    print(json.dumps(report, indent=2))
-    return int(any(g["state"] != "observed" for g in report["groups"]) or
-               any(c["state"] != "no_named_entry" for c in report["unmatched"]))
+    print(output)
+    return int(incomplete)
 
 
 if __name__ == "__main__":

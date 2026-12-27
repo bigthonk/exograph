@@ -82,6 +82,71 @@ other configurations exist.
   Share results only with readers entitled to all inputs. Counts, associations
   and exact timestamps can themselves be sensitive. Keep exports private.
 
+## Check for writes left behind after a switch
+
+If you are switching directories during the upgrade, keep both originals.
+After step 1, once both directories exist and before switching clients, take
+a baseline. Use a fresh private folder outside the roots. Include every
+authorized alias that an export might mention, plus a stable path to each
+directory even if a link will move.
+
+```sh
+umask 077
+python3 -IB scripts/root-inventory/inventory.py --snapshot --vault org \
+  --root "$OLD" --root "$ROOT" --root "$ALIAS" \
+  > "$BACKUP/before.json"
+```
+
+After step 3 and some client use, quit clients and servers again. Take **fresh**
+client exports into a separate private folder. Capture the same directories
+and compare the two files in chronological order.
+
+```sh
+umask 077
+python3 -IB scripts/root-inventory/inventory.py --snapshot --vault org \
+  --root "$OLD" --root "$ROOT" --root "$ALIAS" \
+  --client "$EXPORTS/mcp.json" --client "$EXPORTS/config.toml" \
+  > "$BACKUP/after.json"
+python3 -IB scripts/root-inventory/inventory.py --vault org \
+  --compare "$BACKUP/before.json" "$BACKUP/after.json" --old 1 --current 2
+```
+
+Only supply snapshots you may compare in full. Comparison opens just the two
+files. Choose the old and intended root by their **after** numbers, repeating
+the comparison for other pairs. The script matches each directory to its
+`before_roots` by device and inode even if arguments or links changed.
+`relation` is `alias` for a single directory (both sides describe the same
+group), `distinct` for separate directories including identical clones, and
+`unknown` if either directory could not be opened.
+
+- `old.new_only` identifies attempts seen only in the old directory after
+  the switch and absent from **both** histories before it. For example,
+  `[3]` means the third distinct attempt in that group's after snapshot.
+  To locate it privately, count from 1 in sorted month and filename order,
+  then line order, skipping read records and repeated identities. The
+  `attempts` array holds the corresponding fingerprints. `current.new_only`
+  does the same in the opposite direction.
+- `missing_from_peer` lists attempts now unique to this side that the other
+  side held before. Check for lost or moved logs. Attempts already exclusive
+  to this side are omitted. An empty list means no such difference was seen.
+  Both lists are `null` if any required history is missing, including a
+  directory with no matching baseline (`before_state: unmatched`).
+- For distinct directories, `old.clients` lists the **after** exports still
+  configured for the old group. Check `unmatched` too. A disconnected path
+  can match literally. With no after exports, `clients` is `null`. The
+  comparison checks only the selected histories and after registrations.
+  Exit 1 preserves partial results. Exit 2 rejects invalid input, including
+  unreadable files, the same capture twice or a different vault.
+
+Keep snapshots private. Each is limited to 16 MiB and contains linkable
+SHA-256 fingerprints of the vault, directories and write identities defined
+above. These can reveal guesses and are unauthenticated. Use unedited files
+from the same machine with stable filesystem identities. Reused inodes,
+remounts or reversed inputs can mislead. A newly observed attempt may be an
+import. A registration cannot tell you which client made it, and a client
+may have kept its former target after a settings change. Review both roots
+with their owner before any recovery. The script copies no notes.
+
 ## Limits
 
 Only the schema-2 [write log](../../docs/CONTRACT.md#52-write-log) under
@@ -115,3 +180,5 @@ The second command includes a real local write with a built binary. Tests
 use disposable homes. `Inventory.test_upgrade_clients` exercises the
 [upgrade client question](../../eval/launch_upgrade/README.md#what-it-checks)
 with preserved settings that still point at different roots.
+`Inventory.test_stranded_after_switch` checks the same question after new
+writes on both sides with unchanged registrations.
