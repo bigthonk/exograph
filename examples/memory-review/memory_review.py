@@ -282,7 +282,7 @@ def pointed_at(call, coverage, claim, kind, by_id, verify_links=False):
                 if not found or len(found) < len(expected):
                     incomplete = True
         out.update(found)
-    return sorted(out), incomplete
+    return sorted(out), incomplete, links_failed
 
 
 def replacements_first(claims):
@@ -430,12 +430,10 @@ def move_proposal(by, claim, old_pin):
     if not anchors:
         return None
     old_anchor = old_pin["anchor"]
-    old_place = place_of(old_anchor)
-    claim_anchors = {pin["anchor"] for pin in claim.anchors}
+    claim_places = {place_of(pin["anchor"]) for pin in claim.anchors if not pin.get("cut")}
     if any(pin["anchor"] == old_anchor for pin in anchors):
         others = [pin for pin in anchors if pin["anchor"] != old_anchor]
-        if (len(others) == 1 and place_of(others[0]["anchor"]) != old_place
-                and not (others[0]["drift"] == "gone" and others[0]["anchor"] in claim_anchors)):
+        if len(others) == 1 and place_of(others[0]["anchor"]) not in claim_places:
             return others[0]
         return None
     if len(anchors) != 1 or by.endorse_incomplete or not by.endorsed_targets:
@@ -488,8 +486,9 @@ def valid_replacement(old_pin, new_pin, get_heads):
 
 
 def rechecked_moves(claim, get_heads, moves_complete):
-    """Gone pins of `claim` reconciled by an unambiguous, current human move endorsement."""
-    if not moves_complete or claim.cut or not claim.endorsed_by or any(by.cut for by in claim.endorsed_by):
+    """Gone pins of an active `claim` reconciled by an unambiguous, current human move endorsement."""
+    if (claim.state != "active" or not moves_complete or claim.cut
+            or not claim.endorsed_by or any(by.cut for by in claim.endorsed_by)):
         return {}
     out = {}
     for pin in claim.anchors:
@@ -596,6 +595,9 @@ def load(call, coverage, on, vault, budget):
     def snapshot(hits):
         return {
             (key_of(hit["loc"]), hit["loc"]["lines"][0], hit["loc"]["checksum"],
+             tuple((p.get("type"), p.get("target"), p.get("line_id"), p.get("resolved"), bool(p.get("cut")))
+                   for p in hit["line"]["pointers"]),
+             tuple(sorted(key_of(loc) for loc in hit["line"].get("superseded_by", []))),
              tuple((pin.get("anchor"), pin.get("drift"), pin.get("basis"), pin.get("head"), bool(pin.get("cut")))
                    for pin in hit["line"]["anchors"]))
             for hit in hits
@@ -622,10 +624,13 @@ def load(call, coverage, on, vault, budget):
                 coverage.partial(f"a line that replaces {where(claim.loc())} was not read, "
                                  "so it is taken as not replaced")
         claim.replacements.sort(key=lambda other: other.order)
-    verify_links = not (decisions_complete and changes_complete and reviews_complete)
+    verify_links = not (decisions_complete and changes_complete and reviews_complete and first == second)
+    endorse_links_failed = False
     for by in sorted(lines.values(), key=lambda line: line.order):
         if by.category == "endorsed" and endorses(by, on):
-            targets, incomplete = pointed_at(call, coverage, by, "endorses", by_id, verify_links=verify_links)
+            targets, incomplete, failed = pointed_at(
+                call, coverage, by, "endorses", by_id, verify_links=verify_links)
+            endorse_links_failed |= failed
             by.endorsed_targets = [lines[key] for key in targets if lines[key].category != "endorsed"]
             by.endorse_incomplete = incomplete or any(lines[key].category == "endorsed" for key in targets)
             for key in targets:
@@ -638,14 +643,14 @@ def load(call, coverage, on, vault, budget):
         for other in claim.replacements:
             if other.key in claims:
                 pointers[other.key].append((other.key, "replaces", key))
-        contradicted, _ = pointed_at(call, coverage, claim, "contradicts", by_id)
+        contradicted, _, _ = pointed_at(call, coverage, claim, "contradicts", by_id)
         for other in contradicted:
             if other in claims:
                 pointers[key].append((key, "contradicts", other))
     moves_complete = (
         notes_complete and reviews_complete and changes_complete
         and again_reviews_complete and again_changes_complete
-        and first == second and not checksum_changed
+        and first == second and not checksum_changed and not endorse_links_failed
     )
     return claims, pointers, moves_complete
 

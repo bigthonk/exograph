@@ -122,9 +122,12 @@ decision's vault with `note_append` (existing references only — no new syntax)
 
 - Point at the active statement with `[[Note Title#^<line_id>]]`.
 - Pin the exact replacement location at the same granularity (`symbol` for a symbol, `lines` for
-  a line span, or a file path for a file).
+  a line span, or a file path for a file). The replacement location must be a new place not
+  already cited on that decision (to drop one of two pins after merging them into the other,
+  replace the decision with `[supersedes]`).
 - If the decision cites more than one code pin, also cite the exact old `code_gone` pin on the
-  same `[endorsed]` line so the pairing is explicit and cannot shift if another pin drifts later.
+  same `[endorsed]` line so the pairing is explicit and cannot shift or reverse if another pin
+  drifts later.
 
 For example, in the print shop where `exports.py#columns` was renamed to `exports.py#fields` and
 both active statements (`032c21a16d5f` and `90718e1b3cb0`) cite the old symbol:
@@ -135,9 +138,12 @@ both active statements (`032c21a16d5f` and `90718e1b3cb0`) cite the old symbol:
 
 The queue keeps drift detection unchanged (`code_gone`), sets the finding aside (and out of
 `--grouped` repairs), and shows both locations and the supporting review: `cited:` and `moved:`
-(`cited` and `moved_to` in `--json`, both readable with `read`) plus `rechecked by`
-(`rechecked_by`). In `org/exports.md`, the separate `competing` finding between those two active
-statements remains open until somebody settles the dispute.
+(`cited` and `moved_to` in `--json`) plus `rechecked by` (`rechecked_by`). Both anchors can be
+passed to `read` unless shortened at 2,000 characters (`cited_cut` or `moved_to_cut`, shown with
+`…` in text); when shortened, call `read` on the note line named by `lines` or `rechecked_by` to
+recover the complete anchor. In `org/exports.md`, the separate `competing` finding between those
+two active statements remains open until somebody settles the dispute. Historical (inactive)
+statements are already set aside and do not receive move reconciliation metadata.
 
 What stays open:
 

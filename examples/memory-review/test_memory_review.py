@@ -730,7 +730,8 @@ class ShopTest(unittest.TestCase):
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
         self.assertEqual([f["cited"] for f in open_findings(d_mixed)], [gone_columns])
 
-        # 6. Whole-file move: whole-commit pin is rejected, exact file pin is accepted.
+        # 6. Whole-file move, line-span move, symbol-shaped blob fallback, direction-reversal guard,
+        # and inactive (superseded) statement guard.
         d_blob = self.append_line(
             "org", "exports.md",
             f"[decision] Doc file {gone_doc} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
@@ -739,11 +740,88 @@ class ShopTest(unittest.TestCase):
             f"[endorsed] Commit only [[Exports#^{d_blob}]] {whole_commit} #stated "
             "(by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
         self.assertEqual([f["kind"] for f in open_findings(d_blob)], ["code_gone"])
+        # Symbol-shaped anchor in an unparsed file (falls back to basis=blob) is rejected for both
+        # a symbol move and a blob file move.
+        unparsed_sym = f"code://{sample.REPO}/doc_moved.txt#alpha@{moved_rev}"
+        d_sym_fallback = self.append_line(
+            "org", "exports.md",
+            f"[decision] Fallback sym {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Unparsed sym fallback [[Exports#^{d_sym_fallback}]] {unparsed_sym} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_sym_fallback)], ["code_gone"])
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Unparsed sym on blob [[Exports#^{d_blob}]] {unparsed_sym} #stated "
+            "(by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
+        self.assertEqual([f["kind"] for f in open_findings(d_blob)], ["code_gone"])
         self.append_line(
             "org", "exports.md",
             f"[endorsed] Moved file [[Exports#^{d_blob}]] {new_doc} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
         self.assertEqual(open_findings(d_blob), [])
+
+        # Positive line-span move (basis=lines) reconciles and reopens on subsequent line edit.
+        lines_rev1 = self.commit("Add line-span source", {
+            "span_old.txt": "header\nrule one\nrule two\nfooter\n",
+        })
+        gone_span = f"code://{sample.REPO}/span_old.txt#L2-L3@{lines_rev1}"
+        d_lines = self.append_line(
+            "org", "exports.md",
+            f"[decision] Span rule {gone_span} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        lines_rev2 = self.commit("Move line-span file", {
+            "span_old.txt": None,
+            "span_new.txt": "top\nextra\nrule one\nrule two\nfooter\n",
+        })
+        new_span = f"code://{sample.REPO}/span_new.txt#L3-L4@{lines_rev2}"
+        self.assertEqual([f["kind"] for f in open_findings(d_lines)], ["code_gone"])
+        span_end = self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Moved span [[Exports#^{d_lines}]] {new_span} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual(open_findings(d_lines), [])
+        aside_lines = {item["decision"]["line_id"]: item for item in report(self.shop)["set_aside"]["items"]}
+        span_found, = aside_lines[d_lines]["findings"]
+        self.assertEqual((span_found["basis"], span_found["moved_to"], span_found["rechecked_by"]["line_id"]),
+                         ("lines", new_span, span_end))
+        self.commit("Edit moved line span", {
+            "span_new.txt": "top\nextra\nrule one changed\nrule two\nfooter\n",
+        })
+        self.assertEqual([f["kind"] for f in open_findings(d_lines)], ["code_gone"])
+
+        # Explicit pair cannot point to another pin already on the same decision (prevents reversal when
+        # drift flips later).
+        flip_rev1 = self.commit("Add pair flip symbols", {
+            "flip.py": "def left():\n    return 1\n\n\ndef right():\n    return 2\n",
+        })
+        pin_left = f"code://{sample.REPO}/flip.py#left@{flip_rev1}"
+        pin_right = f"code://{sample.REPO}/flip.py#right@{flip_rev1}"
+        d_flip = self.append_line(
+            "org", "exports.md",
+            f"[decision] Pair flip {pin_left} {pin_right} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        self.commit("Remove left while right stays", {"flip.py": "def right():\n    return 2\n"})
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Merged left into right [[Exports#^{d_flip}]] {pin_left} {pin_right} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["cited"] for f in open_findings(d_flip)], [pin_left])
+        self.commit("Restore left and remove right", {"flip.py": "def left():\n    return 1\n"})
+        self.assertEqual([f["cited"] for f in open_findings(d_flip)], [pin_right])
+
+        # Historical (superseded) statement does not receive move reconciliation metadata.
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Historical export [[Exports#^54b1e00c327e]] {gone_columns} {new_fields} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        out_hist = report(self.shop)
+        hist_item = [item for item in out_hist["set_aside"]["items"]
+                     if item["decision"]["line_id"] == "54b1e00c327e"][0]
+        sup_findings = [f for f in hist_item["findings"]
+                        if any(loc["line_id"] == "54b1e00c327e" for loc in f["lines"])]
+        self.assertEqual(len(sup_findings), 1)
+        self.assertNotIn("moved_to", sup_findings[0])
+        self.assertNotIn("rechecked_by", sup_findings[0])
 
         # 7. Unpaired endorsement pointing to two decisions with different gone pins, or to a fact, stays open;
         # endorsing both competing statements of exports.md clears code_gone while keeping competing open.
@@ -1500,6 +1578,48 @@ class PartialTest(unittest.TestCase):
                 answer.pop("cursor", None)
         out = self.changed(drop_exports_decision)
         self.assertPartial(out, "decisions were read")
+        open_notes = {item["decision"]["note"] for item in out["open"]["items"]
+                      if item["decision"]["line_id"] == dec_id}
+        self.assertEqual(open_notes, {"duplicate.md"})
+
+        # Selective links failure on a second conflicting endorsement must inhibit reconciliation
+        # by the first endorsement whose links succeeded.
+        alt_pin = f"code://{sample.REPO}/exports.py#separator@{sample.REVISIONS['busy']}"
+        conflict_body = (f"[endorsed] Conflicting move [[Exports#^{dec_id}]] {alt_pin} "
+                         "#stated (by:sam 2026-10-09) src:[[Planning]] (2026-10-09)")
+        conflict_id = hashlib.sha256(conflict_body.encode()).hexdigest()[:12]
+        with (self.shop.path / "vaults/org/exports.md").open("a", encoding="utf-8") as out_f:
+            out_f.write(f"- {conflict_body}\n")
+        self.shop.index()
+        self.real = self.shop.call("noor")
+
+        def fail_only_conflict_links(tool, params, answer):
+            if tool == "links" and params.get("line_id") == conflict_id:
+                raise memory_review.Failed("links", {"code": "internal", "message": "disk"})
+        out = self.changed(fail_only_conflict_links)
+        self.assertPartial(out, "endorsement was not applied")
+        open_notes = {item["decision"]["note"] for item in out["open"]["items"]
+                      if item["decision"]["line_id"] == dec_id}
+        self.assertEqual(open_notes, {"exports.md", "duplicate.md"})
+
+        # Pointer resolution changing between first and second endorsement scans (e.g. target note
+        # deleted mid-scan while endorsement note's own checksum is unchanged) marks partial coverage
+        # and prevents false attribution to the surviving duplicate note.
+        pointer_flip_calls = []
+
+        def pointer_unresolved_on_second_scan(tool, params, answer):
+            if tool == "search" and params.get("kind") == ["endorsed"]:
+                pointer_flip_calls.append(1)
+                answer["hits"] = [hit for hit in answer["hits"] if hit["loc"]["line_id"] != conflict_id]
+                if len(pointer_flip_calls) >= 2:
+                    for hit in answer["hits"]:
+                        if hit["loc"]["line_id"] == end_id:
+                            hit["line"]["pointers"][0]["resolved"] = False
+            elif tool == "search" and params.get("kind") == ["decision"]:
+                answer["hits"] = [hit for hit in answer["hits"]
+                                  if not (hit["loc"]["note"] == "exports.md" and hit["loc"]["line_id"] == dec_id)]
+        out = self.changed(pointer_unresolved_on_second_scan)
+        self.assertPartial(out, "changed while the notes were read")
         open_notes = {item["decision"]["note"] for item in out["open"]["items"]
                       if item["decision"]["line_id"] == dec_id}
         self.assertEqual(open_notes, {"duplicate.md"})
