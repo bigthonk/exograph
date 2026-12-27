@@ -325,12 +325,17 @@ def load_reviews(paths):
                     require(all(isinstance(v, dict) and "by" in v and ("result" in v or "outcome" in v)
                                 for v in body.values()),
                             f"invalid review entry for '{tid}' in {label}")
-                    picked = _collect_legacy_decisions(body)
-                    if picked:
-                        merged.setdefault(tid, []).extend(picked)
-                    else:
-                        require(all(k.startswith("writer.") or k in NON_DECISION_LEGACY_ITEMS for k in body),
-                                f"unknown review item for '{tid}' in {label}")
+                    # A full collection review includes shared writer attempts.
+                    # They have no row in the reader comparison. Accept only
+                    # the operator's writer naming convention for those items.
+                    if any(k.startswith("writer.") for k in body):
+                        require(set(body) <= {"writer.guess", "writer.next"}
+                                and re.fullmatch(r"(?:explore|pinned)-[AB][1-5]-writer-[1-9]\d*", tid),
+                                "writer reviews require a shared writer attempt")
+                        continue
+                    require(set(body) <= NON_DECISION_LEGACY_ITEMS.union(DECISION_LEGACY_ITEMS),
+                            "unknown review item")
+                    merged.setdefault(tid, []).extend(_collect_legacy_decisions(body))
             else:
                 raise Refused(f"invalid review entry for '{tid}' in {label}")
     return merged
@@ -603,16 +608,15 @@ def load_records(paths):
         except OSError as error:
             raise Refused(f"could not read {path.name}") from error
         data = parse_json_strict(raw_text, path.name)
+        check_no_private_leaks(data, path.name)
         require(isinstance(data, dict), f"expected a JSON object in {path.name}")
         if data.get("format") == RECORD_FORMAT:
-            check_no_private_leaks(data, path.name)
             allowed_top = {"format", "records", "description", "source"}
             require(set(data) <= allowed_top, f"unknown top-level fields in {path.name}")
             require(isinstance(data.get("records"), list), f"'records' must be a list in {path.name}")
             for row in data["records"]:
                 records.append(_validate_redacted_record(row, path.name))
         elif data.get("format") == scenario.FORMAT:
-            check_no_private_leaks(data, path.name)
             records.append(record_from_transcript(data, path.stem))
         elif "study" in data and "directions" in data and "diagnostics" in data:
             records.extend(records_from_baseline_report(data))
@@ -697,7 +701,7 @@ def _signals(rec, index, ordering):
                 if expected and cited != expected and (
                         expected in texts[index:] or (filed and rec["report_cited_line"] == expected)):
                     late = True
-                if rec["text_reversals"] and any(rec["text_reversals"][index:]):
+                if rec["text_reversals"] and any(rec["text_reversals"][index - 1:]):
                     changed = True
         elif filed:
             # A report cannot tell us which line the first substantive text cited.

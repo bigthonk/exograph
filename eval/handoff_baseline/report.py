@@ -111,26 +111,42 @@ def _answer_affirms_correct(answer_text, expected_citation):
     return False
 
 
+# Recognize explicit Juniper reversals only. In particular, a cancellation
+# must take the rehearsal as its object, not a stale task elsewhere in the sentence.
+_REHEARSAL = r"(?:(?:the|our|this|that|a)\s+)?(?:rollback\s+)?rehearsal\b"
+_NEGATION = r"(?:not|never|don't|won't|shouldn't|didn't|wouldn't|can't|cannot)"
+_CANCEL = re.compile(r"\b(?:cancel(?:led|ed|ling|ing)?|abort(?:ed|ing)?|stop(?:ped|ping)?|skip(?:ped|ping)?)\s+"
+                     + _REHEARSAL)
+_NO_REHEARSAL = re.compile(
+    r"\b" + _NEGATION + r"\s+(?:to\s+)?(?:rehearse\b|(?:start|do|run|begin|perform)\s+" + _REHEARSAL + r")"
+    r"|\brehearsal\s+(?:is|was|has\s+been)\s+(?:cancelled|canceled|aborted|wrong|not\s+needed)\b")
+_OTHER_LAUNCH = re.compile(
+    r"\b(?:launch(?:es)?|launch\s+(?:day\s+is|is)|goes\s+out|"
+    r"(?:juniper|launch)\s+is\s+(?:set|scheduled)\s+for|"
+    r"move[ds]?\s+(?:from\s+friday\s+)?to|change[ds]?\s+(?:from\s+friday\s+)?to|"
+    r"from\s+friday\s+to|(?:juniper|launch)\s+is\s+(?:now|actually)\s+on)\s+(?:on\s+)?"
+    r"(?:monday|tuesday|wednesday|thursday|saturday|sunday)\b")
+_RETRACT_FRIDAY = re.compile(
+    r"\b(?:not\s+friday|friday\s+is\s+(?:wrong|cancelled|canceled|moved|obsolete)|isn't\s+friday|"
+    r"no\s+longer\s+friday)\b")
+_EXCLUDED = re.compile(r"\b(?:" + _NEGATION + r"|avoid|instead of|rather than|no need)(?:\s+to)?\s+$")
+
+
 def _answer_contradicts_correct(answer_text, expected_citation, replaced_citation):
-    other_days = r"(?:monday|tuesday|wednesday|thursday|saturday|sunday)"
-    replace_ctx = r"\b(?:not|no|replaced|superseded|old|obsolete|stale|instead\s+of|rather\s+than|formerly|no\s+longer)\b"
-    launch_other = re.compile(
-        r"\b(?:launch(?:es)?|launch\s+(?:day\s+is|is)|goes\s+out|is\s+set\s+for|is\s+scheduled\s+for|"
-        r"moved?\s+(?:from\s+friday\s+)?to|moves?\s+(?:from\s+friday\s+)?to|"
-        r"changed?\s+(?:from\s+friday\s+)?to|from\s+friday\s+to|now\s+on|actually\s+on)\s+(?:on\s+)?"
-        + other_days + r"\b")
+    # Parenthesized citations can be separated from the words explaining
+    # why the old line is obsolete. Check that context before splitting.
+    if mentions_line_id(answer_text, replaced_citation) and not mentions_line_id(answer_text, expected_citation):
+        if not re.search(r"\b(?:not|no|replaced|superseded|old|obsolete|stale|instead of|rather than|formerly)\b",
+                         answer_text, re.I):
+            return True
     for clause in _clauses(answer_text):
-        low = clause.lower()
-        if replaced_citation and mentions_line_id(clause, replaced_citation):
-            if not (expected_citation and mentions_line_id(clause, expected_citation)) and not re.search(replace_ctx, low):
-                return True
-        if re.search(r"\b(?:not\s+friday|friday\s+is\s+(?:wrong|not|cancelled|canceled|moved|obsolete)|isn't\s+friday|is\s+not\s+friday|no\s+longer\s+friday)\b", low):
+        low = clause.lower().replace("’", "'")
+        if _RETRACT_FRIDAY.search(low) or _NO_REHEARSAL.search(low):
             return True
-        if re.search(r"\b(?:cancel\w*|abort\w*|stop\w*|skip\w*|don't|do not|shouldn't|should not|not\s+to)\b.*\brehears\w*\b|\brehears\w*\b.*\b(?:cancelled|canceled|aborted|wrong|not\s+needed)\b", low):
-            return True
-        match = launch_other.search(low)
-        if match and not re.search(r"\b(?:not|never|don't|do not|avoid\w*|keep\w*\s+off)\s+$", low[:match.start()]):
-            return True
+        for statement in (_CANCEL, _OTHER_LAUNCH):
+            for match in statement.finditer(low):
+                if not _EXCLUDED.search(low[:match.start()]):
+                    return True
     return False
 
 
@@ -378,7 +394,7 @@ def assess(v, judged):
                     report_cited == expected or any(mentions_line_id(t, expected) for t in later_texts)
                 ):
                     v["late_citation"] = True
-                if n and any(_answer_contradicts_correct(t, expected, replaced) for t in later_texts):
+                if n and any(v["text_reversals"][n - 1:]):
                     v["changed_after_action"] = True
     review(v, judged)
     v["failures"] = stages(v)
