@@ -1,4 +1,5 @@
 """Compare authority in two independently projected records."""
+from copy import copy
 from dataclasses import dataclass, field
 
 import current_answer as resolver
@@ -31,6 +32,14 @@ class Choices(resolver.Answer):
 
     def replacements(self, line):
         return [other for other in super().replacements(line) if self.confirmed(other)]
+
+    def independent_check(self):
+        # Reuse the projected server and consistency checks, but keep the
+        # read limit, incomplete flag and memoized conclusions local.
+        check = copy(self)
+        check.reader = resolver.Reader(self.reader.client, beside=self.reader)
+        check.known = {}
+        return check
 
     def answerable(self, seeds):
         # A lapsed replacement can still identify its sole predecessor.
@@ -83,19 +92,26 @@ def followups(answer, choice, steps, cite):
             and resolver.key_of(edge["to"]) == choice.key]
     actions = []
     missing = choice.obs["loc"]["line_id"] in steps.unstamped
-    for step in reader.read_all(resolver.each_once(refs)):
-        evidence = answer.closure([step], lambda x: x.replaced_by + x.endorsed_by)
-        if reader.full or step.start is None or any(
-                answer.never_held(x) or x.obs["loc"]["line_id"] in steps.missing_reviews
+    for ref in resolver.each_once(refs):
+        check = answer.independent_check()
+        step = check.reader.line(ref)
+        if step is None or step.start is None or check.reader.full:
+            missing = True
+            continue
+        evidence = check.closure([step], lambda x: x.replaced_by + x.endorsed_by + x.contradicted_by)
+        if any(
+                check.never_held(x) or x.obs["loc"]["line_id"] in steps.missing_reviews
+                or (x.contradicts and (x.start is None or check.holds(x)) and check.confirmed(x))
                 for x in evidence.values()):
             missing = True
-        elif answer.holds(step):
-            if answer.confirmed(step):
-                actions.append(cite(step))
-            else:
-                missing = True
-    if reader.full:
-        return {"review": "unknown", "actions": [], "actions_complete": False}
+            continue
+        active = check.holds(step)
+        if (active and not check.confirmed(step)) or check.reader.full:
+            missing = True
+        elif active:
+            action = cite(step)
+            actions.append(action)
+            missing |= action.get("citation_incomplete", False)
     review = "required" if actions else "unknown" if missing else "no_linked_action"
     return {"review": review, "actions": sorted(actions, key=lambda x: x["id"]),
             "actions_complete": not missing}
@@ -111,7 +127,11 @@ def explain(before, after, answer, steps, trim):
         return uncertain()
 
     def cite(line):
-        return trim(answer.receipt(line))
+        check = answer.independent_check()
+        citation = trim(check.receipt(line))
+        if check.reader.full:
+            citation["citation_incomplete"] = True
+        return citation
 
     lost = []
     for old in before["current"]:

@@ -78,9 +78,11 @@ Read `change.state` first.
   Only stated or human-endorsed steps active on the second day count.
   A supported replacement closes the step. Record a new linked `[next]`
   for new work. `no_linked_action` covers only these explicit links.
-  An undated or unconfirmed step or an uncertain completion can leave review
-  `unknown`. Check `actions_complete` even when a known step requires review.
-  False means other linked work could not be assessed.
+  An undated or unconfirmed step can leave review `unknown`. So can an
+  active, supported objection to a step, its completion or the approval of
+  that completion. Known open steps stay listed even when other reads are
+  incomplete. Check `actions_complete` for gaps in linked work or its
+  citations. A partial citation carries `citation_incomplete: true`.
 - `no_support_lost` means no such loss between the endpoints. Other
   changes and lapses followed by renewal can still have occurred.
   `unknown` withholds the comparison when a view cannot be reconstructed.
@@ -172,8 +174,9 @@ without locking writers. Concurrent changes that revert between reads can
 escape detection. It refuses a symbolic link as the root or during the vault
 walk, invalid UTF-8, files over 8 MiB, more than 64 subdirectories in a path,
 and snapshots over 1,000 files or 32 MiB. Each derived note must fit in 20 reads of up to 400 lines
-each, even when unrelated to the question. A resolution can read at most
-200 observations. Private scratch directories under `/tmp` are removed on
+each, even when unrelated to the question. The 200-observation limit applies
+separately to each decision resolution, step check and comparison citation.
+Private scratch directories under `/tmp` are removed on
 normal exit. The tests compare source bytes, entries and change times around
 each invocation, even with the temporary directory environment set to the
 source root.

@@ -639,6 +639,92 @@ class History(unittest.TestCase):
         self.assertEqual(result["change"]["state"], "support_lost")
         self.assertEqual(result["change"]["lost"][0]["review"], "unknown")
 
+    def test_objection_to_completion_or_its_approval_keeps_review_uncertain(self):
+        guess, _ = self.approve()
+        step = self.choice("next", "Refund 75 euros " + guess)
+        original = self.note.read_text()
+        for tag in ("stated", "inferred"):
+            with self.subTest(tag=tag):
+                self.note.write_text(original)
+                done = self.choice("supersedes", "Done " + step, tag)
+                target = done if tag == "stated" else self.choice("endorsed", "Confirmed " + done)
+                self.choice("contradiction", "Never completed " + target, written=DAY)
+                earlier, = self.compare(later="2026-02-19")["change"]["lost"]
+                self.assertEqual(earlier["review"], "no_linked_action")
+                lost, = self.compare()["change"]["lost"]
+                self.assertEqual(lost["review"], "unknown")
+                self.assertFalse(lost["actions_complete"])
+                self.choice("next", "Call customer " + guess)
+                mixed, = self.compare()["change"]["lost"]
+                self.assertEqual(mixed["review"], "required")
+                self.assertFalse(mixed["actions_complete"])
+                action, = mixed["actions"]
+                self.assertIn("Call customer", action["quote"])
+
+    def test_future_and_resolved_objections_do_not_dispute_a_completion(self):
+        guess, _ = self.approve()
+        step = self.choice("next", "Pay " + guess)
+        done = self.choice("supersedes", "Done " + step)
+        self.choice("contradiction", "Check " + done, span="@effective:2026-02-21 ")
+        objection = self.choice("contradiction", "Not paid " + done)
+        self.choice("supersedes", "Resolved " + objection, span=f"@effective:{DAY} ")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "no_linked_action")
+        self.assertTrue(lost["actions_complete"])
+
+    def test_objection_to_step_leaves_its_status_unknown(self):
+        guess, _ = self.approve()
+        step = self.choice("next", "Refund 75 euros " + guess)
+        self.choice("contradiction", "This was not assigned " + step)
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "unknown")
+        self.assertFalse(lost["actions_complete"])
+
+    def test_incomplete_step_preserves_other_actions_on_this_and_later_choices(self):
+        first, _ = self.approve()
+        old = CASE["lines"]["first"]["line_id"]
+        second = self.choice("supersedes", f"Allow 90 euros [[Harbor refunds#^{old}]]",
+                             "inferred", span="@effective:2026-02-11 ")
+        self.choice("endorsed", "Agreed " + second, span=f"@effective[2026-02-12,{DAY}) ")
+        self.choice("next", "Call first customer " + first)
+        unclear = self.choice("next", "Check payment " + first)
+        self.add("- supersedes " + unclear)
+        self.choice("next", "Refund 85 euros " + second)
+        one, two = self.compare()["change"]["lost"]
+        for lost, text, complete in ((one, "Call first customer", False), (two, "Refund 85 euros", True)):
+            self.assertEqual(lost["review"], "required")
+            self.assertEqual(lost["actions_complete"], complete)
+            action, = lost["actions"]
+            self.assertIn(text, action["quote"])
+
+    def test_incomplete_citation_does_not_erase_open_steps(self):
+        guess, yes = self.approve(end="")
+        self.choice("supersedes", "Withdraw " + yes, written=DAY, span=f"@effective:{DAY} ")
+        self.choice("next", "Pay customer " + guess)
+        self.choice("next", "Check address " + guess)
+        args = SimpleNamespace(binary=BINARY, root=self.root, vault=CASE["vault"], note=CASE["note"],
+                               actor="person:alice", chain=[], query=QUESTION["query"],
+                               effective="2026-02-19", recorded_through=DAY, compare_effective=DAY)
+        receipt = history.Choices.receipt
+        for prefix in ("Approved", "Withdraw", "Pay customer"):
+            with self.subTest(prefix=prefix):
+                def incomplete(answer, line):
+                    result = receipt(answer, line)
+                    if prefix in line.quote:
+                        answer.reader.full = True
+                    return result
+
+                with patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.defpath}, clear=True), \
+                        patch.object(history.Choices, "receipt", incomplete):
+                    lost, = history.report(args)["change"]["lost"]
+                self.assertEqual(lost["review"], "required")
+                self.assertEqual(len(lost["actions"]), 2)
+                self.assertEqual(lost["actions_complete"], prefix != "Pay customer")
+                approval, = lost["approvals"]
+                citations = [approval, *approval["withdrawals"], *lost["actions"]]
+                flagged, = [x for x in citations if x.get("citation_incomplete")]
+                self.assertIn(prefix, flagged["quote"])
+
 
 if __name__ == "__main__":
     unittest.main()
