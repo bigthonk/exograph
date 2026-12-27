@@ -57,6 +57,10 @@ Exit 0 requires every row to pass. Exit 1 means at least one row did not
 pass. Exit 2 indicates a usage error. Each version and help probe has five
 seconds. Each workflow has 60 seconds (120 for handoff) and every invocation
 has a 64 KiB combined output limit. Drivers also enforce their own deadlines.
+If the checker stops a driver at the output limit, the partial output cannot
+establish which assertion failed. The report names the driver and limit.
+On systems without `waitid` and `WNOWAIT`, the checker stops the process group
+on interruption and leaves normal shutdown of descendants to the driver.
 Only PATH is inherited by the launched programs. Use absolute PATH entries.
 Temporary homes and process group limits do not sandbox untrusted code.
 No hosted calls or configured remote repositories are tested. In particular,
@@ -74,6 +78,9 @@ python3 scripts/example-compatibility/check.py --binary scripts/example-compatib
 
 The last command should exit 1. The fixture advertises only `call` and returns
 an empty object for it. Without `EXOGRAPH`, the tests skip the live comparison.
+If Git or a client is missing, the live test expects a missing prerequisite
+for the handoff and still requires the other three workflows to pass.
+The default suite checks successful driver summaries with simulated replies.
 For the release rows, stage and verify each archive first, following the
 [handoff instructions](../../eval/installed_handoff/README.md#release-and-checkout-results)
 with its version and an empty directory for each. Supply both extracted paths.

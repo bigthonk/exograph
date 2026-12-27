@@ -15,6 +15,7 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[2]
+PROBE_SECONDS = 5
 RESOLVER = (
     "examples/current-answer/current_answer.py",
     "examples/current-answer/question_words.py",
@@ -30,6 +31,7 @@ class Case:
     files: tuple
     tests: tuple = ()
     programs: tuple = ()
+    seconds: int = 60
 
 
 # Copy only the inputs of these smoke cases, even in a checkout with local notes.
@@ -46,7 +48,7 @@ CASES = (
         "eval/installed_handoff/clients.py", "packaging/resolve/install.py",
         "examples/resolve-mcp/server.py", *RESOLVER, "eval/mcp.py", "docs/contract/tools-v2.json",
         "examples/dev-memory/check.py", "examples/dev-memory/save.py", "examples/dev-memory/memory.py",
-    ), programs=("git", "claude", "codex")),
+    ), programs=("git", "claude", "codex"), seconds=120),
     Case("recorded-history", ("serve",), "examples/recorded-history/test_history.py", (
         "examples/recorded-history/history.py", "examples/recorded-history/snapshot.py",
         *RESOLVER, "eval/mcp.py", "eval/time_axes/case.json", "eval/time_axes/root/exograph.toml",
@@ -70,6 +72,22 @@ class Stop(Exception):
         self.step = step
 
 
+def wait_for_exit(proc, deadline):
+    # Keep the leader's PID reserved until group cleanup. Older platforms
+    # without WNOWAIT can only clean up the group on interrupted runs.
+    if not hasattr(os, "waitid") or not hasattr(os, "WNOWAIT"):
+        proc.wait(timeout=deadline - time.monotonic())
+        return
+    while True:
+        status = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+        if status and status.si_pid == proc.pid:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, 0)
+        time.sleep(min(remaining, 0.01))
+
+
 def run(argv, home, binary, step, seconds):
     """Bound the driver and its children. Never relay their diagnostics."""
     env = dict(HOME=str(home), TMPDIR=str(home), PATH=os.environ.get("PATH", os.defpath),
@@ -85,29 +103,32 @@ def run(argv, home, binary, step, seconds):
             while (remaining := deadline - time.monotonic()) > 0 and ready.select(remaining):
                 block = os.read(proc.stdout.fileno(), 8192)
                 if not block:
-                    code = proc.wait(timeout=deadline - time.monotonic())
-                    return code, output.decode("utf-8", "replace")
+                    wait_for_exit(proc, deadline)
+                    break
                 output.extend(block)
                 if len(output) > 65536:
                     raise Stop("inconclusive", step + " output limit")
-            raise Stop("inconclusive", step + " timeout")
+            else:
+                raise Stop("inconclusive", step + " timeout")
         except subprocess.TimeoutExpired:
             raise Stop("inconclusive", step + " timeout")
         finally:
             # A failed driver may leave a blocked server behind.
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                if proc.returncode is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             except PermissionError:
                 # A group with only an exited child can reject the signal.
                 # Popen checks whether the child still needs stopping.
                 proc.kill()
+    return proc.returncode, output.decode("utf-8", "replace")
 
 
 def probe(binary, flag):
     with tempfile.TemporaryDirectory() as tmp:
-        code, text = run([binary, flag], Path(tmp).resolve(), binary, flag, 5)
+        code, text = run([binary, flag], Path(tmp).resolve(), binary, flag, PROBE_SECONDS)
     if code:
         raise Stop("incompatible_response", flag)
     return text.strip()
@@ -131,7 +152,7 @@ def smoke(case, binary, commands):
             shutil.copyfile(source, dest)
         args = ["-fv", *case.tests] if case.tests else ["--binary", binary]
         code, text = run([sys.executable, "-Bu", home / case.driver, *args],
-                         home, binary, case.driver, 120 if not case.tests else 60)
+                         home, binary, case.driver, case.seconds)
         if code == 0:
             # unittest also exits zero for skips. Require the whole named set.
             if case.tests:

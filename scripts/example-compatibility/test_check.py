@@ -1,12 +1,14 @@
 """Run with python3 scripts/example-compatibility/test_check.py -v."""
+import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import check
 
@@ -17,13 +19,35 @@ FIXTURE = HERE / "incomplete.py"
 class Matrix(unittest.TestCase):
     def matrix(self, *binaries, code=1, **env):
         args = [arg for binary in binaries for arg in ("--binary", binary)]
+        budget = 2 * check.PROBE_SECONDS + sum(case.seconds for case in check.CASES)
         result = subprocess.run(
             [sys.executable, "-B", HERE / "check.py", *args],
-            env={**os.environ, **env}, capture_output=True, timeout=180,
+            env={**os.environ, **env}, capture_output=True, timeout=(budget + 30) * len(binaries),
         )
         self.assertEqual(result.returncode, code, result)
         self.assertEqual(result.stderr, b"")
         return json.loads(result.stdout)
+
+    def test_outer_timeout_allows_every_step_for_each_binary(self):
+        done = subprocess.CompletedProcess([], 0, b"[]", b"")
+        with patch.object(subprocess, "run", return_value=done) as run:
+            self.matrix(FIXTURE, FIXTURE, code=0)
+        self.assertGreater(run.call_args.kwargs["timeout"], 2 * (5 + 5 + 60 + 120 + 60 + 60))
+
+    def test_confirmed_drivers_pass_the_matrix(self):
+        replies = [
+            "exograph 0.2.0", "Usage:\n  exograph call\n  exograph sync\n"
+            "  exograph init\n  exograph serve",
+            "Ran 2 tests in 0.5s\n\nOK\n", "  ok  conflict\nPASS\n",
+            "Ran 2 tests in 0.1s\n\nOK\n", "Ran 1 test in 1.2s\n\nOK\n",
+        ]
+        with (patch.object(sys, "argv", ["check.py", "--binary", str(FIXTURE)]),
+              patch.object(sys, "stdout", new_callable=io.StringIO) as output,
+              patch.object(check.shutil, "which", return_value="present"),
+              patch.object(check, "run", side_effect=[(0, text) for text in replies])):
+            self.assertEqual(check.main(), 0)
+        report, = json.loads(output.getvalue())
+        self.assertEqual([row["status"] for row in report["results"]], ["pass"] * 4)
 
     def test_missing_binary_and_incomplete_command(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -41,6 +65,11 @@ class Matrix(unittest.TestCase):
         for name in ("recorded-history", "client-freshness"):
             self.assertEqual(rows[name]["status"], "unavailable_command")
             self.assertEqual(rows[name]["step"], "serve")
+
+        with patch.object(check.shutil, "which", return_value="present"):
+            handoff = check.check(FIXTURE)["results"][1]
+        self.assertEqual(handoff["status"], "unavailable_command")
+        self.assertEqual(handoff["step"], "sync")
 
     def test_skipped_check_is_not_a_pass(self):
         case = check.CASES[-1]
@@ -63,8 +92,32 @@ class Matrix(unittest.TestCase):
             self.assertEqual(check.run([sys.executable, "-c", "pass"], Path(tmp),
                                        FIXTURE, "probe", 5), (0, ""))
 
+    def test_group_is_never_signalled_after_reaping(self):
+        def before_reap(pid, sig):
+            # A reaped child has no waitable status and its PID can be reused.
+            status = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            self.assertEqual(status.si_pid, pid)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                check.os, "killpg", side_effect=before_reap) as signal_group:
+            for code in (0, 1):
+                result = check.run([sys.executable, "-c", f"raise SystemExit({code})"],
+                                   Path(tmp), FIXTURE, "probe", 5)
+                self.assertEqual(result, (code, ""))
+            if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+                self.assertEqual(signal_group.call_count, 2)
+
+    def test_no_group_signal_after_wait_without_wnowait(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, "os", wraps=os) as platform:
+            del platform.WNOWAIT
+            platform.killpg = Mock()
+            result = check.run([sys.executable, "-c", "pass"], Path(tmp), FIXTURE, "probe", 5)
+            self.assertEqual(result, (0, ""))
+            platform.killpg.assert_not_called()
+
     def test_timeout_and_output_limit(self):
         for program, reason in (("import time; time.sleep(10)", "timeout"),
+                                ("import os, time; os.close(1); os.close(2); time.sleep(10)", "timeout"),
                                 ("print('x' * 70000)", "output limit")):
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
                 with self.assertRaises(check.Stop) as caught:
@@ -88,7 +141,7 @@ class Matrix(unittest.TestCase):
 import os
 from pathlib import Path
 home = Path.home()
-assert home == Path.cwd()
+assert home == Path.cwd().resolve()
 assert "EXOGRAPH_ROOT" not in os.environ and "TOKEN" not in os.environ
 Path({str(marker)!r}).write_text(str(home))
 print("unexpected private output")
@@ -104,11 +157,16 @@ print("unexpected private output")
                 self.assertEqual(row["status"], "incompatible_response")
                 self.assertEqual(row["step"], "--version")
 
-    @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH and install both clients")
+    @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live comparison")
     def test_portable(self):
-        report, = self.matrix(os.environ["EXOGRAPH"], code=0)
+        missing = next((p for p in ("git", "claude", "codex") if not shutil.which(p)), None)
+        report, = self.matrix(os.environ["EXOGRAPH"], code=int(bool(missing)))
         self.assertTrue(report["version"])
-        self.assertEqual([row["status"] for row in report["results"]], ["pass"] * 4)
+        expected = ["pass"] * 4
+        if missing:
+            expected[1] = "missing_prerequisite"
+            self.assertEqual(report["results"][1]["step"], missing)
+        self.assertEqual([row["status"] for row in report["results"]], expected)
 
 
 if __name__ == "__main__":
