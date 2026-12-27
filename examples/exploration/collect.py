@@ -335,12 +335,13 @@ def collect(call, vault, chain, policy, *, allow_cross_project=False):
         report = explore.select(data, reviews=retry_reviews(data["history"]))
         recovered = {entry["request"]["id"]: entry["recovery"]
                      for entry in data["history"] if "recovery" in entry}
+        # Check the whole register even if topic selection hides some results.
+        if any(check["status"] == "unverified" for recovery in recovered.values()
+               for check in recovery.get("conditions", {}).values()):
+            report.update(coverage="incomplete", candidates=[])
         for item in report["prior"]:
             if item["request_id"] in recovered:
-                recovery = recovered[item["request_id"]]
-                item["recovery"] = recovery
-                if any(c["status"] == "unverified" for c in recovery.get("conditions", {}).values()):
-                    report.update(coverage="incomplete", candidates=[])
+                item["recovery"] = recovered[item["request_id"]]
         return report
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError,
             ImportError, OSError, subprocess.SubprocessError):

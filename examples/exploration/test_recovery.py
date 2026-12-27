@@ -59,11 +59,14 @@ class Recovery(unittest.TestCase):
             self.receipt_ref = writer.add("Atlas", "receipt", dict(
                 request_ref=self.request_ref, attempt=saved["attempt"]))
             if close:
+                closed = 11 if full_sample and pin else 9
                 self.closed_ref = writer.add("history", "closed", dict(
-                    closed_seq=9, result=saved["result"], receipt_ref=self.receipt_ref))
+                    closed_seq=closed, result=saved["result"], receipt_ref=self.receipt_ref))
                 if pin:
-                    self.policy_ref = writer.add("Quill", "premise", "4 retry_policy refresh_once")
-                    self.point_ref = writer.add("Atlas", "premise", "5 measurement_point after_rebuild")
+                    seq = 9 if full_sample else 4
+                    self.policy_ref = writer.add("Quill", "premise", f"{seq} retry_policy refresh_once")
+                    self.point_ref = writer.add("Atlas", "premise",
+                                                f"{seq + 1} measurement_point after_rebuild")
                     writer.add("history", "premises", dict(
                         closed_ref=self.closed_ref, retry_policy=self.policy_ref,
                         measurement_point=self.point_ref))
@@ -153,13 +156,29 @@ class Recovery(unittest.TestCase):
 
     def test_no_review_from_fork_or_unrelated_replacement(self):
         self.transfer(pin=True)
+        path = self.reader.directory / "Loft.md"
+        original = path.read_text()
         self.replace(self.policy_ref, "10 retry_policy check_first")
         self.replace(self.policy_ref, "11 retry_policy refresh_once")
         self.assertEqual(self.recover(), INCOMPLETE)
-        path = self.reader.directory / "Loft.md"
-        path.write_text("".join(path.read_text().splitlines(keepends=True)[:-1]))
-        self.replace(self.originals[0], "11 retry_policy check_first")
+        path.write_text(original)
+        self.replace(self.originals[0], "10 retry_policy check_first")
         self.assertEqual(self.recover(), INCOMPLETE)
+
+    def test_unverified_pin_blocks_proposals_even_outside_selected_topics(self):
+        self.transfer(pin=True, full_sample=True)
+        self.assertEqual(self.policy_ref, "org/exploration/Quill.md#^13ba7e8c882d")
+
+        def search_only():
+            self.reader.sync()
+            return collect.collect(self.reader.call, "org", ["person:alex"],
+                                   dict(self.policy, topics=["search"]), allow_cross_project=True)
+
+        before = search_only()
+        self.assertEqual(before["prior"], [])
+        self.assertEqual([c["request"]["test_id"] for c in before["candidates"]], ["rename"])
+        self.replace(self.point_ref, "12 measurement_point revoked")
+        self.assertEqual(search_only(), INCOMPLETE)
 
     def test_only_current_scoped_replacements_after_closure(self):
         self.transfer(pin=True)

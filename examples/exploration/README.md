@@ -177,12 +177,13 @@ Do not rerun the handoff with an empty state directory to recover it.
 The [retry fixture](../investigations/retry.py) retries once on a refreshed
 checksum and checks the durable count after rebuilding the index. To track
 these two conditions, keep their sources in the selected project notes.
-For example, put the first line in Quill and the second in Atlas. Use
-the actual sequence numbers from the trial's event order.
+For example, put the first line in Quill and the second in Atlas. This
+example records the two premises after the sample's eight events and
+closes the trial at event 11. Use the actual order for an existing trial.
 
 ```md
-- [premise] 4 retry_policy refresh_once #stated (2026-03-20)
-- [premise] 5 measurement_point after_rebuild #stated (2026-03-20)
+- [premise] 9 retry_policy refresh_once #stated (2026-03-20)
+- [premise] 10 measurement_point after_rebuild #stated (2026-03-20)
 ```
 
 After verifying both lines against the original trial, append one
@@ -199,17 +200,18 @@ For example, to check for the saved decision before retrying, point at
 the exact Quill line above.
 
 ```md
-- [supersedes] 10 retry_policy check_first [[exploration/Quill.md#^8a449e3f0693]] #stated (2026-03-21)
+- [supersedes] 12 retry_policy check_first [[exploration/Quill.md#^13ba7e8c882d]] #stated (2026-03-21)
 ```
 
 Sync and run the same `collect.py` command. Read
 `prior[].recovery.conditions` alongside the original result and counts.
+`recovery.premises_ref` cites the register entry that binds them.
 
 | Status | What the reader verified |
 | --- | --- |
 | `holds` | The current value matches the original, even after a new revision or a reversal. |
 | `changed` | The replacement chain ends in a different value. Both lines and values are shown. |
-| `unverified` | The pinned source is missing or its current value is `revoked`. Coverage is incomplete. No proposals are returned. |
+| `unverified` | The pinned source is missing or its current value is `revoked`. Coverage is incomplete. No proposals are returned, even for other topics. |
 
 Only a changed condition on the latest pinned trial can produce a
 `review` candidate for that trial. It cites the closure and the new evidence.
@@ -230,7 +232,7 @@ records. It cannot detect a deleted replacement with no trace left.
 ### Limits of collection
 
 - Two passes check the caller's `status`, search each exact path,
-  compare every hit to a detailed `read` and check copy edges both
+  compare every hit to a detailed `read` and check copy and replacement edges both
   ways with `links`. The collector checks note checksums and line IDs
   against the text. The two passes must agree. There is no atomic
   snapshot across calls. Recheck before scheduling.
