@@ -1,0 +1,105 @@
+# Which decisions survived the hall correction?
+
+**Question `hall-before-v1`.** Can a second authorized client recover the
+decisions visible just before a correction, after another edit and an index
+rebuild? Can it tell which decisions a reviewer explicitly judged?
+
+## Run from the repository root
+
+Python 3.9+, standard library only. No key, network or model. The first
+command checks the positive example and every deliberate failure in a
+temporary home. The second grades a supplied JSON artifact.
+
+```sh
+python3 eval/revision_cases/run.py
+python3 eval/revision_cases/check.py eval/revision_cases/passing.json
+```
+
+Both should exit 0. To reproduce individual failures (each check exits 1)
+use a disposable directory.
+
+```sh
+work=$(mktemp -d)
+for name in post-change later-edit denied-hop missing-page inspection-verdict
+do
+  python3 eval/revision_cases/run.py --emit "$name" > "$work/$name.json"
+  python3 eval/revision_cases/check.py "$work/$name.json"
+done
+```
+
+The [oracle](check.py) fixes the answers by hand. It reads neither the
+write script nor the example to decide what is correct. It checks the closed
+v1 shape, exact types, ordered pages, paths and review records. It rejects
+duplicate keys and reports the first mismatch without echoing supplied values.
+This is a single-case oracle for normalized test data. It cannot authenticate
+a producer or validate the producer's mapping from private IDs.
+
+## Live baseline on main
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+python3 eval/revision_cases/probe.py --binary rattle/rust/target/debug/exograph
+```
+
+Expected **exit 1** ending in `FAIL fresh read after rebuild returned seats-2,
+expected seats-1`. A setup error or traceback does not count. This explicit
+probe is outside default CI. It starts fresh stdio sessions in a temporary
+home and root, verifies the incoming paths before the correction, checks
+the denied twin, opens Tickets, makes the later edit, rebuilds the index and
+checks both resolved supersessions. The old line is still there. Its note
+revision and validity have changed. A v2 note read rejects `as_of` and a
+current read gives the newer checksum. [Effective dates](../time_axes/README.md)
+cannot select a commit boundary. The eight tools expose no durable case
+reader or explicit case verdict operation. The probe omits those two verdict
+writes. It measures the v2 fallback, with no claim about hosted operation.
+
+## Replay the fixture against a service
+
+Use [hall.json](hall.json) for input and the [internal v1 record](../../docs/decisions/2026-12-27-replayable-corrections.md)
+for semantics. [passing.json](passing.json) is an invented successful response.
+Only the input contains synthetic note text.
+
+1. In a disposable project enable collection for `org` after seeding Plan
+   and the other Capacity. Alex and Bea can read `org`. Alex writes and Bea
+   has case read and review permission. Neither can read `team/garage`, where
+   the same title and filename concern parking. See `seed` and `append` in
+   [probe.py](probe.py) for the v2 setup. Use fresh sessions per append,
+   stated provenance, source Plan and default observation date 2026-06-01.
+2. Append `before` in order. Read Capacity in the Lunch session only.
+   Append `correction` as a resolved pointer to the first Capacity line.
+   Capacity is a derived fact because a raw file under `sources/` cannot
+   take a superseding line. Seating mentions the whole note. Plan is the
+   common citation and lies outside the incoming paths to Capacity.
+3. As Bea inspect Tickets and explicitly submit only the two `reviews`.
+   Read the case. Then Alex supersedes Seating with the backdated `later`
+   edit. Restart, rebuild the index and retrieve the case as a fresh Bea client,
+   following every cursor with page size one. Include Bea's inspection
+   separately from verdicts. Compare again with the first read before the edit.
+
+| Pre-change decision | Path towards Capacity | Explicit outcome |
+| --- | --- | --- |
+| Seating | mentions Capacity | revise, supported by the correction |
+| Tickets | mentions Seating, which mentions Capacity | unknown, opened only |
+| Lunch | served Capacity | retain, soup is unaffected |
+| Music | none | unknown, unlinked control |
+
+For integration, normalize actual responses into the envelope shown in
+`passing.json` and run `python3 eval/revision_cases/check.py "$artifact"`.
+Bind aliases once from the fixture writes, including the exact vault, note
+checksum and occurrence. Map `id` to the written line, `capacity-note-1` and
+`seating-note-1` to the containing pre-write note versions and `plan-1` to
+the seeded source. Bind `e1` to the correction and number commits from the
+first append. Use the fixture UTC clock for the correction and reviews or
+translate verified server timestamps to those instants preserving event
+order. Map review IDs and cursors one-to-one in issuance order. Verify scope,
+reader, event and boundary on every page before factoring them out. Keep
+candidate order by original append, path order from decision to source,
+and review order by recording time. Reject unknown references, extra fields
+and broken chains before normalization. Never fill gaps from the example,
+discard unexpected pages or use the current files to identify an old revision.
+
+Capture, reading and review integration belong to
+[#1076](https://github.com/bigthonk/exograph/issues/1076),
+[#1077](https://github.com/bigthonk/exograph/issues/1077) and
+[#1078](https://github.com/bigthonk/exograph/issues/1078).
+The [impact example](../impact/README.md) tests reachability alone.
