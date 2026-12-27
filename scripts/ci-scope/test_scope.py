@@ -104,21 +104,6 @@ class Required(unittest.TestCase):
         # Workflow edits always take the full route. Pin the other routes too.
         self.assertIn("    uses: ./.github/workflows/web.yml\n", self.jobs["web"])
 
-    def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
-        ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
-        block = ci.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
-        self.assertEqual(block + chr(10), (
-            "  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && "
-            "github.event_name == 'pull_request' && "
-            "format('pr-{0}', github.event.pull_request.number) || "
-            "github.run_attempt == 1 && github.event_name == 'push' && "
-            "github.ref == 'refs/heads/main' && 'push-main' || "
-            "format('run-{0}', github.run_id) }}\n"
-            "  cancel-in-progress: ${{ github.run_attempt == 1 && "
-            "(github.event_name == 'pull_request' || (github.event_name == 'push' "
-            "&& github.ref == 'refs/heads/main')) }}\n"
-        ))
-
         self.assertIn("    needs: rust\n", self.jobs["demo"])
         self.assertIn("shellcheck -s sh ui/scripts/check-web.sh", self.jobs["checks"])
         self.assertIn("run: ui/scripts/check-web.sh checks\n", self.jobs["checks"])
@@ -140,6 +125,21 @@ class Required(unittest.TestCase):
         }.items():
             self.assertIn("    needs: scope\n", self.jobs[name])
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
+
+    def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
+        ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        block = ci.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(block + chr(10), (
+            "  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && "
+            "github.event_name == 'pull_request' && "
+            "format('pr-{0}', github.event.pull_request.number) || "
+            "github.run_attempt == 1 && github.event_name == 'push' && "
+            "github.ref == 'refs/heads/main' && 'push-main' || "
+            "format('run-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: ${{ github.run_attempt == 1 && "
+            "(github.event_name == 'pull_request' || (github.event_name == 'push' "
+            "&& github.ref == 'refs/heads/main')) }}\n"
+        ))
 
     def test_aggregate_sees_all_jobs_and_exits_nonzero_on_failure(self):
         aggregate = self.jobs["required"]
