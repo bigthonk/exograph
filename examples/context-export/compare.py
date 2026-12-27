@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -17,6 +18,7 @@ if __name__ == "__main__":
 
 import context_export as ce
 import exchange
+import reader
 
 
 class Withheld(ce.ExportError):
@@ -72,22 +74,35 @@ def read_file(path, limit):
         return data
 
 
-def packet(args):
-    raw = read_file(args.manifest, 2 * ce.BUDGETS[1])
-    if ce.digest(raw) != args.approved:
+def packet(copy, manifest, approved):
+    raw = read_file(manifest, 2 * ce.BUDGETS[1])
+    if ce.digest(raw) != approved:
         raise ValueError
     data = json.loads(raw)
+    markdown = read_file(copy, ce.BUDGETS[1])
     if (type(data["version"]) is not int or data["version"] != 1
             or not data["items"] or not isinstance(data["items"], list)
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", data["location"])
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", data["revision"])
-            or ce.digest(read_file(args.copy, ce.BUDGETS[1])) != data["copy"]):
+            or ce.digest(markdown) != data["copy"]):
         raise ValueError
     for item in data["items"]:
         if (type(item["line"]) is not int or item["line"] <= 0 or item["kind"] not in ce.KINDS
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", item["hash"])):
             raise ValueError
-    return data
+    return data, markdown
+
+
+def checked_copy(data, markdown):
+    """Cross-check the same approved bytes, without opening any names from the copy."""
+    copy = reader.parse(markdown.decode())
+    location = ce.digest(json.dumps([copy["vault"], copy["note"]]).encode())
+    items = [{"line": row["line"], "hash": ce.digest(row["text"].encode()), "kind": row["kind"]}
+             for row in copy["items"]]
+    if (location != data["location"] or copy["checksum"] != data["revision"]
+            or items != data["items"] or not all(row["intact"] for row in copy["items"])):
+        raise ValueError
+    return copy
 
 
 def evidence(line, kind):
@@ -169,17 +184,22 @@ def recipient_report(args, results, entries, key):
         text = "".join(f"{entry} {state}\n" for entry, state in rows.items())
     print("PREVIEW")
     print(text, end="")
+    if args.retain:
+        print("Also save a private local receipt for rechecking this request.")
     if args.out is not None:
         try:
             print('Type "export" to write this preview. Anything else cancels.', flush=True)
             if sys.stdin.readline().strip() != "export":
                 print("Cancelled")
                 return 1
-            ce.write(args.out, text)
+            if args.retain:
+                exchange.retain(args, key, text, rows)
+            else:
+                ce.write(args.out, text)
             print("Exported")
         except KeyboardInterrupt:
             return 1
-        except (ce.ExportError, OSError, ValueError):
+        except (ce.ExportError, OSError, RuntimeError, ValueError):
             print("Export failed")
             return 2
     if args.refresh:
@@ -187,6 +207,87 @@ def recipient_report(args, results, entries, key):
     if "withheld" in rows.values() or "missing_confirmation" in rows.values():
         return 2
     return int("outdated" in rows.values())
+
+
+def related(old, revised):
+    """Check the claimed link even if the local note is missing. Only a
+    fresh scoped read can establish that the correction actually holds."""
+    if old["text"] == revised["text"]:
+        return old["kind"] == revised["kind"]
+    links = re.findall(r"(?<!src:)\[\[([^\[\]]+)\]\]", revised["text"])
+    return ("stated" in revised["cite"]
+            and any(re.fullmatch(r"replaces L[0-9]+", part) for part in revised["cite"])
+            and any(link.partition("|")[0].strip().endswith("#^" + old["line_id"]) for link in links))
+
+
+def replies(args, data, markdown, entries):
+    """Check the local request and every reply before making a scoped read."""
+    raw = read_file(args.recheck, len(exchange.request(b"", args.approved, entries)))
+    path = exchange.receipt(args, raw)
+    saved = read_file(path, exchange.RECEIPT_OVERHEAD + len(entries))
+    secret, baseline = exchange.retained(path, saved, entries)
+    original = checked_copy(data, markdown)
+    requested = {entry: item for entry, item, state in zip(entries, original["items"], baseline)
+                 if state == "r"}
+    pairs = {}
+    for copy, manifest, digest, tag in args.reply:
+        new, text = packet(copy, manifest, digest)
+        entry = tag.partition(".")[0]
+        if (entry not in requested or entry in pairs or len(new["items"]) != 1
+                or new["location"] != data["location"]
+                or not hmac.compare_digest(tag, exchange.reply_tag(secret, entry, digest))):
+            raise ValueError
+        reply = checked_copy(new, text)
+        if reply["by"] != original["by"] or not related(requested[entry], reply["items"][0]):
+            raise ValueError
+        pairs[entry] = new
+    return baseline, pairs
+
+
+def references(line):
+    sources = {(ref["target"], ref.get("at")) for ref in line.obs["sources"]}
+    anchors = {ref["anchor"] for ref in line.obs["anchors"]}
+    return sources | anchors
+
+
+def repair_status(item, pair, current, selection):
+    """Require the exact claim or its direct correction in this recipient's read."""
+    new, = pair["items"]
+    state = status(new, current, selection, selection.note.checksum == pair["revision"], True)
+    old = current.get(item["hash"], [])
+    revised = current.get(new["hash"], [])
+    # A different checksum does not tell whether this root ever saw the reply.
+    if len(old) != 1 or len(revised) != 1:
+        return "still_unknown"
+    original, = old
+    line, = revised
+    if line is not original and (len(line.obs["pointers"]) != 1 or selection.replaces(line) != old):
+        raise ValueError
+    if state in ("replaced", "withdrawn", "outdated"):
+        return "newly_changed"
+    if state != "verified":
+        return "still_unknown"
+    # A different source or an owner assertion can verify independently.
+    # Neither demonstrates that the original references are available.
+    if line is not original and (selection.states[original.number] != "replaced"
+                                 or exchange.corrections(original, selection) != revised
+                                 or any(p["resolved"] is not True for p in original.obs["pointers"])
+                                 or not references(original) <= references(line)):
+        return "still_unknown"
+    return "addressed"
+
+
+def repair_report(data, entries, baseline, pairs, results, current, selection):
+    rows = {}
+    for entry, before, item, now in zip(entries, baseline, data["items"], results):
+        if before == "r":
+            rows[entry] = (repair_status(item, pairs[entry], current, selection)
+                           if selection and entry in pairs else "still_unknown")
+        elif before == "v" and now != "verified":
+            rows[entry] = "newly_changed" if selection and now != "unverifiable" else "still_unknown"
+    for entry, state in rows.items():
+        print(entry, state)
+    return 2 if "still_unknown" in rows.values() else int("newly_changed" in rows.values())
 
 
 def main(argv=None):
@@ -201,6 +302,10 @@ def main(argv=None):
                         help="preview a request for this unverified item instead (repeatable)")
     parser.add_argument("--exchange", metavar="FILE", help="private invitation from exchange.py")
     parser.add_argument("--resolve", metavar="FILE", help="consume a return and preview repairs locally")
+    parser.add_argument("--retain", action="store_true", help="save a private receipt with a request")
+    parser.add_argument("--recheck", metavar="REQUEST", help="reopen your retained request")
+    parser.add_argument("--reply", nargs=4, action="append", metavar=("COPY", "MANIFEST", "DIGEST", "TAG"),
+                        help="one separately approved reply to recheck (repeatable)")
     parser.add_argument("--out", metavar="FILE", help="ask before writing the recipient preview")
     parser.add_argument("--on", type=ce.day_of, default=datetime.date.today().isoformat())
     source = parser.add_mutually_exclusive_group(required=True)
@@ -211,6 +316,11 @@ def main(argv=None):
                         help="earlier caller, in chain order (repeatable)")
     parser.add_argument("--binary", default="exograph")
     args = parser.parse_args(argv)
+    if args.retain and not (args.refresh and args.exchange and args.out):
+        parser.error("--retain needs --refresh, --exchange and --out")
+    if args.reply or args.recheck is not None:
+        if not (args.recheck and args.reply and args.recipient) or args.refresh or args.out is not None:
+            parser.error("use --recipient --recheck with --reply and without --refresh or --out")
     if (args.refresh or args.out is not None) and not args.recipient:
         parser.error("--refresh and --out require --recipient")
     if args.resolve is not None and (args.recipient or not args.exchange):
@@ -222,11 +332,13 @@ def main(argv=None):
     if not args.replay and not (args.root and args.who):
         parser.error("give --root and --as")
     try:
-        data = packet(args)
-    except (OSError, ValueError, LookupError, TypeError, RecursionError):
+        data, markdown = packet(args.copy, args.manifest, args.approved)
+        entries = entry_ids(args.approved, len(data["items"]))
+        if args.recheck:
+            baseline, pairs = replies(args, data, markdown, entries)
+    except (OSError, ValueError, LookupError, TypeError, RuntimeError, reader.NotACopy):
         print("Packet unverifiable")
         return 2
-    entries = entry_ids(args.approved, len(data["items"]))
     key, indices = None, []
     if args.exchange is not None:
         try:
@@ -247,19 +359,30 @@ def main(argv=None):
             for i in indices:
                 item = data["items"][i]
                 print(entries[i], "L%d" % item["line"], results[i])
-                if not exchange.preview(item, results[i], current, selection, client.who):
+                digest = exchange.preview(item, results[i], current, selection, client.who)
+                if digest:
+                    print("Reply tag:", exchange.reply_tag(exchange.reply_key(key, raw), entries[i], digest))
+                else:
                     print("No safe single-item preview. Review locally.")
                     complete = False
             return 0 if complete else 2
     except Withheld:
+        current = selection = None
         results = ["withheld" if args.recipient else "unverifiable"] * len(data["items"])
     except (ce.ExportError, OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError,
             AttributeError, RecursionError):
         # Never include diagnostics from a scoped read in either report.
+        current = selection = None
         results = ["unverifiable"] * len(data["items"])
     if args.resolve:
         print("Cannot verify locally")
         return 2
+    if args.recheck:
+        try:
+            return repair_report(data, entries, baseline, pairs, results, current, selection)
+        except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
+            print("Packet unverifiable")
+            return 2
     if args.recipient:
         return recipient_report(args, results, entries, key)
     for item, result in zip(data["items"], results):

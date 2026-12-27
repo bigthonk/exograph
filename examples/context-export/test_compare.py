@@ -166,16 +166,27 @@ class Packet(unittest.TestCase):
         return self.command("compare.py", note, "--copy", self.copy, "--manifest", self.manifest,
                             "--approved", approved, "--exchange", invite, "--resolve", request, **kwargs)
 
-    def export_preview(self, out, note):
+    def export_preview(self, out, note, name="fixed.md"):
         decision = re.search(r"--decision ([0-9a-f]{12})", out)[1]
         digest = re.search(r"Digest of the pair: (sha256:[0-9a-f]{64})", out)[1]
         # Keep the two test processes on the same copy day even across midnight.
         copied = re.search(r"copied word for word from an Exograph memory on ([0-9-]+)", out)[1]
-        fixed = self.home / "fixed.md"
+        fixed = self.home / name
         self.command("context_export.py", note, "--decision", decision, "--manifest",
                      "--copied", copied, "--out", fixed, "--approve", digest)
         self.assertIn(fixed.read_text(), out)
         return fixed, digest
+
+    def reply(self, out, fixed, digest):
+        tag = re.search(r"^Reply tag: ([0-9a-f]{24}\.[0-9a-f]{64})$", out, re.M)[1]
+        return ["--reply", shutil.copy(fixed, self.home),
+                shutil.copy(str(fixed) + ".revisions.json", self.home), digest, tag]
+
+    def recheck(self, approved, request, *args, note="Tern", code=2):
+        before = snapshot(self.folder)
+        result = self.recipient(approved, "--recheck", request, *args, note=note, code=code)
+        self.assertEqual(snapshot(self.folder), before)
+        return result
 
     def test_replay_corrected_action_can_be_exported_with_the_preview_digest(self):
         approved = self.approved("--decision", "af4ef2ae67c7", day="2026-11-11")
@@ -188,9 +199,11 @@ class Packet(unittest.TestCase):
         ticket = Path(shutil.copy(invite, self.home))
         entry, = self.report(approved, ["outdated"], code=1)
         request = self.home / "request"
-        self.recipient(approved, "--refresh", entry, "--exchange", ticket, "--out", request,
+        self.recipient(approved, "--refresh", entry, "--exchange", ticket, "--retain", "--out", request,
                        answer="export\n")
         self.assertEqual(self.resolve(approved, ticket, request, code=2), "Invalid or spent request\n")
+        receiver = self.home, self.copy, self.manifest
+        ticket.unlink()
         self.home, self.copy, self.manifest = sender
         out = self.resolve(approved, invite, shutil.copy(request, self.home))
         self.assertIn("L16 replaced", out)
@@ -199,6 +212,101 @@ class Packet(unittest.TestCase):
         self.copy, digest = self.export_preview(out, "Tern")
         self.manifest = self.home / "fixed.md.revisions.json"
         self.report(digest, ["verified"])
+        fixed = self.copy
+        self.home, self.copy, self.manifest = receiver
+        reply = self.reply(out, fixed, digest)
+        # This independently verified correction dropped the load test's source.
+        self.assertEqual(self.recheck(approved, request, *reply), entry + " still_unknown\n")
+
+    def test_only_the_retained_request_and_bound_replies_can_be_rechecked(self):
+        approved = self.approved()
+        entries = [row.split()[0] for row in self.recipient(approved, code=2).splitlines()[1:]]
+        invite = self.invite(approved)
+        second = self.invite(approved, "second")
+        sender = self.home, self.copy, self.manifest
+        self.home = self.folder / "recipient"
+        self.home.mkdir()
+        self.copy = Path(shutil.copy(self.copy, self.home))
+        self.manifest = Path(shutil.copy(self.manifest, self.home))
+        receiver = self.home, self.copy, self.manifest
+        request = self.home / "request"
+        other = self.home / "other"
+        args = ["--retain", "--refresh", entries[1], "--refresh", entries[4]]
+        self.recipient(approved, *args, "--exchange", invite, "--out", request, answer="no\n", code=1)
+        self.assertFalse((self.home / ".context-export").exists())
+        for ticket, path in ((invite, request), (second, other)):
+            self.recipient(approved, *args, "--exchange", ticket, "--out", path, answer="export\n")
+        for path in (self.home / ".context-export").iterdir():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.home, self.copy, self.manifest = sender
+        out = self.resolve(approved, invite, shutil.copy(request, self.home))
+        fixed, digest = self.export_preview(out, "Tern")
+        self.home, self.copy, self.manifest = receiver
+        reply = self.reply(out, fixed, digest)
+        self.assertEqual(self.recheck(approved, request, *reply),
+                         "".join(entries[i] + " still_unknown\n" for i in (1, 4)))
+        invalid = "Packet unverifiable\n"
+        self.assertEqual(self.recheck(approved, other, *reply), invalid)
+        self.assertEqual(self.recheck(approved, request, *reply, *reply), invalid)
+        self.assertEqual(self.recheck(approved, request, *reply[:-1],
+                                     reply[-1].replace(entries[1], entries[4])), invalid)
+        # Even a key holder cannot substitute another claim in this very note.
+        key = exchange.invitation_key(invite.read_bytes(), approved)
+        secret = exchange.reply_key(key, request.read_bytes())
+        swapped = exchange.reply_tag(secret, entries[4], digest)
+        self.assertEqual(self.recheck(approved, request, *reply[:-1], swapped), invalid)
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"), invalid)
+        self.home, self.copy, self.manifest = sender
+        self.assertEqual(self.recheck(approved, request, *reply), invalid)
+        self.home, self.copy, self.manifest = receiver
+        original = request.read_bytes()
+        request.write_bytes(original[:-1])
+        self.assertEqual(self.recheck(approved, request, *reply), invalid)
+        request.write_bytes(original)
+        Path(reply[1]).write_text("private")
+        self.assertEqual(self.recheck(approved, request, *reply), invalid)
+
+    def test_two_bound_replies_verify_after_their_start_dates(self):
+        approved = self.approved()
+        invite = self.invite(approved)
+        sender = self.home, self.copy, self.manifest
+        self.home = self.folder / "receiver"
+        self.home.mkdir()
+        self.copy = Path(shutil.copy(self.copy, self.home))
+        self.manifest = Path(shutil.copy(self.manifest, self.home))
+        receiver = self.home, self.copy, self.manifest
+        early = "2026-11-01"
+        ids = self.report(approved, ["missing_confirmation"] * 7, day=early, code=2)
+        request = self.home / "request"
+        self.recipient(approved, "--exchange", invite, "--refresh", ids[0], "--refresh", ids[5],
+                       "--retain", "--out", request, answer="export\n", day=early)
+        self.home, self.copy, self.manifest = sender
+        out = self.resolve(approved, invite, shutil.copy(request, self.home))
+        _, first, second = out.split("LOCAL PREVIEW")
+        one = self.export_preview(first, "Tern", "one.md")
+        two = self.export_preview(second, "Tern", "two.md")
+        self.home, self.copy, self.manifest = receiver
+        replies = self.reply(second, *two) + self.reply(first, *one)
+        self.assertEqual(self.recheck(approved, request, *replies, code=0),
+                         ids[0] + " addressed\n" + ids[5] + " addressed\n")
+        receipt, = (self.home / ".context-export").iterdir()
+        receipt.write_bytes(receipt.read_bytes().replace(b"r", b"v", 1))
+        self.assertEqual(self.recheck(approved, request, *replies), "Packet unverifiable\n")
+
+    def test_correction_cannot_hide_an_unresolved_pointer(self):
+        note = ce.read_note(ce.Replay(ce.RESPONSES), "Tern")
+        old, new = note.at[16], note.at[20]
+        # Model a previous correction whose target has since disappeared.
+        old.obs.update(category="supersedes", pointers=[
+            {"type": "supersedes", "target": "Tern", "line_id": "0" * 12, "resolved": False}])
+        new.obs["sources"] = old.obs["sources"]
+        selection = ce.Selection(note, DAY)
+        current = {ce.digest(line.text.encode()): [line] for line in (old, new)}
+        item = {"hash": ce.digest(old.text.encode())}
+        revised = {"hash": ce.digest(new.text.encode()), "kind": selection.kind(new)}
+        pair = {"revision": note.checksum, "items": [revised]}
+        self.assertEqual(compare.status(revised, current, selection, True, True), "verified")
+        self.assertEqual(compare.repair_status(item, pair, current, selection), "still_unknown")
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory permissions")
     def test_existing_pending_directory_must_be_private(self):
@@ -403,6 +511,108 @@ class Packet(unittest.TestCase):
                 self.assertEqual(self.compare(digest, code=2), ["Packet unverifiable"])
 
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")
+    def test_recheck_restored_source_and_new_revocation(self):
+        binary = str(Path(os.environ["EXOGRAPH"]).resolve())
+        root = self.folder / "root"
+        shutil.copytree(FIXTURE, root)
+        note = (root / NOTE).with_name("gannet.md")
+        plan = note.parent.parent / "sources/gannet-plan.md"
+        saved = plan.read_bytes()
+        order = plan.with_name("order.md")
+        order.write_text("---\ntitle: Order\n---\n# Order\n")
+        original = note.read_text().replace("[[Gannet plan]] @m2", "[[Order]] @m2")
+        note.write_text(original)
+        self.source = ["--binary", binary, "--root", root, "--as", "person:mira"]
+        approved = self.approved(note="Gannet")
+        sender = self.home, self.copy, self.manifest
+        invite = self.invite(approved)
+        second = self.invite(approved, "second")
+        self.home = self.folder / "recipient"
+        self.home.mkdir()
+        self.copy = Path(shutil.copy(self.copy, self.home))
+        self.manifest = Path(shutil.copy(self.manifest, self.home))
+        receiver = self.home, self.copy, self.manifest
+        self.source[-1] = "person:jonas"
+        plan.unlink()
+        first, asked = self.report(approved, ["verified", "withheld"], note="Gannet", code=2)
+        request, other = self.home / "request", self.home / "other"
+        for ticket, path in ((invite, request), (second, other)):
+            self.recipient(approved, "--refresh", asked, "--exchange", shutil.copy(ticket, self.home),
+                           "--retain", "--out", path, note="Gannet", answer="export\n")
+            (self.home / ticket.name).unlink()
+        self.home, self.copy, self.manifest = sender
+        # Rephrase the very same decision, keeping its unavailable citation.
+        note.write_text(original + (
+            "- [supersedes] This month, move ringing records to the shared drive [[Gannet#^%s]] #stated "
+            "(by:mira 2026-11-20) src:[[Gannet plan]] @m1 (2026-11-20)\n"
+            % line_id(original, "[decision]")))
+        # The other caller can produce a real, tagged preview for the same note.
+        out = self.resolve(approved, second, shutil.copy(other, self.home), note="Gannet")
+        fixed, digest = self.export_preview(out, "Gannet")
+        self.home, self.copy, self.manifest = receiver
+        wrong = self.reply(out, fixed, digest)
+        self.assertEqual(self.recheck(approved, other, *wrong, note="Gannet"), "Packet unverifiable\n")
+        self.home, self.copy, self.manifest = sender
+        fixed.unlink()
+        Path(str(fixed) + ".revisions.json").unlink()
+        self.source[-1] = "person:mira"
+        out = self.resolve(approved, invite, shutil.copy(request, self.home), note="Gannet")
+        fixed, digest = self.export_preview(out, "Gannet")
+        # Same issuer, note and valid reply tag, but a verified next action in
+        # place of the requested decision. Only the lineage check distinguishes it.
+        self.copy = self.home / "unrelated.md"
+        self.manifest = self.home / "unrelated.md.revisions.json"
+        unrelated = self.approved("--decision", line_id(original, "[next]"), note="Gannet")
+        key = exchange.invitation_key(invite.read_bytes(), approved)
+        tag = exchange.reply_tag(exchange.reply_key(key, request.read_bytes()), asked, unrelated)
+        wrong = ["--reply", shutil.copy(self.copy, receiver[0]), shutil.copy(self.manifest, receiver[0]),
+                 unrelated, tag]
+        invite.unlink()
+        self.home, self.copy, self.manifest = receiver
+        self.source[-1] = "person:jonas"
+        reply = self.reply(out, fixed, digest)
+        self.assertEqual(self.recheck(approved, request, *wrong, note="Gannet"), "Packet unverifiable\n")
+        corrected = note.read_text()
+        note.write_text(re.sub(r"^- \[next\].*\n", "", corrected, flags=re.M))
+        self.assertEqual(self.recheck(approved, request, *wrong, note="Gannet"), "Packet unverifiable\n")
+        note.write_text(corrected)
+        self.assertEqual(self.recheck(approved, request, *reply, note="projects/gannet.md"),
+                         "Packet unverifiable\n")
+        self.source[3] = self.folder / "other-root"
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"), "Packet unverifiable\n")
+        self.source[3] = root
+        for change in (("--for", "person:mira"), ("--vault", "team/survey")):
+            self.assertEqual(self.recheck(approved, request, *reply, *change, note="Gannet"),
+                             "Packet unverifiable\n")
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
+                         asked + " still_unknown\n")
+        # Restore just the source, leaving the replacement packet unchanged.
+        plan.write_bytes(saved)
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet", code=0),
+                         asked + " addressed\n")
+        # An older local root cannot establish withdrawal of the correction.
+        note.write_text(original)
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
+                         asked + " still_unknown\n")
+        # The sender's preview cannot settle a second, competing correction.
+        note.write_text(corrected + corrected[len(original):].replace("the shared drive", "a binder"))
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
+                         asked + " still_unknown\n")
+        note.write_text(corrected)
+        order.unlink()
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet", code=1),
+                         first + " newly_changed\n" + asked + " addressed\n")
+        plan.unlink()
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
+                         first + " newly_changed\n" + asked + " still_unknown\n")
+        self.source[-1] = "person:mira"
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"), "Packet unverifiable\n")
+        self.source[-1] = "person:jonas"
+        note.unlink()
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
+                         first + " still_unknown\n" + asked + " still_unknown\n")
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")
     def test_repair_across_homes(self):
         binary = str(Path(os.environ["EXOGRAPH"]).resolve())
         root = self.folder / "root"
@@ -425,7 +635,7 @@ class Packet(unittest.TestCase):
         config.write_text(allowed.replace('[people.jonas]\nteams = ["survey"]', '[people.jonas]'))
         self.assertEqual(self.report(approved, ["withheld"] * 2, note="Gannet", code=2), ids)
         request = self.home / "request"
-        args = ["--refresh", ids[1], "--exchange", ticket, "--out", request]
+        args = ["--refresh", ids[1], "--exchange", ticket, "--retain", "--out", request]
         config.write_text(allowed)
         self.assertEqual(self.recipient(approved, *args, note="Gannet", answer="export\n", code=2),
                          "Invalid refresh selection\n")
@@ -438,6 +648,7 @@ class Packet(unittest.TestCase):
         self.assertEqual(self.resolve(approved, ticket, request, note="Gannet", code=2),
                          "Invalid or spent request\n")
         recipient = self.home
+        original_pair = self.copy, self.manifest
         before = snapshot(recipient)
         self.home, self.copy, self.manifest = sender
         self.source[-1] = "person:mira"
@@ -466,12 +677,16 @@ class Packet(unittest.TestCase):
         fixed, digest = self.export_preview(out, "Gannet")
         self.assertEqual(snapshot(recipient), before)
         self.home = recipient
-        self.copy = Path(shutil.copy(fixed, recipient))
-        self.manifest = Path(shutil.copy(str(fixed) + ".revisions.json", recipient))
+        self.copy, self.manifest = original_pair
         self.source[-1] = "person:jonas"
+        reply = self.reply(out, fixed, digest)
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"), ids[1] + " still_unknown\n")
+        self.copy, self.manifest = map(Path, reply[1:3])
         self.report(digest, ["withheld"], note="Gannet", code=2)
         config.write_text(allowed)
         self.report(digest, ["verified"], note="Gannet")
+        self.copy, self.manifest = original_pair
+        self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"), ids[1] + " still_unknown\n")
 
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")
     def test_recipient_round_trip(self):
