@@ -35,21 +35,23 @@ class Restart(unittest.TestCase):
                     self.assertIn(expected, result.stdout)
 
     def test_standing_stream_survives_an_idle_keepalive(self):
-        standing = run.Run.standing_stream
+        prime = run.prime
         idle_streams = []
 
-        def idle(client):
-            stream = standing(client)
+        def idle(stream):
+            pending = prime(stream)
             # Leave the server's first idle comment queued for the shutdown check.
             if select.select([stream.sock], [], [], 25)[0]:
                 idle_streams.append(stream.seconds)
-            return stream
+            return pending
 
-        output = io.StringIO()
-        with patch.object(run.Run, "standing_stream", idle), contextlib.redirect_stdout(output):
-            self.assertTrue(run.check(BINARY, "orderly"), output.getvalue())
-        self.assertEqual(len(idle_streams), 1, "no keepalive received")
-        self.assertGreater(idle_streams[0], 60 + run.STOP)
+        for case in run.CASES:
+            with self.subTest(case=case):
+                output = io.StringIO()
+                with patch.object(run, "prime", idle), contextlib.redirect_stdout(output):
+                    self.assertTrue(run.check(BINARY, case), output.getvalue())
+        self.assertEqual(len(idle_streams), len(run.CASES), "missing keepalive")
+        self.assertGreater(min(idle_streams), 60 + run.STOP)
 
     def test_full_note_span_does_not_replace_the_decision_span(self):
         tool = run.Client.tool
@@ -63,6 +65,60 @@ class Restart(unittest.TestCase):
         output = io.StringIO()
         with patch.object(run.Client, "tool", span), contextlib.redirect_stdout(output):
             self.assertTrue(run.check(BINARY, "orderly"), output.getvalue())
+
+    def test_extra_event_in_the_priming_chunk_is_not_lost(self):
+        listen = run.Client.listen
+
+        def extra(client):
+            stream = listen(client)
+            chunk = stream.chunk
+
+            def first():
+                stream.chunk = chunk
+                data = chunk()
+                while data and b"\n\n" not in data:
+                    part = chunk()
+                    if not part:
+                        break
+                    data += part
+                return data + b"data: unexpected\n\n"
+
+            stream.chunk = first
+            return stream
+
+        output = io.StringIO()
+        with patch.object(run.Client, "listen", extra), contextlib.redirect_stdout(output):
+            self.assertFalse(run.check(BINARY, "orderly"))
+        self.assertIn("unexpected standing stream data", output.getvalue())
+
+    def test_missing_private_fixture_cannot_prove_denial(self):
+        serve = run.LocalRoot.serve
+
+        def lose_private(host):
+            if host.process is not None:
+                (Path(host.root) / "vaults" / run.PRIVATE["vault"] / run.PRIVATE["note"]).unlink()
+            return serve(host)
+
+        output = io.StringIO()
+        with patch.object(run.LocalRoot, "serve", lose_private), contextlib.redirect_stdout(output):
+            self.assertFalse(run.check(BINARY, "orderly"))
+        self.assertIn("private fixture", output.getvalue())
+
+    def test_unindexed_notes_wait_for_a_complete_search(self):
+        tool = run.Client.tool
+        searches = []
+
+        def lag(client, name, args, *extra):
+            answer = tool(client, name, args, *extra)
+            if name == "search" and client.session not in searches:
+                searches.append(client.session)
+                return {"hits": [], "more": False, "unindexed": {"notes": True}}
+            return answer
+
+        output = io.StringIO()
+        with patch.object(run.Client, "tool", lag), contextlib.redirect_stdout(output):
+            self.assertTrue(run.check(BINARY, "orderly"), output.getvalue())
+        self.assertEqual(len(searches), 2)
 
     def reject(self, change, reason, case="orderly"):
         tool = run.Client.tool

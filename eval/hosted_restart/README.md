@@ -21,16 +21,17 @@ case and exits nonzero if any case fails. Use `--case` to repeat one.
 | --- | --- |
 | `orderly` | The reader's standing MCP event stream ends when the server stops on SIGTERM. |
 | `interrupted-read` | The server stops while the reader awaits the rest of a detailed read. Only half of the event's `data:` line arrives. The read is incomplete. |
-| `incomplete-stream` | A single append reaches the server. The reply has valid JSON but lacks the blank line ending the event. The outcome is unknown. A separate authorized reader checks what landed. |
+| `incomplete-stream` | A single append reaches the server. The writer gets the complete JSON data line, but neither the event ID nor the final blank line. The outcome is unknown. A separate authorized reader checks what landed. |
 
 Each case uses its own temporary home and root, two fresh server processes
 on loopback and two synthetic credentials. The writer first opens the source
 and saves a decision citing its first message. The reader searches, reads the
 decision and checks its citation against the source. The writer can open a
 second, private source. The reader must get `not_found` for that source on both
-sides of the restart. The writer's credential is revoked before shutdown.
-Both its open session and an attempt to initialize again must get 401 before
-and after restart.
+sides of the restart. The harness checks the private file directly in its
+temporary root to confirm that it survived. The writer's credential is revoked
+before shutdown. Both its open session and an attempt to initialize again must
+get 401 before and after restart.
 
 ## Returning to a handoff
 
@@ -43,10 +44,11 @@ and after restart.
    vault, path, checksum, line ID, write ID and resolved source reference. Open
    the cited source again. Only a complete matching read verifies the handoff.
 3. Treat a cut stream, missing hit, unreadable note or incomplete page as
-   unknown. An empty search may reflect index lag, so the evaluation waits up
-   to 30 seconds for a hit. A hidden note can look
-   absent. Neither proves a failed write. Never append automatically to settle
-   an ambiguous reply. The test counts requests, including refused attempts.
+   unknown. An empty search may reflect index lag. The evaluation waits up
+   to 30 seconds for a hit, including when the notes index is still starting.
+   A hidden note can look absent. Neither proves a failed write. Never append
+   automatically to settle an ambiguous reply. The test counts requests,
+   including refused attempts.
 
 ## Limits
 

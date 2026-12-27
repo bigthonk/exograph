@@ -18,6 +18,20 @@ def require(condition, reason):
         raise Mismatch(reason)
 
 
+def prime(stream):
+    """Consume the portable GET's empty priming event, retaining any later bytes."""
+    require(stream.status == 200 and stream.media_type() == EVENTS, "expected standing stream")
+    pending = bytearray()
+    while b"\n\n" not in pending:
+        chunk = stream.chunk()
+        require(chunk, "standing stream ended before priming")
+        pending.extend(chunk)
+    event, _, rest = pending.partition(b"\n\n")
+    data = [line[5:].lstrip(b" ") for line in event.splitlines() if line.startswith(b"data:")]
+    require(data == [b""], "unexpected priming event")
+    return rest
+
+
 class Wire(Endpoint):
     def __init__(self, local):
         super().__init__(local.host, local.port, local.path, local.tls)

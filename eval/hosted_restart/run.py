@@ -16,8 +16,8 @@ sys.path.insert(0, str(ROOT / "examples/hosted-smoke"))
 sys.path.insert(0, str(ROOT / "eval/hosted_writers"))
 from local_root import CHAINS, CONFIG, STOP, VAULT, LocalRoot  # noqa: E402
 from mcp_http import Client, Failure, ToolError, is_service_refusal, until  # noqa: E402
-from smoke import PING, Run  # noqa: E402
-from wire import Mismatch, Wire, require  # noqa: E402
+from smoke import PING  # noqa: E402
+from wire import Mismatch, Wire, prime, require  # noqa: E402
 
 CASES = ("orderly", "interrupted-read", "incomplete-stream")
 NOTE = {"vault": VAULT, "note": "queues.md"}
@@ -84,7 +84,10 @@ def evidence(reader):
     def find():
         answer = reader.tool("search", {"query": "sandpiper", "scope": ["notes"], "path": NOTE["note"]})
         require(answer["more"] is False and not any(answer.get(key) for key in
-                ("cut", "partial", "unindexed", "skipped")), "incomplete search")
+                ("cut", "partial", "skipped")), "incomplete search")
+        if answer["hits"] == [] and answer.get("unindexed") == {"notes": True}:
+            return None
+        require(not answer.get("unindexed"), "incomplete search")
         return answer["hits"] or None
 
     hits, _ = until(30, find)
@@ -135,7 +138,8 @@ def exercise(host, case):
     # exchange a longer deadline, leaving the reader's tool timeouts intact.
     listener = copy(reader)
     listener.seconds = 180
-    with Run.standing_stream(listener) as stream:
+    with listener.listen() as stream:
+        pending = prime(stream)
         receipt = None
         if case == "incomplete-stream":
             before.interrupt(writer, "note_append", APPEND)
@@ -151,8 +155,6 @@ def exercise(host, case):
         subprocess.run([host.binary, "credential", "revoke", "--root", host.root, writer.token.split("_")[1]],
                        env=host.env, capture_output=True, stdin=subprocess.DEVNULL, timeout=30, check=True)
         refused(writer, before)
-
-        pending = bytearray()
 
         def stop():
             # Readability can mean an idle comment or EOF. Only EOF is fatal.
@@ -182,6 +184,10 @@ def exercise(host, case):
     fresh = verified(after, "B", reader.token, reader.session)
     print("  fresh status verified")
     recovered = evidence(fresh)
+    # A hidden note and a missing note give the reader the same error. Check
+    # the disposable fixture separately, without granting the reader access.
+    private = Path(host.root) / "vaults" / PRIVATE["vault"] / PRIVATE["note"]
+    require(private.is_file() and private.read_bytes() == SECRET.encode(), "lost private fixture")
     require(recovered["author"] == original["author"], "changed author")
     require(recovered == original, "changed evidence")
     fresh.close()
