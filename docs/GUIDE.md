@@ -96,13 +96,20 @@ agent acting for you. Restart the client and name Exograph when you ask it to re
 something ("Remember in Exograph: ..."): some clients have a memory of their own and may
 use that instead. The line is stamped with the client's agent and with you.
 
-**Codex CLI.** Registration alone adds no instructions to search or save.
+### Codex CLI
+
+Registration alone adds no instructions to search or save.
 Run `codex mcp get exograph` and check the executable, root and caller.
-In `/path/to/exograph codex-workflow --help`, substitute the absolute command
-path from that entry. On Linux x86-64 the published 0.2.0 archive reported
-`unknown command` even with working registration. The checkout's Cargo build
-on the same platform reported the same version and had the command.
-Check your own build on every platform.
+Use the absolute command path from that entry below, quoting it if needed.
+
+```sh
+/path/to/exograph codex-workflow --help
+```
+
+On Linux x86-64 the published 0.2.0 archive reported `unknown command`
+even with working registration. The checkout's Cargo debug build on the same
+platform reported the same version and had the command. Check your own
+build on every platform.
 
 - **Unknown command?** [Remove any old managed instructions](../examples/memory-workflow/clients/codex.md#remove-managed-instructions)
   before switching policies. Keep the connection or
@@ -112,8 +119,9 @@ Check your own build on every platform.
 - **Other errors?** Stop and [check the registration](../examples/memory-workflow/clients/codex.md#connect-with-the-release-or-a-checkout)
   before proceeding.
 
-Either way, [check a fresh session](../examples/memory-workflow/clients/codex.md#check-a-fresh-session)
-with an invented decision before relying on recall.
+To test recall, [set up a disposable profile and test memory](../examples/memory-workflow/clients/codex.md#connect-with-the-release-or-a-checkout),
+then [check a fresh session](../examples/memory-workflow/clients/codex.md#check-a-fresh-session)
+in that same project with an invented decision.
 
 ### Add your code
 

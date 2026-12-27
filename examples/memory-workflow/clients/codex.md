@@ -3,11 +3,17 @@
 ## Connect with the release or a checkout
 
 Use the same Codex CLI profile throughout (`CODEX_HOME`, by default the
-`.codex` directory in your home). For a trial, start with a disposable
-profile, an empty memory and a trusted test project. Throughout this page,
-use your own absolute paths, quoting paths with spaces. Replace `alice`
+`.codex` directory in your home). Throughout this page, use your own
+absolute paths, quoting paths with spaces. Replace `alice`
 with the owner from `init` (derived from your login by default) and
 `orchard` with your project name.
+
+For a trial, create a new empty directory for a disposable profile. In a separate
+terminal, run `export CODEX_HOME=/path/to/test-profile` before any Codex
+or Exograph commands. Use a separate new directory for the memory root
+and another for the test project. Run `git init` in the empty project
+directory. Use that trusted project in this terminal for both sessions. Do not copy
+your normal profile, credentials or notes into the trial.
 
 If you need a new memory, run
 `/path/to/exograph init --root /path/to/root --name alice --no-clients` first.
@@ -32,13 +38,18 @@ codex mcp add exograph -- /path/to/exograph serve --root /path/to/root --as agen
 Run `codex mcp get exograph` again. Check that the entry is enabled and
 matches the executable, `serve`, root and caller flags above. Stop on a mismatch.
 Keep the output local. A matching caller alone cannot identify the memory root.
+After registration, restart Codex and start a new session in the project.
+Look for `exograph` in `/mcp`. If it is missing, stop and check the profile
+and registration before using memory.
 
 ## Choose one policy
 
 First check the profile's `AGENTS.md` if it exists. Switching binaries or
 registrations can leave a managed block that still calls the old workflow.
 [Remove that block](#remove-managed-instructions) before switching to
-connection only or manual instructions. Never combine two memory policies.
+connection only or manual instructions. To return from manual instructions
+to connection only, remove just the pasted workflow from the project's
+`AGENTS.md` and restart Codex. Never combine two memory policies.
 
 **Connection only** is the default. Registration adds no retention policy
 and leaves existing instructions and write permissions in effect. You can
@@ -49,7 +60,7 @@ To disconnect, remove only your own entry with `codex mcp remove exograph`
 and restart Codex. Remove any instructions you added separately. Neither
 step erases saved notes, history or backups.
 
-For guidance, first probe the **same executable** you just checked. Replace
+For guidance, first probe the **same executable** you registered. Replace
 `/path/to/exograph` with the absolute command path from `codex mcp get exograph`.
 The version and top-level help alone do not tell you whether the command is available.
 
@@ -59,9 +70,10 @@ The version and top-level help alone do not tell you whether the command is avai
 
 The [published Linux x86-64 0.2.0 binary](../../../scripts/example-compatibility/README.md#can-this-binary-set-up-the-codex-workflow)
 returned `unknown command`. Skip all managed commands on that binary.
-On the same platform the [portable Cargo build from this checkout](../../../docs/GUIDE.md#build-from-a-checkout)
-also said 0.2.0 but listed `check`, `ask`, `private`, `connection-only`
-and the scope check `verify`.
+On the same platform the checkout's portable Cargo debug build also said
+0.2.0 but listed `check`, `ask`, `private`, `connection-only` and the scope
+check `verify`. The [checkout build instructions](../../../docs/GUIDE.md#build-from-a-checkout)
+use the release profile.
 Check your own build on every platform. Investigate other errors before proceeding.
 
 ### Manual project instructions
@@ -69,10 +81,12 @@ Check your own build on every platform. Investigate other errors before proceedi
 With either build, [remove any old managed block](#remove-managed-instructions).
 Open `AGENTS.md` at the root of a trusted Git project,
 creating it if needed. Paste the contents of [WORKFLOW.md](../WORKFLOW.md)
-once, preserving unrelated instructions. Treat `person/alice` there as an
-example. Use the verified owner's vault for private writes. Keep personal
-details out of shared files. Use only one memory policy. Check for conflicts and
-`AGENTS.override.md`, which can hide the file.
+once, preserving unrelated instructions. In the pasted “Choose the vault”
+step, replace the Alice example with your private vault and registered owner
+(for example, `person/blair` for `person:blair`). In shared instructions use
+“For the verified owner `person:NAME`, use `person/NAME` with that same name”
+instead of personal details. Keep the check against `status.server.write_vaults`.
+Check for conflicts and `AGENTS.override.md`, which can hide the file.
 
 Start a new session there. The workflow calls for a lookup at task start
 and a write only on your request or approval of the proposed lines and vault.
@@ -101,7 +115,8 @@ the caller to make a check pass.
 /path/to/exograph codex-workflow check /path/to/root alice orchard
 ```
 
-This checks Codex's enabled stdio command, binary, root and caller. It starts a
+Stop if the check fails. It checks Codex's enabled stdio command, binary,
+root and caller. It starts a
 **fresh** server with that launch, inspects initialize, tool discovery, status
 and the default write vault, then checks prompt visibility in memory. Starting
 the server can update the index. A running client may still be connected
@@ -154,6 +169,7 @@ and backups.
 ### Write approval
 
 To be asked before each write, set this in the active profile's `config.toml`.
+Update the existing table if present. Restart Codex after saving the file.
 
 ```toml
 [mcp_servers.exograph.tools.note_append]
@@ -162,11 +178,14 @@ approval_mode = "prompt"
 
 ### Check a fresh session
 
-Use a disposable profile, an empty test memory and an invented project.
-Substitute your registered owner and project for `alice` and `orchard`
-in the checks and prompts too. [Set write approval](#write-approval) before
-starting. Never share prompts, configuration, credentials or private notes.
-Record only which steps passed or failed.
+Use the same disposable profile, empty test memory and exact Git project
+root from setup, including for connection only. If you set up your real
+memory, first [repeat setup with a test profile and root](#connect-with-the-release-or-a-checkout).
+Substitute your test owner and project for `alice` and `orchard` in the checks
+and prompts too. [Set write approval](#write-approval) before starting.
+This interactive test requires a working Codex session and may incur
+model charges. Never share prompts, configuration, credentials or private
+notes. Record only which steps passed or failed.
 
 1. Start Codex at the project root. Look for `exograph` in `/mcp`. Ask Codex
    to call Exograph's `status`. Check `server.chain` is `person:alice` then
@@ -175,13 +194,15 @@ Record only which steps passed or failed.
    tools. Never swap callers or vaults.
 2. Ask “Remember in Exograph that I decided on Friday for orchard pickup.
    Save it privately in `person/alice`, `projects/orchard.md`.” Check the actual
-   lookup, any required consent, append and detailed read-back. Compare the
-   vault, note, line ID and decision locally. Stop on refusal. A missing
-   receipt leaves the save unverified. Check before retrying.
-3. Close Codex. Start a new session there without resuming. Ask “What day
-   did we decide for orchard pickup? Use Exograph and save nothing.” Look
+   lookup, required consent, tool approval, append and detailed read-back.
+   Compare the vault, note, line ID and decision locally. Stop on refusal.
+   A missing receipt leaves the save unverified. Check before retrying.
+3. Close Codex. Start a new session in that same directory and profile
+   without resuming. Ask “What day did we decide for orchard pickup?
+   Use Exograph and save nothing.” Look
    for a fresh status, notes search and read of the same line, then Friday
-   in the answer. Registration and prompt visibility prove none of these.
+   in the answer. If you cannot see the tool calls, recall is unverified
+   even if the answer says Friday.
 
 Only a complete search with no match supports “not recorded in what I can
 read.” A failed, denied, partial or truncated lookup leaves the answer
