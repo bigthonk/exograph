@@ -140,8 +140,9 @@ append. Run all three with `--only disagreement` above or as part of the full ru
 
 At every stage each reader opens a new session, searches notes for `Kilncheck` and reads
 the known handoff path in detail, even on a search miss. The check matches each hit
-to its line, words, author chain, credential trust and provenance. It requires a
-[resolved supersession](../../docs/CONTRACT.md#44-line-ids-and-pointers) and the reverse
+to its line, words, author chain, credential trust and provenance. The two original
+reports have no outgoing pointers. Each decision and withdrawal must have a
+[resolved supersession](../../docs/CONTRACT.md#44-line-ids-and-pointers) with reverse
 references in both tools. In `[[Line 1#^…]]`, `Line 1` is the note title. The ID after
 `#^` identifies the cited observation in either order. The observation date stays fixed
 while the server stamps each write with its UTC day.
