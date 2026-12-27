@@ -1,0 +1,90 @@
+{
+ "about": "Invented export of a fork. Sam quoted the original review before Mara corrected it. The dispatch team tracks its own unrelated issue 12 and moved issue 16 to webhooks.",
+ "forge": "example.test",
+ "repository": "juniper/dispatch",
+ "fetched_at": "2026-03-04T12:00:00Z",
+ "issues": [
+  {
+   "number": 12,
+   "user": "sam",
+   "created_at": "2026-03-01T12:00:00Z",
+   "edited_at": null,
+   "state": "open",
+   "title": "Dispatch labels clip the final digit",
+   "body": "The printer cuts off the job number.",
+   "comments": [
+    {
+     "id": 2101,
+     "user": "sam",
+     "created_at": "2026-03-03T11:00:00Z",
+     "edited_at": null,
+     "body": "The print gateway also drops retry receipts.\nAffects https://example.test/juniper/webhooks/issues/12"
+    },
+    {
+     "id": 2102,
+     "user": "sam",
+     "created_at": "2026-03-03T11:01:00Z",
+     "edited_at": null,
+     "body": "A duplicate receipt appeared.\nAffects #12"
+    }
+   ],
+   "events": []
+  },
+  {
+   "number": 16,
+   "user": "sam",
+   "created_at": "2026-03-03T11:15:00Z",
+   "edited_at": "2026-03-03T12:00:00Z",
+   "state": "closed",
+   "title": "Receipts are lost on failover",
+   "body": "A standby drops acknowledgements.\nTransferred to https://example.test/juniper/webhooks/issues/18",
+   "comments": [],
+   "events": [
+    {"id": 5101, "event": "transferred", "actor": "sam", "created_at": "2026-03-03T12:00:00Z"}
+   ]
+  }
+ ],
+ "pulls": [
+  {
+   "number": 14,
+   "user": "sam",
+   "created_at": "2026-03-03T09:30:00Z",
+   "edited_at": null,
+   "state": "open",
+   "title": "Try the upstream retry patch on dispatch",
+   "body": "Compare both schedulers before changing our policy.",
+   "base": {"ref": "main", "sha": "9760ae69ee9f8a377b62e46ccbaceb38f5908d09"},
+   "head": {"ref": "experiment", "sha": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624"},
+   "merged": false,
+   "merge_commit_sha": null,
+   "comments": [],
+   "reviews": [
+    {
+     "id": 4101,
+     "user": "sam",
+     "submitted_at": "2026-03-03T09:55:00Z",
+     "edited_at": null,
+     "state": "COMMENTED",
+     "commit_id": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+     "body": "Copied from https://example.test/juniper/webhooks/pull/14#discussion_r3001"
+    }
+   ],
+   "review_comments": [
+    {
+     "id": 3101,
+     "review_id": 4101,
+     "user": "sam",
+     "created_at": "2026-03-03T09:55:00Z",
+     "edited_at": null,
+     "original_commit_id": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
+     "path": "retry.py",
+     "original_line": 7,
+     "diff_hunk": "@@ -4,7 +4,7 @@ ATTEMPTS = 5\n \n \n def retry_delay(attempt):\n-    return 1\n+    return 30 * 2 ** (attempt - 1)",
+     "body": "Doubling will not do. The fifth attempt would come fifteen minutes after the first, and a job waits only five. Keep the wait at 30 seconds: that is two calls a minute, which the gateway allows, and the fifth attempt comes after two minutes."
+    }
+   ],
+   "events": []
+  }
+ ],
+ "commits": []
+}

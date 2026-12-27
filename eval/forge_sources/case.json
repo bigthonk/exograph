@@ -6,7 +6,9 @@
   "mara": {"teams": ["webhooks"]},
   "theo": {"teams": ["webhooks"]},
   "nadia": {"teams": ["webhooks"]},
-  "ines": {"teams": ["webhooks"]}
+  "ines": {"teams": ["webhooks"]},
+  "sam": {"teams": ["webhooks", "dispatch"]},
+  "lee": {"teams": ["dispatch"]}
  },
  "agents": {"scribe": {"kind": "ai", "owner": "person:mara"}},
  "repository": "example.test/juniper/webhooks",
@@ -15,6 +17,18 @@
  "note": {"path": "decisions/webhook-retries.md", "title": "Webhook retries", "type": "decision"},
  "writer": {"as": "agent:scribe", "for": ["person:mara"], "client": {"name": "forge-linker", "version": "1"}},
  "reader": {"as": "person:ines", "for": [], "client": {"name": "forge-second-engineer", "version": "1"}},
+ "identity": {
+  "export": "dispatch.json",
+  "vault": "team/dispatch",
+  "questions": {
+   "link": "https://example.test/juniper/dispatch/issues/12#issuecomment-2101",
+   "shorthand": "https://example.test/juniper/dispatch/issues/12#issuecomment-2102",
+   "transfer": "https://example.test/juniper/dispatch/issues/16",
+   "copy": "https://example.test/juniper/dispatch/pull/14#discussion_r3101",
+   "unqualified": "#14",
+   "missing": "https://example.test/juniper/dispatch/issues/99"
+  }
+ },
  "commits": {
   "start": "9760ae69ee9f8a377b62e46ccbaceb38f5908d09",
   "first": "7bd53d7aae1109d94c6a4bb98540aa87cecd0624",
@@ -65,6 +79,7 @@
     "commits/203ca16a5a598ad8431a84082066706b7a022423",
     "commits/b23fa38ef218f4c048036c8ccacaa0a58b333860",
     "issue-12/event-5003",
+    "issue-18/description",
     "pull-14/description",
     "pull-14/event-5001",
     "pull-14/event-5002",
