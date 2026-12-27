@@ -385,6 +385,7 @@ describe('palette citations', () => {
 
   function repeated(split = true) {
     const client = fakeClient({}, session);
+    const revision = { ...loc };
     const inner = client.call.bind(client);
     const reads: unknown[] = [];
     const writes = ['sample.1', 'sample.2'];
@@ -402,7 +403,7 @@ describe('palette citations', () => {
       ];
       const rows = [2, 3, 4, 5].filter((n) => n >= first && n <= last);
       return Promise.resolve({
-        loc: { ...loc, lines: [first, last] },
+        loc: { ...revision, lines: [first, last] },
         text: text.slice(first - 1, last).join('\n'),
         truncated: last === 3,
         ...(last === 3 ? { next: [4, 5] } : {}),
@@ -414,13 +415,132 @@ describe('palette citations', () => {
             category: match ? 'fact' : 'decision',
             written: '2026-01-01',
             write_id: match ? writes[n === 2 ? 0 : 1] : undefined,
-            loc: { ...loc, line_id: match ? sharedId : String(n).repeat(12), lines: [n, n] },
+            loc: { ...revision, line_id: match ? sharedId : String(n).repeat(12), lines: [n, n] },
           };
         }),
       } as never);
     };
-    return { client, reads, writes };
+    return { client, reads, writes, revision };
   }
+
+  it('copies just the chosen write across pages by keyboard, after checking both pages again', async () => {
+    const { client, reads } = repeated();
+    const { user, dialog, router } = await paste(wiki, client);
+    const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 2/ });
+    expect(copy).toHaveTextContent('Line 5 · Write ID: sample.2');
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.keyboard('{End}{ArrowUp}');
+    expect(dialog.getByRole('combobox')).toHaveAttribute('aria-activedescendant', copy.id);
+    expect(write).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    await dialog.findByRole('option', { name: /^Copied citation for occurrence 2/ });
+    expect(reads).toHaveLength(4);
+    expect(reads.slice(2)).toEqual(reads.slice(0, 2));
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await navigator.clipboard.readText()).toBe(
+      [
+        wiki,
+        'Vault: org',
+        'Note: ' + loc.note,
+        'Revision: ' + loc.checksum,
+        'Line in this revision: 5',
+        'Write ID: sample.2',
+        'The pointer alone matches multiple occurrences.',
+      ].join('\n'),
+    );
+    expect(dialog.getByRole('combobox')).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toHaveValue('previous');
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(JSON.stringify(client.calls)).not.toContain(wiki);
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it.each(['revision', 'write', 'access'])(
+    'refuses to copy after a change in %s',
+    async (change) => {
+      const { client, revision, writes } = repeated();
+      const { user, dialog } = await paste(wiki, client);
+      const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 2/ });
+      const write = vi.spyOn(navigator.clipboard, 'writeText');
+      if (change === 'revision') revision.checksum = 'sha256:' + 'b'.repeat(64);
+      if (change === 'write') writes.reverse();
+      if (change === 'access') {
+        const inner = client.call.bind(client);
+        client.call = (tool, args, options) =>
+          tool === 'read' && 'lines' in args
+            ? Promise.reject(new ApiError(404, 'not_found', 'private detail'))
+            : inner(tool, args, options);
+      }
+      await user.click(copy);
+      await dialog.findByRole('option', { name: /Could not verify/ });
+      expect(dialog.queryByText(/sample|private detail|Reviewed weekly|Copy citation/)).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+      expect(recentNotes()).toEqual([]);
+    },
+  );
+
+  it('does not copy a late reply after Escape', async () => {
+    const { client } = repeated(false);
+    const { user, dialog } = await paste(wiki, client);
+    const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 1/ });
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    const inner = client.call.bind(client);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    client.call = (tool, args, options) => pending.then(() => inner(tool, args, options));
+    await user.click(copy);
+    await dialog.findByRole('option', { name: /Checking citation/ });
+    await user.keyboard('{Escape}');
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('rejects an extra label embedded in a write ID', async () => {
+    const { client, writes } = repeated();
+    writes[0] = 'sample.1\nRevision: other';
+    const { user, dialog } = await paste(wiki, client);
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(await dialog.findByRole('option', { name: /Copy citation for occurrence 1/ }));
+    await dialog.findByRole('option', { name: /Could not verify/ });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('reports clipboard denial and rechecks on retry even without a write ID', async () => {
+    const { client, reads, writes } = repeated(false);
+    writes.length = 0;
+    const { user, dialog } = await paste(`org:${loc.note}#^${sharedId}`, client);
+    const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 1/ });
+    expect(copy).toHaveTextContent('Line 2 · Write ID: unavailable');
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValueOnce(new Error('private detail'));
+    await user.click(copy);
+    await dialog.findByRole('option', { name: /^Could not copy/ });
+    expect(dialog.queryByText(/private detail|Copied citation/)).toBeNull();
+    await user.click(dialog.getByRole('option', { name: /Copy citation for occurrence 1/ }));
+    await dialog.findByRole('option', { name: /^Copied citation for occurrence 1/ });
+    expect(reads).toHaveLength(3);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(await navigator.clipboard.readText()).toBe(
+      [
+        `[[${loc.note}#^${sharedId}]]`,
+        'Vault: org',
+        'Note: ' + loc.note,
+        'Revision: ' + loc.checksum,
+        'Line in this revision: 2',
+        'Write ID: unavailable',
+        'The pointer alone matches multiple occurrences.',
+      ].join('\n'),
+    );
+    expect(recentNotes()).toEqual([]);
+  });
 
   it('compares writes across pages by keyboard and opens only the rechecked note', async () => {
     const { client, reads } = repeated();
@@ -587,6 +707,7 @@ describe('palette citations', () => {
     };
     const { user, dialog, router } = await paste(citation, client);
     await dialog.findByRole('option', { name: /Could not verify uniqueness within 25 reads/ });
+    expect(dialog.queryByRole('option', { name: /Copy citation/ })).toBeNull();
     expect(dialog.queryByRole('option', { name: /Open/ })).toBeNull();
     await user.keyboard('{Enter}{End}{Enter}');
     const preview = dialog.getByRole('option', { name: /Occurrence 1.*Three days/ });

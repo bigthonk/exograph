@@ -63,8 +63,30 @@ can still change what the Inspector reads.
 
 If the note continues after 25 reads and the palette found a match,
 **Could not verify uniqueness** appears above the occurrences found so far.
-The palette offers no link for that citation. Remove the anchor to open the
-note itself.
+The palette offers no link or copy action for that citation. Remove the anchor
+to open the note itself.
+
+## Copy a repeated observation
+
+After comparing the previews, arrow down to **Copy citation for occurrence**
+with the matching number. Check the file line and any write ID, then press
+Enter. The palette reads the note again before copying. If the check fails,
+clear the field and paste the reference again. If the browser blocks copying,
+check clipboard access and choose the action again. Some browsers require a
+recent keypress or click and may refuse a copy after a slow read. Each retry
+checks the note afresh. Escape closes the palette.
+
+Share the whole block with someone who can read the note. The first line is
+the usual `[[Title#^974d9ed39090]]` pointer (or a relative path in place of
+the title). It still matches every copy. Compare **Vault** and **Note** (the
+relative path), then **Revision** (the checksum), **Line in this revision**
+and **Write ID**. The line number applies only to that revision.
+**Write ID: unavailable** means the server supplied no ID. After an edit, ask
+the sender to check the new revision if the write ID is missing or shared.
+
+Copying leaves the page and recents unchanged and includes no preview text.
+The clipboard can retain the note address and identifiers. A later edit or
+access change cannot update a copy already made.
 
 ## Access and history
 
