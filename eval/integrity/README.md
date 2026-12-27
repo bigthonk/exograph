@@ -104,6 +104,49 @@ and one known decision per org note. It does not interpret free text, reconcile
 conflicting votes or grant access. Only verified counts and outcomes appear in
 the project rows. Keep receipts and the operator's inventory private.
 
+## Does yesterday's approval let the kitchen act today?
+
+Both [run commands](#run-it) print `AUTHORITY` rows for the complete project.
+Alice and Bob each read the decisions. The drill keeps those reads and receipts
+fixed and varies the evidence of kitchen membership for the next UTC day.
+Each row reports how many approvals still verify and whether the action can proceed.
+
+| Decision and evidence on the action date | Verified approvals | `fixed-at-adoption` | `current-member` |
+| --- | ---: | --- | --- |
+| Cleanup, member | 1 | Permitted | Permitted |
+| Cleanup, only yesterday's membership available | 1 | Permitted | Hold |
+| Cleanup, membership explicitly revoked | 1 | Permitted | Revoked |
+| Delivery, one revoked and the other unknown | 2 | Permitted | Hold |
+| Delivery, one revoked and the other a member | 2 | Permitted | Permitted |
+| Restart, the same two people but both required | 2 | Permitted | Revoked |
+
+To repeat the check, use the same inputs as `decision_review` and supply a
+policy, a Python `datetime.date` and the role evidence visible to this reader.
+For example, in `run.authority`, with `day` set to the action date, use
+
+```python
+history, permission = check.authority_review(
+    root, reads["delivery"], "delivery", *POLICY["delivery"], receipts["delivery"],
+    policy="current-member", action_date=day,
+    membership={(ALICE, day): "revoked", (BOB, day): "member"})
+```
+
+Here `history` is `("approved", 2, 0)` and `permission` is `"permitted"`.
+Both policies require verified votes written by the end of that UTC day.
+The cutoff uses the credited write log. It cannot reconstruct an earlier
+version of a changed note. The named reviewers are assumed eligible at adoption.
+Only `current-member` checks their role again, and only for verified approvals.
+A verified refusal still closes its own path under either policy. Enough
+refusals give `denied`. If explicit revocations close the remaining paths,
+permission is `revoked` and the refusal count stays unchanged.
+
+The role map is a trusted daily snapshot for one synthetic role. Omit entries
+the reader cannot see. An absent, differently dated or unrecognized status
+leaves that path unresolved. On `hold`, seek fresh evidence and repeat the
+check. Act only on `permitted`. The drill never queries a directory, infers
+membership from vault access or changes permissions. It cannot authenticate
+the snapshot or distinguish changes within a day.
+
 ## What each loss looks like
 
 | Removed | `status` | Detailed `read` and `links` | `check.py` |

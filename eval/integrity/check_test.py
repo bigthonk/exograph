@@ -2,6 +2,7 @@
 """Cases of check.py that need no binary: what must not be called a loss, and what must."""
 
 import contextlib
+from datetime import date
 import hashlib
 import io
 import json
@@ -124,6 +125,83 @@ class CheckTest(unittest.TestCase):
                                 ("either", ("person:alex",))]:
             with self.assertRaises(ValueError):
                 check.decision_review(self.root, "not_found", "plan", rule, reviewers, {})
+
+    def test_departure_changes_permission_but_preserves_the_vote(self):
+        read, receipt, log = self.approval(statement="Approve the plan.")
+        alex = "person:alex"
+        first, second = date(2026, 12, 2), date(2026, 12, 3)
+        roles = {(alex, first): "member"}
+        history = ("approved", 1, 0)
+
+        def review(day, policy="current-member"):
+            return check.authority_review(self.root, read, "plan", "any", (alex,), {alex: receipt},
+                                          policy=policy, action_date=day, membership=roles)
+
+        self.assertEqual(review(first), (history, "permitted"))
+        self.assertEqual(review(second), (history, "hold"))
+        self.assertEqual(review(second, "fixed-at-adoption"), (history, "permitted"))
+        roles[alex, second] = "revoked"
+        self.assertEqual(review(second), (history, "revoked"))
+        self.assertEqual(review(second, "fixed-at-adoption"), (history, "permitted"))
+        self.assertEqual(review(first), (history, "permitted"))
+        roles[alex, second] = "unknown"
+        self.assertEqual(review(second), (history, "hold"))
+        with self.assertRaises(ValueError):
+            review(second, "unknown")
+        with self.assertRaises(ValueError):
+            review(None)
+        log.unlink()
+        for policy in ("fixed-at-adoption", "current-member"):
+            self.assertEqual(review(first, policy), (("hold", 0, 0), "hold"))
+
+    def test_a_later_write_cannot_authorize_an_earlier_action(self):
+        read, receipt, log = self.approval(statement="Approve the plan.")
+        # The local stamp still says December 2 when the UTC log rolls over.
+        entry = json.loads(log.read_text())
+        self.log(dict(entry, time="2026-12-03T00:01:00Z"))
+        day, alex = date(2026, 12, 2), "person:alex"
+        self.assertEqual(check.decision_review(
+            self.root, read, "plan", "any", (alex,), {alex: receipt}), ("approved", 1, 0))
+        for policy in ("fixed-at-adoption", "current-member"):
+            self.assertEqual(check.authority_review(
+                self.root, read, "plan", "any", (alex,), {alex: receipt},
+                policy=policy, action_date=day, membership={(alex, day): "member"}),
+                (("hold", 0, 0), "hold"))
+
+    def test_only_visible_verified_approvals_consult_membership(self):
+        day, alex = date(2026, 12, 3), "person:alex"
+        roles = mock.Mock()
+        roles.get.side_effect = AssertionError
+
+        def review(answer, policy="current-member"):
+            return check.authority_review(
+                self.root, answer, "plan", "any", (alex,), {alex: receipt},
+                policy=policy, action_date=day, membership=roles)
+
+        read, receipt, _ = self.approval(statement="Approve the plan.")
+        self.assertEqual(review(read, "fixed-at-adoption"), (("approved", 1, 0), "permitted"))
+        with mock.patch.object(check, "read_vault", side_effect=AssertionError):
+            self.assertEqual(review("not_found"), (("hold", 0, 0), "hold"))
+            read["truncated"] = True
+            self.assertEqual(review(read), (("hold", 0, 0), "hold"))
+            read["truncated"] = False
+            read["loc"]["vault"] = "person:sam"
+            self.assertEqual(review(read), (("hold", 0, 0), "hold"))
+        read, receipt, _ = self.approval(statement="Deny the plan.")
+        self.assertEqual(review(read), (("denied", 0, 1), "denied"))
+
+    def test_revoking_one_path_does_not_resolve_an_unknown_alternative(self):
+        read, receipt, _ = self.approval(statement="Approve the plan.")
+        day, alex, sam = date(2026, 12, 3), "person:alex", "person:sam"
+        roles = {(alex, day): "revoked", (sam, day): "member"}
+
+        def review(rule):
+            return check.authority_review(
+                self.root, read, "plan", rule, (alex, sam), {alex: receipt},
+                policy="current-member", action_date=day, membership=roles)
+
+        self.assertEqual(review("any"), (("approved", 1, 0), "hold"))
+        self.assertEqual(review("all"), (("hold", 1, 0), "revoked"))
 
     def test_only_a_verified_refusal_can_rule_out_a_path(self):
         read, receipt, _ = self.approval(statement="Deny the plan.")

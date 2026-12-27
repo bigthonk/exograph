@@ -7,7 +7,8 @@ a record or log file that is not at its path. It is "unexplained" when a loss wo
 like this but so would something harmless.
 What older versions never recorded is counted apart and is not a finding. The command
 names lost records by id and leaves them lost. The drill calls approval_review for
-one attribution and decision_review to combine sign-offs for a particular choice.
+one attribution, decision_review to combine sign-offs and authority_review to check
+permission on the day of an action.
 
 Records and log lines are taken only in the form and the place in which a server writes
 them (docs/CONTRACT.md 5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and
@@ -557,11 +558,12 @@ def finding(kind, vault, **facts):
     return dict(kind=kind, vault=vault, **facts, recover=RECOVER[kind])
 
 
-def approval_review(root, read, receipt, approver):
+def approval_review(root, read, receipt, approver, *, as_of=None):
     """Check one stated decision in org against its original single-line append receipt.
 
-    Only [] clears the choice. None means unavailable to this reader. Never use a
-    receipt to discover a note the caller wasn't served, or consult private vaults.
+    Only [] verifies the vote. None means unavailable to this reader or by the
+    requested UTC day. Never use a receipt to discover a note the caller wasn't
+    served, or consult private vaults.
     """
     note = receipt["note"]
     if (not isinstance(read, dict) or read.get("truncated", True)
@@ -614,37 +616,73 @@ def approval_review(root, read, receipt, approver):
     if (line.get("write_id") != write or line["author"] != receipt["author"]
             or line["author"]["origin"] != "record" or line["author"]["actor"] != approver):
         return hold("attribution")
+    if as_of is not None and datetime.date.fromisoformat(entry["time"][:10]) > as_of:
+        return None
     return []
 
 
-def decision_review(root, read, action, rule, reviewers, receipts):
-    """Return the outcome and counts of verified approvals and denials in the drill.
+def _votes(root, read, action, rule, reviewers, receipts, as_of=None):
+    """Keep approvers internal so only their own votes can confer authority.
 
     The policy names the reviewers independently of which receipts survived.
     Only count a vote after verifying its exact occurrence for this reader.
     """
     if rule not in ("any", "all") or not reviewers or len(set(reviewers)) != len(reviewers):
         raise ValueError("expected any or all and distinct reviewers")
-    approvals = denials = 0
+    approvers = []
+    denials = 0
     for person in reviewers:
         receipt = receipts.get(person)
         if not receipt or receipt["note"] != f"{action}.md":
             continue
-        if approval_review(root, read, receipt, person) != []:
+        if approval_review(root, read, receipt, person, as_of=as_of) != []:
             continue
         statement = receipt["text"][0].rpartition(" #stated ")[0]
         if statement == f"- [decision] Approve the {action}.":
-            approvals += 1
+            approvers.append(person)
         elif statement == f"- [decision] Deny the {action}.":
             denials += 1
 
     needed = 1 if rule == "any" else len(reviewers)
     outcome = "hold"
-    if approvals >= needed:
+    if len(approvers) >= needed:
         outcome = "approved"
     elif len(reviewers) - denials < needed:
         outcome = "denied"
-    return outcome, approvals, denials
+    return (outcome, len(approvers), denials), approvers, needed
+
+
+def decision_review(root, read, action, rule, reviewers, receipts):
+    """Return the outcome and counts of verified approvals and denials in the drill."""
+    history, _, _ = _votes(root, read, action, rule, reviewers, receipts)
+    return history
+
+
+def authority_review(root, read, action, rule, reviewers, receipts, *,
+                     policy, action_date, membership):
+    """Score recorded votes and permission separately for one UTC day.
+
+    Membership is a reader-visible snapshot of the kitchen role, keyed by
+    (person, day). Only explicit revocation can disqualify a verified approval.
+    """
+    if policy not in ("fixed-at-adoption", "current-member"):
+        raise ValueError("expected fixed-at-adoption or current-member")
+    if type(action_date) is not datetime.date:
+        raise ValueError("expected a calendar date")
+    history, approvers, needed = _votes(root, read, action, rule, reviewers, receipts, action_date)
+    outcome, _, denials = history
+    if outcome == "denied":
+        return history, "denied"
+    if policy == "fixed-at-adoption":
+        return history, "permitted" if outcome == "approved" else "hold"
+
+    roles = [membership.get((person, action_date)) for person in approvers]
+    if roles.count("member") >= needed:
+        return history, "permitted"
+    # An unknown alternative still might suffice. Never count a revocation as a refusal.
+    if len(reviewers) - denials - roles.count("revoked") < needed:
+        return history, "revoked"
+    return history, "hold"
 
 
 def check(root):

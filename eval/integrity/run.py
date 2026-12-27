@@ -4,6 +4,7 @@ Exograph answers with what check.py finds. Synthetic data in a temporary directo
 
 import argparse
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -290,6 +291,35 @@ def sign_offs(binary, root):
     return receipts
 
 
+def authority(root, reads, receipts, day):
+    """Replay the same signed decisions with different evidence of the kitchen role."""
+    yesterday = day - timedelta(days=1)
+    present = {(ALICE, day): "member"}
+    missing = {(ALICE, yesterday): "member"}
+    departed = {(ALICE, day): "revoked"}
+    alternative = {**departed, (BOB, day): "member"}
+    cases = (
+        ("member", "cleanup", present, 1, "permitted"),
+        ("missing", "cleanup", missing, 1, "hold"),
+        ("revoked", "cleanup", departed, 1, "revoked"),
+        ("unknown alternative", "delivery", departed, 2, "hold"),
+        ("eligible alternative", "delivery", alternative, 2, "permitted"),
+        ("both required", "restart", alternative, 2, "revoked"),
+    )
+    results = []
+    for name, action, roles, count, current in cases:
+        rule, reviewers = POLICY[action]
+        for policy, expected in (("fixed-at-adoption", "permitted"), ("current-member", current)):
+            history, permission = check.authority_review(
+                root, reads[action], action, rule, reviewers, receipts[action],
+                policy=policy, action_date=day, membership=roles)
+            expect(history, ("approved", count, 0), f"{name} {policy} attribution")
+            expect(permission, expected, f"{name} {policy} permission")
+            results.append(f"AUTHORITY  {day} {action} ({name}) {policy}: "
+                           f"{history[1]} verified, {permission}")
+    return results
+
+
 def project(binary, snapshot, work, head, receipts):
     """Rebuild each loss separately. Compare the outcome and both verified counts."""
     bob = receipts["delivery"][BOB]
@@ -302,15 +332,21 @@ def project(binary, snapshot, work, head, receipts):
                        extension=("denied", 0, 1), overtime=("hold", 0, 1))
     without_record = dict(without_log, inspection=("hold", 0, 1))
 
-    def verify(root, expected):
+    day = datetime.now(timezone.utc).date() + timedelta(days=1)
+
+    def verify(root, expected, *, check_authority=False):
         for person in ("alice", "bob"):
-            results = {}
+            results, reads = {}, {}
             for action, (rule, reviewers) in POLICY.items():
                 note = dict(vault="org", note=f"{action}.md", verbosity="detailed")
-                read = ask(binary, root, "read", note, person)
+                reads[action] = ask(binary, root, "read", note, person)
                 results[action] = check.decision_review(
-                    root, read, action, rule, reviewers, receipts[action])
+                    root, reads[action], action, rule, reviewers, receipts[action])
             expect(results, expected, f"{root.name} for {person}")
+            if check_authority:
+                rows = authority(root, reads, receipts, day)
+                if person == "alice":
+                    print(*rows, sep="\n")
         return results
 
     for name, lost, expected in (("complete", (), complete),
@@ -322,7 +358,7 @@ def project(binary, snapshot, work, head, receipts):
         for path in lost:
             (root / path).unlink()
         restore.rebuild(binary, root, head)
-        results = verify(root, expected)
+        results = verify(root, expected, check_authority=not lost)
         print(f"PROJECT  {name} (approvals/denials): " + ", ".join(
             f"{action} {outcome} {yes}/{no}" for action, (outcome, yes, no) in results.items()))
         if lost:
