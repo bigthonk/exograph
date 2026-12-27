@@ -22,10 +22,13 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
 
 ## What reopens or stays unresolved
 
-- **Changed dependents reopen automatically.** Progress is keyed by the dependent note's
-  revision (checksum) as well as project (vault), caller, and correction. If a dependent
-  changes, it returns to unresolved with a **Reopened · changed** badge until you inspect
-  and mark the new revision.
+- **Changed dependents reopen automatically.** Progress is keyed by project (vault),
+  caller, correction, dependent identifier (note path plus `line_id` or line range) and
+  the dependent note's SHA-256 checksum. When a dependent note changes while its dependent
+  identifier stays stable (for example, an append to that note), it returns to unresolved
+  with a **Reopened · changed** badge until you inspect and mark the new revision. If the
+  dependent line itself is edited so its `line_id` or line span changes, it appears as a
+  new **Unresolved** item while the older saved check remains unmatched until cleared.
 - **Replacement corrections start fresh.** If the correction is later superseded by a
   newer correction, the panel warns that the correction was replaced and links to the
   replacement (when readable). Progress from the earlier correction never carries over.
@@ -52,6 +55,7 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
 - **Browser-scoped limits.** Progress does not sync across browsers, devices or different
   origins/ports, and clearing browser storage removes it. Anyone with access to the same
   browser profile can inspect `localStorage` references until cleared. Stored entries are
-  bounded (up to 100 corrections per caller and 250 dependents per correction, oldest
-  evicted first). Server pagination cursors are not reused across restarts, so resuming a
+  bounded across callers and size (up to 20 callers, 100 corrections per caller, 250
+  dependents per correction, and a 256 KiB total budget, evicting the oldest entries
+  first). Server pagination cursors are not reused across restarts, so resuming a
   multi-page review reloads from page one before advancing with **Load more links**.

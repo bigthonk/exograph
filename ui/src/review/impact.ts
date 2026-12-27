@@ -6,6 +6,13 @@ export const DEPTH = 3;
 export const LIMIT = 50;
 export const MAX_PAGES = 4;
 
+const CHECKSUM_RE = /^sha256:[0-9a-f]{64}$/;
+
+/** Matches the contract's SHA-256 note checksum format (`sha256:` + 64 lowercase hex digits). */
+export function isValidRevision(value: string): boolean {
+  return CHECKSUM_RE.test(value);
+}
+
 export function nextCursor(pages: LinksResult[]) {
   const last = pages.at(-1);
   if (!last?.more || !last.cursor || pages.length >= MAX_PAGES) return;
@@ -45,7 +52,7 @@ export function dependents(source: NoteLoc, corrected: string, pages: LinksResul
         to.cut ||
         !('note' in from) ||
         !('note' in to) ||
-        !from.checksum ||
+        !isValidRevision(from.checksum) ||
         !to.checksum ||
         from.vault !== source.vault ||
         to.vault !== source.vault ||

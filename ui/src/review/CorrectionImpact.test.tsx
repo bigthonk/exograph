@@ -775,6 +775,41 @@ it('warns on a replacement correction and starts fresh progress for the replacem
   await screen.findByText(/0 of 1 loaded dependent inspected/);
 });
 
+it('does not disclose unreadable replacement pointers and treats cut readable pointers as shortened', async () => {
+  const hiddenReplacement = noteLoc(4, '999999999999', 'person/secret', 'secret.md');
+  const readHiddenOnly: ReadResult = {
+    ...read,
+    lines: [
+      obsLine({ loc: old, superseded_by: [correction, hiddenReplacement] }),
+      obsLine({ loc: correction, category: 'supersedes', superseded_by: [hiddenReplacement] }),
+    ],
+  };
+  const hiddenVisit = openReview({ more: false, edges: [citation] }, path, readHiddenOnly);
+  await screen.findByText(/Set out 80 chairs/);
+  await hiddenVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  const panel = screen.getByRole('region', { name: 'What needs review?' });
+  expect(panel).not.toHaveTextContent(
+    /replaced by a newer correction|Another replacement exists|secret|999999999999/i,
+  );
+  expect(screen.getByText(/All visible dependents inspected/)).toBeInTheDocument();
+  hiddenVisit.unmount();
+
+  const cutReadable: NoteLoc = { ...noteLoc(4, 'aaaaaaaaaaaa', vault, note), cut: true };
+  const readCutPointer: ReadResult = {
+    ...read,
+    lines: [
+      obsLine({ loc: old, superseded_by: [correction] }),
+      obsLine({ loc: correction, category: 'supersedes', superseded_by: [cutReadable] }),
+    ],
+  };
+  openReview({ more: false, edges: [citation] }, path, readCutPointer);
+  await screen.findByText(/The source note was shortened/);
+  expect(screen.queryByText(/replaced by a newer correction/i)).toBeNull();
+  expect(screen.queryByText(/All visible dependents inspected/)).toBeNull();
+});
+
 it('keeps personal progress isolated per caller and per project', async () => {
   // Caller Ada marks seats.md inspected in org.
   const adaVisit = openReview({ more: false, edges: [citation, mention] });
@@ -844,10 +879,15 @@ it('keeps incomplete paths and shortened source notes visibly unresolved even wh
   expect(screen.queryByText(/All visible dependents inspected/)).toBeNull();
 });
 
-it('rejects malformed edges missing a checksum and reports storage unavailability cleanly', async () => {
+it('rejects malformed edges missing or forging a checksum and reports storage unavailability cleanly', async () => {
   expect(
     dependents(old, 'feedfacecafe', [
       { more: false, edges: [{ ...citation, from: { ...seats, checksum: '' } }] },
+    ]),
+  ).toEqual({ rows: [], incomplete: true });
+  expect(
+    dependents(old, 'feedfacecafe', [
+      { more: false, edges: [{ ...citation, from: { ...seats, checksum: 'Set out 80 chairs' } }] },
     ]),
   ).toEqual({ rows: [], incomplete: true });
 
@@ -863,4 +903,44 @@ it('rejects malformed edges missing a checksum and reports storage unavailabilit
   expect(
     screen.getByRole('button', { name: 'Mark unresolved: seats.md, line 111111111111' }),
   ).toBeInTheDocument();
+});
+
+it('does not claim a negative result when the source note was shortened', async () => {
+  // Save a check first, then reopen with an empty links page and a truncated source note.
+  const seeded = openReview({ more: false, edges: [citation] });
+  await screen.findByText(/Set out 80 chairs/);
+  await seeded.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  seeded.unmount();
+
+  openReview({ more: false, edges: [] }, path, { ...read, truncated: true });
+  await screen.findByText(/The source note was shortened/);
+  expect(screen.getByText(/Matching links could not be confirmed/)).toBeInTheDocument();
+  expect(screen.getByText(/coverage is unconfirmed/)).toBeInTheDocument();
+  expect(screen.queryByText(/No matching links/)).toBeNull();
+  expect(screen.queryByText(/does not match any current visible dependent/)).toBeNull();
+});
+
+it('keeps keyboard focus on an inspection button when pagination moves its row from Indirect to Direct', async () => {
+  const { pending, finish } = delayedPage();
+  const { user } = openReview(replies({ ...first, edges: [citation, mention] }, pending));
+  await screen.findByText('Indirect (1)');
+
+  await user.click(await more());
+  const ticketsToggle = screen.getByRole('button', {
+    name: 'Mark inspected: tickets.md, line 222222222222',
+  });
+  ticketsToggle.focus();
+  expect(ticketsToggle).toHaveFocus();
+
+  await act(async () => {
+    finish({ more: false, edges: [{ ...mention, to: old, name: 'depends_on' }] });
+    await pending;
+  });
+
+  await screen.findByText('Direct (2)');
+  expect(
+    screen.getByRole('button', { name: 'Mark inspected: tickets.md, line 222222222222' }),
+  ).toHaveFocus();
 });

@@ -6,8 +6,10 @@ import {
   clearCorrectionProgress,
   correctionKey,
   dependentStatus,
+  MAX_CALLERS,
   MAX_CORRECTIONS,
   MAX_DEPENDENTS,
+  MAX_STORAGE_BYTES,
   readInspected,
   resetImpactProgress,
   STORAGE_KEY,
@@ -178,16 +180,146 @@ describe('impactProgress', () => {
     ).toEqual({ [depA]: rev1 });
   });
 
-  it('falls back to in-page memory when localStorage refuses writes', () => {
+  it('falls back to in-page memory when localStorage refuses writes and reconciles without overwriting another caller', () => {
     const corr = correctionKey(scopeOrg);
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('blocked', 'SecurityError');
+    const depC = JSON.stringify(['chairs.md', '333333333333']);
+
+    // 1. Ada marks depA while storage rejects writes (quota full).
+    let failWrites = true;
+    const origSetItem = Storage.prototype.setItem.bind(window.localStorage);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key: string, value: string) => {
+      if (failWrites) throw new DOMException('quota exceeded', 'QuotaExceededError');
+      origSetItem(key, value);
     });
 
     toggleDependentInspected(ada, corr, depA, rev1);
     expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
 
+    // 2. Space frees up and another tab writes Alice's progress directly to storage.
+    failWrites = false;
+    origSetItem(
+      STORAGE_KEY,
+      JSON.stringify({ v: 1, callers: { [alice]: { [corr]: { [depB]: rev1 } } } }),
+    );
+
+    // 3. Ada marks depC; reconciliation keeps Alice's persisted entry and flushes Ada's pending delta.
+    toggleDependentInspected(ada, corr, depC, rev1);
+    expect(readInspected(ada, corr)).toEqual({ [depA]: rev1, [depC]: rev1 });
+    expect(readInspected(alice, corr)).toEqual({ [depB]: rev1 });
+
+    // Clearing Ada's progress still leaves Alice's persisted progress untouched.
     clearCorrectionProgress(ada, corr);
     expect(readInspected(ada, corr)).toEqual({});
+    expect(readInspected(alice, corr)).toEqual({ [depB]: rev1 });
+  });
+
+  it('does not overwrite persistent storage when getItem fails transiently', () => {
+    const corr = correctionKey(scopeOrg);
+    toggleDependentInspected(alice, corr, depB, rev1);
+    const before = window.localStorage.getItem(STORAGE_KEY);
+    expect(before).not.toBeNull();
+
+    let failReads = true;
+    const origGetItem = Storage.prototype.getItem.bind(window.localStorage);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key: string) => {
+      if (failReads) throw new DOMException('blocked', 'SecurityError');
+      return origGetItem(key);
+    });
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    // Transient read failure keeps Ada's mark in-page without clobbering Alice in localStorage.
+    toggleDependentInspected(ada, corr, depA, rev1);
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
+
+    // Once reads work again, Alice's persisted progress is still intact and merges cleanly.
+    failReads = false;
+    expect(readInspected(alice, corr)).toEqual({ [depB]: rev1 });
+    toggleDependentInspected(ada, corr, depB, rev1);
+    expect(readInspected(alice, corr)).toEqual({ [depB]: rev1 });
+    expect(readInspected(ada, corr)).toEqual({ [depA]: rev1, [depB]: rev1 });
+  });
+
+  it('bounds stored callers and total serialized storage size across distinct callers', () => {
+    const corr = correctionKey(scopeOrg);
+    for (let i = 0; i < MAX_CALLERS + 5; i++) {
+      const caller = callerKey({
+        mode: 'hosted',
+        caller: {
+          actor: `person:user-${String(i)}`,
+          chain: [`person:user-${String(i)}`, `agent:bot-${String(i)}`],
+          identity_trust: 'credential',
+        },
+      });
+      toggleDependentInspected(caller, corr, depA, rev1);
+    }
+    const oldest = callerKey({
+      mode: 'hosted',
+      caller: {
+        actor: 'person:user-0',
+        chain: ['person:user-0', 'agent:bot-0'],
+        identity_trust: 'credential',
+      },
+    });
+    const newest = callerKey({
+      mode: 'hosted',
+      caller: {
+        actor: `person:user-${String(MAX_CALLERS + 4)}`,
+        chain: [`person:user-${String(MAX_CALLERS + 4)}`, `agent:bot-${String(MAX_CALLERS + 4)}`],
+        identity_trust: 'credential',
+      },
+    });
+    expect(readInspected(oldest, corr)).toEqual({});
+    expect(readInspected(newest, corr)).toEqual({ [depA]: rev1 });
+
+    // Large note paths across callers still stay within MAX_STORAGE_BYTES.
+    const raw = window.localStorage.getItem(STORAGE_KEY) ?? '';
+    expect(raw.length).toBeLessThanOrEqual(MAX_STORAGE_BYTES);
+    const bigNote = 'a'.repeat(1800);
+    for (let c = 0; c < 10; c++) {
+      const caller = callerKey({
+        mode: 'local',
+        caller: {
+          actor: `person:heavy-${String(c)}`,
+          chain: [`person:heavy-${String(c)}`],
+          identity_trust: 'local',
+        },
+      });
+      for (let d = 0; d < 20; d++) {
+        toggleDependentInspected(
+          caller,
+          correctionKey({ ...scopeOrg, correction: `heavy-${String(c)}-${String(d)}` }),
+          JSON.stringify([`${bigNote}-${String(d)}.md`, String(d).padStart(12, '0')]),
+          rev1,
+        );
+      }
+    }
+    expect((window.localStorage.getItem(STORAGE_KEY) ?? '').length).toBeLessThanOrEqual(
+      MAX_STORAGE_BYTES,
+    );
+  });
+
+  it('rejects non-SHA-256 revision strings in toggles, status checks and persisted storage', () => {
+    const corr = correctionKey(scopeOrg);
+    toggleDependentInspected(ada, corr, depA, 'Set out 80 chairs');
+    expect(readInspected(ada, corr)).toEqual({});
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(dependentStatus({ [depA]: 'Set out 80 chairs' }, depA, 'Set out 80 chairs')).toBe(
+      'pending',
+    );
+
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        v: 1,
+        callers: {
+          [ada]: {
+            [corr]: { [depA]: 'Set out 80 chairs', [depB]: rev1 },
+          },
+        },
+      }),
+    );
+    expect(readInspected(ada, corr)).toEqual({ [depB]: rev1 });
   });
 });

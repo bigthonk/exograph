@@ -92,7 +92,11 @@ function Group({
           const badge = STATUS_BADGE[status];
           const label = dependentLabel(row);
           return (
-            <li key={row.key} className="rounded-md border border-line p-3">
+            <li
+              key={row.key}
+              data-dependent-row={row.key}
+              className="rounded-md border border-line p-3"
+            >
               <p>{row.text ? lineBody(row.text) || row.text : 'Line text unavailable.'}</p>
               <p className="mt-1 text-sm text-fg-muted">
                 {row.path.map(({ from, relation }, i) => (
@@ -121,6 +125,7 @@ function Group({
                 </div>
                 <Button
                   variant={status === 'inspected' ? 'ghost' : 'secondary'}
+                  data-dependent-toggle={row.key}
                   aria-label={`${status === 'inspected' ? 'Mark unresolved' : 'Mark inspected'}: ${label}`}
                   onClick={() => onToggle(row)}
                 >
@@ -174,13 +179,49 @@ function Paths({
   const [extra, setExtra] = useState<LinksResult[]>([]);
   const [pending, setPending] = useState<AbortController | null>(null);
   const [failed, setFailed] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
   const progressStatus = useRef<HTMLParagraphElement>(null);
-  const focusSummary = useRef(false);
+  const pendingFocus = useRef<
+    | { kind: 'summary' }
+    | { kind: 'toggle'; key: string }
+    | { kind: 'link'; key: string; href: string | null }
+    | null
+  >(null);
   useLayoutEffect(() => {
-    if (focusSummary.current) summary.current?.focus();
-    focusSummary.current = false;
+    const target = pendingFocus.current;
+    pendingFocus.current = null;
+    if (!target) return;
+    if (target.kind === 'summary') {
+      summary.current?.focus();
+      return;
+    }
+    const root = container.current;
+    if (!root) return;
+    const findRow = () =>
+      Array.from(root.querySelectorAll<HTMLElement>('[data-dependent-row]')).find(
+        (el) => el.dataset['dependentRow'] === target.key,
+      );
+    const findToggle = () =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('[data-dependent-toggle]')).find(
+        (el) => el.dataset['dependentToggle'] === target.key,
+      );
+    if (target.kind === 'toggle') {
+      const toggleEl = findToggle();
+      if (toggleEl) toggleEl.focus();
+      else summary.current?.focus();
+      return;
+    }
+    // Preserve link focus if the row moved between Direct and Indirect or disappeared.
+    if (root.contains(document.activeElement)) return;
+    const rowEl = findRow();
+    const linkEl = rowEl
+      ? Array.from(rowEl.querySelectorAll<HTMLAnchorElement>('a')).find(
+          (a) => a.getAttribute('href') === target.href,
+        )
+      : undefined;
+    (linkEl ?? findToggle() ?? summary.current)?.focus();
   }, [extra]);
   useEffect(() => () => pending?.abort(), [pending]);
   const cancel = useCallback(() => {
@@ -221,7 +262,16 @@ function Paths({
     try {
       const page = await api.call('links', { ...args, cursor }, { signal: request.signal });
       if (request.signal.aborted) return;
-      focusSummary.current = button.current === document.activeElement;
+      const active = document.activeElement;
+      if (button.current === active) {
+        pendingFocus.current = { kind: 'summary' };
+      } else if (active instanceof HTMLElement && container.current?.contains(active)) {
+        const toggleKey = active.dataset['dependentToggle'];
+        const rowKey = active.closest<HTMLElement>('[data-dependent-row]')?.dataset['dependentRow'];
+        if (toggleKey) pendingFocus.current = { kind: 'toggle', key: toggleKey };
+        else if (rowKey && active instanceof HTMLAnchorElement)
+          pendingFocus.current = { kind: 'link', key: rowKey, href: active.getAttribute('href') };
+      }
       setExtra([...extra, page]);
       onContinued();
     } catch (failure) {
@@ -240,7 +290,7 @@ function Paths({
   };
   const showProgressBar = rows.length > 0 || progress.savedTotal > 0 || !kept;
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={container} className="flex flex-col gap-4">
       <div className="text-sm text-fg-muted">
         <p>
           Links can point to the whole note or to lines since replaced. A mention alone does not
@@ -318,6 +368,12 @@ function Paths({
                     {progress.savedTotal === 1 ? 'check' : 'checks'} not in the loaded pages. Unread
                     pages or unchecked paths remain unresolved.
                   </>
+                ) : sourceShortened ? (
+                  <>
+                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    {progress.savedTotal === 1 ? 'check' : 'checks'} not in the loaded pages. The
+                    source note was shortened; coverage is unconfirmed.
+                  </>
                 ) : (
                   <>
                     Personal progress (this browser only): {progress.savedTotal} saved{' '}
@@ -365,7 +421,11 @@ function Paths({
             onToggle={(row) => toggle(row.key, row.revision)}
           />
         </>
-      ) : incomplete ? null : (
+      ) : incomplete ? null : sourceShortened ? (
+        <p role="status" className="text-sm text-warning">
+          Matching links could not be confirmed because the source note was shortened.
+        </p>
+      ) : (
         <p>No matching links found in the visible results.</p>
       )}
     </div>
@@ -434,18 +494,25 @@ function VerifiedImpact() {
 
   const locIdentity = (loc: NoteLoc) =>
     JSON.stringify([loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
-  const directReplacements = (changed?.superseded_by ?? []).filter(
-    (by) => !(sameNote(by) && by.line_id === correction),
+  const readablePointer = (loc: NoteLoc) =>
+    isReadableLoc(loc) && !(sameNote(loc) && loc.line_id === correction);
+  const hasCutReadableReplacement = [
+    ...(changed?.superseded_by ?? []),
+    ...(original?.superseded_by ?? []),
+  ].some((by) => by.cut && session.vaults.read.includes(by.vault));
+  const directLinks = uniqueLocs((changed?.superseded_by ?? []).filter(readablePointer));
+  const directIds = new Set(directLinks.map(locIdentity));
+  const otherLinks = uniqueLocs(
+    (original?.superseded_by ?? []).filter(
+      (by) => readablePointer(by) && !directIds.has(locIdentity(by)),
+    ),
   );
-  const directIds = new Set(directReplacements.map(locIdentity));
-  const otherOriginalReplacements = (original?.superseded_by ?? []).filter(
-    (by) => !(sameNote(by) && by.line_id === correction) && !directIds.has(locIdentity(by)),
-  );
-  const directLinks = uniqueLocs(directReplacements.filter(isReadableLoc));
-  const otherLinks = uniqueLocs(otherOriginalReplacements.filter(isReadableLoc));
-  const superseded = directReplacements.length > 0;
+  const superseded = directLinks.length > 0;
   const sourceShortened = Boolean(
-    data && original && changed && (data.cut || data.truncated || original.cut || changed.cut),
+    data &&
+    original &&
+    changed &&
+    (data.cut || data.truncated || original.cut || changed.cut || hasCutReadableReplacement),
   );
 
   return (
@@ -518,7 +585,7 @@ function VerifiedImpact() {
               ) : null}
             </div>
           ) : null}
-          {otherOriginalReplacements.length > 0 ? (
+          {otherLinks.length > 0 ? (
             <div
               role="status"
               className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-sm text-fg"
