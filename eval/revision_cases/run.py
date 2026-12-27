@@ -3,6 +3,7 @@
 
 import argparse
 from copy import deepcopy
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,12 @@ import subprocess
 import sys
 import tempfile
 
+from check import unique
+
 HERE = Path(__file__).resolve().parent
+# Pin the entire input independently of the expected answer, including the
+# wiki links, denied twin and later edit. Ignore whitespace and key order.
+HALL_V1 = "6fc591f4ab9c6f108aa15932e09c3fb5d6967e6de5eb84d860048409354e572f"
 
 
 def mutations(good):
@@ -64,8 +70,11 @@ def mutations(good):
 
 
 def main():
-    good = json.loads((HERE / "passing.json").read_text(encoding="utf-8"))
-    case = json.loads((HERE / "hall.json").read_text(encoding="utf-8"))
+    good = json.loads((HERE / "passing.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
+    case = json.loads((HERE / "hall.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
+    canonical = json.dumps(case, sort_keys=True, separators=(",", ":"))
+    if sha256(canonical.encode()).hexdigest() != HALL_V1:
+        sys.exit("FAIL hall-before-v1 input changed")
     actions = [{k: review[k] for k in ("candidate", "verdict", "evidence")}
                for review in good["reviews"]]
     if actions != case["reviews"] or good["inspected"] != [case["inspect"]]:

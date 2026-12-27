@@ -150,7 +150,7 @@ def probe(binary, root):
             print("Note read rejects as_of. Trying the current note.")
             answer = call(reader, "read", **target)
         if answer["loc"]["checksum"] == revisions["seats-2"][1]:
-            sys.exit("FAIL fresh read after rebuild returned seats-2, expected seats-1")
+            sys.exit("FAIL Seating checksum after rebuild matches seats-2, expected seats-1")
         raise RuntimeError("historical read changed, revisit the v2 baseline")
 
 

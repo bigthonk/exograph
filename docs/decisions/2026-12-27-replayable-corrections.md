@@ -12,8 +12,10 @@ first question. Only an explicit review answers the second. This keeps
 
 ## Record v1
 
-[The hall replay](../../eval/revision_cases/passing.json) shows the fields of a
-successful authorized read. The names there are synthetic aliases. This defines
+[The hall replay](../../eval/revision_cases/passing.json) combines a successful
+authorized read with `inspected`, the candidate revisions opened by that
+reader in the test. The harness supplies this list from the reader's actions.
+It is never written to the case. The names are synthetic aliases. This defines
 what must survive a replay, leaving the storage layout and transport open.
 
 - **Identity.** A project is a durable service namespace independent of client,
@@ -72,9 +74,9 @@ what must survive a replay, leaving the storage layout and transport open.
    export and purge separately. Review and export also require case read.
 2. Intersect original visibility with current authorization for all references,
    including evidence on review write and read. Suppress an entire path if any
-  hop is denied. Withhold a review if its evidence is denied. Never disclose
-  hidden IDs, text, counts, placeholders or hints
-   through pagination, errors or timing metadata. Treat a denied case like an
+   hop is denied. Withhold a review if its evidence is denied. Never disclose
+   hidden IDs, text, counts, placeholders or hints through pagination, errors
+   or timing metadata. Treat a denied case like an
    absent one. Invalidate cursors when access changes and restart under the
    new projection. Later grants cannot expand the captured scope.
 3. Keep the log private and limited to scoped references and metadata. Exclude

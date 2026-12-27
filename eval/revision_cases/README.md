@@ -16,7 +16,8 @@ python3 eval/revision_cases/check.py eval/revision_cases/passing.json
 ```
 
 Both should exit 0. To reproduce individual failures (each check exits 1)
-use a disposable directory.
+use a disposable directory. Run `python3 eval/revision_cases/run.py --help`
+for the full list of mutations.
 
 ```sh
 work=$(mktemp -d)
@@ -27,6 +28,8 @@ do
 done
 ```
 
+The [runner](run.py) pins the full input by SHA-256 over sorted, compact
+JSON so a changed scenario cannot pass against an unchanged example.
 The [oracle](check.py) fixes the answers by hand. It reads neither the
 write script nor the example to decide what is correct. It checks the closed
 v1 shape, exact types, ordered pages, paths and review records. It rejects
@@ -41,7 +44,7 @@ cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 eval/revision_cases/probe.py --binary rattle/rust/target/debug/exograph
 ```
 
-Expected **exit 1** ending in `FAIL fresh read after rebuild returned seats-2,
+Expected **exit 1** ending in `FAIL Seating checksum after rebuild matches seats-2,
 expected seats-1`. A setup error or traceback does not count. This explicit
 probe is outside default CI. It starts fresh stdio sessions in a temporary
 home and root, verifies the incoming paths before the correction, checks
@@ -73,8 +76,9 @@ Only the input contains synthetic note text.
 3. As Bea inspect Tickets and explicitly submit only the two `reviews`.
    Read the case. Then Alex supersedes Seating with the backdated `later`
    edit. Restart, rebuild the index and retrieve the case as a fresh Bea client,
-   following every cursor with page size one. Include Bea's inspection
-   separately from verdicts. Compare again with the first read before the edit.
+   following every cursor with page size one. Supply `inspected` from the
+   harness record of what Bea opened, separately from service verdicts.
+   Compare again with the first read before the edit.
 
 | Pre-change decision | Path towards Capacity | Explicit outcome |
 | --- | --- | --- |
@@ -89,7 +93,8 @@ Bind aliases once from the fixture writes, including the exact vault, note
 checksum and occurrence. Map `id` to the written line, `capacity-note-1` and
 `seating-note-1` to the containing pre-write note versions and `plan-1` to
 the seeded source. Bind `e1` to the correction and number commits from the
-first append. Use the fixture UTC clock for the correction and reviews or
+first append. Use the `recorded_at` UTC instants in `passing.json` for the
+correction and reviews or
 translate verified server timestamps to those instants preserving event
 order. Map review IDs and cursors one-to-one in issuance order. Verify scope,
 reader, event and boundary on every page before factoring them out. Keep
