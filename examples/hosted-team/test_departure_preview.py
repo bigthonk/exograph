@@ -43,7 +43,8 @@ class DeparturePreview(unittest.TestCase):
         ok, receipt = write(builder, "agent/builder-one", "notes/test.md", "Rehearsal passed", None)
         self.assertTrue(ok)
         self.evidence = {k: receipt[k] for k in ("vault", "note", "checksum")}
-        server = Session(self.server.address, self.tokens[OMAR]).ask("status")[1]["server"]
+        omar = Session(self.server.address, self.tokens[OMAR])
+        server = omar.ask("status")[1]["server"]
         self.assertIn(self.evidence["vault"], server["vaults"])
         self.assertNotIn(self.evidence["vault"], server["write_vaults"])
         ok, _ = self.dana.ask("note_append", vault="person/dana", note="notes/private.md",
@@ -54,7 +55,7 @@ class DeparturePreview(unittest.TestCase):
         done = self.add("question", "Owner person:dana Old work")
         self.add("supersedes", f"Closed [[Work#^{done}]]")
         self.question = self.add("question", "Owner person:dana Which day?")
-        self.request = self.add("approval-request", "Owner person:dana Release")
+        self.request = self.add("approval-request", "Owner person:dana Release", writer=omar)
         self.policy = {
             self.question: {"finishers": [OWNER], "evidence": [self.evidence]},
             self.request: {"finishers": [OWNER], "evidence": [self.evidence],
@@ -65,10 +66,11 @@ class DeparturePreview(unittest.TestCase):
     def entry(kind, text):
         return dict(category=kind, text=text, provenance="stated", unsourced="team review")
 
-    def add(self, kind, text):
+    def add(self, kind, text, writer=None):
         revision = {"expected_checksum": self.revision} if self.revision else {"title": "Work"}
-        ok, result = self.dana.ask("note_append", vault=TEAM, note=NOTE,
-                                   observations=[self.entry(kind, text)], **revision)
+        session = writer or self.dana
+        ok, result = session.ask("note_append", vault=TEAM, note=NOTE,
+                                 observations=[self.entry(kind, text)], **revision)
         self.assertTrue(ok)
         self.revision = result["checksum"]
         return result["written"][0]["line_id"]
@@ -109,10 +111,15 @@ class DeparturePreview(unittest.TestCase):
         self.assertEqual(report["checklist"], [])
         self.assertEqual(report["items"][1]["authority"], "yes")
 
-    def test_departing_person_new_owner_and_participant_cannot_review(self):
+    def test_departing_person_new_owner_author_and_participant_cannot_review(self):
+        # Omar authored this request for Dana. Each excluded person has a
+        # credential that independently reaches both notes.
         self.policy[self.request]["participants"] = [EDITOR]
-        self.assertEqual(self.preview()["checklist"], [
-            dict(line_id=self.request, uncovered=["independent_review"], verify=[])])
+        for person in (DANA, OWNER, OMAR, EDITOR):
+            with self.subTest(person=person):
+                self.policy[self.request]["reviewers"] = [person]
+                self.assertEqual(self.preview(reviewer=person)["checklist"], [
+                    dict(line_id=self.request, uncovered=["independent_review"], verify=[])])
 
     def test_authority_is_per_line_and_an_outsider_cannot_cover_review(self):
         self.policy[self.question]["finishers"] = []

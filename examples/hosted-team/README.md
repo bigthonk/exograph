@@ -152,8 +152,8 @@ python3 examples/hosted-team/test_departure_preview.py -v
 ```
 
 Omar reads the builder's test note but cannot write there. Like Lee, he can
-write to the team vault. Only Lee has the team's permission to finish the two
-open items. One also needs an independent review. Jo can cover it until Jo
+write to the team vault. The team's private plan lists only Lee in `finishers`
+for the two open items. One also needs an independent review. Jo can cover it until Jo
 becomes a participant. The test compares the config, credentials and vault
 files before and after each preview. The server can still maintain its index,
 event log and Git history.
@@ -175,7 +175,9 @@ for the plan and each session should run the check or see the report.
    IDs and checksums below. Pin each required evidence note to its own exact
    location and checksum. Use only references approved for this check.
    The visible evidence links in the incoming teammate preview can omit
-   private sources. Never assume they list everything required.
+   private sources. Never assume they list everything required. The example
+   below is for an `approval-request`. For a `question`, include only
+   `finishers` and `evidence` under the line ID.
 
 ```json
 {
@@ -214,8 +216,9 @@ python3 -I -B examples/hosted-team/departure_preview.py \
   --reviewer person:jo EDITOR_TOKEN
 ```
 
-Only `status` and `read` are called. Each person needs a direct credential
-for the expected organization. The JSON `items` cover only this departing
+The preview opens and closes MCP sessions and calls only the `status` and
+`read` tools. Each person needs a direct credential for the expected
+organization. The JSON `items` cover only this departing
 person's current work in this one note, identified by line ID.
 
 | Check | What qualifies |
@@ -230,7 +233,8 @@ authorship or an unverified remaining reviewer can leave checks unknown.
 Exit 0 means `reviewed`, **including known gaps**. Exit 1 means `incomplete`
 with unknown checks, or `unavailable` without an inventory, for example after
 a changed or partial work read, an inaccessible note or an invalid plan.
-Exit 2 means a command syntax error.
+An out-of-range port also returns `unavailable`. Exit 2 means the argument
+parser rejected the command, for example because a required flag was missing.
 
 An empty checklist says nothing about other notes, hidden work or duties
 where the person only reviewed. Use small notes, full dates without effective
@@ -351,6 +355,7 @@ must answer as if it did not exist.
 ```sh
 python3 examples/hosted-team/test_hosted_team.py
 python3 examples/hosted-team/test_preview.py
+python3 examples/hosted-team/test_departure_preview.py -v
 ```
 
 The tests break one thing at a time, such as an agent without its ceiling or two agents with one
