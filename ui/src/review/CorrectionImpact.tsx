@@ -10,11 +10,76 @@ import { useKeyboard } from '../keyboard/context';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { inspectHref, inspectLineHref, lineBody, rawLine, textPlace } from '../provenance';
 import { DEPTH, dependents, LIMIT, MAX_PAGES, nextCursor, type Dependent } from './impact';
+import {
+  dependentStatus,
+  summarizeProgress,
+  useImpactProgress,
+  type DependentStatus,
+  type InspectedMap,
+} from './impactProgress';
 import { INDEX_POLL_MS, INDEX_WAIT_MS } from './indexed';
 
 const LINK = 'font-medium text-accent underline underline-offset-2';
+const BADGE = 'inline-flex h-6 items-center rounded-sm border px-2 text-xs tracking-wide uppercase';
 
-function Group({ title, rows, source }: { title: string; rows: Dependent[]; source: NoteLoc }) {
+const STATUS_BADGE: Record<DependentStatus, { label: string; tone: string }> = {
+  inspected: { label: 'Inspected', tone: 'border-success bg-success-soft text-success' },
+  reopened: { label: 'Reopened · changed', tone: 'border-warning bg-warning-soft text-warning' },
+  pending: { label: 'Unresolved', tone: 'border-line bg-surface-2 text-fg-muted' },
+};
+
+function dependentLabel(row: Dependent): string {
+  const from = row.path[0]?.from;
+  if (!from) return 'dependent';
+  if (from.line_id) return `${from.note}, line ${from.line_id}`;
+  if (from.lines) {
+    const [start, end] = from.lines;
+    return start === end
+      ? `${from.note}, line ${String(start)}`
+      : `${from.note}, lines ${String(start)}-${String(end)}`;
+  }
+  return from.note;
+}
+
+function impactSearch(
+  current: URLSearchParams,
+  target: { vault: string; note: string; line: string; correction: string },
+): string {
+  const next = new URLSearchParams();
+  const kind = current.get('kind');
+  if (kind) next.set('kind', kind);
+  next.set('vault', target.vault);
+  next.set('note', target.note);
+  next.set('line', target.line);
+  next.set('correction', target.correction);
+  return `?${next.toString()}`;
+}
+
+function uniqueLocs(locs: readonly NoteLoc[]): NoteLoc[] {
+  const seen = new Set<string>();
+  const out: NoteLoc[] = [];
+  for (const loc of locs) {
+    const key = JSON.stringify([loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(loc);
+  }
+  return out;
+}
+
+function Group({
+  title,
+  rows,
+  source,
+  inspected,
+  onToggle,
+}: {
+  title: string;
+  rows: Dependent[];
+  source: NoteLoc;
+  inspected: InspectedMap;
+  onToggle: (row: Dependent) => void;
+}) {
   if (!rows.length) return null;
   return (
     <div>
@@ -22,27 +87,49 @@ function Group({ title, rows, source }: { title: string; rows: Dependent[]; sour
         {title} ({rows.length})
       </h3>
       <ul className="flex flex-col gap-2">
-        {rows.map((row) => (
-          <li key={row.key} className="rounded-md border border-line p-3">
-            <p>{row.text ? lineBody(row.text) || row.text : 'Line text unavailable.'}</p>
-            <p className="mt-1 text-sm text-fg-muted">
-              {row.path.map(({ from, relation }, i) => (
-                <Fragment key={i}>
-                  <Link
-                    className={LINK}
-                    to={inspectHref({ ...from, line: from.line_id, at: textPlace(from) })}
-                  >
-                    {from.note}
-                  </Link>{' '}
-                  {relation === 'src' ? 'cites' : relation}{' '}
-                </Fragment>
-              ))}
-              <Link className={LINK} to={inspectLineHref(source)}>
-                {source.note}
-              </Link>
-            </p>
-          </li>
-        ))}
+        {rows.map((row) => {
+          const status = dependentStatus(inspected, row.key, row.revision);
+          const badge = STATUS_BADGE[status];
+          const label = dependentLabel(row);
+          return (
+            <li key={row.key} className="rounded-md border border-line p-3">
+              <p>{row.text ? lineBody(row.text) || row.text : 'Line text unavailable.'}</p>
+              <p className="mt-1 text-sm text-fg-muted">
+                {row.path.map(({ from, relation }, i) => (
+                  <Fragment key={i}>
+                    <Link
+                      className={LINK}
+                      to={inspectHref({ ...from, line: from.line_id, at: textPlace(from) })}
+                    >
+                      {from.note}
+                    </Link>{' '}
+                    {relation === 'src' ? 'cites' : relation}{' '}
+                  </Fragment>
+                ))}
+                <Link className={LINK} to={inspectLineHref(source)}>
+                  {source.note}
+                </Link>
+              </p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`${BADGE} ${badge.tone}`}>{badge.label}</span>
+                  {row.path.length === DEPTH ? (
+                    <span className="text-xs text-fg-muted">
+                      Depth limit reached; deeper dependents not checked.
+                    </span>
+                  ) : null}
+                </div>
+                <Button
+                  variant={status === 'inspected' ? 'ghost' : 'secondary'}
+                  aria-label={`${status === 'inspected' ? 'Mark unresolved' : 'Mark inspected'}: ${label}`}
+                  onClick={() => onToggle(row)}
+                >
+                  {status === 'inspected' ? 'Mark unresolved' : 'Mark inspected'}
+                </Button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -50,17 +137,30 @@ function Group({ title, rows, source }: { title: string; rows: Dependent[]; sour
 
 function Paths({
   source,
+  line,
   corrected,
+  sourceShortened,
+  superseded,
   recheck,
   onContinued,
 }: {
   source: NoteLoc;
+  line: string;
   corrected: string;
+  sourceShortened: boolean;
+  superseded: boolean;
   recheck: (expired: boolean) => void;
   onContinued: () => void;
 }) {
   const api = useApi();
+  const session = useReadySession();
   const { overlayOpen } = useKeyboard();
+  const { inspected, kept, toggle, clear } = useImpactProgress(session, {
+    project: source.vault,
+    note: source.note,
+    line,
+    correction: corrected,
+  });
   const args: LinksArgs = {
     vault: source.vault,
     note: source.note,
@@ -76,6 +176,7 @@ function Paths({
   const [failed, setFailed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
+  const progressStatus = useRef<HTMLParagraphElement>(null);
   const focusSummary = useRef(false);
   useLayoutEffect(() => {
     if (focusSummary.current) summary.current?.focus();
@@ -109,6 +210,9 @@ function Paths({
   const pages = [data, ...extra];
   const { rows, incomplete, changed } = dependents(source, corrected, pages);
   const cursor = changed ? undefined : nextCursor(pages);
+  const progress = summarizeProgress(rows, inspected);
+  const hasUnreadPages = pages.at(-1)?.more === true;
+  const unresolvedScope = incomplete || sourceShortened || superseded;
   const loadMore = async () => {
     if (!cursor || pending) return;
     const request = new AbortController();
@@ -134,6 +238,7 @@ function Paths({
       if (!request.signal.aborted) setPending(null);
     }
   };
+  const showProgressBar = rows.length > 0 || progress.savedTotal > 0 || !kept;
   return (
     <div className="flex flex-col gap-4">
       <div className="text-sm text-fg-muted">
@@ -171,17 +276,93 @@ function Paths({
           </div>
         </div>
       ) : null}
+      {showProgressBar ? (
+        <div className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p ref={progressStatus} tabIndex={-1} role="status" className="text-fg">
+              {rows.length > 0 ? (
+                <>
+                  Personal progress (this browser only): {progress.inspected} of {progress.total}{' '}
+                  loaded {progress.total === 1 ? 'dependent' : 'dependents'} inspected.
+                  {progress.remaining > 0 ? ` ${String(progress.remaining)} remaining.` : ''}
+                  {progress.reopened > 0
+                    ? ` ${String(progress.reopened)} changed since last check and reopened.`
+                    : ''}
+                  {hasUnreadPages
+                    ? ' Unread pages remain unresolved.'
+                    : incomplete
+                      ? ' Unchecked paths remain unresolved.'
+                      : sourceShortened
+                        ? ' Source note was shortened; some dependents may remain unresolved.'
+                        : superseded
+                          ? ' This correction was replaced; check the replacement correction.'
+                          : progress.remaining === 0 && !unresolvedScope
+                            ? ' All visible dependents inspected (graph decisions unchanged).'
+                            : ''}
+                  {progress.savedOutsideLoaded > 0
+                    ? ` ${String(progress.savedOutsideLoaded)} saved ${
+                        progress.savedOutsideLoaded === 1 ? 'check' : 'checks'
+                      } not in the loaded pages.`
+                    : ''}
+                </>
+              ) : progress.savedTotal > 0 ? (
+                changed ? (
+                  <>
+                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    {progress.savedTotal === 1 ? 'check' : 'checks'} kept until results reload. A
+                    note changed; check again to see current dependents.
+                  </>
+                ) : incomplete ? (
+                  <>
+                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    {progress.savedTotal === 1 ? 'check' : 'checks'} not in the loaded pages. Unread
+                    pages or unchecked paths remain unresolved.
+                  </>
+                ) : (
+                  <>
+                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    {progress.savedTotal === 1 ? 'check does' : 'checks do'} not match any current
+                    visible dependent.
+                  </>
+                )
+              ) : null}
+            </p>
+            {progress.savedTotal > 0 && !pending ? (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  clear();
+                  if (rows.length > 0) progressStatus.current?.focus();
+                  else summary.current?.focus();
+                }}
+              >
+                Clear progress
+              </Button>
+            ) : null}
+          </div>
+          {!kept ? (
+            <p role="status" className="text-warning">
+              Browser storage is unavailable. Personal progress will last only until this page
+              closes.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {rows.length ? (
         <>
           <Group
             title="Direct"
             rows={rows.filter((row) => row.path.length === 1)}
             source={source}
+            inspected={inspected}
+            onToggle={(row) => toggle(row.key, row.revision)}
           />
           <Group
             title="Indirect"
             rows={rows.filter((row) => row.path.length > 1)}
             source={source}
+            inspected={inspected}
+            onToggle={(row) => toggle(row.key, row.revision)}
           />
         </>
       ) : incomplete ? null : (
@@ -195,7 +376,20 @@ function Paths({
 // person's access and the replacement relationship before following any links.
 export function CorrectionImpact() {
   const session = useReadySession();
-  return <VerifiedImpact key={JSON.stringify([session.mode, session.caller, session.vaults])} />;
+  const [params] = useSearchParams();
+  return (
+    <VerifiedImpact
+      key={JSON.stringify([
+        session.mode,
+        session.caller,
+        session.vaults,
+        params.get('vault'),
+        params.get('note'),
+        params.get('line'),
+        params.get('correction'),
+      ])}
+    />
+  );
 }
 
 function VerifiedImpact() {
@@ -216,6 +410,7 @@ function VerifiedImpact() {
     refresh();
   });
   const sameNote = (loc: NoteLoc) => loc.vault === vault && loc.note === note && !loc.cut;
+  const isReadableLoc = (loc: NoteLoc) => !loc.cut && session.vaults.read.includes(loc.vault);
   const original = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === line);
   const changed = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === correction);
   const verified = original?.superseded_by?.some((by) => sameNote(by) && by.line_id === correction);
@@ -236,6 +431,23 @@ function VerifiedImpact() {
       window.clearTimeout(id);
     };
   }, [loading, reload, waiting]);
+
+  const locIdentity = (loc: NoteLoc) =>
+    JSON.stringify([loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
+  const directReplacements = (changed?.superseded_by ?? []).filter(
+    (by) => !(sameNote(by) && by.line_id === correction),
+  );
+  const directIds = new Set(directReplacements.map(locIdentity));
+  const otherOriginalReplacements = (original?.superseded_by ?? []).filter(
+    (by) => !(sameNote(by) && by.line_id === correction) && !directIds.has(locIdentity(by)),
+  );
+  const directLinks = uniqueLocs(directReplacements.filter(isReadableLoc));
+  const otherLinks = uniqueLocs(otherOriginalReplacements.filter(isReadableLoc));
+  const superseded = directReplacements.length > 0;
+  const sourceShortened = Boolean(
+    data && original && changed && (data.cut || data.truncated || original.cut || changed.cut),
+  );
+
   return (
     <section
       aria-labelledby="impact-title"
@@ -260,8 +472,93 @@ function VerifiedImpact() {
       ) : null}
       {loading || waiting ? (
         <p role="status">Checking the correction…</p>
-      ) : data && original && changed && verified && correction ? (
+      ) : data && original && changed && verified && vault && note && line && correction ? (
         <>
+          {superseded ? (
+            <div
+              role="status"
+              className="flex flex-col gap-2 rounded-md border border-warning bg-warning-soft p-3 text-sm text-fg"
+            >
+              <p className="font-medium text-warning">
+                This correction was replaced by a newer correction.
+              </p>
+              <p>
+                Personal progress from this correction does not carry over. Check the replacement
+                correction to review dependents against the latest decision.
+              </p>
+              {directLinks.length > 0 ? (
+                <div className="flex flex-wrap gap-3">
+                  {directLinks.map((by) =>
+                    sameNote(by) && by.line_id ? (
+                      <Link
+                        key={`${by.vault}\n${by.note}\n${by.line_id}`}
+                        className={LINK}
+                        to={{
+                          search: impactSearch(params, {
+                            vault,
+                            note,
+                            line: correction,
+                            correction: by.line_id,
+                          }),
+                        }}
+                      >
+                        Check replacement correction ({by.line_id})
+                      </Link>
+                    ) : (
+                      <Link
+                        key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
+                        className={LINK}
+                        to={inspectLineHref(by)}
+                      >
+                        Inspect replacement in {by.note}
+                      </Link>
+                    ),
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {otherOriginalReplacements.length > 0 ? (
+            <div
+              role="status"
+              className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-sm text-fg"
+            >
+              <p>
+                Another replacement exists for the original line. Personal progress is tracked
+                separately for each correction.
+              </p>
+              {otherLinks.length > 0 ? (
+                <div className="flex flex-wrap gap-3">
+                  {otherLinks.map((by) =>
+                    sameNote(by) && by.line_id ? (
+                      <Link
+                        key={`${by.vault}\n${by.note}\n${by.line_id}`}
+                        className={LINK}
+                        to={{
+                          search: impactSearch(params, {
+                            vault,
+                            note,
+                            line,
+                            correction: by.line_id,
+                          }),
+                        }}
+                      >
+                        Check replacement correction ({by.line_id})
+                      </Link>
+                    ) : (
+                      <Link
+                        key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
+                        className={LINK}
+                        to={inspectLineHref(by)}
+                      >
+                        Inspect replacement in {by.note}
+                      </Link>
+                    ),
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <div className="grid gap-3 md:grid-cols-2">
             {(
               [
@@ -281,13 +578,14 @@ function VerifiedImpact() {
               );
             })}
           </div>
-          {data.cut || data.truncated || original.cut || changed.cut ? (
-            <p role="status">The source note was shortened.</p>
-          ) : null}
+          {sourceShortened ? <p role="status">The source note was shortened.</p> : null}
           <Paths
             key={original.loc.checksum}
             source={original.loc}
+            line={line}
             corrected={correction}
+            sourceShortened={sourceShortened}
+            superseded={superseded}
             onContinued={() => setRestarted(false)}
             recheck={(expired) => {
               if (heading.current?.closest('section')?.contains(document.activeElement))

@@ -1,16 +1,22 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Link, LinksResult, NoteLoc, ReadResult } from '../api/generated';
+import type { Link, LinksResult, NoteLoc, ReadResult, Session } from '../api/generated';
 import { ALICE, appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { publishMemoryChange } from '../live/changes';
 import { CHECKSUM, noteLoc, obsLine } from '../provenance/testing';
 import { CorrectionImpact } from './CorrectionImpact';
 import { dependents } from './impact';
+import { resetImpactProgress, STORAGE_KEY } from './impactProgress';
 import ReviewPage from './ReviewPage';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetImpactProgress();
+});
 
 // eval/impact, with Capacity as a reviewable observation (sources/ is read-only).
 const vault = 'org';
@@ -53,6 +59,7 @@ function openReview(
   result: LinksResult | Error | (() => LinksResult | Error | Promise<LinksResult>),
   url = path,
   source: ReadResult | Error | (() => ReadResult) = read,
+  session: Session = { ...WRITER, vaults: { read: [vault], write: [vault] } },
 ) {
   let saved = false;
   const api = fakeApi(
@@ -94,16 +101,16 @@ function openReview(
     },
     { sessions: true },
   );
-  render(
+  const rendered = render(
     signedIn(
       <Routes>
         <Route path="/review" element={<ReviewPage />} />
         <Route path="/inspect" element={<h1>Inspector</h1>} />
       </Routes>,
-      { api, path: url, session: { ...WRITER, vaults: { read: [vault], write: [vault] } } },
+      { api, path: url, session },
     ),
   );
-  return { api, user: userEvent.setup() };
+  return { ...rendered, api, user: userEvent.setup() };
 }
 
 it('shows the corrected capacity, direct citation and indirect mention after saving, without following served evidence or cycling', async () => {
@@ -568,4 +575,292 @@ it('waits for the replacement pointer before asking for incoming links', async (
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('resumes personal progress across interruption on page two and restart without retaining note text or writing to the server', async () => {
+  const page1: LinksResult = { more: true, cursor: 'p2', edges: [citation] };
+  const page2: LinksResult = { more: true, cursor: 'p3', edges: [mention] };
+
+  const firstVisit = openReview(replies(page1, page2));
+  await screen.findByText(/Set out 80 chairs/);
+
+  // Opening does not implicitly mark dependents inspected.
+  expect(screen.getByText(/0 of 1 loaded dependent inspected/)).toBeInTheDocument();
+  expect(screen.getByText(/Unread pages remain unresolved/)).toBeInTheDocument();
+  expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+  // Explicitly mark page 1 dependent inspected, then advance to page 2.
+  await firstVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  expect(screen.getByText(/1 of 1 loaded dependent inspected/)).toBeInTheDocument();
+  expect(screen.getByText(/Unread pages remain unresolved/)).toBeInTheDocument();
+  expect(screen.queryByText(/All visible dependents inspected/)).toBeNull();
+
+  await firstVisit.user.click(await more());
+  await screen.findByText(/Sell one ticket/);
+  await firstVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: tickets.md, line 222222222222' }),
+  );
+  expect(screen.getByText(/2 of 2 loaded dependents inspected/)).toBeInTheDocument();
+  expect(screen.getByText(/Unread pages remain unresolved/)).toBeInTheDocument();
+
+  // Stored progress retains no note text or line bodies, and makes zero shared writes.
+  const rawStored = window.localStorage.getItem(STORAGE_KEY) ?? '';
+  expect(rawStored).not.toBe('');
+  expect(rawStored).not.toMatch(/80 people|40 people|80 chairs|Sell one ticket|Seating|Capacity/);
+  expect(
+    firstVisit.api.calls.every((call) => ['review', 'read', 'links'].includes(call.tool)),
+  ).toBe(true);
+  expect(firstVisit.api.opened).toEqual([]);
+
+  // Interruption and restart: unmount completely and open a fresh session on the same URL.
+  firstVisit.unmount();
+
+  const secondVisit = openReview(replies(page1, page2));
+  await screen.findByText(/Set out 80 chairs/);
+
+  // Page 1 check is restored; unread page 2 stays visibly unresolved and its note text is not cached.
+  expect(
+    screen.getByRole('button', { name: 'Mark unresolved: seats.md, line 111111111111' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Sell one ticket/)).toBeNull();
+  expect(screen.getByText(/Unread pages remain unresolved/)).toBeInTheDocument();
+  expect(screen.getByText(/1 saved check not in the loaded pages/)).toBeInTheDocument();
+
+  // Loading page 2 again restores the page 2 check; page 3 still stays visibly unresolved.
+  await secondVisit.user.click(await more());
+  await screen.findByText(/Sell one ticket/);
+  expect(
+    screen.getByRole('button', { name: 'Mark unresolved: tickets.md, line 222222222222' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/2 of 2 loaded dependents inspected/)).toBeInTheDocument();
+  expect(screen.getByText(/Unread pages remain unresolved/)).toBeInTheDocument();
+  expect(screen.queryByText(/saved check not in the loaded pages/)).toBeNull();
+  expect(
+    secondVisit.api.calls.every((call) => ['review', 'read', 'links'].includes(call.tool)),
+  ).toBe(true);
+  expect(secondVisit.api.opened).toEqual([]);
+});
+
+it('reopens a dependent when its revision changes and lets the caller re-inspect it', async () => {
+  const firstVisit = openReview({ more: false, edges: [citation, mention] });
+  await screen.findByText(/Set out 80 chairs/);
+
+  await firstVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  await firstVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: tickets.md, line 222222222222' }),
+  );
+  expect(screen.getByText(/All visible dependents inspected/)).toBeInTheDocument();
+  firstVisit.unmount();
+
+  // seats.md changed revision; tickets.md stayed at the same revision.
+  const nextChecksum = `sha256:${'5'.repeat(64)}`;
+  const changedSeats = { ...seats, checksum: nextChecksum };
+  const secondVisit = openReview({
+    more: false,
+    edges: [
+      { ...citation, from: changedSeats },
+      { ...mention, to: { vault, note: seats.note, checksum: nextChecksum } },
+    ],
+  });
+  await screen.findByText(/Set out 80 chairs/);
+
+  expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+  expect(screen.getByText(/1 remaining/)).toBeInTheDocument();
+  expect(screen.getByText(/1 changed since last check and reopened/)).toBeInTheDocument();
+  expect(screen.getByText('Reopened · changed')).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Mark unresolved: tickets.md, line 222222222222' }),
+  ).toBeInTheDocument();
+
+  // Re-inspecting seats.md at the new revision resolves it again.
+  await secondVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  expect(screen.getByText(/All visible dependents inspected/)).toBeInTheDocument();
+  expect(screen.queryByText('Reopened · changed')).toBeNull();
+  secondVisit.unmount();
+
+  // Editing the dependent line itself produces a new line_id and checksum: starts unresolved.
+  const editedSeats = {
+    ...noteLoc(5, '777777777777', vault, 'seats.md'),
+    checksum: `sha256:${'6'.repeat(64)}`,
+  };
+  openReview({ more: false, edges: [{ ...citation, from: editedSeats }] });
+  await screen.findByText(/0 of 1 loaded dependent inspected/);
+  expect(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 777777777777' }),
+  ).toBeInTheDocument();
+});
+
+it('warns on a replacement correction and starts fresh progress for the replacement without leaking unreadable vaults', async () => {
+  const corr2 = noteLoc(3, 'cafebabedead', vault, note);
+  const hiddenReplacement = noteLoc(4, '999999999999', 'person/secret', 'secret.md');
+  const readWithReplacement: ReadResult = {
+    loc: capacity,
+    text:
+      original +
+      '\n- [supersedes] ' +
+      replacement +
+      ' #stated\n- [supersedes] The hall seats 30 people. Replaces [[Capacity#^feedfacecafe]] #stated',
+    lines: [
+      obsLine({ loc: old, superseded_by: [correction] }),
+      obsLine({
+        loc: correction,
+        category: 'supersedes',
+        superseded_by: [corr2, hiddenReplacement],
+      }),
+      obsLine({ loc: corr2, category: 'supersedes' }),
+    ],
+    truncated: false,
+  };
+
+  // Mark seats.md inspected under the first correction.
+  const firstVisit = openReview({ more: false, edges: [citation] }, path, read);
+  await screen.findByText(/Set out 80 chairs/);
+  await firstVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  expect(screen.getByText(/All visible dependents inspected/)).toBeInTheDocument();
+  firstVisit.unmount();
+
+  // Revisit after corr2 replaces corr1.
+  const secondVisit = openReview({ more: false, edges: [citation] }, path, readWithReplacement);
+  await screen.findByText(/This correction was replaced by a newer correction/);
+  expect(screen.getByRole('region', { name: 'What needs review?' })).not.toHaveTextContent(
+    /secret|999999999999/,
+  );
+  expect(screen.queryByText(/All visible dependents inspected/)).toBeNull();
+
+  // Follow the replacement correction link: progress starts fresh (0 inspected), no writes.
+  await secondVisit.user.click(
+    screen.getByRole('link', { name: /Check replacement correction \(cafebabedead\)/ }),
+  );
+  await screen.findByText(/0 of 1 loaded dependent inspected/);
+  expect(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  ).toBeInTheDocument();
+  expect(
+    secondVisit.api.calls.every((call) => ['review', 'read', 'links'].includes(call.tool)),
+  ).toBe(true);
+  secondVisit.unmount();
+
+  // Another direct replacement of the original line also links to a separate fresh check.
+  const altReplacement = noteLoc(4, 'deadbeef0001', vault, note);
+  const readWithOriginalAlt: ReadResult = {
+    loc: capacity,
+    text:
+      original +
+      '\n- [supersedes] ' +
+      replacement +
+      ' #stated\n- [supersedes] The hall seats 25 people. Replaces [[Capacity#^abcdef123456]] #stated',
+    lines: [
+      obsLine({ loc: old, superseded_by: [correction, altReplacement] }),
+      obsLine({ loc: correction, category: 'supersedes' }),
+      obsLine({ loc: altReplacement, category: 'supersedes' }),
+    ],
+    truncated: false,
+  };
+  const thirdVisit = openReview({ more: false, edges: [citation] }, path, readWithOriginalAlt);
+  await screen.findByText(/Another replacement exists for the original line/);
+  await thirdVisit.user.click(
+    screen.getByRole('link', { name: /Check replacement correction \(deadbeef0001\)/ }),
+  );
+  await screen.findByText(/0 of 1 loaded dependent inspected/);
+});
+
+it('keeps personal progress isolated per caller and per project', async () => {
+  // Caller Ada marks seats.md inspected in org.
+  const adaVisit = openReview({ more: false, edges: [citation, mention] });
+  await screen.findByText(/Set out 80 chairs/);
+  await adaVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+  adaVisit.unmount();
+
+  // Caller Alice opens the exact same URL in the same browser: starts at 0 inspected.
+  const aliceVisit = openReview({ more: false, edges: [citation, mention] }, path, read, ALICE);
+  await screen.findByText(/Set out 80 chairs/);
+  expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+  await aliceVisit.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: tickets.md, line 222222222222' }),
+  );
+  expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+  await aliceVisit.user.click(screen.getByRole('button', { name: 'Clear progress' }));
+  expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+  aliceVisit.unmount();
+
+  // Ada's progress in org is still intact.
+  const adaBack = openReview({ more: false, edges: [citation, mention] });
+  await screen.findByText(/Set out 80 chairs/);
+  expect(
+    screen.getByRole('button', { name: 'Mark unresolved: seats.md, line 111111111111' }),
+  ).toBeInTheDocument();
+  adaBack.unmount();
+
+  // Same note/lines in another project/vault starts fresh for Ada.
+  const otherVault = 'team/ops';
+  const opsOld = noteLoc(1, 'abcdef123456', otherVault, note);
+  const opsCorr = noteLoc(2, 'feedfacecafe', otherVault, note);
+  const opsSeats = noteLoc(5, '111111111111', otherVault, 'seats.md');
+  const opsRead: ReadResult = {
+    ...read,
+    loc: { ...capacity, vault: otherVault },
+    lines: [
+      obsLine({ loc: opsOld, superseded_by: [opsCorr] }),
+      obsLine({ loc: opsCorr, category: 'supersedes' }),
+    ],
+  };
+  openReview(
+    {
+      more: false,
+      edges: [{ ...citation, from: opsSeats, to: { ...capacity, vault: otherVault } }],
+    },
+    path.replace('vault=org', `vault=${encodeURIComponent(otherVault)}`),
+    opsRead,
+    { ...WRITER, vaults: { read: [vault, otherVault], write: [vault, otherVault] } },
+  );
+  await screen.findByText(/0 of 1 loaded dependent inspected/);
+});
+
+it('keeps incomplete paths and shortened source notes visibly unresolved even when loaded rows are inspected', async () => {
+  const { user } = openReview({ more: false, edges: [citation, { ...mention, cut: true }] }, path, {
+    ...read,
+    truncated: true,
+  });
+  await screen.findByText(/Set out 80 chairs/);
+  await user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  expect(screen.getByText(/1 of 1 loaded dependent inspected/)).toBeInTheDocument();
+  expect(screen.getByText(/Unchecked paths remain unresolved/)).toBeInTheDocument();
+  expect(screen.queryByText(/All visible dependents inspected/)).toBeNull();
+});
+
+it('rejects malformed edges missing a checksum and reports storage unavailability cleanly', async () => {
+  expect(
+    dependents(old, 'feedfacecafe', [
+      { more: false, edges: [{ ...citation, from: { ...seats, checksum: '' } }] },
+    ]),
+  ).toEqual({ rows: [], incomplete: true });
+
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('quota exceeded', 'QuotaExceededError');
+  });
+  const { user } = openReview({ more: false, edges: [citation] });
+  await screen.findByText(/Set out 80 chairs/);
+  await user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  expect(screen.getByText(/Browser storage is unavailable/)).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Mark unresolved: seats.md, line 111111111111' }),
+  ).toBeInTheDocument();
 });

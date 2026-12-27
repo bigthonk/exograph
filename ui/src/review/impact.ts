@@ -19,6 +19,7 @@ interface Step {
 
 export interface Dependent {
   key: string;
+  revision: string;
   text: string | undefined;
   path: Step[];
 }
@@ -44,6 +45,8 @@ export function dependents(source: NoteLoc, corrected: string, pages: LinksResul
         to.cut ||
         !('note' in from) ||
         !('note' in to) ||
+        !from.checksum ||
+        !to.checksum ||
         from.vault !== source.vault ||
         to.vault !== source.vault ||
         !name ||
@@ -94,7 +97,7 @@ export function dependents(source: NoteLoc, corrected: string, pages: LinksResul
       seen.add(key);
       if (hop === DEPTH) incomplete = true;
       const path = [{ from, relation }, ...parent.path];
-      rows.push({ key, text, path });
+      rows.push({ key, revision: from.checksum, text, path });
       next.push({ loc: from, path });
     }
     frontier = next;
