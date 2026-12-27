@@ -1,5 +1,6 @@
 """Exercise the companion over stdio while a separate hosted writer stays open."""
 
+from datetime import date
 import json
 import os
 import select
@@ -83,6 +84,7 @@ class Companion(HostedFixture):
         self.assertEqual(self.read(self.note)["loc"]["checksum"], self.loc["checksum"])
         answer = self.check()
         self.assertEqual(answer["status"], "review")
+        self.assertEqual(answer["action"], SCOPE)
         self.assertEqual(answer["revisions"], self.packet["evidence"])
         change, = answer["changes"]
         self.assertEqual(change["ref"], self.loc)
@@ -102,6 +104,13 @@ class Companion(HostedFixture):
         subprocess.run([BINARY, "credential", "revoke", "--root", self.root, self.token.split("_")[1]],
                        capture_output=True, check=True, timeout=10)
         self.assertEqual(self.check(), STOP)
+
+    def test_expired_handoff(self):
+        self.initialize()
+        self.packet["expires"] = date.today().isoformat()
+        self.assertEqual(self.check(), dict(status="review", action=SCOPE,
+                                            revisions=self.packet["evidence"],
+                                            changes=[dict(reasons=["handoff_expired"])]))
 
     def test_changed_source_and_incomplete_reply(self):
         self.initialize()
@@ -159,6 +168,7 @@ class Companion(HostedFixture):
                      dict(action="other", handoff=dict(self.packet, scope="other")),
                      dict(handoff=dict(self.packet, server="https://elsewhere.example/mcp")),
                      dict(handoff=dict(self.packet, evidence=[dict(self.loc, vault="person/alice")])),
+                     dict(handoff=dict(self.packet, evidence=[dict(self.loc, lines=[1, 2])])),
                      dict(handoff=dict(self.packet, evidence=[])),
                      dict(handoff=dict(self.packet, token=self.writer_token)),
                      dict(expect="person:alice"), dict(token=self.writer_token), dict(root="local")):

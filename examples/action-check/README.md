@@ -137,10 +137,10 @@ per caller, vault and intended action.
 }
 ```
 
-After MCP initialization (2025-06-18), `tools/list` offers only
-`action_check`. Send the exact [hosted handoff](#on-a-shared-server)
-you saved earlier and the action you are about to take. For example,
-construct the request with the Python object above and the client's next ID.
+Send `initialize` (2025-06-18), wait for the response and send
+`notifications/initialized`. Then `tools/list` offers only `action_check`.
+Use the exact [hosted handoff](#on-a-shared-server) you saved earlier as
+`handoff`, the action you are about to take and the client's next request ID.
 
 ```python
 request = {

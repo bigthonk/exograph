@@ -12,6 +12,7 @@ LOCATION = {
     "vault": TEXT, "note": TEXT,
     "checksum": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "lines": {"type": "array", "minItems": 2, "maxItems": 2,
+              "description": "One observation line, with the same number twice, e.g. [4, 4].",
               "items": {"type": "integer", "minimum": 1}},
     "line_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
 }
@@ -25,8 +26,14 @@ HANDOFF = {
             "type": "array", "minItems": 1, "maxItems": action_check.MAX_REFS,
             "description": "Saved loc objects from detailed reads. Include at least one "
                            "observation (lines and line_id) and any whole sources (omit both).",
-            "items": {"type": "object", "additionalProperties": False,
-                      "required": ["vault", "note", "checksum"], "properties": LOCATION},
+            "contains": {"type": "object", "required": ["line_id"]},
+            "items": {
+                "type": "object", "additionalProperties": False,
+                "required": ["vault", "note", "checksum"], "properties": LOCATION,
+                "if": {"properties": {"note": {"pattern": "^sources/"}}},
+                "then": {"properties": {"lines": False, "line_id": False}},
+                "else": {"required": ["lines", "line_id"]},
+            },
         },
     },
 }
