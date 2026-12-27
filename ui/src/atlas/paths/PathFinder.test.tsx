@@ -79,7 +79,10 @@ it('includes the selected writer’s served record across vaults only at Now', a
   const target = screen.getByRole('combobox', { name: 'Destination' });
   await user.selectOptions(target, within(target).getByRole('option', { name: /Venue plan/ }));
   const route = await screen.findByRole('list', { name: 'Connection path' });
-  expect(route).toHaveTextContent('Served to writer');
+  const served = within(route).getAllByRole('listitem')[1];
+  expect(served).toHaveTextContent('Served to writer');
+  expect(served).toHaveTextContent('This record was returned to the previous record’s writer.');
+  expect(served).not.toHaveTextContent('From the previous record to this one');
   expect(route).not.toHaveTextContent('Citation');
   expect(route).not.toHaveTextContent('evidence');
   expect(within(route).getByRole('link', { name: /Venue plan/ })).toHaveAttribute(
