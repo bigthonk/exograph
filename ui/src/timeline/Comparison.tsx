@@ -651,6 +651,7 @@ interface SideProps {
   /** "Before" or "After"; a line shown alone has none. */
   label?: string;
   role: 'earlier line' | 'replacement' | 'line';
+  incomplete?: boolean;
   side: Side;
   dates: Dates;
   /** The line's words, marked where the other side differs. */
@@ -854,7 +855,9 @@ function EvidenceByDay({
   const direct = line.sources.length > 0 || line.anchors.length > 0 || line.unsourced !== undefined;
   if (direct) groups[groupOf(line)].push(side);
   let pending = links.loading;
-  let unavailable = cutoff !== null && (!line_id || !!links.error);
+  const missing = (error: unknown) => error instanceof ApiError && error.status === 404;
+  let unavailable = (cutoff !== null && !line_id) || missing(links.error);
+  let failed = links.error && !missing(links.error);
   let failure: Error | undefined = links.error;
   const delay = (error: Error) => (error instanceof ApiError ? (error.retryAfter ?? 0) : 0);
   for (const loc of locations) {
@@ -874,7 +877,8 @@ function EvidenceByDay({
         (p) => !p.cut && p.type === 'endorses' && p.resolved && p.line_id === line_id,
       )
     ) {
-      unavailable = true;
+      if (!result.error || missing(result.error)) unavailable = true;
+      else failed = true;
       continue;
     }
     groups[groupOf(review.line)].push(review);
@@ -922,6 +926,7 @@ function EvidenceByDay({
       {unavailable ? (
         <p className="text-fg-muted">Supporting lines may be unavailable or have changed.</p>
       ) : null}
+      {failed ? <p className="text-fg-muted">The request for supporting lines failed.</p> : null}
       {failure ? (
         <Button
           className="h-auto min-h-8 self-start text-sm"
@@ -954,7 +959,11 @@ function Endorsement({ side, asOf }: { side: Side; asOf: string | null }) {
       <Link className={LINK} to={inspectLineHref(loc, asOf ?? undefined)}>
         {loc.note} · line {loc.lines?.[0]}
       </Link>
-      <Citations line={line} role="endorsement" asOf={asOf} />
+      <Citations
+        line={line}
+        role={`endorsement in ${loc.note} on line ${loc.lines?.[0] ?? ''}`}
+        asOf={asOf}
+      />
     </div>
   );
 }
@@ -962,6 +971,7 @@ function Endorsement({ side, asOf }: { side: Side; asOf: string | null }) {
 function SideCard({
   label,
   role,
+  incomplete,
   side,
   dates,
   words,
@@ -1032,6 +1042,11 @@ function SideCard({
         <EvidenceByDay key={locKey(line.loc)} side={side} day={day} asOf={asOf}>
           <Citations line={line} role={role} asOf={asOf} inline={{ quote, onSource }} />
         </EvidenceByDay>
+        {incomplete ? (
+          <p className="text-fg-muted">
+            The replacement was only partly read. Some evidence may be missing.
+          </p>
+        ) : null}
       </div>
       <p>
         <Link className={LINK} to={inspectLineHref(line.loc, asOf ?? undefined)}>
@@ -1394,6 +1409,7 @@ function OpenComparison({
             <SideCard
               label="After"
               role="replacement"
+              incomplete={!!fetched?.incomplete}
               side={after}
               dates={afterDates}
               words={words.after}

@@ -469,6 +469,9 @@ it('separates a later endorsement from the original citation until its stamp day
   const by = within(await before.findByRole('group', { name: 'Stamped by 2026-02-20' }));
   expect(by.getByRole('button', { name: 'Harbor sync 2026-02-02' })).toBeVisible();
   const later = within(await before.findByRole('group', { name: 'Stamped later' }));
+  expect(
+    later.getByRole('list', { name: 'Sources of the endorsement in reviews/harbor.md on line 7' }),
+  ).toBeVisible();
   expect(later.getByText(/Checked the original limit/)).toBeVisible();
   expect(later.getByText(/Stamp 2026-03-10/)).toHaveTextContent('Applies from 2026-02-16');
   const location = later.getByRole('link', { name: /reviews\/harbor.md.*7/ });
@@ -495,6 +498,10 @@ it('separates a later endorsement from the original citation until its stamp day
   expect(after.getByRole('group', { name: 'Stamped by 2026-03-10' })).toHaveTextContent(
     'Harbor call',
   );
+  await user.click(screen.getByRole('button', { name: 'Now' }));
+  expect(await after.findByText('Applies now')).toBeVisible();
+  expect(before.queryByText(/Checked the original limit/)).toBeNull();
+  expect(before.getByRole('button', { name: 'Harbor sync 2026-02-02' })).toBeVisible();
 });
 
 it('distinguishes a shortened citation from an unavailable source without opening a partial name', async () => {
@@ -534,11 +541,13 @@ it('rechecks endorsements after a list or span failure while keeping the chosen 
   renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
   const before = await side(/^Before/);
   const retry = () =>
-    before.findByRole('button', { name: 'Retry endorsements' }, { timeout: 3000 });
+    before.findByRole('button', { name: /^Retry endorsements$/ }, { timeout: 3000 });
   expect(await before.findByRole('button', { name: 'Retry endorsements in 1s' })).toHaveAttribute(
     'aria-disabled',
     'true',
   );
+  expect(before.getByText('The request for supporting lines failed.')).toBeVisible();
+  expect(before.queryByText(/Supporting lines may be unavailable/)).toBeNull();
   await user.click(screen.getByRole('button', { name: '2026-03-10 stamp of the replacement' }));
   failList = false;
   await user.click(await retry());
@@ -666,7 +675,7 @@ it('steps through the changes of a note that records several', async () => {
   expect(await panel.findByText('Change 2 of 2')).toBeVisible();
 });
 
-it('reads a replacement that is in another note of the vault', async () => {
+it.each([false, true])('reads a replacement in another note of the vault (cut %s)', async (cut) => {
   const LIMITS = 'decisions/harbor-limits.md';
   const moved = {
     ...lateLine(),
@@ -681,6 +690,7 @@ it('reads a replacement that is in another note of the vault', async () => {
       ),
   };
   const there: ReadResult = {
+    ...(cut ? { cut: true as const } : {}),
     loc: { vault: 'team/harbor', note: LIMITS, checksum: moved.loc.checksum, lines: [3, 3] },
     text: '- [supersedes] @effective:2026-02-16 The Harbor refund limit is 80 euros #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)\n',
     truncated: false,
@@ -692,6 +702,7 @@ it('reads a replacement that is in another note of the vault', async () => {
   expect(await after.findByText('80', { selector: 'mark' })).toBeVisible();
   expect(after.getByText('Backdated')).toBeVisible();
   expect(after.getByText('Stamped after 2026-02-20')).toBeVisible();
+  expect(!!after.queryByText(/The replacement was only partly read/)).toBe(cut);
   // Its own span of its own note, in the same vault.
   expect(client.asked).toContainEqual({
     vault: 'team/harbor',
