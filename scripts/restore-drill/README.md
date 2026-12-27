@@ -37,8 +37,12 @@ records or `Exograph-Write:` commits as hosted.
 
 ### Capture metadata
 
-A capture metadata file lives outside the backup and attests how the archive
-was taken. Timestamps alone are never enough to claim a consistent snapshot.
+Have the operator record these values at the source while writers are stopped
+and protect the file separately. Use the SHA-256 of the original
+`exograph.toml`, the Git HEAD of each expected vault and, if available, the
+configured mirror refs. A JSON `null` means a present vault with no first
+commit. Omit vaults that never existed. Recreating the file from the received
+archive cannot establish what was lost or whether the writer stopped.
 
 ```json
 {
@@ -60,8 +64,8 @@ was taken. Timestamps alone are never enough to claim a consistent snapshot.
 ```
 
 `version`, `mode`, `writer_stopped`, `captured_at` and `config_sha256` are
-required. `vault_heads` and `mirror_heads` are optional; unknown keys are
-rejected. A configuration-only capture file without `vault_heads` cannot
+required. `vault_heads` and `mirror_heads` are optional. Unknown fields and
+duplicate keys are rejected. A configuration-only capture file without `vault_heads` cannot
 independently establish the expected vault inventory, so preflight reports
 `capture_metadata: "unverifiable"` and `rehearsal_ready: false` until
 `vault_heads` attests the expected vaults. In `mirror_heads`, `"HEAD"` is also
@@ -82,6 +86,13 @@ disposable `index/`. It reuses `exograph sync --no-fetch`,
 / `git status` / `git log` / `git cat-file` / `git merge-base` on the private
 copy, corroborating redacted read-log targets against disk, write logs and Git
 history and distinguishing unreachable mirror pins from missing commit objects.
+
+The copied Git index is checked for staged changes. Preflight then builds a
+fresh index with `git read-tree` so flags such as `skip-worktree` cannot hide
+missing files. Each `Exograph-Write` trailer must have a write log entry.
+Each credential-backed write must have a trailer in the vault's HEAD history,
+even if a later operator committed its files by hand. Local writes can predate
+hosting and need no trailer.
 
 The JSON omits paths, names, IDs, note text and raw diagnostics, and reports
 **consistency** and **completeness** separately:
@@ -213,6 +224,13 @@ The drill checks what the selected reader can recover through the tools.
   file that includes `vault_heads`, `consistency` is at best `unverifiable`
   even when `completeness` is `complete` and all timestamps match. An empty
   `vaults/` directory with no `vault_heads` inventory is also `unverifiable`.
+- Readiness covers the selected view and the evidence available in that copy.
+  Preflight trusts the capture operator. It cannot authenticate the attestation,
+  spot an omitted untracked file with no log or baseline, or identify an older
+  intact backup as stale. Without `mirror_heads` it checks configured refs and
+  logged pins but cannot compare original mirror tips. Keep the independent
+  observation baseline for rehearsal. Notes over 8 MiB are unverifiable.
+  Log files over 64 MiB fail the framing check.
 - Local `--as` selects a view and does not authenticate a user. The operator
   already has filesystem access to all vaults. Do not expose either command as
   a service. `preflight.py` stages and inspects only vaults inside that

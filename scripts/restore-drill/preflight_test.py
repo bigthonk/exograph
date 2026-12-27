@@ -465,7 +465,7 @@ class PreflightTest(unittest.TestCase):
         self.destination.mkdir()
         (self.destination / "keep").write_text("untouched")
         fixture.backup(self.original, self.backup)
-        # Marker ensures credentials are never touched or leaked.
+        # Verify that the marker stays unchanged and never appears in output.
         (self.backup / "credentials").mkdir(exist_ok=True)
         (self.backup / "credentials/synthetic").write_text("secret-token-material")
         self.capture_data = deepcopy(self.capture_template)
@@ -1097,6 +1097,133 @@ class PreflightTest(unittest.TestCase):
             self.assertEqual(report["checks"]["authority_logs"]["redacted_read_logs"], "ok")
             self.assertEqual(report["consistency"], "consistent")
 
+    def test_missing_unborn_vault(self):
+        alice = self.backup / "vaults/person/alice"
+        shutil.rmtree(alice)
+        alice.mkdir()
+        fixture.git(alice, "init", "-q")
+        (alice / "draft.md").write_text("Pending trial.\n")
+        # Empty org so no other check depends on Alice.
+        org = self.backup / "vaults/org"
+        shutil.rmtree(org)
+        org.mkdir()
+        fixture.git(org, "init", "-q")
+        self.capture_data = make_capture(self.backup, mode="local")
+        self.assertIsNone(self.capture_data["vault_heads"]["person/alice"])
+        self.run_preflight(0)
+        shutil.rmtree(alice)
+        report = self.run_preflight()
+        self.assertEqual(report["capture_metadata"], "mismatch")
+        self.assertEqual(report["completeness"], "incomplete")
+
+    def test_duplicate_capture_fields(self):
+        for key in ("writer_stopped", "org", next(iter(self.capture_data["mirror_heads"][fixture.REPO]))):
+            with self.subTest(key):
+                field = json.dumps(key) + ":"
+                self.capture_path.write_text(json.dumps(self.capture_data).replace(
+                    field, field + " false, " + field, 1
+                ))
+                self.run_preflight(2, capture=self.capture_path)
+
+    def test_index_flags_cannot_hide_incomplete_copy(self):
+        org = self.backup / "vaults/org"
+        helper = org / "sources/helper.sh"
+        helper.write_text("echo complete\n")
+        fixture.commit(org)
+        self.capture_data = make_capture(self.backup)
+        fixture.git(org, "update-index", "--skip-worktree", "sources/helper.sh")
+        helper.unlink()
+        self.assertFalse(fixture.git(org, "status", "--porcelain"))
+        report = self.run_preflight()
+        self.assertEqual(report["counts"]["missing_tracked_files"], 1)
+        self.assertEqual(report["completeness"], "incomplete")
+        helper.write_text("echo")
+        self.assertEqual(self.run_preflight()["consistency"], "inconsistent")
+
+    def test_missing_hosted_trailer(self):
+        org = self.backup / "vaults/org"
+        fixture.git(org, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                    "commit", "--amend", "-qm", "Ordinary snapshot")
+        self.capture_data = make_capture(self.backup)
+        report = self.run_preflight()
+        self.assertEqual(report["counts"]["uncommitted_hosted_vaults"], 0)
+        self.assertGreater(report["counts"]["missing_write_trailers"], 0)
+        self.assertEqual(report["checks"]["revisions"]["hosted_commits"], "inconsistent")
+        self.assertEqual(report["completeness"], "complete")
+
+    def test_malformed_committed_entry(self):
+        path = fixture.log_file(self.backup, "org", self.hosted["second_shared"]["write_id"])
+        original = json.loads(path.read_text())
+        for fields in (dict(time="partial"), dict(v=True),
+                       dict(served=dict(original["served"], notes=[{}]))):
+            with self.subTest(fields=fields.keys()):
+                path.write_text(json.dumps(dict(original, **fields)) + "\n")
+                fixture.commit(self.backup / "vaults/org")
+                self.capture_data = make_capture(self.backup)
+                report = self.run_preflight()
+                self.assertEqual(report["counts"]["damaged_log_lines"], 1)
+                self.assertEqual(report["completeness"], "incomplete")
+
+    def test_unavailable_pin_inspection(self):
+        report = self.with_git_failure('"cat-file" in sys.argv')
+        self.assertEqual(report["checks"]["revisions"]["mirror_pins"], "unverifiable")
+        self.assertEqual(report["counts"]["missing_mirror_pins"], 0)
+        self.assertEqual(report["consistency"], "unverifiable")
+
+    def change_read(self, **fields):
+        path = fixture.log_file(self.backup, "person/alice", self.hosted["second_shared"]["write_id"])
+        lines = path.read_text().splitlines()
+        lines[-1] = json.dumps(dict(json.loads(lines[-1]), **fields))
+        path.write_text("\n".join(lines) + "\n")
+        fixture.commit(self.backup / "vaults/person/alice")
+        self.capture_data = make_capture(self.backup)
+
+    def test_orphan_cannot_mask_missing_read(self):
+        self.change_read(write="abcdef123456.1")
+        report = self.run_preflight()
+        self.assertEqual(report["counts"]["orphan_read_lines"], 1)
+        self.assertEqual(report["counts"]["missing_redacted_reads"], 1)
+        self.assertEqual(report["completeness"], "incomplete")
+
+    def test_non_note_cannot_corroborate_private_read(self):
+        for name in ("helper.sh", ".exograph/internal.md", "sources/.hidden/trial.md"):
+            with self.subTest(name):
+                path = self.backup / "vaults/person/alice" / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_text("Private data.\n")
+                self.change_read(notes=[dict(at=0, path=name, checksum=sha256_file(path))])
+                self.assertEqual(self.run_preflight()["counts"]["damaged_log_lines"], 1)
+
+    def test_unknown_writer_reach(self):
+        wrapper = self.work / "exograph"
+        wrapper.write_text(f"""#!/usr/bin/python3
+import os, sys
+if "agent:scout" in sys.argv and "status" in sys.argv:
+    print('{{"error": {{}}}}')
+    sys.exit(1)
+os.execv({str(self.binary)!r}, [{str(self.binary)!r}, *sys.argv[1:]])
+""")
+        wrapper.chmod(0o700)
+        report = self.run_preflight(binary=wrapper)
+        self.assertEqual(report["counts"]["unverifiable_redacted_reads"], 1)
+        self.assertEqual(report["checks"]["authority_logs"]["redacted_read_logs"], "unverifiable")
+
+    def test_read_only_in_git_history(self):
+        alice = self.backup / "vaults/person/alice"
+        name = "sources/past.md"
+        source = alice / name
+        source.parent.mkdir()
+        source.write_text("Historical trial.\n")
+        self.change_read(notes=[dict(at=0, path=name, checksum=sha256_file(source))])
+        source.unlink()
+        fixture.commit(alice)
+        self.capture_data = make_capture(self.backup)
+        self.run_preflight(0)
+        report = self.with_git_failure('"cat-file" in sys.argv and "blob" in sys.argv')
+        self.assertEqual(report["counts"]["uncorroborated_redacted_reads"], 0)
+        self.assertEqual(report["counts"]["unverifiable_redacted_reads"], 1)
+        self.assertEqual(report["consistency"], "unverifiable")
+
     def test_git_config_escape_rejected_before_running_git(self):
         sentinel = self.destination / "external.gitconfig"
         sentinel.write_text("[core]\n\tbare = false\n")
@@ -1115,7 +1242,7 @@ class PreflightTest(unittest.TestCase):
                 finally:
                     cfg.write_bytes(orig)
 
-    def test_git_log_failure_is_unverifiable_not_ok(self):
+    def with_git_failure(self, condition):
         real_git = shutil.which("git")
         fake_dir = self.work / "fakebin"
         fake_dir.mkdir()
@@ -1123,7 +1250,7 @@ class PreflightTest(unittest.TestCase):
         fake_git.write_text(
             f"""#!/usr/bin/python3
 import os, sys
-if "log" in sys.argv[1:]:
+if {condition}:
     sys.exit(1)
 os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
 """
@@ -1135,6 +1262,10 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
             report = self.run_preflight(1)
         finally:
             os.environ["PATH"] = old_path
+        return report
+
+    def test_git_log_failure_is_unverifiable_not_ok(self):
+        report = self.with_git_failure('"log" in sys.argv[1:]')
         self.assertGreaterEqual(report["counts"]["git_inspection_errors"], 1)
         self.assertEqual(report["checks"]["revisions"]["hosted_commits"], "unverifiable")
         self.assertEqual(report["checks"]["revisions"]["git_integrity"], "unverifiable")

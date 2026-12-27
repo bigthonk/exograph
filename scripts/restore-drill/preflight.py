@@ -184,6 +184,29 @@ def relative(name):
     require(all(part not in ("", ".", "..") for part in name.split("/")))
 
 
+def note_path(name):
+    # exo_vault::path allows dot files, but never dot directories.
+    relative(name)
+    require(name.endswith(".md"))
+    require(all(not part.startswith(".") for part in name.split("/")[:-1]))
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs))
+    return result
+
+
+def valid_time(value):
+    if not isinstance(value, str) or not RFC3339_RE.fullmatch(value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
 def stage(source, dest, device):
     # Copy bytes only. Never reproduce links, permissions or xattrs.
     info = source.lstat()
@@ -236,9 +259,7 @@ def validate_capture(meta):
     require(type(meta["version"]) is int and meta["version"] == 1)
     require(meta["mode"] in ("hosted", "local"))
     require(type(meta["writer_stopped"]) is bool)
-    captured_at = meta["captured_at"]
-    require(isinstance(captured_at, str) and RFC3339_RE.fullmatch(captured_at))
-    datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+    require(valid_time(meta["captured_at"]))
     require(isinstance(meta["config_sha256"], str) and CHECKSUM_RE.fullmatch(meta["config_sha256"]))
     if "vault_heads" in meta:
         vh = meta["vault_heads"]
@@ -306,7 +327,7 @@ def parse_anchor_repo_commit(anchor, repo_ids):
 
 
 def validate_write_entry(obj, vault_id):
-    if obj.get("v") != 1:
+    if type(obj.get("v")) is not int or obj["v"] != 1 or "write" in obj:
         return False
     wid = obj.get("id")
     session = obj.get("session")
@@ -319,7 +340,7 @@ def validate_write_entry(obj, vault_id):
         order = obj["order"]
         if type(order) is not int or not (1 <= order <= MAX_ORDER):
             return False
-    if not isinstance(obj.get("time"), str) or not obj["time"]:
+    if not valid_time(obj.get("time")):
         return False
     author = obj.get("author")
     if not isinstance(author, str) or not AUTHOR_ID_RE.fullmatch(author):
@@ -328,7 +349,7 @@ def validate_write_entry(obj, vault_id):
         return False
     note = obj.get("note")
     try:
-        relative(note)
+        note_path(note)
     except ValueError:
         return False
     if "before" not in obj:
@@ -342,13 +363,30 @@ def validate_write_entry(obj, vault_id):
     lines = obj.get("lines")
     if not isinstance(lines, list) or not lines or not all(isinstance(x, str) for x in lines):
         return False
+    if "served" in obj and "read_set" in obj:
+        return False
     served = obj.get("served", obj.get("read_set"))
     if not isinstance(served, dict):
         return False
     for key in ("code", "commits", "notes"):
         if not isinstance(served.get(key), list):
             return False
+    for item in served["notes"]:
+        if not isinstance(item, dict):
+            return False
+        try:
+            note_path(item.get("path"))
+        except ValueError:
+            return False
+        checksum = item.get("checksum")
+        if not isinstance(checksum, str) or not CHECKSUM_RE.fullmatch(checksum):
+            return False
+        source = item.get("vault", vault_id)
+        if not isinstance(source, str) or not VAULT_RE.fullmatch(source):
+            return False
     if not isinstance(served.get("tools"), dict):
+        return False
+    if any(type(n) is not int or n < 0 for n in served["tools"].values()):
         return False
     if "redacted" in served:
         red = served["redacted"]
@@ -360,7 +398,7 @@ def validate_write_entry(obj, vault_id):
 
 
 def validate_read_line(obj):
-    if obj.get("v") != 1:
+    if type(obj.get("v")) is not int or obj["v"] != 1:
         return False
     if "id" in obj or "note" in obj:
         return False
@@ -369,7 +407,7 @@ def validate_read_line(obj):
     notes = obj.get("notes")
     if not isinstance(write, str) or not WRITE_ID_RE.fullmatch(write):
         return False
-    if not isinstance(obj.get("time"), str) or not obj["time"]:
+    if not valid_time(obj.get("time")):
         return False
     if not isinstance(vault, str) or not VAULT_RE.fullmatch(vault):
         return False
@@ -379,7 +417,7 @@ def validate_read_line(obj):
         if not isinstance(item, dict):
             return False
         try:
-            relative(item.get("path"))
+            note_path(item.get("path"))
         except ValueError:
             return False
         cs = item.get("checksum")
@@ -458,6 +496,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             GIT_CONFIG_GLOBAL="/dev/null",
             GIT_TERMINAL_PROMPT="0",
             GIT_ALLOW_PROTOCOL="",
+            GIT_LITERAL_PATHSPECS="1",
+            GIT_NO_REPLACE_OBJECTS="1",
         )
 
         def invoke_exo(target_root, command, *args):
@@ -478,17 +518,20 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             require((code == 0) == ("error" not in body))
             return body
 
-        def run_git(git_dir, work_tree, *args):
+        def run_git(git_dir, work_tree, *args, index=None, data=None):
             cmd = [git_bin, "--no-optional-locks", *GIT_SAFE_FLAGS, "--git-dir", git_dir]
             if work_tree is not None:
                 cmd.extend(["--work-tree", work_tree])
             cmd.extend(args)
             env = dict(base_env, GIT_CEILING_DIRECTORIES=str(git_dir.parent))
+            if index is not None:
+                env["GIT_INDEX_FILE"] = str(index)
             return subprocess.run(
                 cmd,
                 cwd=home,
                 env=env,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL if data is None else None,
+                input=data,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 timeout=600,
@@ -579,6 +622,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             "missing_tracked_files": 0,
             "uncommitted_hosted_vaults": 0,
             "missing_committed_writes": 0,
+            "missing_write_trailers": 0,
             "unclosed_frontmatter": 0,
             "invalid_utf8_notes": 0,
             "capture_mismatches": 0,
@@ -609,6 +653,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             vault_entries[vault_id] = []
             vault_read_lines[vault_id] = []
             committed_writes[vault_id] = set()
+            trailers_known = False
             vault_dirty[vault_id] = False
 
             # Scan for Exograph atomic-write temp files outside .git/.
@@ -665,18 +710,27 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                         if log_proc.returncode != 0:
                             counts["git_inspection_errors"] += 1
                         else:
+                            trailers_known = True
                             for line in log_proc.stdout.decode("utf-8", errors="replace").splitlines():
                                 wid = line.strip()
                                 if wid:
                                     committed_writes[vault_id].add(wid)
                                     hosted_signals.add(vault_id)
                     elif actual_vault_heads[vault_id] is None:
+                        trailers_known = True
                         ls_cached = run_git(git_dir, vdir, "ls-files", "--cached", "-z")
                         if ls_cached.returncode != 0:
                             counts["corrupt_git_repos"] += 1
                         elif ls_cached.stdout:
                             counts["staged_git_vaults"] += 1
 
+                    # The copied index can hide missing or truncated files via
+                    # skip-worktree or assume-unchanged. Check it separately
+                    # above, then compare the files to a fresh index from HEAD.
+                    index = work / ("index-" + vault_id.replace("/", "-"))
+                    if actual_vault_heads[vault_id] not in (None, "corrupt"):
+                        if run_git(git_dir, vdir, "read-tree", "HEAD", index=index).returncode:
+                            counts["git_inspection_errors"] += 1
                     st_proc = run_git(
                         git_dir,
                         vdir,
@@ -684,6 +738,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                         "--porcelain=v1",
                         "-z",
                         "--untracked-files=all",
+                        index=index,
                     )
                     if st_proc.returncode != 0:
                         counts["corrupt_git_repos"] += 1
@@ -742,8 +797,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                                 if not raw_line.strip():
                                     continue
                                 try:
-                                    obj = json.loads(raw_line.decode("utf-8"))
-                                except (UnicodeDecodeError, json.JSONDecodeError):
+                                    obj = json.loads(raw_line.decode("utf-8"), object_pairs_hook=unique_object)
+                                except (ValueError, RecursionError):
                                     counts["damaged_log_lines"] += 1
                                     continue
                                 if not isinstance(obj, dict):
@@ -787,12 +842,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             note_line_sets = {}
             oversize_notes = set()
             for dirpath, dirnames, filenames in os.walk(vdir):
-                rel_dir = Path(dirpath).relative_to(vdir)
-                if rel_dir == Path("."):
-                    for skip in (".git", ".exograph"):
-                        if skip in dirnames:
-                            dirnames.remove(skip)
-                dirnames.sort()
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
                 for fname in sorted(filenames):
                     if not fname.endswith(".md"):
                         continue
@@ -924,6 +974,13 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             for wid in committed_writes[vault_id]:
                 if wid not in entry_ids:
                     counts["missing_committed_writes"] += 1
+            if trailers_known:
+                # Local entries can predate hosting. Credential-backed writes
+                # must have been attributed by the hosted committer.
+                counts["missing_write_trailers"] += sum(
+                    "credential" in entry and entry["id"] not in committed_writes[vault_id]
+                    for entry in vault_entries[vault_id]
+                )
 
         counts["missing_authors"] = len(missing_author_pairs)
 
@@ -1016,7 +1073,12 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 if cache_key not in git_blob_history_cache:
                     vdir = root / "vaults" / src_vault
                     gdir = vdir / ".git"
-                    hist = run_git(gdir, vdir, "log", "--all", "--format=%H", "--", rel_path)
+                    # Inspect only revisions that should contain a blob. A
+                    # deletion is expected to lack one, a failed read is not.
+                    hist = run_git(
+                        gdir, vdir, "log", "--format=%H", "--no-renames",
+                        "--diff-filter=AMT", "HEAD", "--", rel_path,
+                    )
                     if hist.returncode != 0:
                         git_blob_history_cache[cache_key] = None
                     else:
@@ -1028,8 +1090,10 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                         ]
                         for cid in commits:
                             blob = run_git(gdir, vdir, "cat-file", "blob", f"{cid}:{rel_path}")
-                            if blob.returncode == 0:
-                                sums.add("sha256:" + hashlib.sha256(blob.stdout).hexdigest())
+                            if blob.returncode != 0:
+                                sums = None
+                                break
+                            sums.add("sha256:" + hashlib.sha256(blob.stdout).hexdigest())
                         git_blob_history_cache[cache_key] = sums
                 hist_sums = git_blob_history_cache[cache_key]
                 if hist_sums is None:
@@ -1052,6 +1116,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             redacted = served.get("redacted", 0)
             total_notes = len(served["notes"]) + redacted
             matched = found_reads.get((vault_id, wid), [])
+            if not redacted and not matched:
+                continue
             ats = [item["at"] for _, item in matched]
             w_reach = (
                 writer_reach(vault_id, entry["author"])
@@ -1065,7 +1131,10 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             ):
                 redacted_inconsistent = True
             for src_vault, item in matched:
-                if w_reach is not None and src_vault not in w_reach:
+                if w_reach is None:
+                    counts["unverifiable_redacted_reads"] += 1
+                    continue
+                if src_vault not in w_reach:
                     redacted_inconsistent = True
                     continue
                 verdict = corroborate_read_target(src_vault, item["path"], item["checksum"])
@@ -1119,8 +1188,12 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                 unverifiable_mirror_pins += 1
                 continue
             mdir = root / "mirrors" / (repo_id + ".git")
-            cat = run_git(mdir, None, "cat-file", "-t", commit)
-            if cat.returncode != 0 or cat.stdout.decode("utf-8", errors="replace").strip() != "commit":
+            # Batch mode reports an absent object separately from a Git failure.
+            cat = run_git(mdir, None, "cat-file", "--batch-check", data=(commit + "\n").encode())
+            if cat.returncode != 0:
+                unverifiable_mirror_pins += 1
+                continue
+            if not cat.stdout.startswith((commit + " commit ").encode()):
                 counts["missing_mirror_pins"] += 1
                 continue
             # Also verify reachability from at least one configured tracked ref.
@@ -1157,7 +1230,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
                     if vid not in visible_set:
                         counts["capture_unverifiable"] += 1
                         continue
-                    if expected_head is not None and vid not in present_set:
+                    if vid not in present_set:
                         counts["capture_mismatches"] += 1
                         capture_missing_items += 1
                     elif actual_vault_heads.get(vid) != expected_head:
@@ -1258,7 +1331,8 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
         else:
             git_status = "ok"
 
-        if counts["uncommitted_hosted_vaults"] > 0 or counts["missing_committed_writes"] > 0:
+        if (counts["uncommitted_hosted_vaults"] or counts["missing_committed_writes"]
+                or counts["missing_write_trailers"]):
             hosted_status = "inconsistent"
         elif counts["corrupt_git_repos"] > 0 or counts["git_inspection_errors"] > 0:
             hosted_status = "unverifiable"
@@ -1321,7 +1395,7 @@ def inspect_backup(binary, git_bin, backup, device, person, mode_arg, capture_me
             or rebuild_status == "incomplete"
             or author_status in ("missing", "incomplete")
             or write_log_status in ("missing", "incomplete")
-            or redacted_status == "missing"
+            or counts["missing_redacted_reads"] > 0
             or temp_status == "incomplete"
             or git_locks_status == "incomplete"
             or log_framing_status == "incomplete"
@@ -1407,7 +1481,7 @@ def run(args):
     if args.capture is not None:
         capture = checked_path(args.capture)
         require(backup not in capture.parents and regular(capture.lstat()))
-        capture_meta = json.loads(capture.read_bytes())
+        capture_meta = json.loads(capture.read_bytes(), object_pairs_hook=unique_object)
         validate_capture(capture_meta)
 
     device = backup.stat().st_dev
