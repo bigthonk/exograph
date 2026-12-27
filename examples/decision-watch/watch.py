@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision-record"))
@@ -17,8 +18,15 @@ import record  # noqa: E402
 
 MAX_WATCHES = 32
 MAX_STATE = 512 * 1024
+MAX_TRANSFER = 4096
 MAX_LINES = 64
 MAX_CHANGES = 128
+TRANSFER_VERSION = 1
+TRANSFER_KIND = "exograph-decision-watch-definition"
+TRANSFER_KEYS = frozenset({"version", "kind", "principal", "vault", "note", "line_id"})
+EXCLUDED_FIELDS = ("acknowledgements", "local_id", "machine_paths", "note_bodies", "secrets")
+OK_STATUSES = frozenset({"added", "removed", "ok", "empty", "acknowledged",
+                         "preview", "exported", "imported", "unchanged"})
 REFERENCE = re.compile(r"(org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*):(.+\.md)#\^([a-f0-9]{12})")
 POINTER = re.compile(r"\[\[([^\[\]|]+?)#\^([a-f0-9]{12})\s*(?:\|[^\[\]]*)?\]\]")
 
@@ -26,6 +34,26 @@ POINTER = re.compile(r"\[\[([^\[\]|]+?)#\^([a-f0-9]{12})\s*(?:\|[^\[\]]*)?\]\]")
 def require(complete):
     if not complete:
         raise record.Stop("unavailable")
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs))
+    return result
+
+
+def valid_text(value, limit):
+    return (isinstance(value, str) and 0 < len(value.encode()) <= limit
+            and "\ufffd" not in value and value == value.strip()
+            and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in value))
+
+
+def valid_note_path(path):
+    if not (isinstance(path, str) and path and "\ufffd" not in path
+            and not path.startswith("/") and "\\" not in path
+            and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in path)):
+        return False
+    return all(part not in ("", ".", "..") for part in path.split("/"))
 
 
 def digest(value):
@@ -42,14 +70,107 @@ def parse(value):
     return match.groups()
 
 
-def readable_vaults(client):
+def validate_definition(data):
+    require(isinstance(data, dict) and data.keys() == TRANSFER_KEYS)
+    require(type(data["version"]) is int and data["version"] == TRANSFER_VERSION)
+    require(data["kind"] == TRANSFER_KIND)
+    principal, vault, note, ident = data["principal"], data["vault"], data["note"], data["line_id"]
+    require(valid_text(principal, 256)
+            and isinstance(vault, str) and isinstance(note, str) and isinstance(ident, str)
+            and valid_note_path(note))
+    require(parse(ref((vault, note, ident))) == (vault, note, ident))
+    return {
+        "version": TRANSFER_VERSION,
+        "kind": TRANSFER_KIND,
+        "principal": principal,
+        "vault": vault,
+        "note": note,
+        "line_id": ident,
+    }
+
+
+def make_definition(principal, key):
+    vault, note, ident = key
+    return validate_definition({
+        "version": TRANSFER_VERSION,
+        "kind": TRANSFER_KIND,
+        "principal": principal,
+        "vault": vault,
+        "note": note,
+        "line_id": ident,
+    })
+
+
+def read_transfer(path_arg):
+    require(isinstance(path_arg, str) and bool(path_arg))
+    fd = os.open(path_arg, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode))
+        with os.fdopen(fd, "rb") as f:
+            fd = None
+            data = f.read(MAX_TRANSFER + 1)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    require(len(data) <= MAX_TRANSFER)
+    return validate_definition(json.loads(data.decode("utf-8"), object_pairs_hook=unique_object))
+
+
+def write_transfer(path_arg, definition, state_dir):
+    require(isinstance(path_arg, str) and bool(path_arg) and not path_arg.endswith("/"))
+    path = Path(path_arg)
+    parent = path.parent.resolve(strict=True)
+    resolved_state = state_dir.resolve(strict=True)
+    require(not os.path.samefile(parent, resolved_state) and resolved_state not in parent.parents)
+    payload = (json.dumps(definition, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    require(len(payload) <= MAX_TRANSFER)
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            fd = None
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        path.unlink(missing_ok=True)
+        raise
+
+
+def server_status(client):
     status = client.must("status")
     server = status["server"]
     skipped = status["vault"]["skipped"]
     require(not record.was_cut(status) and not server.get("config_error")
             and server["chain"] == client.chain
             and skipped["unreadable"] == skipped["oversize"] == 0)
-    return server["vaults"]
+    return server
+
+
+def readable_vaults(client):
+    return server_status(client)["vaults"]
+
+
+def server_scope(client):
+    server = server_status(client)
+    principal = server.get("principal")
+    vaults = server.get("vaults")
+    require(valid_text(principal, 256)
+            and isinstance(vaults, list) and all(isinstance(v, str) for v in vaults))
+    return principal, vaults
+
+
+def find_watch(watches, ref_str):
+    require(isinstance(watches, dict))
+    matches = []
+    for ident, entry in watches.items():
+        require(isinstance(ident, str) and isinstance(entry, dict) and isinstance(entry.get("ref"), str))
+        if entry["ref"] == ref_str:
+            matches.append((ident, entry))
+    require(len(matches) <= 1)
+    return matches[0] if matches else (None, None)
 
 
 def relations(client, key):
@@ -229,6 +350,63 @@ def run(args, state):
         if not watches:
             del state[profile]
         return {"status": "removed"}
+    if args.command == "export":
+        require(isinstance(state, dict) and isinstance(watches, dict)
+                and (args.out is None) == (args.approve is None))
+        entry = watches[args.id]
+        require(isinstance(entry, dict) and isinstance(entry.get("ref"), str))
+        key = parse(entry["ref"])
+        with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
+            principal, vaults = server_scope(client)
+            require(key[0] in vaults)
+            poll(client, args.id, entry)
+            principal_after, vaults_after = server_scope(client)
+            require(principal == principal_after and key[0] in vaults_after)
+        definition = make_definition(principal, key)
+        token = digest(definition)
+        if args.out is None:
+            return {"status": "preview", "id": args.id, "definition": definition,
+                    "digest": token, "excluded": list(EXCLUDED_FIELDS)}
+        if args.approve != token:
+            return {"status": "stale"}
+        write_transfer(args.out, definition, Path.home() / ".exograph-decision-watch")
+        return {"status": "exported", "id": args.id, "definition": definition, "digest": token}
+    if args.command == "import":
+        require(isinstance(state, dict) and all(isinstance(v, dict) for v in state.values()))
+        definition = read_transfer(args.file)
+        token = digest(definition)
+        if args.approve is not None and args.approve != token:
+            return {"status": "stale"}
+        key = (definition["vault"], definition["note"], definition["line_id"])
+        ref_str = ref(key)
+        existing_id, existing_entry = find_watch(watches, ref_str)
+        check_id = existing_id if existing_id is not None else "import"
+        check_entry = existing_entry if existing_entry is not None else {"ref": ref_str, "seen": []}
+        with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
+            principal, vaults = server_scope(client)
+            if principal != definition["principal"]:
+                return {"status": "scope_mismatch"}
+            require(key[0] in vaults)
+            poll(client, check_id, check_entry)
+            principal_after, vaults_after = server_scope(client)
+            if principal_after != definition["principal"]:
+                return {"status": "scope_mismatch"}
+            require(key[0] in vaults_after)
+        if existing_id is None:
+            require(sum(map(len, state.values())) < MAX_WATCHES)
+        if args.approve is None:
+            return {"status": "preview", "action": "keep" if existing_id is not None else "add",
+                    "definition": definition, "digest": token, "ref": ref_str,
+                    "existing_id": existing_id, "transfers_ack": False, "requires_poll": True}
+        if existing_id is not None:
+            return {"status": "unchanged", "id": existing_id, "ref": ref_str,
+                    "digest": token, "transfers_ack": False, "requires_poll": True}
+        ident = secrets.token_hex(8)
+        while ident in watches:
+            ident = secrets.token_hex(8)
+        state.setdefault(profile, {})[ident] = {"ref": ref_str, "seen": []}
+        return {"status": "imported", "id": ident, "ref": ref_str,
+                "digest": token, "transfers_ack": False, "requires_poll": True}
     if args.command == "poll" and not watches:
         return {"status": "empty", "watches": []}
 
@@ -278,7 +456,16 @@ def main():
     sub.add_parser("remove").add_argument("id")
     sub.add_parser("poll")
     sub.add_parser("ack").add_argument("token")
+    exp = sub.add_parser("export")
+    exp.add_argument("id")
+    exp.add_argument("--out")
+    exp.add_argument("--approve")
+    imp = sub.add_parser("import")
+    imp.add_argument("file")
+    imp.add_argument("--approve")
     args = parser.parse_args()
+    if args.command == "export" and (args.out is None) != (args.approve is None):
+        parser.error("export requires --out and --approve together; omit both to preview")
     try:
         with local_state() as state:
             result = run(args, state)
@@ -286,7 +473,7 @@ def main():
         # Server errors can include note paths, text or the identity. Never replay them.
         result = {"status": "unavailable"}
     print(json.dumps(result))
-    return int(result["status"] in ("unavailable", "stale", "duplicate"))
+    return int(result["status"] not in OK_STATUSES)
 
 
 if __name__ == "__main__":

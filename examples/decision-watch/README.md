@@ -62,6 +62,85 @@ poll after acknowledgement says `quiet`. Delete the disposable home when done.
    An inaccessible watch gives no cached note name or content. No failed read
    advances the acknowledgement.
 
+## Transfer a watch between clients
+
+Do not copy `~/.exograph-decision-watch/watches.json` between machines. Its keys
+bind to a machine's root path, device, inode and caller chain, and copying it
+would mix other profiles or risk copying or overwriting local acknowledgements.
+When local watch state diverges across computers, transfer one selected watch
+definition at a time:
+
+1. On the source client, preview the watch definition using its local `id` (from
+   `add`, `poll` or `ack`):
+
+   ```sh
+   watch_harbor export WATCH_ID
+   ```
+
+   This checks live source access and prints `status: "preview"` with the exact
+   `definition`, its SHA-256 `digest`, and the `excluded` fields
+   (`acknowledgements`, `local_id`, `machine_paths`, `note_bodies`, `secrets`).
+   Nothing is written yet.
+2. After reviewing the preview, write the definition to a new private (`0600`)
+   file using the preview digest:
+
+   ```sh
+   watch_harbor export WATCH_ID --out refunds.watch.json --approve DIGEST
+   ```
+
+   The file holds only `version`, `kind`, `principal` (the root's organisation),
+   `vault`, `note` and `line_id`. Export refuses to overwrite an existing file,
+   follow symlinks or write inside `~/.exograph-decision-watch/`.
+3. Copy that file to the destination machine and preview the merge under the
+   destination root and caller:
+
+   ```sh
+   watch_dest import refunds.watch.json
+   ```
+
+   This resolves the identifier live under the destination scope without editing
+   local state. It reports `action: "add"` for a new watch or `action: "keep"`
+   when the watch already exists locally, and always reports
+   `transfers_ack: false` and `requires_poll: true`.
+4. Apply the merge with the preview digest:
+
+   ```sh
+   watch_dest import refunds.watch.json --approve DIGEST
+   ```
+
+   A new watch returns `imported` with an empty acknowledgement list (`seen: []`)
+   and a fresh local `id`. Repeating the import—or importing into a client that
+   already watches and acknowledged a newer revision—returns `unchanged` and
+   leaves the existing local `id` and `seen` list byte-identical.
+5. Run `poll` on the destination and then `ack TOKEN` once you have reviewed the
+   changes. Importing never transfers acknowledgements and never counts as a poll.
+
+### Access boundaries and limitations
+
+- `scope_mismatch` (nonzero exit) means the destination root's `principal`
+  (organisation) does not match the definition's `principal`. This prevents a
+  colliding vault name such as `team/harbor` in another organisation from binding
+  to the wrong memory, even if a note and line ID match.
+- `unavailable` (nonzero exit) covers missing or unreadable transfer files,
+  symlinks or non-regular files, extra or malformed fields, revoked or missing
+  vault access, missing notes or lines, skipped files, offline servers, watch
+  limits and damaged local state. Never treat `unavailable` or `scope_mismatch`
+  as a negative result (`quiet` or `unchanged`). Within an organisation, a
+  revoked vault and a missing line both return `unavailable` with no cached note
+  or vault names leaked.
+- `stale` (nonzero exit) means `--approve` does not match the definition digest.
+- Limitations: transfers move one selected watch definition at a time and never
+  synchronize acknowledgements across clients; each machine must still `poll`
+  and `ack` its own view. Scope matching relies on `status.server.principal`
+  plus vault, note path and line ID, so two unrelated roots configured with the
+  exact same organisation, vault name, note path and identical line text cannot
+  be told apart by the definition alone. Although secrets and note bodies are
+  excluded, the file still names the organisation, vault, relative note path and
+  line ID (which lets a holder test guesses against line text); keep the file
+  private and delete it after transfer. Like `poll`, `export` and `import` use
+  two matching reads without an atomic snapshot, so concurrent edits can return
+  `unavailable`.
+
 ## What counts as a change
 
 The client reuses the [decision record](../decision-record/) read-only stdio
@@ -113,4 +192,7 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/decision-watch/test_
 The tests replay briefing questions 1, 3 and 4 for a returning reader who follows
 a particular line. They use invented notes, isolated homes, the portable server
 and no model. They also check a deleted and rebuilt index, stale acknowledgements,
-a missing binary, a revoked team membership and a missing correction.
+a missing binary, a revoked team membership, a missing correction, and watch
+transfer across isolated homes (preview, idempotent re-import, preserving newer
+local acknowledgements, colliding vault names across organisations, inaccessible
+sources/destinations, and malformed or symlinked transfer files).

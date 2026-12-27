@@ -39,18 +39,34 @@ class Replay(unittest.TestCase):
         self.note.write_text(before)
         self.sync()
 
-    def sync(self):
-        subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"],
-                       env=self.env, check=True, stdout=subprocess.DEVNULL)
+    def sync(self, root=None, env=None):
+        subprocess.run([BINARY, "sync", "--root", root or self.root, "--no-fetch"],
+                       env=env or self.env, check=True, stdout=subprocess.DEVNULL)
 
-    def run_cli(self, *args, caller="person:alice", owner=None, root=None, binary=BINARY, code=0):
+    def run_cli(self, *args, caller="person:alice", owner=None, root=None, binary=BINARY, env=None, code=0):
         owners = ["--for", owner] if owner else []
         proc = subprocess.run([sys.executable, HERE / "watch.py", "--root", root or self.root,
                                "--binary", binary, "--as", caller, *owners, *args],
-                              text=True, capture_output=True, env=self.env, timeout=30)
+                              text=True, capture_output=True, env=env or self.env, timeout=30)
         self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
         self.assertEqual(proc.stderr, "")
         return json.loads(proc.stdout)
+
+    def make_client(self, organisation=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        env = dict(os.environ, HOME=tmp.name, XDG_CONFIG_HOME=tmp.name)
+        root = home / "root"
+        shutil.copytree(self.root, root)
+        if organisation is not None:
+            config = root / "exograph.toml"
+            config.write_text(config.read_text().replace('organisation = "harbor-works"',
+                                                         f'organisation = "{organisation}"'))
+            shutil.rmtree(root / "index", ignore_errors=True)
+            self.sync(root=root, env=env)
+        state = home / ".exograph-decision-watch" / "watches.json"
+        return home, root, env, state
 
     def poll(self, **kwargs):
         item, = self.run_cli("poll", **kwargs)["watches"]
@@ -274,6 +290,330 @@ class Replay(unittest.TestCase):
         self.append(self.vault / "lost.md", row)
         self.run_cli("add", "team/harbor:lost.md#^" + line_id(row), code=1)
         self.assertEqual(before, self.state.read_bytes())
+
+    def test_transfer_export_import_twice_and_poll_after_correction(self):
+        source_id = self.start(REFUNDS)
+        source_state = self.state.read_bytes()
+        preview = self.run_cli("export", source_id)
+        self.assertEqual(preview["status"], "preview")
+        self.assertEqual(preview["id"], source_id)
+        self.assertEqual(preview["definition"], {
+            "version": 1,
+            "kind": "exograph-decision-watch-definition",
+            "principal": "harbor-works",
+            "vault": "team/harbor",
+            "note": "decisions/harbor-refunds.md",
+            "line_id": "0ca6a6b41913",
+        })
+        self.assertEqual(preview["excluded"],
+                         ["acknowledgements", "local_id", "machine_paths", "note_bodies", "secrets"])
+        preview_text = json.dumps(preview)
+        for forbidden in (str(self.home), str(self.root), "50 euros", "80 euros", "seen"):
+            self.assertNotIn(forbidden, preview_text)
+        self.assertEqual(self.state.read_bytes(), source_state)
+
+        transfer = self.home / "refunds.watch.json"
+        self.assertEqual(
+            self.run_cli("export", source_id, "--out", transfer, "--approve", "bad", code=1),
+            {"status": "stale"},
+        )
+        self.assertFalse(transfer.exists())
+
+        exported = self.run_cli("export", source_id, "--out", transfer, "--approve", preview["digest"])
+        self.assertEqual(exported["status"], "exported")
+        self.assertEqual(exported["digest"], preview["digest"])
+        self.assertNotIn(str(self.home), json.dumps(exported))
+        self.assertEqual(transfer.stat().st_mode & 0o777, 0o600)
+        written = transfer.read_text()
+        self.assertEqual(json.loads(written), preview["definition"])
+        for forbidden in (str(self.home), str(self.root), source_id, "50 euros", "seen"):
+            self.assertNotIn(forbidden, written)
+        # Never overwrite an existing export file.
+        self.assertEqual(
+            self.run_cli("export", source_id, "--out", transfer, "--approve", preview["digest"], code=1),
+            {"status": "unavailable"},
+        )
+        self.assertEqual(transfer.read_text(), written)
+
+        home_b, root_b, env_b, state_b = self.make_client()
+        imp_preview = self.run_cli("import", transfer, root=root_b, env=env_b)
+        self.assertEqual(imp_preview["status"], "preview")
+        self.assertEqual(imp_preview["action"], "add")
+        self.assertEqual(imp_preview["digest"], preview["digest"])
+        self.assertIsNone(imp_preview["existing_id"])
+        self.assertFalse(imp_preview["transfers_ack"])
+        self.assertTrue(imp_preview["requires_poll"])
+        self.assertNotIn("ack", imp_preview)
+        self.assertNotIn("50 euros", json.dumps(imp_preview))
+        self.assertNotIn(str(home_b), json.dumps(imp_preview))
+        self.assertNotIn(str(self.home), json.dumps(imp_preview))
+        self.assertFalse(state_b.exists())
+
+        self.assertEqual(
+            self.run_cli("import", transfer, "--approve", "bad", root=root_b, env=env_b, code=1),
+            {"status": "stale"},
+        )
+        self.assertFalse(state_b.exists())
+
+        first = self.run_cli("import", transfer, "--approve", imp_preview["digest"], root=root_b, env=env_b)
+        self.assertEqual(first["status"], "imported")
+        self.assertEqual(first["ref"], REFUNDS)
+        self.assertEqual(state_b.stat().st_mode & 0o777, 0o600)
+        saved_after_first = state_b.read_bytes()
+        entries_b, = json.loads(saved_after_first).values()
+        self.assertEqual(entries_b[first["id"]], {"ref": REFUNDS, "seen": []})
+
+        second = self.run_cli("import", transfer, "--approve", imp_preview["digest"], root=root_b, env=env_b)
+        self.assertEqual(second["status"], "unchanged")
+        self.assertEqual(second["id"], first["id"])
+        self.assertEqual(state_b.read_bytes(), saved_after_first)
+
+        note_b = root_b / "vaults/team/harbor/decisions/harbor-refunds.md"
+        with note_b.open("a") as f:
+            f.write("- [supersedes]" + self.late.rstrip() + "\n")
+        self.sync(root=root_b, env=env_b)
+
+        polled = self.poll(root=root_b, env=env_b)
+        self.assertEqual(polled["id"], first["id"])
+        self.assertEqual(polled["status"], "initial")
+        self.assertCountEqual([item["kind"] for item in polled["changes"]], ["watch", "replacement"])
+        self.assertEqual(self.run_cli("ack", polled["ack"], root=root_b, env=env_b)["status"], "acknowledged")
+        self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
+
+        # Re-importing after destination acknowledged a newer revision keeps local state intact.
+        acked_state = state_b.read_bytes()
+        keep_preview = self.run_cli("import", transfer, root=root_b, env=env_b)
+        self.assertEqual(keep_preview["action"], "keep")
+        self.assertEqual(keep_preview["existing_id"], first["id"])
+        third = self.run_cli("import", transfer, "--approve", imp_preview["digest"], root=root_b, env=env_b)
+        self.assertEqual(third["status"], "unchanged")
+        self.assertEqual(third["id"], first["id"])
+        self.assertEqual(state_b.read_bytes(), acked_state)
+        self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
+
+    def test_transfer_preserves_newer_local_ack_and_destination_caller_scope(self):
+        source_id = self.start(REFUNDS)
+        transfer = self.home / "refunds.watch.json"
+        digest = self.run_cli("export", source_id)["digest"]
+        self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
+
+        _, root_b, env_b, state_b = self.make_client()
+        note_b = root_b / "vaults/team/harbor/decisions/harbor-refunds.md"
+        with note_b.open("a") as f:
+            f.write("- [supersedes]" + self.late.rstrip() + "\n")
+        self.sync(root=root_b, env=env_b)
+        local_id = self.run_cli("add", REFUNDS, root=root_b, env=env_b)["id"]
+        initial = self.poll(root=root_b, env=env_b)
+        self.run_cli("ack", initial["ack"], root=root_b, env=env_b)
+        newer_state = state_b.read_bytes()
+
+        # Importing from an older client must not overwrite destination's newer acknowledgement.
+        out = self.run_cli("import", transfer, "--approve", digest, root=root_b, env=env_b)
+        self.assertEqual(out["status"], "unchanged")
+        self.assertEqual(out["id"], local_id)
+        self.assertEqual(state_b.read_bytes(), newer_state)
+        self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
+
+        # An authorized agent acting for Alice resolves the watch in its own scope with empty acks.
+        scout_imp = self.run_cli("import", transfer, "--approve", digest,
+                                 caller="agent:scout", owner="person:alice", root=root_b, env=env_b)
+        self.assertEqual(scout_imp["status"], "imported")
+        scout_poll = self.poll(caller="agent:scout", owner="person:alice", root=root_b, env=env_b)
+        self.assertEqual(scout_poll["status"], "initial")
+
+        # Acting as itself without --for, scout cannot read team/harbor and gets unavailable.
+        before = state_b.read_bytes()
+        for extra in ((), ("--approve", digest)):
+            denied = self.run_cli("import", transfer, *extra, caller="agent:scout",
+                                  root=root_b, env=env_b, code=1)
+            self.assertEqual(denied, {"status": "unavailable"})
+            self.assertEqual(state_b.read_bytes(), before)
+
+    def test_transfer_colliding_vault_name_is_rejected(self):
+        source_id = self.start(REFUNDS)
+        transfer = self.home / "refunds.watch.json"
+        digest = self.run_cli("export", source_id)["digest"]
+        self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
+
+        # Different organisation with the exact same vault name, note path and line ID.
+        _, other_root, other_env, other_state = self.make_client(organisation="other-works")
+        for extra in ((), ("--approve", digest)):
+            res = self.run_cli("import", transfer, *extra, root=other_root, env=other_env, code=1)
+            self.assertEqual(res, {"status": "scope_mismatch"})
+            self.assertFalse(other_state.exists())
+
+        # Even if the colliding organisation already watches that ref locally, scope mismatch still wins.
+        self.run_cli("add", REFUNDS, root=other_root, env=other_env)
+        before = other_state.read_bytes()
+        res = self.run_cli("import", transfer, "--approve", digest, root=other_root, env=other_env, code=1)
+        self.assertEqual(res, {"status": "scope_mismatch"})
+        self.assertEqual(other_state.read_bytes(), before)
+
+    def test_transfer_inaccessible_source_and_destination_fail_closed(self):
+        source_id = self.start(REFUNDS)
+        preview = self.run_cli("export", source_id)
+        digest = preview["digest"]
+
+        # Revoked source caller cannot preview or export, and gets no cached note or vault name.
+        config = self.root / "exograph.toml"
+        original_config = config.read_text()
+        config.write_text(original_config.replace('["harbor"]', '[]'))
+        denied_out = self.home / "denied.watch.json"
+        for extra in ((), ("--out", denied_out, "--approve", digest)):
+            out = self.run_cli("export", source_id, *extra, code=1)
+            self.assertEqual(out, {"status": "unavailable"})
+            self.assertNotIn("harbor", json.dumps(out))
+            self.assertFalse(denied_out.exists())
+        config.write_text(original_config)
+
+        # Offline binary and missing source line also fail closed on export.
+        self.assertEqual(self.run_cli("export", source_id, binary=self.home / "offline", code=1),
+                         {"status": "unavailable"})
+        original_note = self.note.read_text()
+        self.note.write_text("# Other\n")
+        self.sync()
+        self.assertEqual(self.run_cli("export", source_id, code=1), {"status": "unavailable"})
+        self.note.write_text(original_note)
+        self.sync()
+
+        # Unknown ID or another caller profile cannot export Alice's watch.
+        self.assertEqual(self.run_cli("export", "0000000000000000", code=1), {"status": "unavailable"})
+        self.assertEqual(self.run_cli("export", source_id, caller="agent:scout",
+                                      owner="person:alice", code=1),
+                         {"status": "unavailable"})
+
+        transfer = self.home / "refunds.watch.json"
+        self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
+
+        # Inaccessible destination: revoked vault, missing line, offline binary, missing transfer file.
+        _, root_b, env_b, state_b = self.make_client()
+        config_b = root_b / "exograph.toml"
+        orig_cfg_b = config_b.read_text()
+        config_b.write_text(orig_cfg_b.replace('["harbor"]', '[]'))
+        self.assertEqual(self.run_cli("import", transfer, root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+        self.assertFalse(state_b.exists())
+        config_b.write_text(orig_cfg_b)
+
+        note_b = root_b / "vaults/team/harbor/decisions/harbor-refunds.md"
+        orig_note_b = note_b.read_text()
+        note_b.write_text("# Other\n")
+        self.sync(root=root_b, env=env_b)
+        self.assertEqual(self.run_cli("import", transfer, "--approve", digest, root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+        self.assertFalse(state_b.exists())
+        note_b.write_text(orig_note_b)
+        self.sync(root=root_b, env=env_b)
+
+        self.assertEqual(self.run_cli("import", transfer, binary=self.home / "offline",
+                                      root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+        self.assertEqual(self.run_cli("import", self.home / "missing.json",
+                                      root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+
+        # Even if destination already has the watch, lost access never reports unchanged.
+        self.run_cli("import", transfer, "--approve", digest, root=root_b, env=env_b)
+        before = state_b.read_bytes()
+        config_b.write_text(orig_cfg_b.replace('["harbor"]', '[]'))
+        self.assertEqual(self.run_cli("import", transfer, "--approve", digest, root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+        self.assertEqual(state_b.read_bytes(), before)
+
+    def test_transfer_validation_symlinks_and_limits(self):
+        source_id = self.start(REFUNDS)
+        preview = self.run_cli("export", source_id)
+        digest = preview["digest"]
+        valid = preview["definition"]
+
+        # Argparse rejects --out without --approve and --approve without --out.
+        for bad_args in (("export", source_id, "--out", self.home / "x.json"),
+                         ("export", source_id, "--approve", digest)):
+            proc = subprocess.run([sys.executable, HERE / "watch.py", "--root", self.root,
+                                   "--binary", BINARY, "--as", "person:alice", *bad_args],
+                                  text=True, capture_output=True, env=self.env, timeout=30)
+            self.assertEqual(proc.returncode, 2)
+
+        # Export refuses symlinks and writing inside ~/.exograph-decision-watch/.
+        link_out = self.home / "link.watch.json"
+        link_out.symlink_to(self.home / "target.watch.json")
+        self.assertEqual(
+            self.run_cli("export", source_id, "--out", link_out, "--approve", digest, code=1),
+            {"status": "unavailable"},
+        )
+        self.assertFalse((self.home / "target.watch.json").exists())
+        inside_state = self.state.parent / "export.json"
+        self.assertEqual(
+            self.run_cli("export", source_id, "--out", inside_state, "--approve", digest, code=1),
+            {"status": "unavailable"},
+        )
+        self.assertFalse(inside_state.exists())
+
+        transfer = self.home / "valid.watch.json"
+        self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
+
+        # Import rejects symlinks, directories, FIFOs, oversized and malformed definitions.
+        _, root_b, env_b, state_b = self.make_client()
+        link_in = self.home / "in-link.json"
+        link_in.symlink_to(transfer)
+        fifo = self.home / "pipe.json"
+        os.mkfifo(fifo)
+        for bad_path in (link_in, self.home, fifo):
+            self.assertEqual(self.run_cli("import", bad_path, root=root_b, env=env_b, code=1),
+                             {"status": "unavailable"})
+
+        bad_payloads = [
+            json.dumps({**valid, "seen": []}),
+            json.dumps({**valid, "root": "/tmp/root"}),
+            json.dumps({k: v for k, v in valid.items() if k != "principal"}),
+            json.dumps({**valid, "version": 2}),
+            json.dumps({**valid, "version": True}),
+            json.dumps({**valid, "kind": "other"}),
+            json.dumps({**valid, "note": "../decisions/harbor-refunds.md"}),
+            json.dumps({**valid, "note": "/decisions/harbor-refunds.md"}),
+            json.dumps({**valid, "note": "decisions\\harbor-refunds.md"}),
+            json.dumps({**valid, "principal": "harbor-works\n"}),
+            '{"version":1,"version":1,"kind":"exograph-decision-watch-definition",'
+            '"principal":"harbor-works","vault":"team/harbor",'
+            '"note":"decisions/harbor-refunds.md","line_id":"0ca6a6b41913"}',
+            " " * (watch.MAX_TRANSFER + 1),
+        ]
+        for idx, payload in enumerate(bad_payloads):
+            bad_file = self.home / f"bad-{idx}.json"
+            bad_file.write_text(payload)
+            with self.subTest(idx=idx):
+                self.assertEqual(self.run_cli("import", bad_file, root=root_b, env=env_b, code=1),
+                                 {"status": "unavailable"})
+        self.assertFalse(state_b.exists())
+
+        # Watch limit blocks adding a new watch via import, but allows idempotent re-import.
+        self.run_cli("import", transfer, "--approve", digest, root=root_b, env=env_b)
+        before_b = state_b.read_bytes()
+        courier_id = self.run_cli("add", COURIER)["id"]
+        courier_digest = self.run_cli("export", courier_id)["digest"]
+        courier_file = self.home / "courier.watch.json"
+        self.run_cli("export", courier_id, "--out", courier_file, "--approve", courier_digest)
+        with patch.object(watch, "MAX_WATCHES", 1), patch.dict(os.environ, env_b):
+            args_new = Mock(root=root_b, actor="person:alice", owners=[], binary=BINARY,
+                            command="import", file=str(courier_file), approve=courier_digest)
+            with self.assertRaises(watch.record.Stop):
+                with watch.local_state() as state:
+                    watch.run(args_new, state)
+            self.assertEqual(state_b.read_bytes(), before_b)
+            args_same = Mock(root=root_b, actor="person:alice", owners=[], binary=BINARY,
+                             command="import", file=str(transfer), approve=digest)
+            with watch.local_state() as state:
+                res = watch.run(args_same, state)
+            self.assertEqual(res["status"], "unchanged")
+
+        # Damaged local entry without ref blocks import so duplicates cannot slip in.
+        data = json.loads(state_b.read_bytes())
+        watches_b, = data.values()
+        watches_b["broken"] = {"seen": []}
+        state_b.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("import", courier_file, "--approve", courier_digest,
+                                      root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
 
 
 if __name__ == "__main__":
