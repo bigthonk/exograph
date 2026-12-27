@@ -20,7 +20,7 @@ source. A missing digest, version or Git revision is null.
 | --- | --- |
 | `unavailable_command` | The executable explicitly rejected `reconcile-append --help` as an unknown command. |
 | `missing_prerequisite` | The executable, fixture, synthetic write or complete independent read was unavailable. Recovery remains unverified. |
-| `incompatible_response` | Unexpected command help, wrong recovery result, unsafe baseline or changed files during recovery. Check the reported step. |
+| `incompatible_response` | Unexpected command help, wrong recovery result, unsafe baseline or changed files during recovery. At `observation`, a complete read contradicts the expected single append. |
 | `inconclusive` | An unexpected unresolved result, a limit or an unconfirmed fixture run. Stop for review. |
 | `pass` | Capture and all three checks below succeeded on the disposable note. |
 
@@ -42,7 +42,7 @@ vault. The fixture creates a note with an earlier identical decision.
    with the reported line number, line ID and distinct write ID.
 3. Check with a missing baseline. Require `unresolved` and exit 1.
 
-Each check must leave the disposable files unchanged, including the note,
+Each check and the independent read must leave the files unchanged, including the note,
 log, index and baseline. Before/after snapshots cannot rule out every
 transient write. The probe allows five seconds apiece for version and help,
 60 seconds for the fixture and 64 KiB for captured replies. Temporary

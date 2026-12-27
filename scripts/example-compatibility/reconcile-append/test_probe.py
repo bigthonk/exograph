@@ -72,6 +72,59 @@ sys.exit("private canary")
         self.assertEqual(no_root["results"][0]["status"], "missing_prerequisite")
         self.assertEqual(no_root["results"][0]["step"], "init")
 
+    def test_independent_read_must_be_complete_consistent_and_read_only(self):
+        for change, status, step in (
+            ("", "pass", None),
+            ('read["truncated"] = True', "missing_prerequisite", "read"),
+            ('new.pop("write_id")', "missing_prerequisite", "read"),
+            ('read["lines"].append(new)', "incompatible_response", "observation"),
+            ('new["write_id"] = seed["write_id"]', "incompatible_response", "observation"),
+            ('read["text"] += " extra"', "incompatible_response", "observation"),
+            ('Path("unexpected").touch()', "incompatible_response", "read changed files"),
+        ):
+            with self.subTest(change=change):
+                binary = self.binary("simulation", f"""
+target = dict(vault="person/alice", note="projects/bridge.md")
+author = dict(chain=["person:alice", "agent:codex"], id="deadbeef")
+seed = dict(checksum="old", write_id="aaaaaaaaaaaa.1", author=author)
+if args == ["reconcile-append", "--help"]:
+    sys.exit(print("exograph reconcile-append capture|check FILE --root ROOT"))
+if args[0] == "init":
+    sys.exit(0)
+if args[0] == "call" and "note_append" in args:
+    if "expected_checksum" in args[-1]:
+        Path("sent").touch(exist_ok=False)
+    sys.exit(print(json.dumps(seed)))
+if args[1] == "capture":
+    Path(args[2]).touch(mode=0o600)
+    Path(args[2]).write_text("private")
+    sys.exit(print(json.dumps(dict(status="captured"))))
+if not Path("sent").exists():
+    sys.exit(print(json.dumps(dict(status="unchanged"))))
+match = dict(status="matched", line=2, write_id="bbbbbbbbbbbb.1", line_id="c" * 12)
+if args[1] == "check":
+    if not Path(args[2]).exists():
+        print(json.dumps(dict(status="unresolved")))
+        sys.exit(1)
+    sys.exit(print(json.dumps(match)))
+loc = dict(target, checksum="new")
+old = dict(write_id=seed["write_id"], loc=dict(loc, lines=[1, 1]))
+new = dict(write_id=match["write_id"], loc=dict(loc, lines=[2, 2], line_id=match["line_id"]),
+           author=author, written="2026-01-01", category="decision", provenance="stated",
+           unsourced="Synthetic design review")
+line = ("- [decision] Use oak #stated (by:codex@deadbeef 2026-01-01) "
+        "(unsourced - owner fiat, Synthetic design review) (2026-01-01)")
+read = dict(loc=loc, lines=[old, new], text=line + chr(10) + line,
+            vaults=[target["vault"]], truncated=False)
+{change}
+print(json.dumps(read))
+""")
+                report, = self.probe(binary, code=1 if step else 0)
+                expected = dict(workflow="reconcile-append", status=status)
+                if step:
+                    expected["step"] = step
+                self.assertEqual(report["results"], [expected])
+
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for live checks")
     def test_live_and_broken_recovery(self):
         real = Path(os.environ["EXOGRAPH"]).resolve()

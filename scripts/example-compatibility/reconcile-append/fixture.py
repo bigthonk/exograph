@@ -39,16 +39,22 @@ def command(*args, body=b"", discard=False):
         return child.wait(), reply
 
 
-def recover(action, request, status, baseline=BASELINE):
+def checked_command(step, *args, body=b"", created=None):
     before = snapshot()
-    code, reply = command("reconcile-append", action, baseline, *FLAGS, body=request.encode())
+    code, reply = command(*args, body=body)
     after = snapshot()
-    if action == "capture":
-        after.pop(baseline, None)
+    if created is not None:
+        after.pop(created, None)
     if before != after:
-        print(action + " changed files")
+        print(step + " changed files")
         sys.exit(1)
-    result = json.loads(reply)
+    return code, json.loads(reply)
+
+
+def recover(action, request, status, baseline=BASELINE):
+    created = baseline if action == "capture" else None
+    code, result = checked_command(action, "reconcile-append", action, baseline, *FLAGS,
+                                   body=request.encode(), created=created)
     if code == 1 and result == {"status": "unresolved"} and status != "unresolved":
         print("capture" if action == "capture" else status)
         sys.exit(2)
@@ -59,14 +65,19 @@ def recover(action, request, status, baseline=BASELINE):
     return result
 
 
+class Contradiction(Exception):
+    """A complete read conflicts with the expected single append."""
+
+
 def expected_match(seed):
-    code, reply = command("call", *FLAGS, "read", json.dumps(dict(TARGET, verbosity="detailed")))
-    read = json.loads(reply)
+    code, read = checked_command("read", "call", *FLAGS, "read",
+                                 json.dumps(dict(TARGET, verbosity="detailed")))
     if (code or read["truncated"] is not False
-            or read.get("cut") is not None or read.get("next") is not None
-            or read["vaults"] != [TARGET["vault"]]
-            or read["loc"]["checksum"] == seed["checksum"]):
+            or read.get("cut") is not None or read.get("next") is not None):
         raise ValueError
+    if (read["vaults"] != [TARGET["vault"]] or read["loc"]["checksum"] == seed["checksum"]
+            or len(read["lines"]) != 2):
+        raise Contradiction
 
     old, new = read["lines"]
     loc = new["loc"]
@@ -75,15 +86,19 @@ def expected_match(seed):
             or old["write_id"] != seed["write_id"] or new["write_id"] == old["write_id"]
             or not re.fullmatch(r"[0-9a-f]{12}\.[1-9][0-9]*", new["write_id"])
             or not re.fullmatch(r"[0-9a-f]{12}", loc["line_id"])):
-        raise ValueError
+        raise Contradiction
 
     number = loc["lines"][0]
+    lines = read["text"].splitlines()
+    day = new["written"]
+    line = (f"- [decision] Use oak #stated (by:codex@{new['author']['id']} {day}) "
+            f"(unsourced - owner fiat, {OBSERVATION['unsourced']}) ({day})")
     if (new["author"] != seed["author"]
             or new["author"]["chain"] != ["person:alice", "agent:codex"]
             or any(new[key] != OBSERVATION[key] for key in ("category", "provenance", "unsourced"))
             or number <= old["loc"]["lines"][0]
-            or not read["text"].splitlines()[number - 1].startswith("- [decision] Use oak #stated ")):
-        raise ValueError
+            or not 1 <= number <= len(lines) or lines[number - 1] != line):
+        raise Contradiction
     return dict(status="matched", line=number, line_id=loc["line_id"], write_id=new["write_id"])
 
 
@@ -127,6 +142,9 @@ def exercise():
             raise ValueError
         step = "missing baseline"
         recover("check", request, "unresolved", Path("missing"))
+    except Contradiction:
+        print("observation")
+        return 1
     except OverflowError:
         print("output limit")
         return 2

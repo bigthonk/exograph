@@ -38,6 +38,7 @@ def exercise(binary):
     if code == 1 and step in ("init", "seed", "append", "read"):
         raise check.Stop("missing_prerequisite", step)
     if code == 1 and step in ("capture", "private baseline", "capture changed files",
+                              "observation", "read changed files",
                               "unchanged", "matched", "missing baseline", "check changed files"):
         raise check.Stop("incompatible_response", step)
     if code == 2 and step in ("capture", "unchanged", "matched", "output limit"):
