@@ -194,10 +194,11 @@ function Editor({
     const warning = result?.warning;
     setResult({ draft, checking: true, ...(warning && { warning }) });
     try {
-      const fresh = await reread(api, state.session, note, signal);
+      const original = edit?.citations ?? citations;
+      const { fresh, incoming } = await reread(api, state.session, note, original, day, signal);
       signal.throwIfAborted();
       const source = edit?.source ?? note;
-      const checked = review(source, fresh, day, historical, edit?.citations ?? citations);
+      const checked = review(source, fresh, day, historical, original, incoming);
       if (
         warning
           ? warning.key !== checked.key
@@ -212,7 +213,7 @@ function Editor({
       setResult({
         draft,
         message:
-          'Could not verify this note and your access. Nothing copied. Try again when available.',
+          'Could not verify this note, its corrections or your access. Nothing copied. Retry or narrow the selection.',
       });
       return;
     }
@@ -237,9 +238,9 @@ function Editor({
         before leaving Inspector, changing dates or using Read again to load a new revision.
       </p>
       <p>
-        Copy Markdown rechecks the note and the original draft’s citations, even after edits. It
-        cannot verify new text or follow replacements in other notes. If evidence changes, review
-        your edits and choose Confirm copy to check again and copy the displayed text.
+        Copy Markdown checks the original citations for visible corrections and withdrawals in this
+        vault, even after edits. It cannot verify free-form edits. Review any warning and choose
+        Confirm copy to check again and copy the displayed text. Incomplete checks stop the copy.
       </p>
       <div className="flex flex-wrap gap-3">
         <label className="flex min-w-0 flex-1 flex-col gap-1">
@@ -297,7 +298,7 @@ function Editor({
       ) : null}
       {result?.warning ? (
         <div role="alert" className="wrap-anywhere text-fg">
-          The note or its evidence changed. Nothing copied. Check the draft before confirming.
+          Review the note or its corrections. Nothing copied. Check the draft before confirming.
           {result.warning.changes.length ? (
             <ul>
               {result.warning.changes.map((change, index) => (
