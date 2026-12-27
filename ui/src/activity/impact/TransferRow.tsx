@@ -179,7 +179,7 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
           transfer={transfer}
           readable={report.readable}
           expectedRevision={{
-            sourceChecksum: report.records.get(placeKey(transfer.source))?.loc?.checksum,
+            sourceLine: report.records.get(placeKey(transfer.source))?.loc,
             destinationChecksum:
               transfer.destination &&
               report.records.get(placeKey(transfer.destination))?.loc?.checksum,

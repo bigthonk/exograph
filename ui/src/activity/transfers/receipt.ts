@@ -2,6 +2,7 @@
 // Pure functions only: no network, no storage, no clock, and no mutation of live records.
 // Imported claims remain unverified until corroborated and never elevate a live stage.
 
+import type { NoteLoc } from '../../api/generated';
 import { receiverName } from './explain';
 import type { Transfer } from './types';
 
@@ -112,7 +113,9 @@ export interface ReviewedReceipt {
 }
 
 export interface ExpectedRevision {
-  sourceChecksum?: string | undefined;
+  /** A detailed read of the exact source line, independent of the imported receipt. */
+  sourceLine?: NoteLoc | undefined;
+  /** Current destination state only. The transfer records no historical destination revision. */
   destinationChecksum?: string | undefined;
 }
 
@@ -194,7 +197,7 @@ export interface ReceiptEvaluation {
     sourceLine: 'matched' | 'mismatch';
     sourceChecksum: 'matched' | 'mismatch' | 'missing-live-revision';
     destination: FieldCheckState;
-    transferId: 'matched' | 'mismatch' | 'not-specified';
+    transferId: 'matched' | 'mismatch' | 'not-specified' | 'opaque';
     task: TaskCheckState;
     actor: 'matched' | 'mismatch' | 'opaque' | 'not-specified';
     receiverOpaque: boolean;
@@ -224,8 +227,7 @@ function unknownKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>)
 
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  return value && value === value.trim() ? value : undefined;
 }
 
 function validIdentity(value: unknown): string | undefined {
@@ -273,7 +275,7 @@ function isSafeNotePath(note: string): boolean {
   for (let i = 0; i < note.length; i += 1) {
     if (note.charCodeAt(i) < 0x20 || note.charCodeAt(i) === 0x7f) return false;
   }
-  return !note.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
+  return !note.split('/').some((seg) => seg === '' || seg.startsWith('.'));
 }
 
 function isPathLikeValue(value: string): boolean {
@@ -473,22 +475,30 @@ function hasHiddenSourceReference(value: unknown, scope: ReadonlySet<string>, de
         }
       }
     }
-    if (key === 'provenance' && isRecord(item) && 'source' in item && item.source !== undefined) {
-      const source = nonEmptyString(item.source);
-      if (source && isPathLikeValue(source)) return true;
+    if (key === 'provenance' && isRecord(item)) {
+      for (const field of [item.source, item.receipt_id]) {
+        if (typeof field === 'string' && isPathLikeValue(field)) return true;
+      }
     }
     if (hasHiddenSourceReference(item, scope, depth + 1)) return true;
   }
   return false;
 }
 
-/**
- * Returns the source note checksum known from live records for this transfer.
- * A unique `read-set` edge provides `basis: 'served-revision'` (historically pinned at
- * citation time and eligible to corroborate). A fallback `expectedRevision.sourceChecksum`
- * provides `basis: 'current-note'` (informational comparison only; cannot corroborate a
- * historical citation on its own).
- */
+function lineChecksum({ source }: Transfer, revision?: ExpectedRevision): string | undefined {
+  const line = revision?.sourceLine;
+  if (
+    !line ||
+    line.cut ||
+    line.vault !== source.vault ||
+    line.note !== source.note ||
+    line.line_id !== source.line_id
+  )
+    return undefined;
+  return line.checksum;
+}
+
+/** A read-set pins the served note. A current line alone only gives a comparison. */
 export function liveSourceChecksum(
   transfer: Transfer,
   expectedRevision?: ExpectedRevision,
@@ -508,7 +518,7 @@ export function liveSourceChecksum(
     if (checksum) return { checksum, basis: 'served-revision' };
   }
   if (served.size > 1) return undefined;
-  const fallback = nonEmptyString(expectedRevision?.sourceChecksum);
+  const fallback = lineChecksum(transfer, expectedRevision);
   return fallback ? { checksum: fallback, basis: 'current-note' } : undefined;
 }
 
@@ -549,11 +559,11 @@ function parseReceiptObject(
   if (extraTop.length > 0) {
     return {
       ok: false,
-      message: `Receipt contains unsupported top-level fields: ${extraTop.join(', ')}.`,
+      message: 'Receipt contains unsupported top-level fields.',
     };
   }
 
-  const task = nonEmptyString(parsed.task);
+  const task = typeof parsed.task === 'string' ? parsed.task.trim() : undefined;
   if (!task) return { ok: false, message: 'Receipt requires a non-empty "task" string.' };
 
   let transfer_id: string | undefined;
@@ -571,7 +581,7 @@ function parseReceiptObject(
   if (extraCitation.length > 0) {
     return {
       ok: false,
-      message: `Citation contains unsupported fields: ${extraCitation.join(', ')}.`,
+      message: 'Citation contains unsupported fields.',
     };
   }
   const vault = nonEmptyString(parsed.citation.vault);
@@ -602,7 +612,7 @@ function parseReceiptObject(
     if (extraDest.length > 0) {
       return {
         ok: false,
-        message: `Destination citation contains unsupported fields: ${extraDest.join(', ')}.`,
+        message: 'Destination citation contains unsupported fields.',
       };
     }
     const dv = nonEmptyString(parsed.citation.destination.vault);
@@ -634,7 +644,7 @@ function parseReceiptObject(
   if (extraProv.length > 0) {
     return {
       ok: false,
-      message: `Provenance contains unsupported fields: ${extraProv.join(', ')}.`,
+      message: 'Provenance contains unsupported fields.',
     };
   }
   const reviewed_by = validIdentity(parsed.provenance.reviewed_by);
@@ -650,8 +660,8 @@ function parseReceiptObject(
   let receipt_id: string | undefined;
   if (parsed.provenance.receipt_id !== undefined) {
     receipt_id = nonEmptyString(parsed.provenance.receipt_id);
-    if (!receipt_id) {
-      return { ok: false, message: 'Optional "provenance.receipt_id" must be a non-empty string.' };
+    if (!receipt_id || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(receipt_id)) {
+      return { ok: false, message: 'Optional "provenance.receipt_id" must be a plain identifier.' };
     }
   }
 
@@ -664,7 +674,7 @@ function parseReceiptObject(
     if (extraRep.length > 0) {
       return {
         ok: false,
-        message: `Reported action contains unsupported fields: ${extraRep.join(', ')}.`,
+        message: 'Reported action contains unsupported fields.',
       };
     }
     const actor = validIdentity(parsed.reported_action.actor);
@@ -690,7 +700,7 @@ function parseReceiptObject(
     if (extraCheck.length > 0) {
       return {
         ok: false,
-        message: `Independent check contains unsupported fields: ${extraCheck.join(', ')}.`,
+        message: 'Independent check contains unsupported fields.',
       };
     }
     const checker = validIdentity(parsed.independent_check.checker);
@@ -732,7 +742,7 @@ function parseReceiptObject(
     if (extraContra.length > 0) {
       return {
         ok: false,
-        message: `Contradictory outcome contains unsupported fields: ${extraContra.join(', ')}.`,
+        message: 'Contradictory outcome contains unsupported fields.',
       };
     }
     const observer = validIdentity(parsed.contradictory_outcome.observer);
@@ -762,7 +772,7 @@ function parseReceiptObject(
       if (extraRef.length > 0) {
         return {
           ok: false,
-          message: `Reference contains unsupported fields: ${extraRef.join(', ')}.`,
+          message: 'Reference contains unsupported fields.',
         };
       }
       const rv = nonEmptyString(entry.vault);
@@ -816,7 +826,7 @@ function parseReceiptObject(
  */
 export function inspectReceipt(rawJson: string, context: ReceiptContext): ReceiptInspectionResult {
   const { transfer, readable, expectedTask, expectedRevision } = context;
-  const scope = new Set(readable.map((v) => v.trim()).filter((v) => v.length > 0));
+  const scope = new Set(readable);
 
   if (
     !scope.has(transfer.source.vault) ||
@@ -922,6 +932,11 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     mismatches.push(
       `Source revision mismatch: receipt checksum ${receipt.citation.checksum} does not match visible transfer revision ${expectedSource.checksum}.`,
     );
+  } else if (lineChecksum(transfer, expectedRevision) !== expectedSource.checksum) {
+    sourceChecksum = 'missing-live-revision';
+    missingContext.push(
+      'The note was served, but the visible records do not establish that this line was in that revision.',
+    );
   } else {
     sourceChecksum = 'matched';
   }
@@ -946,12 +961,12 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
       if (!liveDestChecksum) {
         destination = 'missing-live-revision';
         missingContext.push(
-          'Destination note checksum is unavailable in live records; destination revision cannot be corroborated.',
+          'Current destination checksum unavailable. A historical destination revision cannot be checked.',
         );
       } else if (dest.checksum !== liveDestChecksum) {
         destination = 'mismatch';
         mismatches.push(
-          `Destination revision mismatch: receipt checksum ${dest.checksum} does not match visible destination revision ${liveDestChecksum}.`,
+          `Current destination mismatch: receipt checksum ${dest.checksum} differs from the loaded destination note ${liveDestChecksum}.`,
         );
       } else {
         destination = 'matched';
@@ -961,9 +976,14 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     }
   }
 
-  let transferId: 'matched' | 'mismatch' | 'not-specified' = 'not-specified';
+  const confirmedReceiver = receiverName(transfer);
+  const receiverOpaque = !confirmedReceiver;
+  // Transfer IDs embed the actor. Even an equality check would reveal an opaque receiver.
+  let transferId: ReceiptEvaluation['checks']['transferId'] = 'not-specified';
   if (receipt.transfer_id !== undefined) {
-    if (receipt.transfer_id === transfer.id) {
+    if (receiverOpaque) {
+      transferId = 'opaque';
+    } else if (receipt.transfer_id === transfer.id) {
       transferId = 'matched';
     } else {
       transferId = 'mismatch';
@@ -983,8 +1003,12 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     task = 'matched';
   }
 
-  const confirmedReceiver = receiverName(transfer);
-  const receiverOpaque = !confirmedReceiver;
+  // The last identity is the actor before alias resolution. Earlier identities include
+  // the person the agent worked for.
+  const matchesReceiver = (identity: string) =>
+    !receiverOpaque &&
+    (sameActor(identity, transfer.receiver.actor) ||
+      sameActor(identity, transfer.receiver.chain.at(-1) ?? ''));
   if (receiverOpaque) {
     missingContext.push(
       'Transfer receiver is unconfirmed in live records; external receipts cannot be corroborated against an unknown receiver.',
@@ -1002,7 +1026,7 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     const rep = receipt.reported_action;
     if (receiverOpaque) {
       actor = 'opaque';
-    } else if (sameActor(rep.actor, transfer.receiver.actor)) {
+    } else if (matchesReceiver(rep.actor)) {
       actor = 'matched';
     } else {
       actor = 'mismatch';
@@ -1023,7 +1047,7 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
   // Never compare user-controlled identities against an opaque receiver; doing so would
   // create an oracle for the hidden receiver identity.
   const isSelfAttesting = (identity: string): boolean =>
-    (!receiverOpaque && sameActor(identity, transfer.receiver.actor)) ||
+    matchesReceiver(identity) ||
     (receipt.reported_action !== undefined && sameActor(identity, receipt.reported_action.actor));
 
   const selfReviewed = isSelfAttesting(receipt.provenance.reviewed_by);

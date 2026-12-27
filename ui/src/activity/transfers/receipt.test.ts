@@ -11,6 +11,10 @@ import {
 import type { Transfer } from './types';
 
 const TASK = 'Rehearse the rollback with the engineer on call';
+const sourceLine = HANDOFF.reads
+  ?.flatMap((read) => read.lines ?? [])
+  .find(({ loc }) => loc.line_id === IDS.rehearse)?.loc;
+const expectedRevision = { sourceLine };
 
 function handoffCitation(): Transfer {
   const transfer = classifyTransfers(HANDOFF).transfers.find(
@@ -76,6 +80,79 @@ function makeReceipt(
 }
 
 describe('inspectReceipt', () => {
+  it('requires the cited line to be visible at the served revision, even with a matching note read', () => {
+    const original = handoffCitation();
+    const transfer: Transfer = {
+      ...original,
+      strength: 'named-after-note',
+      support: original.support.filter((s) => s.kind !== 'read'),
+    };
+    const raw = JSON.stringify(makeReceipt(transfer));
+    if (!sourceLine) throw new Error('Expected a detailed source line');
+    for (const line of [
+      undefined,
+      { ...sourceLine, checksum: 'sha256:' + 'a'.repeat(64) },
+      { ...sourceLine, line_id: IDS.thursday },
+      { ...sourceLine, note: LOG },
+      { ...sourceLine, cut: true as const },
+    ]) {
+      expect(
+        inspectReceipt(raw, {
+          transfer,
+          readable: [VAULT],
+          expectedTask: TASK,
+          expectedRevision: { sourceLine: line },
+        }),
+      ).toMatchObject({ verdict: 'unverified-missing-context' });
+    }
+  });
+
+  it('recognizes the recorded and canonical names of an aliased receiver', () => {
+    const transfer = handoffCitation();
+    const old = 'agent:old-name';
+    transfer.receiver = { ...transfer.receiver, chain: ['person:alice', old] };
+    const inspect = (receipt: ReviewedReceipt) =>
+      inspectReceipt(JSON.stringify(receipt), {
+        transfer,
+        readable: [VAULT],
+        expectedTask: TASK,
+        expectedRevision,
+      });
+    const receipt = makeReceipt(transfer);
+    if (!receipt.independent_check || !receipt.reported_action)
+      throw new Error('Expected complete receipt');
+    receipt.independent_check.checker = old;
+    expect(inspect(receipt)).toMatchObject({
+      verdict: 'self-attested',
+      independentCheck: { state: 'self-attested' },
+    });
+    receipt.independent_check.checker = 'person:reviewer';
+    receipt.provenance.reviewed_by = old;
+    expect(inspect(receipt)).toMatchObject({
+      verdict: 'self-attested',
+      provenance: { selfReviewed: true },
+    });
+    receipt.provenance.reviewed_by = 'person:alice';
+    receipt.reported_action.actor = old;
+    expect(inspect(receipt)).toMatchObject({ verdict: 'corroborated' });
+  });
+
+  it('does not trim citation fields to make them match', () => {
+    const transfer = handoffCitation();
+    for (const field of ['vault', 'note', 'line_id', 'checksum'] as const) {
+      const receipt = makeReceipt(transfer);
+      receipt.citation[field] = ' ' + receipt.citation[field] + '\n';
+      expect(
+        inspectReceipt(JSON.stringify(receipt), {
+          transfer,
+          readable: [VAULT],
+          expectedTask: TASK,
+          expectedRevision,
+        }).status,
+      ).not.toBe('evaluated');
+    }
+  });
+
   it('corroborates locally when exact citation revision, task, and independent check match', () => {
     const transfer = handoffCitation();
     const receipt = makeReceipt(transfer);
@@ -83,6 +160,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT, 'org'],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(result.status).toBe('evaluated');
     if (result.status !== 'evaluated') return;
@@ -129,6 +207,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(negResult.status).toBe('evaluated');
     if (negResult.status !== 'evaluated') return;
@@ -164,6 +243,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(result.status).toBe('evaluated');
     if (result.status !== 'evaluated') return;
@@ -198,6 +278,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(result.status).toBe('evaluated');
     if (result.status !== 'evaluated') return;
@@ -223,6 +304,7 @@ describe('inspectReceipt', () => {
         transfer,
         readable: [VAULT],
         expectedTask: TASK,
+        expectedRevision,
       });
       expect(evaluated.status).toBe('evaluated');
       if (evaluated.status === 'evaluated') {
@@ -247,6 +329,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(result.status).toBe('evaluated');
     if (result.status !== 'evaluated') return;
@@ -310,7 +393,11 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
-      expectedRevision: { sourceChecksum: revisionB.checksum },
+      expectedRevision: {
+        sourceLine: noReadSet.reads
+          ?.flatMap((r) => r.lines ?? [])
+          .find((l) => l.loc.line_id === IDS.rehearse)?.loc,
+      },
     });
     expect(result.status).toBe('evaluated');
     if (result.status !== 'evaluated') return;
@@ -331,6 +418,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(missing.status).toBe('evaluated');
     if (missing.status !== 'evaluated') return;
@@ -352,6 +440,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(negative.status).toBe('evaluated');
     if (negative.status !== 'evaluated') return;
@@ -376,6 +465,7 @@ describe('inspectReceipt', () => {
         transfer,
         readable: [VAULT],
         expectedTask: TASK,
+        expectedRevision,
       });
       expect(result.status).toBe('evaluated');
       if (result.status !== 'evaluated') return;
@@ -401,6 +491,7 @@ describe('inspectReceipt', () => {
         transfer,
         readable: [VAULT],
         expectedTask: TASK,
+        expectedRevision,
       });
       expect(reviewedResult.status).toBe('evaluated');
       if (reviewedResult.status !== 'evaluated') return;
@@ -421,6 +512,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(rLine.status).toBe('evaluated');
     if (rLine.status === 'evaluated') {
@@ -434,6 +526,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(rChecksum.status).toBe('evaluated');
     if (rChecksum.status === 'evaluated') {
@@ -447,6 +540,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(rDest.status).toBe('evaluated');
     if (rDest.status === 'evaluated') {
@@ -459,6 +553,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(rTask.status).toBe('evaluated');
     if (rTask.status === 'evaluated') {
@@ -510,6 +605,7 @@ describe('inspectReceipt', () => {
       transfer: handoffCitation(),
       readable: [VAULT],
       expectedTask: '   ',
+      expectedRevision,
     });
     expect(noTask.status).toBe('evaluated');
     if (noTask.status === 'evaluated') {
@@ -524,6 +620,15 @@ describe('inspectReceipt', () => {
       ),
     ).transfers[0];
     if (!opaque) throw new Error('Expected opaque read transfer');
+    for (const transfer_id of [opaque.id, 'a different guess']) {
+      expect(
+        inspectReceipt(JSON.stringify({ ...receipt, transfer_id }), {
+          transfer: opaque,
+          readable: [VAULT],
+          expectedTask: TASK,
+        }),
+      ).toMatchObject({ verdict: 'unverified-missing-context', checks: { transferId: 'opaque' } });
+    }
     const guessMatch = inspectReceipt(
       JSON.stringify({
         ...receipt,
@@ -537,7 +642,7 @@ describe('inspectReceipt', () => {
         transfer: opaque,
         readable: [VAULT],
         expectedTask: TASK,
-        expectedRevision: { sourceChecksum: receipt.citation.checksum },
+        expectedRevision,
       },
     );
     const guessMiss = inspectReceipt(
@@ -553,7 +658,7 @@ describe('inspectReceipt', () => {
         transfer: opaque,
         readable: [VAULT],
         expectedTask: TASK,
-        expectedRevision: { sourceChecksum: receipt.citation.checksum },
+        expectedRevision,
       },
     );
     expect(guessMatch.status).toBe('evaluated');
@@ -604,14 +709,18 @@ describe('inspectReceipt', () => {
       hiddenVaultCitation,
       hiddenRef,
       hiddenPath,
+      { ...base, references: [{ vault: VAULT, note: 'notes/.private/log.md' }] },
       traversalPath,
       pathLikeOrigin,
+      { ...base, provenance: { ...base.provenance, receipt_id: 'sources/private-interview.md' } },
+      { ...base, provenance: { ...base.provenance, receipt_id: 'https://example.test/secret' } },
       pathLikeRefLineId,
     ]) {
       const result = inspectReceipt(JSON.stringify(candidate), {
         transfer,
         readable: [VAULT],
         expectedTask: TASK,
+        expectedRevision,
       });
       expect(result.status).toBe('rejected');
       if (result.status === 'rejected') {
@@ -627,6 +736,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: ['org'],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(outOfScopeViewer.status).toBe('rejected');
   });
@@ -746,6 +856,7 @@ describe('inspectReceipt', () => {
         transfer,
         readable: [VAULT],
         expectedTask: TASK,
+        expectedRevision,
       });
       expect(result.status).toBe('invalid');
     }
@@ -765,6 +876,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
+      expectedRevision,
     });
     expect(result.status).toBe('evaluated');
     if (result.status === 'evaluated') {
@@ -783,7 +895,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
-      expectedRevision: { destinationChecksum: 'sha256:' + 'c'.repeat(64) },
+      expectedRevision: { sourceLine, destinationChecksum: 'sha256:' + 'c'.repeat(64) },
     });
     expect(mismatched.status).toBe('evaluated');
     if (mismatched.status === 'evaluated') {
@@ -795,7 +907,7 @@ describe('inspectReceipt', () => {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
-      expectedRevision: { destinationChecksum: 'sha256:' + 'b'.repeat(64) },
+      expectedRevision: { sourceLine, destinationChecksum: 'sha256:' + 'b'.repeat(64) },
     });
     expect(matched.status).toBe('evaluated');
     if (matched.status === 'evaluated') {

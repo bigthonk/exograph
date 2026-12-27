@@ -97,10 +97,14 @@ receipt.
 
 - **Exact citation revision and task.** The source `vault`, `note`, `line_id`, and `checksum`
   must match the visible transfer, along with `destination` and `transfer_id` when supplied,
-  and `task` must match the entered expected task. Only a historically recorded `read-set`
-  revision can corroborate the cited revision; when no `read-set` edge is present, any current
-  note checksum is shown for comparison only and the receipt remains unverified. Missing live
-  revisions or blank expected tasks stay unverified.
+  and `task` must match the entered expected task. The recorded `read-set` pins a served
+  note revision. A detailed read must also show the exact source line at that checksum.
+  A later append can leave only a newer copy available. In that case the original revision
+  stays unverified, even when the receipt agrees with the served checksum. A current note
+  alone or a blank expected task also leaves the receipt unverified.
+- **Destination.** The optional destination checksum compares the receipt to the currently
+  loaded destination note. An unrelated append can cause a mismatch. This check cannot
+  establish the destination revision at the time of the handoff.
 - **Provenance and separate evidence.** The panel displays `reviewed_by`, `reviewed_at`,
   `source` (an origin label, never a file path or URL), and optional `receipt_id` as a local
   import, and keeps **Reported action (self-report)**, **Independent check**, and
@@ -112,9 +116,9 @@ receipt.
   object keys, invalid calendar dates, invisible formatting characters in identities, or
   unknown fields are rejected. A self-report alone stays unverified (**Missing independent
   check**, distinct from a failing check). If `independent_check.checker` or
-  `provenance.reviewed_by` matches the reporting actor or confirmed transfer receiver, the
-  overall verdict stays unverified (**Self-attestation**) regardless of the reported check
-  outcome.
+  `provenance.reviewed_by` matches the reporting actor or confirmed transfer receiver
+  (including the actor recorded before alias resolution), the overall verdict stays
+  unverified (**Self-attestation**) regardless of the reported check outcome.
 - **Missing data vs. negative result vs. contradiction.** Omitting `independent_check` or
   recording `inconclusive` is shown as missing/undetermined data. Recording `outcome: "failed"`
   is shown as a **Negative result** without fabricating a contradiction when the action itself
@@ -124,11 +128,11 @@ receipt.
   purely in browser memory (up to 64 KB UTF-8) with no network calls, uploads, or storage. It
   never elevates the row’s **Strongest evidence** stage or changes live transfer counts or
   metrics. Unauthorized transfers render no transfer metadata and fail closed. Any receipt
-  referencing a vault outside the current viewer’s readable scope — or a `sources/`, path-like,
-  or URL value in citations, references, or `provenance.source` — is rejected without echoing
-  hidden details. Switching viewers, losing vault access, changing the transfer, receiver
-  confirmation state, or revision, or closing the row clears all local receipt state
-  immediately.
+  referencing a vault outside the current viewer’s readable scope is rejected without echoing
+  hidden details. Structured note references cannot contain hidden directories, `sources/`
+  paths, traversal, absolute paths or URLs. Origins and receipt IDs must be plain labels.
+  Changing the viewer, readable vaults, transfer, receiver or revision clears the inspector.
+  Hiding the receipt or closing the row also clears it.
 
 ### Limitations of local receipt inspection
 
@@ -136,7 +140,11 @@ receipt.
   cryptographically signed or verified by the server; corroboration here means only that the
   pasted JSON matches the visible transfer revision, expected task, and independence rules.
 - Transfers with an opaque trace-only receiver (**Unknown receiver**) or without a recorded
-  note checksum cannot be corroborated locally.
+  revision containing the cited line cannot be corroborated locally. Transfer IDs are never
+  compared for an unknown receiver because they include the receiver’s name.
+- A matching receipt cannot authenticate a checker or verify a claim outside the visible
+  records. Review the original evidence separately. Task names, summaries and criteria are
+  plain text. The inspector does not follow links or discover references embedded in prose.
 - Receipts do not prove that an unrecorded edit happened outside Exograph, and a receipt that
   matches a superseded source line still carries the live replacement warning.
 

@@ -98,12 +98,15 @@ function EvaluatedResult({ evaluation }: { evaluation: ReceiptEvaluation }) {
             {checks.sourceChecksum === 'matched'
               ? `Matched · ${receipt.citation.checksum}`
               : checks.sourceChecksum === 'missing-live-revision'
-                ? `Unverified (missing live checksum) · receipt has ${receipt.citation.checksum}`
+                ? `Unverified (missing historical revision for this line) · receipt has ${receipt.citation.checksum}`
                 : `Mismatch · receipt has ${receipt.citation.checksum}`}
           </dd>
           {checks.destination !== 'not-specified' && (
             <>
-              <dt className="font-medium text-fg-muted">Destination citation</dt>
+              <dt className="font-medium text-fg-muted">
+                Destination citation
+                {receipt.citation.destination?.checksum && ' (current note checksum only)'}
+              </dt>
               <dd>
                 {checks.destination === 'matched'
                   ? 'Matched'
@@ -142,7 +145,10 @@ function EvaluatedResult({ evaluation }: { evaluation: ReceiptEvaluation }) {
         <h5 className="font-semibold text-fg">Receipt provenance</h5>
         <dl className="grid gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr]">
           <dt className="font-medium text-fg-muted">Trust</dt>
-          <dd>Local import · Unverified by Exograph server (live stage and counts unchanged)</dd>
+          <dd>
+            Local import · Exograph can compare the records, but cannot authenticate the reviewer or
+            verify the reported outcome. Live stages and counts are unchanged.
+          </dd>
           <dt className="font-medium text-fg-muted">Reviewed by</dt>
           <dd>
             {provenance.reviewed_by}
@@ -276,7 +282,8 @@ function InspectorBody({
         variant="secondary"
         aria-expanded={open}
         onClick={() => {
-          setOpen((was) => !was);
+          if (open) onClear();
+          setOpen(!open);
         }}
       >
         {open ? 'Hide reviewed receipt' : 'Inspect reviewed receipt'}
@@ -333,6 +340,7 @@ function InspectorBody({
             <input
               id={taskId}
               type="text"
+              spellCheck={false}
               className={INPUT}
               value={taskInput}
               placeholder="Rehearse the rollback with the engineer on call"
@@ -352,6 +360,7 @@ function InspectorBody({
               id={jsonId}
               rows={6}
               spellCheck={false}
+              autoComplete="off"
               className={`${INPUT} font-mono text-mono`}
               value={raw}
               placeholder='{"schema":"exograph-review-receipt/1", ...}'
@@ -433,7 +442,7 @@ export function ReceiptInspector({
     sessionKey = 'standalone';
   }
 
-  const scope = new Set(effectiveReadable.map((v) => v.trim()).filter((v) => v.length > 0));
+  const scope = new Set(effectiveReadable);
   const authorized =
     scope.has(transfer.source.vault) &&
     (!transfer.destination || scope.has(transfer.destination.vault));
@@ -449,22 +458,12 @@ export function ReceiptInspector({
     );
   }
 
-  const expectedSource = liveSourceChecksum(transfer, expectedRevision);
+  // All inputs to evaluation participate, including the evidence basis and recorded aliases.
   const resetKey = JSON.stringify([
     sessionKey,
     effectiveReadable,
-    transfer.id,
-    transfer.receiver.actor,
-    transfer.receiver.kind ?? null,
-    transfer.source.vault,
-    transfer.source.note,
-    transfer.source.line_id,
-    transfer.source.replaced,
-    transfer.destination?.vault ?? null,
-    transfer.destination?.note ?? null,
-    transfer.destination?.line_id ?? null,
-    expectedSource?.checksum ?? null,
-    expectedRevision?.destinationChecksum ?? null,
+    transfer,
+    expectedRevision,
     expectedTask ?? null,
     contextKey ?? null,
   ]);

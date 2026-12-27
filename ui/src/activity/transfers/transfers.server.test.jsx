@@ -161,6 +161,15 @@ describe.skipIf(BIN === '')('against a real server', () => {
     );
     await first.close();
 
+    // Capture the exact line before the later append. The current copy alone cannot
+    // establish which lines existed in the served revision.
+    const earlierViewer = await viewer('alice');
+    const before = await earlierViewer.call('read', {
+      vault: VAULT,
+      note: LAUNCH,
+      verbosity: 'detailed',
+    });
+    const sourceLine = before.lines.find((line) => line.loc.line_id === task).loc;
     const second = await connect('second', 'two');
     const { loc } = await second.call('read', { vault: VAULT, note: LAUNCH });
     const [done, other] = await second.write(
@@ -261,10 +270,24 @@ describe.skipIf(BIN === '')('against a real server', () => {
         at: '2026-12-03T10:30:00Z',
       },
     };
+    expect(sourceLine.checksum).toBe(loc.checksum);
+    const currentLine = latestLaunch.lines.find((line) => line.loc.line_id === task).loc;
+    expect(
+      inspectReceipt(JSON.stringify(baseReceipt), {
+        transfer: citation,
+        readable: input.readable,
+        expectedTask: 'Rehearse the rollback',
+        expectedRevision: { sourceLine: currentLine },
+      }),
+    ).toMatchObject({
+      verdict: 'unverified-missing-context',
+      independentCheck: { state: 'negative' },
+    });
     const failing = inspectReceipt(JSON.stringify(baseReceipt), {
       transfer: citation,
       readable: input.readable,
       expectedTask: 'Rehearse the rollback',
+      expectedRevision: { sourceLine },
     });
     expect(failing.status).toBe('evaluated');
     expect(failing.verdict).toBe('negative');
@@ -276,7 +299,12 @@ describe.skipIf(BIN === '')('against a real server', () => {
         ...baseReceipt,
         citation: { ...baseReceipt.citation, checksum: latestLaunch.loc.checksum },
       }),
-      { transfer: citation, readable: input.readable, expectedTask: 'Rehearse the rollback' },
+      {
+        transfer: citation,
+        readable: input.readable,
+        expectedTask: 'Rehearse the rollback',
+        expectedRevision: { sourceLine },
+      },
     );
     expect(mismatched.status).toBe('evaluated');
     expect(mismatched.verdict).toBe('mismatch');
@@ -290,7 +318,12 @@ describe.skipIf(BIN === '')('against a real server', () => {
           outcome: 'passed',
         },
       }),
-      { transfer: citation, readable: input.readable, expectedTask: 'Rehearse the rollback' },
+      {
+        transfer: citation,
+        readable: input.readable,
+        expectedTask: 'Rehearse the rollback',
+        expectedRevision: { sourceLine },
+      },
     );
     expect(selfAttested.status).toBe('evaluated');
     expect(selfAttested.verdict).toBe('self-attested');

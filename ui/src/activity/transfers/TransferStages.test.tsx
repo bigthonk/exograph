@@ -18,6 +18,12 @@ import { liveSourceChecksum, RECEIPT_SCHEMA, type ReviewedReceipt } from './rece
 import { ReceiptInspector } from './ReceiptInspector';
 import { TransferStages } from './TransferStages';
 
+const handoffRevision = {
+  sourceLine: HANDOFF.reads
+    ?.flatMap((r) => r.lines ?? [])
+    .find((l) => l.loc.line_id === IDS.rehearse)?.loc,
+};
+
 const source = {
   id: IDS.rehearse,
   by: FIRST_AGENT,
@@ -355,7 +361,14 @@ it('rejects mismatched revisions, self-attestation, and hidden source references
   const task = 'Rehearse the rollback with the engineer on call';
 
   const user = userEvent.setup();
-  render(<ReceiptInspector transfer={transfer} readable={[VAULT]} expectedTask={task} />);
+  render(
+    <ReceiptInspector
+      transfer={transfer}
+      readable={[VAULT]}
+      expectedTask={task}
+      expectedRevision={handoffRevision}
+    />,
+  );
   await user.click(screen.getByRole('button', { name: /Inspect reviewed receipt/ }));
   const inspector = screen.getByRole('region', { name: 'Reviewed receipt inspection' });
   const jsonField = within(inspector).getByLabelText('Reviewed receipt JSON');
@@ -418,6 +431,57 @@ it('rejects mismatched revisions, self-attestation, and hidden source references
   expect(within(inspector).queryByRole('region', { name: 'Receipt inspection result' })).toBeNull();
 });
 
+it('clears a mounted inspector when the revision basis or only the viewer changes', async () => {
+  const data = story([source, { ...citation, served: [LAUNCH] }]);
+  const [transfer] = classifyTransfers(data).transfers;
+  const sourceLine = data.reads
+    ?.flatMap((r) => r.lines ?? [])
+    .find((l) => l.loc.line_id === source.id)?.loc;
+  if (!transfer || !sourceLine) throw new Error('Expected citation and line');
+  const currentOnly = {
+    ...transfer,
+    support: transfer.support.filter((s) => s.kind !== 'read-set'),
+  };
+  const view = (row: typeof transfer, actor = 'person:alice') =>
+    signedIn(<ReceiptInspector transfer={row} expectedRevision={{ sourceLine }} />, {
+      session: {
+        ...ALICE,
+        caller: { ...ALICE.caller, actor, chain: [actor] },
+        vaults: { read: [VAULT], write: [] },
+      },
+    });
+  const { rerender } = render(view(transfer));
+  const user = userEvent.setup();
+  const openEmpty = async () => {
+    await user.click(screen.getByRole('button', { name: /Inspect reviewed receipt/ }));
+    expect(screen.getByLabelText('Expected task')).toHaveValue('');
+    expect(screen.getByLabelText('Reviewed receipt JSON')).toHaveValue('');
+    expect(screen.queryByRole('region', { name: 'Receipt inspection result' })).toBeNull();
+  };
+  const inspect = async () => {
+    const receipt = receiptFor(sourceLine.checksum);
+    if (receipt.independent_check) {
+      receipt.independent_check.outcome = 'passed';
+      delete receipt.independent_check.summary;
+    }
+    await user.type(screen.getByLabelText('Expected task'), source.text);
+    await user.click(screen.getByLabelText('Reviewed receipt JSON'));
+    await user.paste(JSON.stringify(receipt));
+    await user.click(screen.getByRole('button', { name: 'Inspect receipt' }));
+    return screen.getByRole('region', { name: 'Receipt inspection result' });
+  };
+  await openEmpty();
+  expect(await inspect()).toHaveTextContent('Corroborated locally');
+  rerender(view(currentOnly));
+  await openEmpty();
+  expect(await inspect()).toHaveTextContent('missing historical revision');
+  rerender(view(transfer));
+  await openEmpty();
+  expect(await inspect()).toHaveTextContent('Corroborated locally');
+  rerender(view(transfer, 'person:bob'));
+  await openEmpty();
+});
+
 it('clears local receipt state on switched viewers and context changes', async () => {
   const data = story([source, { ...citation, served: [LAUNCH] }]);
   const checksum = sourceChecksumOf(data);
@@ -453,7 +517,12 @@ it('clears local receipt state on switched viewers and context changes', async (
   if (!firstChecksum) throw new Error('Expected first checksum');
 
   const standalone = render(
-    <ReceiptInspector transfer={first} readable={[VAULT, 'org']} expectedTask={source.text} />,
+    <ReceiptInspector
+      transfer={first}
+      readable={[VAULT, 'org']}
+      expectedTask={source.text}
+      expectedRevision={handoffRevision}
+    />,
   );
   await user.click(standalone.getByRole('button', { name: /Inspect reviewed receipt/ }));
   const standaloneJson = standalone.getByLabelText('Reviewed receipt JSON');
@@ -463,7 +532,12 @@ it('clears local receipt state on switched viewers and context changes', async (
   expect(standalone.container).toHaveTextContent('Staging restore failed on a migration lock.');
 
   standalone.rerender(
-    <ReceiptInspector transfer={second} readable={[VAULT, 'org']} expectedTask={source.text} />,
+    <ReceiptInspector
+      transfer={second}
+      readable={[VAULT, 'org']}
+      expectedTask={source.text}
+      expectedRevision={handoffRevision}
+    />,
   );
   expect(standalone.container).not.toHaveTextContent('Staging restore failed on a migration lock.');
   expect(standalone.queryByRole('region', { name: 'Reviewed receipt inspection' })).toBeNull();
@@ -488,7 +562,12 @@ it('clears local receipt state on switched viewers and context changes', async (
 
   // Same transfer ID transitioning from confirmed to opaque receiver clears prior evaluation.
   standalone.rerender(
-    <ReceiptInspector transfer={first} readable={[VAULT, 'org']} expectedTask={source.text} />,
+    <ReceiptInspector
+      transfer={first}
+      readable={[VAULT, 'org']}
+      expectedTask={source.text}
+      expectedRevision={handoffRevision}
+    />,
   );
   await user.click(standalone.getByRole('button', { name: /Inspect reviewed receipt/ }));
   const confirmedJson = standalone.getByLabelText('Reviewed receipt JSON');
@@ -515,6 +594,7 @@ it('clears local receipt state on switched viewers and context changes', async (
   standalone.rerender(
     <ReceiptInspector
       transfer={opaqueSameId}
+      expectedRevision={handoffRevision}
       readable={[VAULT, 'org']}
       expectedTask={source.text}
     />,
