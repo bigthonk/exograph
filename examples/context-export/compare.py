@@ -16,6 +16,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 import context_export as ce
+import exchange
 
 
 class Withheld(ce.ExportError):
@@ -27,7 +28,7 @@ class LocalRead:
 
     def __init__(self, args):
         self.replay = ce.Replay(ce.RESPONSES) if args.replay else None
-        self.who = args.who
+        self.who = self.replay.who if self.replay else " > ".join([*args.chain, args.who])
         self.command = [args.binary, "call", "--root", args.root, "--as", args.who]
         for identity in args.chain:
             self.command += ["--for", identity]
@@ -124,8 +125,8 @@ def status(item, current, selection, same_revision, recipient):
     return "unverifiable"
 
 
-def compare(args, data):
-    note = ce.read_note(LocalRead(args), args.note, args.vault)
+def compare(args, data, client):
+    note = ce.read_note(client, args.note, args.vault)
     if (ce.location(note) != data["location"]
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", note.checksum)):
         raise ValueError
@@ -139,30 +140,33 @@ def compare(args, data):
         current.setdefault(ce.digest(line.text.encode()), []).append(line)
     selection = ce.Selection(note, args.on)
     original = Counter(item["hash"] for item in data["items"])
-    return ["unverifiable" if original[item["hash"]] > 1 else
-            status(item, current, selection, note.checksum == data["revision"], args.recipient)
-            for item in data["items"]]
+    results = ["unverifiable" if original[item["hash"]] > 1 else
+               status(item, current, selection, note.checksum == data["revision"], args.recipient)
+               for item in data["items"]]
+    return results, current, selection
 
 
-def recipient_report(args, results):
+def entry_ids(approved, count):
     # Bind positions to the approved pair. Neither current content nor raw
     # line numbers, names or hashes go into the report or refresh request.
+    return [hashlib.sha256(f"context-export:item:{approved}:{i}".encode()).hexdigest()[:24]
+            for i in range(count)]
+
+
+def recipient_report(args, results, entries, key):
     states = {"verified": "verified", "withheld": "withheld", "outdated": "outdated",
               "replaced": "outdated", "withdrawn": "outdated"}
-    rows = {}
-    for index, result in enumerate(results):
-        key = f"context-export:item:{args.approved}:{index}"
-        item_id = hashlib.sha256(key.encode()).hexdigest()[:24]
-        rows[item_id] = states.get(result, "missing_confirmation")
+    rows = {entry: states.get(result, "missing_confirmation") for entry, result in zip(entries, results)}
     if args.refresh:
         requested = set(args.refresh)
         if len(requested) != len(args.refresh) or any(
-                key not in rows or rows[key] == "verified" for key in requested):
+                entry not in rows or rows[entry] == "verified" for entry in requested):
             print("Invalid refresh selection")
             return 2
-        text = "".join(f"refresh {key}\n" for key in rows if key in requested)
+        selected = [entry for entry in rows if entry in requested]
+        text = exchange.request(key, args.approved, selected)
     else:
-        text = "".join(f"{key} {state}\n" for key, state in rows.items())
+        text = "".join(f"{entry} {state}\n" for entry, state in rows.items())
     print("PREVIEW")
     print(text, end="")
     if args.out is not None:
@@ -195,6 +199,8 @@ def main(argv=None):
     parser.add_argument("--recipient", action="store_true", help="preview an ID-only evidence report")
     parser.add_argument("--refresh", action="append", metavar="ID",
                         help="preview a request for this unverified item instead (repeatable)")
+    parser.add_argument("--exchange", metavar="FILE", help="private invitation from exchange.py")
+    parser.add_argument("--resolve", metavar="FILE", help="consume a return and preview repairs locally")
     parser.add_argument("--out", metavar="FILE", help="ask before writing the recipient preview")
     parser.add_argument("--on", type=ce.day_of, default=datetime.date.today().isoformat())
     source = parser.add_mutually_exclusive_group(required=True)
@@ -207,6 +213,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (args.refresh or args.out is not None) and not args.recipient:
         parser.error("--refresh and --out require --recipient")
+    if args.resolve is not None and (args.recipient or not args.exchange):
+        parser.error("--resolve needs --exchange and the sender's scope")
+    if args.exchange is not None and not (args.refresh or args.resolve):
+        parser.error("--exchange needs --refresh or --resolve")
     if args.replay and (args.who or args.chain):
         parser.error("the replay has a fixed caller")
     if not args.replay and not (args.root and args.who):
@@ -216,16 +226,42 @@ def main(argv=None):
     except (OSError, ValueError, LookupError, TypeError, RecursionError):
         print("Packet unverifiable")
         return 2
+    entries = entry_ids(args.approved, len(data["items"]))
+    key, indices = None, []
+    if args.exchange is not None:
+        try:
+            token = read_file(args.exchange, exchange.INVITE_SIZE)
+            key = exchange.invitation_key(token, args.approved)
+            if args.resolve:
+                raw = read_file(args.resolve, len(exchange.request(key, args.approved, entries)))
+                indices = exchange.consume(key, args.approved, raw, entries)
+        except (OSError, RuntimeError, ValueError):
+            print("Invalid or spent request")
+            return 2
     try:
-        results = compare(args, data)
+        client = LocalRead(args)
+        results, current, selection = compare(args, data, client)
+        if args.resolve:
+            print("Local only. Nothing sent. The recipient must check each new pair afresh.")
+            complete = True
+            for i in indices:
+                item = data["items"][i]
+                print(entries[i], "L%d" % item["line"], results[i])
+                if not exchange.preview(item, results[i], current, selection, client.who):
+                    print("No safe single-item preview. Review locally.")
+                    complete = False
+            return 0 if complete else 2
     except Withheld:
         results = ["withheld" if args.recipient else "unverifiable"] * len(data["items"])
     except (ce.ExportError, OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError,
             AttributeError, RecursionError):
         # Never include diagnostics from a scoped read in either report.
         results = ["unverifiable"] * len(data["items"])
+    if args.resolve:
+        print("Cannot verify locally")
+        return 2
     if args.recipient:
-        return recipient_report(args, results)
+        return recipient_report(args, results, entries, key)
     for item, result in zip(data["items"], results):
         print("L%d %s" % (item["line"], result))
     if "unverifiable" in results:

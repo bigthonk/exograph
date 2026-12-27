@@ -181,6 +181,86 @@ withheld or missing confirmation. A request succeeds with 0. Cancellation
 returns 1 and a bad packet, invalid selection or write failure returns 2.
 An exported report can therefore exist with exit status 1 or 2.
 
+## Return a request for one exchange
+
+For a return the sender can check, start with the approved pair above. The
+sender makes a **new invitation per recipient and packet** in a private
+directory. Keep the original and give a copy to the intended recipient
+through a confidential, authenticated channel. Keep the trusted pair digest
+separately as before.
+
+```sh
+python3 -B examples/context-export/exchange.py --approved "$APPROVED" --out invite
+```
+
+As the recipient, run the `--recipient` report above. Pick an ID that needs
+confirmation. The following command repeats the scoped check before showing
+the return. Repeat `--refresh` to include several IDs in this one request.
+Omit `--out` for a dry run. Type `export` to write, then give the sender
+**only request.txt**. The request contains the selected IDs in copy order
+and one opaque authentication tag. The sender can infer which items you
+asked about. They get no results, reasons, paths, identities or new text.
+
+```sh
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --exchange invite --refresh "$ITEM" --out request.txt
+```
+
+Back in the issuing home, choose your own current root and caller. Use
+**your retained invitation** for this recipient, never one from a return.
+
+```sh
+python3 -B examples/context-export/compare.py --root "$ROOT" --as person:mira \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --exchange invite --resolve request.txt
+```
+
+The sender sees the original line number and comparison for each requested
+ID, plus a **private local preview** per claim where possible. Each preview
+contains the Markdown and manifest for just the current line or its single
+direct stated correction. If the line disappeared, the match is ambiguous,
+the default budget is too small or `--decision` would include another item,
+review the note yourself. Exit 2 means at least one preview was unavailable
+or the command failed. Exit 0 means all previews were made. Neither establishes
+that evidence is available to the recipient. A missing read tells you nothing
+about why it failed or whether the claim is false.
+
+Nothing sends or writes a reply. A preview can include new words, names and
+source locations. Check redistribution rights again. To make a new pair,
+set `LINE` and `NEW` from **one** preview's `--decision` and digest, and use
+the same caller and date. Another change or a different copy day will fail
+approval. The exporter supports only one `--for`, so skip this step for
+longer chains. Never shorten a chain to make a copy.
+
+```sh
+python3 -B examples/context-export/context_export.py --root "$ROOT" --as person:mira \
+  Tern --decision "$LINE" --manifest --approve "$NEW" --out revised.md
+```
+
+Share separately only if permitted. The recipient must run `--recipient`
+again on the revised pair with the new trusted digest and current access.
+No check follows a source to compare its contents.
+
+To try a correction offline, make the original Tern pair with
+`--replay --on 2026-11-11 --decision af4ef2ae67c7 --manifest` and save
+its digest. Make the invitation as above. In both recipient commands,
+the sender's `--resolve` and the revised export, replace `--root "$ROOT"
+--as person:...` with `--replay --on 2026-12-01`. The load test now shows
+as outdated. Request its ID to preview the rehearsal that replaced it.
+
+The invitation holds a random secret and the pair digest. HMAC-SHA256 binds
+the exact request to both. Anyone with the invitation and packet can request
+any original item. The tag cannot prove who ran the check or what they saw,
+and grants no vault access. A plain `--refresh` list cannot be resolved this
+way. The sender keeps one empty pending file per invitation under
+`~/.context-export/`. A valid return consumes it before reading, even if the
+read fails. A replay, different exchange, changed pair or forged entry fails
+before lookup. Keep this directory private and local. On POSIX the tools
+require it to belong to you with no group or other access. Restoring or cloning
+pending state can enable reuse. Discard retired invitations and clear the
+directory once all invitations have been retired.
+
 ## What is copied
 
 One note, read whole at one revision with `read`, and nothing it links to. A line is
@@ -332,6 +412,10 @@ times before and after each comparison. Offline cases also alter a reference and
 Markdown itself. The recipient test also changes a decision, removes a question
 and a cited source, and compares the same IDs after access is revoked and the
 note is deleted. It checks the entire report against the allowed output format.
+The repair test takes access away between checks, removes a source, exchanges
+one request, changes the decision and approves a new pair separately.
+It checks the new pair before and after restoring access. Offline tests also try
+forgeries, a second invitation, a different packet and repeated returns.
 
 The tests find what a copy must hold in the fixture's files, by counting lines and
 hashing them, and read every copy back through `reader.py`, which shares no code with
