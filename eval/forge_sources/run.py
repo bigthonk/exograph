@@ -4,7 +4,7 @@
     python3 eval/forge_sources/run.py [--binary rattle/rust/target/debug/exograph]
                                       [--tools target/debug/examples] [--out report.json] [--keep DIR]
 
-Python standard library and git. No model, no network, no account: the forge is two files
+Python standard library and git. No model, no network, no account: the forge is three files
 in `fixture/`, the repository a `git fast-import` stream beside them. README.md has the
 story and what the result does not show.
 
@@ -25,7 +25,11 @@ main branch is first put where it was on that day, and then:
 5. a further process asks for the lines of each category, the source files that hold a
    phrase and whether the mirror has a commit, and these are compared with the case.
 
-After the last reading the index is deleted and rebuilt and the engineer must get the same
+After the last reading a fork with colliding thread numbers is imported into a second
+team vault. Two readers with different access resolve the same references. A join by
+number alone must produce wrong attributions for both an issue and a pull request.
+
+The index is deleted and rebuilt and the engineers must get the same
 answers; the answers given after the first reading must be wrong by the last one's key
 wherever the case says they changed; what the forge dropped must still be in the vault;
 each fact of the rationale is looked for in the commit messages and diffs of the mirror,
@@ -417,6 +421,35 @@ def compare_with_git(mirror, case, out):
     return problems, rows
 
 
+def number_only(answer, threads):
+    """Broken control: keep the real citation, join it to every project with this number."""
+    number = answer["affects"].rsplit("/", 1)[1]
+    return [dict(answer, affects=t) for t in threads if t.rsplit("/", 1)[1] == number]
+
+
+def ask_identity(binary, root, case, exports, dispatch):
+    readers, controls = {}, {}
+    for person in ("sam", "lee"):
+        task = {**case["reader"], "as": "person:" + person, "identity": case["identity"]["questions"]}
+        out = engineer_process(binary, root, task)
+        if out["violations"]:
+            raise RuntimeError("identity: %s" % out["violations"])
+        got = out["identity"]
+        want = expected.identities(case, exports, dispatch, person)
+        if got != want:
+            raise RuntimeError("identity (%s): %s" % (person, differences(want, got)))
+        readers[person] = out
+        if person == "sam":
+            for key in ("link", "copy"):
+                joined = number_only(got["answers"][key], got["threads"])
+                right = want["answers"][key]
+                if len(joined) != 2 or right not in joined:
+                    raise RuntimeError("identity: expected a real match and a same-number decoy for " + key)
+                wrong, = [claim for claim in joined if claim != right]
+                controls[key] = {"claim": wrong, "rejected": differences(right, wrong)[0]}
+    return readers, controls
+
+
 def run(binary, tools, work):
     """The report. What stops the run halfway is a problem like any other, and what was
     found before it stays in the report."""
@@ -494,8 +527,25 @@ def score_case(binary, tools, work, case, exports, report):
             "kinds": out["kinds"]["counts"], "engineer": out})
 
     last = len(case["stages"]) - 1
+    identity = case["identity"]
+    with open(os.path.join(HERE, "fixture", identity["export"]), encoding="utf-8") as f:
+        dispatch = json.load(f)
+    other = vault_of(root, identity)
+    os.makedirs(other)
+    for attempt in range(2):
+        found, added, manifests, _ = refresh(tools, case, dispatch, os.path.join(work, "dispatch-%d" % attempt), other)
+        problems += ["dispatch: " + p for p in found]
+        if attempt and (added or manifests):
+            problems.append("dispatch: the repeat copy added files")
+    sync(binary, root)
+    readers, controls = ask_identity(binary, root, case, exports, dispatch)
+    report["identity"] = readers
+    report["number_only"] = controls
+
     rebuild(binary, root)
-    same = without_sizes(ask(binary, root, case)) == without_sizes(outs[last])
+    replay, _ = ask_identity(binary, root, case, exports, dispatch)
+    same = (without_sizes(ask(binary, root, case)) == without_sizes(outs[last])
+            and without_sizes(replay) == without_sizes(readers))
     if not same:
         problems.append("the answers after deleting and rebuilding the index are not the same")
 
@@ -542,8 +592,15 @@ def show(result):
             for l in r["lines"] or ["(unknown)"]:
                 print("        %s" % (l if len(l) < 150 else l[:147] + "..."))
             for c in r["cites"]:
-                print("          cites %s" % c.split("/", 5)[-1])
+                print("          cites %s" % c)
         print("  lines by category: %s" % ", ".join("%s %d" % kv for kv in sorted(stage["kinds"].items())))
+    for person, out in result.get("identity", {}).items():
+        print("identity as %s (%d visible revisions):" % (person, len(out["identity"]["visible"])))
+        for key, a in out["identity"]["answers"].items():
+            print("  %s: %s" % (key, a["origin"]["note"] + " affects " + a["affects"]
+                                 if "origin" in a else a["status"]))
+    for key, control in result.get("number_only", {}).items():
+        print("  rejected number-only join for %s: %s" % (key, control["rejected"]))
     if "facts" in result:
         print("the rationale, linked and from Git alone (%s after rebuilding the index):" % (
             "the same answers" if result["same_after_rebuild"] else "DIFFERENT ANSWERS"))

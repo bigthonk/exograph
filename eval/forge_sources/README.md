@@ -7,8 +7,8 @@ find out what was rejected and why, from the exact comment as it stood, and tell
 proposals from what was decided? And how much of that could she get from Git alone?
 
 This evaluation asks the real server. No model, no network, no account, a few seconds.
-The forge is two JSON files, the repository a `git fast-import` stream, and the people, the
-company and the code are made up.
+The forge is three JSON files for two projects. The Git comparison uses one
+`git fast-import` stream. The people, the company and the code are made up.
 
 ```sh
 python3 eval/forge_sources/forge_test.py      # checks the evaluation itself, no binary needed
@@ -60,7 +60,43 @@ commits never reach it. Then:
    of each category, for the files and commits that hold a phrase, and whether the mirror
    has a commit. These are the checks of the sections below.
 
-After the last reading the index is deleted and rebuilt, and the answers must be the same.
+After the last reading the run imports a second project and checks attribution across
+both projects. It then deletes and rebuilds the index. All answers must stay the same.
+
+## Which project did the reviewer mean?
+
+Run the commands above. For the exact evidence, add `--out report.json` to `run.py`.
+The `result.identity` section contains each reader's calls, visible revisions and answers.
+The `result.number_only` section shows the deliberately wrong claims and why they failed.
+
+[`dispatch.json`](fixture/dispatch.json) is an export of a fork. Like webhooks it has
+issue 12 and pull request 14. Its reviewer copied Mara's comment before she corrected it.
+Can a reader identify the source and the affected project separately?
+
+| Probe | Where the statement was made | What it affects |
+|---|---|---|
+| Cross-repository link | Dispatch issue 12, comment 2101 | Webhooks issue 12. Dispatch issue 12 concerns labels. |
+| Transfer | Dispatch issue 16, before the move | Webhooks issue 18. The transfer event and the links in both directions must agree. |
+| Copied review | Webhooks PR 14, comment 3001 at 09:40 | Webhooks PR 14. Dispatch PR 14 quotes the earlier wording, even though the 10:12 correction is also visible. |
+
+Sam can read both team vaults. Lee can read only dispatch. Each gets the same six
+references from `case.json` in a fresh process. [The reader](identity.py) uses only
+sources returned by that person's search and read calls. It never opens a URL. The key
+checks the complete set of visible files, including vault, forge, owner, repository,
+thread kind and number, item, revision and checksum. It also checks the affected
+thread's full URL. Joining on number alone keeps the exact citation but also matches
+dispatch for both 12 and 14. The run must reject both extra claims.
+
+Lee gets `unavailable` on all three rows, even with the quote in hand. Both readers
+get the same result for missing issue 99. Missing evidence says nothing about whether a
+claim is false. Both withhold attribution as `ambiguous` for a bare `#14` and a comment
+that says only `Affects #12`. A failed or incomplete search fails the run.
+
+This is a scripted check of explicit links in these exports. It recognises the fixture's
+`Affects`, `Transferred to`, `Transferred from` and `Copied from` lines. A copy requires
+one matching wording at the linked review comment. The check cannot authenticate a
+forge, infer a transfer from prose, or decide whether the projects share a policy.
+The combined report includes both readers' evidence. Use only these synthetic inputs.
 
 ## What an answer cites
 
@@ -112,7 +148,7 @@ not the pull request's text, and no proposal line is ever changed into it.
 | | Must hold |
 |---|---|
 | The same export again | No file added, changed or touched; the linker writes no line |
-| The next export | Only the new wordings are added: 8 files. The 7 from before keep their bytes and time stamps |
+| The next webhooks export | Only the 9 new files are added, including issue 18. The 7 from before keep their bytes and time stamps |
 | A phrase from one wording, and each phrase of the table below | `search` finds it in exactly the files that hold it, by path, however often its export was copied |
 | The note | Holds no line twice, stamps apart |
 
@@ -173,7 +209,7 @@ Git gives the outcome, its code and the pull request's number. With the number I
 forge, if it is still there and she may read it. She would find the comment as it is now,
 the description as rewritten, and no trace of the deleted comment.
 
-This is one invented repository, and the table follows from how it was written. Its commit
+This comparison covers only webhooks, and the table follows from how it was written. Its commit
 messages say what was done and not why, which is common and not universal. A team that
 writes the reasons into its commits has them in Git. The comparison shows what is lost
 when they are only in the review, not how often that is.
@@ -189,6 +225,10 @@ never change" means, and for the deleted comment it is a problem. The run lists 
 do about it.
 
 ## Why the expected answers are independent
+
+For Sam and Lee, `expected.identities` builds the list of visible revisions from the
+exports and the two readers' expected access. It names the original items and the
+affected threads independently of how the reader follows a link.
 
 `expected.py` uses neither the renderer nor the linker, no search result, and no id that
 `note_append` returned. It predicts each line's bytes from the case and the contract
@@ -226,7 +266,7 @@ expects of Git is what `git` finds.
   recorded. If the day changes between the run and its control, the control's correction
   points at another id, and five lines are found twice instead of six. The run then fails
   and says so; run it again.
-- **One small repository.** Rate limits, paging, large threads, attachments and renamed
+- **Two small projects.** Rate limits, paging, large threads, attachments and renamed
   repositories are not here.
 
 Calls and response bytes are printed per question. They are measured, not judged: the
