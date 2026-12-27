@@ -143,6 +143,62 @@ reviewers, detect a mislabeled judgment or prove either explanation.
 The candidate is for discussion only. No dispatch, result handling,
 decision changes or automatic permission follow from it.
 
+## Export a reviewed inspection
+
+After checking the proposal above, repeat the same command with
+`--export-request`. Use the same reader, acting parents, choices, budget
+and reviewed mapping. The command repeats both reads on the synced root.
+It never accepts a saved candidate as evidence of current access.
+
+```sh
+python3 -IB examples/gap-priority/priority.py --binary "$EXOGRAPH" \
+  --root "$ROOT" --as person:reader \
+  --choice 10 'org:choices.md#^af50a56044bb' South divert \
+  --choice 9 'org:choices.md#^0181e616415c' Birch neither \
+  --budget 2 --export-request < examples/gap-priority/eval/review.json
+```
+
+Exit 0 prints just the [v1 request](https://github.com/bigthonk/exograph/issues/915).
+Keep it within the same audience. Check the revisions and procedure again
+before sharing. The request contains data only. The command creates no work,
+approval or result. The [local importer](../investigations/#import-the-exploration-sample)
+accepts only the published retry sample and rejects this inspection.
+No executor is assumed to support `gap_direct_replay`.
+
+- `question` gives the measurement and instructions. Its last line is JSON
+  with the selected intervention, replacements by hypothesis, failed runs,
+  unchanged controls, cost and budget ceiling in the reviewer's units.
+  `max_attempts` is one. A separate operator must check and enforce both
+  bounds. A depth result cannot clear a sailing.
+- `hypotheses` holds two JSON strings, yes then no, naming each cause and
+  its full prediction. Each `outcome_rules` key is one complete run-to-result
+  object encoded with Python's `json.dumps(value, sort_keys=True, separators=(",", ":"))`.
+  Only an exact match supports or refutes the **first** hypothesis.
+  Missing, extra or conflicting readings and failed controls leave it open.
+- `decision_refs` pin the selected decision lines. `evidence_refs` pin the
+  question line and each failed or control receipt (`#L` and its line number).
+  Each reference ends in `@sha256:` and the whole note's digest. Even an
+  unrelated edit in that note changes the revision. The ID hashes the other
+  eight fields using the same JSON encoding. Reordering choices, review
+  lists or object keys leaves the request unchanged.
+
+Exit 1 prints a reason on stderr and no request. Missing or inaccessible
+evidence and stale reviews can all give `incomplete`. Clearance remains
+with a person. Identical predictions cannot supply two outcome rules.
+Only direct substitutions are supported. Changing an upstream input or
+substituting an output needs a separate producer protocol. Nothing falls
+back to another test if the chosen one cannot be exported. Invalid CLI
+arguments or malformed reviews exit 2.
+
+The export follows the [Factory v1 parser](https://github.com/bigthonk/factory/blob/abee1fec82703ed3291e06c45ba3edeb677eab83/integrations/exograph/investigations/request.py)
+limits of 100 characters per observation key, 1,000 per question or
+hypothesis, 32 references per list, 256 characters per reference and
+64 KiB per file. It refuses oversized values without truncation.
+To include that parser in the tests above, set `FACTORY_ROOT` to a
+trusted checkout of Factory at that revision. The ordinary tests pin the
+digest of the exact bytes Factory accepted, use the local exploration
+history reader and check the retry importer's refusal.
+
 ## How the ranking works
 
 Each `--choice` takes a priority (1–100, higher first), decision reference,
