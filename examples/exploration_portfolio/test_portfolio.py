@@ -40,6 +40,157 @@ class Portfolio(unittest.TestCase):
     def plan(self, budget=5):
         return portfolio.compare(self.report, self.allowed, budget)
 
+    def test_saved_plan_after_permission_withdrawal_and_restoration(self):
+        with tempfile.TemporaryDirectory() as home:
+            saved = Path(home) / "plan.json"
+            saved.write_text(json.dumps(self.plan()))
+            path = Path(home) / "current.json"
+
+            def review():
+                path.write_text(json.dumps(self.allowed))
+                result = subprocess.run(
+                    [sys.executable, "-IB", str(HERE / "portfolio.py"),
+                     "--saved", str(saved), str(ALLOWED), str(path)],
+                    input=json.dumps(self.report), capture_output=True, text=True, cwd=home,
+                    env={"HOME": home, "PATH": os.environ["PATH"]})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sorted(os.listdir(home)), ["current.json", "plan.json"])
+                return json.loads(result.stdout)
+
+            restart = self.allowed[self.ids["restart"]]
+            restart.clear()
+            answer = review()
+            self.assertEqual(answer["budget"], 5)
+            self.assertEqual(answer["portfolio"]["covered"], ["rename", RETRY])
+            self.assertEqual(answer["portfolio"]["cost"], 5)
+            change = answer["comparison"]
+            self.assertEqual(change["lost"], ["restart"])
+            self.assertEqual(change["removed_permissions"], [
+                dict(test="restart", option="persist", authorization="lab-A")])
+            self.assertEqual(change["independent"], {"restart": []})
+            self.assertEqual([m["readings"] for m in change["retained"]],
+                             [[["rename", "index"]], [[RETRY, "count"]]])
+
+            restart["persist"] = dict(self.restart, authorization="restart-only")
+            answer = review()
+            self.assertEqual(answer["portfolio"]["cost"], 4)
+            self.assertEqual(answer["portfolio"]["remaining"], {"rename": "budget trade-off"})
+            self.assertEqual(answer["comparison"]["lost"], ["rename"])
+            self.assertEqual(answer["comparison"]["independent"]["restart"], [
+                dict(option="persist", authorization="restart-only", cost=2, fits_alone=True)])
+
+            restart["persist"] = self.restart
+            restored = review()
+            self.assertEqual(restored["portfolio"], json.loads(saved.read_text())["portfolio"])
+            self.assertEqual(restored["comparison"]["lost"], [])
+            self.assertEqual(restored["comparison"]["removed_permissions"], [])
+
+    def test_permission_changes_against_exhaustive_runs(self):
+        # Enumerate concrete replays independently of the planner's grouping and search.
+        def oracle(runs, budget):
+            choices = []
+            for mask in product((False, True), repeat=len(runs)):
+                cost = sum(price for (price, _), take in zip(runs, mask) if take)
+                if cost <= budget:
+                    readings = [tests for (_, tests), take in zip(runs, mask) if take]
+                    covered = sorted(test for group in readings for test in group)
+                    choices.append((-len(covered), cost, len(readings), covered))
+            return min(choices)
+
+        for index, storage, solo in product((1, 2, 3), repeat=3):
+            self.allowed[self.ids["rename"]]["index"]["cost"] = index
+            self.retry["count"]["cost"] = self.restart["cost"] = storage
+            for budget in range(9):
+                saved = self.plan(budget)
+                for grant in ("none", "private", "shared"):
+                    now = deepcopy(self.allowed)
+                    runs = [(index, ["rename"])]
+                    if grant == "shared":
+                        runs.append((storage, ["restart", RETRY]))
+                    else:
+                        now[self.ids["restart"]] = {}
+                        if grant == "private":
+                            now[self.ids["restart"]]["solo"] = dict(
+                                self.restart, authorization="restart-only", cost=solo)
+                            runs.append((solo, ["restart"]))
+                        runs.append((storage, [RETRY]))
+                    answer = portfolio.replan(self.report, now, saved, self.allowed)
+                    plan = answer["portfolio"]
+                    actual = (-len(plan["covered"]), plan["cost"],
+                              len(plan["measurements"]), plan["covered"])
+                    self.assertEqual(actual, oracle(runs, budget))
+                    lost = set(saved["portfolio"]["covered"]) - set(plan["covered"])
+                    self.assertEqual(answer["comparison"]["lost"], sorted(lost))
+
+    def test_only_exact_runs_retained_and_only_current_alternatives(self):
+        saved = self.plan()
+        now = deepcopy(self.allowed)
+        retry = now[self.ids[RETRY]]
+        retry["renamed"] = retry.pop("count")
+        answer = portfolio.replan(self.report, now, saved, self.allowed)
+        self.assertEqual(answer["comparison"]["removed_permissions"], [])
+        self.assertEqual(sum(r["cost"] for r in answer["comparison"]["retained"]), 5)
+        retry["renamed"].update(premises={"fixture": "new"}, cost=6)
+        change = portfolio.replan(self.report, now, saved, self.allowed)["comparison"]
+        self.assertEqual(change["lost"], [RETRY])
+        self.assertEqual(change["independent"][RETRY], [
+            dict(option="renamed", authorization="lab-A", cost=6, fits_alone=False)])
+        self.assertEqual(change["retained"][1]["readings"], [["restart", "persist"]])
+        now[self.ids["rename"]]["index"]["replace"] = {"writer-v1": "other"}
+        change = portfolio.replan(self.report, now, saved, self.allowed)["comparison"]
+        self.assertEqual([r["operation"] for r in change["retained"]], ["storage-v1"])
+
+    def test_saved_snapshot_checks_the_grants_and_budget_even_when_selection_matches(self):
+        saved = self.plan()
+        other = deepcopy(self.allowed)
+        for options in other.values():
+            for option in options.values():
+                option["authorization"] = "different"
+        self.assertEqual(saved["portfolio"], portfolio.compare(self.report, other, 5)["portfolio"])
+        with self.assertRaises(ValueError):
+            portfolio.replan(self.report, self.allowed, saved, other)
+        with self.assertRaises(ValueError):
+            portfolio.replan(self.report, self.allowed, dict(saved, budget=6), self.allowed)
+        self.allowed["unrelated"] = {"withheld": {}}
+        self.allowed[self.ids["rename"]].clear()
+        original = json.loads(ALLOWED.read_text())
+        original["unrelated"] = {"withheld": {}}
+        change = portfolio.replan(self.report, self.allowed, saved, original)["comparison"]
+        self.assertTrue(change["snapshot_checked"])
+        self.assertEqual(change["lost"], ["rename"])
+        self.assertEqual(len(change["retained"]), 1)
+        self.assertEqual(change["retained"][0]["cost"], 2)
+        self.assertEqual(len(change["retained"][0]["readings"]), 2)
+        del saved["snapshot_id"]
+        legacy = portfolio.replan(self.report, self.allowed, saved, original)["comparison"]
+        self.assertEqual(legacy, dict(change, snapshot_checked=False))
+
+    def test_no_loss_claim_on_incomplete_data_or_changed_scope(self):
+        saved = self.plan()
+        missing = deepcopy(self.allowed)
+        del missing[self.ids["restart"]]
+        partial = deepcopy(self.allowed)
+        partial[self.ids[RETRY]]["count"]["predict"].popitem()
+        for snapshot in (missing, partial):
+            for old, new in ((self.allowed, snapshot), (snapshot, self.allowed)):
+                answer = portfolio.replan(self.report, new, saved, old)
+                self.assertEqual(answer["status"], "incomplete")
+                self.assertNotIn("comparison", answer)
+        saved["portfolio"]["cost"] = 0
+        with self.assertRaises(ValueError):
+            portfolio.replan(self.report, self.allowed, saved, self.allowed)
+        saved = self.plan()
+        data = sample()
+        data["policy"]["projects"].remove("Loft")
+        data["readable_refs"] = [r for r in data["readable_refs"] if r not in ("c1", "c2")]
+        narrower = explore.propose(data)
+        self.allowed[self.ids["rename"]] = {"withheld": {}}
+        for report in (narrower, {"coverage": "incomplete"}):
+            answer = portfolio.replan(report, {}, saved, self.allowed)
+            self.assertEqual(answer["status"], "incomplete")
+            self.assertEqual(set(answer), {"status", "reason"})
+            self.assertNotIn("rename", json.dumps(answer))
+
     def test_five_credits(self):
         report = explore.propose(sample())
         self.assertEqual(len(report["candidates"]), 3)
