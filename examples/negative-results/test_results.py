@@ -192,6 +192,43 @@ class Handoff(unittest.TestCase):
         self.assertTrue(a["corrections"][1]["by_original_writer"])
         self.assertEqual(other, b)
 
+    def test_an_unlogged_copy_cannot_block_the_writers_correction(self):
+        correction = self.withdrawal(self.save(RUN))
+        observation, = self.call("preview", correction)["note_append"]["observations"]
+        note = self.vault / results.NOTE
+        text = note.read_text()
+        # Copy the author's stamp without a corresponding write log entry.
+        run, = [s for s in text.splitlines() if s.startswith("- [experiment-v1]")]
+        stamp = run.split(" #stated ", 1)[1].replace(SOURCE, CALIBRATION)
+        copy = f"- [contradiction] {observation['text']} #stated {stamp}"
+        note.write_text(text.replace(run, run + "\n" + copy))
+        self.sync()
+        self.assertEqual(self.lookup()["runs"][0]["assessment"], "disputed")
+        self.save(correction)
+        self.assertEqual(self.lookup()["runs"][0]["assessment"], "invalidated")
+        self.assertIn("already recorded", self.call("preview", correction, error=True))
+
+    def test_superseded_correction_and_target(self):
+        run = self.save(RUN)
+        correction = self.withdrawal(run)
+        review = self.save(correction)
+        note = self.vault / results.NOTE
+
+        def supersede(receipt):
+            pointer = f"[[{results.NOTE}#^{receipt['line_id']}]]"
+            with note.open("a") as f:
+                f.write(f"- [supersedes] Recheck {pointer} #stated src:[[{SOURCE}]]\n")
+            self.sync()
+
+        supersede(review)
+        row, = self.lookup()["runs"]
+        self.assertEqual(row["assessment"], "unknown")
+        self.assertFalse(row["corrections"][0]["verified"])
+        supersede(run)
+        self.assertEqual(self.lookup()["status"], "unknown")
+        message = self.call("preview", dict(correction, reason="New evidence"), error=True)
+        self.assertIn("one current measurement", message)
+
     def test_correction_evidence_and_visibility(self):
         correction = self.withdrawal(self.save(RUN))
         token = self.call("preview", correction)["confirmation"]

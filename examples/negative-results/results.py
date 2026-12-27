@@ -108,7 +108,7 @@ def draft(session, vault, note, data):
         category = RELATIONS[data["verdict"]]
         text = f"{REVIEW} {text} {pointer(data)}"
         for line in note["lines"]:
-            if (line["author"]["actor"] == session.chain[-1]
+            if (recorded_actor(line) == session.chain[-1]
                     and line["text"].strip().startswith(f"- [{category}] {text} #stated ")):
                 raise Stop("Correction already recorded at " + line["loc"]["line_id"])
     if len(text) > 2000:
@@ -151,12 +151,17 @@ def decode(line, *, correction=False):
     return obj, pins
 
 
-def author_of_record(line):
+def recorded_actor(line):
     author = line["author"]
     actor = author["actor"]
-    if (author["origin"] == "record" and line.get("write_id")
-            and author["kind"] == "human" and actor.startswith("person:")
-            and author["chain"] == [actor]):
+    if author["origin"] == "record" and line.get("write_id") and author["chain"] == [actor]:
+        return actor
+    return None
+
+
+def author_of_record(line):
+    actor = recorded_actor(line)
+    if actor and actor.startswith("person:") and line["author"]["kind"] == "human":
         return actor
     return None
 
