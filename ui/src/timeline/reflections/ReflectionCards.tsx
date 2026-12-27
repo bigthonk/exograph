@@ -25,6 +25,7 @@ import {
 } from '../../provenance';
 import { isNamed, locatorText, rangeText as periodText } from '../../provenance/plain';
 import { compareValue, dayCount, daysBetween, rangeText, recording, span } from '../model';
+import { conditionsOf } from './model';
 import type {
   Aside,
   AsideWhy,
@@ -172,15 +173,18 @@ function Line({
   entry,
   label,
   period,
+  measurement = false,
   children,
 }: {
   entry: Entry;
   label: string;
   /** Given for a prediction: its range is what it is about, not when it applies. */
   period?: Period;
+  measurement?: boolean;
   children?: ReactNode;
 }) {
   const { line } = entry;
+  const conditions = measurement || period !== undefined ? conditionsOf(entry) : undefined;
   return (
     <div className={SIDE}>
       <h4 className={LABEL}>{label}</h4>
@@ -203,6 +207,13 @@ function Line({
         </p>
       ) : null}
       <Facts>
+        {conditions && (
+          <>
+            <Fact term="Operation">{conditions.operation ?? <Unknown>Unknown</Unknown>}</Fact>
+            <Fact term="Scope">{conditions.scope ?? <Unknown>Unknown</Unknown>}</Fact>
+            <Fact term="Revision">{conditions.revision ?? <Unknown>Unknown</Unknown>}</Fact>
+          </>
+        )}
         {period === undefined ? (
           <Fact term="Effective">
             <Effective entry={entry} />
@@ -428,7 +439,7 @@ function earlyText(period: Period): string {
 function OutcomeLine({ outcome, period }: { outcome: Outcome; period: Period }) {
   const { entry, verdict } = outcome;
   return (
-    <Line entry={entry} label="Outcome">
+    <Line entry={entry} label="Outcome" measurement>
       <Notes
         notes={[
           verdict === null && 'It gives no verdict: read it beside the prediction.',
@@ -446,10 +457,13 @@ function OutcomeLine({ outcome, period }: { outcome: Outcome; period: Period }) 
   );
 }
 
-const ASIDE: Record<Exclude<AsideWhy, 'not-stated'>, string> = {
+const ASIDE: Record<Exclude<AsideWhy, 'not-stated' | object>, string> = {
   unsupported: 'nothing it is known to cite can be opened',
   undated: 'it has no date',
   future: 'its date is still to come',
+  'recorded-later': 'it was written down after the cutoff',
+  'recording-unknown': 'its stamp does not show that it was written down by the cutoff',
+  'conditions-unknown': 'some measurement conditions are unknown',
   before: 'it is dated before the prediction was made',
   'no-order': 'the prediction has no date to hold it against',
   replaced: 'it was replaced, and no line that was read stands in its place',
@@ -457,12 +471,14 @@ const ASIDE: Record<Exclude<AsideWhy, 'not-stated'>, string> = {
 
 function Asides({ aside }: { aside: readonly Aside[] }) {
   return aside.map(({ entry, why }) => (
-    <Line key={entry.key} entry={entry} label="Not counted as an outcome">
+    <Line key={entry.key} entry={entry} label="Not counted as an outcome" measurement>
       <p className="text-sm text-fg">
         Not counted:{' '}
         {why === 'not-stated'
           ? `its writer ${MARKED[entry.line.provenance ?? 'none']}`
-          : ASIDE[why]}
+          : typeof why === 'object'
+            ? `different ${why.different.join(', ')}`
+            : ASIDE[why]}
         .
       </p>
     </Line>
@@ -629,6 +645,9 @@ export function ReflectionCards({ reflections, viewer }: ReflectionCardsProps) {
             <Change key={card.key} card={card} viewer={viewer} />
           ))}
         </Section>
+      ) : null}
+      {predictions.length + open.length > 0 ? (
+        <p className="text-md text-fg-muted">Outcome recording cutoff: {today} (inclusive).</p>
       ) : null}
       {predictions.length > 0 ? (
         <Section title="Predictions and outcomes">

@@ -66,9 +66,43 @@ The contract leaves categories open, so this is a convention of these cards:
 - A verdict is read only from the start of the outcome: `fulfilled:`, `partly fulfilled:` (or
   `partially`), `not fulfilled:` or `unclear:`. The cards repeat it and judge nothing. Two that
   differ are said to disagree.
-- An outcome counts when it is `#stated`, has evidence, and is dated neither after today nor
-  before the prediction. Of a corrected outcome, the line that stands today counts.
+- An outcome needs `#stated`, evidence and a date between the prediction and the cutoff.
+  The stamp and measurement checks below also apply.
 - A prediction may be a `#hunch`: it is shown as marked.
+
+## Check what was measured
+
+In **Atlas → Timelapse**, choose a day with a change and select **Evidence** beside
+the note. The prediction and each result show **Operation**, **Scope** and **Revision**.
+For example, these observation bodies describe a retry and a control. Use the full
+composer to add the categories and bodies, cite the actual evidence, and replace
+the example pointer with the prediction's note title and line id from the Inspector.
+
+```
+[prediction] Retry adds a second line. operation=note_append scope=team/yard revision=v2
+[outcome] not fulfilled: one copy after retry. operation=file_create scope=team/yard revision=v2 for [[Retries#^aaaaaaaaaaaa]]
+```
+
+The control stays under **Not counted as an outcome** with “different operation”.
+The prediction stays open. Add a separate outcome for an actual append test. If
+correcting a mistaken report, replace that outcome and repeat the measured fields
+on the correction. Only the correction's own fields and verdict count once it
+takes effect and has been recorded.
+
+- Use space-separated `operation=`, `scope=` and `revision=` fields in the line's
+  own words. Values compare exactly, including case. Use ASCII letters, digits,
+  underscores, dots, slashes, colons or hyphens. A trailing comma is a separator.
+  Links, citations, code anchors and related wording supply no conditions.
+- A field missing on both sides stays **Unknown** and imposes no test. This keeps
+  existing predictions with no fields readable. A one-sided field, a repeated or
+  invalid value, `unknown`, or a shortened field leaves the comparison unsettled.
+  Other qualifying measurements can still give the prediction a verdict.
+- The **Outcome recording cutoff** is inclusive. Timelapse opens today's evidence
+  even from an earlier day. To check an earlier cutoff with the same reads, pass
+  that day as `today` to `reflect`. A later stamp cannot give a verdict yet, even
+  for an earlier observation. A missing stamp or a month or year spanning the
+  cutoff cannot establish a verdict either. A stamp records what the note says
+  about timing and cannot prove when the vault first held it.
 
 ## Limits
 
