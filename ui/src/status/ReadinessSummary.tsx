@@ -24,6 +24,7 @@ const STATE_TONE: Record<ReadinessState, string> = {
 };
 
 const CATEGORY_LABEL: Record<WarningCategory, string> = {
+  'identity-conflict': 'Identity conflict',
   'missing-observation': 'Missing observation',
   'stale-data': 'Stale data',
   'write-reach': 'Write reach',

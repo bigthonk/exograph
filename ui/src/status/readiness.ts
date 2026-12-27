@@ -9,6 +9,7 @@ export type ReadinessTaskId = 'read-notes' | 'check-code-pins' | 'save-shared-de
 export type ReadinessState = 'ready' | 'caveats' | 'blocked' | 'unconfirmed';
 
 export type WarningCategory =
+  | 'identity-conflict'
   | 'missing-observation'
   | 'stale-data'
   | 'write-reach'
@@ -91,7 +92,7 @@ export function isSharedVault(vault: string): boolean {
 
 /** Human-readable lag duration for non-zero lag in seconds. */
 export function formatLagDuration(seconds: number): string {
-  if (seconds <= 0) return '0 min';
+  if (seconds <= 0) return 'up to date';
   if (seconds < 60) return `${Math.round(seconds)} s`;
   const minutes = Math.round(seconds / 60);
   return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
@@ -137,6 +138,13 @@ function hasSkippedCode(repo: RepoStatus): boolean {
   );
 }
 
+// Detailed status reports file counts once per repository, on its first indexed ref.
+export function missingSkipCounts(repos: readonly RepoStatus[]): Set<string> {
+  const missing = new Set(repos.filter((row) => row.indexed).map((row) => row.repo));
+  for (const row of repos) if (row.skipped) missing.delete(row.repo);
+  return missing;
+}
+
 function uniqueRepos(repos: readonly RepoStatus[]): string[] {
   return [...new Set(repos.map((repo) => repo.repo))];
 }
@@ -174,7 +182,7 @@ function detectIdentityConflict(session: Session, status: StatusResult): Identit
       reasons.push(`session ${sessionLabel} vs status ${statusLabel}`);
       warnings.push({
         id: 'identity-chain-conflict',
-        category: 'stale-data',
+        category: 'identity-conflict',
         field: 'server.chain',
         detail: `The caller identity in status (${statusLabel}) conflicts with the sign-in session (${sessionLabel}). Permissions and counts cannot be attributed until both agree.`,
         nextCheck: 'Reload the page and check You to reconcile the active caller identity.',
@@ -192,7 +200,7 @@ function detectIdentityConflict(session: Session, status: StatusResult): Identit
     );
     warnings.push({
       id: 'identity-trust-conflict',
-      category: 'stale-data',
+      category: 'identity-conflict',
       field: 'server.identity_trust',
       detail: `Identity trust in status (${status.server.identity_trust}) conflicts with the sign-in session (${session.caller.identity_trust}). Readiness is unconfirmed until reconciled.`,
       nextCheck: 'Reload the page and check You to confirm how this connection is authenticated.',
@@ -215,7 +223,7 @@ function detectIdentityConflict(session: Session, status: StatusResult): Identit
       );
       warnings.push({
         id: 'identity-author-conflict',
-        category: 'stale-data',
+        category: 'identity-conflict',
         field: 'author',
         detail: `Write attribution in status (${status.author.actor}, trust ${status.author.identity_trust}) conflicts with the sign-in session (${session.caller.actor}, trust ${session.caller.identity_trust}).`,
         nextCheck: 'Reload the page and verify You before relying on permissions or attribution.',
@@ -484,7 +492,9 @@ function evaluateReadNotes(
         field: 'vault.skipped.oversize',
         detail: `${plural(oversize, 'note exceeds', 'notes exceed')} the 8 MiB limit and ${oversize === 1 ? 'is' : 'are'} left out of search and reads.`,
         nextCheck:
-          'Check Left out under Notes. Ask the vault owner to confirm the file size and intended audience.',
+          session.mode === 'hosted'
+            ? 'Check Left out under Notes. Ask the vault owner to confirm the file size and intended audience.'
+            : 'Check Left out under Notes. If you have access to the local vault, compare the note size with the 8 MiB limit.',
         links: [{ kind: 'section', target: 'status-notes', label: 'Notes' }],
       });
     }
@@ -577,6 +587,7 @@ function evaluateCodePins(
   const uncheckedRefs = repos.filter(isUncheckedRef);
   const laggingRefs = repos.filter(isLaggingRef);
   const skippedCodeRepos = uniqueRepos(repos.filter(hasSkippedCode));
+  const missingSkips = missingSkipCounts(repos);
   const missingRows = uniqueRepos(repos).length < totals.repos;
   const allRefsUnindexed = !missingRows && repos.length > 0 && repos.every(isUnindexedRef);
   const explainedBehindRepos = new Set([...failingRepos, ...uniqueRepos(unindexedRefs)]).size;
@@ -646,23 +657,27 @@ function evaluateCodePins(
       });
     }
 
-    if (
-      laggingRefs.length > 0 ||
-      totals.max_lag_seconds > 0 ||
-      totals.behind > explainedBehindRepos
-    ) {
-      const lagText =
-        totals.max_lag_seconds > 0 ? ` (max lag ${formatLagDuration(totals.max_lag_seconds)})` : '';
-      const behindCount = totals.behind > 0 ? totals.behind : uniqueRepos(laggingRefs).length;
-      const field =
-        totals.behind > 0 || totals.max_lag_seconds > 0
-          ? 'totals.behind, totals.max_lag_seconds'
-          : 'repos[].lag_seconds';
+    // A failed sync raises the aggregate lag to at least the duration of the failure.
+    // When failures coexist with ordinary lag, use the non-failing refs for both figures.
+    const useTotals = failingRepos.length === 0 && explainedBehindRepos === 0;
+    const lagSeconds = useTotals
+      ? totals.max_lag_seconds
+      : laggingRefs.reduce((max, row) => Math.max(max, row.lag_seconds ?? 0), 0);
+    const behindCount = useTotals ? totals.behind : uniqueRepos(laggingRefs).length;
+    if (laggingRefs.length || lagSeconds > 0 || totals.behind > explainedBehindRepos) {
+      const lagText = lagSeconds > 0 ? ` (max lag ${formatLagDuration(lagSeconds)})` : '';
+      const field = useTotals
+        ? 'totals.behind, totals.max_lag_seconds'
+        : 'repos[].lag_seconds, totals.behind';
+      const detail =
+        behindCount > 0
+          ? `${plural(behindCount, 'repository is', 'repositories are')} behind${lagText}. Code pins may resolve against an older commit.`
+          : 'Status reports additional lag without a matching ref. Check the repository details before relying on code pins.';
       warnings.push({
         id: 'code-pins-lagging',
         category: 'stale-data',
         field,
-        detail: `${behindCount.toLocaleString()} of ${plural(totals.repos, 'repository is', 'repositories are')} behind${lagText}. Code pins may resolve against an older commit.`,
+        detail,
         nextCheck:
           session.mode === 'hosted'
             ? 'Check Repositories for lagging refs, wait for the indexer to catch up, and choose Refresh.'
@@ -693,6 +708,18 @@ function evaluateCodePins(
         detail:
           'Detailed status did not include refs for every configured repository. Index coverage is unknown.',
         nextCheck: 'Choose Refresh or run status with verbosity: detailed to inspect each ref.',
+        links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
+      });
+    }
+
+    if (missingSkips.size) {
+      warnings.push({
+        id: 'code-pins-missing-skips',
+        category: 'missing-observation',
+        field: 'repos[].skipped',
+        detail: `Skip counts are unavailable for ${formatList([...missingSkips])}. File coverage is unknown.`,
+        nextCheck:
+          'Check Repositories and refresh. Verify the pinned file directly if you have access.',
         links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
       });
     }

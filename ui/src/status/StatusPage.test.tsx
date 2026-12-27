@@ -354,7 +354,15 @@ describe('the Readiness summary on the Status page', () => {
       write_vaults: ['person/alice', 'team/platform', 'org'],
     },
     totals: { repos: 1, behind: 0, max_lag_seconds: 0 },
-    repos: [{ repo: 'acme/api', ref: 'main', indexed: 'a'.repeat(40), lag_seconds: 0 }],
+    repos: [
+      {
+        repo: 'acme/api',
+        ref: 'main',
+        indexed: 'a'.repeat(40),
+        lag_seconds: 0,
+        skipped: { binary: 0, oversize: 0, not_utf8: 0 },
+      },
+    ],
     vault: {
       notes: 8,
       lines: 90,
@@ -509,6 +517,25 @@ describe('the Readiness summary on the Status page', () => {
     expect(save).toHaveTextContent('No writable team vault');
     expect(save).toHaveTextContent('org only (no team/* vault)');
     expect(within(save).getByRole('link', { name: 'Setup' })).toHaveAttribute('href', '/setup');
+  });
+
+  it('identifies unavailable skip counts in the linked repository row', async () => {
+    show(
+      fakeClient(
+        {
+          status: {
+            ...HEALTHY_TEAM_STATUS,
+            repos: [{ repo: 'acme/api', ref: 'main', indexed: 'b'.repeat(40), lag_seconds: 0 }],
+          },
+        },
+        TEAM_SESSION,
+      ),
+    );
+    const pins = taskPanel(await readinessCard(), 'Checking code pins');
+    expect(pins).toHaveTextContent('repos[].skipped');
+    expect(document.getElementById('status-repositories')).toHaveTextContent(
+      'Skip counts unavailable',
+    );
   });
 
   it('links warnings to the current write reach, skipped code and failed commit counts', async () => {

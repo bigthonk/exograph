@@ -9,7 +9,14 @@ import { Page } from '../components/Page';
 import { ErrorState, LoadingState } from '../components/states';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { NoteSearchCheck } from './NoteSearchCheck';
-import { cutFields, evaluateReadiness, formatLagDuration, sameOrder, sameSet } from './readiness';
+import {
+  cutFields,
+  evaluateReadiness,
+  formatLagDuration,
+  missingSkipCounts,
+  sameOrder,
+  sameSet,
+} from './readiness';
 import { ReadinessSummary } from './ReadinessSummary';
 
 function Card({
@@ -200,6 +207,8 @@ function Repositories({ status }: { status: StatusResult }) {
       </p>
     );
   }
+  const missingSkips = missingSkipCounts(status.repos);
+  const syncFailed = status.repos.some((row) => row.sync_error);
   if (status.repos.length === 0) {
     return (
       <p className="text-md text-fg-muted">
@@ -216,7 +225,7 @@ function Repositories({ status }: { status: StatusResult }) {
       <table className="w-full text-left text-md">
         <caption className="px-4 pb-2 text-left text-sm text-fg-muted">
           {status.totals.repos} configured · {status.totals.behind} behind
-          {status.totals.max_lag_seconds > 0
+          {!syncFailed && status.totals.max_lag_seconds > 0
             ? ` · maximum lag ${formatLagDuration(status.totals.max_lag_seconds)}`
             : null}
           {new Set(status.repos.map((row) => row.repo)).size < status.totals.repos
@@ -243,7 +252,10 @@ function Repositories({ status }: { status: StatusResult }) {
                   <span className="font-mono text-mono text-fg">{repo.repo}</span>
                   {/* The failure is the repository's: said once, on its first ref. */}
                   {repo.sync_error && firstOfRepo ? <SyncFailure error={repo.sync_error} /> : null}
-                  {repo.skipped && firstOfRepo ? <SkippedCode skipped={repo.skipped} /> : null}
+                  {repo.skipped ? <SkippedCode skipped={repo.skipped} /> : null}
+                  {firstOfRepo && missingSkips.has(repo.repo) ? (
+                    <p className="mt-1 text-xs text-fg-muted">Skip counts unavailable</p>
+                  ) : null}
                 </td>
                 <td className="px-3 py-2 font-mono text-mono text-fg-muted">{repo.ref}</td>
                 <td className="px-3 py-2 font-mono text-mono text-fg-muted">
@@ -295,11 +307,19 @@ export default function StatusPage() {
   // A revoked vault must not retain an earlier diagnostic result or remain selectable.
   // The original diagnostic can start from sign-in while the first request is pending.
   // Never fall back to sign-in reach after a status response, even during a retry.
-  const [initial, setInitial] = useState(true);
-  if (initial && !status.loading) setInitial(false);
+  const [retried, setRetried] = useState(false);
+  function retry() {
+    setRetried(true);
+    status.reload();
+  }
   const phraseVaults = liveVaults
     ? session.vaults.read.filter((vault) => liveVaults.vaults.includes(vault))
-    : initial && status.loading && !session.cut && !session.vaults.cut && !session.caller.cut
+    : !retried &&
+        !status.data &&
+        status.loading &&
+        !session.cut &&
+        !session.vaults.cut &&
+        !session.caller.cut
       ? session.vaults.read
       : [];
   const failedCommits = status.data?.vault.failed_commits ?? 0;
@@ -314,7 +334,7 @@ export default function StatusPage() {
           aria-disabled={status.loading || undefined}
           className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
           onClick={() => {
-            if (!status.loading) status.reload();
+            if (!status.loading) retry();
           }}
         >
           Refresh
@@ -323,7 +343,7 @@ export default function StatusPage() {
     >
       {status.error ? (
         <div id="status-error" className="mb-4">
-          <ErrorState error={status.error} onRetry={status.reload} />
+          <ErrorState error={status.error} onRetry={retry} />
         </div>
       ) : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -468,6 +488,12 @@ export default function StatusPage() {
             title="Why is a paragraph missing from search?"
             className="md:col-span-2"
           >
+            {readiness.scope.missingIdentity ? (
+              <p className="mb-2 text-sm text-warning">
+                Caller unconfirmed. This check uses the access granted to each read and search
+                request.
+              </p>
+            ) : null}
             <NoteSearchCheck key={JSON.stringify(phraseVaults)} vaults={phraseVaults} />
           </Card>
         ) : null}

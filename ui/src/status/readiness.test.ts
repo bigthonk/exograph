@@ -83,7 +83,7 @@ describe('readiness helpers', () => {
   });
 
   it('formats lag durations without rounding sub-minute lag to zero', () => {
-    expect(formatLagDuration(0)).toBe('0 min');
+    expect(formatLagDuration(0)).toBe('up to date');
     expect(formatLagDuration(15)).toBe('15 s');
     expect(formatLagDuration(59)).toBe('59 s');
     expect(formatLagDuration(60)).toBe('1 min');
@@ -183,6 +183,53 @@ describe('readiness helpers', () => {
       field: 'totals.behind, totals.max_lag_seconds',
     });
     expect(pins.warnings[0]?.detail).toContain('25 min');
+  });
+
+  it('separates lag from time spent failing to sync', () => {
+    const failed = READY_STATUS.repos.map((row) => ({
+      ...row,
+      lag_seconds: 1500,
+      sync_error: { message: 'unavailable', since: '2026-12-26T00:00:00Z' },
+    }));
+    const status = {
+      ...READY_STATUS,
+      repos: failed,
+      totals: { repos: 1, behind: 1, max_lag_seconds: 1500 },
+    };
+    const check = (value: StatusResult) =>
+      evaluateReadiness({ status: value, session: READY_SESSION, loading: false, error: undefined })
+        .tasks[1];
+    expect(check(status).warnings.map((w) => w.field)).toEqual(['repos[].sync_error']);
+    const mixed = check({
+      ...status,
+      repos: [
+        ...failed,
+        ...READY_STATUS.repos.map((row) => ({ ...row, repo: 'acme/second', lag_seconds: 15 })),
+      ],
+      totals: { repos: 2, behind: 2, max_lag_seconds: 1500 },
+    });
+    expect(mixed.warnings).toHaveLength(2);
+    expect(mixed.warnings[1]?.detail).toContain('15 s');
+    expect(mixed.warnings[1]?.detail).not.toContain('25 min');
+  });
+
+  it('requires skip counts once per indexed repository, not once per ref', () => {
+    const other = { repo: 'acme/payments', ref: 'dev', indexed: 'b'.repeat(40), lag_seconds: 0 };
+    const check = (repos: StatusResult['repos']) =>
+      evaluateReadiness({
+        status: { ...READY_STATUS, repos },
+        session: READY_SESSION,
+        loading: false,
+        error: undefined,
+      }).tasks[1];
+    expect(check([...READY_STATUS.repos, other]).state).toBe('ready');
+    const partial = check([other]);
+    expect(partial.state).toBe('caveats');
+    expect(partial.warnings[0]).toMatchObject({
+      field: 'repos[].skipped',
+      category: 'missing-observation',
+    });
+    expect(partial.warnings[0]?.detail).toContain('unavailable');
   });
 
   it('flags sync errors, unindexed refs, unchecked remotes, drifted anchors, and skipped code', () => {

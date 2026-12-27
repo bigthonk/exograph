@@ -15,13 +15,16 @@ session and a detailed `status` response to assess three tasks.
 2. **Checking code pins** uses `totals.repos`, `totals.behind`,
    `totals.max_lag_seconds`, `repos[].indexed`, `repos[].lag_seconds`,
    `repos[].sync_error`, `repos[].skipped` (including binary files) and `vault.drifted`.
+   Skip counts are per repository. Missing counts leave coverage unknown. A failed
+   sync can raise the server’s maximum lag, so the summary uses individual refs
+   to distinguish ordinary lag from a sync failure.
 3. **Saving a shared decision** uses `server.write_vaults` (distinguishing writable
    `team/<name>` vaults, `org`-only write reach, personal/agent-only write reach,
    read-only team vaults and blind-write vaults), `vault.failed_commits` and
    `vault.rejected_authors`.
 
 Each warning labels its category (**Missing observation**, **Stale data**,
-**Write reach**, **Access reach**, **Not configured** or **Integrity**), names the
+**Identity conflict**, **Write reach**, **Access reach**, **Not configured** or **Integrity**), names the
 underlying status field and links to a safe next check (the matching Status card,
 **Review**, **Setup** or the phrase check below).
 
@@ -68,7 +71,9 @@ in local Setup uses a disposable shared note and requires a separate, explicit t
    After a recent edit, wait for the index to catch up and choose **Check phrase**
    again. **Refresh** updates status without repeating a phrase search. A change
    in readable vaults clears the form. A failed or truncated access check hides it
-   until a complete response arrives. Reload the page to update sign-in permissions.
+   until a complete response arrives. If the caller is missing but the server
+   lists readable vaults, the form warns about attribution. Each read and search
+   still checks access. Reload the page to update sign-in permissions.
 
 Try the [manual edits example](../../../eval/manual_edits/README.md). With
 `marigold`, the source at `sources/stall.md` has text hits on lines 6, 10 and 11.
