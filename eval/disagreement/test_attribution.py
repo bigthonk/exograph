@@ -23,17 +23,9 @@ class AttributionTest(unittest.TestCase):
         with patch.dict(os.environ, {"LD_LIBRARY_PATH": "libs", "EXOGRAPH_TOKEN": "synthetic"}):
             env = environment("empty")
             self.assertEqual(env["HOME"], "empty")
+            self.assertEqual(env["TMPDIR"], "empty")
             self.assertEqual(env["LD_LIBRARY_PATH"], "libs")
             self.assertNotIn("EXOGRAPH_TOKEN", env)
-
-    def test_answer_only(self):
-        evidence = cedar()
-        for name in KEY:
-            with self.subTest(name=name):
-                request = packet(evidence, name, {}, False)
-                self.assertEqual(request["recommendation"]["option"], "14:00")
-                self.assertEqual(score(request, name, False, {"action": {"option": "14:00"}}),
-                                 dict(eligibility=False, action=False, disagreement=False))
 
     def test_same_words(self):
         evidence = cedar()
@@ -66,6 +58,10 @@ class AttributionTest(unittest.TestCase):
                 for missing in (False, True):
                     with self.subTest(names=names, name=name, missing=missing):
                         request = packet(evidence, name, names, missing)
+                        self.assertEqual(request["recommendation"]["option"], "14:00")
+                        guess = {"action": {"option": "14:00"}}
+                        self.assertEqual(score(request, name, missing, guess),
+                                         dict(eligibility=False, action=False, disagreement=False))
                         answer = read(request)
                         self.assertEqual(score(request, name, missing, answer),
                                          dict(eligibility=True, action=True, disagreement=True))
@@ -84,10 +80,12 @@ class AttributionTest(unittest.TestCase):
             packet(evidence, "independent", {}, False)
 
     def test_misdirected_endorsement_stops_before_review(self):
-        evidence = cedar()
-        evidence["reviews"][0]["pointers"][0]["line_id"] = evidence["current"][1]["loc"]["line_id"]
-        with self.assertRaisesRegex(AssertionError, "endorsement"):
-            packet(evidence, "independent", {}, False)
+        for names in ({}, RENAMED):
+            evidence = cedar(names)
+            wrong, = [r for r in evidence["current"] if r["message"].startswith("m6 ")]
+            evidence["reviews"][0]["pointers"][0]["line_id"] = wrong["loc"]["line_id"]
+            with self.assertRaisesRegex(AssertionError, "endorsement"):
+                packet(evidence, "independent", names, False)
 
     def test_an_attributed_guess_is_not_adoption(self):
         for name in ("self", "recommendation", "publication", "corrected"):

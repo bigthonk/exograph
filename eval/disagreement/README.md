@@ -5,7 +5,8 @@ who says so and which earlier claims have been replaced? The
 [owner's decision](../../docs/decisions/2026-12-05-access-audit-sso-stay-open.md#decision-4-conflicting-facts)
 keeps both current claims visible until a writer explicitly replaces one.
 
-From the repository root, with Python 3 and the portable Rust build:
+From the repository root, with Python 3 (3.9+ for the staffing exercise)
+and the portable Rust build:
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph &&
@@ -86,7 +87,7 @@ the same in the independent and self-approval cases. Only ownership changes.
 | Editor and Wren both belong to Ben | ineligible | pending |
 | Independent editor available, recommendation only | eligible | pending |
 | Agent submits a publication choice | human_required | pending |
-| A later correction says the 14:00 report concerned another ferry | reconsider | reopen the draft |
+| A later correction says the 14:00 report concerned another ferry | reconsider | reconsider |
 
 The runner repeats the existing search, read, links and index rebuild
 checks with the original names and again with renamed authors. It adapts

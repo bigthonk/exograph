@@ -19,7 +19,8 @@ def environment(home):
     """Preserve runtime lookup and locale without passing credentials or user config."""
     keep = ("PATH", "SYSTEMROOT", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH",
             "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH")
-    return dict({k: os.environ[k] for k in keep if k in os.environ}, HOME=home)
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    return dict(env, HOME=home, TMPDIR=home, TMP=home, TEMP=home)
 
 
 def ask(binary, root, topics):
