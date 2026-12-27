@@ -88,6 +88,16 @@ def _loc_order(loc):
     return (loc["vault"], loc["note"], loc["lines"][0], loc["line_id"], loc["checksum"])
 
 
+def _ordered_markers(record, field="superseded_by"):
+    """Canonicalize replacement order without changing the wire reply or dropping repeats."""
+    if field not in record:
+        return record
+    markers = record[field]
+    if not isinstance(markers, list) or not all(map(_valid_line_loc, markers)):
+        raise ValueError("invalid replacement list")
+    return {**record, field: sorted(markers, key=_loc_order)}
+
+
 def _split_lines(text):
     if not text:
         return []
@@ -238,7 +248,11 @@ def _relations(read, edges, lines, quotes, locations, incoming_depth1=None):
         replacements = {n: sorted(by, key=_loc_order) for n, by in combined.items() if by}
 
     expected = [dict(line=i, by=replacements[i]) for i in sorted(replacements)]
-    if read.get("superseded", []) != expected:
+    summary = read.get("superseded", [])
+    if incoming_depth1 is not None:
+        summary = sorted((_ordered_markers(item, "by") for item in summary),
+                         key=lambda item: item["line"])
+    if summary != expected:
         return False
     if any(line.get("superseded_by", []) != replacements.get(i, []) for i, line in lines.items()):
         return False
@@ -282,6 +296,8 @@ def _consistent(ack, read, search, links, incoming_depth1=None):
     lines = {line["loc"]["lines"][0]: line for line in read["lines"]}
     if lines.keys() != quotes.keys() or len(lines) != len(read["lines"]):
         return False
+    if incoming_depth1 is not None:
+        lines = {n: _ordered_markers(line) for n, line in lines.items()}
     locations = {}
     for i, s in quotes.items():
         line_id = sha256(s[2:].strip().encode()).hexdigest()[:12]
@@ -297,6 +313,8 @@ def _consistent(ack, read, search, links, incoming_depth1=None):
     remaining = set(lines)
     for hit in search["hits"]:
         i = hit["loc"]["lines"][0]
+        if incoming_depth1 is not None:
+            hit = dict(_ordered_markers(hit), line=_ordered_markers(hit["line"]))
         if (hit["scope"] != "notes" or hit["loc"] != locations[i] or hit["line"] != lines[i]
                 or hit["text"] != [quotes[i]]
                 or hit.get("superseded_by") != lines[i].get("superseded_by")):
@@ -446,7 +464,7 @@ def _validate_read_body(body, vault, note, target_notes, note_revs, expected_che
             counts = Counter(keys)
             if read_sup_by_lid.setdefault(lid, counts) != counts:
                 raise _SampleFailure("stale", "changed_chain", retryable=True)
-            by_line_num[num] = keys
+            by_line_num[num] = counts
         if raw_sup is not None:
             if not isinstance(raw_sup, list):
                 raise _Stop("unknown", "invalid_reply")
@@ -463,7 +481,7 @@ def _validate_read_body(body, vault, note, target_notes, note_revs, expected_che
                     if not _valid_line_loc(by_loc):
                         raise _Stop("unknown", "invalid_reply")
                     keys.append(_loc_key(by_loc))
-                top_map[num] = keys
+                top_map[num] = Counter(keys)
             expected_top = {num: keys for num, keys in by_line_num.items() if keys}
             if top_map != expected_top:
                 raise _SampleFailure("stale", "changed_chain", retryable=True)

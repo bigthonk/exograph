@@ -112,6 +112,46 @@ class Live(unittest.TestCase):
         return dict(args, observations=[obs])
 
     @unittest.skipUnless(os.environ.get("EXOGRAPH_BIN"), "set EXOGRAPH_BIN for the live test")
+    def test_one_pointer_marks_both_identical_observations(self):
+        seed(self.root)
+        server = mcp.Server(os.environ["EXOGRAPH_BIN"], self.root, ["--as", "person:ana"])
+        timer = threading.Timer(15, server.proc.kill)
+        timer.start()
+        try:
+            server.handshake()
+            args = self._obs_args("schedule.md", "Alder departs at noon.", title="Schedule")
+            args["observations"] *= 2
+            ok, ack, _ = server.call("note_append", args)
+            self.assertTrue(ok, ack)
+            first, second = ack["written"]
+            line_id = first["line_id"]
+            self.assertEqual(line_id, second["line_id"])
+            ok, correction, _ = server.call("note_append", self._obs_args(
+                "override.md", f"Alder departs at dusk. [[Schedule#^{line_id}]]",
+                title="Override", category="supersedes", date="2026-12-03", source_at="m3",
+            ))
+            self.assertTrue(ok, correction)
+            target = dict(NOTE, line_id=line_id)
+            ok, body, _ = server.call("links", dict(target, direction="in", kind=["relation"]))
+            self.assertTrue(ok, body)
+            edge, = body["edges"]
+            self.assertEqual(edge["to"]["lines"], [first["line"], first["line"]])
+
+            def answer(session):
+                ok, body, _ = session("read", dict(NOTE, verbosity="detailed"))
+                self.assertTrue(ok)
+                return [line["superseded_by"] for line in body["lines"]]
+
+            report = check_answer(server.call, [target], answer, attempts=1)
+            self.assertEqual(report["status"], "stable")
+            self.assertEqual(report["incoming"]["edges"], 1)
+            self.assertEqual(report["answer"], [[edge["from"]], [edge["from"]]])
+        finally:
+            server.close()
+            server.proc.stdout.close()
+            timer.cancel()
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH_BIN"), "set EXOGRAPH_BIN for the live test")
     def test_interleaved_cross_note_correction_and_long_chain_live(self):
         seed(self.root)
         binary = os.environ["EXOGRAPH_BIN"]

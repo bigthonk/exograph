@@ -322,7 +322,11 @@ class SyntheticVault:
     def _incoming_for(self, target_path, line_id=None):
         edges = []
         target_note = self.notes[target_path]
-        target_by_id = {m["line_id"]: m for m in target_note["lines"]}
+        # Portable links names the first location for a repeated id. The read
+        # projection below applies that id's markers to every identical line.
+        target_by_id = {}
+        for m in target_note["lines"]:
+            target_by_id.setdefault(m["line_id"], m)
         for from_path in sorted(self.notes):
             from_note = self.notes[from_path]
             for m in from_note["lines"]:
@@ -1865,9 +1869,39 @@ class IncomingAndAnswer(unittest.TestCase):
         self.assertEqual(report["incoming"]["edges"], 1)
         line = dict(category="decision", text="Alder departs at noon.", sources=["Dispatch"])
         self.vault.add_note("schedule.md", "Schedule", [line, line])
+        edge, = self.vault._incoming_for("schedule.md")
+        self.assertEqual(edge["to"], self.vault.line_loc("schedule.md", 0))
         report = check_answer(self.vault.call, both, lambda s: s("read", target)[0], attempts=1)
         self.assertEqual(report["status"], "stable")
         self.assertEqual(report["incoming"]["edges"], 1)
+
+    def test_opt_in_receipt_ignores_replacement_order_only(self):
+        self._add_override(path="a.md", title="A")
+        self._add_override(path="z.md", title="Z")
+        ack = dict(vault="org", note="schedule.md", checksum=self.sched["checksum"],
+                   written=[dict(line=self.sched["lines"][0]["line"], line_id=self.l1)])
+
+        def reversed_markers(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if tool == "read":
+                body["superseded"][0]["by"].reverse()
+            if tool == "search":
+                body["hits"][0]["line"]["superseded_by"].reverse()
+            return ok, body
+
+        report = check(reversed_markers, ack, attempts=1, check_incoming=True)
+        self.assertEqual(report["status"], "fresh")
+        self.assertEqual(report["incoming"]["edges"], 2)
+
+        def duplicate_instead(tool, args):
+            ok, body = reversed_markers(tool, args)
+            if tool == "search":
+                markers = body["hits"][0]["superseded_by"]
+                markers[1] = markers[0]
+            return ok, body
+
+        report = check(duplicate_instead, ack, attempts=1, check_incoming=True)
+        self.assertNotEqual(report["status"], "fresh")
 
     def test_outgoing_disappearance_and_status_access_loss(self):
         self._add_override()
