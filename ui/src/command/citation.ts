@@ -1,6 +1,7 @@
 import { ApiError, type ApiClient } from '../api/client';
 import type { NoteLoc, ObsLine, ReadArgs, Session } from '../api/generated';
 import { parseFrontmatter } from '../provenance/frontmatter';
+import { pointerText } from '../provenance/model';
 import { isSource, noteTitle, textByLine } from '../provenance/note';
 import { parseTypedQuery } from '../search/grammar';
 import { isNoteLoc } from '../search/loc';
@@ -13,16 +14,44 @@ export type Citation = {
 };
 
 type Target = Pick<NoteLoc, 'vault' | 'note'>;
-type Occurrence = { number: number; provenance: string; preview: string };
+type Occurrence = {
+  number: number;
+  writeId: string | undefined;
+  provenance: string;
+  preview: string;
+};
+type Repeated = {
+  scope: Target;
+  checksum: string;
+  pointer: string;
+  occurrences: Occurrence[];
+  incomplete: boolean;
+};
 export type Resolution =
   | { found: Target; checksum: string; preview: string | undefined }
-  | { scope: Target; checksum: string; occurrences: Occurrence[]; incomplete: boolean }
+  | Repeated
   | { choices: Target[] }
   | { message: string };
 
 export const unavailable = 'Could not verify this citation. Check access or try again later.';
 const missing = 'No exact match in this note. Check the title and line ID.';
 const maxReads = 25;
+
+// Keep the wiki syntax unchanged. Never copy preview text or let a field
+// introduce a second label on a new line.
+export function occurrenceText(result: Repeated, occurrence: Occurrence): string | undefined {
+  const fields = [
+    result.pointer,
+    'Vault: ' + result.scope.vault,
+    'Note: ' + result.scope.note,
+    'Revision: ' + result.checksum,
+    'Line in this revision: ' + String(occurrence.number),
+    'Write ID: ' + (occurrence.writeId || 'unavailable'),
+    'The pointer alone matches multiple occurrences.',
+  ];
+  if (fields.some((field) => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(field))) return undefined;
+  return fields.join('\n');
+}
 
 // Reserve the contract's vault prefixes even when the session cannot read them.
 // Otherwise team/other/a.md could silently become a path in a different vault.
@@ -244,10 +273,17 @@ export async function resolveCitation(
             .sort(([a], [b]) => a - b)
             .map(([number, row]) => ({
               number,
+              writeId: row.write_id,
               provenance: provenance(row),
               preview: linePreview(text, decisions, number, matches),
             }));
-          return { scope: found, checksum: loc.checksum, occurrences, incomplete: read.truncated };
+          return {
+            scope: found,
+            checksum: loc.checksum,
+            pointer: pointerText(note, line),
+            occurrences,
+            incomplete: read.truncated,
+          };
         }
         let preview = citation.choice ? `Preview · ${note}` : undefined;
         if (earliest !== undefined) {
