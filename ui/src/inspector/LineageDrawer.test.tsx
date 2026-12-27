@@ -1,0 +1,113 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { expect, it } from 'vitest';
+
+import paint from '../../../eval/resolution_cases/recorded/competing-replacements.json';
+import { ApiError } from '../api/client';
+import type { ReadResult } from '../api/generated';
+import { ROUTES } from '../app/router';
+import { SessionProvider } from '../app/session';
+import { noteLoc, obsLine, scriptedClient, withSession } from '../provenance/testing';
+import { SESSION } from '../test/fixtures';
+import '../test/views';
+import { ThemeProvider } from '../theme/theme';
+import { CorrectionComparison } from './LineageDrawer';
+import { setViewportWidth } from './viewport';
+
+const supplies = paint.responses.find((r) => 'max_lines' in r.args && r.args.max_lines === 400)
+  ?.body as ReadResult;
+const href = '/inspect?vault=org&note=policies%2Fsupplies.md&line=';
+const day = '&as_of=2026-04-20';
+
+it('competing-replacements: traces Birch and Cedar back to Alder from the keyboard', async () => {
+  setViewportWidth(900);
+  const user = userEvent.setup();
+  const client = scriptedClient((tool, args) => {
+    if (tool !== 'read') return { edges: [], more: false };
+    if (!args['lines']) return supplies;
+    return paint.responses.find(
+      (r) => 'lines' in r.args && JSON.stringify(r.args.lines) === JSON.stringify(args['lines']),
+    )?.body;
+  });
+  client.session = () => Promise.resolve({ ...SESSION, vaults: { read: ['org'], write: [] } });
+  const router = createMemoryRouter(ROUTES, { initialEntries: [href + '49a6b7a52d64' + day] });
+  render(
+    <ThemeProvider>
+      <SessionProvider client={client}>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  const opener = await screen.findByRole('button', { name: 'Why this line' });
+  await user.click(opener);
+  const drawer = within(await screen.findByRole('dialog', { name: 'Why this line' }));
+  await drawer.findByRole('list', { name: /Replacement chain/ });
+  const compare = drawer.getByRole('button', { name: 'Compare corrections' });
+  compare.focus();
+  await user.keyboard('{Enter}');
+  await drawer.findByRole('combobox', { name: 'First correction' });
+  expect(drawer.queryByText(/choices may be missing/)).not.toBeInTheDocument();
+  await user.tab();
+  expect(drawer.getByRole('combobox', { name: 'First correction' })).toHaveFocus();
+  await user.tab();
+  const second = drawer.getByRole('combobox', { name: 'Second correction' });
+  expect(second).toHaveFocus();
+  await user.selectOptions(second, within(second).getByRole('option', { name: /Cedar/ }));
+  const result = within(await drawer.findByRole('region', { name: 'Correction comparison' }));
+  await result.findByText('Last shared observation');
+  expect(result.getByRole('link', { name: /Alder/ })).toHaveAttribute(
+    'href',
+    href + 'ea26b164dfdb',
+  );
+  expect(result.getByRole('link', { name: /Birch/ })).toHaveAttribute(
+    'href',
+    href + '49a6b7a52d64' + day,
+  );
+  const cedar = result.getByRole('link', { name: /Cedar/ });
+  expect(cedar).toHaveAttribute('href', href + '9d3e148a117a' + day);
+  expect(second).toHaveFocus();
+  cedar.focus();
+  await user.keyboard('{Enter}');
+  expect(router.state.location.search).toContain('line=9d3e148a117a');
+  expect(compare).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(opener).toHaveFocus();
+});
+
+it('keeps both tips available without echoing a restricted parent or calling it unrelated', async () => {
+  const user = userEvent.setup();
+  const client = scriptedClient(() => new ApiError(404, 'not_found', 'Private project'));
+  function correction(id: string, n: number) {
+    return {
+      line: obsLine({
+        loc: noteLoc(n, id),
+        category: 'supersedes',
+        pointers: [
+          {
+            type: 'supersedes',
+            target: 'Private project',
+            line_id: 'cccccccccccc',
+            resolved: true,
+          },
+        ],
+      }),
+      raw: `- [supersedes] Choice ${n} [[Private project#^cccccccccccc]]`,
+    };
+  }
+  const first = correction('aaaaaaaaaaaa', 1);
+  const second = correction('bbbbbbbbbbbb', 2);
+  const { container } = render(
+    withSession(
+      <CorrectionComparison ready selected={first} visible={[first, second]} asOf={undefined} />,
+      client,
+    ),
+  );
+  expect(client.calls).toHaveLength(0);
+  await user.click(screen.getByRole('button', { name: 'Compare corrections' }));
+  const picker = await screen.findByRole('combobox', { name: 'Second correction' });
+  await user.selectOptions(picker, within(picker).getByRole('option', { name: /Choice 2/ }));
+  await screen.findByText(/Comparison incomplete/);
+  expect(container.innerHTML).not.toMatch(/Private project|cccccccccccc|No shared observation/);
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+});

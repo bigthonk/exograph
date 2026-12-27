@@ -6,6 +6,7 @@
 
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent,
@@ -13,9 +14,20 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router';
 
+import { useApi } from '../app/session-context';
 import { Button } from '../components/Button';
 import { useOverlay } from '../keyboard/useOverlay';
+import { holdsOn, inspectLineHref, LINK, lineBody, textParts } from '../provenance';
+import {
+  choices,
+  compare,
+  correction,
+  identity,
+  type Comparison,
+  type Observation,
+} from './lineage';
 
 const FOCUSABLE =
   'a[href], summary, button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -106,5 +118,217 @@ export function LineageDrawer({
       </div>
     </div>,
     host,
+  );
+}
+
+interface Selection {
+  selected: Observation;
+  visible: Observation[];
+  asOf: string | undefined;
+}
+
+// Keep the ordinary Why panel mounted. No reads until the person asks.
+export function CorrectionComparison({ ready, ...selection }: Selection & { ready: boolean }) {
+  const { selected } = selection;
+  const id = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState<Observation>();
+  if (open && open !== selected) setOpen(undefined);
+  if (!correction(selected) && !selected.line.superseded_by?.length) return null;
+  const expanded = open === selected;
+  return (
+    <div>
+      <Button
+        ref={toggle}
+        aria-controls={id}
+        aria-expanded={expanded}
+        onClick={() => setOpen(expanded ? undefined : selected)}
+      >
+        Compare corrections
+      </Button>
+      <div id={id}>
+        {open && !ready ? (
+          <p role="status">The note is incomplete. Finish reading it to compare corrections.</p>
+        ) : null}
+        {expanded && ready ? (
+          <Picker
+            key={selection.asOf}
+            {...selection}
+            follow={() => {
+              toggle.current?.focus();
+              setOpen(undefined);
+            }}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+// A readable correction can itself quote an unresolved pointer. Show its
+// wording without reproducing wiki links or deriving labels from targets.
+function label({ line, raw }: Observation) {
+  const words =
+    raw &&
+    textParts(lineBody(raw))
+      .map((part) => (part.kind === 'link' ? '' : part.text))
+      .join('')
+      .trim();
+  const number = line.loc.lines?.[0];
+  const place = number ? `${line.loc.note} · line ${number}` : line.loc.note;
+  return words ? `${words} — ${place}` : place;
+}
+
+function Picker({ selected, visible, asOf, follow }: Selection & { follow: () => void }) {
+  const api = useApi();
+  const [options, setOptions] = useState<Awaited<ReturnType<typeof choices>>>();
+  const [a, setA] = useState(correction(selected) ? identity(selected) : '');
+  const [b, setB] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    void choices(api, selected, visible, asOf, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setOptions(result);
+    });
+    return () => controller.abort();
+  }, [api, selected, visible, asOf]);
+  if (!options) return <p role="status">Reading corrections…</p>;
+  const { found, stopped } = options;
+  const first = found.get(a);
+  const second = found.get(b);
+  function picker(title: string, value: string, change: (key: string) => void) {
+    return (
+      <label className="flex flex-col gap-1">
+        {title}
+        <select
+          value={value}
+          onChange={(event) => change(event.target.value)}
+          className="min-w-0 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
+        >
+          <option value="">Choose a correction</option>
+          {[...found].map(([key, row]) => (
+            <option key={key} value={key}>
+              {label(row)}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  return (
+    <div className="mt-3 flex flex-col gap-3 text-sm text-fg">
+      {stopped ? (
+        <p role="status">
+          Some choices may be missing.{' '}
+          {stopped === 'limit'
+            ? 'The search reached its limit.'
+            : 'A replacement could not be read.'}
+        </p>
+      ) : null}
+      {found.size < 2 ? (
+        <p>Choose a note or a day with two visible corrections.</p>
+      ) : (
+        <>
+          {picker('First correction', a, setA)}
+          {picker('Second correction', b, setB)}
+          {first && second ? (
+            first === second ? (
+              <p role="status">Choose two different lines.</p>
+            ) : (
+              <Result
+                key={JSON.stringify([a, b])}
+                first={first}
+                second={second}
+                asOf={asOf}
+                follow={follow}
+              />
+            )
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Result({
+  first,
+  second,
+  asOf,
+  follow,
+}: {
+  first: Observation;
+  second: Observation;
+  asOf: string | undefined;
+  follow: () => void;
+}) {
+  const api = useApi();
+  const [result, setResult] = useState<Comparison>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void compare(api, first, second, controller.signal).then((answer) => {
+      if (!controller.signal.aborted) setResult(answer);
+    });
+    return () => controller.abort();
+  }, [api, first, second]);
+
+  function link(row: Observation) {
+    const outside = asOf && !holdsOn(row.line, asOf);
+    return (
+      <Link
+        key={identity(row)}
+        className={LINK}
+        to={inspectLineHref(row.line.loc, outside ? undefined : asOf)}
+        onClick={(event) => {
+          if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) follow();
+        }}
+      >
+        {label(row)}
+        {outside ? ' (open at Now)' : ''}
+      </Link>
+    );
+  }
+
+  return (
+    <section
+      aria-label="Correction comparison"
+      className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 break-words"
+    >
+      <div role="status" className="flex flex-col gap-1">
+        {!result ? (
+          'Tracing corrections…'
+        ) : 'stopped' in result ? (
+          result.stopped === 'cycle' ? (
+            'The replacement chain loops. There is no reliable last observation.'
+          ) : result.stopped === 'limit' ? (
+            'Comparison incomplete. The trace reached its limit.'
+          ) : (
+            'Comparison incomplete. Part of the lineage is unavailable.'
+          )
+        ) : (
+          <>
+            <strong>
+              {result.sameChain
+                ? 'One line replaces the other in the same chain.'
+                : result.shared.length === 0
+                  ? 'No shared observation in these chains.'
+                  : result.shared.length === 1
+                    ? 'Last shared observation'
+                    : 'Several shared observations. No single last one.'}
+            </strong>
+            {!result.sameChain && result.shared.map(link)}
+            {result.roots > 1 ? <p>These chains have multiple roots.</p> : null}
+          </>
+        )}
+      </div>
+      <strong>First correction</strong>
+      {link(first)}
+      {result && 'left' in result && result.left.length > 0 ? (
+        <>Earlier on this branch{result.left.map(link)}</>
+      ) : null}
+      <strong>Second correction</strong>
+      {link(second)}
+      {result && 'right' in result && result.right.length > 0 ? (
+        <>Earlier on this branch{result.right.map(link)}</>
+      ) : null}
+    </section>
   );
 }

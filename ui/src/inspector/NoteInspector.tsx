@@ -39,7 +39,7 @@ import { ComposerHost } from './ComposerHost';
 import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
-import { LineageDrawer } from './LineageDrawer';
+import { CorrectionComparison, LineageDrawer } from './LineageDrawer';
 import { NoteText, type Match } from './NoteText';
 import { Resume } from './Resume';
 import { complete } from './resume-draft';
@@ -668,32 +668,42 @@ export function NoteInspector({
           startOf={startOf}
           viewer={session.caller.actor}
           actions={
-            gate.open || !gate.hidden ? (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap gap-2">
-                  <ActionButton
-                    gate={gate}
-                    variant="primary"
-                    label={replacementAction(current.line.provenance)}
-                    shortcut="c"
-                    reasonId={`${reasonId}-line`}
-                    onClick={() => {
-                      openComposer('replace');
-                    }}
-                  />
-                  <ActionButton
-                    gate={gate}
-                    label="Endorse"
-                    shortcut="e"
-                    reasonId={`${reasonId}-line`}
-                    onClick={() => {
-                      openComposer('endorse');
-                    }}
-                  />
+            <>
+              {gate.open || !gate.hidden ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <ActionButton
+                      gate={gate}
+                      variant="primary"
+                      label={replacementAction(current.line.provenance)}
+                      shortcut="c"
+                      reasonId={`${reasonId}-line`}
+                      onClick={() => {
+                        openComposer('replace');
+                      }}
+                    />
+                    <ActionButton
+                      gate={gate}
+                      label="Endorse"
+                      shortcut="e"
+                      reasonId={`${reasonId}-line`}
+                      onClick={() => {
+                        openComposer('endorse');
+                      }}
+                    />
+                  </div>
+                  <GateReason gate={gate} id={`${reasonId}-line`} />
                 </div>
-                <GateReason gate={gate} id={`${reasonId}-line`} />
-              </div>
-            ) : null
+              ) : null}
+              {note.vault && session.vaults.read.includes(note.vault) ? (
+                <CorrectionComparison
+                  selected={current}
+                  visible={observations}
+                  asOf={asOf}
+                  ready={whole && !query.refreshError && complete(note, query.reads)}
+                />
+              ) : null}
+            </>
           }
         />
       ) : focusedProvisional ? (
