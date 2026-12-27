@@ -76,11 +76,11 @@ provider framing and transport.
   approved quote can appear verbatim.** There is no general secret detector.
 - Review the exact payload and retain its receipt separately if approved.
   To compare previews run again with `--check "$APPROVED"` using that
-  saved value, including `sha256:`. The command checks
+  saved value, including `sha256:`. The command re-reads each permitted
+  observation and checks
   a digest over the resolved root path, caller chain, ordered references
   including revisions, complete policy including destination, selection
   report and exact payload bytes. A mismatch withholds the entire payload.
-  On a match it re-reads each permitted observation.
   This is a comparison against a trusted receipt, without signature or
   destination authentication. Anyone can generate a new preview. A new
   note can challenge the quote without changing this receipt.
@@ -113,12 +113,14 @@ correction. For each included location it repeats the scoped revision and
 quote check, rejects unresolved source or review pointers and checks
 both replacement lists in `read`. A one-hop `links` query for incoming
 relations catches explicit contradictions too. It requests no linked
-text. Any visible replacement or contradiction, even a future one, stops
-the whole release. Review the evidence and make a fresh selection. A new
+text. Endorsements and ordinary mentions alone leave the approval intact.
+Any visible replacement or contradiction, even a future one, stops the
+whole release. Review the evidence and make a fresh selection. A new
 receipt alone cannot override a challenge.
 
-On refusal stdout is empty and stderr says `Review required` with a status
-from below, `replaced` or `contradicted`. A skipped file, incomplete or
+On refusal stdout is empty and stderr says `Review required` with a reason.
+Release uses the preview statuses below and adds `replaced` for a visible
+replacement and `contradicted` for an objection. A skipped file, incomplete or
 paged response, lost access or missing evidence means `unavailable`, never
 proof that no correction exists. Refusal exits 1, or 2 for invalid input
 (`invalid_input`). Supply exactly one receipt and one

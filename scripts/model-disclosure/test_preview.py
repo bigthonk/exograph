@@ -83,10 +83,14 @@ class Preview(unittest.TestCase):
     def test_release_requires_explicit_matching_approval(self):
         args = ([self.loc], self.allow)
         receipt = self.preview(*args)["receipt"]
+        policy = json.dumps(dict(destination=DEST, allow=self.allow))
+        repeated = self.invoke([self.loc], policy, "--destination", DEST, "--destination", DEST)
+        self.assertEqual(json.loads(repeated)["receipt"], receipt)
         for flags in ([], [""], ["--help"], [receipt, "--check", receipt],
                       [receipt, "--destination", DEST],
                       [receipt, "--release", receipt]):
             self.release(*args, *flags, error="invalid_input")
+        self.release([dict(self.loc, note="../canary.md")], self.allow, receipt, error="invalid_input")
         self.release(*args, "sha256:" + "0" * 64, error="approval_mismatch")
         self.release(*args, receipt, dest="other", error="wrong_destination")
         self.release(*args, receipt, dest="other", policy_dest="other", error="approval_mismatch")
@@ -102,6 +106,8 @@ class Preview(unittest.TestCase):
         with (self.team / "projects/tern.md").open("a") as note:
             note.write("\nChanged elsewhere\n")
         self.release(*args, receipt, error="changed")
+        stale = self.preview(*args, check="sha256:" + "0" * 64, code=1)
+        self.assertEqual(stale["status"], "changed")
 
     def test_release_rechecks_other_notes_before_writing_any_quote(self):
         first = self.location(15)
@@ -111,7 +117,7 @@ class Preview(unittest.TestCase):
         receipt = report["receipt"]
         self.assertEqual(self.release(refs, allow, receipt), report["payload"].encode())
         for category, error in (("supersedes", "replaced"), ("contradiction", "contradicted"),
-                                ("endorsed", None)):
+                                ("endorsed", None), ("fact", None)):
             (self.team / "review.md").write_text(
                 "---\ntitle: Review\n---\n## Observations\n\n"
                 f"- [{category}] Private correction [[Tern#^{self.loc['line_id']}]] "

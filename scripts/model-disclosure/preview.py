@@ -93,7 +93,7 @@ def review(command, loc, body, line, vaults):
             return "unavailable"
         if edge["name"] == "contradicts":
             return "contradicted"
-        if edge["name"] != "endorses":
+        if edge["name"] not in ("endorses", "mentions"):
             return "unavailable"
     return None
 
@@ -155,10 +155,10 @@ def preview(args, refs, policy, *, release=False):
     scope = dict(version=1, root=str(Path(args.root).resolve()), actor=args.actor,
                  owners=args.owners, refs=refs, policy=policy, report=report)
     receipt = "sha256:" + hashlib.sha256(encoded(scope) + b"\n" + payload).hexdigest()
-    if (release or args.check is not None) and args.check != receipt:
-        return empty("approval_mismatch")
     vaults = None
     if release:
+        if args.check != receipt:
+            return empty("approval_mismatch")
         try:
             vaults = visible_vaults(command, args)
         except verify.UNAVAILABLE:
@@ -170,6 +170,8 @@ def preview(args, refs, policy, *, release=False):
         error = confirm(command, loc, quote, vaults)
         if error:
             return empty(error)
+    if not release and args.check is not None and args.check != receipt:
+        return empty("approval_mismatch")
     return dict(report, status="preview", receipt=receipt, payload=payload.decode(), bytes=len(payload))
 
 
@@ -182,15 +184,15 @@ def main():
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="owners", action="append", default=[])
     parser.add_argument("--policy", type=Path, required=True)
-    parser.add_argument("--destination", required=True, action="append")
+    parser.add_argument("--destination", required=True, action="append" if release else "store")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", help="require this previously approved receipt")
     mode.add_argument("--release", action="append", metavar="RECEIPT",
                       help="revalidate and write only the approved UTF-8 payload to stdout")
     try:
         args = parser.parse_args()
-        args.destination, = args.destination
         if release:
+            args.destination, = args.destination
             args.check, = args.release
             if not re.fullmatch(r"sha256:[0-9a-f]{64}", args.check):
                 raise ValueError
