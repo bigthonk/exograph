@@ -648,6 +648,7 @@ function StampFact({ dates }: { dates: Dates }) {
 }
 
 interface SideProps {
+  endorsements: Endorsements;
   /** "Before" or "After"; a line shown alone has none. */
   label?: string;
   role: 'earlier line' | 'replacement' | 'line';
@@ -787,28 +788,16 @@ function Citations({
   );
 }
 
-/** Compare the lines carrying citations, never the source title, meeting date or validity. */
-function EvidenceByDay({
-  side,
-  day,
-  asOf,
-  children,
-}: {
-  side: Side;
-  day: string | null;
-  asOf: string | null;
-  children: ReactNode;
-}) {
-  const { line } = side;
-  const { vault, note, line_id } = line.loc;
-  const heading = useRef<HTMLHeadingElement>(null);
-  const cutoff = day !== null && isDay(day) ? day : null;
+/** One set of verified references feeds both the card and the pair's ordering. */
+function useEndorsements(vault: string, side: Side | undefined, cutoff: string | null) {
+  const target = side?.line.loc;
+  const line_id = target?.line_id;
   const links = useToolQuery(
     'links',
-    line_id && cutoff
+    target && !target.cut && target.vault === vault && line_id && cutoff
       ? {
           vault,
-          note,
+          note: target.note,
           line_id,
           direction: 'in',
           kind: ['relation'],
@@ -824,10 +813,11 @@ function EvidenceByDay({
     if (edge.kind !== 'relation' || edge.name !== 'endorses') continue;
     const { from, to } = edge;
     if (
+      !target ||
       edge.cut ||
       !('note' in to) ||
-      !sameLine(to, line.loc) ||
-      to.checksum !== line.loc.checksum ||
+      !sameLine(to, target) ||
+      to.checksum !== target.checksum ||
       !('note' in from) ||
       from.vault !== vault ||
       !from.line_id ||
@@ -841,22 +831,16 @@ function EvidenceByDay({
     if (!locations.some((known) => sameLine(known, from))) locations.push(from);
   }
   // Reset the span reads when returning to Now, even if we later reopen the same day.
-  const reviews = useElsewhere(vault, page ? line.loc.checksum : '', locations);
-  const groups = { by: [] as Side[], after: [] as Side[], unknown: [] as Side[] };
-  const labels = {
-    by: `Stamped by ${cutoff ?? ''}`,
-    after: 'Stamped later',
-    unknown: 'Timing unknown',
-  };
-  function groupOf(item: ObsLine) {
-    const when = cutoff ? stampedBy(item, cutoff) : 'unknown';
-    return when === 'unclear' ? 'unknown' : when;
-  }
-  const direct = line.sources.length > 0 || line.anchors.length > 0 || line.unsourced !== undefined;
-  if (direct) groups[groupOf(line)].push(side);
+  const reviews = useElsewhere(
+    vault,
+    page && target ? `${locKey(target)}\n${target.checksum}` : '',
+    locations,
+  );
+  const items: Side[] = [];
   let pending = links.loading;
   const missing = (error: unknown) => error instanceof ApiError && error.status === 404;
-  let unavailable = (cutoff !== null && !line_id) || missing(links.error);
+  let unavailable =
+    (cutoff !== null && (!line_id || target.cut || target.vault !== vault)) || missing(links.error);
   let failed = links.error && !missing(links.error);
   let failure: Error | undefined = links.error;
   const delay = (error: Error) => (error instanceof ApiError ? (error.retryAfter ?? 0) : 0);
@@ -871,6 +855,7 @@ function EvidenceByDay({
     const review = result.side;
     if (
       !review ||
+      review.line.loc.cut ||
       review.line.loc.checksum !== loc.checksum ||
       review.line.loc.lines?.[0] !== loc.lines?.[0] ||
       !review.line.pointers.some(
@@ -881,8 +866,120 @@ function EvidenceByDay({
       else failed = true;
       continue;
     }
-    groups[groupOf(review.line)].push(review);
+    items.push(review);
   }
+  // The order of incoming edges is not a chronology.
+  items.sort((a, b) => locKey(a.line.loc).localeCompare(locKey(b.line.loc)));
+  return { items, pending, partial, unavailable, failed, failure, reload: links.reload };
+}
+
+type Endorsements = ReturnType<typeof useEndorsements>;
+
+/** Group exact stamps only. A review can point at both sides, but is still one event. */
+function sameDayOrder(
+  before: ObsLine,
+  after: ObsLine | undefined,
+  earlier: Side[],
+  later: Side[],
+  cutoff: string | null,
+  asOf: string | null,
+) {
+  if (before.loc.cut || !before.loc.line_id || after?.loc.cut) return null;
+  const votes = new Map<string, { line: ObsLine; original: boolean; replacement: boolean }>();
+  for (const { line } of earlier) {
+    votes.set(locKey(line.loc), { line, original: true, replacement: false });
+  }
+  for (const { line } of later) {
+    const key = locKey(line.loc);
+    votes.set(key, { line, original: votes.has(key), replacement: true });
+  }
+  const stamps = [
+    before.written,
+    after?.written,
+    ...Array.from(votes.values(), (v) => v.line.written),
+  ];
+  const link = (line: ObsLine, label: string) => (
+    <Link className={LINK} to={inspectLineHref(line.loc, asOf ?? undefined)}>
+      {label}
+    </Link>
+  );
+  return [...new Set(stamps.filter(isDay))].sort().map((stamp) => {
+    if (stamps.filter((s) => s === stamp).length < 2) return null;
+    const title = `Same-day order · ${stamp}`;
+    const reviews = [...votes.values()].filter((v) => v.line.written === stamp);
+    const original = link(before, after ? 'the earlier line' : 'the selected line');
+    return (
+      <div
+        key={stamp}
+        role="group"
+        aria-label={title}
+        className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3"
+      >
+        <h4 className="font-medium">{title}</h4>
+        {cutoff ? <p>{stamp <= cutoff ? `Stamped by ${cutoff}` : 'Stamped later'}</p> : null}
+        <p className="text-fg-muted">
+          References put the cited line first. Stamps and display order cannot tell us who saw what
+          or when.
+        </p>
+        {after &&
+        before.written === stamp &&
+        (after.written === stamp || reviews.some((v) => v.replacement)) ? (
+          <p>
+            {link(after, 'The replacement')} supersedes {original}.
+          </p>
+        ) : null}
+        {reviews.map(({ line, original: citesBefore, replacement: citesAfter }) => (
+          <p key={locKey(line.loc)}>
+            {link(line, `Endorsement in ${line.loc.note} · line ${line.loc.lines?.[0] ?? ''}`)}{' '}
+            endorses {citesBefore ? original : null}
+            {citesBefore && citesAfter ? ' and ' : null}
+            {citesAfter && after ? link(after, 'the replacement') : null}.
+            {after?.written === stamp && !citesAfter ? (
+              <>
+                {' '}
+                Order relative to the replacement is unknown from this reference. It does not
+                establish approval of the replacement.
+              </>
+            ) : null}
+          </p>
+        ))}
+        {reviews.length > 1 ? <p>Order among these endorsements is unknown.</p> : null}
+      </div>
+    );
+  });
+}
+
+/** Compare the lines carrying citations, never the source title, meeting date or validity. */
+function EvidenceByDay({
+  side,
+  endorsements,
+  day,
+  asOf,
+  children,
+}: {
+  side: Side;
+  endorsements: Endorsements;
+  day: string | null;
+  asOf: string | null;
+  children: ReactNode;
+}) {
+  const { line } = side;
+  const { pending, partial, unavailable, failed, failure, reload } = endorsements;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const cutoff = day !== null && isDay(day) ? day : null;
+  const groups = { by: [] as Side[], after: [] as Side[], unknown: [] as Side[] };
+  const labels = {
+    by: `Stamped by ${cutoff ?? ''}`,
+    after: 'Stamped later',
+    unknown: 'Timing unknown',
+  };
+  function groupOf(item: ObsLine) {
+    const when = cutoff ? stampedBy(item, cutoff) : 'unknown';
+    return when === 'unclear' ? 'unknown' : when;
+  }
+  const direct = line.sources.length > 0 || line.anchors.length > 0 || line.unsourced !== undefined;
+  if (direct) groups[groupOf(line)].push(side);
+  for (const review of endorsements.items) groups[groupOf(review.line)].push(review);
   const { wait } = useRetryAfter(failure);
 
   return (
@@ -936,7 +1033,7 @@ function EvidenceByDay({
             // Recheck the relation as well as the span. Neither the note nor
             // the viewer's access needs to have stayed the same.
             heading.current?.focus();
-            links.reload();
+            reload();
           }}
         >
           Retry endorsements{wait > 0 ? ` in ${wait}s` : ''}
@@ -969,6 +1066,7 @@ function Endorsement({ side, asOf }: { side: Side; asOf: string | null }) {
 }
 
 function SideCard({
+  endorsements,
   label,
   role,
   incomplete,
@@ -1039,7 +1137,13 @@ function SideCard({
         </Fact>
       </Facts>
       <div className="flex flex-col gap-2">
-        <EvidenceByDay key={locKey(line.loc)} side={side} day={day} asOf={asOf}>
+        <EvidenceByDay
+          endorsements={endorsements}
+          key={locKey(line.loc)}
+          side={side}
+          day={day}
+          asOf={asOf}
+        >
           <Citations line={line} role={role} asOf={asOf} inline={{ quote, onSource }} />
         </EvidenceByDay>
         {incomplete ? (
@@ -1207,6 +1311,9 @@ function OpenComparison({
 
   const stated = asOf === null ? null : (resolved ?? asOf);
   const day = stated === null ? null : (asOfDay(stated) ?? stated.slice(0, 10));
+  const cutoff = day !== null && isDay(day) ? day : null;
+  const earlier = useEndorsements(vault, change?.before ?? alone, cutoff);
+  const later = useEndorsements(vault, after, cutoff);
   // Today as the server stamps it, from the note's lines and from every replacement of
   // its lines that is in another note: the same for each of the note's changes.
   const today = currentDay([
@@ -1396,8 +1503,16 @@ function OpenComparison({
               : 'The words that differ are not marked: the text of a line was not read.'}
           </p>
         ) : null}
+        {after && (change.after.cut || change.after.checksum !== after.line.loc.checksum) ? (
+          <p className="text-fg-muted">
+            The replacement reference is incomplete or has changed. Its order cannot be checked.
+          </p>
+        ) : (
+          sameDayOrder(change.before.line, after?.line, earlier.items, later.items, cutoff, asOf)
+        )}
         <div className="grid items-start gap-3 md:grid-cols-2">
           <SideCard
+            endorsements={earlier}
             label="Before"
             role="earlier line"
             side={change.before}
@@ -1407,6 +1522,7 @@ function OpenComparison({
           />
           {after && afterDates ? (
             <SideCard
+              endorsements={later}
               label="After"
               role="replacement"
               incomplete={!!fetched?.incomplete}
@@ -1547,8 +1663,10 @@ function OpenComparison({
             </Button>
           </p>
         ) : null}
+        {alone ? sameDayOrder(alone.line, undefined, earlier.items, [], cutoff, asOf) : null}
         {alone ? (
           <SideCard
+            endorsements={earlier}
             role="line"
             side={alone}
             dates={datesOf(alone)}
