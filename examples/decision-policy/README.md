@@ -42,6 +42,9 @@ through 14:00 covers both reports. Nothing establishes the actual sailing time.
 
 ## From a disputed result
 
+If a replay already settled the prediction and only the policy question
+remains, [refer that question](#after-a-replay) first.
+
 1. Start with a `disputed` answer from [resolve](../resolve-mcp/README.md)
    or [current-answer](../current-answer/README.md). Check the current lines,
    reviews, source passages and replacement links with detailed reads and
@@ -95,9 +98,86 @@ through 14:00 covers both reports. Nothing establishes the actual sailing time.
    [decision record convention](../decision-record/CONVENTION.md).
    Choosing an action here never supersedes an observation in Exograph.
 
+## After a replay
+
+The [calendar planner](../common-assumptions/README.md#who-may-publish-the-corrected-calendar)
+separates predictions from publication questions. Suppose swapping the day
+fixture fixes both failures and both controls still pass. Wren's clock
+prediction loses, but the proposal to let the builder publish still
+needs a decision. The [evaluation](eval/README.md) uses that one synthetic
+result under three review policies.
+
+From the repository root, try the public example in a private directory.
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+export EXOGRAPH_BINARY="$PWD/rattle/rust/target/debug/exograph"
+work=$(mktemp -d)
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH_BINARY" \
+  --as person:alex --budget 2 --publication > "$work/plan.json"
+python3 -I -B examples/decision-policy/refer.py --plan "$work/plan.json" \
+  --case examples/decision-policy/eval/calendar.json \
+  --policy examples/decision-policy/policy.json --reviewer desk --reviewer person:dee
+python3 -I -B examples/decision-policy/test_referral.py -v
+```
+
+The supplied publication policy requires an independent human editor,
+so the referral goes to `person:dee`. With only `--reviewer desk` the
+destination is null. Under a policy allowing independent agents the same
+list of two routes to `agent:reader`. All three keep the question pending,
+preserve the cited positions and observations and request zero trials.
+
+1. Keep the exact planner output from one authorized view. Require
+   `status: proposed` and `disagreement.status: open`. At review time,
+   pin it to the trial record. From this example directory print the
+   digest with the following command.
+
+   ```sh
+   python3 -B -c 'import sys, pathlib, evaluate; print(evaluate.digest(evaluate.load(pathlib.Path(sys.argv[1]), "plan")))' \
+     "$work/plan.json"
+   ```
+
+2. Prepare a [referral case](eval/calendar.json) for the policy vault.
+   Put one concrete question in `scope`. For each proposition in plan
+   order supply its author and, wherever it has a question, the option
+   that author supports. These attributions are analyst inputs. Here
+   Lark represents the independent review position. Include everyone who
+   influenced the outcome in `participants`, even prediction-only authors.
+   Use a trusted policy and the actual decision class.
+3. After a separately authorized replay, copy the original `plan_digest`,
+   a source location for its receipt and every observed `pass` or `fail`
+   by run ID. Confirm the substitutions, controls, scope, access and
+   completeness before setting `complete` to true. Never combine readers'
+   results or include restricted material. Stop if a source has changed.
+   Keep the output with the original reader. List only available reviewers
+   cleared for **every** source, including any private notes. A role in
+   the decision vault alone cannot establish this.
+4. Repeat `--reviewer` in preference order. The first eligible candidate
+   gets `referred` (exit 0). If none qualifies or the list is empty,
+   `pending` has the required role and no destination. The `rejections`
+   list collects the first failed check for each candidate without names
+   or duplicates. If a human was considered under a human-only rule,
+   `reason` explains why the human candidates failed. Mixed ownership and
+   role failures give `no_eligible_reviewer`. An empty list gives
+   `no_candidates`. Missing evidence, a changed plan or an unknown
+   principal gives `hold`. A failed control
+   or a complete result matching neither prediction gives `unresolved`.
+   These three statuses exit 1. Invalid command syntax exits 2.
+
+The command reads only the supplied files. It compares two predictions
+and keeps 2–256 competing positions with at least two authors and options.
+A match distinguishes these predictions without proving causation. The
+digest covers the plan alone. The observed outcomes must come from a
+trusted receipt. The command cannot
+check source freshness, identities, permissions, execution or approval.
+It sends nothing, schedules nothing and grants no authority. To consider
+a choice, use the [disputed result workflow](#from-a-disputed-result)
+and verify access, eligibility and any required human approval separately.
+
 ## Verify the reviewer
 
-After step 4, an authorized operator can check the proposed choice in a
+After [routing a disputed result](#from-a-disputed-result) in step 4,
+an authorized operator can check the proposed choice in a
 fresh hosted session. Use a trusted checkout on a machine where you control
 the IPv4 loopback listener. Use the existing [hosted service](../hosted-smoke/README.md)
 and supply the reviewer's short-lived credential through `EXOGRAPH_TOKEN`.
