@@ -78,6 +78,65 @@ retries gets at most two pages. Including ten original pages and two reads,
 the ceiling is 16 MCP tool calls. **Only opt in if the line's wording may
 appear in local search activity**, even when filters exclude the reference.
 
+## Compare two searches
+
+When a search finds the line, add `--snapshot FILE` to keep a baseline. Later,
+repeat the command with `--compare FILE`. The second snapshot lives only in
+memory. Each run reads the line twice and follows up to ten search pages,
+stopping on the target or the last page. Both options print JSON and run
+separately from `--refine`.
+
+Try the [pager question](../../eval/current/) in a disposable copy. Keep the
+binary and `example` variables from above.
+
+```sh
+work=$(mktemp -d)
+cp -R eval/current/root "$work/memory"
+"$EXOGRAPH" sync --root "$work/memory" --no-fetch
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$work/memory" \
+  --as agent:reader --for person:alex --vault org --note operations.md \
+  --line 11 --as-of 2026-01-31 --snapshot "$work/before.json" pager
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$work/memory" \
+  --as agent:reader --for person:alex --vault org --note operations.md \
+  --line 11 --as-of 2026-02-01 --compare "$work/before.json" pager
+```
+
+The line goes from rank 1 to a miss. Only `as_of` changed, and the new day
+falls outside the line's recorded validity. The assessment is `day_excluded`.
+Run the ordinary explanation for the new day to see the replacement read
+request. Discard the temporary directory when finished.
+
+Keep the exact query, root path, actor, chain flags, vault, note and line.
+The comparison lists changes to search filters, page size, actual searched
+vaults, partial word matching, note revision, replacement links and validity.
+Check `before` and `now` alongside `assessment`. The `has_replacement` flag
+includes future replacements. A hit can have `more` results after it.
+
+| Assessment | Evidence |
+| --- | --- |
+| `rank_changed`, `same_rank` | Both searches found the same citation with the same settings. Compare ranks and pages to see if it fell off page one. The server doesn't explain scores. |
+| `page_size_changed` | Only the limit changed and the rank held. |
+| `scope_excluded`, `day_excluded` | The current path, searched vaults or validity interval rules out the previous hit. |
+| `replacement` | The same line gained a replacement link and its validity now ends on or before the same requested day. A link alone is insufficient. |
+| `revision_changed` | The note checksum changed. Even an edit elsewhere in that note breaks an exact citation. A new hit at the same span gets no rank in the comparison. Omit the optional checksum pin to inspect revision changes. |
+| `incomplete` | At least one search stopped after ten pages with more to check and no hit. That result is unknown. |
+| `no_baseline_hit`, `unexplained`, `ambiguous` | The first search missed, the evidence doesn't explain a miss, or changed inputs prevent a single explanation. Inspect `changes`. Several changes can come from one edit. |
+
+Only an exhausted search can establish a miss. Absence never establishes
+deletion. Incomplete tool replies, a changed read, lost access, a missing
+reference or a mismatched baseline give the same unavailable message and
+exit 1. A JSON report exits 0, including an inconclusive assessment. Each
+run observes a live index. Use stable roots and the same server version.
+
+Choose a new file in a private directory outside the root. On POSIX the
+script requests mode 0600 and refuses to overwrite an existing file. It
+saves counts, rank, page size, flags, a random salt and fingerprints for
+comparison. It saves no query text, note bodies, paths, names, other hits
+or cursors. Fingerprints can be guessed from likely inputs. They detect
+accidental changes and provide no authentication. Use only your own trusted
+snapshots and delete them when done. Shell history and server activity can
+still record queries.
+
 ## Use an existing memory
 
 Skip the setup and sync. Use your own indexed local root, trusted local
@@ -97,7 +156,8 @@ by the root operator, with no hosted authentication.
   These options filter search. The separate read only asks for the specified
   line in `--vault`. Mixed code searches, other filters, regex and the
   decision recall example's custom ranking are outside this comparison.
-* Exit 0 means a comparison was possible. A miss means the exact line was
+* For ordinary explanations and `--refine`, exit 0 means a comparison was possible.
+  A miss means the exact line was
   absent through the last page. Exit 1 means the comparison is unavailable.
   A missing or inaccessible reference gives the same message. Check the
   citation and original caller. A tool error, incomplete answer, unindexed
@@ -125,13 +185,14 @@ following them. Use [current answer](../current-answer/) for a dated review.
 
 Use a stable root. The script checks the target checksum on hits in the same
 note, checks the vault list across pages and retries and repeats the read
-after all searches. A revision mismatch or changed read withholds the report.
+after all searches. A revision mismatch within one run or a changed read
+withholds the report.
 Separate calls have no common snapshot. It calls only `read` and `search`
-through [the stdio client](../../eval/mcp.py). It saves no evidence or report.
+through [the stdio client](../../eval/mcp.py). Only `--snapshot` saves metadata.
 Normal `serve` indexing and [activity recording](../../docs/decisions/2026-12-21-live-activity-events.md)
 still apply. Activity can include the query and locations under `index/`.
 Keep the command and output private.
 
-Run `python3 examples/search-explain/test_explain.py` with the binary above.
+Run `python3 -m unittest discover -s examples/search-explain` with the binary above.
 Tests use disposable homes, compare files outside the server index byte for
 byte and check that a rebuild gives the same explanation.
