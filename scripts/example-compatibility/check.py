@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Check four checkout workflows against each supplied Exograph executable."""
+import argparse
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = Path(__file__).resolve().parents[2]
+RESOLVER = (
+    "examples/current-answer/current_answer.py",
+    "examples/current-answer/question_words.py",
+    "examples/current-answer/tool_client.py",
+)
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    commands: tuple
+    driver: str
+    files: tuple
+    tests: tuple = ()
+    programs: tuple = ()
+
+
+# Copy only the inputs of these smoke cases, even in a checkout with local notes.
+CASES = (
+    Case("verify-citations", ("call",), "scripts/verify-citations/verify_test.py", (
+        "scripts/verify-citations/verify.py", "scripts/verify-citations/README.md",
+        "eval/current/root/exograph.toml", "eval/current/root/vaults/org/operations.md",
+        "eval/current/root/vaults/org/revisions.md",
+    ), (
+        "Citations.test_pager_two_hops",
+        "Citations.test_revocation_matches_absence_even_with_same_path_in_org",
+    )),
+    Case("installed-handoff", ("sync", "init", "serve", "call"), "eval/installed_handoff/run.py", (
+        "eval/installed_handoff/clients.py", "packaging/resolve/install.py",
+        "examples/resolve-mcp/server.py", *RESOLVER, "eval/mcp.py", "docs/contract/tools-v2.json",
+        "examples/dev-memory/check.py", "examples/dev-memory/save.py", "examples/dev-memory/memory.py",
+    ), programs=("git", "claude", "codex")),
+    Case("recorded-history", ("serve",), "examples/recorded-history/test_history.py", (
+        "examples/recorded-history/history.py", "examples/recorded-history/snapshot.py",
+        *RESOLVER, "eval/mcp.py", "eval/time_axes/case.json", "eval/time_axes/root/exograph.toml",
+        "eval/time_axes/root/vaults/team/harbor/decisions/harbor-refunds.md",
+        "eval/time_axes/root/vaults/team/harbor/sources/meetings/harbor-call-2026-02-13.md",
+        "eval/time_axes/root/vaults/team/harbor/sources/meetings/harbor-sync-2026-02-02.md",
+    ), (
+        "History.test_known_feb_20_before_after_and_rebuild",
+        "History.test_denied_and_missing_are_indistinguishable",
+    )),
+    Case("client-freshness", ("serve",), "examples/client-freshness/test_live.py", (
+        "examples/client-freshness/check.py", "examples/client-freshness/freshness.py",
+        "eval/freshness/run.py", "eval/freshness/decision.py", "eval/mcp.py",
+    ), ("Live.test_running_reader",)),
+)
+
+
+class Stop(Exception):
+    def __init__(self, status, step):
+        self.status = status
+        self.step = step
+
+
+def run(argv, home, binary, step, seconds):
+    """Bound the driver and its children. Never relay their diagnostics."""
+    env = dict(HOME=str(home), TMPDIR=str(home), PATH=os.environ.get("PATH", os.defpath),
+               GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1",
+               EXOGRAPH=str(binary), EXOGRAPH_BIN=str(binary))
+    deadline = time.monotonic() + seconds
+    with subprocess.Popen(argv, env=env, cwd=home, start_new_session=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as proc, selectors.DefaultSelector() as ready:
+        ready.register(proc.stdout, selectors.EVENT_READ)
+        output = bytearray()
+        try:
+            while (remaining := deadline - time.monotonic()) > 0 and ready.select(remaining):
+                block = os.read(proc.stdout.fileno(), 8192)
+                if not block:
+                    code = proc.wait(timeout=deadline - time.monotonic())
+                    return code, output.decode("utf-8", "replace")
+                output.extend(block)
+                if len(output) > 65536:
+                    raise Stop("inconclusive", step + " output limit")
+            raise Stop("inconclusive", step + " timeout")
+        except subprocess.TimeoutExpired:
+            raise Stop("inconclusive", step + " timeout")
+        finally:
+            # A failed driver may leave a blocked server behind.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def probe(binary, flag):
+    with tempfile.TemporaryDirectory() as tmp:
+        code, text = run([binary, flag], Path(tmp), binary, flag, 5)
+    if code:
+        raise Stop("incompatible_response", flag)
+    return text.strip()
+
+
+def smoke(case, binary, commands):
+    for program in case.programs:
+        if not shutil.which(program):
+            raise Stop("missing_prerequisite", program)
+    for command in case.commands:
+        if command not in commands:
+            raise Stop("unavailable_command", command)
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        for name in (case.driver, *case.files):
+            source = REPO / name
+            if not source.is_file() or source.resolve() != source:
+                raise Stop("missing_prerequisite", name)
+            dest = home / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest)
+        args = ["-fv", *case.tests] if case.tests else ["--binary", binary]
+        code, text = run([sys.executable, "-Bu", home / case.driver, *args],
+                         home, binary, case.driver, 120 if not case.tests else 60)
+        if case.tests:
+            # unittest also exits zero for skips. Require the whole named set.
+            count = len(case.tests)
+            summary = rf"Ran {count} tests? in [\d.]+s\s+OK\s*$"
+            if code == 0 and re.search(summary, text):
+                return
+            if code == 0:
+                raise Stop("inconclusive", case.driver)
+            for test in case.tests:
+                if re.search(rf"^(ERROR|FAIL): {test.split('.')[1]} ", text, re.M):
+                    raise Stop("incompatible_response", test)
+        elif code == 0 and text.splitlines()[-1:] == ["PASS"]:
+            return
+        else:
+            # Report only known stages. The rest of a failure can contain notes.
+            stage = re.search(
+                r"^FAIL (claude-code -> codex|codex -> claude-code): "
+                r"(setup|capture|human correction|sender shutdown|retrieval|resolver launch|"
+                r"resolution|citation|private search|privacy|conflict) failed:", text, re.M)
+            if stage:
+                raise Stop("incompatible_response", f"{stage[1]} {stage[2]}")
+        raise Stop("incompatible_response", case.driver)
+
+
+def check(path):
+    version = None
+    try:
+        binary = path.resolve()
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            raise Stop("missing_prerequisite", "binary")
+        match = re.fullmatch(r"exograph ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][\w.+-]+)?)",
+                             probe(binary, "--version"), re.ASCII)
+        if not match:
+            raise Stop("incompatible_response", "--version")
+        version = match[1]
+        commands = re.findall(r"^[ \t]*(?:Usage: )?exograph ([a-z][a-z-]*)(?=\s|$)",
+                              probe(binary, "--help"), re.M)
+        if not commands:
+            raise Stop("incompatible_response", "--help")
+    except Stop as error:
+        failure = error
+    except (OSError, RuntimeError):
+        failure = Stop("missing_prerequisite", "binary")
+    else:
+        failure = None
+
+    results = []
+    for case in CASES:
+        problem = failure
+        if not problem:
+            try:
+                smoke(case, binary, commands)
+            except Stop as error:
+                problem = error
+            except (OSError, RuntimeError):
+                problem = Stop("missing_prerequisite", "smoke setup")
+        row = dict(workflow=case.name, status="pass")
+        if problem:
+            row.update(status=problem.status, step=problem.step)
+        results.append(row)
+    return dict(version=version, results=results)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", action="append", required=True, type=Path,
+                        help="trusted executable path, repeat to compare in order")
+    args = parser.parse_args()
+    if os.name != "posix" or sys.version_info < (3, 11):
+        parser.error("requires POSIX and Python 3.11+")
+    reports = [check(path) for path in args.binary]
+    print(json.dumps(reports, indent=2))
+    return int(any(row["status"] != "pass" for report in reports for row in report["results"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
