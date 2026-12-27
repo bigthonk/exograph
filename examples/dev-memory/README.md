@@ -39,7 +39,8 @@ Code settings always ask for both. To stop, delete the file.
 
 ## A proposal
 
-The assistant gives this to `check.py` on standard input. The check never writes. In a
+The assistant gives this to `check.py` on standard input. Checking never writes to the memory;
+`--bind` writes only a local proposal file outside the memory, and `--compare` is read-only. In a
 proposal an apostrophe is `\u0027`, so that the shell's quotes hold:
 
 ```sh
@@ -135,7 +136,11 @@ python3 examples/dev-memory/save.py <code> --bound /path/to/pending.json
 
 For a shared vault, pass `--share team/<name>` to every command. Both `check.py --bind` and
 `save.py --keep-unsaved` write atomically with mode `0600` and refuse symlinks and paths inside
-the memory root. Keep proposal files out of the git checkout as well.
+the memory root. Keep proposal files out of the git checkout as well. Note the difference between
+what the server keeps and what the local proposal file keeps: the memory and write log never keep
+quotes, passages, or `read_not_cited`, whereas a local `--bind` or `--keep-unsaved` JSON file
+retains the full proposal (including quotes, passages, and `read_not_cited`) so you can compare
+or re-check it. Treat that file as private.
 
 If you use the stdin workflow instead of `--bind`, pass `--keep-unsaved /path/to/unsaved.json` to
 `save.py`: if saving is refused before append, the unsaved proposal and refusal reason are saved
@@ -170,14 +175,16 @@ enforces `expected_checksum` only on the destination note (or create-only for a 
 no cross-file transaction or multi-note precondition. Re-reading immediately before `note_append`
 narrows the staleness window but does not close it completely:
 
-- **Last-read-to-append gap**: if a cited source, a superseded note in another file, or the
-  repository's indexed commit changes in the milliseconds after `save.py`'s pre-append re-reads
-  finish and before `note_append` takes the vault write lock, `note_append` still lands. For a
-  source, the write log records the approved version the write session was shown and `recall.py`
-  shows that the source changed. For a superseded line in another note, `save.py` reports any
-  `unresolved` replacement from `note_append`, and both replacements may stand if another note
-  superseded the target in that gap. For code, the anchor stays pinned to its commit and drift is
-  shown on read-back and in `links.py tally`.
+- **Per-item last-read-to-append gap**: pre-append re-reads run sequentially (code and superseded
+  notes on a read-only verification session, then cited sources and a final indexed-head check on
+  the write connection, then `note_append`). For each supporting item, a change that lands after
+  that item's own last read and before `note_append` takes the vault write lock—including changes
+  while subsequent verification calls are still running—is not prevented and `note_append` still
+  lands. For a source, the write log records the approved version the write session was shown and
+  `recall.py` shows that the source changed. For a superseded line in another note, `save.py`
+  reports any `unresolved` replacement from `note_append`, and both replacements may stand if
+  another note superseded the target in that gap. For code, the anchor stays pinned to its commit
+  and drift is shown on read-back and in `links.py tally`.
 - **Destination note race**: guarded by the server's `expected_checksum` / create-only check under
   the vault write lock; a concurrent edit returns `stale_checksum` and appends nothing.
 - **Access change in the final gap**: the server re-reads `exograph.toml` per call, so access
@@ -271,5 +278,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-64 tests in about forty seconds, on invented code and notes, against a real server. CI does not
+65 tests in about forty-five seconds, on invented code and notes, against a real server. CI does not
 run them.

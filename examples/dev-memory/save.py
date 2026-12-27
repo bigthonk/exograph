@@ -117,14 +117,26 @@ def write(memory, config, args, revisions):
     src_problems = [(item, f) for item, f in zip(src_items, src_findings) if f[0] != "unchanged"]
     if src_problems:
         if len(src_problems) == 1:
-            item, (status, _, _, detail) = src_problems[0]
+            item, (status, _, label, detail) = src_problems[0]
+            line = format_findings([src_problems[0][1]])[0]
             if status == "mismatch" and detail.startswith("changed "):
-                raise Stop("%s changed since the preview (%s). Check it again and show the new preview."
-                           % (item["path"], detail[len("changed "):].strip("()")))
+                raise Stop("%s changed since the preview.\n%s\nCheck it again and show the new preview." % (item["path"], line))
             if status == "missing":
-                raise Stop("%s could not be read since the preview: %s. Check it again and show the new preview."
-                           % (item["path"], detail))
+                raise Stop("%s could not be read since the preview.\n%s\nCheck it again and show the new preview."
+                           % (item["path"], line))
         raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([f for _, f in src_problems])))
+    if revisions.get("code") is not None:
+        # Final indexed-head check on the write connection (status adds nothing to served notes/code).
+        expected_head = revisions["code"]["head"]
+        status, value = memory.head_lookup()
+        if status in ("missing", "error"):
+            raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([
+                ("missing", "code_head", "code repo %s" % memory.repo,
+                 "cannot verify indexed commit (%s; reviewed %s)" % (value, expected_head[:12]))])))
+        if value != expected_head:
+            raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([
+                ("mismatch", "code_head", "code repo %s" % memory.repo,
+                 "indexed commit changed (reviewed %s, now %s)" % (expected_head[:12], value[:12]))])))
     try:
         ok, body = memory.call("note_append", **args)
     except Stop:

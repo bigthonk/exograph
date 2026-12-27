@@ -64,6 +64,23 @@ for line in sys.stdin.buffer:
 server.stdin.close()
 sys.exit(server.wait())
 """
+# Counts every MCP tool call forwarded to the server (including rejected note_append or read calls).
+COUNT_RELAY = """#!%s
+import json, subprocess, sys
+server = subprocess.Popen([%r] + sys.argv[1:], stdin=subprocess.PIPE)
+for line in sys.stdin.buffer:
+    try:
+        msg = json.loads(line.decode("utf-8"))
+        if msg.get("method") == "tools/call":
+            with open(%r, "a", encoding="utf-8") as log:
+                log.write(msg.get("params", {}).get("name", "") + "\\n")
+    except Exception:
+        pass
+    server.stdin.write(line)
+    server.stdin.flush()
+server.stdin.close()
+sys.exit(server.wait())
+"""
 PRIVATE = "Mara is leaving the project in March"
 
 
@@ -1153,8 +1170,24 @@ class DevMemory(unittest.TestCase):
 
     # ---- bound proposals, stale rationales, access boundaries, and comparison
 
+    def counting_relay(self, name="calls"):
+        """Returns (config_with_relay, count_fn) counting actual MCP tool calls sent to the server."""
+        log = self.base / ("%s-%s.log" % (name, self.root.name))
+        relay = self.base / ("%s-%s.relay" % (name, self.root.name))
+        relay.write_text(COUNT_RELAY % (sys.executable, BINARY, str(log)))
+        relay.chmod(0o755)
+        self.addCleanup(lambda: [p.unlink() for p in (log, relay) if p.exists()])
+
+        def calls(tool=None):
+            if not log.exists():
+                return 0
+            names = [line for line in log.read_text(encoding="utf-8").splitlines() if line]
+            return len(names) if tool is None else names.count(tool)
+
+        return dict(self.cfg, binary=str(relay)), calls
+
     def append_count(self, vault=VAULT, note=None):
-        """Counts actual note_append entries in the vault write log."""
+        """Counts actual persisted note_append entries in the vault write log."""
         writes_dir = self.root / "vaults" / vault / ".exograph" / "writes"
         if not writes_dir.is_dir():
             return 0
@@ -1179,13 +1212,17 @@ class DevMemory(unittest.TestCase):
     def test_bound_proposal_rejects_changed_source_keeps_unsaved_for_comparison_and_retries_unchanged(self):
         bundle_path = self.base / ("pending-" + self.root.name + ".json")
         self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        relay_cfg, calls = self.counting_relay()
         proposal = self.proposal(self.decision())
-        code, preview = self.bind(proposal, bundle_path, "--share", "team/map")
+        code, preview = self.bind(proposal, bundle_path, "--share", "team/map", config=relay_cfg)
+        self.assertIn("Nothing else shown here is kept in the memory or write log:", preview)
         self.assertIn("Bound proposal kept at " + str(bundle_path), preview)
+        self.assertIn("local JSON includes the full proposal, quotes, passages and read_not_cited", preview)
         self.assertEqual(os.stat(bundle_path).st_mode & 0o777, 0o600)
         original_bundle = bundle_path.read_bytes()
         dest = self.root / "vaults/team/map/decisions/overview.md"
         self.assertFalse(dest.exists())
+        self.assertEqual(calls("note_append"), 0)
         self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
 
         # Independent session changes the premise while keeping m1 and its quoted phrase intact.
@@ -1193,7 +1230,7 @@ class DevMemory(unittest.TestCase):
         source.write_text(ISSUE + "m2 theo: Wait, keep archived repositories hidden.\n")
         sync(self.root)
 
-        refused = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        refused = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual((refused.returncode, refused.stdout), (1, ""))
         self.assertIn("Renewed review required before saving:", refused.stderr)
         self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", refused.stderr)
@@ -1201,35 +1238,39 @@ class DevMemory(unittest.TestCase):
         self.assertIn("check.py --compare", refused.stderr)
         self.assertEqual(bundle_path.read_bytes(), original_bundle, "unsaved bound proposal is kept untouched")
         self.assertFalse(dest.exists())
+        self.assertEqual(calls("note_append"), 0, "refused save must send zero note_append requests")
         self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
 
         # Read-only comparison works with capture on or off and writes nothing.
-        for cfg in (self.cfg, dict(self.cfg, capture="off")):
+        for cfg in (relay_cfg, dict(relay_cfg, capture="off")):
             cmp_res = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map", config=cfg)
             self.assertEqual(cmp_res.returncode, 1)
             self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", cmp_res.stdout)
             self.assertIn("1 mismatch, 0 missing/unreadable", cmp_res.stdout)
             self.assertFalse(dest.exists())
+            self.assertEqual(calls("note_append"), 0)
             self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
 
-        # Restore the reviewed premise and retry unchanged: succeeds with exactly one append.
+        # Restore the reviewed premise and retry unchanged: succeeds with exactly one append attempt and log entry.
         source.write_text(ISSUE)
         sync(self.root)
-        cmp_ok = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map")
+        cmp_ok = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual(cmp_ok.returncode, 0, cmp_ok.stdout + cmp_ok.stderr)
         self.assertIn("all bound revisions match", cmp_ok.stdout)
 
-        saved = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        saved = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual((saved.returncode, saved.stderr), (0, ""))
         self.assertIn("Saved, and read back:", saved.stdout)
         self.assertTrue(dest.exists())
         self.assertIn("The overview shows every indexed repository", dest.read_text(encoding="utf-8"))
+        self.assertEqual(calls("note_append"), 1)
         self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 1)
 
-        # Retrying unchanged after save adds nothing and keeps append count at 1.
-        again = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        # Retrying unchanged after save sends no second note_append and keeps append count at 1.
+        again = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual((again.returncode, again.stdout), (1, ""))
         self.assertIn("There is nothing new to save.", again.stderr)
+        self.assertEqual(calls("note_append"), 1)
         self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 1)
 
     def test_ambiguous_source_title_and_late_rebind_are_rejected_before_append(self):
@@ -1431,37 +1472,40 @@ class DevMemory(unittest.TestCase):
         priv_bundle = self.base / ("priv-" + self.root.name + ".json")
         self.addCleanup(lambda: [p.unlink() for p in (bundle_path, priv_bundle) if p.exists()])
 
+        relay_cfg, calls = self.counting_relay("access")
         proposal = self.proposal(self.decision())
-        code, _ = self.bind(proposal, bundle_path, "--share", "team/map")
+        code, _ = self.bind(proposal, bundle_path, "--share", "team/map", config=relay_cfg)
         toml = self.root / "exograph.toml"
         original_toml = toml.read_text(encoding="utf-8")
         dest = self.root / "vaults/team/map/decisions/overview.md"
 
         # Case A: remove Mara from team/map.
         toml.write_text(original_toml.replace('[people.mara]\nteams = ["map"]', '[people.mara]\nteams = []'))
-        no_team = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        no_team = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual((no_team.returncode, no_team.stdout), (1, ""))
         self.assertIn("team/map is not a vault this session can write to", no_team.stderr)
         self.assertIn("Unsaved proposal kept at " + str(bundle_path), no_team.stderr)
         self.assertFalse(dest.exists())
+        self.assertEqual(calls("note_append"), 0)
         self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
 
-        cmp_no_team = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map")
+        cmp_no_team = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual(cmp_no_team.returncode, 1)
         self.assertIn("team/map is not a vault this session can write to", cmp_no_team.stderr)
 
         # Case B: restrict agent:helper ceiling to exclude team vaults.
         toml.write_text(original_toml.replace('[agents.helper]\nowner = "person:mara"',
                                               '[agents.helper]\nowner = "person:mara"\nceiling = ["person", "agent"]'))
-        no_ceil = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        no_ceil = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual((no_ceil.returncode, no_ceil.stdout), (1, ""))
         self.assertIn("team/map is not a vault this session can write to", no_ceil.stderr)
+        self.assertEqual(calls("note_append"), 0)
         self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 0)
 
         # Case C: another person's agent cannot save or compare Mara's private bound proposal.
         toml.write_text(original_toml)
-        priv_code, _ = self.bind(proposal, priv_bundle)
-        theo = dict(self.cfg, person="person:theo", agent="agent:outsider", vault="person/theo")
+        priv_code, _ = self.bind(proposal, priv_bundle, config=relay_cfg)
+        theo = dict(relay_cfg, person="person:theo", agent="agent:outsider", vault="person/theo")
         wrong_who = self.cli("save.py", priv_code, "--bound", str(priv_bundle), config=theo)
         self.assertEqual((wrong_who.returncode, wrong_who.stdout), (1, ""))
         self.assertIn("is for vault person/mara, not person/theo", wrong_who.stderr)
@@ -1472,20 +1516,23 @@ class DevMemory(unittest.TestCase):
         cmp_other = self.cli("check.py", "--compare", str(priv_bundle), config=dict(theo, vault="person/mara"))
         self.assertEqual(cmp_other.returncode, 1)
         self.assertIn("person/mara is not a vault this session can write to", cmp_other.stderr)
+        self.assertEqual(calls("note_append"), 0)
         self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
 
         # Case D: restore access and retry unchanged -> succeeds once.
-        saved = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map")
+        saved = self.cli("save.py", code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual((saved.returncode, saved.stderr), (0, ""))
         self.assertTrue(dest.exists())
+        self.assertEqual(calls("note_append"), 1)
         self.assertEqual(self.append_count("team/map", "decisions/overview.md"), 1)
 
     def test_missing_data_is_distinguished_from_mismatch_without_breaking_access_boundaries(self):
         sync(self.root)
         bundle_path = self.base / ("missing-" + self.root.name + ".json")
         self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        relay_cfg, calls = self.counting_relay("missing")
         proposal = self.proposal(self.decision(), self.finding())
-        code, _ = self.bind(proposal, bundle_path)
+        code, _ = self.bind(proposal, bundle_path, config=relay_cfg)
         source = self.root / "vaults/person/mara/sources/issue-7.md"
         toml = self.root / "exograph.toml"
         original_toml = toml.read_text(encoding="utf-8")
@@ -1493,27 +1540,29 @@ class DevMemory(unittest.TestCase):
         # Absent source -> missing (missing data), not mismatch, never claims deleted vs denied.
         source.unlink()
         sync(self.root)
-        missing_res = self.cli("save.py", code, "--bound", str(bundle_path))
+        missing_res = self.cli("save.py", code, "--bound", str(bundle_path), config=relay_cfg)
         self.assertEqual((missing_res.returncode, missing_res.stdout), (1, ""))
         self.assertIn("missing   source Issue 7 (sources/issue-7.md): cannot verify (missing or not readable under this identity",
                       missing_res.stderr)
         self.assertNotIn("  mismatch", missing_res.stderr)
         self.assertNotIn("deleted", missing_res.stderr.lower())
         self.assertNotIn("denied", missing_res.stderr.lower())
+        self.assertEqual(calls("note_append"), 0)
         self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
 
-        cmp_missing = self.cli("check.py", "--compare", str(bundle_path))
+        cmp_missing = self.cli("check.py", "--compare", str(bundle_path), config=relay_cfg)
         self.assertEqual(cmp_missing.returncode, 1)
         self.assertIn("0 mismatch, 1 missing/unreadable", cmp_missing.stdout)
 
         # Changed source -> mismatch (negative result), distinct from missing.
         source.write_text(ISSUE + "m2 theo: Changed.\n")
         sync(self.root)
-        changed_res = self.cli("save.py", code, "--bound", str(bundle_path))
+        changed_res = self.cli("save.py", code, "--bound", str(bundle_path), config=relay_cfg)
         self.assertEqual((changed_res.returncode, changed_res.stdout), (1, ""))
         self.assertIn("mismatch  source Issue 7 (sources/issue-7.md): changed", changed_res.stderr)
         self.assertNotIn("missing  ", changed_res.stderr)
-        cmp_changed = self.cli("check.py", "--compare", str(bundle_path))
+        self.assertEqual(calls("note_append"), 0)
+        cmp_changed = self.cli("check.py", "--compare", str(bundle_path), config=relay_cfg)
         self.assertEqual(cmp_changed.returncode, 1)
         self.assertIn("1 mismatch, 0 missing/unreadable", cmp_changed.stdout)
 
@@ -1521,9 +1570,10 @@ class DevMemory(unittest.TestCase):
         source.write_text(ISSUE)
         toml.write_text(original_toml.split("[[repo]]")[0])
         sync(self.root)
-        missing_repo = self.cli("save.py", code, "--bound", str(bundle_path))
+        missing_repo = self.cli("save.py", code, "--bound", str(bundle_path), config=relay_cfg)
         self.assertEqual((missing_repo.returncode, missing_repo.stdout), (1, ""))
         self.assertIn("missing   code repo %s: cannot verify indexed commit" % PROJECT, missing_repo.stderr)
+        self.assertEqual(calls("note_append"), 0)
         self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
 
         # Late missing source between check session and write session -> "could not be read", not "changed".
@@ -1542,7 +1592,8 @@ class DevMemory(unittest.TestCase):
         opt.write_text(json.dumps(self.cfg))
         given = {"argv": ["save.py", code, "--bound", str(bundle_path), "--config", str(opt)]}
         with mock.patch.object(Session, "call", late_unlink), mock.patch.multiple(sys, **given):
-            with self.assertRaisesRegex(SystemExit, "could not be read since the preview: cannot verify"):
+            with self.assertRaisesRegex(SystemExit,
+                                        r"could not be read since the preview\.\n  missing   source Issue 7 \(sources/issue-7\.md\): cannot verify"):
                 save.main()
         self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
 
@@ -1602,6 +1653,63 @@ class DevMemory(unittest.TestCase):
 
         self.assertEqual(self.cli("save.py", code_f, "--bound", str(bundle_path), "--keep-unsaved", str(unsaved_path)).returncode, 1)
         self.assertEqual(self.cli("check.py", "--compare", str(bundle_path), "--bind", str(unsaved_path)).returncode, 1)
+
+    def test_tampered_bundle_vault_and_preview_root_swap_and_partial_duplicate_compare(self):
+        bundle_path = self.base / ("tamper-" + self.root.name + ".json")
+        swap_bundle = self.base / ("swap-" + self.root.name + ".json")
+        dup_bundle = self.base / ("dup-" + self.root.name + ".json")
+        self.addCleanup(lambda: [p.unlink() for p in (bundle_path, swap_bundle, dup_bundle) if p.exists()])
+
+        # 1. Tampering only top-level vault fails in load_bundle with zero server calls.
+        relay_cfg, calls = self.counting_relay("tamper")
+        priv_code, _ = self.bind(self.proposal(self.decision()), bundle_path)
+        mutated = json.loads(bundle_path.read_text(encoding="utf-8"))
+        mutated["vault"] = "team/map"
+        bundle_path.write_text(json.dumps(mutated))
+        before_calls = calls()
+        bad_cmp = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map", config=relay_cfg)
+        bad_save = self.cli("save.py", priv_code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
+        self.assertEqual(bad_cmp.returncode, 1)
+        self.assertIn("inconsistent vault or note metadata", bad_cmp.stderr)
+        self.assertEqual((bad_save.returncode, bad_save.stdout), (1, ""))
+        self.assertIn("inconsistent vault or note metadata", bad_save.stderr)
+        self.assertEqual(calls(), before_calls, "no server or note reads happen on a tampered bundle")
+
+        # 2. Switching a root symlink during check.py --bind refuses and writes no bundle.
+        one, two = self.empty_root("preview-one"), self.empty_root("preview-two")
+        link = self.root / "preview-link"
+        link.symlink_to(one)
+        opt = self.root / "swap-opt.json"
+        opt.write_text(json.dumps(self.config(link)))
+        orig_check = check.check
+
+        def switch_during_check(mem, prop, vault):
+            res = orig_check(mem, prop, vault)
+            link.unlink()
+            link.symlink_to(two)
+            return res
+
+        given = {"argv": ["check.py", "--bind", str(swap_bundle), "--config", str(opt)],
+                 "stdin": io.StringIO(json.dumps(self.proposal(self.finding())))}
+        with mock.patch.object(check, "check", switch_during_check), mock.patch.multiple(sys, **given):
+            with self.assertRaisesRegex(SystemExit, "directory at root changed while the proposal was checked"):
+                check.main()
+        self.assertFalse(swap_bundle.exists())
+
+        # 3. Partial duplicate in another note: all bound revisions match, yet compare matches save.py and rejects.
+        two_claims = self.proposal(self.decision(), self.finding())
+        dup_code, _ = self.bind(two_claims, dup_bundle, config=relay_cfg)
+        self.send(self.run_check(self.proposal(self.decision(), note="decisions/elsewhere.md", title="Elsewhere"))[0])
+        cmp_partial = self.cli("check.py", "--compare", str(dup_bundle), config=relay_cfg)
+        self.assertEqual(cmp_partial.returncode, 1)
+        self.assertIn("mismatch  proposal: current check produces a different write set or approval code than reviewed",
+                      cmp_partial.stdout)
+        before_appends = calls("note_append")
+        save_partial = self.cli("save.py", dup_code, "--bound", str(dup_bundle), config=relay_cfg)
+        self.assertEqual((save_partial.returncode, save_partial.stdout), (1, ""))
+        self.assertIn("not what the preview showed", save_partial.stderr)
+        self.assertEqual(calls("note_append"), before_appends)
+        self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
 
 
 if __name__ == "__main__":

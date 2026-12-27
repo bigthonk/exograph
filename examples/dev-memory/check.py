@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Checks what an assistant proposes to remember, and shows it. It never writes.
+"""Checks what an assistant proposes to remember, and shows it. It never writes to the memory.
 
     python3 examples/dev-memory/check.py <<< '{"note": ...}'
+    python3 examples/dev-memory/check.py --bind <proposal.json> <<< '{"note": ...}'
+    python3 examples/dev-memory/check.py --compare <proposal.json>
 
-The proposal comes on standard input, so nothing private lands in the checkout. The preview
-goes to standard output with the `save.py` command that writes it, for after the person said
-yes to the preview. Exits 1 when capture is off or something does not hold."""
+The proposal comes on standard input (or from --from), so nothing private lands in the
+checkout. --bind writes a local bound proposal file outside the memory for later saving or
+comparison. --compare is read-only and works even when capture is off; otherwise exits 1 when
+capture is off or something does not hold."""
 import argparse
 import datetime
 import hashlib
@@ -589,6 +592,8 @@ def load_bundle(path):
             or not isinstance(data["proposal"], dict) or not isinstance(data["args"], dict)):
         raise Stop("%s is not a valid bound proposal file." % path)
     validate_revisions(data["revisions"])
+    if data["args"].get("vault") != data["vault"] or data["args"].get("note") != data["revisions"]["destination"]["note"]:
+        raise Stop("Bound proposal %s has inconsistent vault or note metadata." % path)
     expected = token_for(data["directory"], data["project"], data["author"][0], data["author"][1],
                          data["proposal"], data["args"], data["revisions"])
     if data["code"] != expected:
@@ -625,7 +630,7 @@ def make_bundle(config, vault, proposal, args, revisions, directory=None):
     }
 
 
-def preview(config, vault, proposal, args, lines, unused, revisions, options="", bind_path=None):
+def preview(config, vault, proposal, args, lines, unused, revisions, options="", bind_path=None, directory=None):
     if args is None:
         return "\n".join(["Nothing new to save."] + lines)
     versions = source_versions(revisions)
@@ -642,19 +647,22 @@ def preview(config, vault, proposal, args, lines, unused, revisions, options="",
     out += ["", "The write log keeps when this was saved, how many calls that took, and which versions of the sources the "
             "save was shown:", ""]
     out += ["  %s at %s" % (path, checksum[:19]) for path, checksum in sorted(versions.items())] or ["  None. They cite no source."]
-    out += ["", "Nothing else shown here is kept: no quote, passage or comparison, and nothing of what was read and not cited."]
-    code = token(config, proposal, args, revisions)
+    code = token(config, proposal, args, revisions, directory=directory)
     if bind_path:
-        out += ["", "Bound proposal kept at %s" % bind_path,
+        out += ["", "Nothing else shown here is kept in the memory or write log: no quote, passage or comparison, and nothing of "
+                "what was read and not cited.",
+                "Bound proposal kept at %s (local JSON includes the full proposal, quotes, passages and read_not_cited; "
+                "keep it private and outside the checkout)." % bind_path,
                 "Reply save, say what to change, or dismiss. After save, the assistant runs:", "",
                 "python3 examples/dev-memory/save.py %s --bound %s%s" % (code, shlex.quote(bind_path), options)]
     else:
-        out += ["", "Reply save, say what to change, or dismiss. After save, the assistant runs, with this proposal:", "",
+        out += ["", "Nothing else shown here is kept: no quote, passage or comparison, and nothing of what was read and not cited.",
+                "", "Reply save, say what to change, or dismiss. After save, the assistant runs, with this proposal:", "",
                 "python3 examples/dev-memory/save.py %s%s <<< '{...}'" % (code, options)]
     return "\n".join(out)
 
 
-def compare_bundle(memory, config, vault, bundle, path, options=""):
+def compare_bundle(memory, config, vault, bundle, path, options="", directory=None):
     """Compares an unsaved bound proposal against what `memory` reads now. Read-only."""
     if bundle["vault"] != vault:
         raise Stop("Bound proposal %s is for vault %s, not %s." % (path, bundle["vault"], vault))
@@ -669,12 +677,24 @@ def compare_bundle(memory, config, vault, bundle, path, options=""):
     if bundle["author"] != chain:
         context_issues.append(("mismatch", "author", "author",
                                "reviewed %s, current identity is %s" % (" > ".join(bundle["author"]), " > ".join(chain))))
-    current_dir = root_directory(config)
+    current_dir = directory if directory is not None else root_directory(config)
     if bundle["directory"] != current_dir:
         wrong_target = True
         context_issues.append(("mismatch", "memory", "memory",
                                "reviewed directory differs from current opt-in root"))
     findings = context_issues if wrong_target else context_issues + verify_revisions(memory, vault, bundle["revisions"])
+    check_error, nothing_new = None, False
+    if not context_issues:
+        try:
+            args, _, _, current_revisions = check(memory, bundle["proposal"], vault)
+            nothing_new = args is None
+            if args is not None and (args != bundle["args"] or current_revisions != bundle["revisions"]
+                                     or token(config, bundle["proposal"], args, current_revisions, current_dir) != bundle["code"]):
+                if all(s == "unchanged" for s, *_ in findings):
+                    findings.append(("mismatch", "proposal", "proposal",
+                                     "current check produces a different write set or approval code than reviewed"))
+        except Stop as why:
+            check_error = str(why)
     mismatches = sum(1 for s, *_ in findings if s == "mismatch")
     missing_count = sum(1 for s, *_ in findings if s == "missing")
     out = ["Unsaved proposal comparison: %s" % path,
@@ -687,13 +707,6 @@ def compare_bundle(memory, config, vault, bundle, path, options=""):
         out.append("  %d. [%s] %s" % (n, item.get("category", "?"), item.get("text", "")))
     out += ["", "Supporting revisions (reviewed vs now):"]
     out += format_findings(findings, only_problems=False)
-    check_error, nothing_new = None, False
-    if not context_issues:
-        try:
-            args, _, _, _ = check(memory, bundle["proposal"], vault)
-            nothing_new = args is None
-        except Stop as why:
-            check_error = str(why)
     out.append("")
     if mismatches == 0 and missing_count == 0 and check_error is None and not nothing_new:
         out.append("Result: all bound revisions match; proposal still validates.")
@@ -753,8 +766,12 @@ def main():
         same = "".join(" --%s %s" % (k, shlex.quote(v)) for k, v in (("config", options.config), ("share", options.share)) if v)
         if options.compare:
             bundle = load_bundle(options.compare)
-            with Session(config, [config["person"], config["agent"]]) as memory:
-                ok, report = compare_bundle(memory, config, vault, bundle, options.compare, same)
+            directory = root_directory(config)
+            session_config = dict(config, root=directory[0])
+            with Session(session_config, [config["person"], config["agent"]]) as memory:
+                ok, report = compare_bundle(memory, config, vault, bundle, options.compare, same, directory=directory)
+            if root_directory(config) != directory:
+                raise Stop("The directory at root changed while the proposal was compared. Try again.")
             print(shown(report))
             if not ok:
                 sys.exit(1)
@@ -771,13 +788,17 @@ def main():
                 proposal = json.load(sys.stdin)
             except ValueError as why:
                 raise Stop("The proposal is not JSON: %s" % why) from None
-        with Session(config, [config["person"], config["agent"]]) as memory:
+        directory = root_directory(config)
+        session_config = dict(config, root=directory[0])
+        with Session(session_config, [config["person"], config["agent"]]) as memory:
             args, lines, unused, revisions = check(memory, proposal, vault)
-            if options.bind and args is not None:
-                bundle = make_bundle(config, vault, proposal, args, revisions)
-                write_json_file(options.bind, bundle, config["root"])
-            print(shown(preview(config, vault, proposal, args, lines, unused, revisions, same,
-                                bind_path=options.bind if args is not None else None)))
+        if root_directory(config) != directory:
+            raise Stop("The directory at root changed while the proposal was checked. Try again.")
+        if options.bind and args is not None:
+            bundle = make_bundle(config, vault, proposal, args, revisions, directory=directory)
+            write_json_file(options.bind, bundle, directory[0])
+        print(shown(preview(config, vault, proposal, args, lines, unused, revisions, same,
+                            bind_path=options.bind if args is not None else None, directory=directory)))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 
