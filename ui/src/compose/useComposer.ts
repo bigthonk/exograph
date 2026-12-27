@@ -397,6 +397,7 @@ export interface Composer {
   /** Reading a possible duplicate suspends submission until the destination is checked again. */
   decision: {
     comparing: boolean;
+    selected: boolean;
     open: (selected?: DecisionRevision) => void;
     update: DecisionUpdate | undefined;
     accept: () => void;
@@ -1045,6 +1046,7 @@ export function useComposer(
   return {
     decision: {
       comparing,
+      selected: !!reviewed,
       open: openDecision,
       back,
       blocked,

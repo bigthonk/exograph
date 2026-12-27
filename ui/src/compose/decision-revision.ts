@@ -2,6 +2,8 @@ import type { ApiClient } from '../api/client';
 import type { Lines, NoteLoc, ReadResult } from '../api/generated';
 import { rawLine } from '../provenance';
 
+export const DISPLAY_LIMIT = 3;
+
 export interface DecisionRevision {
   loc: NoteLoc;
   raw: string;
@@ -13,6 +15,7 @@ export interface DecisionUpdate {
   // Only a complete read of the selected note can establish that the line is gone.
   current: DecisionRevision | undefined;
   corrections: string[];
+  removed: NoteLoc[];
 }
 
 function requireData(ok: unknown): asserts ok {
@@ -66,7 +69,10 @@ async function findLine(api: ApiClient, target: NoteLoc, signal: AbortSignal) {
       requireData(raw);
       const by = read.superseded?.find((entry) => entry.line === line.loc.lines?.[0]);
       requireData(!by?.cut);
-      const replacements = line.superseded_by?.length ? line.superseded_by : (by?.by ?? []);
+      // As on a search hit, either copy can have been shortened independently.
+      const onLine = line.superseded_by ?? [];
+      const onNote = by?.by ?? [];
+      const replacements = onNote.length >= onLine.length ? onNote : onLine;
       requireData(
         replacements.every((r) => !r.cut && r.vault === vault && r.note && r.line_id && r.checksum),
       );
@@ -90,8 +96,8 @@ async function findLine(api: ApiClient, target: NoteLoc, signal: AbortSignal) {
 
 // A line ID changes with an edit. A correction leaves it intact and can
 // live in another note, so even the same note checksum needs a fresh read.
-function replacementIds(revision: DecisionRevision) {
-  return JSON.stringify(revision.replacements.map((r) => [r.note, r.line_id]).sort());
+function replacementId(loc: NoteLoc) {
+  return JSON.stringify([loc.note, loc.line_id]);
 }
 
 export async function decisionUpdate(
@@ -100,18 +106,22 @@ export async function decisionUpdate(
   signal: AbortSignal,
 ): Promise<DecisionUpdate | undefined> {
   const current = await findLine(api, previous.loc, signal);
-  if (
-    current &&
-    previous.raw === current.raw &&
-    replacementIds(previous) === replacementIds(current)
-  ) {
+  if (!current) return { previous, current, removed: [], corrections: [] };
+  const before = new Set(previous.replacements.map(replacementId));
+  const now = new Set(current.replacements.map(replacementId));
+  const removed = previous.replacements.filter((r) => !now.has(replacementId(r)));
+  const added = (r: NoteLoc) => !before.has(replacementId(r));
+  if (previous.raw === current.raw && !removed.length && !current.replacements.some(added))
     return undefined;
-  }
+  // New corrections come first even if they were beyond the preview's display limit.
+  current.replacements = [...current.replacements].sort(
+    (a, b) => Number(added(b)) - Number(added(a)),
+  );
   const corrections = [];
-  for (const loc of current?.replacements.slice(0, 3) ?? []) {
+  for (const loc of current.replacements.slice(0, DISPLAY_LIMIT)) {
     const correction = await findLine(api, loc, signal);
     requireData(correction && correction.loc.checksum === loc.checksum);
     corrections.push(correction.raw);
   }
-  return { previous, current, corrections };
+  return { previous, current, removed, corrections };
 }

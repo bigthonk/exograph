@@ -469,17 +469,20 @@ it('also offers the check for a new decision in the full composer', async () => 
   expect(transport.appends()).toHaveLength(0);
 });
 
-async function compareInCapture() {
+async function compareInCapture(
+  prepare?: (memory: Awaited<ReturnType<typeof open>>) => Promise<void>,
+) {
   const memory = await open();
   memory.rival('person/alice', 'notes/spending.md', raw('Choose the budget'), 'Spending');
   change('Topic', 'Spending');
   change('Where or when was this said?', 'Budget meeting');
   const save = screen.getByRole('button', { name: 'Save' });
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
+  await prepare?.(memory);
   fireEvent.click(check());
-  const [button] = await screen.findAllByText('Open decision');
-  if (!button) throw new Error('Missing decision');
-  fireEvent.click(button);
+  const match = (await screen.findByText('Same wording')).closest('li');
+  if (!match) throw new Error('Missing decision');
+  fireEvent.click(within(match).getByText('Open decision'));
   return { ...memory, save, back: screen.getByRole('button', { name: 'Back to draft' }) };
 }
 
@@ -492,6 +495,71 @@ async function returnedDraft() {
 
 const comparedNote = 'notes/returns.md';
 const update = () => screen.findByRole('region', { name: 'Updated comparison' });
+
+it.each(['unchanged', 'removed', 'shorter copy'])(
+  'checks every replacement ID beyond the three displayed (%s)',
+  async (scenario) => {
+    const count = scenario === 'shorter copy' ? 2 : 4;
+    const { back, save, edit, api, transport } = await compareInCapture(async (memory) => {
+      for (let i = 1; i <= count; i++) {
+        memory.rival(
+          'org',
+          comparedNote,
+          raw(`Change ${String(i)} [[Returns#^${memory.idOf(words)}]]`).replace(
+            '[decision]',
+            '[supersedes]',
+          ),
+        );
+      }
+      if (scenario === 'shorter copy') {
+        const search = await memory.api.call('search', { query: 'refund', vault: ['org'] });
+        const hit = search.hits?.find((h) => h.line?.loc.line_id === memory.idOf(words));
+        if (!hit?.line?.superseded_by) throw new Error('No replacements');
+        hit.superseded_by = hit.line.superseded_by;
+        hit.line.superseded_by = hit.superseded_by.slice(0, 1);
+        vi.spyOn(memory.api, 'call').mockResolvedValueOnce(search);
+      }
+    });
+    const preview = screen.getByRole('dialog', { name: 'Compare decisions' });
+    expect(within(preview).getAllByText(/^Replacement ·/)).toHaveLength(Math.min(count, 3));
+    fireEvent.click(back);
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
+    if (scenario === 'removed')
+      edit('org', comparedNote, (line) => (line.includes('Change 4') ? raw('Withdrawn') : line));
+    if (scenario === 'shorter copy') {
+      const read = await api.call('read', {
+        vault: 'org',
+        note: comparedNote,
+        verbosity: 'detailed',
+      });
+      const selected = read.lines?.find((l) => l.superseded_by?.length);
+      if (!selected?.superseded_by || !selected.loc.lines) throw new Error('No replacements');
+      read.superseded = [{ line: selected.loc.lines[0], by: selected.superseded_by }];
+      selected.superseded_by = selected.superseded_by.slice(0, 1);
+      vi.spyOn(api, 'call').mockResolvedValueOnce(read);
+    }
+    fireEvent.click(save);
+    if (scenario === 'removed') {
+      expect(await update()).toHaveTextContent('no longer listed');
+      expect(transport.appends()).toHaveLength(0);
+      fireEvent.click(screen.getByText('Use updated comparison'));
+      fireEvent.click(save);
+    }
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(transport.appends()).toHaveLength(1);
+  },
+);
+
+it('does not offer a comparison with incomplete replacement identities', async () => {
+  const hit = (await fakeMemory(seed).api.call('search', { query: 'refund' })).hits?.[0];
+  if (!hit?.line) throw new Error('Missing decision');
+  hit.superseded_by = [{ ...hit.line.loc, cut: true }];
+  await open(() => ({ more: false, hits: [hit] }));
+  fireEvent.click(check());
+  expect(await screen.findByText(/check was incomplete/)).toBeVisible();
+  expect(screen.getByText(/Cannot compare/)).toBeVisible();
+  expect(screen.queryByText('Open decision')).toBeNull();
+});
 
 it('ignores an edit to another result and finds the selected line after it moves across pages', async () => {
   const { save, edit, rehead, transport } = await returnedDraft();

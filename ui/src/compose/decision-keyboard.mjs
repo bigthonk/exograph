@@ -87,7 +87,7 @@ try {
       // destination check. The browser must not write on either shortcut.
       const correction = add(
         `Set a new limit of $900 [[Returns#^${compared.written[0].line_id}]]`,
-        { note: policy, expected_checksum: compared.checksum },
+        { note: 'notes/revisions.md', title: 'Revisions' },
         'supersedes',
       );
       assert(correction.written && !correction.unresolved);

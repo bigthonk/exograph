@@ -29,8 +29,8 @@ unused path.
 ## If the compared decision changes
 
 **Save** and **Append** recheck the last decision you opened, even after
-edits to your draft. Searching alone selects nothing. Opening another
-result replaces the selection.
+edits to your draft or a change of category. Searching alone selects
+nothing. Opening another result replaces the selection.
 
 - If someone corrected the decision, **Updated comparison** shows the
   reviewed line, the new replacement information and your unsaved text.
@@ -66,8 +66,9 @@ form, switching callers, signing out or reloading the page discards it.
   the check cites up to three replacements in its vault and marks a known
   future start date. It does not search the corrections themselves. Check
   the cited line in the Inspector for the new wording. The save check
-  compares the original line and its direct replacement IDs. It ignores
-  unrelated edits to the note and shows up to three direct corrections.
+  compares the original line and all its direct replacement IDs. A result
+  missing replacement details cannot be opened. The check ignores unrelated
+  edits to the note and shows up to three direct corrections, new ones first.
   Follow further corrections in the Inspector.
 - The check and the write are separate requests. A correction can still
   arrive between them. Only the destination has a checksum enforced
@@ -80,8 +81,8 @@ form, switching callers, signing out or reloading the page discards it.
 
 After `ui/scripts/check-web.sh checks`, run this from the repository root
 with the same Chromium installation. It uses temporary local and hosted
-roots. A second session edits the destination, then corrects a decision
-in another note. The check covers focus, selection and one deliberate
+roots. A second session edits the destination, then corrects the compared
+decision from a third note. The check covers focus, selection and one deliberate
 append after renewed review at 360 × 740.
 
 ```sh
