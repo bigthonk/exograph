@@ -95,8 +95,10 @@ class Routing(unittest.TestCase):
 
 class Required(unittest.TestCase):
     def setUp(self):
-        default = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
-        self.workflow = Path(os.environ.get("CI_WORKFLOW", default)).read_text()
+        self.trusted = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            self.assertTrue(os.environ.get("CI_WORKFLOW"), "missing inspected workflow")
+        self.workflow = Path(os.environ.get("CI_WORKFLOW", self.trusted)).read_text()
         jobs = self.workflow.split("\njobs:\n", 1)[1]
         parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)
         self.jobs = dict(zip(parts[1::2], parts[2::2]))
@@ -110,7 +112,14 @@ class Required(unittest.TestCase):
         self.assertIn('python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"', job)
         self.assertIn("python3 -Es ../trusted/scripts/ci-scope/scope.py", job)
         self.assertIn("python3 -Es trusted/scripts/ci-scope/test_audit.py", job)
-        self.assertIn("python3 -Es trusted/scripts/ci-scope/test_scope.py", job)
+        self.assertIn('CI_WORKFLOW="$RUNNER_TEMP/ci.yml" '
+                      'python3 -Es trusted/scripts/ci-scope/test_scope.py', job)
+
+        # test_audit replays only the trusted shell. Check that the proposed
+        # step still has the same fallback without executing proposed commands.
+        marker = "      - id: range\n"
+        expected = self.trusted.read_text().split(marker, 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(job.split(marker, 1)[1].rstrip(), expected)
 
     def test_workflow_selects_the_required_jobs(self):
         # Workflow edits always take the full route. Pin the other routes too.

@@ -69,7 +69,10 @@ Python or runs a build script from the inspected tree. A PR changing
 routing itself selects full. Its new Python rules are first exercised in
 CI once trusted on main, so also run the checks below locally after
 reviewing those changes. As with any PR workflow, review changes to the
-workflow instructions themselves.
+workflow instructions themselves. The scope tests require the proposed
+`range` step to match the trusted shell block replayed by the audit tests.
+To change that block, first land a test that accepts and checks the new
+form alongside the old one.
 
 ## Audit build inputs locally
 
@@ -170,7 +173,8 @@ journeys. Actual savings need comparable post-change runs.
 
 ## Verify
 
-From the repository root, run `python3 scripts/ci-scope/test_scope.py` and
+From the repository root, run `python3 scripts/ci-scope/test_scope.py`,
+`python3 scripts/ci-scope/test_audit.py` and
 `actionlint .github/workflows/ci.yml .github/workflows/web.yml`. To replay a
 pull request merge, substitute commit IDs for the two arguments (the first parent and the merge
 commit below, a website change).
