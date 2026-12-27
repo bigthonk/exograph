@@ -50,17 +50,22 @@ def seed(binary, root, env, notes=NOTES):
 
 
 def command(binary, root, decision=("route", CHOICE), exclude=("dispatch", NOTICE),
-            actor="person:alex", vault="org"):
-    return [sys.executable, "-B", HERE / "what_if.py", "--binary", binary, "--root", root,
-            "--as", actor, "--vault", vault, "--decision", decision[0] + ".md", line_id(decision[1]),
-            "--exclude", exclude[0] + ".md", line_id(exclude[1])]
+            actor="person:alex", vault="org", extra_excludes=()):
+    args = [sys.executable, "-B", HERE / "what_if.py", "--binary", binary, "--root", root,
+            "--as", actor, "--vault", vault,
+            "--decision", decision[0] + ".md", line_id(decision[1])]
+    for name, line in (exclude, *extra_excludes):
+        args.extend(["--exclude", name + ".md", line_id(line)])
+    return args
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--joint", action="store_true", help="also exclude the field visit")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as home:
         env = {"HOME": home, "PATH": os.environ["PATH"]}
         seed(args.binary, Path(home), env)
-        sys.exit(subprocess.call(command(args.binary, home), env=env))
+        extra = [("visit", VISIT)] if args.joint else []
+        sys.exit(subprocess.call(command(args.binary, home, extra_excludes=extra), env=env))

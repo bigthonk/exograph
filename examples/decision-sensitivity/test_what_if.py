@@ -117,6 +117,34 @@ class Replay(unittest.TestCase):
         self.assertEqual(endorsed["remaining"][0][1]["via"], "endorses")
         self.assertEqual(endorsed["origins_remaining"], 1)
 
+    def test_overlapping_omissions_lose_each_path_once(self):
+        decision = ("claims.md", "41dd9bed37a1")
+        digest = ("digest.md", "59d8a6ff7488")
+        scout = ("scout.md", "a3247ed037ce")
+        paper = ("paper.md", "db64faaa580c")
+        report = what_if.compare(self, "org", decision, scout, paper, digest)
+        self.assertEqual(report["result"], "support remains")
+        self.assertIs(report["joint_loss"], False)
+        self.assertEqual([row["paths_remaining"] for row in report["single_omissions"]],
+                         [3, 4, 4])
+        self.assertEqual(len(report["lost"]), 3)  # Scout already goes through Digest.
+        self.assertEqual(report["origins_remaining"], 2)
+        self.assertEqual({p[-1]["loc"]["note"] for p in report["remaining"]},
+                         {"sources/notice.md", "sources/visit.md"})
+        self.assertEqual(report, what_if.compare(self, "org", decision, digest, scout, paper))
+
+    def test_invalid_sets_fail_before_reading(self):
+        with tempfile.TemporaryDirectory() as home:
+            base = demo.command("no-such-binary", home)
+            for extra in (["--exclude", "dispatch.md", demo.line_id(demo.NOTICE)],
+                          ["--exclude", "route.md", demo.line_id(demo.CHOICE)],
+                          ["--exclude", "visit.md", "invalid"],
+                          [arg for i in range(8) for arg in ("--exclude", f"{i}.md", "0" * 12)]):
+                result = subprocess.run(base + extra, capture_output=True,
+                                        env={"HOME": home, "PATH": os.environ["PATH"]})
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertEqual(result.stdout, b"")
+
     def test_failed_origin_read_does_not_erase_other_paths(self):
         self.hidden = "sources/notice.md"
         report = self.compare()
@@ -198,10 +226,12 @@ class Portable(unittest.TestCase):
         self.assertEqual(dispute["name"], "contradicts")
         self.assertEqual(dispute["from"]["line_id"], demo.line_id(demo.OBJECTION))
         self.assertEqual(dispute["to"], report["decision"])
+        joint = self.run_case(extra_excludes=[("visit", demo.VISIT)])
         shutil.rmtree(self.root / "index")
         subprocess.run([self.binary, "sync", "--root", self.root, "--no-fetch"], check=True,
                        env=self.env, stdout=subprocess.DEVNULL)
         self.assertEqual(self.run_case(), report)
+        self.assertEqual(self.run_case(extra_excludes=[("visit", demo.VISIT)]), joint)
 
     def test_single_origin_and_unrelated_same_id(self):
         choice = demo.CHOICE.replace(" src:[[Visit]]", "")
@@ -216,6 +246,51 @@ class Portable(unittest.TestCase):
         self.assertEqual(len(other["remaining"]), 5)
         self.assertEqual(self.run_case(exclude=("objection", demo.OBJECTION))["reviews"],
                          other["reviews"])
+
+    def test_joint_loss_matches_both_singles_and_preserves_dissent(self):
+        self.seed()
+        dispatch = ("dispatch", demo.NOTICE)
+        visit = ("visit", demo.VISIT)
+        joint = self.run_case(extra_excludes=[visit])
+        self.assertEqual(joint["result"], "no remaining paths")
+        self.assertIs(joint["joint_loss"], True)
+        self.assertEqual(joint["remaining"], [])
+        self.assertEqual((joint["origins_before"], joint["origins_remaining"]), (2, 0))
+        self.assertEqual(len(joint["lost"]), 5)
+        self.assertEqual(joint, self.run_case(exclude=visit, extra_excludes=[dispatch]))
+        for index, pair in enumerate((dispatch, visit)):
+            single = self.run_case(exclude=pair)
+            self.assertEqual(single["result"], "support remains")
+            self.assertEqual(joint["excluded"][index], single["excluded"])
+            self.assertEqual(joint["single_omissions"][index], dict(
+                excluded=single["excluded"], paths_remaining=len(single["remaining"]),
+                origins_remaining=single["origins_remaining"]))
+            self.assertEqual(joint["reviews"], single["reviews"])
+            self.assertCountEqual(joint["lost"], single["lost"] + single["remaining"])
+
+    def test_copies_share_one_origin_and_a_single_can_already_remove_it(self):
+        choice = "- [decision] Use the ramp. #stated src:[[Digest]] src:[[Paper]] (2026-03-20)"
+        self.seed(copies=("Copies", choice))
+        digest = ("digest", demo.report("Dispatch"))
+        paper = ("paper", digest[1])  # Identical line IDs in different notes.
+        report = self.run_case(decision=("copies", choice), exclude=digest, extra_excludes=[paper])
+        self.assertIs(report["joint_loss"], True)
+        self.assertEqual(report["origins_before"], 1)
+        self.assertEqual(len(report["lost"]), 2)
+        self.assertEqual([row["origins_remaining"] for row in report["single_omissions"]], [1, 1])
+        alone = self.run_case(decision=("copies", choice), extra_excludes=[digest])
+        self.assertEqual(alone["result"], "no remaining paths")
+        self.assertIs(alone["joint_loss"], False)
+
+    def test_eight_unrelated_observations_with_the_dispatch_id(self):
+        copies = {f"twin{i}": (f"Twin {i}", demo.NOTICE) for i in range(8)}
+        self.seed(**copies)
+        first, *others = [(name, demo.NOTICE) for name in copies]
+        report = self.run_case(exclude=first, extra_excludes=others)
+        self.assertEqual(report["result"], "unchanged")
+        self.assertEqual(len(report["single_omissions"]), 8)
+        self.assertEqual(len(report["remaining"]), 5)
+        self.assertEqual(report["origins_remaining"], 2)
 
     def test_cycle_and_invisible_origin_keep_partial_paths(self):
         choice = demo.CHOICE.replace("src:[[Visit]]", "src:[[Loop]] src:[[Hidden]]")
@@ -233,6 +308,23 @@ class Portable(unittest.TestCase):
         denied = self.run_case(1, actor="person:bob", vault="person/alex")
         self.assertIsNone(denied["remaining"])
 
+    def test_cycle_or_restricted_path_prevents_apparent_joint_loss(self):
+        loop = demo.CHOICE.replace(" #stated", " #stated src:[[Loop]]")
+        hidden = demo.CHOICE.replace(" #stated", " #stated src:[[Hidden]]")
+        self.seed(cyclic=("Cyclic", loop), restricted=("Restricted", hidden),
+                  loop=("Loop", demo.report("Back")), back=("Back", demo.report("Loop")),
+                  **{"person/alex/sources/secret": ("Hidden", "private field notes")})
+        for name, choice, reason in (("cyclic", loop, "cycle"),
+                                     ("restricted", hidden, "unresolved citation")):
+            joint = self.run_case(1, decision=(name, choice), actor="person:bob",
+                                  extra_excludes=[("visit", demo.VISIT)])
+            self.assertIsNone(joint["joint_loss"])
+            self.assertEqual(joint["remaining"], [])
+            self.assertEqual([s["paths_remaining"] for s in joint["single_omissions"]], [1, 4])
+            self.assertIn(reason, {gap["reason"] for gap in joint["unknowns"]})
+            for private in ("Hidden", "person/alex", "secret", "private field notes"):
+                self.assertNotIn(private, json.dumps(joint))
+
     def test_missing_and_ambiguous_exclusions_have_no_verdict(self):
         self.seed(twice=("Twice", demo.NOTICE + "\n" + demo.NOTICE))
         for name in ("absent", "twice"):
@@ -241,6 +333,11 @@ class Portable(unittest.TestCase):
             self.assertIsNone(report["remaining"])
             self.assertIsNone(report["excluded"])
             self.assertEqual(len(report["reviews"]), 1)
+            joint = self.run_case(1, extra_excludes=[(name, demo.NOTICE)])
+            self.assertIsNone(joint["joint_loss"])
+            self.assertIsNone(joint["single_omissions"])
+            self.assertIsNone(joint["remaining"])
+            self.assertEqual(joint["reviews"], report["reviews"])
 
     def test_ambiguous_derived_note_is_not_an_origin(self):
         self.seed(dispatch=("Dispatch", demo.NOTICE + "\n" + demo.VISIT))

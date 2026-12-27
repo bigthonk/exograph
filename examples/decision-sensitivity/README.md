@@ -13,6 +13,7 @@ From the repository root with Python 3.9+ and Cargo, run
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
 python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH"
+python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH" --joint
 python3 -B -m unittest discover -s examples/decision-sensitivity -v
 ```
 
@@ -27,21 +28,34 @@ the Digest also breaks Scout's path, leaving three paths to **both** origins.
 [The demo](demo.py) makes the operator's dispatch a separate observation so
 that you can instead exclude it and lose **all** routes to the bulletin.
 
+With `--joint`, the demo also excludes Priya's visit. The same five paths
+give three answers. The objection remains visible in all three.
+
+| Excluded observations | Paths left | Distinct origins left |
+| --- | ---: | ---: |
+| Dispatch | 1 | 1 |
+| Visit | 4 | 1 |
+| Dispatch and visit | 0 | 0 |
+
 ## Use your own decision
 
 1. Follow the [memory workflow](../memory-workflow/WORKFLOW.md) to check
    identity, scope and replacements. Use detailed `read` and
    [source lineage](../source-lineage/) to select the exact choice and
-   the observation you want to test. Copy their vault-relative note paths
+   the observations you want to test. Copy their vault-relative note paths
    and 12-digit line IDs. They must belong to the same vault. A note under
    `sources/` is a document. Select the observation citing it.
 2. On a stable, synced local root, keep the same identity and repeat
-   `--for` for acting parents as needed. Run the command once per candidate.
+   `--for` for acting parents as needed. Repeat `--exclude` to test up to
+   eight distinct observations together. The decision itself cannot be
+   excluded. Choose the group explicitly, for example two reports that
+   depend on the same feed.
 
 ```sh
 python3 -B examples/decision-sensitivity/what_if.py --binary "$EXOGRAPH" \
   --root "$ROOT" --as person:alex --vault org \
-  --decision "$CHOICE_NOTE" "$CHOICE_ID" --exclude "$REPORT_NOTE" "$REPORT_ID"
+  --decision "$CHOICE_NOTE" "$CHOICE_ID" \
+  --exclude "$REPORT_NOTE" "$REPORT_ID" --exclude "$OTHER_NOTE" "$OTHER_ID"
 ```
 
 3. Inspect the hypothetical JSON. Each path runs from the choice to a
@@ -49,15 +63,25 @@ python3 -B examples/decision-sensitivity/what_if.py --binary "$EXOGRAPH" \
    commit. Inspect `reviews` in the original direction. Contradictions and
    replacements remain visible even when the hypothetical removes one end.
 
+With one `--exclude`, `excluded` is a single location. With several, it
+lists locations sorted by note and line ID. Compare `remaining` with the
+path and origin counts in `single_omissions`. Each row omits just that
+observation from the original walk. **`joint_loss` is true when every
+single omission leaves a path and the group leaves none.** A smaller
+group might do the same. The command neither searches for such groups
+nor establishes which observations would fail together.
+
 | Result | Meaning for the paths in this view |
 | --- | --- |
 | `support remains` | Some paths were lost and at least one remains. |
-| `no remaining paths` | The excluded observation lay on every resolved path. |
-| `unchanged` | The observation was found and lay on no support path. |
+| `no remaining paths` | Every resolved path contained at least one excluded observation. |
+| `unchanged` | All selections were found and none lay on a support path. |
 | `unknown` | Inspect `unknowns`. Lists can be partial. A null list means the comparison was unavailable. |
 
 Exit 0 covers the first three answers, 1 means unknown and 2 means invalid
-arguments. An empty list in a partial answer cannot rule out more paths.
+arguments. When coverage is incomplete, `joint_loss` is null and counts
+cover only resolved paths. An empty list cannot rule out more paths.
+If any selection is unavailable, the whole comparison is unavailable.
 
 ## What the graph says
 
@@ -70,7 +94,7 @@ arguments. An empty list in a partial answer cannot rule out more paths.
   A declared citation that cannot be resolved still makes the result unknown.
   Check the wording yourself. Other mentions, served context and guessed
   reasons supply no support. Contradictions in prose are outside this walk.
-- Removing an observation loses exactly those paths containing its location.
+- Each path containing one or more selected locations appears once in `lost`.
   A surviving path to the same origin still counts. Origins group source
   documents by vault and path, code by repository and path, and whole commits
   by repository and ID. Counts prove neither independence nor truth.
