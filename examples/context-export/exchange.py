@@ -4,9 +4,11 @@
 import argparse
 import datetime
 import hmac
+import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import sys
 
 if __name__ == "__main__":
@@ -23,10 +25,17 @@ def invitation_key(raw, approved):
     return bytes.fromhex(raw[:64].decode())
 
 
-def marker(key, approved):
+def marker(key, approved, create=False):
     """Only the issuing home can consume the invitation. No packet-supplied paths."""
+    directory = Path.home() / ".context-export"
+    if create:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or (
+            os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+        raise PermissionError
     name = hmac.digest(key, ("context-export:pending:" + approved).encode(), "sha256").hex()
-    return Path.home() / ".context-export" / name
+    return directory / name
 
 
 def main():
@@ -38,8 +47,7 @@ def main():
         parser.error("expected a pair digest")
     key = secrets.token_bytes(32)
     try:
-        pending = marker(key, args.approved)
-        pending.parent.mkdir(mode=0o700, exist_ok=True)
+        pending = marker(key, args.approved, create=True)
         ce.write(pending, "")
         try:
             ce.write(args.out, f"{key.hex()}\n{args.approved}\n")

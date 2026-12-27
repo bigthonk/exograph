@@ -51,12 +51,12 @@ class Packet(unittest.TestCase):
     def export(self, *args, note="Tern", **kwargs):
         return self.command("context_export.py", note, "--copied", DAY, "--manifest", *args, **kwargs)
 
-    def approved(self, *args, note="Tern"):
-        preview = self.export(*args, note=note)
+    def approved(self, *args, note="Tern", day=DAY):
+        preview = self.export(*args, note=note, day=day)
         self.assertIn("the revision manifest below", preview)
         self.assertNotIn("Only the text above", preview)
         digest = re.search(r"^Digest of the pair: (sha256:[0-9a-f]{64})$", preview, re.M)[1]
-        self.export(*args, "--out", self.copy, "--approve", digest, note=note)
+        self.export(*args, "--out", self.copy, "--approve", digest, note=note, day=day)
         self.assertIn(self.manifest.read_text(), preview)
         return digest
 
@@ -150,18 +150,62 @@ class Packet(unittest.TestCase):
         self.assertEqual(self.recipient(other, "--refresh", ids[0], code=2),
                          "Invalid refresh selection\n")
 
-    def invite(self, approved, name="invite"):
+    def invite(self, approved, name="invite", code=0):
         path = self.home / name
         run = subprocess.run([sys.executable, "-B", HERE / "exchange.py", "--approved", approved,
                               "--out", path], cwd=self.home, env={"HOME": str(self.home)},
                              capture_output=True, text=True)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(run.returncode, code, run.stderr)
+        if code == 0:
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        else:
+            self.assertFalse(path.exists())
         return path
 
     def resolve(self, approved, invite, request, note="Tern", **kwargs):
         return self.command("compare.py", note, "--copy", self.copy, "--manifest", self.manifest,
                             "--approved", approved, "--exchange", invite, "--resolve", request, **kwargs)
+
+    def export_preview(self, out, note):
+        decision = re.search(r"--decision ([0-9a-f]{12})", out)[1]
+        digest = re.search(r"Digest of the pair: (sha256:[0-9a-f]{64})", out)[1]
+        fixed = self.home / "fixed.md"
+        self.command("context_export.py", note, "--decision", decision, "--manifest",
+                     "--out", fixed, "--approve", digest)
+        self.assertIn(fixed.read_text(), out)
+        return fixed, digest
+
+    def test_replay_corrected_action_can_be_exported_with_the_preview_digest(self):
+        approved = self.approved("--decision", "af4ef2ae67c7", day="2026-11-11")
+        invite = self.invite(approved)
+        entry, = self.report(approved, ["outdated"], code=1)
+        request = self.home / "request"
+        self.recipient(approved, "--refresh", entry, "--exchange", invite, "--out", request,
+                       answer="export\n")
+        out = self.resolve(approved, invite, request)
+        self.assertIn("L16 replaced", out)
+        self.assertIn("Rehearse a full day offline", out)
+        self.assertNotIn("Load test the sync", out)
+        self.copy, digest = self.export_preview(out, "Tern")
+        self.manifest = self.home / "fixed.md.revisions.json"
+        self.report(digest, ["verified"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory permissions")
+    def test_existing_pending_directory_must_be_private(self):
+        approved = self.approved()
+        pending = self.home / ".context-export"
+        pending.mkdir()
+        pending.chmod(0o755)
+        self.invite(approved, code=2)
+        self.assertEqual(list(pending.iterdir()), [])
+        pending.chmod(0o700)
+        invite = self.invite(approved)
+        entry = self.recipient(approved, code=2).splitlines()[2].split()[0]
+        request = self.home / "request"
+        self.recipient(approved, "--refresh", entry, "--exchange", invite, "--out", request,
+                       answer="export\n")
+        pending.chmod(0o755)
+        self.assertEqual(self.resolve(approved, invite, request, code=2), "Invalid or spent request\n")
 
     def test_one_return_per_exchange_and_only_for_the_approved_pair(self):
         approved = self.approved()
@@ -406,12 +450,7 @@ class Packet(unittest.TestCase):
         self.assertEqual(self.resolve(approved, invite, returned, note="Gannet", code=2),
                          "Invalid or spent request\n")
         # Only a separate export may write the new pair. Check the actual preview digest.
-        decision = re.search(r"--decision ([0-9a-f]{12})", out)[1]
-        digest = re.search(r"Digest of the pair: (sha256:[0-9a-f]{64})", out)[1]
-        fixed = self.home / "fixed.md"
-        self.command("context_export.py", "Gannet", "--decision", decision, "--manifest",
-                     "--out", fixed, "--approve", digest)
-        self.assertIn(fixed.read_text(), out)
+        fixed, digest = self.export_preview(out, "Gannet")
         self.assertEqual(snapshot(recipient), before)
         self.home = recipient
         self.copy = Path(shutil.copy(fixed, recipient))

@@ -242,6 +242,13 @@ Share separately only if permitted. The recipient must run `--recipient`
 again on the revised pair with the new trusted digest and current access.
 No check follows a source to compare its contents.
 
+To try a correction offline, make the original Tern pair with
+`--replay --on 2026-11-11 --decision af4ef2ae67c7 --manifest` and save
+its digest. Make the invitation as above. In both recipient commands,
+the sender's `--resolve` and the revised export, replace `--root "$ROOT"
+--as person:...` with `--replay --on 2026-12-01`. The load test now shows
+as outdated. Request its ID to preview the rehearsal that replaced it.
+
 The invitation holds a random secret and the pair digest. HMAC-SHA256 binds
 the exact request to both. Anyone with the invitation and packet can request
 any original item. The tag cannot prove who ran the check or what they saw,
@@ -249,7 +256,8 @@ and grants no vault access. A plain `--refresh` list cannot be resolved this
 way. The sender keeps one empty pending file per invitation under
 `~/.context-export/`. A valid return consumes it before reading, even if the
 read fails. A replay, different exchange, changed pair or forged entry fails
-before lookup. Keep this directory private and local. Restoring or cloning
+before lookup. Keep this directory private and local. On POSIX the tools
+require it to belong to you with no group or other access. Restoring or cloning
 pending state can enable reuse. Discard retired invitations and clear the
 directory once all invitations have been retired.
 
