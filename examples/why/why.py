@@ -1,7 +1,8 @@
-"""Inspect one observation through Exograph's read and links tools."""
+"""Inspect a decision or compare two positions through Exograph's read and links tools."""
 
 import argparse
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 import hashlib
 from io import StringIO
@@ -163,18 +164,20 @@ def printable_anchor(anchor):
     return "".join(c if c.isprintable() else percent_encode(c) for c in anchor)
 
 
-def location(loc):
-    if "note" in loc:
-        note = loc["note"]
-        # Quote literal escapes as well as controls so distinct paths stay distinct.
-        if not note.isprintable() or "\\" in note or '"' in note:
-            note = json.dumps(note, ensure_ascii=True)
-        path = f"{loc['vault']}:{note}"
-        if "line_id" in loc:
-            path += f"#^{loc['line_id']} (line {loc['lines'][0]})"
-        return f"{path}  {loc['checksum']}"
-    if "commit" not in loc:
-        return "Repository  " + loc["repo"]
+def note_path(vault, note):
+    # Quote literal escapes as well as controls so distinct paths stay distinct.
+    if not note.isprintable() or "\\" in note or '"' in note:
+        note = json.dumps(note, ensure_ascii=True)
+    return f"{vault}:{note}"
+
+
+def marker(at):
+    if not at:
+        return ""
+    return (" " if at.startswith("p.") else " @") + at
+
+
+def code_target(loc):
     place = "code://" + encode(loc["repo"])
     if "path" in loc:
         place += "/" + encode(loc["path"])
@@ -183,12 +186,23 @@ def location(loc):
     elif "lines" in loc:
         first, last = loc["lines"]
         place += f"#L{first}" if first == last else f"#L{first}-L{last}"
-    return printable_anchor(place + "@" + loc["commit"])
+    return printable_anchor(place)
 
 
-def sections(obs, quote, sources, served):
+def location(loc):
+    if "note" in loc:
+        path = note_path(loc["vault"], loc["note"])
+        if "line_id" in loc:
+            path += f"#^{loc['line_id']} (line {loc['lines'][0]})"
+        return f"{path}  {loc['checksum']}"
+    if "commit" not in loc:
+        return "Repository  " + loc["repo"]
+    return code_target(loc) + "@" + loc["commit"]
+
+
+def observation_rows(obs, quote):
     author = obs["author"]
-    yield "Observation", [
+    return [
         location(obs["loc"]), quote,
         f"Author  {author['actor']} ({author['kind']}, {author['origin']}, "
         f"{author['identity_trust']} identity, id {author['id']})",
@@ -198,11 +212,12 @@ def sections(obs, quote, sources, served):
         "Provenance  " + (obs["provenance"] or "unknown"),
     ]
 
+
+def sections(obs, quote, sources, served):
+    yield "Observation", observation_rows(obs, quote)
     citations = []
     for source in obs["sources"]:
-        at = source.get("at", "")
-        if at:
-            at = (" " if at.startswith("p.") else " @") + at
+        at = marker(source.get("at", ""))
         state = "" if source["resolved"] else " (unresolved)"
         citations.append(f"src  {source['target']}{at}{state}")
     for anchor in obs["anchors"]:
@@ -440,6 +455,211 @@ def comparison(server, obs, sources, served, revisions):
         yield "No source or code citation recorded. History unknown."
 
 
+@dataclass
+class Position:
+    rows: list = field(default_factory=list)
+    quote: str = ""
+    reasons: set = field(default_factory=set)
+    # A code target maps commits to reads. A note target maps each role
+    # (position or reason) to the distinct checksum sets seen per write.
+    premises: dict = field(default_factory=dict)
+    missing_versions: set = field(default_factory=set)
+    incomplete: bool = False
+    remaining: int = MAX_ITEMS
+
+    def gap(self, message):
+        self.rows.append(message)
+        self.incomplete = True
+
+
+def collect_premises(server, position, obs, role):
+    """Keep each write's served versions with its own citations, including on reasons."""
+    pins = obs["anchors"][:position.remaining]
+    position.remaining -= len(pins)
+    citations = obs["sources"][:position.remaining]
+    position.remaining -= len(citations)
+    if len(pins) < len(obs["anchors"]) or len(citations) < len(obs["sources"]):
+        position.gap("Further citations unknown. Inspection limit reached.")
+    for pin in pins:
+        body = code_version(server, pin["anchor"])
+        if not body:
+            position.gap("Pinned revision unknown  " + printable_anchor(pin["anchor"]))
+            continue
+        loc = body["loc"]
+        key = ("code", code_target(loc))
+        position.premises.setdefault(key, {})[loc["commit"]] = body
+        position.rows.append("Cited  " + location(loc))
+    if not citations:
+        return
+    try:
+        sources, served, _ = links(server, obs)
+    except CannotInspect:
+        position.gap("Source links unknown.")
+        return
+    vault = obs["loc"]["vault"]
+    # src edges carry no title and need not follow citation order. Resolve each
+    # title independently and insist on the same target from both tools.
+    for source in citations:
+        body = version(server, vault=vault, note=source["target"]) if source["resolved"] else None
+        if not body or body["loc"] not in sources or body["loc"]["vault"] != vault:
+            position.gap("Source target unknown  " + source["target"])
+            continue
+        note = body["loc"]["note"]
+        key = ("note", vault, note, source.get("at", ""))
+        histories = position.premises.setdefault(key, {})
+        seen = sorted({s["checksum"] for s in served
+                       if (s.get("vault"), s.get("note")) == (vault, note)})
+        position.rows.append("Cited  " + premise_name(key))
+        if not seen:
+            position.rows.append("Served revision unknown.")
+            position.missing_versions.add(key)
+        else:
+            histories.setdefault(role, set()).add(tuple(seen[:MAX_ITEMS]))
+        for checksum in seen[:MAX_ITEMS]:
+            position.rows.append("Served  " + checksum)
+        if len(seen) > MAX_ITEMS:
+            position.gap("Further served revisions unknown. Inspection limit reached.")
+
+
+def position_at(server, ref):
+    vault, note, line_id = ref
+    position = Position()
+    try:
+        obs, quote = observation(server, dict(vault=vault, note=note), line_id)
+    except CannotInspect:
+        position.gap("Position unknown. No complete, unique observation available.")
+        return position
+    position.quote = quote
+    position.rows.extend(observation_rows(obs, quote))
+    position.rows.extend("Replaced by  " + location(s) for s in obs.get("superseded_by", []))
+    collect_premises(server, position, obs, "position")
+    try:
+        incoming = [edge["from"] for edge in edges(server, obs, incoming=True)
+                    if edge["name"] == "mentions" and "line_id" in edge["from"]]
+    except CannotInspect:
+        position.gap("Linked reasons unknown.")
+        return position
+    if len(incoming) > MAX_ITEMS:
+        position.gap("Further linked lines unknown. Inspection limit reached.")
+    for loc in sorted(incoming, key=location)[:MAX_ITEMS]:
+        try:
+            if loc["vault"] != vault:
+                raise CannotInspect("Pointer outside this vault.")
+            target = dict(vault=loc["vault"], note=loc["note"])
+            reason, quote = observation(server, target, loc["line_id"])
+            if reason["loc"] != loc:
+                raise CannotInspect("Changed pointer.")
+        except CannotInspect:
+            position.gap("Linked line unknown.")
+            continue
+        if reason["category"] != "reason":
+            continue
+        provenance = reason["provenance"]
+        label = "Stated reason (unverified)" if provenance == "stated" else (
+            f"Guess ({provenance or 'unknown'})")
+        position.rows.extend([label + "  " + location(loc), "By  " + reason["author"]["actor"],
+                              quote])
+        position.rows.extend("Replaced by  " + location(s) for s in reason.get("superseded_by", []))
+        if provenance == "stated":
+            position.reasons.add(quote)
+            collect_premises(server, position, reason, "reason")
+    if not position.reasons:
+        position.rows.append("No direct stated reason returned. Motive unknown.")
+    return position
+
+
+def premise_name(key):
+    if key[0] == "code":
+        return key[1]
+    _, vault, note, at = key
+    return note_path(vault, note) + marker(at)
+
+
+def compare_served(rows, name, left, right, incomplete):
+    """Match like roles first. Never add a reason's history to a position's."""
+    pairs = [(role, role) for role in sorted(left.keys() & right.keys())]
+    if not pairs and left and right:
+        # Only two roles, so disjoint nonempty sides have exactly one each.
+        pairs = [(next(iter(left)), next(iter(right)))]
+    different = False
+    for a, b in pairs:
+        common = set().union(*left[a]) & set().union(*right[b])
+        for revision in sorted(common):
+            rows.append(f"Shared served revision  {name}  {revision} (A {a}, B {b})")
+        if left[a] == right[b]:
+            continue
+        if incomplete:
+            rows.append("Revision comparison unknown  " + name)
+            continue
+        different = True
+        rows.append("Different served revisions  " + name)
+        for side, role, histories in (("A", a, left[a]), ("B", b, right[b])):
+            for history in sorted(histories):
+                rows.append(f"{side} {role}  " + ", ".join(history))
+    return different
+
+
+def align(a, b):
+    """Compare sets, never pairing revisions according to link order or recency."""
+    rows = ["Only visible citations are compared. Shared evidence does not imply agreement.",
+            "A src citation pins no revision. Served locations do not prove use."]
+    first = None
+    incomplete = a.incomplete or b.incomplete
+    missing = a.missing_versions | b.missing_versions
+    for key in sorted(a.premises.keys() | b.premises.keys()):
+        name = premise_name(key)
+        left, right = a.premises.get(key), b.premises.get(key)
+        if left is None or right is None:
+            side = "A" if left is not None else "B"
+            if incomplete:
+                rows.append(f"Visible in {side}, uniqueness unknown  {name}")
+            else:
+                rows.append(f"Unique to {side}  {name}")
+                first = first or name
+            continue
+        if key[0] == "note":
+            if key in missing:
+                rows.append("Shared citation, served revision unknown  " + name)
+            if compare_served(rows, name, left, right, incomplete):
+                first = first or name
+            continue
+        for revision in sorted(left.keys() & right.keys()):
+            rows.append("Shared revision  " + name + "@" + revision)
+        if incomplete and left.keys() != right.keys():
+            rows.append("Revision comparison unknown  " + name)
+        elif left.keys() != right.keys():
+            first = first or name
+            rows.append("Changed revisions  " + name)
+            for side, versions in (("A", left), ("B", right)):
+                rows.append(side + "  " + ", ".join(sorted(versions)))
+            if len(left) == len(right) == 1:
+                before, after = next(iter(left.values())), next(iter(right.values()))
+                if "path" in before["loc"]:
+                    rows.append("Pinned lines (- A, + B)")
+                    rows.extend(changes(before, after))
+    if incomplete or missing:
+        rows.append("Incomplete comparison. Other premises or revisions remain unknown.")
+    elif not first:
+        if bool(a.reasons) != bool(b.reasons):
+            first = "Stated reason returned only for " + ("A." if a.reasons else "B.")
+        elif a.reasons != b.reasons:
+            first = "The stated reason records differ."
+        elif a.quote != b.quote:
+            first = "The position lines differ."
+        else:
+            first = "None found in the visible records."
+    rows.append("First visible divergence  " + (first or "Unknown."))
+    return rows
+
+
+def compare(server, first, second, markdown=False):
+    if first == second:
+        raise CannotInspect("Choose two distinct observations.")
+    a, b = [position_at(server, ref) for ref in sorted([first, second])]
+    return render([("Position A", a.rows), ("Position B", b.rows),
+                   ("Recorded premises", align(a, b))], markdown)
+
+
 def printable(row):
     # Keep note content on one line, including terminal controls and bidi overrides.
     return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in row)
@@ -452,6 +672,10 @@ def inspect(server, vault, note, line_id, markdown=False, then_and_now=False, re
     if then_and_now:
         parts.append(("Linked reasons and rejections", rationale(server, obs, mentions)))
         parts.append(("Then and now", comparison(server, obs, sources, served, revisions)))
+    return render(parts, markdown)
+
+
+def render(parts, markdown):
     report = []
     for title, rows in parts:
         # Indented code blocks keep Markdown and HTML in note text inert.
@@ -471,8 +695,11 @@ def main():
     parser.add_argument("--note", required=True, help="exact vault-relative path with .md")
     parser.add_argument("--line-id", required=True)
     parser.add_argument("--markdown", action="store_true")
-    parser.add_argument("--then-and-now", action="store_true",
-                        help="compare served source versions and cited code with current targets")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--then-and-now", action="store_true",
+                      help="compare served source versions and cited code with current targets")
+    mode.add_argument("--compare", nargs=3, metavar=("VAULT", "NOTE", "LINE_ID"),
+                      help="compare with a second observation at recorded revisions")
     parser.add_argument("--revision", action="append", default=[], metavar="NOTE",
                         help="exact path of a saved source copy in this vault (repeatable)")
     args = parser.parse_args()
@@ -481,8 +708,12 @@ def main():
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
     try:
         with connect(args.binary, args.root, caller) as server:
-            print(inspect(server, args.vault, args.note, args.line_id, args.markdown,
-                          args.then_and_now, args.revision))
+            if args.compare:
+                print(compare(server, (args.vault, args.note, args.line_id), tuple(args.compare),
+                              args.markdown))
+            else:
+                print(inspect(server, args.vault, args.note, args.line_id, args.markdown,
+                              args.then_and_now, args.revision))
         return 0
     except CannotInspect as error:
         print(error, file=sys.stderr)
