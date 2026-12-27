@@ -80,12 +80,20 @@ any unverified save. A refusal or a tool error is never a reason to switch.
    doubt or change. Check the intended write vault by name.
 2. Resume reads with the same scope and limits. Say when you used the local client.
    A failed lookup leaves the answer unknown.
-3. If an append might have landed, first read the **whole target note** in that exact
-   vault. Verify one matching observation, including text, category, evidence, dates,
-   provenance and author chain. Read its line back and give the vault, note and line ID.
-   Say it is present. You may not know which attempt wrote it. If you cannot confirm it,
-   explain why and stop without retrying. Before a later attempt, check again for the
-   line and repeat all the approval, search and checksum steps below.
+3. If an append might have landed and you captured a baseline below, use the same
+   executable's `reconcile-append check` with the original request, baseline, root,
+   caller and harness. Only `matched` with exit zero gives a candidate. Read that
+   exact line back in detail. Verify the approved observation, full author, location,
+   line ID and write ID. Report the vault, note, line number and both IDs. Say the
+   occurrence is present. Another session could have sent the same request.
+4. Otherwise stop for manual inspection. An unchanged note may still have a write
+   in flight. Missing data, a failed check or lost access leaves the result unknown.
+   After verifying access, read the **whole target note** in the approved vault.
+   Compare text, category, evidence, dates, provenance and author chain. Read any
+   candidate back and compare its line and write IDs with the pre-save history if
+   available. A missing reply or a matching version never justifies a second append.
+   Before any later attempt resolve the uncertainty with the user and repeat all
+   the approval, search and checksum steps below.
 
 ### When a task ends
 
@@ -109,6 +117,11 @@ any unverified save. A refusal or a tool error is never a reason to switch.
    If it is there, do not add it again. If the search did not finish, say so and do not
    write. Send the checksum of that same `read`. On `stale_checksum` someone else wrote:
    read the note again and look again, once.
+   For one observation on an existing note, optionally prepare for a lost reply
+   with approved local recovery. Probe the actual writer with `reconcile-append --help`.
+   Follow the [capture steps](README.md#prepare-one-save-for-recovery) **before**
+   sending the approved request once. If support or capture is uncertain, stop for
+   manual inspection. Never reuse a baseline for a changed request.
 6. **Correct by adding.** Use category `supersedes` and put `[[Note Title#^<line id>]]` of
    the old line in the text. Nothing is edited or deleted.
 7. **Report what happened.** `read` the line back, verify the content and `line_id`,

@@ -147,8 +147,9 @@ This assumes a trusted executable and stable local filesystem and configuration.
 It cannot detect every in-place change or protect against concurrent path swaps.
 The one-shot CLI needs a usable index. If the first server closed before it created
 one, report that the memory is unavailable and restart the verified server.
-The replay does not inspect a live editor, change registration, recover across
-sessions or switch from hosted credentials to local access.
+The replay does not inspect a live editor, change registration or switch from
+hosted credentials to local access. Only the optional check below can resume
+a single save across sessions.
 
 Run the interruption tests alone with
 
@@ -162,6 +163,71 @@ append reply and checks the line ID from a fresh process, one copy on disk and n
 change to the decoy's notes. A missing or ambiguous save gets no automatic retry.
 The simulation covers the synthetic single-observation writes in `script.json`.
 A real client or model following these instructions remains unverified.
+
+## Prepare one save for recovery
+
+With permission for local recovery, use the **actual writer** for both
+[`reconcile-append` commands](../../rattle/rust/crates/exograph/cargo/reconcile.md).
+Two builds with the same version can differ. Check `reconcile-append --help`
+on that executable. After approval and the duplicate check, capture the exact
+request with the checksum of the existing note. For stdio, keep the original
+harness from detailed `status.author`. Only send once after a successful capture.
+If the reply disappears, check the original request before considering another
+save. The linked command guide gives the shell commands and input format.
+
+To try it in the [private project example](#check-a-private-project-after-a-switch),
+use the portable binary built below. Inside the temporary home, after seeding
+and defining `policy` and `chain`, replace the client block with the following.
+Assume approval for this observation on the existing estimate note. Choose a
+new directory in a private location outside the root for each save.
+
+```python
+pending = home / "one-save"
+policy["note"] = "projects/juniper-estimate.md"
+project = Project(policy, home / "current", "person/alice", "projects/juniper-estimate.md")
+item = dict(script["remember"][0], note=policy["note"], vault=policy["vault"])
+with Client(binary, home / "current", chain, fallback_root=home / "current", project=project) as client:
+    client.identify(chain)
+    result = client.remember(item, recovery=pending)
+    print(result)
+```
+
+The client checks a dropped reply automatically. **If the client itself stopped**
+after sending, start a fresh session with the same verified settings, exact
+approved item and saved directory. Run only this read-only check for the save.
+
+```python
+from replay import place
+
+with Client(binary, home / "current", chain, fallback_root=home / "current", project=project) as fresh:
+    fresh.identify(chain)
+    result = fresh.recover(item, pending)
+    print(place(result["loc"]), "write", result["write_id"])
+```
+
+Keep the root and directory through recovery. The earlier example uses a
+temporary home that disappears when its context ends. The directory contains
+the CLI baseline and `pending.json` with the checksum, writer attribution and
+a digest tying the request to the launch, grants and project mode. Keep the
+approved item separately. Remove the private directory when finished.
+
+Only a unique new occurrence verified by a detailed read counts. A line ID
+can repeat. A write ID distinguishes the occurrence. This cannot prove which
+session sent it or whether the decision still holds. A `Stop` means follow
+the [manual inspection steps](WORKFLOW.md#if-the-connection-closes-mid-task).
+Even `unchanged` leaves open a write in flight. Missing access or evidence
+leaves the outcome unknown. Never resend on that basis. This option requires
+one observation, an existing note, append-only history and an uncut read
+within 2,000 lines and the tool size limit. It excludes relations and per-call
+models. Without `recovery`, the existing in-session presence check still applies.
+
+Run the synthetic restart, conflict and unsupported-writer tests from the
+repository root with the portable Cargo build.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY="$PWD/rattle/rust/target/debug/exograph" python3 -B examples/memory-workflow/recovery_test.py
+```
 
 ## Tested and simulated
 
