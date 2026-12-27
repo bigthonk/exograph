@@ -1,0 +1,202 @@
+"""Offline controls and end-to-end checks with the portable Exograph server."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import demo
+import what_if
+
+
+class Replay(unittest.TestCase):
+    """Extend the public lineage transcript with scope and empty incoming pages."""
+
+    def setUp(self):
+        self.server = what_if.lineage.Replay()
+        self.before = json.dumps(self.server.rows)
+        self.hidden = None
+        self.missing_edge = False
+        self.cut_incoming = False
+
+    def call(self, tool, args):
+        self.assertIn(tool, ("status", "read", "links"))
+        if tool == "status":
+            return True, {"server": {"vaults": ["org"]}, "vault": {"skipped": {}}}, 0
+        self.assertEqual(args["vault"], "org")
+        if args.get("direction") == "in":
+            if self.cut_incoming:
+                return True, {"cut": True}, 0
+            return True, {"edges": [], "more": False}, 0
+        if args["note"] == self.hidden:
+            return False, {"message": "private diagnostic"}, 0
+        if self.missing_edge and tool == "links" and args["note"] == "paper.md":
+            return True, {"edges": [], "more": False}, 0
+        return self.server.call(tool, args)
+
+    def compare(self, decision=("claims.md", "41dd9bed37a1")):
+        report = what_if.compare(self, "org", decision, ("digest.md", "59d8a6ff7488"))
+        self.assertEqual(json.dumps(self.server.rows), self.before)
+        return report
+
+    def test_continuity_lift_excluding_only_the_digest(self):
+        report = self.compare()
+        self.assertEqual(report["result"], "support remains")
+        self.assertEqual((len(report["lost"]), len(report["remaining"])), (2, 3))
+        self.assertEqual((report["origins_before"], report["origins_remaining"]), (2, 2))
+        endorsed = self.compare(("review.md", "202c8133b040"))
+        self.assertEqual(len(endorsed["lost"]), 2)
+        self.assertEqual(endorsed["remaining"][0][1]["via"], "endorses")
+        self.assertEqual(endorsed["origins_remaining"], 1)
+
+    def test_failed_origin_read_does_not_erase_other_paths(self):
+        self.hidden = "sources/notice.md"
+        report = self.compare()
+        self.assertEqual(report["result"], "unknown")
+        self.assertEqual(len(report["remaining"]), 1)
+        self.assertEqual(report["lost"], [])
+        self.assertNotIn("private diagnostic", json.dumps(report))
+        self.assertNotIn(self.hidden, json.dumps(report))
+
+    def test_limits_cannot_produce_a_negative_result(self):
+        with patch.object(what_if.lineage, "MAX_VISITS", 1):
+            report = self.compare()
+        self.assertEqual(report["result"], "unknown")
+        self.assertIn("walk limit", {gap["reason"] for gap in report["unknowns"]})
+
+    def test_missing_edge_and_cut_reviews_are_unknown(self):
+        self.missing_edge = True
+        report = self.compare()
+        self.assertEqual(report["result"], "unknown")
+        self.assertIn("citation targets disagree", {gap["reason"] for gap in report["unknowns"]})
+        self.missing_edge = False
+        self.cut_incoming = True
+        report = self.compare()
+        self.assertEqual(report["result"], "unknown")
+        self.assertEqual(len(report["remaining"]), 3)
+        self.assertIn("incoming relations incomplete", {gap["reason"] for gap in report["unknowns"]})
+
+
+def inputs(root):
+    return {p.relative_to(root): (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in root.rglob("*") if p.is_file()}
+
+
+@unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to the portable executable")
+class Portable(unittest.TestCase):
+    binary = os.environ.get("EXOGRAPH")
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.root = Path(home.name)
+        self.env = {"HOME": home.name, "PATH": os.environ["PATH"]}
+
+    def seed(self, **extra):
+        demo.seed(self.binary, self.root, self.env, {**demo.NOTES, **extra})
+
+    def run_case(self, code=0, **args):
+        before = inputs(self.root)
+        result = subprocess.run(demo.command(self.binary, self.root, **args), env=self.env,
+                                text=True, capture_output=True)
+        self.assertEqual(inputs(self.root), before)
+        self.assertEqual(result.returncode, code, result.stderr + result.stdout)
+        self.assertEqual(result.stderr, "")
+        report = json.loads(result.stdout)
+        self.assertTrue(report["hypothetical"])
+        self.assertEqual(report["result"] == "unknown", code == 1)
+        self.assertEqual(bool(report["unknowns"]), code == 1)
+        return report
+
+    def test_lift_copies_two_origins_dispute_and_rebuild(self):
+        self.seed()
+        report = self.run_case()
+        self.assertEqual(report["result"], "support remains")
+        self.assertEqual((report["origins_before"], report["origins_remaining"]), (2, 1))
+        self.assertEqual(len(report["lost"]), 4)
+        self.assertEqual(len(report["remaining"]), 1)
+        self.assertEqual({path[1]["loc"]["note"] for path in report["lost"]},
+                         {"dispatch.md", "digest.md", "scout.md", "paper.md"})
+        for path in report["lost"]:
+            self.assertEqual(path[-2]["loc"], report["excluded"])
+            self.assertEqual(path[-1]["loc"]["note"], "sources/bulletin.md")
+        self.assertEqual(report["remaining"][0][-1]["loc"]["note"], "sources/visit.md")
+        for path in report["lost"] + report["remaining"]:
+            self.assertEqual(path[0]["loc"], report["decision"])
+            for hop in path:
+                self.assertEqual(hop["loc"]["vault"], "org")
+                self.assertTrue(hop["loc"]["checksum"].startswith("sha256:"))
+        dispute, = report["reviews"]
+        self.assertEqual(dispute["name"], "contradicts")
+        self.assertEqual(dispute["from"]["line_id"], demo.line_id(demo.OBJECTION))
+        self.assertEqual(dispute["to"], report["decision"])
+        shutil.rmtree(self.root / "index")
+        subprocess.run([self.binary, "sync", "--root", self.root, "--no-fetch"], check=True,
+                       env=self.env, stdout=subprocess.DEVNULL)
+        self.assertEqual(self.run_case(), report)
+
+    def test_single_origin_and_unrelated_same_id(self):
+        choice = demo.CHOICE.replace(" src:[[Visit]]", "")
+        self.seed(early=("Early", choice), twin=("Twin", demo.NOTICE))
+        report = self.run_case(decision=("early", choice))
+        self.assertEqual(report["result"], "no remaining paths")
+        self.assertEqual(report["origins_before"], 1)
+        self.assertEqual(report["remaining"], [])
+        other = self.run_case(exclude=("twin", demo.NOTICE))
+        self.assertEqual(other["result"], "unchanged")
+        self.assertEqual(other["lost"], [])
+        self.assertEqual(len(other["remaining"]), 5)
+        self.assertEqual(self.run_case(exclude=("objection", demo.OBJECTION))["reviews"],
+                         other["reviews"])
+
+    def test_cycle_and_invisible_origin_keep_partial_paths(self):
+        choice = demo.CHOICE.replace("src:[[Visit]]", "src:[[Loop]] src:[[Hidden]]")
+        self.seed(broken=("Broken", choice), loop=("Loop", demo.report("Back")),
+                  back=("Back", demo.report("Loop")),
+                  **{"person/alex/sources/secret": ("Hidden", "private field notes")})
+        report = self.run_case(1, decision=("broken", choice), actor="person:bob")
+        self.assertEqual(len(report["lost"]), 4)
+        self.assertEqual(report["remaining"], [])
+        reasons = {gap["reason"] for gap in report["unknowns"]}
+        self.assertIn("cycle", reasons)
+        self.assertIn("unresolved citation", reasons)
+        for private in ("Hidden", "person/alex", "secret", "private field notes"):
+            self.assertNotIn(private, json.dumps(report))
+        denied = self.run_case(1, actor="person:bob", vault="person/alex")
+        self.assertIsNone(denied["remaining"])
+
+    def test_missing_and_ambiguous_exclusions_have_no_verdict(self):
+        self.seed(twice=("Twice", demo.NOTICE + "\n" + demo.NOTICE))
+        for name in ("absent", "twice"):
+            report = self.run_case(1, exclude=(name, demo.NOTICE))
+            self.assertIsNone(report["lost"])
+            self.assertIsNone(report["remaining"])
+            self.assertIsNone(report["excluded"])
+            self.assertEqual(len(report["reviews"]), 1)
+
+    def test_only_incoming_stated_reasons_count(self):
+        pointer = f"[[Route#^{demo.line_id(demo.CHOICE)}]]"
+        reason = f"- [reason] Avoid steps. {pointer} #stated src:[[Field visit]] (2026-03-20)"
+        self.seed(reasons=("Reasons", reason + "\n" + reason.replace("#stated", "#hunch")))
+        report = self.run_case(exclude=("reasons", reason))
+        path, = report["lost"]
+        self.assertEqual([hop["via"] for hop in path], ["decision", "stated reason", "src"])
+        self.assertEqual(len(report["remaining"]), 5)
+        self.assertEqual(report["origins_remaining"], 2)
+
+    def test_reviews_on_a_lost_path_survive_the_comparison(self):
+        pointer = f"[[Dispatch#^{demo.line_id(demo.NOTICE)}]]"
+        update = f"- [supersedes] Lift open. {pointer} #stated (2026-03-21)"
+        self.seed(update=("Update", update))
+        report = self.run_case()
+        self.assertEqual({r["name"] for r in report["reviews"]}, {"supersedes", "contradicts"})
+        replacement, = [r for r in report["reviews"] if r["name"] == "supersedes"]
+        self.assertEqual(replacement["to"], report["excluded"])
+
+
+if __name__ == "__main__":
+    unittest.main()
