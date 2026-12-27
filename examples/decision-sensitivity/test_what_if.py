@@ -265,6 +265,16 @@ class Portable(unittest.TestCase):
         self.assertEqual(len(report["remaining"]), 5)
         self.assertEqual(report["origins_remaining"], 2)
 
+    def test_decision_mention_of_a_question_is_neither_support_nor_a_review(self):
+        question = "- [question] Which route? #stated src:[[Bulletin]] (2026-03-20)"
+        choice = (f"- [decision] Use the ramp. [[Plan#^{demo.line_id(question)}]] "
+                  "#stated src:[[Visit]] (2026-03-20)")
+        self.seed(plan=("Plan", question + "\n" + choice))
+        report = self.run_case(decision=("plan", choice), exclude=("visit", demo.VISIT))
+        self.assertEqual(report["result"], "no remaining paths")
+        self.assertEqual(len(report["lost"]), 1)
+        self.assertEqual(report["reviews"], [])
+
     def test_reviews_on_a_lost_path_survive_the_comparison(self):
         pointer = f"[[Dispatch#^{demo.line_id(demo.NOTICE)}]]"
         update = f"- [supersedes] Lift open. {pointer} #stated (2026-03-21)"

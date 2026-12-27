@@ -11,7 +11,7 @@ From the repository root with Python 3.9+ and Cargo, run
 
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
 python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH"
 python3 -B -m unittest discover -s examples/decision-sensitivity -v
 ```

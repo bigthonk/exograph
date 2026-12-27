@@ -104,8 +104,8 @@ class Graph:
         children, problems = lineage.citations(obs, links)
         for problem in problems:
             self.gap(problem, loc)
-        # Links omit titles. Two different notes can contain the same line ID.
-        # Compare distinct titles with distinct paths, ignoring repeated edges.
+        # Detailed read lists only review pointers. Links omit titles, so compare
+        # counts per kind and line ID after deduplicating by title and by path.
         pointers = {(p["type"], p["target"], p["line_id"]) for p in obs["pointers"]}
         targets = {(e["name"], e["to"]["note"], e["to"]["line_id"]) for e in links
                    if e.get("name") in ("endorses", "contradicts", "supersedes")}
