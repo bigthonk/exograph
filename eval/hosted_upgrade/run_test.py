@@ -21,6 +21,13 @@ def invoke(old, new, *options):
 
 
 class Inputs(unittest.TestCase):
+    def test_block_repair_before_sending(self):
+        session = run.Session("localhost", None)
+        session.read_only = True
+        with patch.object(run.client, "send_on") as send, self.assertRaisesRegex(run.Failure, "recovery copy"):
+            session.call("note_append", {})
+        send.assert_not_called()
+
     def test_missing_operation_or_incomplete_discovery(self):
         tools = [{"name": name} for name in ("status", "read", "note_append")]
         for result, ending, error in ((dict(tools=tools), "\n\n", run.Unsupported),
@@ -63,6 +70,87 @@ class Inputs(unittest.TestCase):
 
 
 BINARY = os.getenv("EXOGRAPH")
+
+
+@unittest.skipUnless(BINARY, "set EXOGRAPH to run the live controls")
+class StaleRollback(unittest.TestCase):
+    def test_first_read_and_no_repairs(self):
+        serving, post = run.serving, run.Session.post
+        roots, writes, reads = [], [], []
+
+        @contextlib.contextmanager
+        def track(service, binary, root, tokens, version):
+            roots.append(root)
+            with serving(service, binary, root, tokens, version) as sessions:
+                yield sessions
+            note = (root / "vaults" / run.TEAM / run.NOTE).read_text()
+            self.assertEqual(note.count(run.CURRENT), int(len(roots) in (2, 3, 5)))
+
+        def record(session, message, token=None):
+            params = message.get("params", {})
+            if params.get("name") == "note_append":
+                writes.append(len(roots))
+            if len(roots) == 4 and params.get("name") == "read":
+                args = params["arguments"]
+                reads.append((session.token.label, args["vault"], args["note"]))
+            return post(session, message, token)
+
+        with patch.object(run, "serving", track), patch.object(run.Session, "post", record):
+            code, report = invoke(BINARY, BINARY, "--stale-rollback")
+        self.assertEqual(code, 0, report)
+        baseline, corrected, replacement, rollback, recovery = roots
+        self.assertEqual(baseline, corrected)
+        self.assertEqual(replacement, recovery)
+        self.assertEqual(len({baseline, replacement, rollback}), 3)
+        self.assertFalse(any(root.exists() for root in roots))
+        self.assertEqual(writes, [1, 1, 2])
+        decision = (run.READER, run.TEAM, run.NOTE)
+        self.assertEqual(reads[0], decision)
+        self.assertEqual(reads.count(decision), 1)
+        self.assertLess(report.index("rollback status OK"), report.index("PAUSE historical"))
+        self.assertLess(report.index("PAUSE historical"), report.index("recovery matches receipt"))
+        self.assertIn("PAUSE denied", report)
+        for value in (run.SECRET, run.FIRST, run.CURRENT, "exg_"):
+            self.assertNotIn(value, report)
+
+    def test_no_fallback_after_unavailable_first_read(self):
+        original = run.client.Session.call
+        starts = 0
+        refused = False
+
+        def unavailable(session, tool, args):
+            nonlocal starts, refused
+            if session.token.label == run.READER:
+                if tool == "status":
+                    starts += 1
+                if starts == 4 and tool == "read" and not refused:
+                    refused = True
+                    return False, {"error": {"code": "not_found"}}
+            return original(session, tool, args)
+
+        with patch.object(run.client.Session, "call", unavailable):
+            code, report = invoke(BINARY, BINARY, "--stale-rollback")
+        self.assertEqual(code, 1, report)
+        self.assertIn("PAUSE decision evidence unavailable", report)
+        self.assertNotIn("PAUSE historical", report)
+        self.assertNotIn("rollback restricted reader", report)
+
+    def test_reopening_the_healthy_restore_cannot_pass_recovery(self):
+        serving = run.serving
+        roots = []
+
+        def stale(service, binary, root, tokens, version):
+            roots.append(root)
+            if len(roots) == 5:
+                root = roots[3]
+            return serving(service, binary, root, tokens, version)
+
+        with patch.object(run, "serving", stale):
+            code, report = invoke(BINARY, BINARY, "--stale-rollback")
+        self.assertEqual(code, 1, report)
+        self.assertIn("recovery status OK", report)
+        self.assertIn("recovery PAUSE historical", report)
+        self.assertNotIn("recovery matches receipt", report)
 
 
 @unittest.skipUnless(BINARY, "set EXOGRAPH to run the live controls")
@@ -280,6 +368,37 @@ class Live(unittest.TestCase):
                 old, new = body["lines"]
                 new["write_id"] = old["write_id"]
         self.fault(change, "saved line", options=("--interrupt",))
+
+    def test_rollback_changed_authority_same_text(self):
+        def change(tool, args, body):
+            if tool == "read" and args["vault"] == run.TEAM:
+                body["lines"][0]["author"]["identity_trust"] = "asserted"
+        self.fault(change, "PAUSE changed authority", phase=4, options=("--stale-rollback",))
+
+    def test_rollback_changed_credential(self):
+        def change(tool, args, body):
+            if tool == "status":
+                body["server"]["chain"] = run.fixture.CALLERS[run.OWNER]
+        self.fault(change, "PAUSE changed authority", phase=4, options=("--stale-rollback",))
+
+    def test_rollback_incomplete_denial(self):
+        def change(tool, args, body):
+            if tool == "search" and args["query"] == run.TOPIC:
+                body.pop("hits")
+        self.fault(change, "incomplete search", phase=4, caller=run.OUTSIDER, options=("--stale-rollback",))
+
+    def test_recovery_wrong_correction(self):
+        def change(tool, args, body):
+            if tool == "read" and args["note"] == run.NOTE:
+                old, new = body["lines"]
+                new["write_id"] = old["write_id"]
+        self.fault(change, "PAUSE changed authority", phase=5, options=("--stale-rollback",))
+
+    def test_recovery_changed_source(self):
+        def change(tool, args, body):
+            if tool == "read" and args["note"] == "Retry review":
+                body["text"] += "changed"
+        self.fault(change, "PAUSE changed authority in citation", phase=5, options=("--stale-rollback",))
 
     def test_incomplete_narrow_search_after_rebuild(self):
         def change(tool, args, body):
