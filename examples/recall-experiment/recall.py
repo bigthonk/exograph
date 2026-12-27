@@ -177,6 +177,10 @@ def merge(answers, limit, named=False):
     return list(first.values())[:limit]
 
 
+def valid_alternate(text):
+    return isinstance(text, str) and bool(text.strip()) and len(text.encode()) <= MAX_QUERY
+
+
 def recall(search, args, glossary=None, *, alternate=None):
     """(ok, answer) for the arguments of a `search` call. `search(args)` makes one call.
 
@@ -188,8 +192,7 @@ def recall(search, args, glossary=None, *, alternate=None):
     if set(args) - PLAIN or args.get("scope") != ["notes"]:
         raise ValueError("rewording is for a plain `words` search of notes")
     if alternate is not None:
-        if (glossary is not None or not isinstance(alternate, str) or not alternate.strip()
-                or len(alternate.encode()) > MAX_QUERY
+        if (glossary is not None or not valid_alternate(alternate)
                 or alternate.casefold().split() == args["query"].casefold().split()):
             raise ValueError("expected one distinct alternate query without a glossary")
     limit = args.get("limit", LIMIT)

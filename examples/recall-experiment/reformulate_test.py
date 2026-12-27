@@ -40,7 +40,8 @@ class Reformulation(unittest.TestCase):
     def test_bad_file_or_structured_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "alternates.json"
-            for value in ('{"a":"one","a":"two"}', '[]', '{"a":null}',
+            for value in ('{"a":"one","a":"two"}', '[]', '{"a":null}', '{"a":" "}',
+                          json.dumps({"a": "é" * 2049}),
                           '{"a":{"query":"b","vault":["*"]}}'):
                 path.write_text(value)
                 with self.assertRaises(ValueError):
@@ -119,6 +120,10 @@ class PublicCases(unittest.TestCase):
         self.assertEqual(values("extra_answer_bytes"), [
             (0, 789, 366), (0, 560, 0), (0, 178, 0), (0, 351, 0),
             (0, 426, 0), (0, 715, 0), (0, 426, 0)])
+        self.assertEqual(cases[0]["two_query"]["hits"],
+                         [["team/support", "sources/pager.md", n] for n in (None, 1, 2)])
+        self.assertEqual(cases[1]["two_query"]["hits"],
+                         [["team/keys", "sources/changes.md", n] for n in (None, 1, 3)])
         self.assertEqual(cases[1]["two_query"]["displaced"], [cases[1]["target"]])
         self.assertEqual(cases[1]["two_query"]["effect"], "displaced")
         self.assertEqual(cases[2]["two_query"]["hits"], cases[2]["direct"]["hits"])

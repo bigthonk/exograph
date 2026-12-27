@@ -25,8 +25,9 @@ def load_alternates(path):
         return values
 
     values = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
-    if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
-        raise ValueError("expected a JSON object from project/id to query text")
+    if not isinstance(values, dict) or not all(recall.valid_alternate(v) for v in values.values()):
+        raise ValueError("expected a JSON object from project/id to nonblank query text "
+                         "of at most %d bytes" % recall.MAX_QUERY)
     return values
 
 
