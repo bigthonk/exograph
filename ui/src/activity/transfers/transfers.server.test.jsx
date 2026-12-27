@@ -224,12 +224,15 @@ describe.skipIf(BIN === '')('against a real server', () => {
       unmount();
     }
 
-    // Local receipt inspection against a real server citation: valid action + failing check,
-    // mismatched revision, self-attestation, and hidden vault rejection for Bob.
+    // Local receipt inspection against a real server citation: verify served revision matches
+    // the historical read checksum (before `friday` updated the note), test valid action +
+    // failing check, mismatched revision, self-attestation, and Bob's actual server scope.
     const citation = transfers.find((t) => t.kind === 'citation' && t.source.line_id === task);
     expect(citation).toBeDefined();
     const expectedChecksum = liveSourceChecksum(citation);
-    expect(expectedChecksum?.basis).toBe('served-revision');
+    expect(expectedChecksum).toEqual({ checksum: loc.checksum, basis: 'served-revision' });
+    const latestLaunch = input.reads.find((r) => 'note' in r.loc && r.loc.note === LAUNCH);
+    expect(latestLaunch?.loc.checksum).not.toBe(loc.checksum);
     const baseReceipt = {
       schema: RECEIPT_SCHEMA,
       task: 'Rehearse the rollback',
@@ -237,7 +240,7 @@ describe.skipIf(BIN === '')('against a real server', () => {
         vault: VAULT,
         note: LAUNCH,
         line_id: task,
-        checksum: expectedChecksum.checksum,
+        checksum: loc.checksum,
         destination: { vault: VAULT, note: 'work/log.md', line_id: done },
       },
       provenance: {
@@ -264,13 +267,14 @@ describe.skipIf(BIN === '')('against a real server', () => {
       expectedTask: 'Rehearse the rollback',
     });
     expect(failing.status).toBe('evaluated');
-    expect(failing.verdict).toBe('contradicted');
+    expect(failing.verdict).toBe('negative');
     expect(failing.independentCheck.state).toBe('negative');
+    expect(failing.contradiction).toEqual({ state: 'none' });
 
     const mismatched = inspectReceipt(
       JSON.stringify({
         ...baseReceipt,
-        citation: { ...baseReceipt.citation, checksum: `sha256:${'0'.repeat(64)}` },
+        citation: { ...baseReceipt.citation, checksum: latestLaunch.loc.checksum },
       }),
       { transfer: citation, readable: input.readable, expectedTask: 'Rehearse the rollback' },
     );
@@ -291,12 +295,6 @@ describe.skipIf(BIN === '')('against a real server', () => {
     expect(selfAttested.status).toBe('evaluated');
     expect(selfAttested.verdict).toBe('self-attested');
 
-    const bobRejected = inspectReceipt(JSON.stringify(baseReceipt), {
-      transfer: citation,
-      readable: [],
-      expectedTask: 'Rehearse the rollback',
-    });
-    expect(bobRejected.status).toBe('rejected');
     expect(input.missing).toEqual([]);
     const [silent, ...others] = gaps.filter((gap) => gap.reason === 'served-not-asked');
     expect(others).toEqual([]);
@@ -313,7 +311,17 @@ describe.skipIf(BIN === '')('against a real server', () => {
       },
     ]);
 
-    const bob = classifyTransfers(await loadTransferInput(await viewer('bob')));
+    const bobInput = await loadTransferInput(await viewer('bob'));
+    expect(bobInput.readable).toContain('org');
+    expect(bobInput.readable).not.toContain(VAULT);
+    const bob = classifyTransfers(bobInput);
     expect(bob).toEqual({ transfers: [], gaps: [] });
+
+    const bobRejected = inspectReceipt(JSON.stringify(baseReceipt), {
+      transfer: citation,
+      readable: bobInput.readable,
+      expectedTask: 'Rehearse the rollback',
+    });
+    expect(bobRejected.status).toBe('rejected');
   }, 60_000);
 });

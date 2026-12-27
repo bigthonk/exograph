@@ -30,8 +30,12 @@ const VERDICT_META: Record<ReceiptVerdict, { label: string; tone: string }> = {
     label: 'Corroborated locally · External receipt (live stage unchanged)',
     tone: 'bg-success-soft text-success',
   },
+  'independent-check-only': {
+    label: 'Independent check passed · No reported action in this receipt (live stage unchanged)',
+    tone: 'bg-surface-2 text-fg',
+  },
   contradicted: {
-    label: 'Contradicted · Outcome contradicts reported action (local receipt)',
+    label: 'Contradicted · Contradictory outcome recorded (local receipt)',
     tone: 'bg-danger-soft text-danger',
   },
   negative: {
@@ -208,15 +212,10 @@ function EvaluatedResult({ evaluation }: { evaluation: ReceiptEvaluation }) {
             {contradiction.state === 'none' ? (
               'None recorded'
             ) : (
-              <div className="space-y-1 text-danger">
-                {contradiction.derivedConflict && <p>{contradiction.derivedConflict}</p>}
-                {contradiction.explicit && (
-                  <p>
-                    Observed by {contradiction.explicit.observer} at {contradiction.explicit.at}:{' '}
-                    {contradiction.explicit.summary}
-                  </p>
-                )}
-              </div>
+              <p className="text-danger">
+                Observed by {contradiction.explicit.observer} at {contradiction.explicit.at}:{' '}
+                {contradiction.explicit.summary}
+              </p>
             )}
           </dd>
         </dl>
@@ -419,11 +418,25 @@ export function ReceiptInspector({
       sessionKey = sessionCtx.state.status;
     }
   } else {
-    effectiveReadable = readable ?? [
-      transfer.source.vault,
-      ...(transfer.destination ? [transfer.destination.vault] : []),
-    ];
+    // Fail closed when rendered outside <SessionProvider> with no explicit readable scope.
+    effectiveReadable = readable ?? [];
     sessionKey = 'standalone';
+  }
+
+  const scope = new Set(effectiveReadable.map((v) => v.trim()).filter((v) => v.length > 0));
+  const authorized =
+    scope.has(transfer.source.vault) &&
+    (!transfer.destination || scope.has(transfer.destination.vault));
+
+  if (!authorized) {
+    return (
+      <p
+        role="alert"
+        className="rounded-md border border-line bg-danger-soft p-3 text-sm text-danger"
+      >
+        Receipt inspection unavailable: this transfer is outside your current readable vaults.
+      </p>
+    );
   }
 
   const expectedSource = liveSourceChecksum(transfer, expectedRevision);
@@ -431,6 +444,8 @@ export function ReceiptInspector({
     sessionKey,
     effectiveReadable,
     transfer.id,
+    transfer.receiver.actor,
+    transfer.receiver.kind ?? null,
     transfer.source.vault,
     transfer.source.note,
     transfer.source.line_id,

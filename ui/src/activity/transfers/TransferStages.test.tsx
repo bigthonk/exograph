@@ -295,13 +295,13 @@ it('inspects a valid action with a failing independent check while leaving live 
   await user.click(within(inspector).getByRole('button', { name: 'Inspect receipt' }));
 
   const result = within(inspector).getByRole('region', { name: 'Receipt inspection result' });
-  expect(result).toHaveTextContent('Contradicted · Outcome contradicts reported action');
+  expect(result).toHaveTextContent('Negative result · Independent check failed');
   expect(result).toHaveTextContent('person:alice');
   expect(result).toHaveTextContent('desk-audit');
   expect(result).toHaveTextContent('Self-report (completed)');
   expect(result).toHaveTextContent('Negative result (Failed)');
   expect(result).toHaveTextContent('Staging restore failed on a migration lock.');
-  expect(result).toHaveTextContent('Contradicts self-report');
+  expect(result).toHaveTextContent('Contradictory outcomeNone recorded');
 
   // Even a passing external receipt must never elevate live stages or alter live counts.
   await user.click(within(inspector).getByRole('button', { name: 'Clear receipt' }));
@@ -461,16 +461,57 @@ it('clears local receipt state on switched viewers and context changes', async (
   expect(standalone.container).not.toHaveTextContent('Staging restore failed on a migration lock.');
   expect(standalone.queryByRole('region', { name: 'Reviewed receipt inspection' })).toBeNull();
 
+  // Unauthorized viewer or omitted standalone scope fails closed without exposing transfer metadata.
   standalone.rerender(
     <ReceiptInspector transfer={first} readable={['org']} expectedTask={source.text} />,
   );
-  await user.click(standalone.getByRole('button', { name: /Inspect reviewed receipt/ }));
-  const switchedJson = standalone.getByLabelText('Reviewed receipt JSON');
-  expect(switchedJson).toHaveValue('');
-  await user.click(switchedJson);
-  await user.paste(JSON.stringify(receiptFor(firstChecksum)));
-  await user.click(standalone.getByRole('button', { name: 'Inspect receipt' }));
   expect(within(standalone.container).getByRole('alert')).toHaveTextContent(
-    'Rejected · Hidden or inaccessible source reference',
+    'Receipt inspection unavailable: this transfer is outside your current readable vaults.',
   );
+  expect(standalone.container).not.toHaveTextContent(LAUNCH);
+  expect(standalone.container).not.toHaveTextContent(first.source.line_id);
+  expect(standalone.container).not.toHaveTextContent('second-assistant');
+  expect(standalone.queryByRole('button', { name: /Inspect reviewed receipt/ })).toBeNull();
+
+  standalone.rerender(<ReceiptInspector transfer={first} expectedTask={source.text} />);
+  expect(within(standalone.container).getByRole('alert')).toHaveTextContent(
+    'Receipt inspection unavailable',
+  );
+  expect(standalone.container).not.toHaveTextContent(LAUNCH);
+
+  // Same transfer ID transitioning from confirmed to opaque receiver clears prior evaluation.
+  standalone.rerender(
+    <ReceiptInspector transfer={first} readable={[VAULT, 'org']} expectedTask={source.text} />,
+  );
+  await user.click(standalone.getByRole('button', { name: /Inspect reviewed receipt/ }));
+  const confirmedJson = standalone.getByLabelText('Reviewed receipt JSON');
+  await user.click(confirmedJson);
+  await user.paste(
+    JSON.stringify(
+      receiptFor(firstChecksum, {
+        independent_check: {
+          checker: 'person:oncall-reviewer',
+          criterion: 'Staging restore completed within five minutes',
+          outcome: 'passed',
+          at: '2025-12-02T10:40:00Z',
+        },
+      }),
+    ),
+  );
+  await user.click(standalone.getByRole('button', { name: 'Inspect receipt' }));
+  expect(standalone.container).toHaveTextContent('Corroborated locally');
+
+  const opaqueSameId = {
+    ...first,
+    receiver: { actor: first.receiver.actor, chain: first.receiver.chain },
+  };
+  standalone.rerender(
+    <ReceiptInspector
+      transfer={opaqueSameId}
+      readable={[VAULT, 'org']}
+      expectedTask={source.text}
+    />,
+  );
+  expect(standalone.container).not.toHaveTextContent('Corroborated locally');
+  expect(standalone.queryByRole('region', { name: 'Reviewed receipt inspection' })).toBeNull();
 });

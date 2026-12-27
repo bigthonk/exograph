@@ -43,8 +43,9 @@ expand **Show handoff** (or **Explain transfer**) in **Activity → Knowledge re
 1. Check the **Visible source**, **Expected revision** checksum, and **Visible destination**
    shown for that row.
 2. Enter the **Expected task** you are assessing (exact match, trimmed).
-3. Paste a reviewed receipt JSON object (`schema: "exograph-review-receipt/1"`) and choose
-   **Inspect receipt**.
+3. Paste a reviewed receipt JSON object (`schema: "exograph-review-receipt/1"`) — replacing
+   `citation.checksum` with the transfer’s displayed **Expected revision** 64-hex SHA-256
+   checksum — and choose **Inspect receipt**.
 
 ```json
 {
@@ -54,7 +55,7 @@ expand **Show handoff** (or **Explain transfer**) in **Activity → Knowledge re
     "vault": "team/juniper",
     "note": "decisions/juniper-launch.md",
     "line_id": "aaaaaaaaaaa2",
-    "checksum": "sha256:...",
+    "checksum": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "destination": {
       "vault": "team/juniper",
       "note": "work/log.md",
@@ -97,22 +98,30 @@ expand **Show handoff** (or **Explain transfer**) in **Activity → Knowledge re
   back to the loaded note checksum when available. Missing live checksums or blank expected
   tasks stay unverified.
 - **Provenance and separate evidence.** The panel displays `reviewed_by`, `reviewed_at`,
-  `source`, and optional `receipt_id` as a local import, and keeps **Reported action
-  (self-report)**, **Independent check**, and **Contradictory outcome** in separate sections.
+  `source` (an origin label, never a file path or URL), and optional `receipt_id` as a local
+  import, and keeps **Reported action (self-report)**, **Independent check**, and
+  **Contradictory outcome** in separate sections. Corroborating a receiver’s reported action
+  requires both a matching `reported_action` and an independent passing `independent_check`; a
+  passing check without a reported action is shown separately as **Independent check passed ·
+  No reported action in this receipt**.
 - **Unverified until corroborated, and self-attestation rejected.** Arbitrary JSON or unknown
   fields are rejected. A self-report alone stays unverified (**Missing independent check**,
   distinct from a failing check). If `independent_check.checker` or `provenance.reviewed_by`
-  matches the reporting actor or transfer receiver, it is rejected as self-attestation.
-- **Missing data vs. negative result.** Omitting `independent_check` or recording
-  `inconclusive` is shown as missing/undetermined data. Recording `outcome: "failed"` or a
-  `contradictory_outcome` is shown as a negative or contradicted result; a completed
-  self-report alongside a failed independent check is also surfaced as a contradiction.
+  matches the reporting actor or confirmed transfer receiver, the overall verdict stays
+  unverified (**Self-attestation**) regardless of the reported check outcome.
+- **Missing data vs. negative result vs. contradiction.** Omitting `independent_check` or
+  recording `inconclusive` is shown as missing/undetermined data. Recording `outcome: "failed"`
+  is shown as a **Negative result** without fabricating a contradiction when the action itself
+  was genuinely performed. Explicit `contradictory_outcome` entries are shown in their own
+  **Contradictory outcome** section and yield a **Contradicted** verdict.
 - **No live elevation, no uploads, and access boundaries preserved.** Inspection happens
-  purely in browser memory with no network calls, uploads, or storage. It never elevates the
-  row’s **Strongest evidence** stage or changes live transfer counts or metrics. Any receipt
-  referencing a vault outside the current viewer’s readable scope (or a `sources/` or
-  non-vault path) is rejected without echoing hidden details. Switching viewers, losing vault
-  access, changing the transfer or revision, or closing the row clears all local receipt state
+  purely in browser memory (up to 64 KB UTF-8) with no network calls, uploads, or storage. It
+  never elevates the row’s **Strongest evidence** stage or changes live transfer counts or
+  metrics. Unauthorized transfers render no transfer metadata and fail closed. Any receipt
+  referencing a vault outside the current viewer’s readable scope — or a `sources/`, path-like,
+  or URL value in citations, references, or `provenance.source` — is rejected without echoing
+  hidden details. Switching viewers, losing vault access, changing the transfer, receiver
+  confirmation state, or revision, or closing the row clears all local receipt state
   immediately.
 
 ### Limitations of local receipt inspection

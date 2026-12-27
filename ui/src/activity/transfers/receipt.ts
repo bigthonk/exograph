@@ -8,9 +8,10 @@ import type { Transfer } from './types';
 export const RECEIPT_SCHEMA = 'exograph-review-receipt/1';
 const MAX_RECEIPT_BYTES = 65_536;
 const MAX_SCAN_DEPTH = 16;
-const CHECKSUM = /^sha256:[0-9a-f]+$/;
+const CHECKSUM = /^sha256:[0-9a-f]{64}$/;
+const ORIGIN_LABEL = /^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,63}$/;
 const ISO_TIMESTAMP =
-  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))?$/;
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|([+-])(\d{2}):(\d{2})))?$/;
 const ACTION_STATUSES = new Set(['completed', 'attempted', 'skipped', 'declined']);
 const CHECK_OUTCOMES = new Set(['passed', 'failed', 'inconclusive']);
 
@@ -133,6 +134,7 @@ export type TaskCheckState = 'matched' | 'mismatch' | 'missing-expected-task';
 
 export type ReceiptVerdict =
   | 'corroborated'
+  | 'independent-check-only'
   | 'contradicted'
   | 'negative'
   | 'self-attested'
@@ -175,8 +177,7 @@ export type ContradictionResult =
   | { state: 'none' }
   | {
       state: 'present';
-      derivedConflict?: string;
-      explicit?: ContradictoryOutcome;
+      explicit: ContradictoryOutcome;
     };
 
 export interface ReceiptEvaluation {
@@ -207,6 +208,8 @@ export type ReceiptInspectionResult =
   | { status: 'invalid'; message: string }
   | ReceiptEvaluation;
 
+const UTF8 = new TextEncoder();
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -221,10 +224,35 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    return leap ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
 function validTimestamp(value: unknown): string | undefined {
   const s = nonEmptyString(value);
-  if (!s || !ISO_TIMESTAMP.test(s) || Number.isNaN(Date.parse(s))) return undefined;
-  return s;
+  if (!s) return undefined;
+  const match = ISO_TIMESTAMP.exec(s);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return undefined;
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 59) return undefined;
+    if (match[9] !== undefined && match[10] !== undefined) {
+      const offHour = Number(match[9]);
+      const offMin = Number(match[10]);
+      if (offHour > 23 || offMin > 59) return undefined;
+    }
+  }
+  return Number.isNaN(Date.parse(s)) ? undefined : s;
 }
 
 function isSafeNotePath(note: string): boolean {
@@ -237,6 +265,16 @@ function isSafeNotePath(note: string): boolean {
     if (note.charCodeAt(i) < 0x20 || note.charCodeAt(i) === 0x7f) return false;
   }
   return !note.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
+}
+
+function isPathLikeOrigin(source: string): boolean {
+  return (
+    source.includes('/') ||
+    source.includes('\\') ||
+    source.includes('..') ||
+    source.includes('://') ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(source)
+  );
 }
 
 function hasHiddenSourceReference(value: unknown, scope: ReadonlySet<string>, depth = 0): boolean {
@@ -289,6 +327,10 @@ function hasHiddenSourceReference(value: unknown, scope: ReadonlySet<string>, de
         const note = nonEmptyString(item.note);
         if (note && !isSafeNotePath(note)) return true;
       }
+    }
+    if (key === 'provenance' && isRecord(item) && 'source' in item && item.source !== undefined) {
+      const source = nonEmptyString(item.source);
+      if (source && isPathLikeOrigin(source)) return true;
     }
     if (hasHiddenSourceReference(item, scope, depth + 1)) return true;
   }
@@ -393,7 +435,7 @@ function parseReceiptObject(
     return {
       ok: false,
       message:
-        'Citation requires "vault", "note", "line_id", and a "sha256:..." revision "checksum".',
+        'Citation requires "vault", "note", "line_id", and a 64-hex "sha256:..." revision "checksum".',
     };
   }
 
@@ -424,7 +466,7 @@ function parseReceiptObject(
       if (!dc || !CHECKSUM.test(dc)) {
         return {
           ok: false,
-          message: 'Destination citation "checksum" must be a "sha256:..." string.',
+          message: 'Destination citation "checksum" must be a 64-hex "sha256:..." string.',
         };
       }
     }
@@ -444,10 +486,11 @@ function parseReceiptObject(
   const reviewed_by = nonEmptyString(parsed.provenance.reviewed_by);
   const reviewed_at = validTimestamp(parsed.provenance.reviewed_at);
   const source = nonEmptyString(parsed.provenance.source);
-  if (!reviewed_by || !reviewed_at || !source) {
+  if (!reviewed_by || !reviewed_at || !source || !ORIGIN_LABEL.test(source)) {
     return {
       ok: false,
-      message: 'Provenance requires "reviewed_by", a valid timestamp "reviewed_at", and "source".',
+      message:
+        'Provenance requires "reviewed_by", a valid calendar timestamp "reviewed_at", and an origin label "source" (no paths or URLs).',
     };
   }
   let receipt_id: string | undefined;
@@ -478,7 +521,7 @@ function parseReceiptObject(
       return {
         ok: false,
         message:
-          'Reported action requires "actor", "status" (completed|attempted|skipped|declined), "summary", and valid timestamp "at".',
+          'Reported action requires "actor", "status" (completed|attempted|skipped|declined), "summary", and valid calendar timestamp "at".',
       };
     }
     reported_action = { actor, status: status as ReportedActionStatus, summary, at };
@@ -504,7 +547,7 @@ function parseReceiptObject(
       return {
         ok: false,
         message:
-          'Independent check requires "checker", "criterion", "outcome" (passed|failed|inconclusive), and valid timestamp "at".',
+          'Independent check requires "checker", "criterion", "outcome" (passed|failed|inconclusive), and valid calendar timestamp "at".',
       };
     }
     let summary: string | undefined;
@@ -544,7 +587,8 @@ function parseReceiptObject(
     if (!observer || !summary || !at) {
       return {
         ok: false,
-        message: 'Contradictory outcome requires "observer", "summary", and valid timestamp "at".',
+        message:
+          'Contradictory outcome requires "observer", "summary", and valid calendar timestamp "at".',
       };
     }
     contradictory_outcome = { observer, summary, at };
@@ -631,10 +675,10 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     };
   }
 
-  if (rawJson.length > MAX_RECEIPT_BYTES) {
+  if (UTF8.encode(rawJson).byteLength > MAX_RECEIPT_BYTES) {
     return {
       status: 'invalid',
-      message: 'Receipt JSON exceeds the 64 KB local inspection limit.',
+      message: 'Receipt JSON exceeds the 64 KB UTF-8 local inspection limit.',
     };
   }
 
@@ -800,8 +844,10 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     };
   }
 
+  // Never compare user-controlled identities against an opaque receiver; doing so would
+  // create an oracle for the hidden receiver identity.
   const isSelfAttesting = (identity: string): boolean =>
-    sameActor(identity, transfer.receiver.actor) ||
+    (!receiverOpaque && sameActor(identity, transfer.receiver.actor)) ||
     (receipt.reported_action !== undefined && sameActor(identity, receipt.reported_action.actor));
 
   const selfReviewed = isSelfAttesting(receipt.provenance.reviewed_by);
@@ -855,41 +901,27 @@ export function inspectReceipt(rawJson: string, context: ReceiptContext): Receip
     }
   }
 
-  let derivedConflict: string | undefined;
-  if (receipt.reported_action?.status === 'completed' && independentCheck.state === 'negative') {
-    derivedConflict =
-      'Contradicts self-report: the actor reported the action as completed, but the independent check recorded a failing outcome.';
-  } else if (
-    (receipt.reported_action?.status === 'skipped' ||
-      receipt.reported_action?.status === 'declined') &&
-    independentCheck.state === 'passed'
-  ) {
-    derivedConflict =
-      'Contradicts self-report: the actor reported skipping or declining the action, while the independent check reported passing.';
-  }
-
-  const contradiction: ContradictionResult =
-    derivedConflict || receipt.contradictory_outcome
-      ? {
-          state: 'present',
-          ...(derivedConflict ? { derivedConflict } : {}),
-          ...(receipt.contradictory_outcome ? { explicit: receipt.contradictory_outcome } : {}),
-        }
-      : { state: 'none' };
+  // Keep contradictory outcomes strictly explicit rather than inferring contradiction from
+  // a completed action whose separate independent check failed.
+  const contradiction: ContradictionResult = receipt.contradictory_outcome
+    ? { state: 'present', explicit: receipt.contradictory_outcome }
+    : { state: 'none' };
 
   let verdict: ReceiptVerdict;
   if (mismatches.length > 0) {
     verdict = 'mismatch';
   } else if (missingContext.length > 0) {
     verdict = 'unverified-missing-context';
+  } else if (independentCheck.state === 'self-attested' || selfReviewed) {
+    verdict = 'self-attested';
   } else if (contradiction.state === 'present') {
     verdict = 'contradicted';
   } else if (independentCheck.state === 'negative') {
     verdict = 'negative';
-  } else if (independentCheck.state === 'self-attested' || selfReviewed) {
-    verdict = 'self-attested';
   } else if (independentCheck.state === 'missing' || independentCheck.state === 'inconclusive') {
     verdict = 'unverified-missing-check';
+  } else if (selfReport.state === 'missing') {
+    verdict = 'independent-check-only';
   } else {
     verdict = 'corroborated';
   }

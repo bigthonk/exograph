@@ -111,9 +111,42 @@ describe('inspectReceipt', () => {
     expect(result.contradiction).toEqual({ state: 'none' });
   });
 
-  it('keeps a valid reported action separate from a failing independent check and contradiction', () => {
+  it('keeps a valid reported action, failing independent check, and explicit contradictory outcome separate', () => {
     const transfer = handoffCitation();
-    const receipt = makeReceipt(transfer, {
+
+    // A valid completed action with a failing independent check (e.g. missed timing criterion)
+    // is a negative independent result, NOT an inferred contradiction.
+    const failedCheckOnly = makeReceipt(transfer, {
+      independent_check: {
+        checker: 'person:oncall-reviewer',
+        criterion: 'Staging restore completed within five minutes',
+        outcome: 'failed',
+        at: '2026-12-03T10:40:00Z',
+        summary: 'Restore succeeded in seven minutes, missing the five-minute target.',
+      },
+    });
+    const negResult = inspectReceipt(JSON.stringify(failedCheckOnly), {
+      transfer,
+      readable: [VAULT],
+      expectedTask: TASK,
+    });
+    expect(negResult.status).toBe('evaluated');
+    if (negResult.status !== 'evaluated') return;
+    expect(negResult.verdict).toBe('negative');
+    expect(negResult.selfReport).toMatchObject({
+      state: 'present',
+      status: 'completed',
+      actor: SECOND_AGENT.actor,
+    });
+    expect(negResult.independentCheck).toMatchObject({
+      state: 'negative',
+      checker: 'person:oncall-reviewer',
+      summary: 'Restore succeeded in seven minutes, missing the five-minute target.',
+    });
+    expect(negResult.contradiction).toEqual({ state: 'none' });
+
+    // An explicit contradictory outcome is displayed separately and yields a contradicted verdict.
+    const contradicted = makeReceipt(transfer, {
       independent_check: {
         checker: 'person:oncall-reviewer',
         criterion: 'Staging restore completed within five minutes',
@@ -127,7 +160,7 @@ describe('inspectReceipt', () => {
         summary: 'Staging cluster remained on the new build with no rollback entry.',
       },
     });
-    const result = inspectReceipt(JSON.stringify(receipt), {
+    const result = inspectReceipt(JSON.stringify(contradicted), {
       transfer,
       readable: [VAULT],
       expectedTask: TASK,
@@ -145,14 +178,32 @@ describe('inspectReceipt', () => {
       checker: 'person:oncall-reviewer',
       summary: 'Restore aborted on migration lock timeout.',
     });
-    expect(result.contradiction.state).toBe('present');
-    if (result.contradiction.state === 'present') {
-      expect(result.contradiction.derivedConflict).toMatch(/Contradicts self-report/);
-      expect(result.contradiction.explicit).toMatchObject({
+    expect(result.contradiction).toEqual({
+      state: 'present',
+      explicit: {
         observer: 'person:ops-lead',
+        at: '2026-12-03T11:30:00Z',
         summary: 'Staging cluster remained on the new build with no rollback entry.',
-      });
-    }
+      },
+    });
+  });
+
+  it('distinguishes a passing check without a reported action from full corroboration', () => {
+    const transfer = handoffCitation();
+    const checkOnly = makeReceipt(transfer);
+    delete checkOnly.reported_action;
+    delete checkOnly.citation.destination;
+
+    const result = inspectReceipt(JSON.stringify(checkOnly), {
+      transfer,
+      readable: [VAULT],
+      expectedTask: TASK,
+    });
+    expect(result.status).toBe('evaluated');
+    if (result.status !== 'evaluated') return;
+    expect(result.verdict).toBe('independent-check-only');
+    expect(result.selfReport.state).toBe('missing');
+    expect(result.independentCheck.state).toBe('passed');
   });
 
   it('distinguishes a negative independent check from missing check data', () => {
@@ -216,22 +267,33 @@ describe('inspectReceipt', () => {
       expect(result.independentCheck.state).toBe('self-attested');
     }
 
-    const selfReviewed = makeReceipt(transfer, {
-      provenance: {
-        reviewed_by: SECOND_AGENT.actor,
-        reviewed_at: '2026-12-03T11:00:00Z',
-        source: 'self-export',
-      },
-    });
-    const reviewedResult = inspectReceipt(JSON.stringify(selfReviewed), {
-      transfer,
-      readable: [VAULT],
-      expectedTask: TASK,
-    });
-    expect(reviewedResult.status).toBe('evaluated');
-    if (reviewedResult.status !== 'evaluated') return;
-    expect(reviewedResult.verdict).toBe('self-attested');
-    expect(reviewedResult.provenance.selfReviewed).toBe(true);
+    for (const outcome of ['passed', 'failed'] as const) {
+      const selfReviewed = makeReceipt(transfer, {
+        provenance: {
+          reviewed_by: SECOND_AGENT.actor,
+          reviewed_at: '2026-12-03T11:00:00Z',
+          source: 'self-export',
+        },
+        independent_check: {
+          checker: 'person:oncall-reviewer',
+          criterion: 'Staging restore completed within five minutes',
+          outcome,
+          at: '2026-12-03T10:40:00Z',
+        },
+      });
+      const reviewedResult = inspectReceipt(JSON.stringify(selfReviewed), {
+        transfer,
+        readable: [VAULT],
+        expectedTask: TASK,
+      });
+      expect(reviewedResult.status).toBe('evaluated');
+      if (reviewedResult.status !== 'evaluated') return;
+      expect(reviewedResult.verdict).toBe('self-attested');
+      expect(reviewedResult.provenance.selfReviewed).toBe(true);
+      expect(reviewedResult.independentCheck.state).toBe(
+        outcome === 'failed' ? 'negative' : 'passed',
+      );
+    }
   });
 
   it('flags mismatched line IDs, mismatched checksums, mismatched destinations, and mismatched tasks', () => {
@@ -346,17 +408,50 @@ describe('inspectReceipt', () => {
       ),
     ).transfers[0];
     if (!opaque) throw new Error('Expected opaque read transfer');
-    const opaqueResult = inspectReceipt(JSON.stringify(receipt), {
-      transfer: opaque,
-      readable: [VAULT],
-      expectedTask: TASK,
-      expectedRevision: { sourceChecksum: receipt.citation.checksum },
-    });
-    expect(opaqueResult.status).toBe('evaluated');
-    if (opaqueResult.status === 'evaluated') {
-      expect(opaqueResult.verdict).toBe('unverified-missing-context');
-      expect(opaqueResult.checks.receiverOpaque).toBe(true);
-      expect(JSON.stringify(opaqueResult)).not.toContain('unconfirmed-reader');
+    const guessMatch = inspectReceipt(
+      JSON.stringify({
+        ...receipt,
+        provenance: { ...receipt.provenance, reviewed_by: 'agent:unconfirmed-reader' },
+        independent_check: {
+          ...receipt.independent_check,
+          checker: 'agent:unconfirmed-reader',
+        },
+      }),
+      {
+        transfer: opaque,
+        readable: [VAULT],
+        expectedTask: TASK,
+        expectedRevision: { sourceChecksum: receipt.citation.checksum },
+      },
+    );
+    const guessMiss = inspectReceipt(
+      JSON.stringify({
+        ...receipt,
+        provenance: { ...receipt.provenance, reviewed_by: 'agent:someone-else' },
+        independent_check: {
+          ...receipt.independent_check,
+          checker: 'agent:someone-else',
+        },
+      }),
+      {
+        transfer: opaque,
+        readable: [VAULT],
+        expectedTask: TASK,
+        expectedRevision: { sourceChecksum: receipt.citation.checksum },
+      },
+    );
+    expect(guessMatch.status).toBe('evaluated');
+    expect(guessMiss.status).toBe('evaluated');
+    if (guessMatch.status === 'evaluated' && guessMiss.status === 'evaluated') {
+      expect(guessMatch.verdict).toBe('unverified-missing-context');
+      expect(guessMiss.verdict).toBe('unverified-missing-context');
+      expect(guessMatch.checks.receiverOpaque).toBe(true);
+      // Matching and nonmatching identity guesses must yield identical classifications (no oracle).
+      expect(guessMatch.provenance.selfReviewed).toBe(false);
+      expect(guessMiss.provenance.selfReviewed).toBe(false);
+      expect(guessMatch.independentCheck.state).toBe('passed');
+      expect(guessMiss.independentCheck.state).toBe('passed');
+      expect(JSON.stringify(guessMiss)).not.toContain('unconfirmed-reader');
     }
   });
 
@@ -380,8 +475,18 @@ describe('inspectReceipt', () => {
       ...base,
       citation: { ...base.citation, note: '../secret/plan.md' },
     };
+    const pathLikeOrigin = {
+      ...base,
+      provenance: { ...base.provenance, source: 'sources/private-interview.md' },
+    };
 
-    for (const candidate of [hiddenVaultCitation, hiddenRef, hiddenPath, traversalPath]) {
+    for (const candidate of [
+      hiddenVaultCitation,
+      hiddenRef,
+      hiddenPath,
+      traversalPath,
+      pathLikeOrigin,
+    ]) {
       const result = inspectReceipt(JSON.stringify(candidate), {
         transfer,
         readable: [VAULT],
@@ -392,6 +497,7 @@ describe('inspectReceipt', () => {
         expect(result.reason).toBe('hidden-reference');
         expect(result.message).not.toContain('team/secret');
         expect(result.message).not.toContain('private.md');
+        expect(result.message).not.toContain('private-interview.md');
       }
     }
 
@@ -404,8 +510,23 @@ describe('inspectReceipt', () => {
     expect(outOfScopeViewer.status).toBe('rejected');
   });
 
-  it('rejects arbitrary JSON and unknown fields without throwing', () => {
+  it('rejects arbitrary JSON, invalid calendar dates, short checksums, and oversized UTF-8 payloads', () => {
     const transfer = handoffCitation();
+    const validLeap = makeReceipt(transfer, {
+      provenance: {
+        reviewed_by: 'person:alice',
+        reviewed_at: '2024-02-29T11:00:00Z',
+        source: 'desk-audit',
+      },
+    });
+    expect(
+      inspectReceipt(JSON.stringify(validLeap), {
+        transfer,
+        readable: [VAULT],
+        expectedTask: TASK,
+      }).status,
+    ).toBe('evaluated');
+
     const samples = [
       '{not json',
       '[]',
@@ -413,7 +534,54 @@ describe('inspectReceipt', () => {
       JSON.stringify({ ...makeReceipt(transfer), verified: true }),
       JSON.stringify({
         ...makeReceipt(transfer),
+        citation: { ...makeReceipt(transfer).citation, checksum: 'sha256:0' },
+      }),
+      JSON.stringify({
+        ...makeReceipt(transfer),
         provenance: { reviewed_by: 'person:alice', reviewed_at: '1', source: 'audit' },
+      }),
+      // Impossible calendar dates and out-of-range times must fail without Date.parse normalization.
+      JSON.stringify({
+        ...makeReceipt(transfer),
+        provenance: {
+          reviewed_by: 'person:alice',
+          reviewed_at: '2026-02-30T11:00:00Z',
+          source: 'desk-audit',
+        },
+      }),
+      JSON.stringify({
+        ...makeReceipt(transfer),
+        provenance: {
+          reviewed_by: 'person:alice',
+          reviewed_at: '2025-02-29T11:00:00Z',
+          source: 'desk-audit',
+        },
+      }),
+      JSON.stringify({
+        ...makeReceipt(transfer),
+        provenance: {
+          reviewed_by: 'person:alice',
+          reviewed_at: '2026-04-31T11:00:00Z',
+          source: 'desk-audit',
+        },
+      }),
+      JSON.stringify({
+        ...makeReceipt(transfer),
+        provenance: {
+          reviewed_by: 'person:alice',
+          reviewed_at: '2026-12-03T25:00:00Z',
+          source: 'desk-audit',
+        },
+      }),
+      // Multibyte UTF-8 payload: < 65,536 UTF-16 code units but > 65,536 UTF-8 bytes.
+      JSON.stringify({
+        ...makeReceipt(transfer),
+        reported_action: {
+          actor: SECOND_AGENT.actor,
+          status: 'completed',
+          summary: '中'.repeat(30_000),
+          at: '2026-12-03T10:15:00Z',
+        },
       }),
     ];
     for (const sample of samples) {
