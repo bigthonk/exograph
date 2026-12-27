@@ -217,11 +217,12 @@ def assess(server, groups, as_of):
             group["status"] = "supported"
 
 
-def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
+def walk(server, vault, note, line_id, as_of=None, *, markers=None):
+    """Return the walk and the starting location confirmed by read, if available."""
     start = dict(vault=vault, note=note, line_id=line_id)
+    confirmed = None
     groups, served, gaps = {}, {}, []
     cache, failures = {}, {}
-    markers = {}
     visits = 0
 
     def gap(reason, path):
@@ -239,7 +240,7 @@ def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
         group["paths"].append(path)
 
     def visit(target, via, path):
-        nonlocal visits
+        nonlocal visits, confirmed
         visits += 1
         hop = dict(via=via, loc=target)
         path = path + [hop]
@@ -258,6 +259,8 @@ def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
                     raise why.CannotInspect("expected an observation")
                 if as_of and obs and not current(obs, as_of):
                     raise why.CannotInspect("observation outside as-of date")
+                if via == "claim":
+                    confirmed = obs["loc"]
                 cache[identity] = expand(server, obs, served) if obs else None
             except why.CannotInspect as error:
                 failures[identity] = str(error)
@@ -266,7 +269,7 @@ def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
             return origin(target, path)
         obs, children, problems = cache[identity]
         hop.update(loc=obs["loc"], actor=obs["author"]["actor"])
-        if reports:
+        if markers is not None:
             markers[key(obs["loc"])] = receipts.markers_for(obs["sources"], children)
         if as_of:
             hop.update(provenance=obs["provenance"], written=obs["written"])
@@ -295,8 +298,14 @@ def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
         count = sum(g["status"] == "supported" for g in origins)
         report.update(as_of=as_of, complete=complete,
                       supported_origin_count=count if complete else None)
+    return report, confirmed
+
+
+def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
+    markers = {} if reports else None
+    report, _ = walk(server, vault, note, line_id, as_of, markers=markers)
     if reports:
-        view = receipts.inspect(server, origins, markers, reports, runs)
+        view = receipts.inspect(server, report["origins"], markers, reports, runs)
         report["receipts"] = view
         report["limits"] += (" Execution counts trust runner IDs and explicit report links."
                              " They cannot authenticate jobs, detect unrecorded copies"

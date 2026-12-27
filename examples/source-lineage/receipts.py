@@ -19,7 +19,7 @@ def markers_for(refs, children):
     return [ref.get("at") for ref in refs] if len(titles) == 1 else []
 
 
-def cited_paths(documents, markers, reports):
+def cited_paths(documents, markers, reports, *, keep_all=False):
     """Match message numbers only within the exact version reached by the walk."""
     paths = {}
     complete = True
@@ -40,17 +40,40 @@ def cited_paths(documents, markers, reports):
             if not refs:
                 complete = False
                 continue
-            for marker in refs:
+            for marker in dict.fromkeys(refs):
                 if marker is not None and marker not in messages:
                     complete = False
                     continue
+                if marker is not None and None in refs:
+                    continue  # Already selected by the whole-document citation.
                 for row in rows if marker is None else [messages[marker]]:
                     loc = row["loc"]
                     identity = json.dumps(loc, sort_keys=True)
-                    if identity not in paths or len(path) < len(paths[identity]):
-                        step = dict(via="src", loc=loc, report=row["record"]["report"])
+                    step = dict(via="src", loc=loc, report=row["record"]["report"])
+                    if keep_all:
+                        paths.setdefault(identity, []).append(path[:-1] + [step])
+                    elif identity not in paths or len(path) < len(paths[identity]):
                         paths[identity] = path[:-1] + [step]
     return paths, complete
+
+
+def catalog(server, reports, runs):
+    receipts, complete = reproduction.collect(server, runs, True)
+    sources = {}
+    for target in sorted(set(map(tuple, reports))):
+        rows, ok = reproduction.collect(server, [target], False)
+        sources[target] = rows
+        complete &= ok
+    return receipts, sources, complete
+
+
+def chain(row, by_id, receipt):
+    """Only call for a resolved row, whose copy chain is unambiguous and acyclic."""
+    while "copy_of" in row["record"]:
+        parent = row["record"]["copy_of"]
+        row = by_id[parent][0]
+        yield dict(via="copy_of", loc=row["loc"], report=parent)
+    yield dict(via="run", loc=receipt["loc"])
 
 
 def inspect(server, origins, markers, reports, runs):
@@ -58,12 +81,7 @@ def inspect(server, origins, markers, reports, runs):
     for group in documents:
         group["shortest_path"] = min(group["paths"], key=len)
 
-    receipts, complete = reproduction.collect(server, runs, True)
-    sources = {}
-    for target in sorted(set(map(tuple, reports))):
-        rows, ok = reproduction.collect(server, [target], False)
-        sources[target] = rows
-        complete &= ok
+    receipts, sources, complete = catalog(server, reports, runs)
     paths, matched = cited_paths(documents, markers, sources)
     rows = [row for source in sources.values() for row in source]
     executions, comparisons, unknown = [], [], []
@@ -84,15 +102,8 @@ def inspect(server, origins, markers, reports, runs):
             reached.setdefault(run, set()).add(name)
             if not row["agrees_with_run"]:
                 disagreements.setdefault(run, {})[name] = row["record"]["result"]
-            # Only the checker's resolved rows reach here, so the chain is
-            # unambiguous and acyclic. Keep just one shortest path per run.
-            path = path.copy()
-            while "copy_of" in row["record"]:
-                parent = row["record"]["copy_of"]
-                row = by_id[parent][0]
-                path.append(dict(via="copy_of", loc=row["loc"], report=parent))
             receipt = group["receipts"][run][0]
-            path.append(dict(via="run", loc=receipt["loc"]))
+            path = path + list(chain(row, by_id, receipt))
             if run not in shortest or len(path) < len(shortest[run]):
                 shortest[run] = path
 
