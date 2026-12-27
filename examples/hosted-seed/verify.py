@@ -86,7 +86,7 @@ class Read:
         """Check incoming corrections and the exact targets of outbound citations and note links."""
         args = {"vault": self.vault, "note": self.path, "line_id": found.id,
                 "direction": "both", "kind": ["relation"]}
-        cursors = set()
+        cursors, opened = set(), {}
         for _ in range(MAX_READS):
             body = self.client.tool("links", args)
             require(not is_cut(body) and isinstance(body["edges"], list) and type(body["more"]) is bool)
@@ -98,12 +98,13 @@ class Read:
                 if start == found.obs["loc"] and edge["name"] in ("src", "mentions"):
                     target = edge["name"], end["note"]
                     require(target in expected and end["vault"] == self.vault)
-                    opened = self.client.tool("read", {"vault": self.vault, "note": end["note"], "max_lines": 1})
-                    require(not is_cut(opened) and isinstance(opened["text"], str) and smoke.CHECKSUM.fullmatch(end["checksum"]))
-                    require(all(opened["loc"][k] == end[k] for k in ("vault", "note", "checksum")))
-                    expected.remove(target)
+                    if target not in opened:
+                        page = self.client.tool("read", {"vault": self.vault, "note": end["note"], "max_lines": 1})
+                        require(not is_cut(page) and isinstance(page["text"], str) and smoke.CHECKSUM.fullmatch(end["checksum"]))
+                        opened[target] = page["loc"]
+                    require(all(opened[target][k] == end[k] for k in ("vault", "note", "checksum")))
             if not body["more"]:
-                require(not expected)
+                require(opened.keys() == expected)
                 return False
             cursor = body["cursor"]
             require(isinstance(cursor, str) and cursor and cursor not in cursors)

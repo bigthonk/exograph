@@ -21,8 +21,9 @@ python3 examples/hosted-seed/demo.py
 
 The demo makes an [invented private memory](fixture/home) and a hosted one in a temporary
 folder. It plans with `--bind` and keeps the private memory available for the whole run.
-It checks the destination, applies twice with the same **private record digest**, then
-restores the hosted vault from a copy. The second apply writes nothing. A successful run
+It checks the destination, applies twice with the same **private record digest**, verifies
+all six lines as a teammate using the **manifest digest**, then restores the hosted vault
+from a copy. The second apply writes nothing. A successful run
 ends with `PASS`. It needs no account and no network beyond this machine.
 
 ## 1. Choose

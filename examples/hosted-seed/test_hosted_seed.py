@@ -854,6 +854,25 @@ class Applying(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("6 unverified", said)
 
+    def test_objection_through_links_and_repeated_mentions(self):
+        value = self.value(text="From [[decisions/region.md]] to [[decisions/region.md]]")
+        data = manifest.spell(value)
+        self.assertEqual(self.apply(value)[0], 0)
+        self.assertEqual(self.verify(data=data)[0], 0)
+        session = self.shared.session()
+        note = value["notes"][0]["note"]
+        ok, body = session.ask("read", vault=TEAM, note=note, verbosity="detailed")
+        self.assertTrue(ok)
+        ident = body["lines"][0]["loc"]["line_id"]
+        ok, answer = session.ask("note_append", vault=TEAM, note="reviews/objection.md", title="Objection", observations=[
+            {"category": "contradiction", "text": "Disagree [[%s#^%s]]" % (note, ident),
+             "provenance": "stated", "unsourced": "a test"}])
+        self.assertTrue(ok and "unresolved" not in answer, answer)
+        code, said = self.verify(data=data)
+        self.assertEqual(code, 1)
+        self.assertIn("1.1 changed (review)", said)
+        self.assertNotIn("Disagree", said)
+
     def test_missing_dependencies_and_changed_words(self):
         self.assertEqual(self.apply()[0], 0)
         note = "decisions/queue.md"
@@ -900,12 +919,14 @@ class Applying(unittest.TestCase):
                 if "lines" in args and fault == "page":
                     return {"cut": True}
             body = real(client, tool, args)
+            if tool == "links" and fault == "duplicate":
+                body["edges"] *= 2
             if tool == "read" and args["note"] == REVIEW and fault == "source":
                 body["loc"]["vault"] = "person/dana"
             return body
 
         with patch.object(verify.Client, "tool", faulty):
-            for fault, unknown in (("none", 0), ("page", 6), ("links", 6), ("skipped", 6), ("source", 5)):
+            for fault, unknown in (("none", 0), ("duplicate", 0), ("page", 6), ("links", 6), ("skipped", 6), ("source", 5)):
                 code, said = self.verify()
                 self.assertEqual(code, int(unknown > 0), said)
                 self.assertIn("%s unverified" % unknown, said)
@@ -1145,6 +1166,7 @@ class Readme(unittest.TestCase):
     def test_the_demo(self):
         done = subprocess.run([sys.executable, os.path.join(demo.HERE, "demo.py"), "--binary", BINARY], capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr)
+        self.assertIn("6 retained, 0 changed, 0 unverified", done.stdout)
         self.assertTrue(done.stdout.endswith("\nPASS\n"))
 
 
