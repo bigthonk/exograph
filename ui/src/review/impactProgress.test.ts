@@ -6,19 +6,18 @@ import {
   clearCorrectionProgress,
   correctionKey,
   dependentStatus,
+  dependentStorageKey,
   isValidDependentKey,
   MAX_CALLERS,
   MAX_CORRECTIONS,
   MAX_DEPENDENTS,
   MAX_STORAGE_BYTES,
-  progressStorageKey,
   readInspected,
   resetImpactProgress,
   setDependentInspected,
   STORAGE_PREFIX,
   summarizeProgress,
   toggleDependentInspected,
-  utf8Bytes,
   type CorrectionScope,
 } from './impactProgress';
 
@@ -48,6 +47,8 @@ const depC = JSON.stringify(['chairs.md', '333333333333']);
 const rev1 = `sha256:${'1'.repeat(64)}`;
 const rev2 = `sha256:${'2'.repeat(64)}`;
 
+const independentEncoder = new TextEncoder();
+
 function allProgressKeys(): string[] {
   const keys: string[] = [];
   for (let i = 0; i < window.localStorage.length; i++) {
@@ -57,11 +58,14 @@ function allProgressKeys(): string[] {
   return keys;
 }
 
-function totalStoredUtf8Bytes(): number {
-  return allProgressKeys().reduce(
-    (sum, key) => sum + utf8Bytes(key) + utf8Bytes(window.localStorage.getItem(key) ?? ''),
-    0,
-  );
+/** Measures UTF-8 bytes independently of production helpers. */
+function independentStoredUtf8Bytes(): number {
+  return allProgressKeys().reduce((sum, key) => {
+    const value = window.localStorage.getItem(key) ?? '';
+    return (
+      sum + independentEncoder.encode(key).byteLength + independentEncoder.encode(value).byteLength
+    );
+  }, 0);
 }
 
 afterEach(() => {
@@ -118,17 +122,19 @@ describe('impactProgress', () => {
     expect(allProgressKeys()).toEqual([]);
   });
 
-  it('stores distinct callers and corrections under independent storage keys', () => {
+  it('stores each (caller, correction, dependent) under an independent key so concurrent writes never collide', () => {
     const corr1 = correctionKey(scopeOrg);
     const corr2 = correctionKey(scopeReplacement);
 
+    // Two tabs for the same caller & same correction write independent keys with no shared RMW.
     setDependentInspected(ada, corr1, depA, rev1, true);
+    setDependentInspected(ada, corr1, depB, rev1, true);
     setDependentInspected(ada, corr2, depA, rev1, true);
     setDependentInspected(alice, corr1, depB, rev1, true);
 
-    expect(progressStorageKey(ada, corr1)).not.toBe(progressStorageKey(alice, corr1));
-    expect(progressStorageKey(ada, corr1)).not.toBe(progressStorageKey(ada, corr2));
-    expect(allProgressKeys()).toHaveLength(3);
+    expect(dependentStorageKey(ada, corr1, depA)).not.toBe(dependentStorageKey(ada, corr1, depB));
+    expect(dependentStorageKey(ada, corr1, depB)).not.toBe(dependentStorageKey(alice, corr1, depB));
+    expect(allProgressKeys()).toHaveLength(4);
 
     clearCorrectionProgress(ada, corr1);
 
@@ -142,7 +148,6 @@ describe('impactProgress', () => {
     setDependentInspected(ada, corr, depA, rev1, true);
     setDependentInspected(ada, corr, depB, rev1, true);
 
-    // Only depA is on page 1, and it changed to rev2; depB is still on unread page 2.
     const summary = summarizeProgress([{ key: depA, revision: rev2 }], readInspected(ada, corr));
     expect(summary).toEqual({
       total: 1,
@@ -156,7 +161,7 @@ describe('impactProgress', () => {
 
   it('recovers cleanly from malformed storage and rejects non-contract keys or revisions', () => {
     const corr = correctionKey(scopeOrg);
-    const key = progressStorageKey(ada, corr);
+    const key = dependentStorageKey(ada, corr, depA);
     window.localStorage.setItem(key, '{not json');
     expect(readInspected(ada, corr)).toEqual({});
 
@@ -167,6 +172,7 @@ describe('impactProgress', () => {
     expect(isValidDependentKey(JSON.stringify(['plan.md', null]))).toBe(true);
     expect(isValidDependentKey(badLineIdKey)).toBe(false);
     expect(isValidDependentKey(badSpanKey)).toBe(false);
+    expect(isValidDependentKey(JSON.stringify(['seats.md', 111111111111]))).toBe(false);
 
     // Writing invalid identifiers or revisions is ignored.
     setDependentInspected(ada, corr, badLineIdKey, rev1, true);
@@ -176,19 +182,8 @@ describe('impactProgress', () => {
       'pending',
     );
 
-    window.localStorage.setItem(
-      key,
-      JSON.stringify({
-        v: 1,
-        t: 1,
-        items: {
-          [depA]: rev1,
-          [depB]: 'Set out 80 chairs',
-          [badLineIdKey]: rev1,
-        },
-      }),
-    );
-    expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
+    window.localStorage.setItem(key, JSON.stringify({ v: 1, t: 1, r: 'Set out 80 chairs' }));
+    expect(readInspected(ada, corr)).toEqual({});
     expect(dependentStatus(readInspected(ada, corr), 'toString', rev1)).toBe('pending');
   });
 
@@ -218,47 +213,79 @@ describe('impactProgress', () => {
 
     // Transient read failure on explicit clear records removals for the known keys.
     failReads = true;
-    clearCorrectionProgress(ada, corr, [depB, depC]);
+    clearCorrectionProgress(ada, corr, { [depB]: rev1, [depC]: rev1 });
     failReads = false;
     // Another mutation flushes the pending removals cleanly.
     setDependentInspected(ada, corr, depA, rev1, true);
+    resetImpactProgress();
     expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
   });
 
-  it('does not erase another tab’s newer progress when a pending clear recovers', () => {
+  it('preserves newer revisions from another tab when a clear fails and storage later recovers', () => {
     const corr = correctionKey(scopeOrg);
-    const key = progressStorageKey(ada, corr);
     setDependentInspected(ada, corr, depA, rev1, true);
 
     let failWrites = true;
     const origSetItem = Storage.prototype.setItem.bind(window.localStorage);
+    const origRemoveItem = Storage.prototype.removeItem.bind(window.localStorage);
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation((k: string, value: string) => {
       if (failWrites) throw new DOMException('quota exceeded', 'QuotaExceededError');
       origSetItem(k, value);
     });
-    const origRemoveItem = Storage.prototype.removeItem.bind(window.localStorage);
     vi.spyOn(Storage.prototype, 'removeItem').mockImplementation((k: string) => {
       if (failWrites) throw new DOMException('quota exceeded', 'QuotaExceededError');
       origRemoveItem(k);
     });
 
-    // Tab 1 clears progress (knowing depA) while storage refuses writes.
-    clearCorrectionProgress(ada, corr, [depA]);
+    // Tab 1 clears depA@rev1 while storage writes fail.
+    clearCorrectionProgress(ada, corr, { [depA]: rev1 });
     expect(readInspected(ada, corr)).toEqual({});
 
-    // Tab 2 later writes depB to the same correction after storage frees up.
+    // Tab 2 inspects depA at a newer revision rev2 (and depB at rev1) after storage recovers.
     failWrites = false;
     origSetItem(
-      key,
-      JSON.stringify({ v: 1, t: Date.now(), items: { [depA]: rev1, [depB]: rev1 } }),
+      dependentStorageKey(ada, corr, depA),
+      JSON.stringify({ v: 1, t: Date.now(), r: rev2 }),
+    );
+    origSetItem(
+      dependentStorageKey(ada, corr, depB),
+      JSON.stringify({ v: 1, t: Date.now(), r: rev1 }),
     );
 
-    // Tab 1 marks depC and reconciles: depA is removed, depB from Tab 2 is preserved, depC is saved.
+    // Tab 1 marks depC: Tab 2's newer depA@rev2 and depB@rev1 are both preserved.
     setDependentInspected(ada, corr, depC, rev1, true);
-    expect(readInspected(ada, corr)).toEqual({ [depB]: rev1, [depC]: rev1 });
+    expect(readInspected(ada, corr)).toEqual({ [depA]: rev2, [depB]: rev1, [depC]: rev1 });
   });
 
-  it('bounds persistent storage by dependents, corrections, callers and UTF-8 bytes', () => {
+  it('does not resurrect cleared inspections when saturated persistent storage encounters a failed clear and a new mark', () => {
+    const corr = correctionKey(scopeOrg);
+    const persisted: Record<string, string> = {};
+    for (let i = 0; i < MAX_DEPENDENTS; i++) {
+      const id = i.toString(16).padStart(12, '0');
+      const dep = JSON.stringify([`dep-${String(i)}.md`, id]);
+      setDependentInspected(ada, corr, dep, rev1, true);
+      persisted[dep] = rev1;
+    }
+    expect(Object.keys(readInspected(ada, corr))).toHaveLength(MAX_DEPENDENTS);
+
+    // Block storage writes while reads stay available.
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota exceeded', 'QuotaExceededError');
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('quota exceeded', 'QuotaExceededError');
+    });
+
+    // Clear all 250 persisted inspections, then mark 1 unseen dependent.
+    clearCorrectionProgress(ada, corr, persisted);
+    expect(readInspected(ada, corr)).toEqual({});
+
+    const unseen = JSON.stringify(['dep-new.md', 'ffffffffffff']);
+    setDependentInspected(ada, corr, unseen, rev1, true);
+    expect(readInspected(ada, corr)).toEqual({ [unseen]: rev1 });
+  });
+
+  it('bounds persistent storage across dependents, corrections, callers, clock rollbacks and UTF-8 bytes', () => {
     const corr = correctionKey(scopeOrg);
     for (let i = 0; i < MAX_DEPENDENTS + 10; i++) {
       const id = i.toString(16).padStart(12, '0');
@@ -268,15 +295,34 @@ describe('impactProgress', () => {
     expect(savedDeps).toHaveLength(MAX_DEPENDENTS);
     expect(savedDeps).not.toContain(JSON.stringify(['dep-0.md', '000000000000']));
 
-    for (let i = 0; i < MAX_CORRECTIONS + 5; i++) {
+    // Simulate 100 corrections, then roll the system clock backward before saving correction 101.
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(2_000_000);
+    for (let i = 0; i < MAX_CORRECTIONS; i++) {
+      nowSpy.mockReturnValue(2_000_000 + i * 1000);
       const c = correctionKey({ ...scopeOrg, correction: i.toString(16).padStart(12, '0') });
       setDependentInspected(ada, c, depA, rev1, true);
     }
-    expect(readInspected(ada, correctionKey({ ...scopeOrg, correction: '000000000000' }))).toEqual(
-      {},
+    // Roll back wall clock earlier than existing entries and save a 101st correction.
+    resetImpactProgress();
+    nowSpy.mockReturnValue(1_000_000);
+    const corr101 = correctionKey({ ...scopeOrg, correction: 'abcdef000101' });
+    setDependentInspected(ada, corr101, depA, rev1, true);
+    const adaCorrections = new Set(
+      allProgressKeys()
+        .map((k) => k.slice(STORAGE_PREFIX.length).split('\n'))
+        .filter(([c]) => c === ada)
+        .map(([, c]) => c),
     );
+    expect(adaCorrections.size).toBe(MAX_CORRECTIONS);
+    expect(adaCorrections.has(correctionKey({ ...scopeOrg, correction: '000000000000' }))).toBe(
+      false,
+    );
+    expect(readInspected(ada, corr101)).toEqual({ [depA]: rev1 });
 
+    // Caller cap also holds across clock rollback.
     for (let i = 0; i < MAX_CALLERS + 5; i++) {
+      if (i === MAX_CALLERS) resetImpactProgress();
+      nowSpy.mockReturnValue(i >= MAX_CALLERS ? 500_000 : 3_000_000 + i * 1000);
       const caller = callerKey({
         mode: 'hosted',
         caller: {
@@ -287,17 +333,14 @@ describe('impactProgress', () => {
       });
       setDependentInspected(caller, corr, depA, rev1, true);
     }
-    const oldestCaller = callerKey({
-      mode: 'hosted',
-      caller: {
-        actor: 'person:user-0',
-        chain: ['person:user-0', 'agent:bot-0'],
-        identity_trust: 'credential',
-      },
-    });
-    expect(readInspected(oldestCaller, corr)).toEqual({});
+    const distinctCallers = new Set(
+      allProgressKeys().map((k) => k.slice(STORAGE_PREFIX.length).split('\n')[0]),
+    );
+    expect(distinctCallers.size).toBe(MAX_CALLERS);
+    expect([...distinctCallers].some((key) => key?.includes('person:user-0"'))).toBe(false);
 
-    // Multibyte CJK note paths stay within MAX_STORAGE_BYTES in true UTF-8 byte length.
+    // Multibyte CJK note paths stay within MAX_STORAGE_BYTES measured independently in UTF-8.
+    nowSpy.mockRestore();
     const cjkPath = '決'.repeat(900);
     for (let i = 0; i < 150; i++) {
       const id = i.toString(16).padStart(12, '0');
@@ -309,14 +352,23 @@ describe('impactProgress', () => {
         true,
       );
     }
-    expect(totalStoredUtf8Bytes()).toBeLessThanOrEqual(MAX_STORAGE_BYTES);
+    expect(independentStoredUtf8Bytes()).toBeLessThanOrEqual(MAX_STORAGE_BYTES);
   });
 
-  it('bounds in-page fallback memory under sustained storage failure', () => {
+  it('bounds in-page fallback memory across dependents, corrections, callers and multibyte UTF-8 bytes under sustained storage failure', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('blocked', 'SecurityError');
     });
 
+    const corr = correctionKey(scopeOrg);
+    // 1. Dependent cap in fallback mode.
+    for (let i = 0; i < MAX_DEPENDENTS + 10; i++) {
+      const id = i.toString(16).padStart(12, '0');
+      setDependentInspected(ada, corr, JSON.stringify([`fb-dep-${String(i)}.md`, id]), rev1, true);
+    }
+    expect(Object.keys(readInspected(ada, corr))).toHaveLength(MAX_DEPENDENTS);
+
+    // 2. Correction cap in fallback mode.
     for (let i = 0; i < MAX_CORRECTIONS + 5; i++) {
       const c = correctionKey({ ...scopeOrg, correction: i.toString(16).padStart(12, '0') });
       setDependentInspected(ada, c, depA, rev1, true);
@@ -334,7 +386,7 @@ describe('impactProgress', () => {
       ),
     ).toEqual({ [depA]: rev1 });
 
-    const corr = correctionKey(scopeOrg);
+    // 3. Caller cap in fallback mode.
     for (let i = 0; i < MAX_CALLERS + 5; i++) {
       const caller = callerKey({
         mode: 'hosted',
@@ -355,5 +407,27 @@ describe('impactProgress', () => {
       },
     });
     expect(readInspected(oldestOffline, corr)).toEqual({});
+
+    // 4. Multibyte UTF-8 byte cap in fallback mode.
+    const cjkPath = '決'.repeat(900);
+    let keptFallback = 0;
+    for (let i = 0; i < 150; i++) {
+      const id = i.toString(16).padStart(12, '0');
+      setDependentInspected(
+        ada,
+        correctionKey({ ...scopeOrg, correction: id }),
+        JSON.stringify([`${cjkPath}-${String(i)}.md`, id]),
+        rev1,
+        true,
+      );
+    }
+    for (let i = 0; i < 150; i++) {
+      const id = i.toString(16).padStart(12, '0');
+      const items = readInspected(ada, correctionKey({ ...scopeOrg, correction: id }));
+      keptFallback += Object.keys(items).length;
+    }
+    // Each CJK entry is > 2,700 UTF-8 bytes, so well under 150 entries can fit in 256 KiB.
+    expect(keptFallback).toBeGreaterThan(0);
+    expect(keptFallback).toBeLessThan(100);
   });
 });

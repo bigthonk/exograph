@@ -522,6 +522,11 @@ it('ignores complete branches about other lines and replacement pointers', () =>
 });
 
 it('distinguishes a partial or malformed page from an empty one', () => {
+  expect(walk({ ...citation, to: null as unknown as NoteLoc }).incomplete).toBe(true);
+  expect(walk({ ...citation, depth: Number.NaN }).incomplete).toBe(true);
+  expect(
+    dependents(old, 'feedfacecafe', [{ edges: [] } as unknown as LinksResult]).incomplete,
+  ).toBe(true);
   expect(walk(mention).incomplete).toBe(true);
   expect(walk({ ...citation, cut: true }).incomplete).toBe(true);
   expect(walk({ ...citation, depth: 4 }).incomplete).toBe(true);
@@ -607,7 +612,7 @@ it('resumes personal progress across interruption on page two and restart withou
 
   // Stored progress retains no note text or line bodies, and makes zero shared writes.
   const progressKeys = Object.keys(window.localStorage).filter((k) => k.startsWith(STORAGE_PREFIX));
-  expect(progressKeys).toHaveLength(1);
+  expect(progressKeys).toHaveLength(2);
   const rawStored = progressKeys
     .map((k) => `${k}:${window.localStorage.getItem(k) ?? ''}`)
     .join('\n');
@@ -619,6 +624,7 @@ it('resumes personal progress across interruption on page two and restart withou
 
   // Interruption and restart: unmount completely and open a fresh session on the same URL.
   firstVisit.unmount();
+  resetImpactProgress();
 
   const secondVisit = openReview(replies(page1, page2));
   await screen.findByText(/Set out 80 chairs/);
@@ -882,7 +888,7 @@ it('keeps incomplete paths and shortened source notes visibly unresolved even wh
   expect(screen.queryByText(/All visible dependents inspected/)).toBeNull();
 });
 
-it('rejects malformed edges missing or forging a checksum or line identifier and reports storage unavailability cleanly', async () => {
+it('rejects malformed edges missing or forging a checksum or line identifier and isolates storage warnings per caller', async () => {
   expect(
     dependents(old, 'feedfacecafe', [
       { more: false, edges: [{ ...citation, from: { ...seats, checksum: '' } }] },
@@ -898,19 +904,62 @@ it('rejects malformed edges missing or forging a checksum or line identifier and
       { more: false, edges: [{ ...citation, from: { ...seats, line_id: 'Set out 80 chairs' } }] },
     ]),
   ).toEqual({ rows: [], incomplete: true });
+  // Malformed target line_id (arbitrary text or empty string) must mark incomplete, never negative.
+  expect(
+    dependents(old, 'feedfacecafe', [
+      { more: false, edges: [{ ...citation, to: { ...capacity, line_id: 'Set out 80 chairs' } }] },
+    ]),
+  ).toEqual({ rows: [], incomplete: true });
+  expect(
+    dependents(old, 'feedfacecafe', [
+      { more: false, edges: [{ ...citation, to: { ...capacity, line_id: '' } }] },
+    ]),
+  ).toEqual({ rows: [], incomplete: true });
+  // Non-string runtime fields must not coerce or throw.
+  expect(
+    dependents(old, 'feedfacecafe', [
+      {
+        more: false,
+        edges: [
+          {
+            ...citation,
+            from: { ...seats, line_id: 111111111111 as unknown as string },
+          },
+          {
+            ...citation,
+            from: { ...seats, note: null as unknown as string },
+          },
+        ],
+      },
+    ]),
+  ).toEqual({ rows: [], incomplete: true });
+
+  // Persist Alice's check first, then fail Ada's write and confirm Alice does not get Ada's warning.
+  const aliceSeed = openReview({ more: false, edges: [citation] }, path, read, ALICE);
+  await screen.findByText(/Set out 80 chairs/);
+  await aliceSeed.user.click(
+    screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
+  );
+  aliceSeed.unmount();
 
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new DOMException('quota exceeded', 'QuotaExceededError');
   });
-  const { user } = openReview({ more: false, edges: [citation] });
+  const adaVisit = openReview({ more: false, edges: [citation] });
   await screen.findByText(/Set out 80 chairs/);
-  await user.click(
+  await adaVisit.user.click(
     screen.getByRole('button', { name: 'Mark inspected: seats.md, line 111111111111' }),
   );
   expect(screen.getByText(/Browser storage is unavailable/)).toBeInTheDocument();
   expect(
     screen.getByRole('button', { name: 'Mark unresolved: seats.md, line 111111111111' }),
   ).toBeInTheDocument();
+  adaVisit.unmount();
+
+  // Alice's persisted bucket still reads cleanly with no false storage-unavailable warning.
+  openReview({ more: false, edges: [citation] }, path, read, ALICE);
+  await screen.findByText(/All visible dependents inspected/);
+  expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
 });
 
 it('does not claim a negative result when the source note was shortened', async () => {

@@ -121,7 +121,7 @@ function Group({
                   <span className={`${BADGE} ${badge.tone}`}>{badge.label}</span>
                   {row.path.length === DEPTH ? (
                     <span className="text-xs text-fg-muted">
-                      Depth limit reached; deeper dependents not checked.
+                      The search stopped at the depth limit. Deeper dependents remain unchecked.
                     </span>
                   ) : null}
                 </div>
@@ -341,8 +341,8 @@ function Paths({
             <p ref={progressStatus} tabIndex={-1} role="status" className="text-fg">
               {rows.length > 0 ? (
                 <>
-                  Personal progress (this browser only): {progress.inspected} of {progress.total}{' '}
-                  loaded {progress.total === 1 ? 'dependent' : 'dependents'} inspected.
+                  Your progress in this browser — {progress.inspected} of {progress.total} loaded{' '}
+                  {progress.total === 1 ? 'dependent' : 'dependents'} inspected.
                   {progress.remaining > 0 ? ` ${String(progress.remaining)} remaining.` : ''}
                   {progress.reopened > 0
                     ? ` ${String(progress.reopened)} changed since last check and reopened.`
@@ -352,9 +352,9 @@ function Paths({
                     : incomplete
                       ? ' Unchecked paths remain unresolved.'
                       : sourceShortened
-                        ? ' Source note was shortened; some dependents may remain unresolved.'
+                        ? ' A shortened source note leaves some dependents unconfirmed.'
                         : superseded
-                          ? ' This correction was replaced; check the replacement correction.'
+                          ? ' Check the newer correction that replaced this one.'
                           : progress.remaining === 0 && !unresolvedScope
                             ? ' All visible dependents inspected (graph decisions unchanged).'
                             : ''}
@@ -367,25 +367,25 @@ function Paths({
               ) : progress.savedTotal > 0 ? (
                 changed ? (
                   <>
-                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    Your progress in this browser — {progress.savedTotal} saved{' '}
                     {progress.savedTotal === 1 ? 'check' : 'checks'} kept until results reload. A
-                    note changed; check again to see current dependents.
+                    note changed. Check again to see current dependents.
                   </>
                 ) : incomplete ? (
                   <>
-                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    Your progress in this browser — {progress.savedTotal} saved{' '}
                     {progress.savedTotal === 1 ? 'check' : 'checks'} not in the loaded pages. Unread
                     pages or unchecked paths remain unresolved.
                   </>
                 ) : sourceShortened ? (
                   <>
-                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    Your progress in this browser — {progress.savedTotal} saved{' '}
                     {progress.savedTotal === 1 ? 'check' : 'checks'} not in the loaded pages. The
-                    source note was shortened; coverage is unconfirmed.
+                    source note was shortened, so coverage is unconfirmed.
                   </>
                 ) : (
                   <>
-                    Personal progress (this browser only): {progress.savedTotal} saved{' '}
+                    Your progress in this browser — {progress.savedTotal} saved{' '}
                     {progress.savedTotal === 1 ? 'check does' : 'checks do'} not match any current
                     visible dependent.
                   </>
@@ -396,7 +396,7 @@ function Paths({
               <Button
                 variant="ghost"
                 onClick={() => {
-                  clear(Object.keys(inspected));
+                  clear(inspected);
                   if (rows.length > 0) progressStatus.current?.focus();
                   else summary.current?.focus();
                 }}
@@ -407,8 +407,8 @@ function Paths({
           </div>
           {!kept ? (
             <p role="status" className="text-warning">
-              Browser storage is unavailable. Personal progress will last only until this page
-              closes.
+              Browser storage is unavailable for some changes. Check your progress again after
+              reloading.
             </p>
           ) : null}
         </div>

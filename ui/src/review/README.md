@@ -1,4 +1,4 @@
-# Review: checking and resuming correction impact
+# Resume a correction check in Review
 
 After saving a **Correct** or **Supersede** write in **Review** (`g`, then `r`), the
 **What needs review?** panel lists incoming note relations to the corrected note in the
@@ -15,7 +15,7 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
 4. If you leave and return later, the panel re-verifies your access and the correction,
    loads the first page fresh from the server, and restores your **Inspected** marks for
    any visible dependent still at the same revision.
-5. Choose **Load more links** to resume checking later pages; items you previously marked
+5. Choose **Load more links** to resume checking later pages. Items you previously marked
    on those pages restore once loaded if their revisions still match.
 6. Choose **Mark unresolved** on a row to unmark it, or **Clear progress** to remove your
    saved marks for this correction in this browser.
@@ -37,16 +37,16 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
   source notes, and mid-pagination note changes always keep the check visibly incomplete,
   even when every currently loaded dependent is marked inspected.
 - **Missing data is distinct from a negative result.** Unavailable `links` data shows an
-  error with **Try again**; an unreadable or unverified correction shows a verification
-  notice without querying links; incomplete pages never report `"No matching links found"`.
+  error with **Try again**. An unreadable or unverified correction shows a verification
+  notice without querying links. Incomplete pages never report `"No matching links found"`.
   Only a complete walk with no matching edges reports a negative result.
 
 ## Privacy, access boundaries and limits
 
 - **Personal and local to this browser.** Progress is stored only in `localStorage` as one
-  key per `(caller, correction)` under `exograph.review.impact.1.` (with a bounded in-page
-  fallback if browser storage is blocked). It never calls `note_append` or any write
-  endpoint and leaves graph decisions untouched.
+  key per `(caller, correction, dependent)` under `exograph.review.impact.1.` (with a
+  bounded in-page fallback if browser storage is blocked). It never calls `note_append` or
+  any write endpoint and leaves graph decisions untouched.
 - **No note text is stored.** Storage holds only caller identity metadata, project
   (vault), note paths, line identifiers (or line ranges) and SHA-256 note checksums. Note
   bodies, titles and auth tokens are never written to storage.
@@ -58,6 +58,11 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
   browser profile can inspect `localStorage` references until cleared. Stored entries are
   bounded across callers and UTF-8 size (up to 20 callers, 100 corrections per caller, 250
   dependents per correction, and a 256 KiB total UTF-8 byte budget across keys and values,
-  evicting the oldest entries first). The same caps bound in-page fallback state. Server
-  pagination cursors are not reused across restarts, so resuming a multi-page review
+  favoring recent checks). The browser applies these limits on successful writes. If
+  storage is blocked, a warning appears. Unsaved marks last only for this page. Failed
+  removals are retried on the next edit of the same correction while the page is open,
+  provided the saved revision still matches. Each of these two temporary lists has
+  the same limits. Reloading drops unsaved changes. Concurrent edits to the same
+  dependent are not coordinated between tabs, so use one tab for that item.
+- **Resuming long lists.** Server pagination cursors are not reused across restarts, so a multi-page review
   reloads from page one before advancing with **Load more links**.
