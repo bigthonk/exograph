@@ -24,7 +24,7 @@ export const WORDS: Record<ValueId, Words> = {
   reused: {
     title: 'Reused across sessions',
     counts:
-      'Distinct notes cited in a later session’s line and listed in its read-set. A search can put a note in that set.',
+      'Distinct notes another session wrote earlier, cited by a new line and listed in its writer’s read-set. Search results count as served.',
     of: 'notes from other sessions that a writer was served before writing',
     limit: 'A citation can dispute or correct the source.',
   },

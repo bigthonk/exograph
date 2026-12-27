@@ -59,7 +59,6 @@ async function citations(
   const selected = new Map<string, { place: Required<PlaceRef>; write_id: string }>();
   const notes = new Map<string, NoteRef>();
   const edges: Link[] = [];
-  const lines: ObsLine[] = [];
   const writes = log.items.filter(
     (w) =>
       readable.includes(w.vault) &&
@@ -116,6 +115,7 @@ async function citations(
   if (selected.size && !complete) return { writes: SKIPPED, lines: SKIPPED, links: FAILED };
 
   const visible = new Set<string>();
+  const lines: ObsLine[] = [];
   for (const [key, place] of notes) {
     signal.throwIfAborted();
     const result = await api
@@ -192,9 +192,14 @@ export async function snapshot(
   const now = Date.now();
   const end = filters.until ? Math.min(now, Date.parse(filters.until + 'T23:59:59.999Z')) : now;
   // Activity days include midnight. The measuring interval is open on the left.
-  const start = filters.since
-    ? Date.parse(filters.since + 'T00:00:00Z') - 1
-    : Math.floor(end / 1000) * 1000 - 86_400_000 + 999;
+  // With no lower bound, cover the trace retention period and every loaded write.
+  let start = filters.since ? Date.parse(filters.since + 'T00:00:00Z') - 1 : end - 86_400_000;
+  if (!filters.since) {
+    for (const write of log.items) {
+      const time = Date.parse(write.t);
+      if (readable.includes(write.vault) && time <= start) start = time - 1;
+    }
+  }
   const window = { since: new Date(start).toISOString(), until: new Date(end).toISOString() };
   const [calls, evidence] = await Promise.all([
     recall(api, filters, new Date(now).toISOString(), signal).catch(() => FAILED),

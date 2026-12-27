@@ -18,7 +18,12 @@ const STATE_WORDS = {
 } as const;
 
 function Figure({ value }: { value: Value }) {
-  if (value.state === 'unavailable') return <p className="text-lg text-fg-muted">Not known</p>;
+  if (
+    value.state === 'unavailable' ||
+    value.reasons.some((reason) => reason.kind === 'outside' && reason.feed === 'calls')
+  ) {
+    return <p className="text-lg text-fg-muted">Not known</p>;
+  }
   if (value.state === 'estimate') {
     const { low, high, basis } = value;
     return (

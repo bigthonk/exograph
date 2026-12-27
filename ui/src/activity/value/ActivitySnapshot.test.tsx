@@ -77,6 +77,14 @@ describe('Inspect recall and citations in the write log', () => {
     expect(reuse).toHaveTextContent('3 of 3');
     expect(reuse).toHaveAttribute('data-state', 'complete');
     await user.tab();
+    await user.keyboard('{Enter}');
+    await user.tab();
+    expect(document.activeElement).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/inspect\?vault=org&note=/),
+    );
+    await user.tab({ shift: true });
+    await user.keyboard('{Enter}');
     await user.tab();
     expect(within(reuse).getByRole('button')).toHaveFocus();
     await user.keyboard('{Enter}');
@@ -93,6 +101,47 @@ describe('Inspect recall and citations in the write log', () => {
     await user.selectOptions(screen.getByLabelText('Provenance'), 'hunch');
     expect(region).not.toBeInTheDocument();
     expect(button()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps calls just inside the last 24 hours without date filters', async () => {
+    const user = userEvent.setup();
+    const event = answers.trace.events.find((e) => e.tool === 'read' && e.ok);
+    const api = server((route) =>
+      route === 'trace' ? { events: [{ ...event, t: '2026-12-25T01:00:00.500Z' }] } : undefined,
+    );
+    render(signedIn(<ActivityPage />, { api, path: '/activity?agent=relay' }));
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+    expect(await screen.findByRole('article', { name: 'Memories recalled' })).toHaveTextContent(
+      '1 of 1',
+    );
+  });
+
+  it('includes older visible writes when Since is unset', async () => {
+    vi.setSystemTime(new Date('2026-12-27T01:00:00Z'));
+    const user = userEvent.setup();
+    render(signedIn(<ActivityPage />, { api: server(), path: '/activity?agent=relay' }));
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+    expect(
+      await screen.findByRole('article', { name: 'Reused across sessions' }),
+    ).toHaveTextContent('3 of 3');
+  });
+
+  it('reports an incomplete trace when the whole page is newer than the selected dates', async () => {
+    const user = userEvent.setup();
+    const api = server((route) =>
+      route === 'trace'
+        ? {
+            events: answers.trace.events.map((e) => ({ ...e, t: '2026-12-26T00:30:00Z' })),
+            older: 'epoch-1',
+          }
+        : undefined,
+    );
+    render(signedIn(<ActivityPage />, { api, path }));
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+    const recall = await screen.findByRole('article', { name: 'Memories recalled' });
+    expect(recall).toHaveAttribute('data-state', 'partial');
+    expect(recall).toHaveTextContent('Not known');
+    expect(recall).toHaveTextContent('The tool calls were not read to the end');
   });
 
   it('keeps a read-only visit separate from citations and drops other agents and vaults', async () => {

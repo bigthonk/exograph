@@ -4,7 +4,8 @@
 
 1. In **Activity** open the **Write log**. Choose the receiving agent, vault and dates,
    then select **Inspect recall and citations**. Without **Since**, the snapshot covers
-   the last 24 hours ending at **Until** or now. Dates include the whole UTC day up to now.
+   the last 24 hours ending at **Until** or now and extends back to include older
+   loaded writes. Dates include the whole UTC day up to now.
 2. Open **Show the records** on either card. Tab to a note or line and press Enter
    to inspect it. Recall shows calls and notes. Reuse links the earlier source and
    the later line that cites it. A **Replaced line** is historical. Check its correction
