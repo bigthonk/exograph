@@ -20,21 +20,22 @@ try {
     const note = 'notes/spending.md';
     const who = ['--as', 'person:alice'];
     const draft = 'Set the refund limit to $500';
-    const add = (text, args) =>
+    const add = (text, args, category = 'decision') =>
       call(root, who, 'note_append', {
         vault,
         note,
         ...args,
-        observations: [
-          { category: 'decision', text, provenance: 'stated', unsourced: 'budget meeting' },
-        ],
+        observations: [{ category, text, provenance: 'stated', unsourced: 'budget meeting' }],
       });
     const button = (name) => page.getByRole('button', { name, exact: true });
     try {
       setMode(mode);
       run(['init', '--root', root, '--name', 'alice', '--no-clients']);
-      const initial = add('Set the refund limit to $750', { title: 'Spending' });
+      const initial = add('Choose the budget', { title: 'Spending' });
       assert(initial.written);
+      const policy = 'notes/returns.md';
+      const compared = add('Set the refund limit to $750', { note: policy, title: 'Returns' });
+      assert(compared.written);
       sync(root);
       ui = await startUi(root, 'person:alice');
       await page.goto(ui.link('/status'));
@@ -82,6 +83,29 @@ try {
       await button('Keep this destination').press('Enter');
       await expect(button('Save')).toBeEnabled();
       await expect(button('Save')).toBeInViewport({ ratio: 1 });
+      // A separate CLI session corrects the selected decision after the
+      // destination check. The browser must not write on either shortcut.
+      const correction = add(
+        `Set a new limit of $900 [[Returns#^${compared.written[0].line_id}]]`,
+        { note: policy, expected_checksum: compared.checksum },
+        'supersedes',
+      );
+      assert(correction.written && !correction.unresolved);
+      await field.press('Control+Enter');
+      await page.keyboard.press('Control+Enter');
+      const update = page.getByRole('region', { name: 'Updated comparison' });
+      await expect(update).toContainText('Set a new limit of $900');
+      await expect(update).toContainText(draft);
+      await expect(button('Save')).toBeDisabled();
+      assert.equal(writes, 0);
+      await button('Use updated comparison').press('Enter');
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue(draft);
+      assert.deepEqual(
+        await field.evaluate((el) => [el.selectionStart, el.selectionEnd, el.selectionDirection]),
+        [4, 10, 'backward'],
+      );
+      assert.equal(writes, 0);
       await field.press('Control+Enter');
       await page.keyboard.press('Control+Enter');
       await expect(page.getByRole('dialog', { name: 'Memory saved' })).toBeVisible();
@@ -90,7 +114,7 @@ try {
       assert.equal(read.text.split(draft).length, 2);
       console.log(
         mode,
-        '360px keyboard comparison, intervening change, focus and selection, one append OK',
+        '360px keyboard comparison, destination edit, correction, focus and selection, one append OK',
       );
     } finally {
       await page.close();

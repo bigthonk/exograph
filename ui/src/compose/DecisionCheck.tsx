@@ -77,6 +77,7 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
       !line ||
       !loc?.line_id ||
       !loc.note ||
+      !loc.checksum ||
       !raw ||
       hit.cut ||
       line.cut ||
@@ -86,6 +87,7 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
       hit.loc.vault !== loc.vault ||
       hit.loc.note !== loc.note ||
       hit.loc.line_id !== loc.line_id ||
+      hit.loc.checksum !== loc.checksum ||
       !vaults.includes(loc.vault) ||
       (answer.vaults && !answer.vaults.includes(loc.vault))
     ) {
@@ -139,6 +141,61 @@ export function DecisionCheck({
 }) {
   const session = useReadySession();
   const { caller, vaults, cut } = session;
+  const { update } = decision;
+  const comparison = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (update) comparison.current?.focus();
+  }, [update]);
+  if (update) {
+    const { previous, current, corrections } = update;
+    return (
+      <section
+        aria-label="Updated comparison"
+        ref={comparison}
+        tabIndex={-1}
+        className="flex flex-col gap-2 rounded-md border border-line p-3 break-words text-md"
+      >
+        <h3 role="alert" className="font-medium">
+          {current
+            ? 'The compared decision changed.'
+            : 'The compared decision is no longer in this note.'}
+        </h3>
+        <p className="text-sm text-fg-muted">
+          {previous.loc.vault} · {previous.loc.note} · {previous.loc.line_id}
+        </p>
+        <p>Previously reviewed</p>
+        <p>{previous.raw}</p>
+        {current ? (
+          <>
+            {current.raw !== previous.raw ? <p>{current.raw}</p> : null}
+            {corrections.length === 0 ? <p>No replacement is listed now.</p> : null}
+            {current.replacements.slice(0, SHOW).map((by, i) => (
+              <div key={JSON.stringify(by)}>
+                <p className="text-sm text-fg-muted">
+                  Replacement · {by.note} · {by.line_id}
+                </p>
+                <p>{corrections[i]}</p>
+              </div>
+            ))}
+            {current.replacements.length > SHOW ? (
+              <p>Only the first three replacements are shown.</p>
+            ) : null}
+          </>
+        ) : null}
+        <p>Your draft, still unsaved</p>
+        <p>{draft.text}</p>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            decision.accept();
+            field.current?.focus();
+          }}
+        >
+          {current ? 'Use updated comparison' : 'Continue without this comparison'}
+        </Button>
+      </section>
+    );
+  }
   if (
     draft.kind !== 'new' ||
     draft.category.trim() !== 'decision' ||
@@ -295,7 +352,7 @@ function Lookup({ text, decision, field, busy }: ReviewProps & { text: string })
                 onClick={() => {
                   onUnmount.current = decision.back;
                   setIndex(i);
-                  decision.open();
+                  decision.open({ loc, raw, replacements });
                 }}
               >
                 Open decision
@@ -337,7 +394,7 @@ function Lookup({ text, decision, field, busy }: ReviewProps & { text: string })
                   </p>
                 ))}
                 <p className="text-sm text-fg-muted">
-                  From your last check. Run it again for recent changes.
+                  From your last check. This decision will be checked again before saving.
                 </p>
               </div>
               <div className="border-t border-line px-6 py-4">

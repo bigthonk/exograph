@@ -483,6 +483,191 @@ async function compareInCapture() {
   return { ...memory, save, back: screen.getByRole('button', { name: 'Back to draft' }) };
 }
 
+async function returnedDraft() {
+  const memory = await compareInCapture();
+  fireEvent.click(memory.back);
+  await waitFor(() => expect(memory.save).not.toHaveAttribute('aria-disabled'));
+  return memory;
+}
+
+const comparedNote = 'notes/returns.md';
+const update = () => screen.findByRole('region', { name: 'Updated comparison' });
+
+it('ignores an edit to another result and finds the selected line after it moves across pages', async () => {
+  const { save, edit, rehead, transport } = await returnedDraft();
+  edit('org', comparedNote, (line) => (line === raw(other) ? raw('Changed elsewhere') : line));
+  rehead('org', comparedNote, Array<string>(401).fill(''));
+  fireEvent.click(save);
+  await screen.findByRole('dialog', { name: 'Memory saved' });
+  expect(transport.appends()).toHaveLength(1);
+});
+
+it('detects a correction from another note even when the original checksum stays the same', async () => {
+  const { save, api, rival, idOf, transport, switchSession } = await returnedDraft();
+  const correction = 'notes/revised.md';
+  rival(
+    'org',
+    correction,
+    raw(`Raise to $900 [[Returns#^${idOf(words)}]]`).replace('[decision]', '[supersedes]'),
+  );
+  const read = (note: string) => api.call('read', { vault: 'org', note, verbosity: 'detailed' });
+  const original = await read(comparedNote);
+  const by = (await read(correction)).lines?.[0]?.loc;
+  const selected = original.lines?.find((l) => l.loc.line_id === idOf(words));
+  if (!by || !selected) throw new Error('Missing decision');
+  selected.superseded_by = [by];
+  vi.spyOn(api, 'call').mockResolvedValueOnce(original);
+  fireEvent.click(save);
+  expect(await update()).toHaveTextContent('Raise to $900');
+  switchSession({ ...ALICE, vaults: { ...ALICE.vaults, read: ['person/alice'] } });
+  expect(screen.queryByText(/Raise to/)).toBeNull();
+  expect(screen.queryByText(raw(words))).toBeNull();
+  expect(screen.getByLabelText('What should be remembered?')).toHaveValue(words);
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  expect(transport.appends()).toHaveLength(0);
+});
+
+it('checks just the opened decision on every save, including after editing and renewed review', async () => {
+  const { save, rival, transport, idOf, api } = await returnedDraft();
+  const revised = words + ' per order';
+  change('What should be remembered?', revised);
+  const field = screen.getByLabelText<HTMLTextAreaElement>('What should be remembered?');
+  field.setSelectionRange(4, 10, 'backward');
+  const correct = (amount: string) =>
+    rival(
+      'org',
+      comparedNote,
+      raw(`Use ${amount} [[Returns#^${idOf(words)}]]`).replace('[decision]', '[supersedes]'),
+    );
+  correct('$900');
+  fireEvent.click(save);
+  fireEvent.click(save);
+  const changed = await update();
+  expect(changed).toHaveTextContent('Use $900');
+  expect(changed).toHaveTextContent(revised);
+  expect(changed).not.toHaveTextContent(other);
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
+  expect(transport.appends()).toHaveLength(0);
+  fireEvent.click(within(changed).getByText('Use updated comparison'));
+  expect(field).toHaveFocus();
+  expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([
+    4,
+    10,
+    'backward',
+  ]);
+  correct('$950');
+  fireEvent.click(save);
+  expect(await update()).toHaveTextContent('Use $950');
+  fireEvent.click(screen.getByText('Use updated comparison'));
+  expect(transport.appends()).toHaveLength(0);
+  fireEvent.click(save);
+  fireEvent.click(save);
+  await screen.findByRole('dialog', { name: 'Memory saved' });
+  expect(transport.appends()).toHaveLength(1);
+  expect(transport.appends()[0]?.args.observations).toMatchObject([{ text: revised }]);
+  expect(api.calls.filter((c) => c.tool === 'search')).toHaveLength(1);
+});
+
+it('requires a deliberate return from a withdrawn decision and never substitutes another hit', async () => {
+  const { save, edit, transport } = await returnedDraft();
+  edit('org', comparedNote, (line) => (line === raw(words) ? raw('Different decision') : line));
+  fireEvent.click(save);
+  const changed = await update();
+  expect(changed).toHaveTextContent('no longer in this note');
+  expect(changed).not.toHaveTextContent(other);
+  expect(changed).not.toHaveTextContent('Different decision');
+  fireEvent.click(within(changed).getByText('Continue without this comparison'));
+  expect(transport.appends()).toHaveLength(0);
+  fireEvent.click(save);
+  await screen.findByRole('dialog', { name: 'Memory saved' });
+  expect(transport.appends()).toHaveLength(1);
+});
+
+it.each(['denied', 'missing', 'cut', 'redirect', 'empty details', 'no details'])(
+  'keeps the selection and draft after a %s comparison read',
+  async (failure) => {
+    const { save, sessionCheck, api, transport } = await returnedDraft();
+    const read = await api.call('read', {
+      vault: 'org',
+      note: comparedNote,
+      verbosity: 'detailed',
+    });
+    const before = api.calls.length;
+    if (failure === 'denied')
+      sessionCheck.mockResolvedValueOnce({
+        ...ALICE,
+        vaults: { ...ALICE.vaults, read: ['person/alice'] },
+      });
+    else if (failure === 'missing')
+      vi.spyOn(api, 'call').mockRejectedValueOnce(new ApiError(404, 'not_found', 'private detail'));
+    else if (failure === 'cut') vi.spyOn(api, 'call').mockResolvedValueOnce({ ...read, cut: true });
+    else if (failure === 'redirect')
+      vi.spyOn(api, 'call').mockResolvedValueOnce({
+        ...read,
+        loc: { ...read.loc, note: 'notes/private.md' },
+      });
+    else {
+      if (failure === 'empty details') read.lines = [];
+      else delete read.lines;
+      vi.spyOn(api, 'call').mockResolvedValueOnce(read);
+    }
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not verify the compared decision',
+    );
+    expect(screen.queryByText(/private detail|private\.md|no longer in this note/i)).toBeNull();
+    expect(screen.getByLabelText('What should be remembered?')).toHaveValue(words);
+    expect(transport.appends()).toHaveLength(0);
+    if (failure === 'denied') expect(api.calls.slice(before)).toEqual([]);
+    fireEvent.click(save);
+    await screen.findByRole('dialog', { name: 'Memory saved' });
+    expect(transport.appends()).toHaveLength(1);
+  },
+);
+
+it.each(['cancel', 'caller', 'permissions'])(
+  'drops a late comparison read after a change of %s',
+  async (why) => {
+    const { save, api, transport, switchSession } = await returnedDraft();
+    const read = await api.call('read', {
+      vault: 'org',
+      note: comparedNote,
+      verbosity: 'detailed',
+    });
+    let finish = () => {};
+    const pending = new Promise<typeof read>((resolve) => {
+      finish = () => resolve(read);
+    });
+    const call = vi.spyOn(api, 'call').mockReturnValueOnce(pending);
+    fireEvent.click(save);
+    await waitFor(() => expect(call).toHaveBeenCalledOnce());
+    if (why === 'cancel') {
+      fireEvent.click(screen.getByText('Cancel'));
+      act(() => {
+        requestCapture();
+      });
+      await screen.findByLabelText('What should be remembered?');
+      change('What should be remembered?', other);
+    } else if (why === 'caller') {
+      switchSession({
+        ...ALICE,
+        caller: { ...ALICE.caller, actor: 'person:bob', chain: ['person:bob'] },
+      });
+    } else switchSession({ ...ALICE, vaults: { ...ALICE.vaults, read: ['person/alice'] } });
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(transport.appends()).toHaveLength(0);
+    if (why === 'caller') expect(screen.queryByDisplayValue(words)).toBeNull();
+    else
+      expect(screen.getByLabelText('What should be remembered?')).toHaveValue(
+        why === 'cancel' ? other : words,
+      );
+  },
+);
+
 it('rechecks the destination if an edit unmounts the open comparison', async () => {
   const { save, sessionCheck, transport } = await compareInCapture();
   change('What should be remembered?', other);
