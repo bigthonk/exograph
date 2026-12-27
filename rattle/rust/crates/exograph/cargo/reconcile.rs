@@ -1,4 +1,4 @@
-//! A local client for one interrupted observation. Only the private baseline
+//! A local client for one interrupted observation append. Only the private baseline
 //! is created. The only tool dispatched is a detailed read.
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -12,15 +12,16 @@ use exo_json::{ObjectBuilder, Value, parse_bytes};
 
 const USAGE: &str = "exograph reconcile-append capture|check FILE [--harness 'NAME VERSION'] --root ROOT --as ID [--for ID]... < request.json
 For an agent acting alone, --agent NAME is shorthand for --as agent:NAME.
-Use the same single-observation note_append arguments both times, including vault,
-note and expected_checksum. Choose a new private file outside the root.
+Use the same note_append arguments both times, including vault, note,
+expected_checksum and 1 to 50 observations in order. Choose a new private
+file outside the root.
 Capture before sending. Check after a lost reply. Never retries.
 https://github.com/bigthonk/exograph/blob/main/rattle/rust/crates/exograph/cargo/reconcile.md";
 const ACCESS: &str = "root, caller or authorized target unavailable";
 const PARTIAL: &str = "complete detailed read unavailable";
 const UNKNOWN: &str = "missing or conflicting attribution";
 const BASELINE: &str = "private baseline unavailable or mismatched";
-const DRAFT: &str = "expected one observation on an existing note, explicit vault and checksum, no model or relations";
+const DRAFT: &str = "expected one or more observations on an existing note, explicit vault and checksum, no model or relations";
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub fn run() -> ExitCode {
@@ -105,7 +106,7 @@ fn reconcile(args: &[String]) -> Result<Value> {
         return Err(USAGE);
     }
     let request = read_draft()?;
-    let observation = observation(&request)?;
+    let batch = observations(&request)?;
     let vault = request["vault"].as_str().ok_or(DRAFT)?;
     let expected = request["expected_checksum"].as_str().ok_or(DRAFT)?;
     let dir = root.canonicalize().map_err(|_| ACCESS)?;
@@ -202,7 +203,7 @@ fn reconcile(args: &[String]) -> Result<Value> {
         return Ok(ObjectBuilder::new().field("status", "unchanged").build());
     }
 
-    find_match(&observation, author, rows, count, text)
+    find_match(&batch, author, rows, count, text, expected)
 }
 
 fn read_draft() -> Result<Value> {
@@ -261,13 +262,11 @@ struct Observation {
     date: Option<String>,
 }
 
-fn observation(request: &Value) -> Result<Observation> {
+fn observations(request: &Value) -> Result<Vec<Observation>> {
     let draft = exo_tools::note_append::read_request(request.as_object().ok_or(DRAFT)?)
         .map_err(|_| DRAFT)?;
-    let [obs] = draft.observations.as_slice() else {
-        return Err(DRAFT);
-    };
-    if draft.title.is_some()
+    if draft.observations.is_empty()
+        || draft.title.is_some()
         || draft.type_.is_some()
         || !draft.relations.is_empty()
         || draft.model.is_some()
@@ -276,49 +275,52 @@ fn observation(request: &Value) -> Result<Observation> {
     }
     // Match a whole rendered observation (contract 4.2), including evidence
     // and dates. Use each candidate's stamp, then check its full author.
-    let category = match obs.category.as_str() {
-        "superseded" => "supersedes",
-        other => other,
-    };
-    let mut prefix = format!("- [{category}] ");
-    match (&obs.effective_from, &obs.effective_to) {
-        (Some(from), Some(to)) => prefix.push_str(&format!("@effective[{from},{to}) ")),
-        (Some(from), None) => prefix.push_str(&format!("@effective:{from} ")),
-        (None, Some(_)) => return Err(DRAFT),
-        _ => {}
-    }
-    prefix.push_str(&format!("{} #{}", obs.text.trim(), obs.provenance));
-    let mut evidence = String::new();
-    for source in &obs.sources {
-        evidence.push_str(&format!(" src:[[{}]]", source.title.trim()));
-        if let Some(at) = &source.at {
-            evidence.push_str(if at.starts_with("p.") { " " } else { " @" });
-            evidence.push_str(at);
+    let mut batch = Vec::new();
+    for obs in draft.observations {
+        let category = match obs.category.as_str() {
+            "superseded" => "supersedes",
+            other => other,
+        };
+        let mut prefix = format!("- [{category}] ");
+        match (&obs.effective_from, &obs.effective_to) {
+            (Some(from), Some(to)) => prefix.push_str(&format!("@effective[{from},{to}) ")),
+            (Some(from), None) => prefix.push_str(&format!("@effective:{from} ")),
+            (None, Some(_)) => return Err(DRAFT),
+            _ => {}
         }
+        prefix.push_str(&format!("{} #{}", obs.text.trim(), obs.provenance));
+        let mut evidence = String::new();
+        for source in &obs.sources {
+            evidence.push_str(&format!(" src:[[{}]]", source.title.trim()));
+            if let Some(at) = &source.at {
+                evidence.push_str(if at.starts_with("p.") { " " } else { " @" });
+                evidence.push_str(at);
+            }
+        }
+        if let Some(place) = &obs.unsourced {
+            evidence.push_str(&format!(" (unsourced - owner fiat, {})", place.trim()));
+        }
+        batch.push(Observation {
+            prefix,
+            evidence,
+            date: obs.date,
+        });
     }
-    if let Some(place) = &obs.unsourced {
-        evidence.push_str(&format!(" (unsourced - owner fiat, {})", place.trim()));
-    }
-    Ok(Observation {
-        prefix,
-        evidence,
-        date: obs.date.clone(),
-    })
+    Ok(batch)
 }
 
-fn find_match(
-    obs: &Observation,
-    author: &Value,
-    rows: &[Value],
-    count: usize,
-    text: &str,
-) -> Result<Value> {
-    let Observation {
-        prefix, evidence, ..
-    } = obs;
-    let raw: Vec<_> = text.lines().collect();
-    let mut found = None;
-    for row in &rows[count..] {
+struct Line<'a> {
+    number: usize,
+    text: &'a str,
+    author: &'a Value,
+    write: &'a str,
+    day: &'a str,
+    stamp: String,
+    id: String,
+}
+
+impl<'a> Line<'a> {
+    fn read(row: &'a Value, raw: &[&'a str]) -> Result<Self> {
         let write = row["write_id"].as_str().ok_or(UNKNOWN)?;
         let (session, seq) = write.split_once('.').ok_or(UNKNOWN)?;
         if session.len() != 12
@@ -328,10 +330,13 @@ fn find_match(
         {
             return Err(UNKNOWN);
         }
-        let number = row["loc"]["lines"][0].as_u64().ok_or(PARTIAL)?;
+        let number = row["loc"]["lines"][0]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(PARTIAL)?;
         let line = number
             .checked_sub(1)
-            .and_then(|i| raw.get(i as usize))
+            .and_then(|i| raw.get(i))
             .ok_or(PARTIAL)?;
         let id = line_id(line);
         if row["loc"]["line_id"].as_str() != Some(&id) {
@@ -343,26 +348,129 @@ fn find_match(
             .ok_or(UNKNOWN)?;
         let by = row["author"]["id"].as_str().ok_or(UNKNOWN)?;
         let day = row["written"].as_str().ok_or(UNKNOWN)?;
-        let date = obs.date.as_deref().unwrap_or(day);
-        if *line == format!("{prefix} (by:{name}@{by} {day}){evidence} ({date})") {
-            // One write can add many observations. Only the matching
-            // write must be new and have exactly one observation.
-            let occurrences = rows
+        Ok(Self {
+            number,
+            text: line,
+            author: &row["author"],
+            write,
+            day,
+            stamp: format!("(by:{name}@{by} {day})"),
+            id,
+        })
+    }
+
+    fn matches(&self, obs: &Observation) -> bool {
+        let date = obs.date.as_deref().unwrap_or(self.day);
+        self.text == format!("{} {}{} ({date})", obs.prefix, self.stamp, obs.evidence)
+    }
+}
+
+fn find_match(
+    batch: &[Observation],
+    author: &Value,
+    rows: &[Value],
+    count: usize,
+    text: &str,
+    expected: &str,
+) -> Result<Value> {
+    let raw: Vec<_> = text.lines().collect();
+    let new = rows[count..]
+        .iter()
+        .map(|row| Line::read(row, &raw))
+        .collect::<Result<Vec<_>>>()?;
+    let mut found = None;
+    for (offset, candidate) in new.windows(batch.len()).enumerate() {
+        let first = &candidate[0];
+        if !candidate
+            .iter()
+            .zip(batch)
+            .all(|(line, obs)| line.write == first.write && line.matches(obs))
+        {
+            continue;
+        }
+        // Count across the whole note, including the saved prefix. A write
+        // with extra siblings, or a second candidate, is ambiguous.
+        if found.is_some()
+            || candidate
                 .iter()
-                .filter(|other| other["write_id"] == row["write_id"])
-                .count();
-            if occurrences != 1 || row["author"] != *author || found.is_some() {
-                return Err(UNKNOWN);
-            }
-            found = Some(
+                .any(|line| line.author != author || line.day != first.day)
+            || rows
+                .iter()
+                .filter(|r| r["write_id"].as_str() == Some(first.write))
+                .count()
+                != batch.len()
+        {
+            return Err(UNKNOWN);
+        }
+        // A later attempt can use the same text on a different revision.
+        if batch.len() > 1 && (offset != 0 || !original_revision(text, &new, expected)) {
+            return Err("batch does not follow the captured revision");
+        }
+        found = Some(candidate);
+    }
+    let matched = found.ok_or("revision changed without a unique matching append")?;
+    let result = ObjectBuilder::new().field("status", "matched");
+    let result = if let [line] = matched {
+        result
+            .field("line", line.number as u64)
+            .field("line_id", line.id.as_str())
+    } else {
+        let written = matched
+            .iter()
+            .map(|line| {
                 ObjectBuilder::new()
-                    .field("status", "matched")
-                    .field("line", number)
-                    .field("line_id", id)
-                    .field("write_id", write)
-                    .build(),
-            );
+                    .field("line", line.number as u64)
+                    .field("line_id", line.id.as_str())
+                    .build()
+            })
+            .collect();
+        result.field("written", Value::Array(written))
+    };
+    Ok(result.field("write_id", matched[0].write).build())
+}
+
+// A detailed read has no per-write parent checksum. Undo the contiguous
+// run of new observations and check the original bytes, so even a relation
+// or prose edit before an identical batch cannot pass as the captured call.
+fn original_revision(text: &str, new: &[Line<'_>], expected: &str) -> bool {
+    if new
+        .windows(2)
+        .any(|pair| pair[1].number != pair[0].number + 1)
+    {
+        return false;
+    }
+    let mut lines = text.split_inclusive('\n');
+    let head: String = lines.by_ref().take(new[0].number - 1).collect();
+    let tail: String = lines.skip(new.len()).collect();
+    // insert_block may create the section, complete a final line and
+    // separate the block from its heading or the next section.
+    let eol = if text
+        .split_once('\n')
+        .is_some_and(|(first, _)| first.ends_with('\r'))
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let heading = format!("## Observations{eol}{eol}");
+    for mut before in [Some(head.as_str()), head.strip_suffix(&heading)]
+        .into_iter()
+        .flatten()
+    {
+        for _ in 0..=2 {
+            for after in [Some(tail.as_str()), tail.strip_prefix(eol)]
+                .into_iter()
+                .flatten()
+            {
+                if note_checksum(format!("{before}{after}").as_bytes()) == expected {
+                    return true;
+                }
+            }
+            let Some(shorter) = before.strip_suffix(eol) else {
+                break;
+            };
+            before = shorter;
         }
     }
-    found.ok_or("revision changed without a unique matching append")
+    false
 }

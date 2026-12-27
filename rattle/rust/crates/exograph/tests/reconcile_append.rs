@@ -39,19 +39,35 @@ fn append(home: &Home, request: &str) -> Value {
 }
 
 fn request(revision: &str, words: &str) -> String {
-    format!(
-        r#"{{{TARGET},{revision},"observations":[{{"category":"decision","text":"{words}","provenance":"stated","unsourced":"Synthetic review"}}]}}"#
-    )
+    batch(revision, &[words])
+}
+
+fn batch(revision: &str, words: &[&str]) -> String {
+    let observations = words
+        .iter()
+        .map(|text| format!(r#"{{"category":"decision","text":"{text}","provenance":"stated","unsourced":"Synthetic review"}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(r#"{{{TARGET},{revision},"observations":[{observations}]}}"#)
 }
 
 fn next(receipt: &Value, words: &str) -> String {
-    request(
+    next_batch(receipt, &[words])
+}
+
+fn next_batch(receipt: &Value, words: &[&str]) -> String {
+    batch(
         &format!(r#""expected_checksum":{}"#, receipt["checksum"]),
         words,
     )
 }
 
 fn fixture() -> (Home, String) {
+    let (home, earlier) = seeded();
+    (home, next(&earlier, "Use oak"))
+}
+
+fn seeded() -> (Home, Value) {
     let home = Home::new();
     let init = cmd(&home)
         .args([
@@ -70,7 +86,7 @@ fn fixture() -> (Home, String) {
         &request(r#""title":"Test""#, "Unrelated private observation"),
     );
     let earlier = append(&home, &next(&first, "Use oak"));
-    (home, next(&earlier, "Use oak"))
+    (home, earlier)
 }
 
 // Include the notes, log, author records, config and index in the no-write check.
@@ -432,4 +448,190 @@ fn a_matching_line_with_a_sibling_is_not_the_single_write() {
     run(&home, "capture", "memory", WHO, &draft, "captured");
     append(&home, &with_another_observation(&draft));
     run(&home, "check", "memory", WHO, &draft, "unresolved");
+}
+
+const HANDOFF: [&str; 3] = ["Use oak", "Keep dry", "Inspect tomorrow"];
+
+fn check_batch(home: &Home, draft: &str, expected: &str, count: usize) -> Value {
+    let note = home
+        .path()
+        .join("memory/vaults/person/alice/projects/test.md");
+    let observations = || {
+        fs::read_to_string(&note)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("- ["))
+            .count()
+    };
+    assert_eq!(observations(), count);
+    let result = run(home, "check", "memory", WHO, draft, expected);
+    assert_eq!(observations(), count);
+    result
+}
+
+#[test]
+fn lost_batch_reply_with_an_earlier_identical_handoff() {
+    let (home, seed) = seeded();
+    let earlier = append(&home, &next_batch(&seed, &HANDOFF));
+    let draft = next_batch(&earlier, &HANDOFF);
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    let file = home.path().join("baseline");
+    assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o600);
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.len() <= 150 && !HANDOFF.iter().any(|s| saved.contains(s)));
+    check_batch(&home, &draft, "unchanged", 5);
+
+    let receipt = append(&home, &draft);
+    let found = check_batch(&home, &draft, "matched", 8);
+    assert_ne!(found["write_id"], earlier["write_id"]);
+    assert_eq!(found["write_id"], receipt["write_id"]);
+    assert_eq!(found["written"], receipt["written"]);
+    assert_eq!(found["written"].as_array().unwrap().len(), 3);
+    check_batch(&home, &draft.replace("tomorrow", "today"), "unresolved", 8);
+    let later = append(&home, &next(&receipt, "Use pine"));
+    assert_eq!(check_batch(&home, &draft, "matched", 9), found);
+    append(&home, &next_batch(&later, &HANDOFF));
+    check_batch(&home, &draft, "unresolved", 12);
+    assert_eq!(fs::read_to_string(file).unwrap(), saved);
+}
+
+#[test]
+fn separate_writes_cannot_supply_one_handoff_or_precede_it_on_the_same_revision() {
+    let (home, seed) = seeded();
+    let draft = next_batch(&seed, &HANDOFF);
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    let first = append(&home, &next_batch(&seed, &HANDOFF[..1]));
+    check_batch(&home, &draft, "unresolved", 3);
+    let rest = append(&home, &next_batch(&first, &HANDOFF[1..]));
+    check_batch(&home, &draft, "unresolved", 5);
+    // A different attempt on the new revision can have the exact same author and text.
+    append(&home, &next_batch(&rest, &HANDOFF));
+    check_batch(&home, &draft, "unresolved", 8);
+}
+
+#[test]
+fn batches_require_the_whole_write_in_order_with_the_same_evidence() {
+    for words in [
+        &HANDOFF[..2],
+        &[HANDOFF[0], HANDOFF[2], HANDOFF[1]],
+        &[HANDOFF[0], HANDOFF[1], HANDOFF[2], "Extra"],
+    ] {
+        let (home, seed) = seeded();
+        let draft = next_batch(&seed, &HANDOFF);
+        run(&home, "capture", "memory", WHO, &draft, "captured");
+        append(&home, &next_batch(&seed, words));
+        check_batch(&home, &draft, "unresolved", 2 + words.len());
+    }
+
+    let (home, seed) = seeded();
+    let draft = next_batch(&seed, &HANDOFF);
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    append(
+        &home,
+        &draft.replacen("Synthetic review", "Other meeting", 1),
+    );
+    check_batch(&home, &draft, "unresolved", 5);
+}
+
+#[test]
+fn batch_needs_a_complete_authorized_read_even_if_every_line_is_visible() {
+    let (home, seed) = seeded();
+    let draft = next_batch(&seed, &HANDOFF);
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    append(&home, &draft);
+    run(
+        &home,
+        "check",
+        "memory",
+        &["--as", "person:alice"],
+        &draft,
+        "unresolved",
+    );
+    let note = home
+        .path()
+        .join("memory/vaults/person/alice/projects/test.md");
+    let old = fs::read_to_string(&note).unwrap();
+    fs::write(&note, format!("{old}{}", "more\n".repeat(2001))).unwrap();
+    check_batch(&home, &draft, "unresolved", 5);
+}
+
+#[test]
+fn an_identical_batch_after_a_relation_only_write_is_a_different_attempt() {
+    let (home, seed) = seeded();
+    let draft = next_batch(&seed, &HANDOFF);
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    let relation = format!(
+        r#"{{{TARGET},"expected_checksum":{},"relations":[{{"type":"uses","target":"Oak"}}]}}"#,
+        seed["checksum"]
+    );
+    let changed = append(&home, &relation);
+    append(&home, &next_batch(&changed, &HANDOFF));
+    check_batch(&home, &draft, "unresolved", 5);
+}
+
+#[test]
+fn a_batch_by_a_different_author_is_not_mine() {
+    let (home, seed) = seeded();
+    let draft = next_batch(&seed, &HANDOFF);
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    let out = cmd(&home)
+        .args([
+            "call",
+            "--root",
+            "memory",
+            "--as",
+            "person:alice",
+            "note_append",
+            &draft,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    check_batch(&home, &draft, "unresolved", 5);
+}
+
+#[test]
+fn repeated_observations_keep_their_positions_when_the_writer_adds_spacing() {
+    for original in [
+        "# Test",
+        "# Test\r\n\r\n## Observations\r\n## Relations\r\n",
+        "# Test\n\n## Observations\n\n",
+    ] {
+        let (home, _) = seeded();
+        let note = home
+            .path()
+            .join("memory/vaults/person/alice/projects/test.md");
+        fs::write(note, original).unwrap();
+        let checksum = exo_hash::note_checksum(original.as_bytes());
+        let draft = batch(
+            &format!(r#""expected_checksum":"{checksum}""#),
+            &["Check", "Check"],
+        );
+        run(&home, "capture", "memory", WHO, &draft, "captured");
+        let receipt = append(&home, &draft);
+        let found = check_batch(&home, &draft, "matched", 2);
+        assert_eq!(found["written"], receipt["written"]);
+        assert_eq!(found["write_id"], receipt["write_id"]);
+    }
+}
+
+#[test]
+fn batch_limits_and_missing_write_ids() {
+    let (home, seed) = seeded();
+    for words in [&[][..], &["Check"; 51]] {
+        let invalid = next_batch(&seed, words);
+        run(&home, "capture", "memory", WHO, &invalid, "unresolved");
+        assert!(!home.path().join("baseline").exists());
+    }
+    let draft = next_batch(&seed, &["Check"; 50]);
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    let receipt = append(&home, &draft);
+    let found = check_batch(&home, &draft, "matched", 52);
+    assert_eq!(found["written"], receipt["written"]);
+    fs::remove_dir_all(
+        home.path()
+            .join("memory/vaults/person/alice/.exograph/writes"),
+    )
+    .unwrap();
+    check_batch(&home, &draft, "unresolved", 52);
 }
