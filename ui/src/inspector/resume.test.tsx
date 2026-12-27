@@ -1,21 +1,39 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 
 import { ROUTES } from '../app/router';
 import '../test/views';
-import type { ReadResult } from '../api/generated';
+import type { Link, NoteLoc, ReadResult, Validity } from '../api/generated';
 import { SessionProvider } from '../app/session';
 import { buildNote } from '../provenance';
-import { NOTE, NOTE_READ, VAULT, noteLoc, obsLine, scriptedClient } from '../provenance/testing';
+import {
+  NOTE,
+  NOTE_READ,
+  VAULT,
+  noteLoc,
+  obsLine,
+  scriptedClient,
+  withSession,
+} from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { bytes, complete, handoff } from './resume-draft';
 import { Resume } from './Resume';
 
-function inspect(read: ReadResult) {
-  const client = scriptedClient(() => read);
+function inspect(
+  read: ReadResult,
+  recheck: () => unknown = () => read,
+  related: Parameters<typeof scriptedClient>[0] = () => ({ more: false, edges: [] }),
+) {
+  let first = true;
+  const client = scriptedClient((tool, args) => {
+    if (tool === 'links' || args.note !== NOTE) return related(tool, args);
+    if (!first) return recheck();
+    first = false;
+    return read;
+  });
   client.session = () => Promise.resolve({ ...SESSION, vaults: { read: [VAULT], write: [] } });
   const router = createMemoryRouter(ROUTES, {
     initialEntries: [`/inspect?vault=${VAULT}&note=${NOTE}&as_of=2026-12-10`],
@@ -59,9 +77,15 @@ it('lets a read-only client edit and copy just the displayed handoff', async () 
   vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
   await user.click(screen.getByRole('button', { name: 'Copy Markdown' }));
   expect(await screen.findByText(/Clipboard unavailable/)).toBeVisible();
-  expect(client.calls).toEqual([
-    { tool: 'read', args: { vault: VAULT, note: NOTE, verbosity: 'detailed' } },
-  ]);
+  const request = { tool: 'read', args: { vault: VAULT, note: NOTE, verbosity: 'detailed' } };
+  expect(client.calls.filter(({ tool }) => tool === 'read')).toEqual([request, request, request]);
+  const ids = ['a1b2c3d4e5f6', '7eb7bae91f7a', '0f1e2d3c4b5a'];
+  expect(
+    client.calls
+      .filter(({ tool }) => tool === 'links')
+      .map(({ args }) => args.line_id)
+      .sort(),
+  ).toEqual([...ids, ...ids].sort());
   fireEvent.change(screen.getByLabelText('As of date'), { target: { value: '2026-11-10' } });
   await user.click(await screen.findByRole('button', { name: 'Resume' }));
   const past = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Handoff Markdown' });
@@ -71,6 +95,275 @@ it('lets a read-only client edit and copy just the displayed handoff', async () 
 
 const note = buildNote([NOTE_READ]);
 if (!note) throw new Error('Missing fixture note');
+
+const copy = () => screen.getByRole('button', { name: 'Copy Markdown' });
+const confirm = () => screen.getByRole('button', { name: 'Confirm copy' });
+
+function decision(replacement?: string): ReadResult {
+  const checksum = replacement ?? 'original';
+  const loc = (n: number, id: string) => ({ ...noteLoc(n, id), checksum });
+  const valid = { from: '2026-01-01' };
+  return {
+    loc: { vault: VAULT, note: NOTE, checksum },
+    text: [
+      '- [decision] Friday #stated',
+      '- [next] Call Ada #stated',
+      ...(replacement ? [`- [supersedes] ${replacement} [[Launch#^a]] #stated`] : []),
+    ].join('\n'),
+    truncated: false,
+    lines: [
+      obsLine({
+        loc: loc(1, 'a'),
+        category: 'decision',
+        valid,
+        ...(replacement && { superseded_by: [loc(3, 'c')] }),
+      }),
+      obsLine({ loc: loc(2, 'b'), category: 'next', valid }),
+      ...(replacement
+        ? [
+            obsLine({
+              loc: loc(3, 'c'),
+              category: 'supersedes',
+              valid,
+              pointers: [
+                { type: 'supersedes' as const, target: 'Launch', line_id: 'a', resolved: true },
+              ],
+            }),
+          ]
+        : []),
+    ],
+  };
+}
+
+it('rechecks a correction from another session on every confirmation and keeps the exact edit', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  let current = decision();
+  inspect(
+    current,
+    () => current,
+    (_, args) => {
+      const line = current.lines?.find(({ loc }) => loc.line_id === args.line_id);
+      return { more: false, edges: line?.superseded_by?.map((by) => incoming(by, line.loc)) ?? [] };
+    },
+  );
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const editor = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown');
+  const edited = editor.value + '🌳';
+  fireEvent.change(editor, { target: { value: edited } });
+  const budget = screen.getByLabelText('Budget in bytes');
+  fireEvent.change(budget, { target: { value: String(bytes(edited)) } });
+  current = decision('Saturday');
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  const warning = await screen.findByRole('alert');
+  expect(warning).toHaveTextContent(/L1 #\^a.*Friday.*L3 #\^c.*Saturday/);
+  expect(warning).not.toHaveTextContent(/Call Ada|#\^b/);
+  expect(editor).toHaveValue(edited);
+  current = decision('Sunday');
+  await user.click(confirm());
+  expect(warning).toHaveTextContent('Sunday');
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  fireEvent.change(budget, { target: { value: String(bytes(edited) - 1) } });
+  expect(copy()).toBeDisabled();
+  fireEvent.change(budget, { target: { value: String(bytes(edited)) } });
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(edited);
+});
+
+it('requires confirmation for a new note revision even when no cited statement changed', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const original = decision();
+  const checksum = 'new-footer';
+  inspect(original, () => ({
+    ...original,
+    loc: { vault: VAULT, note: NOTE, checksum },
+    text: original.text + '\nFooter',
+    lines: original.lines?.map((line) => ({ ...line, loc: { ...line.loc, checksum } })),
+  }));
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const text = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
+  await user.click(copy());
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'No changes found in the cited statements.',
+  );
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(text);
+});
+
+it('keeps the clipboard and draft intact offline or on a partial or foreign read, then retries', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  let answer: unknown;
+  inspect(NOTE_READ, () => answer);
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const editor = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown');
+  const text = editor.value;
+  for (answer of [
+    new Error('offline'),
+    { ...NOTE_READ, truncated: true },
+    { ...NOTE_READ, cut: true },
+    { loc: { vault: VAULT, note: NOTE, checksum: 'new' }, text: NOTE_READ.text, truncated: false },
+    { ...NOTE_READ, loc: noteLoc(1, 'a', 'other') },
+    { ...NOTE_READ, lines: [] },
+  ]) {
+    await user.click(copy());
+    expect(await screen.findByText(/Could not verify/)).toBeVisible();
+    expect(editor).toHaveValue(text);
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  }
+  answer = NOTE_READ;
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe(text);
+});
+
+it('checks every span and never follows an outside location missing from links', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const original = decision();
+  const start = { vault: VAULT, note: NOTE, checksum: 'original' };
+  const pages: ReadResult[] = [
+    {
+      loc: { ...start, lines: [1, 1] },
+      text: '- [decision] Friday #stated',
+      lines: [
+        obsLine({
+          loc: { ...start, lines: [1, 1], line_id: 'a' },
+          category: 'decision',
+          valid: { from: '2026-01-01' },
+          superseded_by: [noteLoc(8, 'x', VAULT, 'outside.md')],
+        }),
+      ],
+      truncated: true,
+      next: [2, 2],
+    },
+    {
+      loc: { ...start, lines: [2, 2] },
+      text: '- [next] Call Ada #stated',
+      lines: original.lines?.slice(1) ?? [],
+      truncated: false,
+    },
+  ];
+  const answers = [
+    ...pages,
+    { ...pages[0], lines: original.lines?.slice(0, 1) },
+    pages[1],
+    pages[0],
+    { ...pages[1], loc: { ...start, checksum: 'mixed', lines: [2, 2] } },
+  ];
+  const client = inspect(original, () => answers.shift());
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.click(copy());
+  expect(await screen.findByText(/Could not verify/)).toBeVisible();
+  expect(screen.queryByText(/outside.md/)).toBeNull();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  expect(client.calls.every(({ args }) => args.note === NOTE)).toBe(true);
+  expect(client.calls[2]).toEqual({
+    tool: 'read',
+    args: { vault: VAULT, note: NOTE, lines: [2, 2], verbosity: 'detailed' },
+  });
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toContain('Friday');
+  await navigator.clipboard.writeText('untouched');
+  await user.click(copy());
+  expect(await screen.findByText(/Could not verify/)).toBeVisible();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it('flags changed anchor evidence separately from an existing outside replacement', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const reading = (drift: 'none' | 'changed'): ReadResult => ({
+    ...NOTE_READ,
+    lines: (NOTE_READ.lines ?? []).map((line) =>
+      line.anchors.length
+        ? {
+            ...line,
+            anchors: line.anchors.map((pin) => ({ ...pin, drift })),
+            superseded_by: [noteLoc(1, 'x', VAULT, 'outside.md')],
+          }
+        : line,
+    ),
+  });
+  const anchor = noteLoc(9, '7eb7bae91f7a');
+  const outside = noteLoc(1, 'x', VAULT, 'outside.md');
+  inspect(
+    reading('none'),
+    () => reading('changed'),
+    (tool, args) =>
+      tool === 'links'
+        ? { more: false, edges: args.line_id === anchor.line_id ? [incoming(outside, anchor)] : [] }
+        : correction(outside, '7eb7bae91f7a', 'Check policy', { from: '2026-12-11' }),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.click(copy());
+  const warning = await screen.findByRole('alert');
+  expect(warning).toHaveTextContent(/L9 #\^7eb7bae91f7a.*Code anchor evidence changed/);
+  expect(warning).toHaveTextContent(/outside.md.*Check policy/);
+  expect(warning).not.toHaveTextContent(/Replacement evidence/);
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it.each(['switch', 'server access loss', 'reader revoked', 'edit', 'fold'])(
+  'drops a late read after %s',
+  async (change) => {
+    const user = userEvent.setup();
+    await navigator.clipboard.writeText('untouched');
+    let finish!: (read: ReadResult) => void;
+    const pending = new Promise<ReadResult>((resolve) => {
+      finish = resolve;
+    });
+    const client = scriptedClient((tool) =>
+      tool === 'links' ? { more: false, edges: [] } : pending,
+    );
+    let session: typeof SESSION = { ...SESSION, vaults: { read: [VAULT], write: [] } };
+    client.session = () => Promise.resolve(session);
+    const access = vi.spyOn(client, 'session');
+    const read = vi.spyOn(client, 'call');
+    const view = (project = note, ready = true) =>
+      withSession(
+        <Resume note={project} day="2026-12-01" historical={false} ready={ready} />,
+        client,
+        {
+          session,
+        },
+      );
+    const { rerender } = render(view());
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await user.click(copy());
+    await waitFor(() => expect(client.calls).toHaveLength(1));
+    expect(access).toHaveBeenCalledTimes(1);
+    expect(access).toHaveBeenCalledBefore(read);
+    const signal = read.mock.calls[0]?.[2]?.signal;
+    expect(signal?.aborted).toBe(false);
+    if (change === 'switch') rerender(view({ ...note, path: 'other.md' }));
+    if (change === 'server access loss') session = SESSION;
+    if (change === 'reader revoked') {
+      rerender(view(note, false));
+      rerender(view());
+    }
+    if (change === 'edit')
+      fireEvent.change(screen.getByLabelText('Handoff Markdown'), { target: { value: 'edited' } });
+    if (change === 'fold') await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await act(async () => {
+      finish(NOTE_READ);
+      await pending;
+    });
+    if (change === 'server access loss') {
+      expect(await screen.findByText(/Could not verify/)).toBeVisible();
+      expect(access).toHaveBeenCalledTimes(2);
+    } else {
+      expect(signal?.aborted).toBe(true);
+      expect(screen.queryByText(/Checking this note/)).toBeNull();
+      expect(access).toHaveBeenCalledTimes(1);
+    }
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  },
+);
 
 it('does not offer a draft on an incomplete read', async () => {
   const user = userEvent.setup();
@@ -84,13 +377,14 @@ it('does not offer a draft on an incomplete read', async () => {
 it('preserves edits through a same-revision retry without showing them while unavailable', async () => {
   const user = userEvent.setup();
   const props = { note, day: '2026-12-01', historical: false };
-  const { rerender } = render(<Resume {...props} ready />);
+  const client = scriptedClient(() => NOTE_READ);
+  const { rerender } = render(withSession(<Resume {...props} ready />, client));
   await user.click(screen.getByRole('button', { name: 'Resume' }));
   fireEvent.change(screen.getByLabelText('Handoff Markdown'), { target: { value: 'edited' } });
-  rerender(<Resume {...props} ready={false} />);
+  rerender(withSession(<Resume {...props} ready={false} />, client));
   expect(screen.getByRole('button', { name: 'Resume' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByLabelText('Handoff Markdown')).toBeNull();
-  rerender(<Resume {...props} ready />);
+  rerender(withSession(<Resume {...props} ready />, client));
   expect(screen.getByLabelText('Handoff Markdown')).toHaveValue('edited');
 });
 
@@ -400,4 +694,282 @@ it('fits whole citations including the report, or returns an empty draft with a 
   expect(short.markdown).toBe('');
   expect(short.report).toContain('1 over budget');
   expect(handoff(note, '2026-12-10', 'unknown subject', 4096).markdown).toBe('');
+});
+
+const original = { ...noteLoc(1, 'a'), checksum: 'original' };
+const change = noteLoc(8, 'x', VAULT, 'changes.md');
+const withdrawal = noteLoc(4, 'y', VAULT, 'plans.md');
+
+function incoming(from: NoteLoc, to: NoteLoc): Link {
+  return { kind: 'relation', name: 'supersedes', depth: 1, from, to };
+}
+
+function correction(loc: NoteLoc, id: string, body: string, valid: Validity): ReadResult {
+  return {
+    loc,
+    truncated: false,
+    text: `- [supersedes] ${body} [[Launch#^${id}]] #stated`,
+    lines: [
+      obsLine({
+        loc,
+        category: 'supersedes',
+        valid,
+        pointers: [{ type: 'supersedes', target: 'Launch', line_id: id, resolved: true }],
+      }),
+    ],
+  };
+}
+
+const reader = { ...SESSION, vaults: { read: [VAULT], write: [] } };
+
+function projectClient(answer: Parameters<typeof scriptedClient>[0]) {
+  const project = buildNote([decision()]);
+  if (!project) throw new Error('Missing project');
+  const client = scriptedClient((tool, args) =>
+    tool === 'read' && args.note === NOTE ? decision() : answer(tool, args),
+  );
+  client.session = () => Promise.resolve(reader);
+  const view = (session = reader, path = NOTE) =>
+    withSession(
+      <Resume note={{ ...project, path }} day="2026-12-10" historical={true} ready />,
+      client,
+      { session },
+    );
+  return { client, view };
+}
+
+it('walks only generated citations and rechecks a withdrawal before copying the exact edit', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  let withdrawn = false;
+  const { client, view } = projectClient((tool, args) => {
+    if (tool === 'links') {
+      const edges =
+        args.line_id === 'a'
+          ? [
+              incoming(change, original),
+              { ...incoming(noteLoc(3, 'z', VAULT, 'unrelated.md'), original), name: 'endorses' },
+            ]
+          : args.line_id === 'x' && withdrawn
+            ? [incoming(withdrawal, change)]
+            : [];
+      return { more: false, edges };
+    }
+    if (args.note === change.note)
+      return correction(change, 'a', 'Saturday', {
+        from: '2027-01-01',
+        ...(withdrawn && { to: '2026-12-10' }),
+      });
+    return correction(withdrawal, 'x', 'Cancel Saturday', { from: '2026-12-10' });
+  });
+  render(view());
+  await user.click(screen.getByRole('button', { name: 'Resume' }));
+  fireEvent.change(screen.getByLabelText('Limit to text (optional)'), {
+    target: { value: 'Friday' },
+  });
+  const editor = screen.getByLabelText('Handoff Markdown');
+  const edit = 'My summary #^b';
+  fireEvent.change(editor, { target: { value: edit } });
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  const warning = screen.getByRole('alert');
+  expect(warning).toHaveTextContent(/Friday.*changes.md.*#\^x.*2027-01-01.*Saturday/);
+  expect(warning).toHaveTextContent(/future/i);
+  expect(warning).not.toHaveTextContent(/unrelated|Call Ada/);
+  const links = (note: string, line_id: string) => ({
+    tool: 'links',
+    args: {
+      vault: VAULT,
+      note,
+      line_id,
+      kind: ['relation'],
+      direction: 'in',
+      depth: 1,
+      limit: 50,
+      verbosity: 'concise',
+    },
+  });
+  expect(client.calls).toEqual([
+    { tool: 'read', args: { vault: VAULT, note: NOTE, verbosity: 'detailed' } },
+    links(NOTE, 'a'),
+    {
+      tool: 'read',
+      args: { vault: VAULT, note: change.note, lines: [8, 8], verbosity: 'detailed' },
+    },
+    links(change.note, 'x'),
+  ]);
+  withdrawn = true;
+  await user.click(confirm());
+  expect(warning).toHaveTextContent(/withdrawn.*2026-12-10/i);
+  expect(warning).toHaveTextContent(/plans.md.*#\^y.*Cancel Saturday/);
+  expect(editor).toHaveValue(edit);
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(edit);
+});
+
+it('checks both copies of an identical correction and follows their shared withdrawal once', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const duplicate = noteLoc(12, 'x', VAULT, change.note);
+  const { client, view } = projectClient((tool, args) => {
+    if (tool === 'links') {
+      if (args.line_id === 'a')
+        return { more: false, edges: [incoming(change, original), incoming(duplicate, original)] };
+      return { more: false, edges: args.line_id === 'x' ? [incoming(withdrawal, change)] : [] };
+    }
+    if (args.note === withdrawal.note)
+      return correction(withdrawal, 'x', 'Withdraw Saturday', { from: '2026-12-09' });
+    const [number] = args.lines as [number, number];
+    return correction(number === 8 ? change : duplicate, 'a', 'Saturday', {
+      from: '2027-01-01',
+      to: '2026-12-09',
+    });
+  });
+  render(view());
+  await user.click(screen.getByRole('button', { name: 'Resume' }));
+  const text = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    /changes.md L8.*changes.md L12.*Withdraw Saturday/,
+  );
+  expect(
+    client.calls.filter(({ tool, args }) => tool === 'links' && args.line_id === 'x'),
+  ).toHaveLength(1);
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(text);
+});
+
+it('withholds the entire result for incomplete, foreign or unverifiable links and lines', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const edge = incoming(change, original);
+  const line = correction(change, 'a', 'Saturday', { from: '2026-03-10' });
+  let page: unknown;
+  let answer: unknown;
+  const { client, view } = projectClient((tool, args) =>
+    tool === 'read' ? answer : args.line_id === 'a' ? page : { more: false, edges: [] },
+  );
+  render(view());
+  await user.click(screen.getByRole('button', { name: 'Resume' }));
+  const editor = screen.getByLabelText('Handoff Markdown');
+  fireEvent.change(editor, { target: { value: 'Keep this edit' } });
+  async function refused() {
+    await user.click(copy());
+    const message = screen.getByText(/Could not verify/);
+    expect(message).toBeVisible();
+    expect(message).toHaveTextContent(/save any edits before resetting/i);
+    expect(editor).toHaveValue('Keep this edit');
+    expect(screen.queryByText(/Saturday/)).toBeNull();
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  }
+  for (page of [
+    { more: false },
+    { edges: [] },
+    { more: false, edges: [], vaults: ['other'] },
+    { more: false, edges: Array.from({ length: 51 }, () => edge) },
+    { more: true, cursor: 'next', edges: [] },
+    { more: false, cut: true, edges: [] },
+    new Error('denied'),
+    ...[
+      { ...edge, cut: true },
+      incoming({ ...change, cut: true }, original),
+      incoming({ ...change, vault: 'other' }, original),
+      incoming(change, { ...original, note: 'other.md' }),
+      incoming(change, { ...original, checksum: 'stale' }),
+      incoming(change, { ...original, lines: [2, 2] }),
+      incoming({ ...change, note: 'sources/private.md' }, original),
+      incoming({ ...change, lines: [8, 90] }, original),
+    ].map((item) => ({ more: false, edges: [item] })),
+  ])
+    await refused();
+  expect(client.calls.every(({ args }) => args.note === NOTE)).toBe(true);
+  page = { more: false, edges: [edge] };
+  for (answer of [
+    new Error('gone'),
+    { ...line, truncated: true },
+    { ...line, vaults: [] },
+    {
+      ...line,
+      lines: [
+        obsLine({
+          loc: change,
+          category: 'supersedes',
+          pointers: [{ type: 'supersedes', target: 'Launch', line_id: 'a', resolved: true }],
+        }),
+      ],
+    },
+    { ...line, cut: true },
+    { ...line, loc: { ...change, checksum: 'moved' } },
+    { ...line, lines: [] },
+    correction(change, 'b', 'Saturday', { from: '2026-01-01' }),
+    correction(change, 'a', 'Saturday', { from: '2026-02-30' }),
+  ])
+    await refused();
+  answer = line;
+  await user.click(copy());
+  expect(screen.getByRole('alert')).toHaveTextContent(/Saturday/);
+  page = new Error('unavailable');
+  await user.click(confirm());
+  expect(screen.getByText(/Could not verify/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it.each(['viewer', 'project', 'revocation'])(
+  'stops a pending links walk on %s change',
+  async (reason) => {
+    const user = userEvent.setup();
+    await navigator.clipboard.writeText('untouched');
+    let finish!: (value: unknown) => void;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const { client, view } = projectClient(() => pending);
+    const call = vi.spyOn(client, 'call');
+    const { rerender } = render(view());
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    await user.click(copy());
+    expect(client.calls.at(-1)?.tool).toBe('links');
+    const signal = call.mock.calls.at(-1)?.[2]?.signal;
+    if (reason === 'viewer')
+      rerender(view({ ...reader, caller: { ...reader.caller, actor: 'person:bob' } }));
+    if (reason === 'project') rerender(view(reader, 'other.md'));
+    if (reason === 'revocation') client.session = () => Promise.resolve(SESSION);
+    await act(async () => {
+      finish({ more: false, edges: reason === 'revocation' ? [] : [incoming(change, original)] });
+      await pending;
+    });
+    if (reason === 'revocation') expect(screen.getByText(/Could not verify/)).toBeVisible();
+    else {
+      expect(signal?.aborted).toBe(true);
+      expect(client.calls).toHaveLength(2);
+    }
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  },
+);
+
+it('stops an unbounded chain without offering a partial confirmation', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const at = (n: number) => (n === 0 ? original : noteLoc(n, 'c' + String(n), VAULT, 'changes.md'));
+  const { client, view } = projectClient((tool, args) => {
+    if (tool === 'links') {
+      const n = args.line_id === 'a' ? 0 : Number(String(args.line_id).slice(1));
+      return { more: false, edges: [incoming(at(n + 1), at(n))] };
+    }
+    const [n] = args.lines as [number, number];
+    return correction(at(n), at(n - 1).line_id ?? '', 'Next plan', { from: '2026-06-22' });
+  });
+  render(view());
+  await user.click(screen.getByRole('button', { name: 'Resume' }));
+  fireEvent.change(screen.getByLabelText('Limit to text (optional)'), {
+    target: { value: 'Friday' },
+  });
+  await user.click(copy());
+  expect(client.calls.filter(({ tool }) => tool === 'links')).toHaveLength(64);
+  expect(screen.getByText(/Could not verify/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
 });

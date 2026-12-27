@@ -17,6 +17,7 @@ from memory import Session
 
 BINARY = Path(os.environ.get("EXOGRAPH_BINARY", "rattle/rust/target/debug/exograph")).resolve()
 FILE = "src/map.py"
+DEPENDENT = "src/render.py"
 OTHER = "example.test/lantern/other"
 EXPECTED = {"direct.md", "current.md", "consumer.md", "reviewed.md", "rename.md"}
 
@@ -48,7 +49,8 @@ class Brief(unittest.TestCase):
         h.git("mv", "src/interim.py", FILE)
         (cls.repo / "README.md").write_text("# Updated Atlas\n")
         (cls.repo / "icon.bin").write_bytes(b"\0\1")
-        h.git("add", "README.md", "icon.bin")
+        (cls.repo / DEPENDENT).write_text("from .map import repo_markers\n")
+        h.git("add", "README.md", "icon.bin", DEPENDENT)
         h.git("commit", "-qm", "Rename overview")
         cls.base = cls.rev()
         shutil.copytree(cls.repo, base / "other")
@@ -67,6 +69,7 @@ class Brief(unittest.TestCase):
             "old": old,
             "current": f"- [supersedes] Use blue replaces [[old.md#^{line_id(old)}]] as rule #stated (2021-01-01)",
             "consumer": "- [decision] Count markers in [[Direct]] #stated (2020-01-01)",
+            "render": f"- [rule] Draw labels code://{PROJECT}/{DEPENDENT}@{cls.base} #stated (2020-01-01)",
             "reviewed": reviewed,
             "reviews/code-links": f"- [linked] [[reviewed.md#^{line_id(reviewed)}]] is about {pin} #stated (2022-01-01)",
             "rename": f"- [rule] Sort names code://{PROJECT}/src/overview.py#L1@{cls.old} #stated (2020-01-01)",
@@ -103,10 +106,242 @@ class Brief(unittest.TestCase):
         self.assertEqual(done.returncode != 0, error, done.stderr)
         self.assertNotIn("Private only", done.stdout + done.stderr)
         self.assertNotIn("PATCH_BODY", done.stdout + done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
         if error:
             self.assertFalse(done.stdout)
+            if "--compare" in args and "--diff" in args:
+                self.assertIn("Comparison incomplete", done.stderr)
             return
         return json.loads(done.stdout)
+
+    def compare(self, prior, *args, **kwargs):
+        saved = self.h.base / "before.json"
+        saved.write_text(json.dumps(prior))
+        return self.invoke("--diff", "--compare", saved, *args, **kwargs)
+
+    def test_compare_after_edit(self):
+        prior = self.invoke("--path", FILE, "--path", "README.md", "--limit", "20")
+        current = next(r["loc"] for r in prior["decisions"] if r["loc"]["note"] == "current.md")
+        new = "src/new name.py"
+        self.addCleanup(self.h.sync)
+        source = self.h.root / "vaults" / TEAM / "sources/issue-7.md"
+        correction = source.parents[1] / "correction.md"
+        self.addCleanup(correction.unlink)
+        correction.write_text("# Correction\n\n- [supersedes] Use green replaces "
+                              f"[[current.md#^{current['line_id']}]] as rule #stated (2023-01-01)\n")
+        for path in (source, self.repo / DEPENDENT, self.repo / "icon.bin"):
+            self.addCleanup(path.write_bytes, path.read_bytes())
+            path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        self.h.git("mv", FILE, new)
+        self.addCleanup(self.h.git, "mv", new, FILE)
+        self.h.sync()
+        before = self.h.files()
+        result = self.compare(prior, "--limit", "20")
+        self.assertEqual(before, self.h.files())
+        self.assertNotIn("Other project", str(result))
+        self.assertNotIn("Use blue", str(result))
+        self.assertNotIn("Write a guide", str(result))
+        self.assertFalse(result["gaps"])
+        delta = result.pop("comparison")
+        self.assertEqual(result, self.invoke("--diff", "--limit", "20"))
+        self.assertEqual(delta["new_paths"], ["icon.bin", new, DEPENDENT])
+        self.assertEqual(delta["untouched_paths"], ["README.md"])
+        rows = {r["loc"]["note"]: r for r in result["decisions"]}
+        self.assertEqual(rows.keys(), EXPECTED - {"current.md"} | {"correction.md", "render.md"})
+        self.assertEqual(delta["new_decisions"], [rows[n]["loc"] for n in ("render.md", "correction.md")])
+        self.assertEqual(delta["superseded"], [current])
+        self.assertEqual(delta["changed_evidence"], [{"loc": rows["direct.md"]["loc"], "fields": ["source_versions"]}])
+        self.assertEqual(rows["direct.md"]["source_versions"][0]["vault"], TEAM)
+        self.assertEqual(rows["direct.md"]["source_versions"][0]["note"], "sources/issue-7.md")
+        self.assertEqual(rows["direct.md"]["source_versions"][0]["checksum"],
+                         "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertEqual(rows["correction.md"]["statement"], "Use green")
+        print(f"recheck: {len(rows)} current, {len(delta['new_decisions'])} new, "
+              f"{size(dict(result, comparison=delta))} bytes", flush=True)
+        shutil.rmtree(self.h.root / "index")
+        self.h.sync()
+        self.assertEqual(self.compare(prior, "--limit", "20"), dict(result, comparison=delta))
+        direct = rows["direct.md"]["loc"]
+        correction.write_text(correction.read_text() + "- [supersedes] Limit markers replaces "
+                              f"[[direct.md#^{direct['line_id']}]] as decision #stated (2023-01-01)\n")
+        self.h.sync()
+        again = self.compare(prior, "--limit", "20")
+        self.assertEqual(again["comparison"]["superseded"], [current, direct])
+
+    def test_compare_coverage(self):
+        prior = self.invoke("--path", FILE)
+        self.compare(dict(prior, repo=OTHER), error=True)
+        self.compare(dict(prior, base=self.old), error=True)
+        self.compare(prior, base="missing", error=True)
+        self.compare(dict(prior, decisions=[{}]), error=True)
+        self.compare(dict(prior, paths=["../map.py"]), error=True)
+        self.compare(dict(prior, extra="x" * 65536), error=True)
+        self.compare(None, error=True)
+        self.invoke("--path", FILE, "--compare", "missing", error=True)
+        self.invoke("--diff", "--compare", "missing", error=True)
+        empty = self.compare(prior)
+        self.assertEqual(empty["comparison"]["untouched_paths"], [FILE])
+        self.assertFalse(empty["gaps"])
+        path = self.repo / FILE
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        unchanged = self.compare(prior)["comparison"]
+        self.assertFalse(any(unchanged.values()))
+        legacy = self.invoke("--path", FILE)
+        for row in legacy["decisions"]:
+            del row["source_versions"]
+        self.assertIn("Prior source versions unavailable", self.compare(legacy)["gaps"])
+        self.assertIn("Prior brief incomplete", self.compare(self.invoke("--path", FILE, "--limit", "1"))["gaps"])
+        self.assertIn("Current decisions omitted", self.compare(prior, "--limit", "1")["gaps"])
+        self.addCleanup(self.h.sync)
+        for name in ("sources/issue-7.md", "reviewed.md"):
+            path = self.h.root / "vaults" / TEAM / name
+            self.addCleanup(path.write_bytes, path.read_bytes())
+            path.unlink()
+        self.h.sync()
+        result = self.compare(prior)
+        self.assertIn("Unresolved source citation", result["gaps"])
+        self.assertIn("Prior reference unavailable in current lookup", result["gaps"])
+        self.assertNotIn("Use dots", str(result))
+        self.assertEqual(result["comparison"]["changed_evidence"][0]["fields"], ["sources", "source_versions"])
+        direct = prior["decisions"][0]["loc"]
+        correction = self.h.root / "vaults" / TEAM / "amendment.md"
+        self.addCleanup(correction.unlink)
+        correction.write_text("# Amendment\n\n- [supersedes] Hide archived replaces "
+                              f"[[direct.md#^{direct['line_id']}]] as decision #stated (2023-01-01)\n")
+        self.h.sync()
+        result = self.compare(prior)
+        self.assertIn(direct, result["comparison"]["superseded"])
+        self.assertIn("Unresolved source citation", result["gaps"])
+
+    def test_compare_current_access_only(self):
+        prior = json.loads(subprocess.check_output(
+            [sys.executable, HERE / "brief.py", "--config", self.h.base / "helper.json",
+             "--repo", PROJECT, "--base", "HEAD", "--path", FILE, "--limit", "20"], cwd=self.repo))
+        self.assertIn("hidden.md", str(prior))
+        path = self.repo / FILE
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        result = self.compare(prior)
+        self.assertIn("Prior reference unavailable in current lookup", result["gaps"])
+        self.assertNotIn("hidden.md", str(result))
+        self.assertFalse(result["comparison"]["new_decisions"])
+
+    def test_compare_byte_limit_keeps_only_displayed_citations(self):
+        path = self.repo / FILE
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        prior = self.invoke("--path", "planned")
+        prior["no_visible_pin"] = []
+        # Synthetic untouched paths take up most of the comparison's byte budget.
+        prior["paths"] = [("x" * 194 + "/") * 10 + str(i) for i in range(32)]
+        result = self.compare(prior)
+        self.assertLessEqual(size(result) + 1, 65536)
+        self.assertIn("Current decisions omitted", result["gaps"])
+        self.assertTrue(result["decisions"])
+        self.assertEqual(result["comparison"]["new_decisions"], [r["loc"] for r in result["decisions"]])
+        path.write_bytes(path.read_bytes().removesuffix(b"# PATCH_BODY\n"))
+        prior["paths"][-1] = FILE
+        result = self.compare(prior)
+        delta = result["comparison"]
+        self.assertLessEqual(size(result) + 1, 65536)
+        self.assertIn("Untouched decisions omitted", result["gaps"])
+        self.assertTrue(delta["untouched_decisions"])
+        self.assertEqual(delta["new_decisions"], [r["loc"] for r in delta["untouched_decisions"]])
+
+    def test_compare_moved_and_repeated_lines(self):
+        self.addCleanup(self.h.sync)
+        note = self.h.root / "vaults" / TEAM / "render.md"
+        self.addCleanup(note.write_bytes, note.read_bytes())
+        path = self.repo / DEPENDENT
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        prior = self.invoke("--path", DEPENDENT)
+        note.write_text("\n" + note.read_text())
+        self.h.sync()
+        result = self.compare(prior)
+        self.assertEqual(result["comparison"]["changed_evidence"][0]["fields"], ["loc", "via"])
+        self.assertFalse(result["comparison"]["new_decisions"])
+        moved = self.invoke("--path", DEPENDENT)
+        single = note.read_bytes()
+        note.write_text(note.read_text() + note.read_text().splitlines()[-1] + "\n")
+        self.h.sync()
+        repeated = self.invoke("--path", DEPENDENT)
+        self.assertEqual(len(repeated["decisions"]), 2)
+        self.assertFalse(any(self.compare(repeated)["comparison"].values()))
+        with self.subTest("added copy"):
+            delta = self.compare(moved)["comparison"]
+            self.assertEqual(delta["new_decisions"], [repeated["decisions"][1]["loc"]])
+            self.assertFalse(delta["changed_evidence"])
+        with self.subTest("added copy before the exact match"):
+            note.write_bytes(single[1:] + single.splitlines()[-1] + b"\n")
+            self.h.sync()
+            delta = self.compare(moved)["comparison"]
+            self.assertEqual([loc["lines"] for loc in delta["new_decisions"]], [[3, 3]])
+            self.assertFalse(delta["changed_evidence"])
+        with self.subTest("removed copy"):
+            note.write_bytes(single)
+            self.h.sync()
+            self.assertIn("Prior reference unavailable in current lookup", self.compare(repeated)["gaps"])
+
+    def test_compare_missing_reference_on_untouched_path(self):
+        prior = self.invoke("--path", FILE, "--path", "README.md", "--limit", "20")
+        self.addCleanup(self.h.sync)
+        path = self.repo / FILE
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        self.assertFalse(self.compare(prior)["gaps"])
+        note = self.h.root / "vaults" / TEAM / "unrelated.md"
+        self.addCleanup(note.write_bytes, note.read_bytes())
+        note.unlink()
+        self.h.sync()
+        result = self.compare(prior)
+        self.assertIn("Prior reference unavailable in current lookup", result["gaps"])
+        self.assertEqual(result["comparison"]["untouched_paths"], ["README.md"])
+        self.assertEqual(result["decisions"], self.invoke("--diff")["decisions"])
+        self.assertNotIn("unrelated.md", str(result))
+
+    def test_compare_changes_on_untouched_paths(self):
+        prior = self.invoke("--path", FILE, "--path", DEPENDENT, "--path", "planned.py", "--limit", "20")
+        self.addCleanup(self.h.sync)
+        path = self.repo / DEPENDENT
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        source = self.h.root / "vaults" / TEAM / "sources/issue-7.md"
+        self.addCleanup(source.write_bytes, source.read_bytes())
+        source.write_text(source.read_text() + "m2 Updated guidance\n")
+        rule = self.h.root / "vaults" / TEAM / "new.md"
+        self.addCleanup(rule.unlink)
+        rule.write_text(f"# New\n\n- [rule] Label pins code://{PROJECT}/{FILE}@{self.base} #stated (2021-01-01)\n"
+                        f"- [rule] Keep legend code://{PROJECT}/planned.py@{self.base} #stated (2021-01-01)\n")
+        self.h.sync()
+        result = self.compare(prior, "--limit", "20")
+        self.assertEqual(result["decisions"], self.invoke("--diff")["decisions"])
+        fresh = self.invoke("--path", FILE, "--path", "planned.py", "--limit", "20")
+        expected = [row for row in fresh["decisions"] if row["loc"]["note"] in ("new.md", "direct.md")]
+        self.assertEqual(len(expected), 3)
+        delta = result["comparison"]
+        self.assertEqual(delta["new_decisions"], [r["loc"] for r in expected if r["loc"]["note"] == "new.md"])
+        self.assertEqual(delta["changed_evidence"], [{"loc": expected[0]["loc"], "fields": ["source_versions"]}])
+        self.assertEqual(delta["untouched_decisions"], expected)
+        limited = self.compare(prior, "--limit", "1")
+        self.assertIn("Untouched decisions omitted", limited["gaps"])
+        self.assertEqual(limited["comparison"]["untouched_decisions"], expected[:1])
+        self.assertFalse(limited["comparison"]["new_decisions"])
+
+    def test_compare_edited_rule_without_git_changes(self):
+        prior = self.invoke("--path", DEPENDENT)
+        self.addCleanup(self.h.sync)
+        note = self.h.root / "vaults" / TEAM / "render.md"
+        self.addCleanup(note.write_bytes, note.read_bytes())
+        note.write_text(note.read_text().replace("Draw labels", "Draw icons"))
+        self.h.sync()
+        result = self.compare(prior)
+        self.assertEqual(result["decisions"], [])
+        fresh = self.invoke("--path", DEPENDENT)
+        self.assertEqual(result["comparison"]["new_decisions"], [fresh["decisions"][0]["loc"]])
+        self.assertEqual(result["comparison"]["untouched_decisions"], fresh["decisions"])
+        self.assertNotIn("Draw labels", str(result))
 
     def test_first_five(self):
         # One path, same identity. Score unique relevant note names in the first five rows.

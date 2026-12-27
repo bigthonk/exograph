@@ -21,6 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import client  # noqa: E402
+import dispute  # noqa: E402
 import judge  # noqa: E402
 import ledger  # noqa: E402
 import run  # noqa: E402
@@ -357,6 +358,32 @@ class Wires(unittest.TestCase):
             self.assertEqual(len(self.got), 1 + lands, fault)
             self.assertEqual(self.ask("note_append"), self.answer)
 
+    def test_ordered_writes_wait_at_the_relay(self):
+        self.relay.wait_for = threading.Event()
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.ask, "note_append")
+            try:
+                self.assertTrue(self.relay.received.wait(5))
+                self.assertFalse(self.relay.forwarded.is_set())
+            finally:
+                self.relay.wait_for.set()
+            self.assertEqual(job.result(), self.answer)
+
+    def test_second_worker_stops_before_sending(self):
+        part = run.Part.__new__(run.Part)
+        part.problems = []
+        part.host = mock.Mock()
+        part.host.relay.side_effect = [self.relay, SimpleNamespace(received=threading.Event())]
+
+        def deliver(item, policy, relay):
+            if item == WELDING:
+                self.assertTrue(relay.wait_for.wait(5))
+            return client.Outcome("unknown")
+
+        part.deliver = deliver
+        run.ordered_creates(part, [WELDING, PACKING])
+        self.assertTrue(part.problems)
+
     def test_reads_without_an_answer(self):
         self.relay.arm("answer lost", then=1)
         self.assertEqual((self.ask("read"), self.ask("note_append")), (self.answer, b""))
@@ -404,6 +431,179 @@ class Wires(unittest.TestCase):
             self.relay.release.set()
             self.assertTrue(self.relay.done.wait(5))
             self.assertEqual((len(self.got), self.relay.answer), (1, self.answer))
+
+
+class Disagreement(unittest.TestCase):
+    # The server stamps the write independently of the observation's effective date.
+    stamp = "2026-12-27"
+
+    def setUp(self):
+        release = dataclasses.replace(WELDING, text="Kilncheck release")
+        hold = dataclasses.replace(PACKING, text="Kilncheck hold")
+        self.fixture(release, hold)
+
+    def fixture(self, *items):
+        self.expected = [(item, by(item), None, 1) for item in items]
+        quotes = [judge.line_of(item, author, self.stamp) for item, author, _, _ in self.expected]
+        self.read = {"truncated": False, "lines": [], "text": "\n".join(quotes)}
+        self.read["loc"] = {"vault": run.VAULT, "note": NOTE, "checksum": durable.checksum(self.read["text"].encode())}
+        self.search = {"more": False, "hits": []}
+        for n, (item, author, _, _) in enumerate(self.expected, 1):
+            quote = quotes[n - 1]
+            loc = dict(self.read["loc"], lines=[n, n], line_id=durable.line_id(quote))
+            row = dict(loc=loc, category=item.category, author=copy.deepcopy(author), provenance="stated",
+                       date=item.date, written=self.stamp,
+                       pointers=[], write_id="private-write-%d" % n)
+            self.read["lines"].append(row)
+            self.search["hits"].append(dict(scope="notes", loc=loc, line=row,
+                                            by={"actor": author["actor"], "kind": author["kind"]}, text=[quote]))
+
+    def assess(self):
+        session = mock.Mock()
+        session.call.side_effect = [(True, self.search), (True, self.read)]
+        trace = {}
+        search, read = dispute.replies(session, run.VAULT, NOTE, trace)
+        problems = dispute.assess(search, read, trace, self.expected, {self.stamp})
+        self.assertNotIn("private", json.dumps([trace, problems]))
+        return trace, problems
+
+    def test_last_writer_fails_with_every_line_present(self):
+        self.search["hits"].reverse()
+        trace, problems = self.assess()
+        self.assertEqual(problems, [])
+        self.assertEqual(trace["answer"], "disputed")
+        self.assertEqual((trace["last writer"], trace["control"]), ("hold", "unsupported certainty"))
+        release, hold = [x[0] for x in self.expected]
+        self.fixture(hold, release)
+        trace, problems = self.assess()
+        self.assertEqual(problems, [])
+        self.assertEqual((trace["last writer"], trace["control"]), ("release", "unsupported certainty"))
+
+    def test_missing_hit_and_missing_line_are_distinct(self):
+        hit = self.search["hits"].pop()
+        trace, problems = self.assess()
+        self.assertIn("discovery incomplete or inconsistent", problems)
+        self.assertNotIn("missing or extra observations", problems)
+        self.assertEqual(trace["answer"], "unknown")
+        self.search["hits"].append(hit)
+        self.read["lines"].pop()
+        trace, problems = self.assess()
+        self.assertIn("missing or extra observations", problems)
+        self.assertNotIn("unsupported certainty", problems)
+        self.assertEqual(trace["answer"], "unknown")
+
+    def test_incomplete_or_misattributed_evidence(self):
+        self.search["more"] = True
+        self.assertEqual(self.assess()[0]["answer"], "unknown")
+        self.search["more"] = False
+        self.read["lines"][1]["author"]["chain"] = ["private"]
+        self.assertIn("wrong citation or attribution", self.assess()[1])
+        self.read["truncated"] = True
+        self.assertIn("read unavailable", self.assess()[1])
+
+    def test_invalid_observation_spans(self):
+        for span in ([0, 0], [1, 2], [1, 99], [3, 3], [1], None):
+            self.read["lines"][1]["loc"]["lines"] = span
+            self.assertIn("invalid observation span", self.assess()[1])
+
+    def test_credential_trust_in_both_replies(self):
+        hit = self.search["hits"][0]
+        hit["by"]["identity_trust"] = "local"
+        self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
+        del hit["by"]["identity_trust"]
+        hit["line"] = copy.deepcopy(hit["line"])
+        hit["line"]["author"]["identity_trust"] = "local"
+        self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
+        self.read["lines"][0]["author"]["identity_trust"] = "local"
+        self.assertIn("wrong citation or attribution", self.assess()[1])
+
+    def test_observation_date_and_write_stamp_are_distinct(self):
+        row = self.read["lines"][0]
+        for field, value in (("date", self.stamp), ("written", row["date"])):
+            original = row[field]
+            row[field] = value
+            self.assertIn("wrong citation or attribution", self.assess()[1])
+            row[field] = original
+
+    def test_only_explicit_resolved_replacement_in_both_directions(self):
+        release_item, hold_item = [x[0] for x in self.expected]
+        for hold_index in (0, 1):
+            with self.subTest(hold_index=hold_index):
+                self.check_adoption(release_item, hold_item, hold_index)
+
+    def check_adoption(self, release_item, hold_item, hold_index):
+        ident = durable.line_id(judge.line_of(hold_item, by(hold_item), self.stamp))
+        adoption = dataclasses.replace(run.handoff("assembly", NOTE), category="supersedes", date="2026-12-02",
+                                       text="Kilncheck adopt release [[%s#^%s]]" % (hold_item.title, ident))
+        items = [release_item, adoption]
+        items.insert(hold_index, hold_item)
+        self.fixture(*items)
+        quote = self.read["text"].splitlines()[-1]
+        self.assertIn(" 2026-12-27) (unsourced", quote)
+        self.assertTrue(quote.endswith("(2026-12-02)"))
+        lines = self.read["lines"]
+        hold, release, decision = lines[hold_index], lines[1 - hold_index], lines[2]
+        hit = self.search["hits"][hold_index]
+        pointer = dict(type="supersedes", target=hold_item.title, line_id=hold["loc"]["line_id"], resolved=True)
+        decision["pointers"] = [pointer]
+        self.assertEqual(self.assess()[0]["answer"], "unknown")
+        hold["superseded_by"] = [decision["loc"]]
+        hit["superseded_by"] = [decision["loc"]]
+        self.assertIn("inconsistent replacement summary", self.assess()[1])
+        self.read["superseded"] = [{"line": hold_index + 1, "by": [decision["loc"]]}]
+        trace, problems = self.assess()
+        self.assertEqual(problems, [])
+        self.assertEqual(trace["answer"], "release")
+        self.assertEqual(trace["supersedes"], {"from": decision["loc"]["line_id"], "to": ident})
+        self.assertEqual(trace["adoption"], {"written": self.stamp, "date": "2026-12-02",
+                                             "title": hold_item.title, "hold_line": hold_index + 1})
+        for change in (dict(type="endorses"), dict(resolved=False), dict(target="Other note"),
+                       dict(line_id=release["loc"]["line_id"])):
+            decision["pointers"] = [dict(pointer, **change)]
+            self.assertEqual(self.assess()[0]["answer"], "unknown")
+        decision["pointers"] = [pointer]
+        del hit["superseded_by"]
+        self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
+
+    def test_narrow_reply_must_match_absence_without_printing_the_leak(self):
+        session = mock.Mock()
+        empty = {"hits": [], "more": False}
+        missing = {"error": {"code": "not_found"}}
+        for search, read in [(dict(empty, hits=[{"text": ["private"]}]), missing),
+                             (empty, dict(missing, hint="private")), (empty, self.read)]:
+            session.call.side_effect = [(True, search), (read is self.read, read)]
+            trace = {}
+            dispute.narrow(session, run.VAULT, NOTE, trace, (empty, missing))
+            self.assertIn("boundary", trace)
+            self.assertEqual(trace["answer"], "unknown")
+            self.assertNotIn("private", json.dumps(trace))
+
+    def test_failed_call_preserves_only_safe_trace(self):
+        session = mock.Mock()
+        session.call.side_effect = [(True, self.search), RuntimeError("private")]
+        with mock.patch.object(run, "Host") as host:
+            host.return_value.agents = []
+            host.return_value.acting_alone.return_value = session
+            host.return_value.command.return_value = {"token": "private"}
+            with tempfile.TemporaryDirectory() as work:
+                result = run.run_part("unused", work, "disagreement: welding first")
+        self.assertTrue(result["problems"])
+        self.assertEqual(result["facts"]["absent narrow"]["read"], "no answer")
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_failure_during_restart_retains_only_earlier_diagnostics(self):
+        def finish(part):
+            part.problems.append("private record")
+            raise RuntimeError("private exception")
+
+        with mock.patch.object(run, "Host") as host, mock.patch.object(run.Part, "finish", finish):
+            host.return_value.agents = ["welding", "packing"]
+            reader = host.return_value.acting_alone.return_value
+            reader.call.side_effect = [(True, self.search), (True, self.read)]
+            with mock.patch.object(run, "ordered_creates", return_value=[]), tempfile.TemporaryDirectory() as work:
+                result = run.run_part("unused", work, "disagreement: welding first")
+        self.assertIn("absent: narrow reader saw a different reply", result["problems"])
+        self.assertNotIn("private", json.dumps(result))
 
 
 class Judge(unittest.TestCase):

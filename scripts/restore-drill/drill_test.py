@@ -35,9 +35,11 @@ class Drill(unittest.TestCase):
         cls.binary = binary
         cls.original = work / "original"
         upstream = work / "upstream"
-        _, shared, anchor, _ = fixture.seed(binary, cls.original, upstream)
+        _, shared, anchor, head = fixture.seed(binary, cls.original, upstream)
+        fixture.endorse(binary, cls.original, shared)
         fixture.sync(binary, cls.original)
-        answers = fixture.observe(binary, cls.original, anchor)
+        current = anchor.split("@")[0] + "@" + head
+        answers = fixture.observe(binary, cls.original, anchor, current)
         shutil.rmtree(upstream)
         line, = answers["shared"]["lines"]
         fixture.expect(line["write_id"], shared["write_id"], "baseline write")

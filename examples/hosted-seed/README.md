@@ -2,8 +2,10 @@
 
 You kept engineering decisions in a private Exograph, and now a team shares a hosted one.
 This carries over the lines you name, one by one or a note at a time, and nothing else. You
-first see the exact lines, and which of them need a look. Nothing is sent until somebody
-approves the manifest by its digest.
+first see the exact lines, and which of them need a look. With `--bind`, approve the
+**private record digest** and keep the local memory available so apply can check for
+corrections. To transfer a [snapshot without that check](#applying-a-snapshot-without-the-private-memory),
+omit `--bind` and approve the **manifest digest**.
 
 **This is a local prototype** on invented data. It copies: your own notes are only read, and
 stay as they are.
@@ -17,9 +19,12 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/hosted-seed/demo.py
 ```
 
-It makes an [invented private memory](fixture/home) and an empty hosted one in a temporary
-folder, plays every step below, and ends with `PASS`. It needs no account, and no network
-beyond this machine.
+The demo makes an [invented private memory](fixture/home) and a hosted one in a temporary
+folder. It plans with `--bind` and keeps the private memory available for the whole run.
+It checks the destination, applies twice with the same **private record digest**, verifies
+all six lines as a teammate using the **manifest digest**, then restores the hosted vault
+from a copy. The second apply writes nothing. A successful run
+ends with `PASS`. It needs no account and no network beyond this machine.
 
 ## 1. Choose
 
@@ -103,28 +108,75 @@ exception: that rest can hold back a line you chose, by objecting to it, by repl
 having a name that the line uses.
 
 What `plan.py` prints is for you alone. It quotes your lines, and names what held one back.
+In both modes the planner uses local `status` to limit its check for private names to the
+caller's readable vaults. That check reads file names and the first 64 KiB of Markdown files
+on disk. The selected observations and their review links come from `read` and `links`.
 
-## 3. Approve and apply
+## 3. Approve and apply with a fresh local check
 
-On the server's host, make a copy first: [Undo](#undo) needs it. Then look at the hosted side,
-which writes nothing either:
+After settling the selection, make two new files on the machine with the private memory.
+Keep them outside the vaults.
+
+```sh
+python3 examples/hosted-seed/plan.py --root <your root> --as person:<you> selection.toml \
+  --out manifest.json --bind private.json
+```
+
+The **manifest** is the same file as before. The team can review it and confirm its digest.
+**Keep the record and its digest private.** The record includes selected paths, line ids,
+findings and hashes that could test guesses about private material. Its digest covers the
+manifest digest too. Both files are created with owner-only permissions.
+
+Make a copy on the server's host first, as in [Undo](#undo). From the local machine, check
+the record and look at the destination without writing.
 
 ```sh
 python3 examples/hosted-seed/apply.py manifest.json --url https://memory.example.org/mcp \
-  --token env:SEED_TOKEN
+  --token env:SEED_TOKEN --bind private.json --selection selection.toml \
+  --root <your root> --as person:<you>
 ```
 
-It says who the lines will be from, and how many are new. Whoever answers for the shared vault
-reads the manifest, and gives its digest back:
+It says who the lines will be from and how many are new. After reviewing the plan and
+confirming approval of that manifest, give the **private record digest** back locally.
+Use the same `--for` and `--binary` as when planning if you gave them.
 
 ```sh
 python3 examples/hosted-seed/apply.py manifest.json --url https://memory.example.org/mcp \
-  --token env:SEED_TOKEN --approve sha256:<digest>
+  --token env:SEED_TOKEN --bind private.json --selection selection.toml \
+  --root <your root> --as person:<you> --approve sha256:<record digest>
 ```
+
+Each run starts a fresh local session **before contacting the host**. It repeats the plan,
+checks the root, caller, readable vaults and exact selection file, and follows linked
+replacements, objections and endorsements in both directions, including reviews in other
+notes. Even a second objection to a line you accepted as disputed changes the record.
+An unrelated edit that changes none of these or the plan can pass.
+
+If the check stops, look at the first difference it names locally. For example,
+`projects/queue.md line 86e6638ededa: linked reviews changed` means to inspect that line's
+`read` and `links`. No correction is substituted automatically. Plan to **new files** and
+review and approve again, even if the manifest digest stayed the same. Missing or
+inaccessible evidence or an incomplete answer cannot establish that there are no corrections.
+Local `status` counts skipped files across **all vaults the caller can read**. Even one
+skipped file in another readable vault stops the check. Restore access and retry.
+
+**After an interruption**, use the identical bound command. It rechecks even the lines
+already written. If the check fails, earlier batches stay on the host and the last attempted
+write may have landed. Inspect those notes before approving a new plan. A changed line
+gets another import key and can land alongside the old one. Use [Undo](#undo) or explicitly
+supersede the old hosted line as appropriate.
+
+### Applying a snapshot without the private memory
+
+The original workflow still works. Omit `--bind` at planning, give apply only the manifest,
+`--url` and `--token`, then add `--approve sha256:<manifest digest>` to write.
+This checks **no local evidence**. Use it only when deliberately transferring a snapshot.
+The host cannot enforce which workflow you used.
+
+### What both workflows check
 
 - **It writes only the manifest that was approved.** One that was edited is refused; plan again.
   The digest says what was approved, and not by whom: anybody who has the file can compute it.
-- **It never opens your memory.** The manifest is all it reads.
 - **The importer is the author.** Every line is stamped with the identity of the credential, as
   any line is. Who wrote it first is said in its text:
 
@@ -146,6 +198,58 @@ python3 examples/hosted-seed/apply.py manifest.json --url https://memory.example
 `--token` takes `env:NAME` or `file:PATH`, never the token. `--url` is https, or http on this
 machine. `--ca-file` names other authorities to trust, and `--timeout` the seconds for one request.
 The exit status is 0 when all is written, 1 when it stopped, and 2 when the input could not be used.
+
+## 4. Check what a teammate can read (optional)
+
+After either kind of apply, run a separate check with the receiver's credential.
+Use the **Digest of the manifest** printed by the approved plan, even if you
+approved the private record for the write. Keep that record and its digest private.
+Run this where you can hold the manifest and are authorised to use this credential.
+The manifest itself contains the selected words. Do not give it to someone to
+find out whether they should see them.
+
+```sh
+python3 examples/hosted-seed/verify.py manifest.json --digest "$MANIFEST_DIGEST" \
+  --url https://memory.example.org/mcp --token env:RECEIVER_TOKEN \
+  --importer person:dana --receiver agent:builder-one
+```
+
+Use the importer shown by apply and the intended receiver's full identity.
+Quote delegated chains such as `'person:dana > agent:builder-one'`. The final
+actors must differ. The check opens a fresh session using only the receiver's
+token, confirms the organisation, credential chain and readable vault in
+`status`, and uses only `read` and `links` after that. It needs no private
+memory or write access. The connection options work as for apply.
+
+Each row names the note and line by position in the manifest, counting from
+one. For example, `2.1 changed (superseded)` means a correction replaced the
+first selected line of the second note. The report omits paths, keys, text,
+credentials and server messages. It reveals the shape of the selection and
+the results, so keep it with the manifest.
+
+- **retained** means a single matching observation with the expected importer
+  and exact approved wording, attribution, dates, tags and citations. Cited
+  sources and linked notes must resolve and open at the linked revision.
+  Pinned code must open without reported drift.
+- **changed** means a conflicting or duplicate import marker, a visible
+  replacement or objection, or code reported changed or gone.
+- **unverified** means there is no proof either way. A missing marker,
+  different writer, inaccessible vault, unresolved dependency, incomplete
+  answer or failed request cannot establish a match. Even one skipped file
+  in any readable vault could hide a correction.
+
+Exit 0 means every entry was retained, 1 means at least one changed or
+remains unverified, and 2 means unusable input. A failed check says nothing
+about whether a write landed. Inspect changes or restore access and retry
+**verify only**. It never sends a line or changes permissions.
+
+This checks the selected observations, not whole notes or whether a decision
+is in force today. A link checks reachability. Selected lines in a linked
+note get their own rows. The manifest has no source bytes or source checksums,
+so the check cannot compare documents or confirm a passage supports the claim.
+It opens the first line of each dependency to check access. It sees only
+resolved reviews available to that identity, with no lock across requests.
+An absent or hidden review and a change after the check can go unnoticed.
 
 ## Undo
 
@@ -178,9 +282,11 @@ teammates or their agents have read by then cannot be taken back.
   repositories in your config are fetched as in any session. The notes are not touched.
 - A chat is known by its folder, such as `chats/` or `transcripts/`, or by the `type` in its
   frontmatter. Under another name it is not noticed.
-- The manifest is as old as the plan. If you corrected a line since, plan again and compare
-  the digests.
-- A changed line is another line. Planned and applied again, it is added beside the first.
+- The local check sees only resolved review links visible to the caller. An unlinked
+  correction in prose or a pointer that never resolved can go unnoticed. Cited source
+  documents are checked for availability as in planning. Their contents are not compared.
+- There is no lock across the two memories. Keep the source still from the start of the
+  check through the last write. A correction during that interval may only surface on retry.
 - Names of people in a line are not looked for.
 
 ## Checks
@@ -192,4 +298,6 @@ python3 examples/hosted-seed/test_hosted_seed.py
 These run against the portable build, on temporary roots with invented notes. They compare every
 byte and time of the private vaults before and after, change what was left out and expect the same
 manifest, look for private words and hashes in the manifest and in all files of the hosted root,
-its git objects included, and lose a write before and after it lands. CI does not run them.
+its git objects included, and lose a write before and after it lands. They also
+check the same import as a teammate and an outsider before and after a hosted
+correction, and repeat the check after rebuilding the index. CI does not run them.

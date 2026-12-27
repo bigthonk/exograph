@@ -31,19 +31,28 @@ NOTES = {
         report("alex", "Notice", "Digest", "Scout", "Paper", "Visit"),
         report("alex", "Loop", "Missing", "Visit"),
     ])),
+    "corrections": ("Corrections",
+                    "- [withdrawal] City Lifts withdraws the notice. #stated "
+                    "(by:alex 2026-03-22) src:[[Notice]] (2026-03-22)"),
+    "field": ("Field updates", "\n".join([
+        "- [status] Priya also checked the stairs. #stated "
+        "(by:alex 2026-03-21) src:[[Visit]] (2026-03-21)",
+        "- [withdrawal] Correction from Priya. She visited a different lift. #stated "
+        "(by:alex 2026-03-25) src:[[Visit]] (2026-03-20)",
+    ])),
 }
 
 
 def record(binary, root):
     (root / "exograph.toml").write_text(
-        'schema = 2\norganisation = "city"\n[people.alex]\n', encoding="utf-8")
+        'schema = 2\norganisation = "city"\n[people.alex]\n[people.bob]\n', encoding="utf-8")
     org = root / "vaults/org"
     (org / "sources").mkdir(parents=True)
     for name, (title, text) in NOTES.items():
         (org / (name + ".md")).write_bytes(f"# {title}\n\n{text}\n".encode())
     subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True,
                    stdout=subprocess.DEVNULL)
-    return capture_notes(binary, root, "person:alex", NOTES)
+    return capture_notes(binary, root, "person:alex", NOTES, incoming=True)
 
 
 def garden(binary, root):
@@ -52,7 +61,7 @@ def garden(binary, root):
     return capture_notes(binary, root, "person:bob", ["watering", "sources/walk"])
 
 
-def capture_notes(binary, root, reader, names):
+def capture_notes(binary, root, reader, names, incoming=False):
     rows = []
     with why.connect(binary, root, ["--as", reader]) as server:
         def capture(tool, **args):
@@ -70,6 +79,11 @@ def capture_notes(binary, root, reader, names):
                 for kinds in (["relation", "anchor"], ["evidence"]):
                     capture("links", **target, line_id=obs["loc"]["line_id"], direction="out",
                             depth=1, kind=kinds, limit=50)
+        if incoming:
+            for name in names:
+                if name.startswith("sources/"):
+                    capture("links", vault="org", note=name + ".md", direction="in",
+                            depth=1, kind=["relation"], limit=50)
     return "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows)
 
 

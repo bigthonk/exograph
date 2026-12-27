@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "receipt_ref": "rcpt-retry-fixture-2",
+  "request_id": "inv-retry-fixture-1",
+  "attempt_id": "inv-retry-fixture-1:2",
+  "attempt_number": 2,
+  "previous_ref": "rcpt-retry-fixture-1",
+  "test_id": "retry_after_ack_loss",
+  "test_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "execution": "completed",
+  "evidence_kind": "counts",
+  "request": {
+    "version": 1,
+    "id": "inv-retry-fixture-1",
+    "question": "Does retrying on a fresh checksum after a lost acknowledgement duplicate the decision?",
+    "decision_refs": ["exograph:decision:d1"],
+    "evidence_refs": ["exograph:claim:c1", "exograph:claim:c2", "exograph:observation:e1"],
+    "hypotheses": [
+      "The retry saves the decision a second time.",
+      "The retry leaves one saved decision."
+    ],
+    "test_id": "retry_after_ack_loss",
+    "outcome_rules": {
+      "duplicate_save": "supported",
+      "single_save": "refuted"
+    },
+    "max_attempts": 2
+  },
+  "scope": "team/dock",
+  "counts": [1, 2, 2],
+  "conditions": {
+    "ack_lost": true,
+    "retry_performed": true,
+    "same_checksum_retry": false
+  }
+}

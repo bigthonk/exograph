@@ -26,6 +26,7 @@ import sys
 import time
 import urllib.parse
 
+from decision_probe import CHECKSUM, LINE_ID, verify_decision
 from local_root import CHAINS, PUBLIC_NAME, VAULT, LocalRoot
 from mcp_http import (EVENTS, TOKEN, Client, Endpoint, Failure, ToolError, dig, http_failure,
                       is_service_refusal, not_refused, until, wrong)
@@ -55,8 +56,8 @@ FOLDER = "hosted-smoke/"                    # every note this script writes is u
 WRITE_WAIT = 40         # a write may wait 30 seconds for the root's lock (contract 7.4)
 PAGES = 50              # of 200 notes: how far the look at the disposable vault goes
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
-LINE_ID, CHECKSUM = re.compile(r"[0-9a-f]{12}"), re.compile(r"sha256:[0-9a-f]{64}")
 TEAM_VAULT = re.compile(r"team/[a-z0-9][a-z0-9-]*")
+STATUS_VAULT = re.compile(r"org|(?:person|agent|team)/[a-z0-9][A-Za-z0-9-]*")
 IDENTITY = re.compile(r"(person|agent):[a-z0-9][A-Za-z0-9-]*")
 VERSION = re.compile(r"\d{1,5}\.\d{1,5}\.\d{1,5}(-[a-z]{1,10}(\.\d{1,5})?)?")
 
@@ -86,6 +87,13 @@ def arguments(argv):
         parser.add_argument("--expect-" + name, metavar="CHAIN",
                             help="the identity it must have, such as 'person:ada > agent:smoke-writer'")
     parser.add_argument("--ca-file", help="PEM file of the authorities to trust instead of the system's")
+    parser.add_argument("--reference", nargs=2, metavar=("VAULT", "NOTE"),
+                        help="read this existing note as B, by vault and relative .md path")
+    parser.add_argument("--decision", nargs=3, action="append", metavar=("LINE_ID", "REVIEW_NOTE", "ENDORSEMENT_ID"),
+                        help="check this line of --reference and its required endorsement in the same vault")
+    parser.add_argument("--expect-checksum", help="expected sha256: checksum of --reference")
+    parser.add_argument("--expect-version", help="exact server version in B's authenticated status")
+    parser.add_argument("--expect-actor", help="last identity in B's credential chain")
     parser.add_argument("--allow-writes", action="store_true",
                         help="let A write one synthetic note; needs --disposable-vault")
     parser.add_argument("--disposable-vault", metavar="VAULT",
@@ -99,6 +107,35 @@ def arguments(argv):
         if not (math.isfinite(value) and 0 < value <= most):
             raise misused("--%s is a number of seconds up to %d" % (name.replace("_", "-"), most))
     remote = ("token_a", "token_b", "expect_a", "expect_b", "ca_file", "allow_writes", "disposable_vault")
+    checks = (options.reference, options.expect_checksum, options.expect_version, options.expect_actor)
+    if any(value is not None for value in checks) and (options.url is None or options.allow_writes):
+        raise misused("the reference, checksum, version and actor checks require read-only --url")
+    paths = []
+    if options.decision:
+        if len(options.decision) != 1:
+            raise misused("supply only one --decision")
+        options.decision = options.decision[0]
+        line, review, endorsement = options.decision
+        if not options.reference or not LINE_ID.fullmatch(line) or not LINE_ID.fullmatch(endorsement):
+            raise misused("--decision needs --reference and two line ids of 12 lowercase hex digits")
+        paths.append(review)
+    if options.reference:
+        vault, note = options.reference
+        # The read input schema requires lowercase even though status can list mixed-case names.
+        if not STATUS_VAULT.fullmatch(vault) or vault != vault.lower():
+            raise misused("--reference takes one lowercase vault id")
+        paths.append(note)
+    for path in paths:
+        if (not path.endswith(".md") or "\\" in path or not path.isprintable()
+                or any(not part or part.startswith(".") for part in path.split("/")[:-1])):
+            raise misused("each selected note needs a relative .md path")
+    if options.expect_checksum is not None and (
+            not options.reference or not CHECKSUM.fullmatch(options.expect_checksum)):
+        raise misused("--expect-checksum needs --reference and sha256: followed by 64 lowercase hex digits")
+    if options.expect_actor is not None and not IDENTITY.fullmatch(options.expect_actor):
+        raise misused("--expect-actor takes a person or agent identity")
+    if options.expect_version is not None and not VERSION.fullmatch(options.expect_version):
+        raise misused("--expect-version takes a server version such as 0.2.0")
     if options.url is None:
         if any(getattr(options, name) not in (None, False) for name in remote):
             raise misused("the options for tokens, identities, authorities and writes need --url")
@@ -174,6 +211,10 @@ class Run:
         self.checksum = self.line = self.author = None
         self.root = self.endpoint = self.a = self.b = None
         self.chains, self.vaults = {}, {}
+        self.layers = dict.fromkeys(("transport", "protocol", "credential", "actor", "version",
+                                    "visibility", "revision"), "unknown")
+        if options.decision:
+            self.layers["decision"] = "unknown"
         self.results = []
         self.failed = None              # the exit code of the first failure
         self.closed = 0
@@ -201,7 +242,10 @@ class Run:
         passed = {entry["phase"] for entry in self.results if entry["result"] == "pass"}
         entry = {"phase": name, "result": "pass", "exit_code": None}
         self.results.append(entry)
-        if name in WRITES and not self.writes:
+        reference = name == "read" and self.options.reference is not None
+        if reference:
+            needs = ("hosts", "status", "tools")
+        if name in WRITES and not self.writes and not reference:
             entry["result"] = "skipped"
         elif not passed.issuperset(needs) or name == "cleanup" and not self.to_clean():
             entry["result"] = "not_run"
@@ -226,6 +270,14 @@ class Run:
 
     def fail(self, entry, code, failure):
         entry.update(result="fail", exit_code=code, failure=described(failure))
+        if entry["phase"] == "endpoint" and failure.kind == "transport":
+            self.layers["transport"] = "fail"
+        if entry["phase"] in ("endpoint", "sessions") and failure.kind == "wrong_answer":
+            self.layers["protocol"] = "fail"
+        if failure.reason in ("token_refused", "another_identity", "one_identity"):
+            self.layers["credential"] = "fail"
+        if failure.kind == "decision":
+            self.layers["decision"] = "fail"
         if self.failed is None or code == INTERRUPTED:
             self.failed = code
 
@@ -237,9 +289,12 @@ class Run:
             word = "fail"
         else:
             word = "pass" if self.writes else "pass_read_only"
-        return {"schema": SCHEMA, "run": self.id, "target": "local" if self.local else "remote",
-                "mode": "read-write" if self.writes else "read-only", "verdict": word,
-                "exit_code": self.failed or 0, "phases": self.results, "cleanup": self.plan()}
+        verdict = {"schema": SCHEMA, "run": self.id, "target": "local" if self.local else "remote",
+                   "mode": "read-write" if self.writes else "read-only", "verdict": word,
+                   "exit_code": self.failed or 0, "phases": self.results, "cleanup": self.plan()}
+        if not self.writes:
+            verdict["layers"] = self.layers
+        return verdict
 
     # ---- the phases ----
 
@@ -259,6 +314,7 @@ class Run:
     def check_endpoint(self):
         # The tokens are sent only to an endpoint that has shown it is Exograph.
         with self.endpoint.post(PING, self.options.timeout) as answer:
+            self.layers["transport"] = "pass"
             if is_service_refusal(answer):
                 return {"without_token": 401, "tls": self.endpoint.tls is not None}
             if answer.status == 200:
@@ -310,6 +366,7 @@ class Run:
                                         version=self.b.version) as answer:
             if answer.status != 404:
                 raise not_refused(answer, "session_not_bound", "B's token was not refused in A's session")
+        self.layers["protocol"] = "pass"
         return {"opened": 2, "protocol": self.a.version, "bound_to_credential": True}
 
     def check_streaming(self):
@@ -353,23 +410,45 @@ class Run:
                 expected = self.expected[client.label]
                 if dig(server, "identity_trust") != "credential" or not chain:
                     raise wrong("identity_not_proved", "status does not take the caller from the credential")
+                if not self.writes and (
+                        "cut" in body or "cut" in server or len(chain) != len(set(chain))
+                        or not all(IDENTITY.fullmatch(identity) for identity in chain)
+                        or not all(identity.startswith("agent:") for identity in chain[1:])):
+                    raise wrong("identity_not_proved", "status did not give a complete, valid identity chain")
+                if client is self.b and self.options.expect_actor:
+                    if chain[-1] != self.options.expect_actor:
+                        self.layers["actor"] = "fail"
+                        raise Failure("permission", "another_identity", "B's credential has another actor")
+                    self.layers["actor"] = "pass"
                 if expected is not None and chain != expected.split(" > "):
                     raise Failure("permission", "another_identity", "the credential is not the expected identity's")
                 if self.writes and self.vault not in (
                         names(dig(server, "write_vaults")) if client is self.a else vaults):
                     raise Failure("permission", "vault_out_of_reach",
                                   "A must be able to write the disposable vault and B to read it")
-                self.chains[client.label], self.vaults[client.label] = chain, vaults
                 version, totals = dig(server, "version"), body.get("totals")
+                if self.options.reference and (
+                        server.get("vaults") != vaults or not all(STATUS_VAULT.fullmatch(v) for v in vaults)):
+                    raise wrong("status", "status lacks a usable list of readable vaults")
                 evidence = {
                     "identity_trust": "credential", "identities_as_expected": all(self.expected.values()),
                     "server_version": version if isinstance(version, str) and VERSION.fullmatch(version)
                     else "unrecognised",
                     "repositories": number(totals, "repos"), "repositories_behind": number(totals, "behind"),
                     "max_lag_seconds": number(totals, "max_lag_seconds")}
+                self.chains[client.label], self.vaults[client.label] = chain, vaults
         if self.chains["A"] == self.chains["B"]:
             raise Failure("configuration", "one_identity",
                           "both credentials are of one identity, so an author would not tell A from B")
+        self.layers["credential"] = "pass"
+        if self.options.expect_version:
+            with self.b:
+                if evidence["server_version"] == "unrecognised":
+                    raise wrong("version_unknown", "status did not give a usable server version")
+                if evidence["server_version"] != self.options.expect_version:
+                    self.layers["version"] = "fail"
+                    raise wrong("another_version", "the server version differs from the expected version")
+                self.layers["version"] = "pass"
         return evidence
 
     def check_tools(self):
@@ -477,7 +556,55 @@ class Run:
                 raise wrong("author", "the hit does not name client A as its author")
         return dict(waited, vault=True, line_id=True, author=True)
 
+    def read_note(self, vault, note):
+        args = {"vault": vault, "note": note}
+        if self.options.decision:
+            args["verbosity"] = "detailed"
+        body = self.b.tool("read", args)
+        loc, text = body.get("loc"), body.get("text")
+        checksum = dig(loc, "checksum")
+        try:
+            data = text.encode() if isinstance(text, str) else None
+        except UnicodeEncodeError:
+            data = None
+        if (dig(loc, "vault") != vault or dig(loc, "note") != note or body.get("vaults") != [vault]
+                or "cut" in body or "cut" in loc or "lines" in loc or "next" in body
+                or body.get("truncated") is not False or data is None
+                or not isinstance(checksum, str) or not CHECKSUM.fullmatch(checksum)
+                or "sha256:" + hashlib.sha256(data).hexdigest() != checksum):
+            raise wrong("reference_unverified", "read did not give the complete selected note and its checksum")
+        return body
+
+    def read_reference(self):
+        """Read only the selected vault as B. An absent note alone proves no denial."""
+        vault, note = self.options.reference
+        if vault not in self.vaults["B"]:
+            self.layers["visibility"] = "fail"
+            raise Failure("permission", "vault_out_of_reach", "B cannot read the selected vault")
+        try:
+            body = self.read_note(vault, note)
+        except ToolError as error:
+            if error.reason == "tool_refused":
+                self.layers["visibility"] = "fail"
+            raise
+        self.layers["visibility"] = "pass"
+        if self.options.expect_checksum:
+            if body["loc"]["checksum"] != self.options.expect_checksum:
+                self.layers["revision"] = "fail"
+                raise wrong("another_revision", "the note checksum differs from the expected revision")
+            self.layers["revision"] = "pass"
+        if self.options.decision:
+            line, review, endorsement = self.options.decision
+            other = body if review == note else self.read_note(vault, review)
+            verify_decision(self.b, self.vaults["B"], body, line, other, endorsement)
+            self.layers["decision"] = "pass"
+        return {"vault": True, "text": True, "checksum": True}
+
     def check_read(self):
+        if self.options.reference:
+            with self.b:
+                return self.read_reference()
+
         def attempt():
             try:
                 return self.b.tool("read", dict(self.note, verbosity="detailed"))

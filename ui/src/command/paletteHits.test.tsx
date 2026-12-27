@@ -246,6 +246,593 @@ describe('palette citations', () => {
     });
   });
 
+  const sharedId = '15458cac6986';
+  const wiki = `[[Flexible location#^${sharedId}]]`;
+
+  function duplicateDecisions() {
+    const quay = { ...loc, vault: 'team/quay', checksum: 'sha256:' + 'b'.repeat(64) };
+    const client = fakeClient({ read: answer }, session);
+    const inner = client.call.bind(client);
+    const reads: unknown[] = [];
+    client.call = (tool, args, options) => {
+      if (tool !== 'read') return inner(tool, args, options);
+      reads.push(args);
+      if (!('vault' in args))
+        return Promise.reject(
+          new ApiError(409, 'ambiguous', 'private detail', {
+            error: {
+              code: 'ambiguous',
+              message: 'private detail',
+              candidates: [loc, quay, { ...loc, vault: 'person/other' }],
+            },
+          }),
+        );
+      const target = args.vault === 'org' ? loc : quay;
+      const days = target === loc ? 'Three' : 'Five';
+      // An identical observation has the same ID. The decision beside it differs.
+      return Promise.resolve({
+        ...answer,
+        loc: target,
+        text: `# Flexible location\n- [fact] Reviewed weekly\n\n- [decision] ${days} days`,
+        lines: [
+          { ...NOTE.line, category: 'fact', loc: { ...target, line_id: sharedId, lines: [2, 2] } },
+          {
+            ...NOTE.line,
+            loc: {
+              ...target,
+              line_id: target === loc ? '99bba4ed0de2' : '676c9729330d',
+              lines: [4, 4],
+            },
+          },
+        ],
+      } as never);
+    };
+    return { client, reads };
+  }
+
+  it('previews the chosen decision when two vaults share the title, path and line ID', async () => {
+    const { client, reads } = duplicateDecisions();
+    const { user, router, dialog } = await paste(wiki, client);
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{Enter}');
+    expect(reads).toEqual([{ note: 'Flexible location', verbosity: 'detailed' }]);
+    expect(dialog.queryByText(/person\/other|private detail/)).toBeNull();
+    await user.keyboard('{ArrowDown}{Enter}');
+    const first = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(first).toHaveTextContent(/Preview.*Reviewed weekly.*Three days/);
+    expect(first).not.toHaveTextContent('Five days');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{End}{Enter}');
+    const second = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(second).toHaveTextContent(/team\/quay.*Preview.*Reviewed weekly.*Five days/);
+    expect(second).not.toHaveTextContent('Three days');
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+    await user.keyboard('{Enter}');
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      vault: 'team/quay',
+      note: loc.note,
+      line: sharedId,
+      via: 'citation',
+    });
+    expect(reads.slice(3, 5)).toEqual(
+      Array(2).fill({
+        vault: 'team/quay',
+        note: loc.note,
+        verbosity: 'detailed',
+      }),
+    );
+    expect(JSON.stringify([...reads, ...client.calls])).not.toContain(wiki);
+    await act(() => router.navigate(-1));
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('previews the first observation for a duplicate without a line ID', async () => {
+    const { client } = duplicateDecisions();
+    const { user, dialog } = await paste('[[Flexible location]]', client);
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{End}{Enter}');
+    expect(await dialog.findByRole('option', { name: /Open exact note/ })).toHaveTextContent(
+      /Preview.*Reviewed weekly.*Five days/,
+    );
+  });
+
+  it.each([2, 3, 4, 5])(
+    'shows decisions around a shared fact across a split after line %i',
+    async (split) => {
+      const text = [
+        '# Flexible location',
+        '- [decision] Three days',
+        '- [fact] Reviewed weekly',
+        '- [fact] Applies to staff',
+        '- [decision] Book by Friday',
+      ];
+      const client = fakeClient();
+      const page = (start: number, end: number) => ({
+        loc: { ...loc, lines: [start, end] },
+        text: text.slice(start - 1, end).join('\n'),
+        lines: ['99bba4ed0de2', sharedId, '111111111111', '222222222222']
+          .map((id, i) => ({
+            ...NOTE.line,
+            category: i === 0 || i === 3 ? 'decision' : 'fact',
+            loc: { ...loc, line_id: id, lines: [i + 2, i + 2] },
+          }))
+          .slice(Math.max(0, start - 2), end - 1),
+        truncated: end < text.length,
+        ...(end < text.length ? { next: [end + 1, text.length] } : {}),
+      });
+      client.call = (_, args) =>
+        Promise.resolve(('lines' in args ? page(split + 1, text.length) : page(1, split)) as never);
+      const result = await resolveCitation(
+        client,
+        session,
+        {
+          note: 'Flexible location',
+          vault: undefined,
+          line: sharedId,
+          choice: { vault: loc.vault, note: loc.note },
+        },
+        new AbortController().signal,
+      );
+      expect('found' in result && result.preview).toMatch(
+        /Reviewed weekly.*Three days.*Applies to staff.*Book by Friday/s,
+      );
+    },
+  );
+
+  function repeated(split = true) {
+    const client = fakeClient({}, session);
+    const revision = { ...loc };
+    const inner = client.call.bind(client);
+    const reads: unknown[] = [];
+    const writes = ['sample.1', 'sample.2'];
+    client.call = (tool, args, options) => {
+      if (tool !== 'read') return inner(tool, args, options);
+      reads.push(args);
+      const first = 'lines' in args ? args.lines[0] : 1;
+      const last = split && first === 1 ? 3 : 5;
+      const text = [
+        '# Flexible location',
+        '- [fact] Reviewed weekly',
+        '- [decision] Three days',
+        '- [decision] Five days',
+        '- [fact] Reviewed weekly',
+      ];
+      const rows = [2, 3, 4, 5].filter((n) => n >= first && n <= last);
+      return Promise.resolve({
+        loc: { ...revision, lines: [first, last] },
+        text: text.slice(first - 1, last).join('\n'),
+        truncated: last === 3,
+        ...(last === 3 ? { next: [4, 5] } : {}),
+        // Metadata order need not match file order.
+        lines: rows.reverse().map((n) => {
+          const match = n === 2 || n === 5;
+          return {
+            ...NOTE.line,
+            category: match ? 'fact' : 'decision',
+            written: '2026-01-01',
+            write_id: match ? writes[n === 2 ? 0 : 1] : undefined,
+            loc: { ...revision, line_id: match ? sharedId : String(n).repeat(12), lines: [n, n] },
+          };
+        }),
+      } as never);
+    };
+    return { client, reads, writes, revision };
+  }
+
+  it('copies just the chosen write across pages by keyboard, after checking both pages again', async () => {
+    const { client, reads } = repeated();
+    const { user, dialog, router } = await paste(wiki, client);
+    const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 2/ });
+    expect(copy).toHaveTextContent('Line 5 · Write ID: sample.2');
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.keyboard('{End}{ArrowUp}');
+    expect(dialog.getByRole('combobox')).toHaveAttribute('aria-activedescendant', copy.id);
+    expect(write).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    await dialog.findByRole('option', { name: /^Copied citation for occurrence 2/ });
+    expect(reads).toHaveLength(4);
+    expect(reads.slice(2)).toEqual(reads.slice(0, 2));
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await navigator.clipboard.readText()).toBe(
+      [
+        wiki,
+        'Vault: org',
+        'Note: ' + loc.note,
+        'Revision: ' + loc.checksum,
+        'Line in this revision: 5',
+        'Write ID: sample.2',
+        'The pointer alone matches multiple occurrences.',
+      ].join('\n'),
+    );
+    expect(dialog.getByRole('combobox')).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toHaveValue('previous');
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(JSON.stringify(client.calls)).not.toContain(wiki);
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it.each(['revision', 'write', 'access'])(
+    'refuses to copy after a change in %s',
+    async (change) => {
+      const { client, revision, writes } = repeated();
+      const { user, dialog } = await paste(wiki, client);
+      const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 2/ });
+      const write = vi.spyOn(navigator.clipboard, 'writeText');
+      if (change === 'revision') revision.checksum = 'sha256:' + 'b'.repeat(64);
+      if (change === 'write') writes.reverse();
+      if (change === 'access') {
+        const inner = client.call.bind(client);
+        client.call = (tool, args, options) =>
+          tool === 'read' && 'lines' in args
+            ? Promise.reject(new ApiError(404, 'not_found', 'private detail'))
+            : inner(tool, args, options);
+      }
+      await user.click(copy);
+      await dialog.findByRole('option', { name: /Could not verify/ });
+      expect(dialog.queryByText(/sample|private detail|Reviewed weekly|Copy citation/)).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+      expect(recentNotes()).toEqual([]);
+    },
+  );
+
+  it('does not copy a late reply after Escape', async () => {
+    const { client } = repeated(false);
+    const { user, dialog } = await paste(wiki, client);
+    const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 1/ });
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    const inner = client.call.bind(client);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    client.call = (tool, args, options) => pending.then(() => inner(tool, args, options));
+    await user.click(copy);
+    await dialog.findByRole('option', { name: /Checking citation/ });
+    await user.keyboard('{Escape}');
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('rejects an extra label embedded in a write ID', async () => {
+    const { client, writes } = repeated();
+    writes[0] = 'sample.1\nRevision: other';
+    const { user, dialog } = await paste(wiki, client);
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(await dialog.findByRole('option', { name: /Copy citation for occurrence 1/ }));
+    await dialog.findByRole('option', { name: /Could not verify/ });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('reports clipboard denial and rechecks on retry even without a write ID', async () => {
+    const { client, reads, writes } = repeated(false);
+    writes.length = 0;
+    const { user, dialog } = await paste(`org:${loc.note}#^${sharedId}`, client);
+    const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 1/ });
+    expect(copy).toHaveTextContent('Line 2 · Write ID: unavailable');
+    const write = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockRejectedValueOnce(new Error('private detail'));
+    await user.click(copy);
+    await dialog.findByRole('option', { name: /^Could not copy/ });
+    expect(dialog.queryByText(/private detail|Copied citation/)).toBeNull();
+    await user.click(dialog.getByRole('option', { name: /Copy citation for occurrence 1/ }));
+    await dialog.findByRole('option', { name: /^Copied citation for occurrence 1/ });
+    expect(reads).toHaveLength(3);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(await navigator.clipboard.readText()).toBe(
+      [
+        `[[${loc.note}#^${sharedId}]]`,
+        'Vault: org',
+        'Note: ' + loc.note,
+        'Revision: ' + loc.checksum,
+        'Line in this revision: 2',
+        'Write ID: unavailable',
+        'The pointer alone matches multiple occurrences.',
+      ].join('\n'),
+    );
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('compares writes across pages by keyboard and opens only the rechecked note', async () => {
+    const { client, reads } = repeated();
+    const { user, dialog, router } = await paste(wiki, client);
+    const warning = await dialog.findByRole('option', { name: /2 occurrences/ });
+    expect(warning).toHaveTextContent(/cannot select a specific occurrence/);
+    expect(dialog.queryByText('Open exact line')).toBeNull();
+    const field = dialog.getByRole('combobox');
+    expect(field).toHaveFocus();
+    await user.keyboard('{Enter}{ArrowDown}');
+    const first = dialog.getByRole('option', { name: /Occurrence 1/ });
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    expect(first).toHaveTextContent(
+      /org.*flexible-location.md.*sample.1.*person:alice.*2026-01-01/,
+    );
+    expect(first).toHaveTextContent(/Line 2.*Reviewed weekly.*Three days/);
+    expect(first).not.toHaveTextContent('Five days');
+    await user.keyboard('{Enter}{ArrowDown}');
+    const second = dialog.getByRole('option', { name: /Occurrence 2/ });
+    expect(field).toHaveAttribute('aria-activedescendant', second.id);
+    expect(second).toHaveTextContent(/sample.2.*Line 5.*Reviewed weekly.*Five days/);
+    expect(second).not.toHaveTextContent('Three days');
+    expect(field).toHaveFocus();
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toEqual({
+      vault: 'org',
+      note: loc.note,
+      lines: [4, 5],
+      verbosity: 'detailed',
+    });
+    await user.keyboard('{End}{Enter}');
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(reads.slice(2, 4)).toEqual(reads.slice(0, 2));
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      vault: 'org',
+      note: loc.note,
+      via: 'citation',
+    });
+    expect(JSON.stringify(client.calls)).not.toContain(wiki);
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('never follows the old line link if a second write appears on Enter', async () => {
+    const { client } = repeated();
+    const inner = client.call.bind(client);
+    client.call = (tool, args, options) =>
+      tool === 'read' && 'lines' in args
+        ? Promise.resolve({
+            loc: { ...loc, lines: [4, 5] },
+            text: 'Last\nPage',
+            lines: [],
+            truncated: false,
+          } as never)
+        : inner(tool, args, options);
+    const { user, dialog, router } = await paste(wiki, client);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    client.call = inner;
+    await user.keyboard('{Enter}');
+    await dialog.findByRole('option', { name: /Could not verify/ });
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it.each(['reordered', 'revoked'])('drops %s occurrences on recheck', async (change) => {
+    const { client, writes } = repeated();
+    const { user, dialog, router } = await paste(`org:${loc.note}#^${sharedId}`, client);
+    await dialog.findByRole('option', { name: /2 occurrences/ });
+    if (change === 'reordered') writes.reverse();
+    else {
+      const inner = client.call.bind(client);
+      client.call = (tool, args, options) =>
+        tool === 'read' && 'lines' in args
+          ? Promise.reject(new ApiError(404, 'not_found', 'private detail'))
+          : inner(tool, args, options);
+    }
+    await user.keyboard('{End}{Enter}');
+    await dialog.findByRole('option', { name: /Could not verify/ });
+    expect(dialog.queryByText(/sample|private detail|Reviewed weekly/)).toBeNull();
+    expect(dialog.getByRole('combobox')).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toHaveValue('previous');
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('keeps repeated lines with missing write IDs separate in a chosen vault', async () => {
+    const { client, writes } = repeated(false);
+    writes.length = 0;
+    const inner = client.call.bind(client);
+    client.call = (tool, args, options) =>
+      tool === 'read' && !('vault' in args)
+        ? Promise.reject(
+            new ApiError(409, 'ambiguous', 'several', {
+              error: {
+                code: 'ambiguous',
+                message: 'several',
+                candidates: [loc, { ...loc, vault: 'team/quay' }],
+              },
+            }),
+          )
+        : inner(tool, args, options);
+    const { user, dialog } = await paste(wiki, client);
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{ArrowDown}{Enter}');
+    await dialog.findByRole('option', { name: /2 occurrences/ });
+    expect(dialog.getAllByRole('option', { name: /Write ID unavailable/ })).toHaveLength(2);
+    expect(dialog.queryByText(/team\/quay/)).toBeNull();
+    await user.keyboard('{End}{Enter}');
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    expect(dialog.queryByText(/Reviewed weekly/)).toBeNull();
+  });
+
+  it('opens a unique title without depending on observation metadata', async () => {
+    const { dialog } = await paste(
+      '[[Flexible location]]',
+      fakeClient(
+        {
+          read: { ...answer, lines: [{ ...NOTE.line, loc }] },
+        },
+        session,
+      ),
+    );
+    await dialog.findByRole('option', { name: /Open exact note/ });
+  });
+
+  it('opens a unique line without attributing it to a shortened author', async () => {
+    const client = fakeClient(
+      {
+        read: {
+          ...answer,
+          lines: answer.lines.map((row) => ({
+            ...row,
+            author: { ...row.author, actor: 'partial actor', cut: true },
+          })),
+        },
+      },
+      session,
+    );
+    const { user, dialog, router } = await paste(citation, client);
+    const row = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(row).toHaveTextContent('Author unavailable');
+    expect(row).not.toHaveTextContent('partial actor');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(line_id);
+  });
+
+  it('withholds both links when a match is still uncertain after 25 reads', async () => {
+    const client = fakeClient({}, session);
+    const inner = client.call.bind(client);
+    let reads = 0;
+    client.call = (tool, args, options) => {
+      if (tool !== 'read') return inner(tool, args, options);
+      reads++;
+      const n = 'lines' in args ? args.lines[0] : 1;
+      return Promise.resolve({
+        loc: { ...loc, lines: [n, n] },
+        text: n === 2 ? '- [supersedes] Three days' : 'Context',
+        lines: n === 2 ? answer.lines : [],
+        truncated: true,
+        next: [n + 1, 26],
+      } as never);
+    };
+    const { user, dialog, router } = await paste(citation, client);
+    await dialog.findByRole('option', { name: /Could not verify uniqueness within 25 reads/ });
+    expect(dialog.queryByRole('option', { name: /Copy citation/ })).toBeNull();
+    expect(dialog.queryByRole('option', { name: /Open/ })).toBeNull();
+    await user.keyboard('{Enter}{End}{Enter}');
+    const preview = dialog.getByRole('option', { name: /Occurrence 1.*Three days/ });
+    expect(preview).toHaveAttribute('aria-disabled', 'true');
+    expect(dialog.getByRole('combobox')).toHaveFocus();
+    expect(dialog.getByRole('combobox')).toHaveAttribute('aria-activedescendant', preview.id);
+    expect(reads).toBe(25);
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it.each([400, 10_000, 10_001])(
+    'distinguishes a verified line %i from unread context at the read limit',
+    async (at) => {
+      const client = fakeClient();
+      let calls = 0;
+      client.call = (_, args) => {
+        calls++;
+        const first = 'lines' in args ? args.lines[0] : 1;
+        const last = first + 399;
+        const rows = Array<string>(400).fill('');
+        if (first === 1) rows[0] = '# Flexible location';
+        if (first === 401) rows[0] = 'Context on the next page';
+        const match = at >= first && at <= last;
+        if (match) rows[at - first] = '- [fact] Reviewed weekly';
+        return Promise.resolve({
+          loc: { ...loc, lines: [first, last] },
+          text: rows.join('\n') + '\n',
+          lines: match
+            ? [
+                {
+                  ...NOTE.line,
+                  category: 'fact',
+                  loc: { ...loc, line_id: sharedId, lines: [at, at] },
+                },
+              ]
+            : [],
+          truncated: true,
+          next: [last + 1, 10_001],
+        } as never);
+      };
+      const result = await resolveCitation(
+        client,
+        session,
+        {
+          note: 'Flexible location',
+          vault: undefined,
+          line: sharedId,
+          choice: { vault: loc.vault, note: loc.note },
+        },
+        new AbortController().signal,
+      );
+      expect(calls).toBe(25);
+      if (at > 10_000) {
+        expect(result).toEqual({ message: unavailable });
+        return;
+      }
+      expect(result).toMatchObject({
+        incomplete: true,
+        occurrences: [{ number: at }],
+      });
+      expect(result).not.toHaveProperty('found');
+      expect('occurrences' in result && result.occurrences[0]?.preview).toContain(
+        'Reviewed weekly',
+      );
+      if (at === 400)
+        expect('occurrences' in result && result.occurrences[0]?.preview).toContain(
+          'Context on the next page',
+        );
+    },
+  );
+
+  it('uses file order for a title preview and refuses missing observation data', async () => {
+    const client = fakeClient();
+    const choice = { vault: loc.vault, note: loc.note };
+    const resolve = () =>
+      resolveCitation(
+        client,
+        session,
+        { note: 'Flexible location', vault: undefined, line: undefined, choice },
+        new AbortController().signal,
+      );
+    client.call = () =>
+      Promise.resolve({
+        ...answer,
+        text: answer.text + '\n- [fact] Reviewed weekly',
+        lines: [
+          { ...NOTE.line, category: 'fact', loc: { ...loc, line_id: sharedId, lines: [3, 3] } },
+          ...answer.lines,
+        ],
+      } as never);
+    const result = await resolve();
+    expect('found' in result && result.preview).toMatch(/^Preview · Line 2/);
+    client.call = () => Promise.resolve({ loc, text: answer.text, truncated: false } as never);
+    expect(await resolve()).toEqual({ message: unavailable });
+  });
+
+  it.each(['revoked', 'changed'])(
+    'drops a %s preview on Enter without opening another vault',
+    async (change) => {
+      const { client } = duplicateDecisions();
+      const { user, router, dialog } = await paste(wiki, client);
+      await dialog.findByRole('option', { name: /Choose a vault/ });
+      await user.keyboard('{ArrowDown}{Enter}');
+      expect(await dialog.findByRole('option', { name: /Open exact line/ })).toHaveTextContent(
+        'Three days',
+      );
+      const updated = { ...loc, checksum: 'sha256:' + 'c'.repeat(64) };
+      client.call = () =>
+        change === 'revoked'
+          ? Promise.reject(new ApiError(404, 'not_found', 'private detail'))
+          : Promise.resolve({
+              ...answer,
+              loc: updated,
+              text: '# Flexible location\n- [fact] Reviewed weekly\n\n- [decision] Six days',
+              lines: [{ ...NOTE.line, loc: { ...updated, line_id: sharedId, lines: [2, 2] } }],
+            } as never);
+      await user.keyboard('{Enter}');
+      await dialog.findByRole('option', { name: /Could not verify/ });
+      expect(dialog.queryByText(/Three days|private detail|Open exact/)).toBeNull();
+      expect(router.state.location.search).toBe('?q=previous');
+      expect(recentNotes()).toEqual([]);
+    },
+  );
+
   it.each([
     [
       citation,
@@ -259,6 +846,12 @@ describe('palette citations', () => {
       /No exact match/,
     ],
     [citation, { loc, text: '# Spec', truncated: false }, /Could not verify/],
+    [citation, { ...answer, text: '# Flexible location' }, /Could not verify/],
+    [
+      citation,
+      { ...answer, lines: [{ ...NOTE.line, loc: { ...loc, line_id } }] },
+      /Could not verify/,
+    ],
     [citation, { ...answer, loc: { ...loc, vault: 'team/quay' } }, /Could not verify/],
     [citation, { ...answer, loc: { ...loc, note: 'other/' + loc.note } }, /Could not verify/],
     [citation, { ...answer, lines: [], cut: true }, /Could not verify/],
@@ -275,12 +868,16 @@ describe('palette citations', () => {
   });
 
   it('reads later spans of the same note for a line', async () => {
-    const client = fakeClient({ read: { ...answer, loc: { ...loc, lines: [2, 2] } } }, session);
+    const client = fakeClient(
+      { read: { ...answer, text: '- [supersedes] Three days', loc: { ...loc, lines: [2, 2] } } },
+      session,
+    );
     const inner = client.call.bind(client);
     client.call = (tool, args, options) =>
       tool === 'read' && !('lines' in args)
         ? Promise.resolve({
             ...answer,
+            text: '# Flexible location\n',
             loc: { ...loc, lines: [1, 1] },
             lines: [],
             truncated: true,
@@ -288,7 +885,9 @@ describe('palette citations', () => {
           } as never)
         : inner(tool, args, options);
     const { dialog } = await paste(`${loc.note}#^${line_id}`, client);
-    await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(await dialog.findByRole('option', { name: /Open exact line/ })).toHaveTextContent(
+      /Line 2.*Three days/,
+    );
     expect(client.calls.find((c) => c.tool === 'read')?.args).toMatchObject({
       vault: 'org',
       note: loc.note,
@@ -296,14 +895,32 @@ describe('palette citations', () => {
     });
   });
 
-  it('opens a verified heading and line without reading the rest of a long note', async () => {
+  it('checks the rest of a long note before offering the simple unique line path', async () => {
     const client = fakeClient(
-      { read: { ...answer, loc: { ...loc, lines: [1, 2] }, truncated: true, next: [3, 12000] } },
+      { read: { ...answer, loc: { ...loc, lines: [1, 2] }, truncated: true, next: [3, 3] } },
       session,
     );
-    const { dialog } = await paste(`[[Flexible location#^${line_id}]]`, client);
-    await dialog.findByRole('option', { name: /Open exact line/ });
-    expect(client.calls.filter((c) => c.tool === 'read')).toHaveLength(1);
+    const inner = client.call.bind(client);
+    let tails = 0;
+    client.call = (tool, args, options) => {
+      if (tool !== 'read' || !('lines' in args)) return inner(tool, args, options);
+      tails++;
+      return Promise.resolve({
+        loc: { ...loc, lines: [3, 3] },
+        text: 'Last',
+        lines: [],
+        truncated: false,
+      } as never);
+    };
+    const { dialog, user, router } = await paste(`[[Flexible location#^${line_id}]]`, client);
+    const row = await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(row).toHaveTextContent(/Preview · Line 2.*Three days/);
+    expect(row).not.toHaveTextContent(/Above|Below/);
+    expect(tails).toBe(1);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(line_id);
+    expect(tails).toBeGreaterThanOrEqual(2);
   });
 
   it('discards the match on permission loss and restores the prior field on Escape', async () => {
@@ -330,6 +947,7 @@ describe('palette citations', () => {
   it('does not infer absence from gaps, changed versions, cut lines or exhausted reads', async () => {
     const first = {
       ...answer,
+      text: '# Flexible location\n',
       lines: [],
       loc: { ...loc, lines: [1, 1] },
       truncated: true,
