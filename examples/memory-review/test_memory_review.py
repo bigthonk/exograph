@@ -346,6 +346,398 @@ class ShopTest(unittest.TestCase):
         replay.replay(BINARY, self.work / "replay", said.append)
         self.assertEqual("\n".join(said) + "\n", (HERE / "replay.txt").read_text())
 
+    def commit(self, message, files_map):
+        """Adds one commit on refs/heads/main in the print shop mirror, indexes it, and returns its sha."""
+        chunks = [f"commit refs/heads/main\ncommitter Kit <kit@example.test> 1793800000 +0000\n"
+                  f"data {len(message.encode())}\n{message}\nfrom refs/heads/main^0\n"]
+        for path, body in files_map.items():
+            if body is None:
+                chunks.append(f"D {path}\n")
+            else:
+                raw = body.encode()
+                chunks.append(f"M 100644 inline {path}\ndata {len(raw)}\n{body}\n")
+        self.shop.git("fast-import", "--quiet", input="".join(chunks).encode())
+        sha = subprocess.run(["git", "-C", self.shop.mirror, "rev-parse", "refs/heads/main"],
+                             check=True, capture_output=True, encoding="utf-8").stdout.strip()
+        self.shop.index()
+        return sha
+
+    def append_line(self, vault, note, body):
+        """Appends one hand-written observation line to a note, indexes, and returns its line id."""
+        with (self.shop.path / "vaults" / vault / note).open("a", encoding="utf-8") as out:
+            out.write("- " + body + "\n")
+        self.shop.index()
+        return hashlib.sha256(body.encode()).hexdigest()[:12]
+
+    def test_print_shop_endorsed_move_copy_second_edit_and_reader_scope(self):
+        """Print shop scenario: approved move, unapproved identical copy, second edit, and two readers."""
+        orders_v1 = (
+            '"""Orders for the print shop."""\n\n\n'
+            'def hold_hours(order):\n    return 24\n\n\n'
+            'def refund_limit(order):\n    return 80\n\n\n'
+            'def reminder_days(invoice):\n    return 14\n\n\n'
+            'def pickup_days(order):\n    return 7\n\n\n'
+            'def label_size(job):\n    return "A4"\n\n\n'
+            'def greeting(name):\n    return "Hello " + name\n'
+        )
+        setup_rev = self.commit("Add label_size", {"orders.py": orders_v1})
+        export_old = f"code://{sample.REPO}/exports.py#columns@{sample.REVISIONS['pinned']}"
+        copy_old = f"code://{sample.REPO}/orders.py#label_size@{setup_rev}"
+        reminder_old = f"code://{sample.REPO}/orders.py#reminder_days@{sample.REVISIONS['pinned']}"
+
+        export_id = self.append_line(
+            "org", "exports.md",
+            f"[decision] Export lists order and total {export_old} #stated (by:noor 2026-09-01) "
+            "src:[[Planning]] (2026-09-01)")
+        copy_id = self.append_line(
+            "org", "orders.md",
+            f"[decision] Default label size is A4 {copy_old} #stated (by:noor 2026-09-02) "
+            "src:[[Planning]] (2026-09-02)")
+
+        # Move reminder_days to billing.py (restricted billing decision) and move/copy label_size
+        # verbatim into copies.py without endorsing it.
+        orders_v2 = orders_v1.replace(
+            'def reminder_days(invoice):\n    return 14\n\n\n', ''
+        ).replace(
+            'def label_size(job):\n    return "A4"\n\n\n', ''
+        )
+        moved_rev = self.commit("Move reminder_days and copy label_size", {
+            "orders.py": orders_v2,
+            "billing.py": '"""Billing schedules."""\n\n\ndef reminder_days(invoice):\n    return 14\n',
+            "copies.py": '"""Copied helpers."""\n\n\ndef label_size(job):\n    return "A4"\n',
+        })
+        export_new = f"code://{sample.REPO}/exports.py#fields@{moved_rev}"
+        reminder_new = f"code://{sample.REPO}/billing.py#reminder_days@{moved_rev}"
+
+        # Before endorsements: all three moved/copied decisions are open (reminder_days only for noor).
+        noor_before = report(self.shop, "noor", grouped=True)
+        kit_before = report(self.shop, "kit", grouped=True)
+        self.assertIn((f"org/exports.md:17 #^{export_id}", ["code_gone"]), replay.queue_of(noor_before))
+        self.assertIn((f"org/orders.md:17 #^{copy_id}", ["code_gone"]), replay.queue_of(noor_before))
+        self.assertIn(("team/billing/invoices.md:12 #^0859313a2915", ["code_gone"]), replay.queue_of(noor_before))
+        self.assertIn((f"org/exports.md:17 #^{export_id}", ["code_gone"]), replay.queue_of(kit_before))
+        self.assertIn((f"org/orders.md:17 #^{copy_id}", ["code_gone"]), replay.queue_of(kit_before))
+        self.assertNotIn(("team/billing/invoices.md:12 #^0859313a2915", ["code_gone"]), replay.queue_of(kit_before))
+
+        # Approve the export rename in org and the reminder move in team/billing; leave label_size unapproved.
+        export_review_id = self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Columns became fields [[Exports#^{export_id}]] {export_old} {export_new} "
+            "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        reminder_review_id = self.append_line(
+            "team/billing", "invoices.md",
+            f"[endorsed] Moved into billing.py [[Invoices#^0859313a2915]] {reminder_new} "
+            "#stated (by:noor 2026-10-09) src:[[Billing call]] (2026-10-09)")
+
+        before_files = files(self.shop.path)
+        noor_after = report(self.shop, "noor", grouped=True)
+        kit_after = report(self.shop, "kit", grouped=True)
+        self.assertTrue(noor_after["coverage"]["complete"], noor_after["coverage"])
+        self.assertTrue(kit_after["coverage"]["complete"], kit_after["coverage"])
+
+        # Approved moves leave the open queue and repair groups; the unapproved identical copy stays open.
+        for out in (noor_after, kit_after):
+            open_ids = {item["decision"]["line_id"] for item in out["open"]["items"]}
+            self.assertNotIn(export_id, open_ids)
+            self.assertIn(copy_id, open_ids)
+            aside = {item["decision"]["line_id"]: item for item in out["set_aside"]["items"]}
+            self.assertIn(export_id, aside)
+            found, = aside[export_id]["findings"]
+            self.assertEqual(found["kind"], "code_gone")
+            self.assertEqual(found["cited"], export_old)
+            self.assertEqual(found["moved_to"], export_new)
+            self.assertEqual(memory_review.where(found["rechecked_by"]),
+                             f"org/exports.md:18 #^{export_review_id}")
+            text = text_of(out)
+            self.assertIn(f"cited: {export_old}", text)
+            self.assertIn(f"moved: {export_new}", text)
+            self.assertIn(f"rechecked by org/exports.md:18 #^{export_review_id}", text)
+            repair_targets = [row["target"] for row in out["repairs"]["items"]]
+            self.assertIn(f"code://{sample.REPO}/orders.py#label_size", repair_targets)
+
+        # Noor sees the reconciled billing move; Kit sees zero trace of team/billing or billing.py.
+        noor_open_ids = {item["decision"]["line_id"] for item in noor_after["open"]["items"]}
+        self.assertNotIn("0859313a2915", noor_open_ids)
+        noor_aside = {item["decision"]["line_id"]: item for item in noor_after["set_aside"]["items"]}
+        billing_found, = noor_aside["0859313a2915"]["findings"]
+        self.assertEqual(billing_found["kind"], "code_gone")
+        self.assertEqual(billing_found["cited"], reminder_old)
+        self.assertEqual(billing_found["moved_to"], reminder_new)
+        self.assertEqual(memory_review.where(billing_found["rechecked_by"]),
+                         f"team/billing/invoices.md:15 #^{reminder_review_id}")
+        self.assertGreater(noor_after["coverage"]["decisions_with_nothing_to_recheck"],
+                           kit_after["coverage"]["decisions_with_nothing_to_recheck"])
+        for form in (json.dumps(kit_after), text_of(kit_after)):
+            for secret in ("team/billing", "invoices.md", "billing.py", "reminder_days", reminder_review_id):
+                self.assertNotIn(secret, form)
+
+        # Both old and replacement anchors are readable via the existing read tool.
+        call = self.shop.call("noor")
+        self.assertIn("def columns", call("read", anchor=export_old)["text"])
+        self.assertIn("def fields", call("read", anchor=export_new)["text"])
+        self.assertIn("def reminder_days", call("read", anchor=reminder_old)["text"])
+        self.assertIn("def reminder_days", call("read", anchor=reminder_new)["text"])
+
+        # Read-only and rebuild-deterministic.
+        self.assertEqual(files(self.shop.path), before_files)
+        shutil.rmtree(self.shop.path / "index")
+        self.shop.index()
+        self.assertEqual(report(self.shop, "noor", grouped=True), noor_after)
+        self.assertEqual(report(self.shop, "kit", grouped=True), kit_after)
+
+        # Second edit to the moved symbols reopens both decisions in open and grouped repairs.
+        exports_v3 = (
+            '"""Exports for the bookkeeper."""\n\n'
+            'ENCODING = "utf-8"\n\n\n'
+            'def fields():\n    return ["order", "total", "currency", "tax"]\n\n\n'
+            'def separator():\n    return ","\n'
+        )
+        second_rev = self.commit("Edit moved fields and reminder_days", {
+            "exports.py": exports_v3,
+            "billing.py": '"""Billing schedules."""\n\n\ndef reminder_days(invoice):\n    return 21\n',
+        })
+        noor_second = report(self.shop, "noor", grouped=True)
+        kit_second = report(self.shop, "kit", grouped=True)
+        self.assertIn((f"org/exports.md:17 #^{export_id}", ["code_gone"]), replay.queue_of(noor_second))
+        self.assertIn((f"org/orders.md:17 #^{copy_id}", ["code_gone"]), replay.queue_of(noor_second))
+        self.assertIn(("team/billing/invoices.md:12 #^0859313a2915", ["code_gone"]), replay.queue_of(noor_second))
+        self.assertIn((f"org/exports.md:17 #^{export_id}", ["code_gone"]), replay.queue_of(kit_second))
+        self.assertIn((f"org/orders.md:17 #^{copy_id}", ["code_gone"]), replay.queue_of(kit_second))
+        for form in (json.dumps(kit_second), text_of(kit_second)):
+            for secret in ("team/billing", "invoices.md", "billing.py", "reminder_days"):
+                self.assertNotIn(secret, form)
+        reopened = {item["decision"]["line_id"]: item for item in noor_second["open"]["items"]}[export_id]
+        self.assertNotIn("moved_to", reopened["findings"][0])
+        self.assertNotIn("rechecked_by", reopened["findings"][0])
+
+        # Re-endorsing the same moved symbol after the second edit reconciles it again.
+        export_new_v3 = f"code://{sample.REPO}/exports.py#fields@{second_rev}"
+        re_review_id = self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Checked tax column [[Exports#^{export_id}]] {export_old} {export_new_v3} "
+            "#stated (by:kit 2026-10-10) src:[[Planning]] (2026-10-10)")
+        kit_rechecked = report(self.shop, "kit")
+        self.assertNotIn(export_id, {item["decision"]["line_id"] for item in kit_rechecked["open"]["items"]})
+        found, = {item["decision"]["line_id"]: item for item in kit_rechecked["set_aside"]["items"]}[export_id]["findings"]
+        self.assertEqual(found["moved_to"], export_new_v3)
+        self.assertEqual(memory_review.where(found["rechecked_by"]), f"org/exports.md:19 #^{re_review_id}")
+
+    def test_move_endorsement_ambiguity_provenance_basis_copies_and_boundaries(self):
+        """Ambiguous moves, inferred/agent approvals, copied symbols, wrong basis and cross-vault links stay open."""
+        base_rev = self.commit("Add symbols and text file for move edge cases", {
+            "extra.py": "def alpha():\n    return 1\n\n\ndef beta():\n    return 2\n",
+            "doc.txt": "original text\n",
+        })
+        gone_alpha = f"code://{sample.REPO}/extra.py#alpha@{base_rev}"
+        gone_beta = f"code://{sample.REPO}/extra.py#beta@{base_rev}"
+        gone_doc = f"code://{sample.REPO}/doc.txt@{base_rev}"
+        gone_columns = f"code://{sample.REPO}/exports.py#columns@{sample.REVISIONS['pinned']}"
+        changed_refund = f"code://{sample.REPO}/orders.py#refund_limit@{sample.REVISIONS['pinned']}"
+        unavail_archive = "code://example.test/copperplate/archive/store.py#keep@" + "5e" * 20
+
+        moved_rev = self.commit("Move symbols and file", {
+            "extra.py": "def gamma():\n    return 1\n\n\ndef delta():\n    return 2\n",
+            "copies.py": "def refund_limit_copy(order):\n    return 50\n",
+            "doc.txt": None,
+            "doc_moved.txt": "original text\n",
+        })
+        new_gamma = f"code://{sample.REPO}/extra.py#gamma@{moved_rev}"
+        new_delta = f"code://{sample.REPO}/extra.py#delta@{moved_rev}"
+        new_fields = f"code://{sample.REPO}/exports.py#fields@{moved_rev}"
+        new_sep = f"code://{sample.REPO}/exports.py#separator@{moved_rev}"
+        new_copy = f"code://{sample.REPO}/copies.py#refund_limit_copy@{moved_rev}"
+        new_doc = f"code://{sample.REPO}/doc_moved.txt@{moved_rev}"
+        whole_file = f"code://{sample.REPO}/exports.py@{moved_rev}"
+        whole_commit = f"code://{sample.REPO}@{moved_rev}"
+        line_span = f"code://{sample.REPO}/exports.py#L6-L7@{moved_rev}"
+        missing_rev = f"code://{sample.REPO}/exports.py#fields@{'ab' * 20}"
+
+        def open_findings(line_id, person="noor"):
+            out = report(self.shop, person)
+            self.assertTrue(out["coverage"]["complete"], out["coverage"])
+            for item in out["open"]["items"]:
+                if item["decision"]["line_id"] == line_id:
+                    return item["findings"]
+            return []
+
+        # 1. Inferred, hunch, agent, undated, future, ended, superseded, cross-vault and unresolved endorsements stay open.
+        d_prov = self.append_line(
+            "org", "exports.md",
+            f"[decision] Prov check {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        for bad in (
+            f"[endorsed] Inferred [[Exports#^{d_prov}]] {new_gamma} #inferred (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
+            f"[endorsed] Hunch [[Exports#^{d_prov}]] {new_gamma} #hunch (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
+            f"[endorsed] Agent [[Exports#^{d_prov}]] {new_gamma} #stated (by:quill 2026-10-09) src:[[Planning]] (2026-10-09)",
+            f"[endorsed] Undated [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-09) src:[[Planning]]",
+            f"[endorsed] Future [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-12-01) src:[[Planning]] (2026-12-01)",
+            f"[endorsed] @effective[2026-10-01,2026-10-05) Ended [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-01) src:[[Planning]] (2026-10-01)",
+            f"[endorsed] Unresolved rev [[Exports#^{d_prov}]] {missing_rev} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
+            f"[endorsed] Wrong file basis [[Exports#^{d_prov}]] {whole_file} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
+            f"[endorsed] Wrong commit basis [[Exports#^{d_prov}]] {whole_commit} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
+            f"[endorsed] Wrong line basis [[Exports#^{d_prov}]] {line_span} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
+            f"[endorsed] No anchor [[Exports#^{d_prov}]] #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)",
+        ):
+            self.append_line("org", "exports.md", bad)
+        # Cross-vault endorsement in team/billing pointing to org decision does not resolve.
+        self.append_line(
+            "team/billing", "invoices.md",
+            f"[endorsed] Cross vault [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-09) "
+            "src:[[Billing call]] (2026-10-09)")
+        # Superseded endorsement stays inactive.
+        sup_end = self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Withdrawn move [[Exports#^{d_prov}]] {new_gamma} #stated (by:noor 2026-10-08) "
+            "src:[[Planning]] (2026-10-08)")
+        self.append_line(
+            "org", "exports.md",
+            f"[supersedes] Take back [[Exports#^{sup_end}]] #stated (by:noor 2026-10-09) "
+            "src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_prov)], ["code_gone"])
+
+        # 2. Ambiguous moves: two replacement pins on one line, or two conflicting endorsements.
+        d_ambig = self.append_line(
+            "org", "exports.md",
+            f"[decision] Ambiguous move {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Two targets [[Exports#^{d_ambig}]] {new_gamma} {new_delta} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Explicit with two targets [[Exports#^{d_ambig}]] {gone_alpha} {new_gamma} {new_delta} "
+            "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        # One stale replacement + one current replacement on the same line stays ambiguous.
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Stale and current [[Exports#^{d_ambig}]] {changed_refund} {new_gamma} "
+            "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_ambig)], ["code_gone"])
+
+        d_conflict = self.append_line(
+            "org", "exports.md",
+            f"[decision] Conflicting moves {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        c1 = self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Says gamma [[Exports#^{d_conflict}]] {new_gamma} #stated (by:noor 2026-10-08) "
+            "src:[[Planning]] (2026-10-08)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Says delta [[Exports#^{d_conflict}]] {new_delta} #stated (by:sam 2026-10-09) "
+            "src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_conflict)], ["code_gone"])
+        # Superseding the conflicting endorsement resolves the ambiguity.
+        self.append_line(
+            "org", "exports.md",
+            f"[supersedes] Drop gamma [[Exports#^{c1}]] #stated (by:noor 2026-10-10) src:[[Planning]] (2026-10-10)")
+        self.assertEqual(open_findings(d_conflict), [])
+
+        # 3. Multi-pin decision: single replacement pin without old pin is ambiguous; explicit old+new reconciles only that pin.
+        d_multi = self.append_line(
+            "org", "exports.md",
+            f"[decision] Two gone pins {gone_alpha} {gone_beta} #stated (by:noor 2026-09-01) "
+            "src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Unpaired [[Exports#^{d_multi}]] {new_gamma} #stated (by:noor 2026-10-08) "
+            "src:[[Planning]] (2026-10-08)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Paired both on one line [[Exports#^{d_multi}]] {gone_alpha} {gone_beta} {new_gamma} {new_delta} "
+            "#stated (by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
+        self.assertEqual(len(open_findings(d_multi)), 2)
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Explicit alpha [[Exports#^{d_multi}]] {gone_alpha} {new_gamma} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["cited"] for f in open_findings(d_multi)], [gone_beta])
+
+        # 4. Gone + unavailable pin on one decision: unpaired endorsement stays open; explicit pair reconciles gone only.
+        d_unavail = self.append_line(
+            "org", "exports.md",
+            f"[decision] Gone and unavailable {gone_alpha} {unavail_archive} #stated (by:noor 2026-09-01) "
+            "src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Unpaired with unavailable [[Exports#^{d_unavail}]] {new_gamma} #stated "
+            "(by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
+        self.assertEqual([f["kind"] for f in open_findings(d_unavail)], ["code_unavailable", "code_gone"])
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Explicit with unavailable [[Exports#^{d_unavail}]] {gone_alpha} {new_gamma} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_unavail)], ["code_unavailable"])
+
+        # 5. Copied symbol while original still exists (changed, not gone) stays open; same-place recheck does not clear gone.
+        d_copy_changed = self.append_line(
+            "org", "orders.md",
+            f"[decision] Refund still exists {changed_refund} #stated (by:noor 2026-09-01) "
+            "src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "orders.md",
+            f"[endorsed] Points at copy [[Orders#^{d_copy_changed}]] {changed_refund} {new_copy} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_copy_changed)], ["code_changed"])
+
+        d_mixed = self.append_line(
+            "org", "orders.md",
+            f"[decision] Mixed {gone_columns} {changed_refund} #stated (by:noor 2026-09-01) "
+            "src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "orders.md",
+            f"[endorsed] Same place only [[Orders#^{d_mixed}]] "
+            f"code://{sample.REPO}/orders.py#refund_limit@{moved_rev} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["cited"] for f in open_findings(d_mixed)], [gone_columns])
+
+        # 6. Whole-file move: whole-commit pin is rejected, exact file pin is accepted.
+        d_blob = self.append_line(
+            "org", "exports.md",
+            f"[decision] Doc file {gone_doc} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Commit only [[Exports#^{d_blob}]] {whole_commit} #stated "
+            "(by:noor 2026-10-08) src:[[Planning]] (2026-10-08)")
+        self.assertEqual([f["kind"] for f in open_findings(d_blob)], ["code_gone"])
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Moved file [[Exports#^{d_blob}]] {new_doc} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual(open_findings(d_blob), [])
+
+        # 7. Unpaired endorsement pointing to two decisions with different gone pins, or to a fact, stays open;
+        # endorsing both competing statements of exports.md clears code_gone while keeping competing open.
+        d_one = self.append_line(
+            "org", "exports.md",
+            f"[decision] First {gone_alpha} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        d_two = self.append_line(
+            "org", "exports.md",
+            f"[decision] Second {gone_beta} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        fact_id = self.append_line(
+            "org", "exports.md",
+            "[fact] Unrelated fact #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Mixed targets [[Exports#^{d_one}]] [[Exports#^{d_two}]] {new_gamma} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] With fact [[Exports#^{d_one}]] [[Exports#^{fact_id}]] {new_gamma} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings(d_one)], ["code_gone"])
+        self.assertEqual([f["kind"] for f in open_findings(d_two)], ["code_gone"])
+
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Both competing statements moved [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] "
+            f"{new_fields} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings("54b1e00c327e")], ["competing"])
+        # Confirming an unavailable pin cannot be reconciled as a move.
+        self.append_line(
+            "org", "exports.md",
+            f"[endorsed] Try archive [[Exports#^cd83536970d8]] {unavail_archive} {new_sep} #stated "
+            "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.assertEqual([f["kind"] for f in open_findings("cd83536970d8")], ["code_unavailable"])
+
 
 class RulesTest(unittest.TestCase):
     """Small vaults written line by line, each read by the real server."""
@@ -908,6 +1300,121 @@ class PartialTest(unittest.TestCase):
         out = memory_review.report(self.real, ON, limit=50, budget=1200)
         self.assertTrue(out["coverage"]["complete"], out["coverage"])
         self.assertEqual(replay.queue_of(out), NOOR)
+
+    def test_missing_data_keeps_endorsed_moves_open_with_partial_coverage(self):
+        """Missing or cut data never falsely approves a move, and marks coverage partial."""
+        old_pin = f"code://{sample.REPO}/exports.py#columns@{sample.REVISIONS['pinned']}"
+        new_pin = f"code://{sample.REPO}/exports.py#fields@{sample.REVISIONS['busy']}"
+        dec_body = f"[decision] Move check {old_pin} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)"
+        dec_id = hashlib.sha256(dec_body.encode()).hexdigest()[:12]
+        end_body = (f"[endorsed] Columns became fields [[Exports#^{dec_id}]] {new_pin} "
+                    "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        end_id = hashlib.sha256(end_body.encode()).hexdigest()[:12]
+        with (self.shop.path / "vaults/org/exports.md").open("a", encoding="utf-8") as out:
+            out.write(f"- {dec_body}\n- {end_body}\n")
+        self.shop.index()
+        self.real = self.shop.call("noor")
+
+        # Baseline: complete coverage, move is reconciled and set aside.
+        clean = memory_review.report(self.real, ON, limit=50)
+        self.assertTrue(clean["coverage"]["complete"], clean["coverage"])
+        self.assertNotIn(dec_id, {item["decision"]["line_id"] for item in clean["open"]["items"]})
+
+        # Cut endorsement line keeps the move open and flags partial coverage.
+        def cut_endorsement(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == end_id:
+                        hit["line"]["cut"] = True
+        out = self.changed(cut_endorsement)
+        self.assertPartial(out, "too long to be read whole")
+        self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
+
+        # Cut decision line blocks single-pin (unpaired) move matching and flags partial coverage.
+        def cut_decision(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == dec_id:
+                        hit["line"]["cut"] = True
+        out = self.changed(cut_decision)
+        self.assertPartial(out, "too long to be read whole")
+        self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
+
+        # Unread replacement of the endorsement keeps the move open and flags partial coverage.
+        def unread_replacement(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == end_id:
+                        hit["line"]["superseded_by"] = [{
+                            "vault": "org", "note": "exports.md", "lines": [99, 99],
+                            "line_id": "deadbeefcafe", "checksum": hit["loc"]["checksum"],
+                        }]
+        out = self.changed(unread_replacement)
+        self.assertPartial(out, "was not read")
+        self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
+
+        # Truncated endorsement scan dropping the move endorsement keeps it open and flags partial coverage.
+        def truncated_endorsements(tool, params, answer):
+            if tool == "search" and params.get("kind") == ["endorsed"]:
+                answer["hits"] = [hit for hit in answer["hits"] if hit["loc"]["line_id"] != end_id]
+                answer["more"] = True
+                answer.pop("cursor", None)
+        short = self.changed(truncated_endorsements)
+        self.assertPartial(short, "endorsements were read")
+        self.assertIn(dec_id, {item["decision"]["line_id"] for item in short["open"]["items"]})
+
+        # Long moved_to is shortened after grouping and marked with moved_to_cut.
+        long_pin = f"code://{sample.REPO}/{'a' * memory_review.CITED}.py#fields@{sample.REVISIONS['busy']}"
+
+        def long_replacement(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == end_id:
+                        hit["line"]["anchors"][0]["anchor"] = long_pin
+        out = self.changed(long_replacement)
+        aside = {item["decision"]["line_id"]: item for item in out["set_aside"]["items"]}
+        found, = aside[dec_id]["findings"]
+        self.assertTrue(found["moved_to_cut"])
+        self.assertEqual(len(found["moved_to"]), memory_review.CITED)
+        self.assertIn("moved: " + long_pin[:40], text_of(out))
+
+        # Failed links lookup when two notes share the same decision line id keeps both open.
+        (self.shop.path / "vaults/org/duplicate.md").write_text(
+            f"---\ntitle: Duplicate\ntype: project\nauthor: noor\n---\n- {dec_body}\n", encoding="utf-8")
+        self.shop.index()
+        self.real = self.shop.call("noor")
+
+        def fail_links(tool, params, answer):
+            if tool == "links":
+                raise memory_review.Failed("links", {"code": "internal", "message": "disk"})
+        out = self.changed(fail_links)
+        self.assertPartial(out, "endorsement was not applied")
+        open_notes = {item["decision"]["note"] for item in out["open"]["items"]
+                      if item["decision"]["line_id"] == dec_id}
+        self.assertEqual(open_notes, {"exports.md", "duplicate.md"})
+
+        # Incomplete detailed status keeps a blob file move open and marks coverage partial.
+        blob_old = f"code://{sample.REPO}/missing.txt@{sample.REVISIONS['pinned']}"
+        blob_new = f"code://{sample.REPO}/exports.py@{sample.REVISIONS['busy']}"
+        blob_dec = f"[decision] File move {blob_old} #stated (by:noor 2026-09-01) src:[[Planning]] (2026-09-01)"
+        blob_id = hashlib.sha256(blob_dec.encode()).hexdigest()[:12]
+        blob_end = (f"[endorsed] Moved file [[Exports#^{blob_id}]] {blob_new} "
+                    "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        with (self.shop.path / "vaults/org/exports.md").open("a", encoding="utf-8") as out:
+            out.write(f"- {blob_dec}\n- {blob_end}\n")
+        self.shop.index()
+        self.real = self.shop.call("noor")
+
+        def fake_blob_gone(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == blob_id:
+                        hit["line"]["anchors"][0].update(drift="gone", basis="blob", head=sample.REVISIONS["busy"])
+            if tool == "status" and params.get("verbosity") == "detailed":
+                answer["cut"] = True
+        out = self.changed(fake_blob_gone)
+        self.assertPartial(out, "repository details")
+        self.assertIn(blob_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
 
 
 if __name__ == "__main__":

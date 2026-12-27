@@ -110,8 +110,57 @@ until somebody replaces it. To see pinned and current code side by side, use
 - `SET ASIDE` has the findings about lines that do not hold on the day (`superseded`, `ended`,
   `withdrawn` before its first day, or `upcoming`), apart from the open work.
 - It also has code that a person has rechecked: a stated `[endorsed]` line that points at the
-  decision and pins the same place as it is now. If that code changes again, the decision is
-  back in the queue. A person's endorsement also answers `no_evidence`. An agent's does neither.
+  decision and pins the same place as it is now, or reconciles a `code_gone` pin with its exact
+  replacement pin (see below). If that code changes again, the decision is back in the queue. A
+  person's endorsement also answers `no_evidence`. An agent's does neither.
+
+## Endorsing a moved symbol
+
+When a pinned symbol is renamed or moved (`code_gone`) and a maintainer has verified that the
+decision still holds at the new location, append a `#stated` human `[endorsed]` line in the
+decision's vault with `note_append` (existing references only — no new syntax):
+
+- Point at the active statement with `[[Note Title#^<line_id>]]`.
+- Pin the exact replacement location at the same granularity (`symbol` for a symbol, `lines` for
+  a line span, or a file path for a file).
+- If the decision has more than one drifted pin (or an `unresolved` pin), also cite the exact old
+  `code_gone` pin on the same `[endorsed]` line so the pairing is explicit.
+
+For example, when `exports.py#columns` was renamed to `exports.py#fields`:
+
+```markdown
+- [endorsed] Columns became fields [[Exports#^54b1e00c327e]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1 #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)
+```
+
+The queue keeps drift detection unchanged (`code_gone`), sets the finding aside (and out of
+`--grouped` repairs), and shows both locations and the supporting review: `cited:` and `moved:`
+(`cited` and `moved_to` in `--json`, both readable with `read`) plus `rechecked by`
+(`rechecked_by`).
+
+What stays open:
+
+- **Unapproved identical copies and copied symbols.** Moves are never inferred. An identical copy
+  without an explicit human endorsement stays open, and a symbol that still exists at its original
+  place (`code_changed`, not `code_gone`) cannot be reconciled by pinning a copy elsewhere.
+- **Ambiguous moves.** An endorsement listing multiple replacement pins, two active endorsements
+  naming different replacement places for the same old pin, or a single replacement pin on a
+  decision with multiple drifted pins (or co-endorsed decisions with different drifted pins) stays
+  open. To switch an earlier endorsed move to a different place, supersede the earlier endorsement
+  or replace the decision.
+- **Subsequent edits.** As soon as the replacement pin itself drifts (`changed`, `gone` or
+  `unresolved`), the decision returns to the open queue until a person re-endorses it at the new
+  head or replaces the decision.
+- **Unconfirmed, agent, inactive or cross-vault reviews.** `#inferred`, `#hunch`, agent, undated,
+  future, ended and superseded endorsements do not reconcile moves. Pointers never cross vaults.
+- **Granularity mismatches.** A symbol move requires a parsed replacement pin with `basis: symbol`;
+  whole-file, whole-commit, line-span or unparsed `blob` fallbacks stay open. A whole-file move
+  requires a file path under a configured repository, never a whole-commit pin.
+- **Missing data versus a negative result.** `code_unavailable` (`unresolved`) on either the old
+  or replacement pin is never reconciled. Cut lines, unread replacements of an endorsement, failed
+  `links` disambiguation across duplicate line ids, `--scan` truncation, or incomplete detailed
+  `status` for a file move keep the decision open and report `Coverage: PARTIAL` with the reason.
+- **Access boundaries.** Each reader only sees decisions and endorsements in vaults they may read;
+  nothing from hidden vaults appears in queues, counts, repairs or `SET ASIDE`.
 
 ## Before and after
 
@@ -154,8 +203,9 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 - "Complete" speaks of the lines the caller may read. It does not say that there are vaults they
   may not.
 - With no date at all, a line counts as holding, and a replacement ends nothing. Both are then shown.
-- Code that moved or was renamed cannot be rechecked with an endorsement that pins its new place.
-  It is another place to this client. Write a replacement of the decision with the new pin.
+- An endorsed move reconciles only `code_gone` pins with a single unambiguous replacement pin of
+  the same basis. It does not infer moves, change drift detection, or rewrite the original
+  decision. To replace the wording or permanently repin a decision, write a `[supersedes]` line.
 - An objection to or replacement of a line that is no `[decision]`, or one that points at no line
   at all, is only counted (`lines_that_name_no_decision`).
 - Where an unconfirmed line replaces only a change or objection still to come, this shows it as
@@ -173,6 +223,12 @@ them. A test keeps that comparison.
 missing revision twice each and two independent unresolved short pins. The individual
 queue has 31 items. The eight repairs cover 27 decisions, with one revision check first
 for all 20 and two separate unknowns last.
+
+*Does an endorsed move clear the old pin without hiding copies or later edits?* In the print shop,
+an explicit human endorsement moves a renamed export symbol and a moved billing symbol into
+`SET ASIDE` with both locations and the supporting review, while an unapproved identical copy
+stays open, a second edit reopens both moved decisions, and Kit sees no trace of the billing
+vault's decision or endorsement.
 
 ```sh
 python3 examples/memory-review/test_memory_review.py

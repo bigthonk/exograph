@@ -166,7 +166,8 @@ class Claim:
         self.start, self.end = first_day(valid.get("from")), first_day(valid.get("to"))
         if self.start is None and self.category == "supersedes":
             self.start = first_day(line.get("written"))   # as the server dates it
-        self.endorsed_by = []
+        self.cut = was_cut(hit)
+        self.endorsed_by, self.endorsed_targets, self.endorse_incomplete = [], [], False
         self.replacements, self.unread = [], False   # the lines that replace it, and if any is missing here
         self.state = None
 
@@ -223,6 +224,7 @@ def claims_of(hits, coverage):
         claim = Claim(hit)
         if claim.key in claims:
             claims[claim.key].numbers |= claim.numbers
+            claims[claim.key].cut |= claim.cut
         else:
             claims[claim.key] = claim
     return claims
@@ -231,11 +233,17 @@ def claims_of(hits, coverage):
 def pointed_at(call, coverage, claim, kind, by_id):
     """The scanned lines that this one points at. Notes can hold the same line, so where the
     id alone does not tell them apart, the server's links do."""
-    out = set()
+    out, incomplete = set(), False
     for pointer in claim.pointers:
-        if pointer["type"] != kind or not pointer["resolved"]:
+        if pointer["type"] != kind:
+            continue
+        if not pointer["resolved"] or pointer.get("cut"):
+            incomplete = True
             continue
         found = by_id.get((claim.vault, pointer["line_id"]), [])
+        if not found:
+            incomplete = True
+            continue
         if len(found) > 1:
             try:
                 answer = call("links", vault=claim.vault, note=claim.note, line_id=claim.id,
@@ -245,11 +253,19 @@ def pointed_at(call, coverage, claim, kind, by_id):
                 if answer["more"] or was_cut(answer):
                     raise Failed("links", {"code": "cut", "message": "more links than one answer holds"})
                 found = [key for key in found if key in named]
+                if not found:
+                    incomplete = True
             except Failed:
-                coverage.partial(f"the links of {where(claim.loc())} could not be read, "
-                                 "so every line it may mean is shown")
+                incomplete = True
+                if kind == "endorses":
+                    coverage.partial(f"the links of {where(claim.loc())} could not be read, "
+                                     "so this endorsement was not applied")
+                    found = []
+                else:
+                    coverage.partial(f"the links of {where(claim.loc())} could not be read, "
+                                     "so every line it may mean is shown")
         out.update(found)
-    return sorted(out)
+    return sorted(out), incomplete
 
 
 def replacements_first(claims):
@@ -333,7 +349,7 @@ def groups_of(claims, edges):
     return list(out.values())
 
 
-def findings_of(claim, rechecked):
+def findings_of(claim, rechecked, moved):
     """(kind, what is cited, details) for each thing about this line that asks for a look."""
     for pointer in claim.pointers:
         if pointer["type"] in ("supersedes", "contradicts") and not pointer["resolved"]:
@@ -359,6 +375,8 @@ def findings_of(claim, rechecked):
                 more["at_head"] = place_of(pin["anchor"]) + "@" + pin["head"]
         if place_of(pin["anchor"]) in rechecked:
             more["rechecked_by"] = rechecked[place_of(pin["anchor"])]
+        elif pin["drift"] == "gone" and pin["anchor"] in moved:
+            more["moved_to"], more["rechecked_by"] = moved[pin["anchor"]]
         yield kind, pin["anchor"], more
     if not (claim.sources or claim.anchors or claim.unsourced):
         more = {"rechecked_by": claim.endorsed_by[0].loc()} if claim.endorsed_by else {}
@@ -375,14 +393,114 @@ def rechecked_places(claim):
     return out
 
 
+def unique_anchors(claim):
+    """Distinct uncut anchors of a line, in file order; None if any anchor was cut."""
+    out, seen = [], set()
+    for pin in claim.anchors:
+        if pin.get("cut"):
+            return None
+        if pin["anchor"] not in seen:
+            seen.add(pin["anchor"])
+            out.append(pin)
+    return out
+
+
+def move_proposal(by, claim, old_pin):
+    """The single replacement pin that `by` links to `old_pin`, or None if absent or ambiguous."""
+    if by.cut or by.unread:
+        return None
+    anchors = unique_anchors(by)
+    if not anchors:
+        return None
+    old_anchor = old_pin["anchor"]
+    old_place = place_of(old_anchor)
+    claim_anchors = {pin["anchor"] for pin in claim.anchors}
+    if any(pin["anchor"] == old_anchor for pin in anchors):
+        others = [pin for pin in anchors if pin["anchor"] != old_anchor]
+        if (len(others) == 1 and place_of(others[0]["anchor"]) != old_place
+                and not (others[0]["drift"] == "gone" and others[0]["anchor"] in claim_anchors)):
+            return others[0]
+        return None
+    if len(anchors) != 1 or by.endorse_incomplete or not by.endorsed_targets:
+        return None
+    new_pin = anchors[0]
+    new_place = place_of(new_pin["anchor"])
+    for target in by.endorsed_targets:
+        if target.cut:
+            return None
+        if any(place_of(pin["anchor"]) == new_place for pin in target.anchors):
+            return None
+        if {pin["anchor"] for pin in target.anchors if pin["drift"] != "none"} != {old_anchor}:
+            return None
+    return new_pin
+
+
+def anchor_basis(anchor):
+    """The written granularity of an anchor: symbol, lines, or blob (file/commit)."""
+    place = place_of(anchor)
+    if "#" not in place:
+        return "blob"
+    fragment = place.split("#", 1)[1]
+    return "lines" if re.fullmatch(r"L[0-9]+(-L[0-9]+)?", fragment) else "symbol"
+
+
+def has_file_path(anchor, heads):
+    """True if a blob anchor names a file under a configured repository, not a whole commit."""
+    place = place_of(anchor)
+    if "#" in place or heads is None:
+        return False
+    location = unquote(place.removeprefix("code://"))
+    return any(location.startswith(repo + "/") and location[len(repo) + 1:].strip("/") for repo in heads)
+
+
+def compatible_shape(old_pin, new_pin, get_heads):
+    """True if `new_pin` has the same written granularity as `old_pin` (and a file path for blobs)."""
+    basis = old_pin["basis"]
+    if anchor_basis(new_pin["anchor"]) != basis:
+        return False
+    if basis == "blob":
+        return anchor_basis(old_pin["anchor"]) == "blob" and has_file_path(new_pin["anchor"], get_heads())
+    return True
+
+
+def valid_replacement(old_pin, new_pin, get_heads):
+    """True if `new_pin` is a verified, unchanged replacement at the same granularity."""
+    return (new_pin["drift"] == "none" and not new_pin.get("cut") and bool(new_pin.get("head"))
+            and new_pin["basis"] == old_pin["basis"] and compatible_shape(old_pin, new_pin, get_heads))
+
+
+def rechecked_moves(claim, get_heads):
+    """Gone pins of `claim` reconciled by an unambiguous, current human move endorsement."""
+    if not claim.endorsed_by or any(by.cut for by in claim.endorsed_by):
+        return {}
+    out = {}
+    for pin in claim.anchors:
+        if pin["drift"] != "gone" or pin.get("cut") or not pin.get("head"):
+            continue
+        anchor = pin["anchor"]
+        if anchor in out:
+            continue
+        proposals = [(by, new_pin) for by in claim.endorsed_by
+                     if (new_pin := move_proposal(by, claim, pin)) is not None
+                     and compatible_shape(pin, new_pin, get_heads)]
+        if not proposals or len({place_of(new_pin["anchor"]) for _, new_pin in proposals}) != 1:
+            continue
+        for by, new_pin in proposals:
+            if valid_replacement(pin, new_pin, get_heads):
+                out[anchor] = (new_pin["anchor"], by.loc())
+                break
+    return out
+
+
 def listed(rows):
     """One entry for each thing cited, with every line that cites it."""
     out = {}
     for at, (claim, (kind, cited, more)) in enumerate(rows, 1):
         # Two targets shortened by the server can have the same prefix.
         separate = at if more.get("cited_cut") else 0
-        found = out.setdefault((RANK[kind], cited or "", json.dumps(more.get("rechecked_by")), separate),
-                               {"kind": kind, "why": KINDS[kind], "cited": cited, **more, "lines": []})
+        found = out.setdefault(
+            (RANK[kind], cited or "", more.get("moved_to", ""), json.dumps(more.get("rechecked_by")), separate),
+            {"kind": kind, "why": KINDS[kind], "cited": cited, **more, "lines": []})
         if claim.loc() not in found["lines"]:
             found["lines"].append(claim.loc())
     done = []
@@ -397,9 +515,13 @@ def fill_findings(item, findings):
     """Shorten citations only after grouping on the full targets."""
     fill(item, "findings", findings)
     for at, found in enumerate(item["findings"]):
+        short = None
         if len(found["cited"] or "") > CITED:
             short = dict(found, cited=found["cited"][:CITED], cited_cut=True)
             short.pop("at_head", None)
+        if len(found.get("moved_to") or "") > CITED:
+            short = dict(short or found, moved_to=found["moved_to"][:CITED], moved_to_cut=True)
+        if short is not None:
             item["findings"][at] = short
 
 
@@ -475,7 +597,10 @@ def load(call, coverage, on, vault, budget):
         claim.replacements.sort(key=lambda other: other.order)
     for by in sorted(lines.values(), key=lambda line: line.order):
         if by.category == "endorsed" and endorses(by, on):
-            for key in pointed_at(call, coverage, by, "endorses", by_id):
+            targets, incomplete = pointed_at(call, coverage, by, "endorses", by_id)
+            by.endorsed_targets = [lines[key] for key in targets if lines[key].category != "endorsed"]
+            by.endorse_incomplete = incomplete or any(lines[key].category == "endorsed" for key in targets)
+            for key in targets:
                 lines[key].endorsed_by.append(by)
 
     claims = {key: claim for key, claim in lines.items() if claim.category != "endorsed"}
@@ -485,7 +610,8 @@ def load(call, coverage, on, vault, budget):
         for other in claim.replacements:
             if other.key in claims:
                 pointers[other.key].append((other.key, "replaces", key))
-        for other in pointed_at(call, coverage, claim, "contradicts", by_id):
+        contradicted, _ = pointed_at(call, coverage, claim, "contradicts", by_id)
+        for other in contradicted:
             if other in claims:
                 pointers[key].append((key, "contradicts", other))
     return claims, pointers
@@ -526,12 +652,12 @@ def names_decision(claim, group, on):
     return False
 
 
-def items_of(group, ties, claims, on):
+def items_of(group, ties, claims, on, get_heads):
     """The open item of one decision and the one to set aside, or None for either."""
     active = [claim for claim in group if claim.state == "active"]
     now, past = [], []
     for claim in group:
-        for found in findings_of(claim, rechecked_places(claim)):
+        for found in findings_of(claim, rechecked_places(claim), rechecked_moves(claim, get_heads)):
             is_open = claim.state == "active" and "rechecked_by" not in found[2]
             if found[0] == "pointer_missing" and claim.state == "superseded":
                 # What replaced it says nothing of the line it meant, unless that names a decision.
@@ -598,9 +724,9 @@ def repair_key(found, vault, heads):
     return "unknown", "", cited
 
 
-def repairs_of(items, call, coverage, skip, limit):
+def repairs_of(items, get_heads, skip, limit):
     """Group open citations before either the decision window or the per-item cap."""
-    heads = repository_heads(call, coverage) if any("code_unavailable" in i["kinds"] for i in items) else None
+    heads = get_heads() if any("code_unavailable" in i["kinds"] for i in items) else None
     groups, affected, count = {}, set(), 0
     for item in items:
         position, decision = item["position"], item["decision"]
@@ -648,10 +774,18 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN, grouped=False):
     for rows in ties.values():
         rows.sort(key=lambda tie: (tie[1], claims[tie[2]].order))
 
+    cached_heads = []
+
+    def get_heads():
+        if not cached_heads:
+            cached_heads.append(repository_heads(call, coverage))
+        return cached_heads[0]
+
     open_items, aside, clear, lapsed = [], [], 0, 0
     joined = [(one, other) for key in decided for one, _, other in ties.get(key, [])]
     for group in groups_of(decided, joined):
-        work, history = items_of(group, [tie for c in group for tie in ties.get(c.key, [])], claims, on)
+        work, history = items_of(
+            group, [tie for c in group for tie in ties.get(c.key, [])], claims, on, get_heads)
         if work:
             open_items.append(work)
         elif any(claim.category == "decision" for claim in group):
@@ -672,7 +806,7 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN, grouped=False):
     for at, item in enumerate(open_items, 1):
         item["position"] = at
         item["why_here"] = why_here(at, item["kinds"], open_items[at - 2]["kinds"] if at > 1 else None)
-    repairs = repairs_of(open_items, call, coverage, skip, limit) if grouped else None
+    repairs = repairs_of(open_items, get_heads, skip, limit) if grouped else None
     for item in open_items:
         fill_findings(item, item["findings"])
     reasons = sorted(coverage.reasons)
@@ -768,6 +902,8 @@ def show_findings(item):
             print("     cited: " + display(found["cited"]) + (" …" if found.get("cited_cut") else ""))
         if "at_head" in found:
             print("     now:   " + display(found["at_head"]))
+        if "moved_to" in found:
+            print("     moved: " + display(found["moved_to"]) + (" …" if found.get("moved_to_cut") else ""))
         if "rechecked_by" in found:
             print("     rechecked by " + display(where(found["rechecked_by"])))
         if found["kind"] != "competing":
