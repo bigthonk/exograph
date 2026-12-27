@@ -171,7 +171,9 @@ With permission for local recovery, use the **actual writer** for both
 Two builds with the same version can differ. Check `reconcile-append --help`
 on that executable. After approval and the duplicate check, capture the exact
 request with the checksum of the existing note. For stdio, keep the original
-harness from detailed `status.author`. Only send once after a successful capture.
+harness from detailed `status.author`. The replay passes a client-reported
+harness explicitly. A configured harness takes precedence. Only send once
+after a successful capture. A definite refusal ends this attempt.
 If the reply disappears, check the original request before considering another
 save. The linked command guide gives the shell commands and input format.
 
@@ -192,7 +194,9 @@ with Client(binary, home / "current", chain, fallback_root=home / "current", pro
     print(result)
 ```
 
-The client checks a dropped reply automatically. **If the client itself stopped**
+The snippet normally receives a reply. If the connection drops during the
+append, the client checks the uncertain save automatically. The tests below
+simulate that interruption. **If the client itself stopped**
 after sending, start a fresh session with the same verified settings, exact
 approved item and saved directory. Run only this read-only check for the save.
 

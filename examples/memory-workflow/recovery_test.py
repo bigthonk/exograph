@@ -1,4 +1,5 @@
 """Single-save recovery with the portable Cargo binary. No network or model."""
+import json
 import os
 import subprocess
 import tempfile
@@ -7,10 +8,18 @@ from pathlib import Path
 from unittest import mock
 
 import replay
-from replay_test import ALICE, BINARY, FULL
+
+FULL = json.loads((Path(replay.HERE) / "script.json").read_text())
+ALICE = FULL["expect"]["team"][0]["chain"]
+BINARY = os.environ.get("EXOGRAPH_BINARY")
 
 
 class Recovery(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not BINARY or not os.path.isabs(BINARY):
+            raise RuntimeError("set EXOGRAPH_BINARY to the absolute path of the portable Cargo writer")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -102,6 +111,56 @@ class Recovery(unittest.TestCase):
             with self.assertRaisesRegex(replay.Stop, "inspect.*no retry"):
                 c.remember(self.item, recovery=self.pending)
         self.assert_writes(0, 0)
+
+    def test_root_retargeted_after_probe_stops_before_capture(self):
+        link = self.root.parent / "alias"
+        link.symlink_to(self.root)
+        run = subprocess.run
+
+        def switch(command, **options):
+            if "reconcile-append" in command:
+                self.assertIn("--help", command)
+                result = run(command, **options)
+                link.unlink()
+                link.symlink_to(self.decoy)
+                return result
+            return run(command, **options)
+
+        with self.client(root=link) as c, mock.patch.object(subprocess, "run", switch):
+            c.identify(ALICE)
+            with self.assertRaisesRegex(replay.Stop, "inspect.*no retry"):
+                c.remember(self.item, recovery=self.pending)
+            self.assertTrue(link.samefile(self.decoy))
+        self.assert_writes(0, 0)
+
+    def test_failure_saving_context_after_capture_never_sends(self):
+        with self.client() as c:
+            c.identify(ALICE)
+            with mock.patch("builtins.open", side_effect=OSError), self.assertRaisesRegex(replay.Stop, "inspect"):
+                c.remember(self.item, recovery=self.pending)
+        self.assertTrue((self.pending / "before").is_file())
+        self.assertFalse((self.pending / "pending.json").exists())
+        self.assert_writes(0, 0)
+
+    def test_unresolved_check_cannot_fall_back_to_matching_words_even_on_restart(self):
+        run = subprocess.run
+
+        def unresolved(command, **options):
+            if command[1:3] == ["reconcile-append", "check"]:
+                return subprocess.CompletedProcess(command, 1, b'{"status":"unresolved"}')
+            return run(command, **options)
+
+        with mock.patch.object(subprocess, "run", unresolved):
+            with self.client() as c:
+                c.identify(ALICE)
+                self.drop(c)
+                with self.assertRaisesRegex(replay.Stop, "inspect.*no retry"):
+                    c.remember(self.item, recovery=self.pending)
+            with self.client() as fresh:
+                fresh.identify(ALICE)
+                with self.assertRaisesRegex(replay.Stop, "inspect.*no retry"):
+                    fresh.recover(self.item, self.pending)
+        self.assert_writes(1, 1)
 
     def test_lost_reply_checks_the_original_writer_and_target(self):
         with self.client() as c:

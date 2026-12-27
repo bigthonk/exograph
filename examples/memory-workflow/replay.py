@@ -8,6 +8,8 @@ The client here is SIMULATED: it follows WORKFLOW.md by fixed rules, with no mod
 shows what the server does with those calls, not how well an assistant follows the text.
 After a dropped connection, the replay can resume through the verified local CLI. It
 reads back uncertain appends without repeating them and reports use of the fallback.
+For an existing note, remember(item, recovery=directory) opts into reconcile-append
+capture and check. A new verified session can call recover(item, directory) read-only.
 
 The same script (`ask` and `remember` in script.json) runs four times: as Alice's and as
 Bob's assistant on a team's memory, then as two of Alice's assistants on the empty root
@@ -29,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -73,6 +76,11 @@ def binding(binary, root):
         return result
     except (OSError, TypeError, ValueError):
         raise Stop("cannot verify local binary and root") from None
+
+
+def private_file(path):
+    info = path.lstat()
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not info.st_mode & 0o077
 
 
 @dataclass(frozen=True)
@@ -161,11 +169,14 @@ class Client:
         self.server.proc.stdout.close()
         self.timer.cancel()
 
-    def cli(self, tool, args):
-        """One local tool call, never relying on PATH, the current directory or a default root."""
+    def check_binding(self):
         if (binding(self.binary, self.root) != self.launch
                 or binding(self.binary, self.fallback_root) != self.launch):
             raise Stop("cannot verify the same local root and executable")
+
+    def cli(self, tool, args):
+        """One local tool call, never relying on PATH, the current directory or a default root."""
+        self.check_binding()
         command = [self.binary, "call", "--root", self.fallback_root, *self.flags, tool, json.dumps(args)]
         try:
             run = subprocess.run(command, capture_output=True, timeout=SESSION)
@@ -485,7 +496,7 @@ class Client:
                 and typed.get("date") == expected["date"] and unstamped(text) == rendered(self.chain, expected))
 
     def recovery_key(self, args, author):
-        """Check the original destination and caller before sending the draft after restart."""
+        """Bind the draft to the verified launch and grants at capture and on restart."""
         self.check_local()
         if args["vault"] not in self.scope["write_vaults"] or args["vault"] not in self.scope["vaults"]:
             raise Stop("unverified recovery vault")
@@ -496,6 +507,7 @@ class Client:
     def reconcile_append(self, action, directory, args, author):
         """Only the selected executable sees the draft. Never infer support from a version."""
         command = [self.binary, "reconcile-append"]
+        self.check_binding()
         probe = subprocess.run([*command, "--help"], capture_output=True, timeout=SESSION)
         if probe.returncode or b"reconcile-append" not in probe.stdout:
             raise Stop("reconcile-append unavailable")
@@ -503,7 +515,9 @@ class Client:
         if author.get("harness_trust") == "client-reported":
             command.extend(["--harness", author["harness"]])
         command.extend(["--root", self.fallback_root, *self.flags])
+        self.check_binding()
         run = subprocess.run(command, input=json.dumps(args).encode(), capture_output=True, timeout=SESSION)
+        self.check_binding()
         if run.returncode:
             raise Stop("reconcile-append unavailable or unresolved")
         return json.loads(run.stdout)
@@ -517,6 +531,7 @@ class Client:
                 raise Stop("writer scope unverified")
             author = status["author"]
             if (author["origin"] != "record" or author["chain"] != self.chain or author["identity_trust"] != "local"
+                    or ("harness" in author) != ("harness_trust" in author)
                     or (not self.local and not author.get("harness"))):
                 raise Stop("writer attribution unverified")
             key = self.recovery_key(args, author)
@@ -525,7 +540,7 @@ class Client:
                 raise Stop("keep recovery files outside the root")
             directory.mkdir(mode=0o700)
             result = self.reconcile_append("capture", directory, args, author)
-            if result != {"status": "captured"} or not (directory / "before").is_file():
+            if result != {"status": "captured"} or not private_file(directory / "before"):
                 raise Stop("capture not confirmed")
             with open(directory / "pending.json", "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
                 json.dump(dict(checksum=args["expected_checksum"], author=author, key=key), f)
@@ -541,7 +556,7 @@ class Client:
             directory = Path(recovery).resolve()
             pending_file = directory / "pending.json"
             if (directory.is_relative_to(Path(self.root).resolve()) or directory.stat().st_mode & 0o077
-                    or pending_file.is_symlink() or not pending_file.is_file()):
+                    or not private_file(pending_file) or not private_file(directory / "before")):
                 raise Stop("private recovery files unavailable")
             with pending_file.open() as f:
                 pending = json.load(f)

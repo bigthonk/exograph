@@ -119,9 +119,14 @@ any unverified save. A refusal or a tool error is never a reason to switch.
    read the note again and look again, once.
    For one observation on an existing note, optionally prepare for a lost reply
    with approved local recovery. Probe the actual writer with `reconcile-append --help`.
-   Follow the [capture steps](README.md#prepare-one-save-for-recovery) **before**
-   sending the approved request once. If support or capture is uncertain, stop for
-   manual inspection. Never reuse a baseline for a changed request.
+   In a fresh private directory outside the root, keep the approved request JSON
+   including checksum, the baseline, launch evidence and detailed `status.author`
+   harness for restart. Use owner-only permissions. Follow the
+   [capture steps](README.md#prepare-one-save-for-recovery) **before** sending
+   once. On a definite refusal including `stale_checksum`, report it and stop.
+   If support, capture or the original inputs are uncertain, stop for manual
+   inspection. Never reuse a baseline for a changed request. Remove private
+   recovery files when finished.
 6. **Correct by adding.** Use category `supersedes` and put `[[Note Title#^<line id>]]` of
    the old line in the text. Nothing is edited or deleted.
 7. **Report what happened.** `read` the line back, verify the content and `line_id`,
