@@ -83,6 +83,9 @@ RECOVER = {
         "Stop every writer: a new write can reuse a lost number at the end of a log and "
         "close the gap. Compare the files of this vault's .exograph/writes/ with a backup and "
         + COPY_LOG + "If no copy exists, the write ids and evidence stay lost.",
+    "attribution":
+        "Keep the choice on hold. Compare the note and attribution with the original receipt, "
+        "rebuild offline and read again. If still uncertain, ask for fresh approval.",
     "read_line":
         "Look in the backup for this session's file (*/SESSION.jsonl) in the logs of the "
         "other vaults, and " + COPY_LOG + "The entry does not say "
@@ -266,8 +269,8 @@ def scalar(value):
                              value.replace("\\", "\\\\").replace('"', '\\"')) + '"'
 
 
-def record_version(stem, data):
-    """1 or 2 for a record as a server writes it, whose id is the hash of its fields
+def record_fields(stem, data):
+    """Fields of a record as a server writes it, whose id is the hash of its fields
     (contract 5.1 and 7.5); else None."""
     try:
         need(len(data) <= MAX_RECORD)
@@ -303,9 +306,14 @@ def record_version(stem, data):
         block = f"exograph-author/{version}\n" + "".join(
             f"{name}={fields.get(name, '')}\n" for name in hashed)
         need(hashlib.sha256(block.encode()).hexdigest()[:8] == stem)
-        return version
+        return fields
     except (ValueError, TypeError):
         return None
+
+
+def record_version(stem, data):
+    fields = record_fields(stem, data)
+    return (2 if "chain" in fields else 1) if fields else None
 
 
 # ---------------------------------------------------------------------------
@@ -459,8 +467,8 @@ def write_order(entries):
 # One vault
 # ---------------------------------------------------------------------------
 
-def read_vault(name, path):
-    """The derived notes of a vault, and its records and log where the server reads them."""
+def read_vault(name, path, *, parse_record=record_version):
+    """Read a vault's notes and log. Keep only record versions unless checking attribution."""
     vault = dict(notes={}, records={}, entries=[], reads=[], size=dict(entry=0, read=0),
                  unfamiliar=0, oversize=0)
     ids = set()  # of writes; with the vault for a read line, which has one for each write
@@ -468,7 +476,7 @@ def read_vault(name, path):
         parts = file.relative_to(path).parts
         if parts[:2] == (".exograph", "authors") and len(parts) == 3 and file.suffix == ".md":
             small = file.stat().st_size <= MAX_RECORD
-            vault["records"][file.stem] = small and record_version(file.stem, file.read_bytes())
+            vault["records"][file.stem] = small and parse_record(file.stem, file.read_bytes())
         elif parts[:2] == (".exograph", "writes") and len(parts) == 4 and file.suffix == ".jsonl":
             for line in log_lines(file):
                 kind, fields = parse(line, name, file.stem) or (None, None)
@@ -528,14 +536,14 @@ def credited(vault):
 
 
 def claims(vault, entries):
-    """The (note, line number) pairs that these writes wrote. A write claims the first copy
+    """Map (note, line number) to its write. A write claims the first copy
     of a line that no earlier one has."""
-    claimed = set()
+    claimed = {}
     for entry in entries:
         for line in entry["lines"]:
             for place in vault["notes"][entry["note"]]["places"].get(line.rstrip(SPACE), ()):
                 if (entry["note"], place) not in claimed:
-                    claimed.add((entry["note"], place))
+                    claimed[entry["note"], place] = entry
                     break
     return claimed
 
@@ -546,6 +554,66 @@ def claims(vault, entries):
 
 def finding(kind, vault, **facts):
     return dict(kind=kind, vault=vault, **facts, recover=RECOVER[kind])
+
+
+def approval_review(root, read, receipt, approver):
+    """Check one stated decision in org against its original single-line append receipt.
+
+    Only [] clears the choice. None means unavailable to this reader. Never use a
+    receipt to discover a note the caller wasn't served, or consult private vaults.
+    """
+    note = receipt["note"]
+    if (not isinstance(read, dict) or read.get("truncated", True)
+            or receipt["vault"] != "org" or read["loc"]["vault"] != "org"
+            or read["loc"]["note"] != note):
+        return None
+    line_id = receipt["written"][0]["line_id"]
+    matches = [line for line in read.get("lines", []) if line["loc"].get("line_id") == line_id]
+    if not matches:
+        return None
+
+    def hold(kind, **details):
+        return [finding(kind, "org", note=note, line_id=line_id, **details)]
+
+    if len(matches) != 1:
+        return hold("attribution")
+    line = matches[0]
+    loc = line["loc"]
+    at = loc["lines"][0] - 1
+    org = Path(root) / "vaults/org"
+    if org.parent.is_symlink() or org.is_symlink():
+        return None
+    vault = read_vault("org", org, parse_record=record_fields)
+    saved = vault["notes"].get(note)
+    text, = receipt["text"]
+    author = receipt["author"]["id"]
+    checksum = "sha256:" + hashlib.sha256(read["text"].encode()).hexdigest()
+    if (not saved or saved["checksum"] != checksum or read["loc"]["checksum"] != checksum
+            or loc != dict(vault="org", note=note, checksum=saved["checksum"],
+                           line_id=line_id, lines=[at + 1, at + 1])
+            or saved["places"].get(text) != [at] or saved["stamps"].get(at) != author
+            or at in saved["unclear"] or line["category"] != "decision"
+            or line["provenance"] != "stated" or line.get("superseded_by")):
+        return hold("attribution")
+
+    if author not in vault["records"]:
+        return hold("author_record", author=author)
+    record = vault["records"][author]
+    if not record:
+        return hold("unfamiliar_record", author=author)
+    if (record["kind"] != "human" or record.get("actor") != approver
+            or record.get("chain") != approver or not approver.startswith("person:")):
+        return hold("attribution")
+    write = receipt["write_id"]
+    entry = claims(vault, credited(vault)).get((note, at))
+    if (not entry or not entry["placed"] or entry["id"] != write or entry["author"] != author
+            or entry["after"] != receipt["checksum"] or entry["lines"] != receipt["text"]
+            or sum(e["id"] == write for e in vault["entries"]) != 1):
+        return hold("write_entry", write=write)
+    if (line.get("write_id") != write or line["author"] != receipt["author"]
+            or line["author"]["origin"] != "record" or line["author"]["actor"] != approver):
+        return hold("attribution")
+    return []
 
 
 def check(root):

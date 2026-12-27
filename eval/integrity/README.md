@@ -34,12 +34,46 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
   --binary rattle/rust/target/release/exograph
 ```
 
+## Can the next shift hand the ovens over to Bob?
+
+Run the same `run.py` command above. The kitchen requires direct approval by
+`person:bob` in `org/handover.md`. Each copy gets fresh reads as Alice and Bob.
+Even after Bob's author file disappears, both still see his name on the approval
+and `actor: person:bob`. After his log disappears, even `origin: record` survives.
+Neither answer alone clears the handover.
+
+The drill keeps the original detailed `note_append` receipt in memory to identify
+the exact approval. For each reader, `check.approval_review` compares the detailed
+`read` with the restored org files. It checks the line and stamp, the author
+record's hash and direct human identity, and the write credited to that occurrence
+of the line. The receipt cannot replace either file.
+
+| Restored copy | Choice and review |
+| --- | --- |
+| Complete, or missing only Scout's record, log or a private read line | Hand over. The review list is empty |
+| Missing Bob's author record or his write log | Withhold. `HOLD` names the visible note, line id, affected record or write and recovery steps |
+| Missing both the handover note and its log | Withhold. `unavailable` gives no record details |
+
+The three older facts stay visible in every case. A hold says the approval cannot
+be verified. It says nothing about refusal or misconduct. Follow the
+[recovery steps](#check-a-restored-root) below, then repeat the read and the
+comparison. The drill does this for every copy. If verification remains impossible,
+keep the choice on hold and seek fresh approval.
+
+This is a synthetic client policy for one single-line decision in the shared vault.
+It assumes a trusted receipt and a stopped copy. It cannot discover arbitrary
+approvals, authenticate a local identity or detect coordinated edits to the inputs.
+It checks only a decision the reader can see and never consults private evidence.
+The separate whole-root inventory is for the operator alone. Running `check.py`
+by itself checks file integrity and makes no decision about approvals.
+
 ## What each loss looks like
 
 | Removed | `status` | Detailed `read` and `links` | `check.py` |
 | --- | --- | --- | --- |
 | Nothing | baseline | baseline | No loss found |
 | Scout's author record | same | Three lines turn from `record` to `implicit`. Scout stays the author, but that it acted for Alice, its owner and its client are gone, with three write ids and their evidence | 1 record missing, named by 3 writes and 3 lines |
+| Bob's author record | same | Bob becomes implicit. The write id and recipe link disappear | 1 record missing, named by 1 write and 1 line |
 | One session's write log | same | Authors stay. Two write ids and their evidence are gone | At least 2 writes missing, by number and id. 2 lines without an entry |
 | One cross-vault read line | same | Alice loses one link to her private note. Bob's answers do not change | Unexplained: 0 of 1 left-out notes named for that write |
 | The newest write log | same | Authors stay. Bob's write id and its link to the recipe are gone | Unexplained: 1 line without an entry |
