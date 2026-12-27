@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 EXAMPLES = Path(__file__).resolve().parent.parent
-for directory in ("gap-priority", "exploration_portfolio", "reproduction-check"):
+for directory in ("gap-priority", "exploration_portfolio", "exploration", "reproduction-check"):
     sys.path.insert(0, str(EXAMPLES / directory))
 import check  # noqa: E402
 import portfolio  # noqa: E402
@@ -91,9 +91,10 @@ def classify(group, controls, rules, since):
             reason = "different conditions"
         elif day < since:
             reason = "stale"
-        elif row["result"] not in rules:
+        elif row["result"] in ("timeout", "failed", "inconclusive"):
             reason = "inconclusive"
         else:
+            require(row["result"] in rules)
             reason = "current"
         measurements.append(dict(run=run, result=row["result"], citation=entries[0]["loc"],
                                  receipts=len(entries), differences=differences, reason=reason,
@@ -116,18 +117,12 @@ def assess(reader, args, request, controls):
     current = [item for item in measurements if item["reason"] == "current"]
     if len({item["result"] for item in current}) > 1:
         reason = "conflicting measurements"
-    elif "inconclusive" in reasons:
-        reason = "inconclusive"
     elif current:
         first = current[0]
         return dict(status="settled", reason="matching measurement", measurements=measurements,
                     citation=first["citation"], outcome=request["outcome_rules"][first["result"]])
-    elif "stale" in reasons:
-        reason = "stale"
-    elif reasons:
-        reason = "different conditions"
     else:
-        reason = "no measurement"
+        reason = ", ".join(sorted(reasons)) or "no measurement"
     return dict(status="open", reason=reason, measurements=measurements,
                 citation=None, outcome=None)
 

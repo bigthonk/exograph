@@ -45,10 +45,10 @@ class Reader(unittest.TestCase):
         subprocess.run([self.binary, "sync", "--root", self.root, "--no-fetch"],
                        env=self.env, check=True, stdout=subprocess.DEVNULL)
 
-    def compare(self, *names, extra=(), actor="person:bob", code=0, price=1):
+    def compare(self, *names, extra=(), actor="person:bob", code=0, price=1, test=TEST):
         args = [sys.executable, "-IB", HERE / "compare.py", "--root", self.root,
                 "--binary", self.binary, "--as", actor, "--since", "2026-03-01",
-                "--test", TEST, "--option", "count", "--allowed", self.allowed,
+                "--test", test, "--option", "count", "--allowed", self.allowed,
                 "--read-cost", str(price), *extra]
         for name in names:
             flag = "--reports" if name == "copies" else "--runs"
@@ -148,6 +148,49 @@ class Reader(unittest.TestCase):
         self.assertIsNone(self.compare("current", "copies", code=1)["outcome"])
         self.assertEqual(self.compare("stale", "current", "other", "copies")["outcome"],
                          "supported")
+
+    def test_timeout_does_not_contradict_a_measurement(self):
+        path = self.sources / "control.md"
+        text = path.read_text()
+        path.write_text(text.replace("single_save", "timeout"))
+        self.sync()
+        answer = self.compare("current", "control")
+        self.assertEqual(answer["outcome"], "supported")
+        self.assertEqual(answer["citation"]["note"], "sources/current.md")
+        self.assertEqual(answer["reads"], 2)
+        path.write_text(text.replace("single_save", "unknown label"))
+        self.sync()
+        self.assertIsNone(self.compare("current", "control", code=1)["outcome"])
+
+    def test_open_reasons_and_disagreeing_report(self):
+        self.assertEqual(self.compare("stale", "other")["reason"], "different conditions, stale")
+        path = self.sources / "copies.md"
+        path.write_text(path.read_text().replace("duplicate_save", "single_save", 1))
+        self.sync()
+        self.assertIsNone(self.compare("stale", "copies", "current", code=1)["outcome"])
+
+    def test_other_registered_questions_without_retries(self):
+        sample = json.loads((EXPLORE / "sample.json").read_text())
+        sample["policy"].update(minutes=17, per_topic=2)
+        self.report = subprocess.check_output(
+            [sys.executable, "-IB", EXPLORE / "explore.py"], env=self.env,
+            input=json.dumps(sample).encode(), cwd=self.root)
+        option = next(iter(json.loads(self.allowed.read_text()).values()))["count"]
+        self.allowed = self.root / "allowed.json"
+        source = self.sources / "measurement.md"
+        row = json.loads((self.sources / "current.md").read_text().splitlines()[2])
+        for test, point, readings in [("restart", "after restart", ["missing_save", "present_save"]),
+                                      ("rename", "after sync", ["stale_hit", "no_hit"])]:
+            request = next(c["request"] for c in json.loads(self.report)["candidates"]
+                           if c["request"]["test_id"] == test)
+            option.update(operation=test, predict=dict(zip(request["hypotheses"], readings)))
+            option["premises"].update(retry_policy="none", measurement_point=point)
+            self.allowed.write_text(json.dumps({request["id"]: {"count": option}}))
+            row.update(test=test, claim=request["question"], operation=test, retry_policy="none",
+                       measurement_point=point, result=readings[0])
+            source.write_text("# Executions\n\n" + json.dumps(row) + "\n")
+            self.sync()
+            self.assertEqual(self.compare("measurement", test=test)["outcome"], "supported")
 
     def test_all_reads_count_even_when_they_cost_more(self):
         answer = self.compare("current", "other", price=3)

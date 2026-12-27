@@ -16,7 +16,7 @@ disposable home and public synthetic sources.
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
-python3 -B -m unittest discover -s examples/read-before-trial -v
+python3 -IB -m unittest discover -s examples/read-before-trial -v
 (
   set -eu
   export HOME=$(mktemp -d)
@@ -100,7 +100,10 @@ See [the current receipt](eval/current.md) and [the copy chain](eval/copies.md).
   as `old=new` in `assumptions`. Keys cannot contain `=`. Arrays compare
   as sets. Missing condition keys or competing values for a key withhold
   the assessment. Use the exact predicted result labels and omit `unit`.
-- All current matching receipts must agree. Multiple copies count once.
+- All current matching measurements must agree. A `timeout`, `failed` or
+  `inconclusive` result supplies no measurement and cannot overturn one.
+  Other unrecognized labels on current matching receipts make the check
+  incomplete. Multiple copies count once.
   Distinct runner IDs identify separate executions by assumption. The
   tool cannot verify independence, omitted controls, withdrawal history,
   receipt authenticity or whether the selected set is exhaustive.
