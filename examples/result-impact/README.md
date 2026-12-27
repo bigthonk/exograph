@@ -1,0 +1,138 @@
+# Which retry policies need another look?
+
+The dock investigation counted one save, two after retry and two after
+rebuilding the index. Orders cites the result directly. Mail cites a
+premise based on it, but now uses request IDs. A control found only one
+copy. **Both reviews stay open** when Dock withdraws the finding.
+The reader proposes checks for the owners. It changes no policy, opens
+no tasks and sends no messages.
+
+## Replay the example
+
+From the repository root on Linux with Python 3.11+, Git and Cargo, run
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+export EXOGRAPH_BIN="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+python3 -B -m unittest discover -v -s examples/result-impact
+```
+
+The tests run the [retry investigation](../investigations/) from approval
+through acceptance in a temporary home. They extend the
+[impact question](../../eval/impact/README.md) to an accepted finding
+shared by several projects. A direct-only check misses Mail. No account,
+model, network or deployed service is needed for the tests.
+
+To see the JSON, follow the investigation through `investigate accept`.
+Keep its `investigate` shell function, `EXOGRAPH_BIN` and the `work` directory
+created with `work=$(mktemp -d)` at the start of that flow. In a new shell,
+set `work` to **that existing directory** and restore the function.
+Use the original
+`--records FILE` too if you selected one. The replay builds temporary
+synthetic vaults for the accepted result. Its `--revoke` adds a withdrawal
+only in that disposable fixture.
+
+```sh
+ref=$(investigate read | python3 -c 'import json,sys;print(json.load(sys.stdin)["observations"][-1]["result"]["result_refs"][0])')
+python3 -B examples/result-impact/replay_impact.py --state "$work/state" \
+  --binary "$EXOGRAPH_BIN" --result "$ref"
+python3 -B examples/result-impact/replay_impact.py --state "$work/state" \
+  --binary "$EXOGRAPH_BIN" --result "$ref" --revoke
+```
+
+| Project | Path from the result | After withdrawal |
+| --- | --- | --- |
+| Orders | Direct citation by the order check | Seek independent support |
+| Mail | Via the resend premise | Also check the correction about request IDs |
+| Other | Same policy name and a mention | No proposal |
+
+The result changes from `revoked: false` to `revoked: true`. The conflicting
+control stays alongside the finding and `disputed` stays true. The tests
+also remove an inaccessible consumer and compare the entire output for
+each fixed request. Selecting just the three projects above gives the same
+complete report before and after removal. Explicitly requesting the fourth
+as well gives the same incomplete report either way. The tests also repeat
+the read after deleting and rebuilding the index.
+
+## From the memory workflow
+
+1. Follow the [identity and evidence checks](../memory-workflow/WORKFLOW.md).
+   This example uses one vault per project. The caller must have access to
+   the original `team/dock` investigation, the private ledger **and** each
+   requested consumer vault. Authorize sharing separately. Never copy a
+   result to a wider audience without permission.
+2. In a stable, synced synthetic root, identify the same accepted result
+   in each vault. [Citations resolve inside a vault](../../docs/CONTRACT.md#72-vaults).
+   The example checks an exact copy in `sources/retry-REF.md` in Dock and
+   each consumer. Replace `REF` with the opaque result reference above and
+   `ATTEMPT` with the receipt's `attempt_id`. Copy the three counts in order.
+   Use LF including the final newline. Keep this document immutable.
+
+   ```md
+   # Retry REF
+
+   Investigation ATTEMPT counted 1, 2, 2.
+   ```
+
+3. Check the explicit links. For example, the following three lines each
+   belong in a **different** note. Give the middle note the title `Risk`.
+   See the [fixture](replay_impact.py) for the dated correction and cycle.
+
+   ```md
+   - [decision] Check for an order before retrying. #stated (by:alex 2026-01-01) src:[[Retry REF]] (2026-01-01)
+   - [premise] A retry can resend mail. #stated (by:alex 2026-01-01) src:[[Retry REF]] (2026-01-01)
+   - [decision] Queue for manual resend. #stated (by:alex 2026-01-01) src:[[Risk]] (2026-01-01)
+   ```
+
+4. Keep the same local identity. Repeat `--for` for acting parents and
+   `--project` for each allowed consumer, up to eight.
+
+   ```sh
+   python3 -B examples/result-impact/impact.py --state "$work/state" \
+     --binary "$EXOGRAPH_BIN" --result "$ref" --root "$ROOT" --as person:alex \
+     --project team/orders --project team/mail --project team/other
+   ```
+
+5. Open each location in `path`, `other_paths` and `changes` with detailed
+   `read`. Check the line IDs, checksums and dates. Take the proposed checks
+   to the owner. Use the workflow's separate approval and correction steps
+   for any change.
+
+## Interpretation and limits
+
+- The reader resolves the latest accepted, conclusive result under the
+  investigation lock with the same snapshot and build. It uses only local
+  `status`, `read` and incoming `links` plus an outgoing withdrawal check.
+  It follows resolved whole-note `src` relations through single-observation
+  `[premise]` notes. The shortest path comes first. Keywords, mentions and
+  context served to a session supply no edge. As in
+  [source lineage](../source-lineage/), citing a derived premise requires
+  hand-authored Markdown. `note_append` accepts only primary sources.
+- Here an adopted policy has its own current `[decision]` line labelled
+  `#stated`. Give a new policy its own citations. Replacements do not
+  inherit the old links. Use full dates and write stamps. The reader checks
+  today's local date against the stamp and validity interval (end exclusive).
+  A noncurrent premise stays on the review path with its current direct
+  replacements. A null `by` means no such replacement was confirmed.
+- A comparable control uses `[control] Counted 1, 1, 1.` or
+  `[control] Counted 1, 2, 2.` followed by the label, stamp, single whole
+  source citation and date as above. A current stated control with the
+  opposite counts flags a dispute across the selection. Neither side wins.
+  A current stated [withdrawal](../source-lineage/#which-origins-still-support-a-claim)
+  citing that same document in Dock revokes the finding for all projects.
+  A withdrawal of a consumer's copy affects only its reviews. Keep the
+  source and record the withdrawal separately so the paths remain readable.
+- Exit 0 means `review proposed` or `none recorded` in the selected view.
+  Exit 1 means `incomplete`. Lists can be partial and null means unknown.
+  Missing, denied or mismatched sources, ambiguous lines, skipped inputs,
+  cut pages and exhausted limits can leave gaps. Status skip counts span
+  all readable vaults. Each vault gets 128 incoming citation visits,
+  including repeats and cycle closures. A path never repeats a line.
+  Each incoming query gets four pages of 50 relations. Observation reads
+  allow 2,000 lines within server response limits. Usage errors exit 2.
+- Trust the local machine, asserted identity, records and ledger. The
+  receipt check cannot authenticate an operator or a control. Keep output
+  private to the reader. Calls have no shared snapshot. A deleted bridge,
+  never-recorded dependency, unresolved link with no incoming edge or
+  entirely invisible project can escape discovery. No comparison proves
+  causation. There is no persisted review queue or live monitoring.
