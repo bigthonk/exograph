@@ -194,7 +194,11 @@ class OfflineUnitTests(unittest.TestCase):
 
         cases = [
             ("bad_json.json", "{not-json", "packet_invalid_or_unreadable"),
-            ("non_object_nested.json", "[" * 3000 + "]" * 3000, "unsupported_packet_version"),
+            ("non_object.json", "[]", "unsupported_packet_version"),
+            ("nested.json", "[" * 3000 + "]" * 3000, "packet_invalid_or_unreadable"),
+            ("bool_version.json", mutated(lambda o: o.update(version=True)), "unsupported_packet_version"),
+            ("duplicate.json", '{"dispute_status":"resolved",' + json.dumps(base_obj)[1:], "packet_invalid_or_unreadable"),
+            ("changed_vaults.json", mutated(lambda o: o["access"].update(visible_vaults=[])), "invalid_access"),
             ("bad_digest_type.json", mutated(lambda o: o["freshness"].__setitem__("markdown_digest", 42)), "invalid_markdown_digest"),
             ("missing_md_digest.json", mutated(lambda o: o["freshness"].pop("markdown_digest")), "invalid_markdown_digest"),
             ("bad_anchor_entry.json", mutated(lambda o: o["freshness"].__setitem__("code_anchors", [{}])), "invalid_code_anchor_entry"),
@@ -481,6 +485,18 @@ class OfflineUnitTests(unittest.TestCase):
         self.assertEqual(packet["coverage"]["status"], "incomplete")
         self.assertEqual(packet["dispute_status"], "incomplete_cannot_determine")
         self.assertTrue(any(g["code"].startswith("read_failed:") for g in packet["coverage"]["gaps"]))
+
+        def missing_endpoint(tool, args):
+            if tool == "read" and args["note"] == "objection.md":
+                return True, {
+                    "loc": {"vault": "org", "note": "objection.md", "checksum": dp.sha256_digest(b"# Empty\n"), "lines": [1, 1]},
+                    "text": "# Empty\n", "truncated": False, "lines": [],
+                }
+            return handler(tool, args)
+
+        packet = dp.build_packet_data(FakeClient(missing_endpoint), "port.md", vault="org", day="2026-12-03")
+        self.assertEqual(packet["dispute_status"], "incomplete_cannot_determine")
+        self.assertIn("missing_link_endpoint", {g["code"] for g in packet["coverage"]["gaps"]})
 
     def test_unreadable_source_not_classified_as_resolved_and_marks_incomplete(self):
         line_a = "- [decision] Use alpha #stated (by:maya 2026-12-01) src:[[Alpha Log]] @m1 (2026-12-01)"
@@ -780,6 +796,16 @@ class OfflineUnitTests(unittest.TestCase):
         self.assertEqual(pkt["coverage"]["status"], "incomplete")
         self.assertEqual(pkt["dispute_status"], "incomplete_cannot_determine")
 
+        def without_supersession_links(tool, args):
+            if tool == "links":
+                # Keep the contradiction and both superseded_by fields, with no failed reads.
+                return True, {"edges": handler("links", {"direction": "both"})[1]["edges"][:1]}
+            return handler(tool, args)
+
+        pkt = dp.build_packet_data(FakeClient(without_supersession_links), "s.md", vault="org", day="2026-12-03")
+        self.assertEqual(pkt["dispute_status"], "incomplete_cannot_determine")
+        self.assertIn("inconsistent_pointer_links", {g["code"] for g in pkt["coverage"]["gaps"]})
+
     def test_distinct_code_revisions_not_conflated_and_same_commit_drift_preserved(self):
         # Round 3 Finding #10: same path at different commits must stay distinct origins;
         # same path+commit with drifted vs clean anchor must preserve drift flag!
@@ -931,7 +957,7 @@ class OfflineUnitTests(unittest.TestCase):
             self.assertEqual(stale["status"], "stale")
             self.assertTrue(any(c["kind"] == "anchor_drifted" and c["anchor"] == anc_w for c in stale["changes"]))
 
-    def test_write_new_files_atomic_rollback_inode_guard_and_root_required(self):
+    def test_write_new_files_preflight_and_concurrent_replacement(self):
         # Round 3 Findings #2 & #3:
         with tempfile.TemporaryDirectory() as td:
             root_dir = Path(td) / "root"
@@ -945,17 +971,18 @@ class OfflineUnitTests(unittest.TestCase):
             with self.assertRaises(dp.PacketError):
                 dp.ensure_outside_root(str(f1), None)
             with self.assertRaises(dp.PacketError):
-                dp.write_new_files_atomic([(str(f1), b"hello")], None)
+                dp.write_new_files([(str(f1), b"hello")], None)
 
-            # Pair rollback removes first file when second already exists
+            # Preflight rejects the pair before creating anything.
             f2.write_text("existing", encoding="utf-8")
             with self.assertRaises(dp.PacketError):
-                dp.write_new_files_atomic([(str(f1), b"md"), (str(f2), b"js")], str(root_dir))
+                dp.write_new_files([(str(f1), b"md"), (str(f2), b"js")], str(root_dir))
             self.assertFalse(f1.exists())
             self.assertEqual(f2.read_text(encoding="utf-8"), "existing")
 
-            # Inode guard: if first file is replaced by an unrelated file before second fails,
-            # rollback MUST NOT delete the unrelated replacement file!
+            # Replace the first file and race the second exclusive create.
+            # No rollback can safely unlink either name.
+            f2.unlink()
             f3 = out_dir / "c.md"
             real_open = os.open
             swapped = {"done": False}
@@ -966,20 +993,23 @@ class OfflineUnitTests(unittest.TestCase):
                     replacement = out_dir / "unrelated.tmp"
                     replacement.write_text("unrelated-owner", encoding="utf-8")
                     os.replace(replacement, f3)
+                    f2.write_text("raced", encoding="utf-8")
                 return real_open(path, flags, *args, **kwargs)
 
             orig_open = os.open
             os.open = hooked_open
             try:
                 with self.assertRaises(dp.PacketError):
-                    dp.write_new_files_atomic([(str(f3), b"md"), (str(f2), b"js")], str(root_dir))
+                    dp.write_new_files([(str(f3), b"md"), (str(f2), b"js")], str(root_dir))
             finally:
                 os.open = orig_open
+            self.assertTrue(swapped["done"])
+            self.assertEqual(f2.read_text(), "raced")
             self.assertTrue(f3.exists(), "unrelated replacement file must NOT be deleted on rollback")
             self.assertEqual(f3.read_text(encoding="utf-8"), "unrelated-owner")
 
-    def test_discovery_handles_many_decisions_linearly(self):
-        # Round 3 Finding #15: 600 distinct decisions must traverse in linear time without quadratic re-queuing
+    def test_discovery_queries_each_decision_once(self):
+        # Count tool calls separately from grouping and sorting costs.
         n_obs = 600
         lines_text = [
             f"- [decision] Unique decision number {i} #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
@@ -1220,6 +1250,15 @@ class LiveExographTests(unittest.TestCase):
         self.assertEqual(digest_dep["challenges"][0]["line_id"], warn_id)
         self.assert_all_visible_claims_inspectable(built_inter, "person:maya")
 
+        digest = self.root / "vaults/team/platform/reports/load-digest.md"
+        digest_id = fixtures._line_id(digest.read_text().splitlines()[-1])
+        objection = (f"- [contradiction] Digest transposed counts [[Load Digest#^{digest_id}]] "
+                     "#stated (by:maya 2026-12-03) (unsourced - owner fiat, audit) (2026-12-03)")
+        warn_note.write_text(warn_note.read_text().replace(warn_line, objection))
+        reviewed = dp.build_packet_data(self.client(), "decisions/digest-dispute.md", vault="team/platform", day="2026-12-03")
+        report = next(s for s in reviewed["factual_resolution"]["shared_sources"] if s["note"] == "reports/load-digest.md")
+        self.assertEqual([c["line_id"] for c in report["challenges"]], [fixtures._line_id(objection)])
+
     def test_03_later_withdrawal_build_and_freshness_check(self):
         sc = self.info["later_withdrawal"]
         client = self.client("person:maya")
@@ -1309,6 +1348,15 @@ class LiveExographTests(unittest.TestCase):
         self.assertEqual(neg["json_obj"]["factual_resolution"]["source_caveats"], [])
         self.assertIn("No Visible Disagreement Found", neg["markdown"])
         self.assertNotIn("Unresolved Disagreement", neg["markdown"])
+
+        with settled_path.open("a", encoding="utf-8") as handle:
+            handle.write("- [decision] Use port 9443 #stated (by:maya 2026-12-01) "
+                         "src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)\n")
+        dispute = dp.build_packet_data(liam, self.info["no_disagreement"]["note"], vault="team/platform", day="2026-12-03")
+        self.assertEqual(dispute["dispute_status"], "unresolved")
+        self.assertTrue(any("cost-sheet" in src["note"] for src in dispute["factual_resolution"]["shared_sources"]))
+        self.assertEqual(dispute["factual_resolution"]["source_caveats"], [])
+        self.assertFalse(any(src["challenges"] for src in dispute["factual_resolution"]["shared_sources"]))
 
         # Access boundary: liam cannot see team/security or person/maya, and restricted vs missing look identical
         self.assertNotIn("team/security", obj["access"]["visible_vaults"])
@@ -1407,6 +1455,75 @@ class LiveExographTests(unittest.TestCase):
                 client, sc_rep["note"], vault=sc_rep["vault"], day="2026-12-03",
                 md_budget=300, json_budget=300,
             )
+
+    def test_compact_endorsement_expiry_and_failed_links_before_budget(self):
+        sc = self.info["repeated_five"]
+        client = self.client()
+        note = self.root / "vaults" / sc["vault"] / sc["note"]
+        weak = next(line for line in note.read_text().splitlines() if "#hunch" in line)
+        weak_id = fixtures._line_id(weak)
+        endorsement = (f"- [endorsed] @effective[2026-12-03,2026-12-04) I agree [[Retry Window#^{weak_id}]] "
+                       "#stated (by:maya 2026-12-03) (unsourced - owner fiat, triage) (2026-12-03)")
+        with note.open("a") as handle:
+            handle.write(endorsement + "\n")
+        raw = dp.build_packet_data(client, sc["note"], vault=sc["vault"], day="2026-12-03")
+        md_limit = len(dp.render_markdown_stage(raw, 5)[0].encode())
+        with self.assertRaisesRegex(dp.BudgetError, r"requires (\d+) bytes") as caught:
+            dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], day="2026-12-03",
+                                    md_budget=md_limit, json_budget=1000)
+        json_limit = int(re.search(r"requires (\d+) bytes", str(caught.exception))[1])
+        built = dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], day="2026-12-03",
+                                        md_budget=md_limit, json_budget=json_limit)
+        self.assertNotIn("endorsement_count", built["json_obj"]["factual_resolution"]["sides"][0])
+        tracked = next(c for c in built["json_obj"]["freshness"]["active_claims"] if c["line_id"] == weak_id)
+        self.assertEqual(tracked["endorsements"][0]["line_id"], fixtures._line_id(endorsement))
+        saved = Path(self.tmp.name) / "approval.json"
+        saved.write_text(built["json_text"])
+        self.assertEqual(dp.check_freshness(client, saved, check_day="2026-12-03")["status"], "fresh")
+        expired = dp.check_freshness(client, saved, check_day="2026-12-05")
+        self.assertEqual(expired["status"], "stale")
+        self.assertTrue(any(c["kind"] == "endorsements_changed" and c["line_id"] == weak_id for c in expired["changes"]))
+
+        def broken_links(tool, args):
+            if tool == "links" and args["direction"] == "in":
+                return False, {"error": {"code": "timeout"}}
+            return client.call(tool, args)
+
+        check = dp.check_freshness(FakeClient(broken_links), saved, check_day="2026-12-03")
+        self.assertEqual(check["status"], "unverifiable")
+        self.assertEqual(check["reason"], "incomplete_verification")
+        changed = built["json_obj"]
+        changed["access"]["caller"] = ["person:liam"]
+        saved.write_text(json.dumps(changed))
+        self.assertEqual(dp.check_freshness(client, saved, check_day="2026-12-03")["reason"], "invalid_access")
+
+    def test_missing_one_of_two_source_links(self):
+        sc = self.info["repeated_five"]
+        client = self.client()
+        for path in (sc["note"], "reports/load-digest.md"):
+            note = self.root / "vaults" / sc["vault"] / path
+            text = note.read_text()
+            # Add an independent citation to a repetition or to its digest.
+            marker = "(by:scout 2026-12-01) src:[[Load Test 2026-12-01]] @m1"
+            note.write_text(text.replace(marker, marker + " src:[[Cost Sheet 2026-12-01]] @m1"))
+            complete = dp.build_packet_data(client, sc["note"], vault=sc["vault"], day="2026-12-03")
+            self.assertEqual(complete["coverage"]["status"], "complete")
+            dropped = []
+
+            def omit_one(tool, args):
+                ok, result = client.call(tool, args)
+                if tool == "links" and args["note"] == path and args["direction"] == "out":
+                    for edge in list(result.get("edges", [])):
+                        if edge.get("name") == "src" and "cost-sheet" in edge["to"]["note"]:
+                            result["edges"].remove(edge)
+                            dropped.append(edge)
+                return ok, result
+
+            partial = dp.build_packet_data(FakeClient(omit_one), sc["note"], vault=sc["vault"], day="2026-12-03")
+            self.assertTrue(dropped, path)
+            self.assertIn("resolved_source_edge_missing", {g["code"] for g in partial["coverage"]["gaps"]})
+            self.assertEqual(partial["coverage"]["status"], "incomplete")
+            note.write_text(text)
 
     def test_06_no_auto_publication_vault_write_refusal_tamper_and_terminal_escaping(self):
         sc = self.info["repeated_five"]
@@ -1705,6 +1822,17 @@ class LiveExographTests(unittest.TestCase):
         self.assertEqual(first["json_text"], second["json_text"])
         self.assertEqual(first["pair_digest"], second["pair_digest"])
 
+        other = os.environ.get("EXOGRAPH_COMPARE")
+        if other:
+            other_root = Path(self.tmp.name) / "comparison"
+            fixtures.seed_root(other_root, binary=other, home_dir=self.home)
+            compared = dp.build_bounded_packet(
+                dp.CallClient(other, str(other_root), "person:maya"), sc["note"], vault=sc["vault"],
+                day="2026-12-03", choice="Keep 85C with watch",
+            )
+            for key in ("markdown", "json_text", "pair_digest"):
+                self.assertEqual(first[key], compared[key])
+
     def test_11_next_day_freshness_md_tamper_symlink_dotdot_and_cross_caller_budget(self):
         sc = self.info["repeated_five"]
         liam = self.client("person:liam")
@@ -1761,6 +1889,51 @@ class LiveExographTests(unittest.TestCase):
         )
         self.assertEqual(rc, 2)
         self.assertFalse((self.root / "vaults/team/leaked_dotdot.md").exists())
+
+    def test_existing_competing_replacements_evaluation(self):
+        evaluation = HERE.parents[1] / "eval" / "resolution_cases"
+        root = Path(self.tmp.name) / "paint"
+        shutil.copytree(evaluation / "root", root)
+        subprocess.run([self.binary, "sync", "--root", str(root), "--no-fetch"], check=True, capture_output=True)
+        cases = json.loads((evaluation / "cases.json").read_text())
+
+        def ids(names):
+            return {cases["lines"][name]["id"].split("#^")[1] for name in names}
+
+        for name, status in (("competing-replacements", "unresolved"),
+                             ("competing-replacements-settled", "resolved_by_supersession")):
+            with self.subTest(case=name):
+                case = next(c for c in cases["cases"] if c["id"] == name)
+                client = dp.CallClient(self.binary, str(root), case["as"])
+                built = dp.build_bounded_packet(client, "policies/supplies.md", vault="org", day=case["on"])
+                self.assertEqual(built["json_obj"]["dispute_status"], status)
+                factual = built["json_obj"]["factual_resolution"]
+                self.assertEqual({s["representative"]["line_id"] for s in factual["sides"]},
+                                 ids(case["expect"]["current"]))
+                self.assertEqual({w["line_id"] for w in factual["withdrawn"]}, ids(case["expect"]["previous"]))
+
+    def test_root_and_output_redirect_during_confirmation(self):
+        sc = self.info["repeated_five"]
+        tmp = Path(self.tmp.name)
+        root_link, out_link = tmp / "current", tmp / "destination"
+        root_link.symlink_to(self.root)
+        out_link.symlink_to(self.home)
+
+        def redirect():
+            root_link.unlink()
+            root_link.symlink_to(self.home)
+            out_link.unlink()
+            out_link.symlink_to(self.root)
+            return "write\n"
+
+        stream = io.StringIO()
+        stream.readline = redirect
+        rc = dp.main(["build", "--root", str(root_link), "--binary", self.binary, "--as", "person:maya",
+                      "--vault", sc["vault"], "--note", sc["note"], "--on", "2026-12-03",
+                      "--out-md", str(out_link / "leak.md")],
+                     stdin=stream, stdout=io.StringIO(), stderr=io.StringIO())
+        self.assertEqual(rc, 2)
+        self.assertFalse((self.root / "leak.md").exists())
 
     def test_12_focused_disputed_authority_upcoming_objections_warning_withdrawal_and_five_actions(self):
         client = self.client("person:maya")
@@ -1847,7 +2020,8 @@ class LiveExographTests(unittest.TestCase):
         # 1. Round 3 Finding #1: Build cache-policy.md on Dec 5, forge both JSON dates to Dec 2,
         #    alter Markdown + update markdown_digest, check on Dec 5 -> MUST return unverifiable!
         built_dec5 = dp.build_bounded_packet(client, sc_w["note"], vault=sc_w["vault"], day="2026-12-05")
-        forged_md = built_dec5["markdown"].replace("Keep local LRU cache", "Consensus confirmed")
+        forged_md = built_dec5["markdown"].replace("Use local LRU cache", "Consensus confirmed")
+        self.assertNotEqual(forged_md, built_dec5["markdown"])
         forged_obj = json.loads(built_dec5["json_text"])
         forged_obj["target"]["as_of"] = "2026-12-02"
         forged_obj["freshness"]["generated_on"] = "2026-12-02"
@@ -1869,6 +2043,13 @@ class LiveExographTests(unittest.TestCase):
         self.assertEqual(res_bn["status"], "unverifiable")
         self.assertEqual(res_bn["reason"], "packet_content_mismatch")
 
+        bad_type = json.loads(built_dec5["json_text"])
+        side = bad_type["factual_resolution"]["sides"][0]
+        self.assertEqual(side["claim_count"], 1)
+        side["claim_count"] = True
+        bn_jp.write_text(json.dumps(bad_type))
+        self.assertEqual(dp.check_freshness(client, bn_jp, check_day="2026-12-05")["reason"], "packet_content_mismatch")
+
         # 3. Round 3 Finding #2: --replay refuses --out-md / --out-json (inside OR outside root)!
         rec_client = fixtures.RecordingClient(client)
         rec_built = dp.build_bounded_packet(rec_client, sc_w["note"], vault=sc_w["vault"], day="2026-12-03")
@@ -1876,28 +2057,34 @@ class LiveExographTests(unittest.TestCase):
         rec_path.write_text(json.dumps({"caller": "person:maya", "parents": [], "calls": rec_client.calls}), encoding="utf-8")
         in_vault = self.root / "vaults/team/platform/replay_leak.md"
         out_outside = Path(self.tmp.name) / "replay_out.md"
-        for dest in (in_vault, out_outside):
-            rc = dp.main(
-                ["build", "--replay", str(rec_path), "--vault", sc_w["vault"], "--note", sc_w["note"],
-                 "--on", "2026-12-03", "--out-md", str(dest), "--approve", rec_built["pair_digest"]],
-                stdout=io.StringIO(), stderr=io.StringIO(),
-            )
-            self.assertEqual(rc, 2)
-            self.assertFalse(dest.exists())
+        for flag in ("--out-md", "--out-json"):
+            for dest in (in_vault, out_outside):
+                rc = dp.main(
+                    ["build", "--replay", str(rec_path), "--vault", sc_w["vault"], "--note", sc_w["note"],
+                     "--on", "2026-12-03", flag, str(dest), "--approve", rec_built["pair_digest"]],
+                    stdout=io.StringIO(), stderr=io.StringIO(),
+                )
+                self.assertEqual(rc, 2)
+                self.assertFalse(dest.exists())
 
-        # 4. Round 3 Finding #17: --format markdown under PYTHONIOENCODING=utf-16 emits exact UTF-8 bytes!
+        saved = Path(self.tmp.name) / "saved.json"
+        saved.write_text(rec_built["json_text"])
+        self.assertEqual(dp.main(["check", "--replay", str(rec_path), "--packet", str(saved), "--on", "2026-12-03"],
+                                 stdout=io.StringIO(), stderr=io.StringIO()), 2)
+        self.assertEqual(dp.check_freshness(dp.ReplayClient(rec_path), saved, check_day="2026-12-03")["status"], "unverifiable")
+
         env = dict(os.environ, PYTHONIOENCODING="utf-16")
-        proc = subprocess.run(
-            [
-                sys.executable, str(HERE / "dispute_packet.py"), "build",
-                "--root", str(self.root), "--as", "person:maya", "--binary", self.binary,
-                "--vault", sc_w["vault"], "--note", sc_w["note"], "--on", "2026-12-05",
-                "--format", "markdown",
-            ],
-            capture_output=True, env=env, check=True,
-        )
-        self.assertEqual(dp.sha256_digest(proc.stdout), built_dec5["markdown_digest"])
-        self.assertEqual(proc.stdout.decode("utf-8"), built_dec5["markdown"])
+        for fmt, key in (("markdown", "markdown"), ("json", "json_text")):
+            proc = subprocess.run(
+                [
+                    sys.executable, str(HERE / "dispute_packet.py"), "build",
+                    "--root", str(self.root), "--as", "person:maya", "--binary", self.binary,
+                    "--vault", sc_w["vault"], "--note", sc_w["note"], "--on", "2026-12-05",
+                    "--format", fmt,
+                ],
+                capture_output=True, env=env, check=True,
+            )
+            self.assertEqual(proc.stdout, built_dec5[key].encode("utf-8"))
 
     def test_14_focused_action_withdrawal_joint_decision_settlement_linked_authority_and_compact_question_expiry(self):
         client = self.client("person:maya")
@@ -1946,6 +2133,25 @@ class LiveExographTests(unittest.TestCase):
         w_ids = {w["line_id"] for w in ind_obj["factual_resolution"]["withdrawn"]}
         self.assertEqual(w_ids, {d1_id, d2_id})
         self.assert_all_visible_claims_inspectable(built_ind, "person:maya")
+
+        third = d2.replace("Redis", "DynamoDB")
+        single = sup.replace(f" [[Ind Decisions#^{d2_id}]]", "")
+        header = ind_note.read_text().split(d1)[0]
+        for lines, expected in (
+            ([d1, d2], [d1, d2]),
+            ([d1, d2, single], [single, d2]),
+            ([d1, d2, third, sup], [third, sup]),
+        ):
+            ind_note.write_text(header + "\n".join(lines) + "\n")
+            for focus in (None, d1_id, fixtures._line_id(expected[0])):
+                with self.subTest(lines=lines, focus=focus):
+                    built = dp.build_bounded_packet(client, "decisions/ind-decisions.md", vault="team/platform",
+                                                    line_id=focus, day="2026-12-03")
+                    self.assertEqual(built["json_obj"]["dispute_status"], "unresolved")
+                    sides = built["json_obj"]["factual_resolution"]["sides"]
+                    self.assertEqual({s["representative"]["line_id"] for s in sides},
+                                     {fixtures._line_id(line) for line in expected})
+                    self.assert_all_visible_claims_inspectable(built)
 
         # 3. Round 3 Finding #8: Unfocused build on Note A loads linked Note B (with [authority]),
         #    and MUST also discover Note C's objection to Note B's [authority]!

@@ -64,10 +64,15 @@ python3 examples/dispute-packet/dispute_packet.py build \
 
    The command prints the preview and pair digest, then prompts on stdin. Only typing
    `write` saves `0600` local files (never overwriting existing files, refusing any
-   destination inside `--root` or via symlinks into it, and rolling back pair writes with
-   open directory descriptors and inode verification). For scripts, pass
-   `--approve sha256:<pair-digest>` copied from the preview; any change to the underlying
-   notes changes the digest and refuses to write.
+   destination inside `--root` or via symlinks into it). The command checks the root
+   identity and resolved destinations again after confirmation and creates files
+   exclusively in the checked directories. Use a trusted, stable directory on a POSIX
+   filesystem. Concurrent directory moves or mount changes are outside this guard.
+   A pair of files is not a transaction. After a late error, inspect any partial
+   output yourself. Automatic cleanup could delete an unrelated replacement file.
+   For scripts, pass
+   `--approve sha256:<pair-digest>` copied from the preview; any change to the
+   tracked notes before the new build changes the digest and prevents the write.
 
 4. **Check freshness before reuse** (for example, before acting on a packet shared earlier):
 
@@ -83,8 +88,17 @@ python3 examples/dispute-packet/dispute_packet.py build \
    access boundary, and rebuilds the packet with the same build engine (requiring exact
    original-date snapshot reconstruction before ever returning `fresh`) so confirmation
    rules, withdrawals, effective-date expiries (including collapsed repetitions, recorded
-   questions, authority rules, and warnings), single-side caveats, and code anchors
-   (including withdrawn claims) cannot diverge.
+   endorsements, questions, authority rules, and warnings), single-side caveats, and code anchors
+   (including withdrawn claims) are checked even when the display is compact.
+   `check` requires a live root. A replay only describes the original recording.
+
+   A fresh result establishes that the evidence still matches for this reviewer.
+   Another reader with access to the same notes can run the check. The packet's
+   scope checksum detects accidental edits to the saved caller or vault list. Anyone
+   who can edit the files can also recompute their checksums. To verify the exact
+   scope, question and choice that a person approved, keep the preview digest
+   separately and supply it with `--approved` along with both files. The digest
+   does not establish the identity of whoever supplied it.
 
    Exit codes:
    - `0` (`fresh`): All tracked notes match, the saved packet's substantive content matches
@@ -181,7 +195,9 @@ python3 examples/dispute-packet/dispute_packet.py build \
 
 - **No language model or prose understanding**: Side grouping matches normalized claim text
   and explicit Exograph pointers (`contradicts`, `supersedes`, `endorses`) plus distinct
-  active `[decision]` lines in the primary note. Two competing notes with different wording
+  `[decision]` lines in the primary note and their replacements. Focusing on one
+  such decision also follows the competing decisions in that note. Use a separate
+  note per dispute to avoid grouping unrelated decisions. Two competing notes with different wording
   and no pointer in a different note will not be linked automatically; two rephrasings of
   the same side without identical normalized text stay separate sides rather than being
   merged by guess.
@@ -202,7 +218,11 @@ python3 examples/dispute-packet/dispute_packet.py build \
   checksums, budgets below the minimal safe size fail closed rather than emitting a partial
   or one-sided packet.
 - **CI**: Like other standalone examples under `examples/`, CI does not run this test suite
-  automatically; run `python3 -B -m unittest discover -s examples/dispute-packet -v` locally.
+  automatically. Run `python3 -B -m unittest discover -s examples/dispute-packet -v` locally.
+  The suite copies the existing [competing replacement cases](../../eval/resolution_cases/README.md)
+  to a disposable root and checks both the open dispute and the later settlement.
+  Set `EXOGRAPH_COMPARE` to a second binary to compare the shared-measurement packet
+  byte for byte on two separately seeded roots.
 
 ## Files
 

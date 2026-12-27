@@ -2,7 +2,7 @@
 """Carry an unresolved Exograph disagreement into a bounded human review packet.
 
 Reads existing Exograph records through `exograph call` (read-only: `status`, `read`,
-`links`). Never calls `note_append`, never writes inside an Exograph root, never
+`links`). Never calls `note_append`, guards packet output outside the supplied root, never
 publishes automatically, and preserves caller access boundaries. Python 3.9+ standard
 library only.
 
@@ -130,6 +130,10 @@ COMPACT_STATUS_NOTICES = {
 
 class PacketError(Exception):
     """Unavailable data, invalid input, or inconsistent server response (exit 2)."""
+
+
+class IncompleteVerification(PacketError):
+    """A live rebuild could not verify all the required evidence."""
 
 
 class BudgetError(Exception):
@@ -292,6 +296,12 @@ def _split_and_open_parent(out_path):
         real_parent = os.path.realpath(proc_fd) if os.path.exists(proc_fd) else os.path.realpath(parent)
     except OSError:
         real_parent = os.path.realpath(parent)
+    try:
+        if not os.path.samestat(os.fstat(dir_fd), os.stat(real_parent)):
+            raise PacketError("output directory changed while opening it")
+    except BaseException:
+        os.close(dir_fd)
+        raise
     return dir_fd, real_parent, basename
 
 
@@ -322,17 +332,16 @@ def ensure_outside_root(out_path, root_dir):
         os.close(dir_fd)
 
 
-def write_new_files_atomic(file_specs, root_dir):
-    """Write one or more brand-new 0600 files bound to validated directory fds outside `root_dir`.
+def write_new_files(file_specs, root_dir, expected_targets=None):
+    """Preflight all names and create exclusively. Never unlink a public name.
 
-    Keeps all parent directory fds open until every write succeeds, and verifies (st_dev, st_ino)
-    before unlinking any created file on rollback so an unrelated file can never be deleted.
+    A late failure may leave a partial result. The caller must report that
+    possibility because a destination can be replaced after creation.
     """
     if not root_dir:
         raise PacketError("refusing to write packet files without a validated --root boundary.")
     real_root = os.path.realpath(root_dir)
     opened_dirs = []   # (dir_fd, real_parent, basename, display_path, data)
-    created = []       # (dir_fd, basename, st_dev, st_ino)
     try:
         seen_real_targets = set()
         for path, data in file_specs:
@@ -344,6 +353,14 @@ def write_new_files_atomic(file_specs, root_dir):
                     f"refusing to write packet file inside Exograph root ({terminal_safe(path)[0]}). "
                     "Choose a local path outside the root."
                 )
+            if expected_targets is not None and real_target != expected_targets[len(opened_dirs) - 1]:
+                raise PacketError("output destination changed during confirmation")
+            try:
+                os.lstat(basename, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
+            else:
+                raise PacketError(f"{terminal_safe(path)[0]} already exists.")
             if real_target in seen_real_targets:
                 raise PacketError("output files must resolve to distinct paths.")
             seen_real_targets.add(real_target)
@@ -353,10 +370,8 @@ def write_new_files_atomic(file_specs, root_dir):
             try:
                 fd = os.open(basename, flags, 0o600, dir_fd=dir_fd)
             except FileExistsError:
-                raise PacketError(f"{terminal_safe(path)[0]} already exists; nothing was written.") from None
+                raise PacketError(f"{terminal_safe(path)[0]} already exists.") from None
             try:
-                st = os.fstat(fd)
-                created.append((dir_fd, basename, st.st_dev, st.st_ino))
                 handle = os.fdopen(fd, "wb")
             except BaseException:
                 os.close(fd)
@@ -364,15 +379,6 @@ def write_new_files_atomic(file_specs, root_dir):
             with handle:
                 handle.write(data)
         return [path for _, _, _, path, _ in opened_dirs]
-    except BaseException:
-        for dir_fd, basename, dev, ino in reversed(created):
-            try:
-                cur = os.lstat(basename, dir_fd=dir_fd)
-                if (cur.st_dev, cur.st_ino) == (dev, ino):
-                    os.unlink(basename, dir_fd=dir_fd)
-            except OSError:
-                pass
-        raise
     finally:
         for dir_fd, _, _, _, _ in opened_dirs:
             try:
@@ -431,7 +437,15 @@ class ReplayClient:
     """Deterministic offline replay client over recorded Exograph tool calls."""
 
     def __init__(self, path):
-        raw = json.loads(read_regular_file(path, 8 * 1024 * 1024).decode("utf-8"))
+        try:
+            raw = json.loads(read_regular_file(path, 8 * 1024 * 1024).decode("utf-8"))
+            if (not isinstance(raw, dict) or not isinstance(raw.get("calls"), list)
+                    or not isinstance(raw.get("parents", []), list)
+                    or any(not isinstance(row, dict) or not isinstance(row.get("body"), dict)
+                           or "tool" not in row or "args" not in row for row in raw["calls"])):
+                raise ValueError
+        except (OSError, ValueError, RecursionError):
+            raise PacketError("invalid or unreadable replay recording") from None
         self.actor = raw.get("caller", "replay")
         self.parents = list(raw.get("parents", []))
         self.caller_chain = self.parents + [self.actor]
@@ -513,12 +527,19 @@ class NoteReader:
         self.sources = {}        # (vault, note) -> {"vault", "note", "checksum"}
         self.gaps = []           # explicit incomplete-coverage records
         self._links_cache = {}
+        self._citation_cache = {}
         self._failed_reads = set()
 
     def record_gap(self, code, detail):
         entry = {"code": code, "detail": detail}
         if entry not in self.gaps:
             self.gaps.append(entry)
+
+    def endpoint(self, loaded, line_id):
+        records = loaded.by_id.get(line_id, [])
+        if not records:
+            self.record_gap("missing_link_endpoint", f"{loaded.vault}:{loaded.note}#^{line_id}")
+        return records
 
     def read_status(self):
         ok, body = self.client.call("status", {})
@@ -529,6 +550,18 @@ class NoteReader:
         vaults = sorted(server.get("vaults") or [])
         chain = server.get("chain") or self.client.caller_chain
         return {"chain": chain, "vaults": vaults, "identity_trust": server.get("identity_trust", "unknown")}
+
+    def citation_path(self, vault, title):
+        """Resolve a recorded citation to its canonical note via the caller's read tool."""
+        key = (vault, title)
+        if key not in self._citation_cache:
+            ok, body = self.client.call("read", {"vault": vault, "note": title, "max_lines": 1})
+            loc = body.get("loc") or {}
+            path = None
+            if ok and not is_cut(body) and loc.get("vault") == vault and valid_note_path(loc.get("note")):
+                path = loc["note"]
+            self._citation_cache[key] = path
+        return self._citation_cache[key]
 
     def read_source_meta(self, vault, note):
         key = (vault, note)
@@ -601,6 +634,9 @@ class NoteReader:
             loc = body.get("loc") or {}
             if "vault" not in loc or "note" not in loc or not valid_sha256(loc.get("checksum")):
                 self.record_gap("invalid_read_loc", f"{vault or ''}:{note_arg}")
+                return None
+            if (vault is not None and vault != loc["vault"]) or (not primary and loc["note"] != note_arg):
+                self.record_gap("inconsistent_linked_note", f"{vault}:{note_arg}")
                 return None
             if first_loc is None:
                 first_loc = loc
@@ -871,8 +907,10 @@ def trace_origins(reader, rec):
     for edge in out_edges:
         if edge.get("kind") == "relation" and edge.get("name") == "src":
             to = edge.get("to") or {}
-            if "vault" in to and "note" in to:
+            if to.get("vault") == rec.vault and to.get("note"):
                 src_edge_targets.append(to)
+            else:
+                add_lineage_gap("invalid_source_endpoint", rec.short_ref())
         elif edge.get("kind") == "anchor":
             drift = edge.get("drift") or {}
             to = edge.get("to") or {}
@@ -898,15 +936,28 @@ def trace_origins(reader, rec):
                     "head": entry.get("head"),
                 })
 
-    resolved_src_count = 0
+    def check_citations(record, edges):
+        paths = {
+            (edge.get("to") or {}).get("note") for edge in edges
+            if edge.get("kind") == "relation" and edge.get("name") == "src"
+            and (edge.get("to") or {}).get("vault") == record.vault
+        }
+        for citation in record.obs.get("sources") or []:
+            if citation.get("resolved"):
+                path = reader.citation_path(record.vault, citation["target"])
+                if not path or path not in paths:
+                    add_lineage_gap("resolved_source_edge_missing", record.short_ref())
+                    unverified_references.append({
+                        "vault": record.vault, "note": citation["target"], "reason": "resolved_source_edge_missing",
+                    })
+
+    check_citations(rec, out_edges)
     for src in rec.obs.get("sources") or []:
         item = {
             "target": src["target"],
             "at": src.get("at"),
             "resolved": bool(src.get("resolved")),
         }
-        if item["resolved"]:
-            resolved_src_count += 1
         direct_sources.append(item)
 
     seen_anchors = {a["anchor"] for a in anchors}
@@ -977,6 +1028,7 @@ def trace_origins(reader, rec):
             return
         child_rec = candidates[0]
         child_edges = reader.links(tv, tn, child_rec.line_id, direction="out", kinds=("relation", "anchor"))
+        check_citations(child_rec, child_edges)
         followed = False
         # Inspect every citation on the intermediate report independently of sibling traversals (Finding #9).
         if any(not s.get("resolved") for s in child_rec.obs.get("sources") or []):
@@ -996,7 +1048,11 @@ def trace_origins(reader, rec):
                 unverified_references.append({"vault": tv, "note": tn, "reason": "intermediate_unresolved_anchor"})
         for ce in child_edges:
             if ce.get("kind") == "relation" and ce.get("name") == "src":
-                walk_source_target(ce["to"], depth + 1, seen_nodes)
+                child_target = ce.get("to") or {}
+                if child_target.get("vault") != tv or not child_target.get("note"):
+                    add_lineage_gap("invalid_source_endpoint", child_rec.short_ref())
+                    continue
+                walk_source_target(child_target, depth + 1, seen_nodes)
                 followed = True
             elif ce.get("kind") == "anchor":
                 drift = ce.get("drift") or {}
@@ -1035,9 +1091,6 @@ def trace_origins(reader, rec):
 
     for tgt in src_edge_targets:
         walk_source_target(tgt, 1, {(rec.vault, rec.note, rec.line_id)})
-
-    if resolved_src_count and not src_edge_targets:
-        add_lineage_gap("resolved_source_edge_missing", rec.short_ref())
 
     has_verified_origin = bool(verified_origins)
     has_unverified_ref = bool(unverified_references)
@@ -1091,19 +1144,23 @@ def discover_source_challenges(reader, deps_by_key, dispute_claim_keys, register
         in_edges = reader.links(vault, note, None, direction="in", kinds=("relation",))
         found = {}
         for edge in in_edges:
-            if edge.get("kind") != "relation" or edge.get("name") != "src":
+            if edge.get("kind") != "relation" or edge.get("name") not in ("src", "contradicts"):
+                continue
+            direct_objection = edge["name"] == "contradicts"
+            if direct_objection and dep["dependency_kind"] != "intermediate_report":
                 continue
             frm = edge.get("from") or {}
             fv, fn, flid = frm.get("vault"), frm.get("note"), frm.get("line_id")
-            if not (fv and fn and flid):
+            if fv != vault or not (fn and flid):
+                reader.record_gap("missing_link_endpoint", f"{vault}:{note}")
                 continue
             loaded = reader.read_note(fn, fv)
             if loaded is None:
                 continue
             register_note_records(loaded)
-            for rec in loaded.by_id.get(flid, []):
+            for rec in reader.endpoint(loaded, flid):
                 if rec.key not in dispute_claim_keys and (
-                    rec.category in CHALLENGE_CATEGORIES
+                    direct_objection or rec.category in CHALLENGE_CATEGORIES
                     or (rec.category == "contradiction" and not rec.obs.get("pointers"))
                 ):
                     found[rec.key] = rec
@@ -1115,11 +1172,14 @@ def discover_source_challenges(reader, deps_by_key, dispute_claim_keys, register
                     for re_edge in rev_edges:
                         if re_edge.get("kind") == "relation" and re_edge.get("name") == "contradicts":
                             cf = re_edge.get("from") or {}
-                            cloaded = reader.read_note(cf.get("note", ""), cf.get("vault"))
+                            if cf.get("vault") != vault or not cf.get("note"):
+                                reader.record_gap("missing_link_endpoint", f"{vault}:{note}")
+                                continue
+                            cloaded = reader.read_note(cf["note"], vault)
                             if cloaded is None:
                                 continue
                             register_note_records(cloaded)
-                            for crec in cloaded.by_id.get(cf.get("line_id"), []):
+                            for crec in reader.endpoint(cloaded, cf.get("line_id")):
                                 if crec.key not in dispute_claim_keys:
                                     found[crec.key] = crec
                                     review_queue.append(crec)
@@ -1139,7 +1199,7 @@ def discover_source_challenges(reader, deps_by_key, dispute_claim_keys, register
                 sb_loaded = reader.read_note(sb_n, sb_v)
                 if sb_loaded is not None:
                     register_note_records(sb_loaded)
-                    for sr in sb_loaded.by_id.get(sb_lid, []):
+                    for sr in reader.endpoint(sb_loaded, sb_lid):
                         edge_set.add((sr.key, "supersedes", crec.key))
                         if sr.id_key not in seen_review_ids:
                             review_queue.append(sr)
@@ -1156,7 +1216,7 @@ def discover_source_challenges(reader, deps_by_key, dispute_claim_keys, register
             if floaded is None:
                 continue
             register_note_records(floaded)
-            for fr in floaded.by_id.get(flid, []):
+            for fr in reader.endpoint(floaded, flid):
                 edge_set.add((fr.key, name, crec.key))
                 if fr.id_key not in seen_review_ids:
                     review_queue.append(fr)
@@ -1218,7 +1278,10 @@ def build_packet_data(
     queued_ids = set()
     queue = deque()
     seen_cores = set()
-    expanded_cores = set()
+    registered_notes = set()
+    primary_decisions = {
+        r.key for r in primary.lines if r.category in COMPETING_DECISION_CATEGORIES
+    }
 
     def enqueue(rec):
         if rec.id_key not in visited_ids and rec.id_key not in queued_ids:
@@ -1226,6 +1289,9 @@ def build_packet_data(
             queue.append(rec)
 
     def register_note_records(loaded, enqueue_context=False):
+        if (loaded.vault, loaded.note) in registered_notes:
+            return
+        registered_notes.add((loaded.vault, loaded.note))
         for r in loaded.lines:
             if r.key not in all_records:
                 all_records[r.key] = r
@@ -1239,38 +1305,27 @@ def build_packet_data(
 
     register_note_records(primary)
 
-    # 1. Discover connected records within the same vault via links(direction="both").
-    #    Uses deque + queued_ids + records_by_core for linear-time traversal (Finding #15).
-    #    In unfocused mode, also walks contextual lines in newly loaded notes (Finding #8).
-    #    In focused mode, walks primary contextual lines separately from factual claim selection (Finding #5).
-    primary_context_keys = set()
-    if line_id is not None:
-        seed_recs = list(primary.by_id[line_id])
-        for r in seed_recs:
-            enqueue(r)
-            if r.core and r.category not in non_rep_cats:
-                seen_cores.add(r.core)
-        for r in primary.lines:
-            if r.category in CONTEXT_CATEGORIES:
-                primary_context_keys.add(r.key)
-                enqueue(r)
-        for core in list(seen_cores):
-            expanded_cores.add(core)
-            for r in records_by_core.get(core, ()):
-                enqueue(r)
-    else:
-        for r in primary.lines:
-            enqueue(r)
-            if r.core and r.category not in non_rep_cats:
-                seen_cores.add(r.core)
-        expanded_cores.update(seen_cores)
-
+    # Focus follows both explicit relations and implicit competition among
+    # primary decisions, including their replacement chains.
+    primary_context_keys = {r.key for r in primary.lines if r.category in CONTEXT_CATEGORIES}
+    for rec in primary.lines:
+        if line_id is None or rec.line_id == line_id or rec.key in primary_context_keys:
+            enqueue(rec)
+    decisions_queued = False
     edge_set = set()  # (from_key, rel_type, to_key)
     while queue:
         rec = queue.popleft()
         if rec.id_key in visited_ids:
             continue
         visited_ids.add(rec.id_key)
+        if rec.key in primary_decisions and not decisions_queued:
+            decisions_queued = True
+            for k in sorted(primary_decisions):
+                enqueue(all_records[k])
+        if rec.core and rec.category not in non_rep_cats and rec.core not in seen_cores:
+            seen_cores.add(rec.core)
+            for repetition in records_by_core[rec.core]:
+                enqueue(repetition)
         edges = reader.links(rec.vault, rec.note, rec.line_id, direction="both", kinds=("relation",))
         for edge in edges:
             name = edge.get("name")
@@ -1280,32 +1335,29 @@ def build_packet_data(
                 loc = edge.get(side_name) or {}
                 ev_v, ev_n, ev_lid = loc.get("vault"), loc.get("note"), loc.get("line_id")
                 if not (ev_v and ev_n and ev_lid) or ev_v != primary.vault:
+                    reader.record_gap("missing_link_endpoint", rec.short_ref())
                     continue
                 loaded = reader.read_note(ev_n, ev_v)
                 if loaded is None:
                     continue
                 register_note_records(loaded, enqueue_context=(line_id is None))
-                for linked_rec in loaded.by_id.get(ev_lid, []):
+                for linked_rec in reader.endpoint(loaded, ev_lid):
                     enqueue(linked_rec)
-                    if linked_rec.core and linked_rec.category not in non_rep_cats:
-                        seen_cores.add(linked_rec.core)
             f_loc, t_loc = edge.get("from") or {}, edge.get("to") or {}
             f_recs = records_by_id.get((f_loc.get("vault"), f_loc.get("note"), f_loc.get("line_id")), [])
             t_recs = records_by_id.get((t_loc.get("vault"), t_loc.get("note"), t_loc.get("line_id")), [])
             for fr in f_recs:
                 for tr in t_recs:
                     edge_set.add((fr.key, name, tr.key))
-        # Expand any newly discovered core texts in O(1) per core.
-        new_cores = seen_cores - expanded_cores
-        for core in new_cores:
-            expanded_cores.add(core)
-            for r in records_by_core.get(core, ()):
-                enqueue(r)
+    # Only the links response can corroborate a resolved pointer.
+    edge_lookup = {(fk, rel, all_records[tk].line_id) for fk, rel, tk in edge_set}
 
     # Reconstruct `supersedes` from exact server-confirmed `superseded_by` (which carries exact vault+note+line_id).
     for rec in list(all_records.values()):
         for sb in rec.obs.get("superseded_by") or []:
             sb_recs = records_by_id.get((sb.get("vault"), sb.get("note"), sb.get("line_id")), [])
+            if rec.id_key in visited_ids and not any((sr.key, "supersedes", rec.key) in edge_set for sr in sb_recs):
+                reader.record_gap("inconsistent_pointer_links", rec.short_ref())
             for sr in sb_recs:
                 edge_set.add((sr.key, "supersedes", rec.key))
 
@@ -1319,26 +1371,22 @@ def build_packet_data(
         def expand_component(seed_keys, expand_reps):
             comp = set(seed_keys)
             todo = deque(comp)
-            comp_cores = {
-                all_records[k].core for k in comp
-                if all_records[k].core and all_records[k].category not in non_rep_cats
-            }
             done_cores = set()
+            decisions_added = False
             while todo:
                 cur = todo.popleft()
-                for nxt in adj.get(cur, ()):
-                    if nxt not in comp:
-                        comp.add(nxt)
-                        todo.append(nxt)
-                        if expand_reps and all_records[nxt].core and all_records[nxt].category not in non_rep_cats:
-                            comp_cores.add(all_records[nxt].core)
+                neighbors = set(adj.get(cur, ()))
                 if expand_reps:
-                    for core in comp_cores - done_cores:
-                        done_cores.add(core)
-                        for r in records_by_core.get(core, ()):
-                            if r.key not in comp:
-                                comp.add(r.key)
-                                todo.append(r.key)
+                    if cur in primary_decisions and not decisions_added:
+                        decisions_added = True
+                        neighbors.update(primary_decisions)
+                    record = all_records[cur]
+                    if record.core and record.category not in non_rep_cats and record.core not in done_cores:
+                        done_cores.add(record.core)
+                        neighbors.update(r.key for r in records_by_core[record.core])
+                for nxt in neighbors - comp:
+                    comp.add(nxt)
+                    todo.append(nxt)
             return comp
 
         dispute_comp = expand_component({r.key for r in primary.by_id[line_id]}, expand_reps=True)
@@ -1350,7 +1398,6 @@ def build_packet_data(
         scoped_keys = set(all_records.keys())
 
     # Verify every resolved pointer on scoped records has a matching authoritative edge in edge_set (Finding #7).
-    edge_lookup = {(fk, rel, all_records[tk].line_id) for fk, rel, tk in edge_set if fk in all_records and tk in all_records}
     for key in sorted(scoped_keys):
         rec = all_records[key]
         for p in rec.obs.get("pointers") or []:
@@ -1466,16 +1513,21 @@ def build_packet_data(
 
     # 4. Identify genuine competing / conflict-participating claims without turning unrelated
     #    compatible facts (e.g., [decision] port 9100 + [fact] metrics every 60s) into fake sides!
-    live_pool = {k for k in raw_claim_pool if states[k] in live_states}
+    # A fork remains inspectable after either or both successors change.
+    # Otherwise a later joint settlement would erase the entire history.
+    competing_sets = []
+    for successors in supersedes_in.values():
+        branches = successors & raw_claim_pool
+        if len(branches) >= 2:
+            competing_sets.append(branches)
+    decision_roots = {k for k in primary_decisions & raw_claim_pool if states[k] != "ended"}
+    if len({all_records[k].core for k in decision_roots if all_records[k].core}) >= 2:
+        competing_sets.append(decision_roots)
+    for olds in supersedes_out.values():
+        decisions = {k for k in olds & raw_claim_pool if all_records[k].category in COMPETING_DECISION_CATEGORIES}
+        if len({all_records[k].core for k in decisions if all_records[k].core}) >= 2:
+            competing_sets.append(decisions)
 
-    # Find supersession forks (2+ active lines superseding the same target).
-    fork_targets = {}
-    for old_k, new_ks in supersedes_in.items():
-        live_new = sorted(k for k in new_ks if k in live_pool)
-        if len(live_new) >= 2:
-            fork_targets[old_k] = live_new
-
-    joint_decision_settlements = []
     if line_id is not None:
         candidate_claim_keys = set(raw_claim_pool)
     else:
@@ -1496,77 +1548,37 @@ def build_packet_data(
                 for sb in rec.obs.get("superseded_by") or []:
                     for sr in records_by_id.get((sb.get("vault"), sb.get("note"), sb.get("line_id")), []):
                         conflict_seeds.add(sr.key)
-        for old_k, live_new in fork_targets.items():
-            conflict_seeds.add(old_k)
-            conflict_seeds.update(live_new)
-
-        # Independent competing [decision] lines in the primary note:
-        # (a) 2+ distinct active [decision] lines (Alder-style), OR
-        # (b) a confirmed [supersedes] jointly replacing 2+ distinct [decision] lines (Finding #6)!
-        primary_live_decisions = [
-            k for k in live_pool
-            if all_records[k].vault == primary.vault
-            and all_records[k].note == primary.note
-            and all_records[k].category in COMPETING_DECISION_CATEGORIES
-        ]
-        distinct_decision_cores = {all_records[k].core for k in primary_live_decisions if all_records[k].core}
-        if len(distinct_decision_cores) >= 2:
-            conflict_seeds.update(primary_live_decisions)
-
-        for sup_k, olds in supersedes_out.items():
-            if sup_k not in raw_claim_pool:
-                continue
-            old_decisions = [
-                ok for ok in olds
-                if ok in raw_claim_pool and all_records[ok].category in COMPETING_DECISION_CATEGORIES
-            ]
-            old_cores = {all_records[ok].core for ok in old_decisions if all_records[ok].core}
-            if len(old_cores) >= 2:
-                conflict_seeds.add(sup_k)
-                conflict_seeds.update(old_decisions)
+        for competitors in competing_sets:
+            conflict_seeds.update(competitors)
 
         # Expand conflict_seeds through supersession chains and identical normalized core statements.
         candidate_claim_keys = set(conflict_seeds) & raw_claim_pool
         todo = deque(candidate_claim_keys)
-        seed_cores = {all_records[k].core for k in candidate_claim_keys if all_records[k].core}
         done_seed_cores = set()
         while todo:
             cur = todo.popleft()
             neighbors = set(supersedes_in.get(cur, ())) | set(supersedes_out.get(cur, ()))
+            core = all_records[cur].core
+            if core and core not in done_seed_cores:
+                done_seed_cores.add(core)
+                neighbors.update(r.key for r in records_by_core.get(core, ()))
             for nxt in neighbors:
                 if nxt in raw_claim_pool and nxt not in candidate_claim_keys:
                     candidate_claim_keys.add(nxt)
                     todo.append(nxt)
-                    if all_records[nxt].core:
-                        seed_cores.add(all_records[nxt].core)
-            for core in seed_cores - done_seed_cores:
-                done_seed_cores.add(core)
-                for r in records_by_core.get(core, ()):
-                    if r.key in raw_claim_pool and r.key not in candidate_claim_keys:
-                        candidate_claim_keys.add(r.key)
-                        todo.append(r.key)
-
-    for sup_k, olds in supersedes_out.items():
-        if sup_k not in candidate_claim_keys:
-            continue
-        old_decisions = [
-            ok for ok in olds
-            if ok in candidate_claim_keys
-            and all_records[ok].category in COMPETING_DECISION_CATEGORIES
-            and states.get(ok) == "superseded"
-        ]
-        old_cores = {all_records[ok].core for ok in old_decisions if all_records[ok].core}
-        if len(old_cores) >= 2:
-            srec = all_records[sup_k]
-            is_conf = (
-                srec.provenance == "stated"
-                or (srec.provenance in ("inferred", "hunch") and srec.id_key in human_endorsed_ids)
-            )
-            if is_conf and srec.start is not None and srec.start <= day:
-                joint_decision_settlements.append((sup_k, sorted(old_decisions)))
 
     active_keys = sorted(k for k in candidate_claim_keys if states[k] in live_states)
+    active_set = set(active_keys)
     withdrawn_keys = sorted(k for k in candidate_claim_keys if states[k] in ("superseded", "ended"))
+
+    # A replacement must actually join the competing chains. Partial
+    # settlements leave surviving alternatives in the active pool.
+    joint_settlement = False
+    if len(active_keys) == 1:
+        for competitors in competing_sets:
+            if all(active_keys[0] in settled_successors({k}) for k in competitors):
+                joint_settlement = True
+                break
 
     # Determine whether any contradiction was jointly settled by a single confirmed supersession.
     unsettled_contradictions = []
@@ -1581,18 +1593,18 @@ def build_packet_data(
         if joint:
             settled_contradictions.append((fk, tk, sorted(joint)))
             continue
-        f_live = any_successors({fk}) & set(active_keys)
-        t_live = any_successors({tk}) & set(active_keys)
+        f_live = any_successors({fk}) & active_set
+        t_live = any_successors({tk}) & active_set
         if f_live and t_live:
             unsettled_contradictions.append((fk, tk, sorted(f_live), sorted(t_live)))
         elif states.get(fk) in ("superseded", "ended") or states.get(tk) in ("superseded", "ended"):
             withdrawn_contradictions.append((fk, tk))
 
-    # Recompute fork_targets restricted to candidate_claim_keys
+    # Keep explicit concurrent replacements separate even if the prose matches.
     active_fork_targets = {
-        old_k: sorted(k for k in new_ks if k in active_keys)
+        old_k: sorted(k for k in new_ks if k in active_set)
         for old_k, new_ks in supersedes_in.items()
-        if len([k for k in new_ks if k in active_keys]) >= 2
+        if len([k for k in new_ks if k in active_set]) >= 2
     }
 
     # 5. Trace verified origins AND intermediate dependencies for every active claim.
@@ -1647,17 +1659,18 @@ def build_packet_data(
                 direct_conflict.add((b, a))
 
     side_groups = []
+    groups_by_core = {}
     for k in active_keys:
-        rec = all_records[k]
-        placed = False
-        if rec.core:
-            for grp in side_groups:
-                if all_records[grp[0]].core == rec.core and all((k, m) not in direct_conflict for m in grp):
-                    grp.append(k)
-                    placed = True
-                    break
-        if not placed:
-            side_groups.append([k])
+        core = all_records[k].core
+        groups = groups_by_core.setdefault(core, []) if core else []
+        for group in groups:
+            if not direct_conflict or all((k, member) not in direct_conflict for member in group):
+                group.append(k)
+                break
+        else:
+            group = [k]
+            groups.append(group)
+            side_groups.append(group)
 
     sides = []
     for idx, grp in enumerate(side_groups, 1):
@@ -1884,7 +1897,7 @@ def build_packet_data(
         dispute_status = "unresolved"
     elif coverage == "incomplete":
         dispute_status = "incomplete_cannot_determine"
-    elif (settled_contradictions or joint_decision_settlements) and len(sides) == 1:
+    elif (settled_contradictions or joint_settlement) and len(sides) == 1:
         dispute_status = "resolved_by_supersession"
     elif (withdrawn_contradictions or withdrawn_keys) and len(sides) == 1:
         dispute_status = "partially_withdrawn"
@@ -2037,6 +2050,10 @@ def build_packet_data(
                 "line_id": c["line_id"],
                 "state": c["state"],
                 "valid_to": c["valid"]["to"],
+                **({"endorsements": [
+                    {k: endorsement[k] for k in ("vault", "note", "line", "line_id")}
+                    for endorsement in c["endorsements"]
+                ]} if c["endorsements"] else {}),
             })
 
     # Track contextual & challenge records independently of display compaction (Finding #11).
@@ -2576,6 +2593,13 @@ def _compact_claim_for_json(claim, level):
     return c
 
 
+def _scope_digest(access):
+    # Detect accidental edits across callers. Only a separately kept pair
+    # digest can bind this metadata to the packet someone actually approved.
+    scope = [access["caller"], access["visible_vaults"]]
+    return sha256_digest(json.dumps(scope, separators=(",", ":")).encode("utf-8"))
+
+
 def fit_json(packet, md_digest, md_bytes, md_budget, md_meta, json_budget):
     """Serialize JSON strictly within `json_budget` UTF-8 bytes or raise BudgetError.
 
@@ -2588,6 +2612,7 @@ def fit_json(packet, md_digest, md_bytes, md_budget, md_meta, json_budget):
     def build_candidate(level, compact_fmt):
         p = copy.deepcopy(packet)
         p["freshness"]["markdown_digest"] = md_digest
+        p["freshness"]["scope_digest"] = _scope_digest(p["access"])
         p["budget"] = {
             "markdown_limit_bytes": md_budget,
             "markdown_used_bytes": md_bytes,
@@ -2727,6 +2752,9 @@ def fit_json(packet, md_digest, md_bytes, md_budget, md_meta, json_budget):
                     )
                     quotes_trimmed += int(cut)
             if level >= 5:
+                for claim in p["freshness"]["active_claims"]:
+                    if claim["valid_to"] is None:
+                        claim.pop("valid_to")
                 for side in p["factual_resolution"]["sides"]:
                     for drop_k in ("label", "endorsement_count", "replaces_objection", "repetitions"):
                         side.pop(drop_k, None)
@@ -2833,6 +2861,27 @@ def _valid_calendar_day(value):
         return False
 
 
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return result
+
+
+def _reject_number(value):
+    raise ValueError("packet numbers must be integers")
+
+
+def _check_tree(value, depth=0):
+    if depth > 64:
+        raise ValueError("excessive JSON nesting")
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, (list, dict)):
+        for item in (value.values() if isinstance(value, dict) else value):
+            _check_tree(item, depth + 1)
+
+
 def validate_saved_packet(packet_path, markdown_path=None, approved_digest=None):
     """Strictly validate every consumed field and mandatory section of a saved packet."""
     try:
@@ -2845,11 +2894,13 @@ def validate_saved_packet(packet_path, markdown_path=None, approved_digest=None)
             return None, "approved_digest_mismatch"
 
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, RecursionError):
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                          parse_constant=_reject_number, parse_float=_reject_number)
+        _check_tree(data)
+    except (ValueError, RecursionError):
         return None, "packet_invalid_or_unreadable"
 
-    if not isinstance(data, dict) or data.get("version") != PACKET_VERSION:
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != PACKET_VERSION:
         return None, "unsupported_packet_version"
 
     # Mandatory top-level sections
@@ -2882,6 +2933,7 @@ def validate_saved_packet(packet_path, markdown_path=None, approved_digest=None)
         or not acc["identity_trust"]
         or not isinstance(acc.get("boundary_notice"), str)
         or not acc["boundary_notice"]
+        or data["freshness"].get("scope_digest") != _scope_digest(acc)
     ):
         return None, "invalid_access"
 
@@ -3037,18 +3089,14 @@ def validate_saved_packet(packet_path, markdown_path=None, approved_digest=None)
 
 
 def _substantive_view(packet_obj):
-    """Date- and caller-independent substantive view preserving deterministic notices & budget bytes."""
+    """Compare canonical JSON so true and 1 remain distinct."""
     view = copy.deepcopy(packet_obj)
-    if isinstance(view.get("access"), dict):
-        # Preserve access.boundary_notice and access.identity_trust (Finding #13); strip only caller-specific fields.
-        view["access"].pop("caller", None)
-        view["access"].pop("visible_vaults", None)
     if isinstance(view.get("target"), dict):
         view["target"].pop("as_of", None)
     if isinstance(view.get("freshness"), dict):
         view["freshness"].pop("generated_on", None)
         view["freshness"].pop("markdown_digest", None)
-    return view
+    return json.dumps(view, sort_keys=True)
 
 
 def _render_packet_with_access(raw_packet, saved_access, md_budget, json_budget):
@@ -3126,6 +3174,8 @@ def _diff_packets(saved, rebuilt):
         elif sc.get("state") != rc.get("state"):
             changes.append({"kind": "claim_state_changed", "vault": ck[0], "note": ck[1], "line_id": ck[2],
                             "before": sc.get("state"), "after": rc.get("state")})
+        elif sc.get("endorsements") != rc.get("endorsements"):
+            changes.append({"kind": "endorsements_changed", "vault": ck[0], "note": ck[1], "line_id": ck[2]})
 
     s_ctx = {
         (c["vault"], c["note"], c["line"], c["line_id"]): c
@@ -3171,6 +3221,8 @@ def check_freshness(client, packet_path, markdown_path=None, check_day=None, app
     tampered JSON contents as `unverifiable`.
     """
     check_day = check_day or datetime.date.today().isoformat()
+    if isinstance(client, ReplayClient):
+        return {"status": "unverifiable", "checked_on": check_day, "reason": "live_root_required", "changes": []}
     data, err = validate_saved_packet(packet_path, markdown_path, approved_digest=approved_digest)
     if err is not None:
         return {
@@ -3238,6 +3290,8 @@ def check_freshness(client, packet_path, markdown_path=None, check_day=None, app
             choice=inp.get("choice"),
             options=inp.get("options") or [],
         )
+        if raw_pkt["coverage"]["status"] != "complete":
+            raise IncompleteVerification(", ".join(g["code"] for g in raw_pkt["coverage"]["gaps"]))
         return _render_packet_with_access(
             raw_pkt, saved_access, bgt["markdown_limit_bytes"], bgt["json_limit_bytes"]
         )
@@ -3256,20 +3310,12 @@ def check_freshness(client, packet_path, markdown_path=None, check_day=None, app
         return {
             "status": "unverifiable",
             "checked_on": check_day,
-            "reason": "unable_to_rebuild_target",
+            "reason": "incomplete_verification" if isinstance(exc, IncompleteVerification) else "unable_to_rebuild_target",
             "details": [str(exc)],
             "changes": note_changes,
         }
 
     now_obj = rebuilt_now["json_obj"]
-    if now_obj["coverage"]["status"] != "complete":
-        return {
-            "status": "unverifiable",
-            "checked_on": check_day,
-            "reason": "incomplete_verification",
-            "details": [f"gap:{g['code']}" for g in now_obj["coverage"].get("gaps") or []],
-            "changes": note_changes,
-        }
 
     # 3. Integrity check: NEVER return `fresh` unless `rebuilt_orig` (at `generated_on`)
     #    reproduces BOTH the exact saved substantive JSON AND the exact saved `markdown_digest` (Finding #1)!
@@ -3277,9 +3323,11 @@ def check_freshness(client, packet_path, markdown_path=None, check_day=None, app
     if not note_changes:
         try:
             rebuilt_orig = rebuilt_now if check_day == gen_on else rebuild_for(gen_on)
-        except (PacketError, BudgetError, RecursionError):
+        except (PacketError, RecursionError):
+            return {"status": "unverifiable", "checked_on": check_day, "reason": "incomplete_verification", "changes": []}
+        except BudgetError:
             rebuilt_orig = None
-        if rebuilt_orig is not None and rebuilt_orig["json_obj"]["coverage"]["status"] == "complete":
+        if rebuilt_orig is not None:
             orig_obj = rebuilt_orig["json_obj"]
             same_exo_files = (
                 orig_obj["freshness"]["notes"] == data["freshness"]["notes"]
@@ -3360,7 +3408,9 @@ def check_freshness(client, packet_path, markdown_path=None, check_day=None, app
 
 
 def make_client(args):
-    if getattr(args, "replay", None):
+    if getattr(args, "replay", None) is not None:
+        if args.command == "check":
+            raise PacketError("check requires a live --root; replay cannot establish freshness")
         return ReplayClient(args.replay)
     binary = args.binary or shutil.which("exograph")
     if not binary:
@@ -3378,7 +3428,7 @@ def render_preview(built):
         f"JSON packet: {built['json_bytes']} bytes (valid JSON, linked to Markdown digest)",
         f"Markdown digest: {built['markdown_digest']}",
         f"Pair digest:     {built['pair_digest']}",
-        "No automatic publication: Exograph is not modified and nothing is sent over the network.",
+        "No automatic publication. No observations are written or sent to a reviewer.",
     ]
     if md_hidden:
         out.append(
@@ -3401,23 +3451,36 @@ def cmd_build(args, stdin=None, stdout=None, stderr=None):
         else (args.budget if args.budget is not None else DEFAULT_JSON_BUDGET)
     )
 
-    if args.approve and not (args.out_md or args.out_json):
+    if args.approve is not None and not (args.out_md or args.out_json):
         print("dispute_packet: --approve requires --out-md and/or --out-json", file=stderr)
         return 2
 
-    if args.replay and (args.out_md or args.out_json):
+    if args.replay is not None and (args.out_md or args.out_json):
         print(
             "dispute_packet: --replay is preview-only; use --root to write local packet files outside the root.",
             file=stderr,
         )
         return 2
 
+    root_path = args.root
+    if args.out_md or args.out_json:
+        try:
+            if not root_path:
+                raise PacketError("a live --root is required")
+            args.root = os.path.realpath(root_path)
+            root_stat = os.stat(args.root)
+            if not stat.S_ISDIR(root_stat.st_mode):
+                raise PacketError("invalid --root directory")
+        except (PacketError, OSError) as exc:
+            print(f"dispute_packet: {terminal_safe(str(exc))[0]}", file=stderr)
+            return 2
+
     resolved_targets = []
     for path in (args.out_md, args.out_json):
         if path:
             try:
                 real_t = ensure_outside_root(path, args.root)
-            except PacketError as exc:
+            except (PacketError, OSError) as exc:
                 print(f"dispute_packet: {terminal_safe(str(exc))[0]}", file=stderr)
                 return 2
             resolved_targets.append(real_t)
@@ -3466,7 +3529,7 @@ def cmd_build(args, stdin=None, stdout=None, stderr=None):
             )
         return 0
 
-    if args.approve and args.approve != built["pair_digest"]:
+    if args.approve is not None and args.approve != built["pair_digest"]:
         print(
             "Not written. Current packet digest does not match --approve:\n"
             f"  approved: {terminal_safe(args.approve)[0]}\n"
@@ -3497,9 +3560,13 @@ def cmd_build(args, stdin=None, stdout=None, stderr=None):
     if args.out_json:
         file_specs.append((args.out_json, built["json_text"].encode("utf-8")))
     try:
-        written_paths = write_new_files_atomic(file_specs, root_dir=args.root)
-    except BaseException as exc:
-        print(f"dispute_packet: write failed: {terminal_safe(str(exc))[0]}", file=stderr)
+        if (os.path.realpath(root_path) != args.root
+                or not os.path.samestat(root_stat, os.stat(args.root))):
+            raise PacketError("Exograph root changed during confirmation")
+        written_paths = write_new_files(file_specs, args.root, resolved_targets)
+    except (PacketError, OSError, KeyboardInterrupt) as exc:
+        print(f"dispute_packet: write failed: {terminal_safe(str(exc))[0]}. "
+              "Check for partial output before retrying.", file=stderr)
         return 2
 
     safe_written = ", ".join(terminal_safe(p)[0] for p in written_paths)
@@ -3578,9 +3645,9 @@ def parse_args(argv=None):
     c.add_argument("--json", action="store_true", help="emit JSON freshness report")
 
     args = parser.parse_args(argv)
-    if args.root and not args.actor:
+    if args.root is not None and (not args.root or not args.actor):
         parser.error("--root requires --as")
-    if args.replay and (args.actor or args.parents):
+    if args.replay is not None and (args.actor or args.parents):
         parser.error("--replay has a fixed caller; do not pass --as or --for")
     if args.command == "build":
         if args.vault is not None and not valid_vault(args.vault):
