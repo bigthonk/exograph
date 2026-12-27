@@ -37,20 +37,26 @@ def consistent(locations):
         require(revisions.setdefault(loc["note"], loc["checksum"]) == loc["checksum"])
 
 
-def whole(obj):
-    local.complete(obj)
-    require(not any(obj.get(k) for k in ("partial", "unindexed", "more", "truncated")))
-    require("error" not in obj and "next" not in obj and "cursor" not in obj)
-    return obj
+class Session(Client):
+    """Share the deadline across both initialization messages and every tool call."""
 
+    def __init__(self, target, token, deadline):
+        super().__init__("action-check", target, token, local.SECONDS)
+        self.deadline = deadline
 
-def fetch(client, deadline, refs, organisation, expect, vault):
-    def call(name, args):
-        remaining = deadline - time.monotonic()
+    def post(self, message, seconds=None):
+        remaining = self.deadline - time.monotonic()
         require(remaining > 0)
-        body = client.tool(name, args, seconds=remaining)
+        return super().post(message, remaining)
+
+
+def fetch(client, refs, organisation, expect, vault):
+    def call(name, args):
+        body = client.tool(name, args)
+        require(not any(body.get(k) for k in ("partial", "unindexed", "more", "truncated")))
+        require("error" not in body and "next" not in body and "cursor" not in body)
         # Apply the local cut check even to nested objects in structuredContent.
-        return json.loads(json.dumps(body), object_hook=whole)
+        return json.loads(json.dumps(body), object_hook=local.complete)
 
     def access():
         status = call("status", {})
@@ -75,7 +81,8 @@ def fetch(client, deadline, refs, organisation, expect, vault):
                 for key in ("anchors", "sources", "pointers"):
                     require(isinstance(line[key], list))
                 drift.extend(a for a in line["anchors"] if a["drift"] != "none")
-            require(body.get("drift", []) == drift)
+            if "drift" in body:
+                require(body["drift"] == drift)
         return body
 
     before = access()
@@ -105,10 +112,10 @@ def check(handoff, *, server, token, expect, vault, scope):
 
         def hosted(refs, deadline):
             consistent(refs)
-            client = Client("action-check", target, token, local.SECONDS)
+            client = Session(target, token, deadline)
             try:
                 client.initialize()
-                return fetch(client, deadline, refs, organisation, expect, vault)
+                return fetch(client, refs, organisation, expect, vault)
             finally:
                 if client.session:
                     client.seconds = max(0.1, deadline - time.monotonic())

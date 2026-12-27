@@ -1,6 +1,7 @@
 """Run the Juniper handoff across two credential-bound clients."""
 
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -113,6 +114,19 @@ class Shared(Case):
         self.assertEqual(self.hosted(2), MISSING)
         self.assertEqual(self.hosted(2, extra=["--token", "invalid-secret"]), MISSING)
 
+    def test_unresolved_code_anchor(self):
+        original = self.case["sessions"][0]["writes"][0]["lines"][0]
+        text = "See code://github.com/acme/payments/src/price.rs@" + "a" * 40
+        self.append(dict(note="drift.md", title="Drift"), dict(original, text=text))
+        body = self.read("drift.md")
+        line, = body["lines"]
+        self.assertEqual(body["drift"], line["anchors"])
+        self.assertEqual(body["drift"][0]["drift"], "unresolved")
+        self.packet["evidence"] = [line["loc"]]
+        result = self.hosted(1)
+        self.assertEqual(result, self.local())
+        self.assertEqual(result["changes"][0]["reasons"], ["drift"])
+
     def test_tls_and_only_read_calls(self):
         # The smoke proxy opens a persistent upstream connection for each request.
         connection = http.client.HTTPConnection
@@ -145,6 +159,17 @@ class Shared(Case):
         self.assertEqual(len(proxy.seen), 1)
 
 
+class Budget(unittest.TestCase):
+    def test_posts_share_the_deadline(self):
+        session = hosted_check.Session(None, None, 10)
+        with patch.object(Client, "post") as post, patch("time.monotonic", side_effect=[0, 9, 10]):
+            session.post({"method": "initialize"})
+            session.post({"method": "notifications/initialized"})
+            with self.assertRaises(ValueError):
+                session.post({"method": "tools/call"})
+        self.assertEqual([call.args[1] for call in post.call_args_list], [10, 1])
+
+
 class Boundaries(unittest.TestCase):
     def setUp(self):
         self.server = "https://memory.example/mcp"
@@ -158,7 +183,7 @@ class Boundaries(unittest.TestCase):
         self.access = dict(identity_trust="credential", chain=READER.split(" > "), principal="juniper",
                            vaults=[VAULT], write_vaults=[])
         self.status = dict(server=self.access, vault=dict(skipped=dict(unreadable=0, oversize=0)))
-        client = patch.object(hosted_check, "Client")
+        client = patch.object(hosted_check, "Session")
         self.client = client.start()
         self.addCleanup(client.stop)
 
@@ -168,10 +193,25 @@ class Boundaries(unittest.TestCase):
         return hosted_check.check(self.packet, **{**args, **options})
 
     def test_no_connection_on_mismatch(self):
+        with patch("subprocess.run") as run:
+            result = action_check.check(self.packet, root="root", actor="person:bob", scope=SCOPE, vault=VAULT)
+            self.assertEqual(result, MISSING)
+            run.assert_not_called()
+        for key in ("server", "organisation"):
+            value = self.packet.pop(key)
+            self.assertEqual(self.check(), MISSING)
+            self.packet[key] = value
+        for key in ("token", "root", "expect"):
+            self.packet[key] = "untrusted"
+            self.assertEqual(self.check(), MISSING)
+            del self.packet[key]
         for options in (dict(server="https://elsewhere.example/mcp"), dict(vault="org"),
                         dict(scope="other"), dict(token=""), dict(token=self.token + "\r\n")):
             self.assertEqual(self.check(**options), MISSING)
-        for server in ("http://memory.example/mcp", "https://user@memory.example/mcp",
+        loopback = f"http://[{ipaddress.IPv6Address(1)}]"
+        self.assertIsNone(hosted_check.destination(loopback + ":8080/mcp").tls)
+        for server in ("http://localhost:8080/mcp", loopback + "/mcp",
+                       "http://memory.example/mcp", "https://user@memory.example/mcp",
                        "https://memory.example/mcp?token=secret", "https://memory.example/other"):
             self.packet["server"] = server
             self.assertEqual(self.check(server=server), MISSING)
@@ -179,6 +219,16 @@ class Boundaries(unittest.TestCase):
         self.packet["evidence"].append(dict(self.ref, lines=[5, 5], checksum="sha256:" + "b" * 64))
         self.assertEqual(self.check(), MISSING)
         self.client.assert_not_called()
+
+    def test_drift_summary_if_present_must_match(self):
+        anchors = [{"drift": "gone"}]
+        line = dict(self.line, anchors=anchors, sources=[{"resolved": False}])
+        body = dict(self.body, lines=[line])
+        self.assertEqual(self.check(self.status, body, body, self.status), MISSING)
+        del body["drift"]
+        for reply in (body, dict(body, drift=anchors)):
+            result = self.check(self.status, reply, reply, self.status)
+            self.assertEqual(result["changes"][0]["reasons"], ["unresolved", "drift"])
 
     def test_access_and_incomplete_reads(self):
         for changed in (dict(identity_trust="local"), dict(chain=WRITER.split(" > ")),
