@@ -41,6 +41,85 @@ the aggregate. GitHub displays called Web jobs under the caller's prefix.
 Use **Required checks** for branch protection. Individual jobs can be
 skipped, including **web (editorial checks)** on UI and full runs.
 
+## Audit build inputs locally
+
+When a Cargo target starts embedding a file, check the *next* edit to that
+file. The change to the Rust code itself usually selects full CI, which can
+hide a gap. From a trusted checkout with Git and Python 3.11+ run
+
+```sh
+python3 scripts/ci-scope/test_audit.py
+python3 scripts/ci-scope/audit.py origin/main
+python3 scripts/ci-scope/audit.py                  # HEAD
+python3 scripts/ci-scope/audit.py "$(git write-tree)"  # staged snapshot
+```
+
+The audit reads one complete local Git tree, including renamed files under
+their current names. It ignores unstaged and untracked files. It never runs
+a build, fetches missing objects, follows symlinks or starts Actions.
+It tests each input alone with the checkout's [route function](scope.py).
+For example, a new `include_str!("../README.md")` in `src/lib.rs` gives
+
+```text
+'README.md' selects editorial, consumer rust ('src/lib.rs') requires full
+```
+
+Exit 0 means no gaps in the inputs examined. Exit 1 lists gaps. Exit 2
+means incomplete evidence, even if some gaps were also reported. Check for
+missing files or blobs, unmatched globs, computed paths, symlinks or submodules.
+Resolve unknowns before relying on a reduced route. Move an affected path
+to full coverage or cover the consumer on the reduced route and update its
+tests. Use the manual full run above for an immediate check.
+
+The existing **CI scope** job has the tested tree checked out. To replay the
+audit there, the command alongside `test_scope.py` would be
+`python3 scripts/ci-scope/audit.py "$GITHUB_SHA"`. The checkout must have
+the relevant blobs locally. This is a local check today. It does not change
+the workflow, its outputs or the required checks.
+
+### What the scan covers
+
+- The root package, the rewrite's `crates/*`, `platform` and `compat`,
+  and the P1 property harness map to the `rust`, `rewrite` and `props` jobs.
+  It checks explicit Cargo target paths and Rust files under each package's
+  `src`, `examples`, `benches` and `tests`. It also scans Rust files below
+  explicit targets' directories such as `cargo/`, except for targets at
+  the package or repository root. The three integration tests
+  selected by **content** are already covered. Compiling a library during
+  those tests still skips its unit tests and other full-suite consumers.
+- From conventional and explicit Cargo entry points the scan follows
+  `mod helper;` (`helper.rs` or `helper/mod.rs`), inline modules and
+  `#[path = "tools/helper.rs"] mod helper;`. A module declaration inside
+  an `include!` fragment looks for files beside the fragment. Unlinked
+  files still get checked for embeds without assuming a module directory.
+- It recognizes `include!`, `include_str!` and `include_bytes!` with
+  source-relative literal or raw strings, and
+  `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`. The scan follows nested
+  `include!` code even outside those directories. The other two macros
+  embed data, so their inputs are checked without parsing them as Rust.
+  The two UI asset modules
+  include a generated `ui/dist/embed.rs` supplied by both Web paths.
+- In `build.rs` or a script named by `package.build`, it checks literal
+  `cargo:rerun-if-changed=` and `cargo::rerun-if-changed=` strings,
+  `read`, `read_to_string`, `File::open`, `read_dir` and `glob` calls.
+  This includes code brought into the script by `include!` and helper
+  modules. Cargo directives can be
+  separated by newlines or by `\n` in a regular string.
+  Paths start at the package directory. Directories include all tracked
+  descendants. Globs match tracked files component by component using
+  case-sensitive Python `fnmatch` rules, including dotfiles. A whole
+  `**` matches zero or more components.
+
+This is a static scan. It can count disabled code or unused files. It does
+not resolve the full module graph (including conditional path attributes),
+nested comments, macro expansion, arbitrary Rust expressions, build
+dependencies in other crates, runtime reads, Cargo packaging patterns,
+Bazel or Web dependencies. Recognized calls with computed or escaped paths
+give incomplete results. For example, `Path::new("site").read_dir()`
+has a literal directory, but `p.read_dir()` needs manual inspection.
+Other spellings can go undetected. Review new
+build mechanisms and changes to package or job layout separately.
+
 ## Runner time
 
 Measured on three successful main pushes before routing, in runner minutes
