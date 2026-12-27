@@ -70,7 +70,10 @@ rm -r "$home"
 ```
 
 The sender keeps the previous successful append answer and the next request on the same
-serial session. The previous answer supplies the author, note, checksum and write number.
+serial session. The previous answer supplies the author, vault, note, checksum and write
+number. Both binaries include `vault` even though the contract omits it
+([known difference](../../docs/EVAL.md#found-and-not-fixed)). Without it the receipt
+withholds both verdicts.
 The next call uses that checksum. In the two correction cases the sender closes its pipes
 without reading the reply. After the server exits, Bob appends a `supersedes` observation
 pointing at the old decision. A fresh session then calls `receipt` with only scoped detailed
@@ -85,7 +88,8 @@ Only the evaluation reads the vault files to check the result.
 | Lost reply, reader lost access | unknown | withhold | 1, 1, 1 |
 
 In `report.json`, each of these parts has `copies` and a `receipt` from the rebuilt index.
-The evaluation checks both reads against the files. Counts come from the fixture, even
+The evaluation checks each verdict and citation against the files before and after
+rebuilding. Counts come from the fixture, even
 when Bob has lost team access and receives neither citation.
 
 - **Delivery.** Look at `original`. It names the next write ID in the same session

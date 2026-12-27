@@ -289,12 +289,19 @@ class Receipt(unittest.TestCase):
         self.prior = {"vault": run.VAULT, "note": run.LOG, "checksum": SENT["expected_checksum"],
                       "author": {"actor": "agent:pilot", "id": "0a0a0a0a"}, "write_id": "aaaaaaaaaaaa.1",
                       "written": [{"line": 5, "line_id": durable.line_id(line("a"))}]}
+        self.correct(run.NEW)
+
+    def correct(self, note):
         self.notes = {}
-        self.old = self.note(run.LOG, [line("a"), line("ferry")])[-1]
-        ident = self.old["loc"]["line_id"]
+        ident = durable.line_id(line("ferry"))
         correction = line("Use berth five [[Log#^%s]]" % ident).replace("[decision]", "[supersedes]")
         correction = correction.replace("2026-12-01", "2026-12-02")
-        self.new = self.note(run.NEW, [correction])[-1]
+        original = [line("a"), line("ferry")]
+        if note == run.LOG:
+            _, self.old, self.new = self.note(run.LOG, original + [correction])
+        else:
+            self.old = self.note(run.LOG, original)[-1]
+            self.new = self.note(note, [correction])[0]
         self.new.update(category="supersedes", valid={"from": "2026-12-02"}, pointers=[
             {"type": "supersedes", "target": "Log", "line_id": ident, "resolved": True}])
         self.old["valid"]["to"] = "2026-12-02"
@@ -320,6 +327,18 @@ class Receipt(unittest.TestCase):
                                          "original": dict(self.old["loc"], write_id="aaaaaaaaaaaa.2"),
                                          "current": dict(self.new["loc"], write_id="bbbbbbbbbbbb.1")})
 
+    def test_same_note_uses_the_new_checksum_for_both_citations(self):
+        before = self.old["loc"]["checksum"]
+        self.correct(run.LOG)
+        after = self.notes[run.LOG]["loc"]["checksum"]
+        self.assertNotEqual(before, after)
+        read = unittest.mock.Mock(side_effect=self.notes.get)
+        got = run.receipt(read, self.prior, SENT)
+        read.assert_called_once_with(run.LOG)
+        self.assertEqual((got["delivery"], got["action"]), ("delivered", "use correction"))
+        self.assertEqual([got[k]["checksum"] for k in ("original", "current")], [after, after])
+        self.assertEqual([got[k]["lines"] for k in ("original", "current")], [[6, 6], [7, 7]])
+
     def test_words_author_and_line_id_cannot_identify_the_write(self):
         for other in ("bbbbbbbbbbbb.2", "aaaaaaaaaaaa.3", None):
             self.old["write_id"] = other
@@ -339,7 +358,8 @@ class Receipt(unittest.TestCase):
 
     def test_both_sides_of_the_handoff_must_match(self):
         unknown = {"delivery": "unknown", "action": "withhold"}
-        for prior in (None, {}, dict(self.prior, write_id="bbbbbbbbbbbb.1"), dict(self.prior, written=[]),
+        without_vault = {k: v for k, v in self.prior.items() if k != "vault"}
+        for prior in (None, {}, without_vault, dict(self.prior, write_id="bbbbbbbbbbbb.1"), dict(self.prior, written=[]),
                       dict(self.prior, checksum="stale"), dict(self.prior, author={})):
             self.assertEqual(run.receipt(self.notes.get, prior, SENT), unknown)
         changed = dict(SENT, observations=[run.observation("different")])
