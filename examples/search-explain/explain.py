@@ -6,11 +6,13 @@ import json
 from pathlib import Path
 import re
 import sys
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
 import mcp  # noqa: E402
 
 MAX_PAGES = 10
+RETRY_PAGES = 2
 
 
 class Unavailable(Exception):
@@ -25,7 +27,8 @@ def was_cut(value):
 
 def checked(server, tool, args):
     ok, body, _ = server.call(tool, args)
-    if (not ok or any(body.get(k) for k in ("truncated", "partial", "unindexed", "skipped"))
+    if (not ok or not isinstance(body, dict)
+            or any(body.get(k) for k in ("truncated", "partial", "unindexed", "skipped"))
             or was_cut(body) or mcp.check(tool, args, ok, body)):
         raise Unavailable
     return body
@@ -39,11 +42,20 @@ def read_line(server, ref):
     return body
 
 
-def locate(server, search, target):
+class Scan(NamedTuple):
+    rank: int | None
+    page: int
+    vaults: list
+    fallback: bool
+    hits: int
+    more: bool
+
+
+def locate(server, search, target, max_pages=MAX_PAGES):
     """Count actual hits (including titles) until the target or the end."""
     args = search.copy()
     rank = 0
-    for page in range(1, MAX_PAGES + 1):
+    for page in range(1, max_pages + 1):
         body = checked(server, "search", args)
         if page == 1:
             vaults = body["vaults"]
@@ -63,10 +75,34 @@ def locate(server, search, target):
                 raise Unavailable
             if loc.get("lines") == target["lines"]:
                 found = rank
-        if found or not body["more"]:
-            return found, page, vaults, fallback
-        args["cursor"] = body["cursor"]
-    raise Unavailable
+        if found or not body["more"] or page == max_pages:
+            return Scan(found, page, vaults, fallback, rank, body["more"])
+        args = dict(search, cursor=body["cursor"])
+
+
+def refinements(server, search, body, vaults):
+    """Try at most two short queries on the same connection, changing only query."""
+    query = search["query"]
+    words = " ".join(re.findall(r"\w+", query[:240])[:8])
+    text = re.sub(r"^- \[[\w-]+\] (?:@effective:\d{4}-\d\d-\d\d )?", "",
+                  body["text"][:240])
+    opening = re.search(r"\w[\w-]*(?: \w[\w-]*){0,3}", text)
+    seen = {query, ""}
+    for candidate in (words, opening[0] if opening else ""):
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        retry = dict(search, query=candidate)
+        scan = locate(server, retry, body["loc"], RETRY_PAGES)
+        if scan.vaults != vaults:
+            raise Unavailable
+        result = "hit" if scan.rank else "miss"
+        if scan.rank is None and scan.more:
+            result = "unknown"
+        yield "Tested " + json.dumps(dict(
+            search=retry, result=result, rank=scan.rank, page=scan.page,
+            hits_seen=scan.hits, ambiguous=scan.hits > 1 or scan.more,
+            partial_match=scan.fallback))
 
 
 def date_hint(body, day):
@@ -80,21 +116,23 @@ def date_hint(body, day):
     return "The requested date falls within the recorded validity interval."
 
 
-def explain(server, search, ref):
+def explain(server, search, ref, *, refine=False, checksum=None):
     body = read_line(server, ref)
-    rank, page, vaults, fallback = locate(server, search, body["loc"])
-    if read_line(server, ref) != body:
+    if checksum is not None and body["loc"]["checksum"] != checksum:
+        raise Unavailable
+    scan = locate(server, search, body["loc"])
+    if scan.rank is None and scan.more:
         raise Unavailable
 
-    if rank is None:
+    if scan.rank is None:
         report = ["Search did not return this line on any page."]
     else:
-        report = [f"Search returned this line at rank {rank} on page {page}."]
-        if page > 1:
+        report = [f"Search returned this line at rank {scan.rank} on page {scan.page}."]
+        if scan.page > 1:
             report.append("The first page ended earlier. Follow the search cursor to see it.")
-    if fallback:
+    if scan.fallback:
         report.append("Search returned partial matches. Clients requiring all words drop them.")
-    if ref["vault"] not in vaults:
+    if ref["vault"] not in scan.vaults:
         report.append("The reference is outside the searched vaults.")
     path = search.get("path")
     if path and ref["note"] != path and not ref["note"].startswith(path + "/"):
@@ -119,9 +157,13 @@ def explain(server, search, ref):
                           + json.dumps(missing))
             report.append("Words can also match across a note.")
 
-    # Offer an exact substring, never send the line back as a new search query.
+    # Only send text from the line as a query with explicit opt-in.
     phrase = re.match(r"(?:- \[[\w-]+\] )?([\w-]+ [\w-]+)\b", text[:240])
-    if (rank is None or fallback) and phrase and "*" not in ref["note"] and "as_of" not in search:
+    missed = scan.rank is None or scan.fallback
+    if refine and missed:
+        tested = list(refinements(server, search, body, scan.vaults))
+        report.extend(tested or ["No distinct refinement available."])
+    elif missed and phrase and "*" not in ref["note"] and "as_of" not in search:
         retry = dict(scope=["notes"], vault=[ref["vault"]], path=ref["note"],
                      mode="literal", query=phrase[1])
         report.append("Try this wording with search " + json.dumps(retry))
@@ -132,6 +174,8 @@ def explain(server, search, ref):
             report.append("Check the replacement and its dates with read "
                           + json.dumps({**other, "verbosity": "detailed"}))
     report.append("Search shows the order of hits. Its internal ranking reasons are unavailable.")
+    if read_line(server, ref) != body:
+        raise Unavailable
     return "\n".join(report)
 
 
@@ -146,6 +190,9 @@ def main():
     parser.add_argument("--vault", required=True, help="exact vault for read")
     parser.add_argument("--note", required=True, help="exact vault-relative path")
     parser.add_argument("--line", type=int, required=True, help="one-based line number")
+    parser.add_argument("--checksum", help="require the cited note revision (sha256:...)")
+    parser.add_argument("--refine", action="store_true",
+                        help="test up to two queries, including words from the readable line")
     parser.add_argument("--mode", choices=("words", "literal"), default="words")
     parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD")
     parser.add_argument("--search-vault", help="limit search to a vault or pattern")
@@ -172,7 +219,7 @@ def main():
         server = mcp.Server(args.binary, args.root, flags)
         try:
             server.handshake("search-explain", "1")
-            result = explain(server, search, ref)
+            result = explain(server, search, ref, refine=args.refine, checksum=args.checksum)
         finally:
             server.close()
             server.proc.stdout.close()
