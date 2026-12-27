@@ -171,15 +171,19 @@ def main():
     report = {"transport": "local-call", "cli_version": cli_version(args.binary),
               "server_version": None, "counts": None, "access": None}
     report["status"] = status(args, report)
+    preview_and_save(report, args.save)
+
+
+def preview_and_save(report, destination):
     preview = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode("ascii")
     sys.stdout.buffer.write(preview)
     sys.stdout.buffer.flush()
-    if args.save is not None:
+    if destination is not None:
         diagnostic("Type save to create the file, or press Return to cancel.")
         if sys.stdin is None or sys.stdin.buffer.readline(6) != b"save\n":
             diagnostic("Cancelled.")
             return
-        fd = os.open(args.save, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as out:
             out.write(preview)
 

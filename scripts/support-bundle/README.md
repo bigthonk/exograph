@@ -59,14 +59,67 @@ remain unknown. Compare its own status privately as in step 3 of the guide.
   you cancelled saving. Bad arguments exit 2. Output and save failures
   exit nonzero. An existing destination is never replaced.
 
+## Compare two approved reports
+
+When one interface works and another fails, repeat the check above for
+each local launch entry. Use its own verified arguments and save each
+preview separately. Compare only files their owners approved for this
+purpose. Keep both inputs private. The command accepts regular JSON files
+up to 1 MiB each and refuses symlinks.
+
+```sh
+python3 scripts/support-bundle/compare.py left.json right.json --save comparison.json
+```
+
+A one-shot probe can't tell you whether MCP worked. If you witnessed
+an interrupted MCP status attempt, you can use just this two-field report
+for that side instead. Type it into a new private file after checking
+the transport in the client. Use `mcp-http` for streamable HTTP.
+
+```json
+{"transport":"mcp-stdio","status":"interrupted"}
+```
+
+This records only the interruption. Never paste a transcript, raw status
+or credentials, or relabel a CLI result as MCP. The comparison makes no
+calls, checks no credentials and can't authenticate either report.
+
+- `protocol` compares the interface used for each attempt. The negotiated
+  MCP version is unknown. `status` compares the observed outcomes above.
+  For example, `ok` next to `interrupted` shows which attempt got a
+  complete reply. Whether the second server was reachable remains unknown.
+- Each row shows both values and `same`, `different` or `unobserved`.
+  Even two missing values give `unobserved`. A `null` on one side leaves
+  the other observation intact. A zero or `false` still counts.
+  Check CLI and server releases separately.
+- `identity_matches` checks each caller against its own expected chain
+  and trust. Only `mismatch` gives `false`. A partial report with access
+  data passed this check. Equal results cannot identify the same caller.
+  Compare readable and writable vault counts and the two private-vault
+  checks even when releases agree. Equal counts can hide different
+  scopes. The comparison discards random labels and note totals.
+- `same_root` stays `null` unless you independently verified both local
+  launch paths as in step 1 of the guide and supply them in report order
+  with `--verified-local-roots "$left_root" "$right_root"`. Keep this
+  command private too. The check compares filesystem identity of the two
+  absolute directories now, following aliases. It only checks for the
+  presence of a regular `exograph.toml` in each. Missing evidence or an
+  HTTP report leaves the result unknown. This can't establish what a
+  running client loaded or bind a report to a path.
+
+Review the exact preview for sensitive differences before typing `save`.
+The same cancellation, private file and preview-only options apply as
+above. A failed comparison exits nonzero. Share only the approved result.
+
 ## Offline test
 
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH="$PWD/rattle/rust/target/debug/exograph" python3 scripts/support-bundle/report_test.py -v
+EXOGRAPH="$PWD/rattle/rust/target/debug/exograph" \
+  python3 -m unittest discover -s scripts/support-bundle -p '*_test.py' -v
 ```
 
 The tests exercise the [session status question](../../eval/session.py)
 on a temporary copy of the [public fixture](../../eval/current/root).
 They also inject private markers into synthetic replies and failures.
-Without `EXOGRAPH` the real-binary test is skipped.
+Without `EXOGRAPH` the real-binary tests are skipped.
