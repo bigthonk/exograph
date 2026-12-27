@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Checks what an assistant proposes to remember, and shows it. It never writes to the memory.
+"""Checks what an assistant proposes to remember, and shows it. It never writes to any vault or note.
 
     python3 examples/dev-memory/check.py <<< '{"note": ...}'
     python3 examples/dev-memory/check.py --bind <proposal.json> <<< '{"note": ...}'
     python3 examples/dev-memory/check.py --compare <proposal.json>
 
 The proposal comes on standard input (or from --from), so nothing private lands in the
-checkout. --bind writes a local bound proposal file outside the memory for later saving or
-comparison. --compare is read-only and works even when capture is off; otherwise exits 1 when
-capture is off or something does not hold."""
+checkout. --bind writes a local bound proposal file outside the checkout and memory for later
+saving or comparison. --compare is read-only on vaults and works even when capture is off;
+otherwise exits 1 when capture is off or something does not hold."""
 import argparse
 import datetime
 import hashlib
@@ -22,7 +22,7 @@ import tempfile
 import unicodedata
 
 from memory import (OWN_WORD, RELATED, REPO, RESULT, REVIEWS, Session, Stop, WHOLE_COMMIT, category, claim, holds, kind,
-                    linked, load, parted, place, private, shown, spot, standing)
+                    linked, load, parted, pinned, place, private, shown, spot, standing, which)
 
 FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related", "because"}
@@ -31,6 +31,7 @@ SPARE = re.compile(r"#(?:stated|inferred|hunch)\b|\(by:|src:|code://|@effective|
 NEAR = 3
 BUNDLE_VERSION = 1
 BUNDLE_KEYS = {"version", "code", "vault", "project", "author", "directory", "proposal", "args", "revisions"}
+UNSAVED_KEYS = {"version", "code", "vault", "project", "author", "proposal", "reason"}
 CODE_HEX = re.compile(r"[0-9a-f]{16}")
 SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
 LINE_ID_RE = re.compile(r"[0-9a-f]{12}")
@@ -334,11 +335,6 @@ def source_versions(revisions):
     return {s["path"]: s["checksum"] for s in revisions.get("sources", ())}
 
 
-def which(path, there):
-    """Which directory a memory is, from its real path and what the system says is there."""
-    return [path, there.st_dev, there.st_ino]
-
-
 def root_directory(config):
     path = os.path.realpath(config["root"])
     try:
@@ -352,6 +348,45 @@ def stored(sent, stamp, day):
     cites = "".join(" src:[[%s]]%s" % (s["title"], spot(s.get("at"))) for s in sent.get("sources", ()))
     own = " (unsourced - owner fiat, %s)" % sent["unsourced"] if "unsourced" in sent else ""
     return "- [%s] %s #%s %s%s%s (%s)" % (sent["category"], sent["text"], sent["provenance"], stamp, cites, own, sent.get("date", day))
+
+
+def as_approved(line, sent, agent):
+    """Whether a stored line is the one the preview showed, with the id and the day filled in."""
+    stamp = re.search(r"\(by:%s@[0-9a-f]{8} (\d{4}-\d\d-\d\d)\)" % re.escape(agent.split(":")[1]), line)
+    return stamp is not None and line == stored(sent, stamp.group(0), stamp.group(1))
+
+
+def already_saved(memory, vault, bundle, agent):
+    """When every approved observation in `bundle` is already recorded word-for-word in its
+    destination note (including replacements that superseded their targets), returns the
+    matching recorded lines; otherwise None."""
+    dest_path = bundle["args"]["note"]
+    status, note = memory.note_lookup(vault, dest_path)
+    if status != "ok" or note["path"] != dest_path:
+        return None
+    matched, used = [], set()
+    for obs in bundle["args"].get("observations", ()):
+        found = next((l for l in note["lines"]
+                      if (l["loc"]["lines"][0], l["loc"]["line_id"]) not in used
+                      and as_approved(l["text"], obs, agent)), None)
+        if found is None:
+            return None
+        used.add((found["loc"]["lines"][0], found["loc"]["line_id"]))
+        matched.append(found)
+    if not matched:
+        return None
+    matched_locs = {(l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) for l in matched}
+    for sup in bundle["revisions"].get("supersedes", ()):
+        s_status, s_note = memory.note_lookup(vault, sup["ref"])
+        if s_status != "ok" or s_note["path"] != sup["path"]:
+            return None
+        old = [l for l in s_note["lines"] if l["loc"]["line_id"] == sup["line_id"]]
+        if not old:
+            return None
+        by = {(b["vault"], b["note"], b["line_id"]) for b in old[0].get("superseded_by") or []}
+        if not (by & matched_locs):
+            return None
+    return matched
 
 
 def token_for(directory, project, person, agent, proposal, args, revisions):
@@ -498,8 +533,19 @@ def format_findings(findings, only_problems=True):
     return ["  %-9s %s: %s" % (status, label, detail) for status, _, label, detail in rows]
 
 
-def write_json_file(target, payload, memory_root):
-    """Writes a private JSON file atomically (0600), refusing symlinks and paths inside memory_root."""
+def dir_identity(path):
+    """(realpath, st_dev, st_ino) for a directory if readable, else None."""
+    try:
+        real = os.path.realpath(path)
+        st = os.stat(real)
+        return (real, st.st_dev, st.st_ino)
+    except OSError:
+        return None
+
+
+def write_json_file(target, payload, forbidden_roots):
+    """Writes a private JSON file atomically (0600), refusing symlinks and paths inside any
+    forbidden root (memory root(s) or repository checkout), checked by both path and inode."""
     path = Path(target)
     if path.is_symlink() or path.is_dir():
         raise Stop("Refusing to write proposal file %s: symlink or directory." % target)
@@ -507,9 +553,37 @@ def write_json_file(target, payload, memory_root):
     if not parent.is_dir():
         raise Stop("Directory does not exist for proposal file: %s" % parent)
     parent_real = Path(os.path.realpath(parent))
-    root_real = Path(os.path.realpath(memory_root))
-    if parent_real == root_real or root_real in parent_real.parents:
-        raise Stop("Keep proposal files outside the memory directory (%s)." % memory_root)
+    if isinstance(forbidden_roots, (str, Path)):
+        forbidden_roots = [forbidden_roots]
+    forbidden_paths, forbidden_inodes = [], set()
+    for item in forbidden_roots:
+        if item is None:
+            continue
+        if isinstance(item, (list, tuple)) and len(item) == 3:
+            forbidden_paths.append(Path(item[0]))
+            forbidden_inodes.add((item[1], item[2]))
+        else:
+            real = Path(os.path.realpath(item))
+            forbidden_paths.append(real)
+            try:
+                st = os.stat(real)
+                forbidden_inodes.add((st.st_dev, st.st_ino))
+            except OSError:
+                pass
+    for root_real in forbidden_paths:
+        if parent_real == root_real or root_real in parent_real.parents:
+            raise Stop("Keep proposal files outside the memory directory and checkout (%s)." % root_real)
+    cur = parent_real
+    while True:
+        try:
+            st = os.stat(cur)
+        except OSError:
+            break
+        if (st.st_dev, st.st_ino) in forbidden_inodes:
+            raise Stop("Keep proposal files outside the memory directory and checkout.")
+        if cur.parent == cur:
+            break
+        cur = cur.parent
     tmp_name = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=str(parent_real),
@@ -602,15 +676,25 @@ def load_bundle(path):
 
 
 def load_proposal_file(path):
-    """Loads the proposal and vault from a bound proposal (--bind) or kept unsaved file (--keep-unsaved)."""
+    """Loads the proposal and vault from a validated bound proposal (--bind) or kept unsaved file (--keep-unsaved)."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as why:
         raise Stop("Could not read proposal file %s: %s" % (path, why)) from None
-    if (not isinstance(data, dict) or data.get("version") != BUNDLE_VERSION
-            or not isinstance(data.get("proposal"), dict) or not isinstance(data.get("vault"), str) or not data["vault"]):
+    if not isinstance(data, dict) or data.get("version") != BUNDLE_VERSION:
         raise Stop("%s is not a valid bound or unsaved proposal file." % path)
-    return data
+    if set(data) == BUNDLE_KEYS:
+        return load_bundle(path)
+    if (set(data) == UNSAVED_KEYS
+            and isinstance(data["vault"], str) and data["vault"]
+            and isinstance(data["project"], str) and data["project"]
+            and isinstance(data["author"], list) and len(data["author"]) == 2
+            and all(isinstance(a, str) and a for a in data["author"])
+            and isinstance(data["proposal"], dict)
+            and isinstance(data["reason"], str)
+            and (data["code"] is None or isinstance(data["code"], str))):
+        return data
+    raise Stop("%s is not a valid bound or unsaved proposal file." % path)
 
 
 def make_bundle(config, vault, proposal, args, revisions, directory=None):
@@ -684,16 +768,26 @@ def compare_bundle(memory, config, vault, bundle, path, options="", directory=No
                                "reviewed directory differs from current opt-in root"))
     findings = context_issues if wrong_target else context_issues + verify_revisions(memory, vault, bundle["revisions"])
     check_error, nothing_new = None, False
-    if not context_issues:
+    problems = [f for f in findings if f[0] != "unchanged"]
+    if not context_issues and problems and all(kind in ("destination", "supersedes") for _, kind, _, _ in problems):
+        if already_saved(memory, vault, bundle, config["agent"]) is not None:
+            nothing_new = True
+    if not context_issues and not nothing_new:
         try:
             args, _, _, current_revisions = check(memory, bundle["proposal"], vault)
             nothing_new = args is None
             if args is not None and (args != bundle["args"] or current_revisions != bundle["revisions"]
                                      or token(config, bundle["proposal"], args, current_revisions, current_dir) != bundle["code"]):
-                if all(s == "unchanged" for s, *_ in findings):
+                refreshed = verify_revisions(memory, vault, bundle["revisions"])
+                if any(s != "unchanged" for s, *_ in refreshed):
+                    findings = context_issues + refreshed
+                elif all(s == "unchanged" for s, *_ in findings):
                     findings.append(("mismatch", "proposal", "proposal",
                                      "current check produces a different write set or approval code than reviewed"))
         except Stop as why:
+            refreshed = verify_revisions(memory, vault, bundle["revisions"])
+            if any(s != "unchanged" for s, *_ in refreshed):
+                findings = context_issues + refreshed
             check_error = str(why)
     mismatches = sum(1 for s, *_ in findings if s == "mismatch")
     missing_count = sum(1 for s, *_ in findings if s == "missing")
@@ -713,7 +807,7 @@ def compare_bundle(memory, config, vault, bundle, path, options="", directory=No
         ok = True
     else:
         ok = False
-        if nothing_new and mismatches == 0 and missing_count == 0:
+        if nothing_new:
             out.append("Result: nothing new to save (already recorded).")
         else:
             out.append("Result: renewed review required (%d mismatch, %d missing/unreadable)." % (mismatches, missing_count))
@@ -766,12 +860,11 @@ def main():
         same = "".join(" --%s %s" % (k, shlex.quote(v)) for k, v in (("config", options.config), ("share", options.share)) if v)
         if options.compare:
             bundle = load_bundle(options.compare)
-            directory = root_directory(config)
-            session_config = dict(config, root=directory[0])
-            with Session(session_config, [config["person"], config["agent"]]) as memory:
-                ok, report = compare_bundle(memory, config, vault, bundle, options.compare, same, directory=directory)
-            if root_directory(config) != directory:
-                raise Stop("The directory at root changed while the proposal was compared. Try again.")
+            with pinned(config) as (pinned_config, directory):
+                with Session(pinned_config, [config["person"], config["agent"]]) as memory:
+                    ok, report = compare_bundle(memory, config, vault, bundle, options.compare, same, directory=directory)
+                if not os.path.exists(pinned_config["root"]) or root_directory(config) != directory:
+                    raise Stop("The directory at root changed while the proposal was compared. Try again.")
             print(shown(report))
             if not ok:
                 sys.exit(1)
@@ -788,17 +881,16 @@ def main():
                 proposal = json.load(sys.stdin)
             except ValueError as why:
                 raise Stop("The proposal is not JSON: %s" % why) from None
-        directory = root_directory(config)
-        session_config = dict(config, root=directory[0])
-        with Session(session_config, [config["person"], config["agent"]]) as memory:
-            args, lines, unused, revisions = check(memory, proposal, vault)
-        if root_directory(config) != directory:
-            raise Stop("The directory at root changed while the proposal was checked. Try again.")
-        if options.bind and args is not None:
-            bundle = make_bundle(config, vault, proposal, args, revisions, directory=directory)
-            write_json_file(options.bind, bundle, directory[0])
-        print(shown(preview(config, vault, proposal, args, lines, unused, revisions, same,
-                            bind_path=options.bind if args is not None else None, directory=directory)))
+        with pinned(config) as (pinned_config, directory):
+            with Session(pinned_config, [config["person"], config["agent"]]) as memory:
+                args, lines, unused, revisions = check(memory, proposal, vault)
+            if not os.path.exists(pinned_config["root"]) or root_directory(config) != directory:
+                raise Stop("The directory at root changed while the proposal was checked. Try again.")
+            if options.bind and args is not None:
+                bundle = make_bundle(config, vault, proposal, args, revisions, directory=directory)
+                write_json_file(options.bind, bundle, [directory, dir_identity(config["root"]), REPO])
+            print(shown(preview(config, vault, proposal, args, lines, unused, revisions, same,
+                                bind_path=options.bind if args is not None else None, directory=directory)))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

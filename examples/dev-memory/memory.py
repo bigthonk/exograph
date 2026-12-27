@@ -1,10 +1,14 @@
 """What both commands share: the local opt-in file, a session with the server, and how a
 line's own words are told apart from its anchors, links and stamps."""
+from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sys
+import tempfile
 import threading
 
 REPO = Path(__file__).resolve().parents[2]
@@ -49,6 +53,47 @@ def load(path=None):
 
 def private(vault):
     return vault.startswith(("person/", "agent/"))
+
+
+def which(path, there):
+    """Which directory a memory is, from its real path and what the system says is there."""
+    return [path, there.st_dev, there.st_ino]
+
+
+@contextmanager
+def pinned(config):
+    """The opt-in with a root that leads to the directory opened here and to no other, and
+    which directory that is.
+
+    The server makes its root absolute when it starts and opens every file by path, so a
+    working directory would not hold it. Its root is a link of our own instead, by way of an
+    empty directory with a random name, made inside the open one: <memory>/<random>/..
+    Another directory put at <memory> has no such name in it. The link then leads nowhere, and
+    the server can neither open nor create anything through it.
+
+    One gap is left, some milliseconds long. The server goes through the link at each step of a
+    write, for the last time to find its write log. The log entry and the note then go to the
+    plain path it got."""
+    path = os.path.realpath(config["root"])
+    try:
+        held = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        raise Stop("The memory at root cannot be read.") from None
+    try:
+        name = ".save-" + secrets.token_hex(16)
+        try:
+            os.mkdir(name, 0o700, dir_fd=held)
+        except OSError:
+            raise Stop("The memory at root cannot be written to.") from None
+        try:
+            with tempfile.TemporaryDirectory(prefix="exograph-save-") as own:
+                root = os.path.join(own, "memory")
+                os.symlink(os.path.join(path, name, os.pardir), root)
+                yield dict(config, root=root), which(path, os.fstat(held))
+        finally:
+            os.rmdir(name, dir_fd=held)
+    finally:
+        os.close(held)
 
 
 class Session:

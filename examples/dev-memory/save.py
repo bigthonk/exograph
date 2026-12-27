@@ -10,54 +10,14 @@ lines, and the destination note), re-reads them under the saving identity immedi
 append, and writes over a second connection that is shown the cited sources and nothing else.
 If any supporting revision mismatches or cannot be verified, it writes nothing, keeps the
 unsaved proposal available for comparison, and requests renewed review."""
-from contextlib import contextmanager
 import json
 import os
-import re
-import secrets
 import shlex
 import sys
-import tempfile
 
-from check import (BUNDLE_VERSION, check, format_findings, load_bundle, opened, stored, token, verify_revisions,
-                   which, write_json_file)
-from memory import Session, Stop, place, shown
-
-
-@contextmanager
-def pinned(config):
-    """The opt-in with a root that leads to the directory opened here and to no other, and
-    which directory that is.
-
-    The server makes its root absolute when it starts and opens every file by path, so a
-    working directory would not hold it. Its root is a link of our own instead, by way of an
-    empty directory with a random name, made inside the open one: <memory>/<random>/..
-    Another directory put at <memory> has no such name in it. The link then leads nowhere, and
-    the server can neither open nor create anything through it.
-
-    One gap is left, some milliseconds long. The server goes through the link at each step of a
-    write, for the last time to find its write log. The log entry and the note then go to the
-    plain path it got."""
-    path = os.path.realpath(config["root"])
-    try:
-        held = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    except OSError:
-        raise Stop("The memory at root cannot be read.") from None
-    try:
-        name = ".save-" + secrets.token_hex(16)
-        try:
-            os.mkdir(name, 0o700, dir_fd=held)
-        except OSError:
-            raise Stop("The memory at root cannot be written to.") from None
-        try:
-            with tempfile.TemporaryDirectory(prefix="exograph-save-") as own:
-                root = os.path.join(own, "memory")
-                os.symlink(os.path.join(path, name, os.pardir), root)
-                yield dict(config, root=root), which(path, os.fstat(held))
-        finally:
-            os.rmdir(name, dir_fd=held)
-    finally:
-        os.close(held)
+from check import (BUNDLE_VERSION, already_saved, as_approved, check, dir_identity, format_findings, load_bundle, opened,
+                   token, verify_revisions, write_json_file)
+from memory import REPO, Session, Stop, pinned, place, shown
 
 
 def approved(memory, config, vault, proposal, code, directory, bound=None):
@@ -81,20 +41,36 @@ def approved(memory, config, vault, proposal, code, directory, bound=None):
         memory.writable(vault)
         findings = verify_revisions(memory, vault, bound["revisions"])
         problems = [f for f in findings if f[0] != "unchanged"]
-        if problems and all(kind == "destination" for _, kind, _, _ in problems):
-            try:
-                args, lines, _, _ = check(memory, proposal, vault)
-            except Stop:
-                args, lines = None, []
-            else:
-                if args is None:
-                    raise Stop("\n".join(["There is nothing new to save."] + lines))
+        if problems and all(kind in ("destination", "supersedes") for _, kind, _, _ in problems):
+            matched = already_saved(memory, vault, bound, config["agent"])
+            if matched is not None:
+                raise Stop("\n".join(["There is nothing new to save."]
+                                     + ["  Already recorded at %s" % place(l["loc"]) for l in matched]))
+            if all(kind == "destination" for _, kind, _, _ in problems):
+                try:
+                    args, lines, _, _ = check(memory, proposal, vault)
+                except Stop:
+                    args, lines = None, []
+                else:
+                    if args is None:
+                        raise Stop("\n".join(["There is nothing new to save."] + lines))
         if problems:
             raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(problems)))
-    args, lines, _, revisions = check(memory, proposal, vault)
+    try:
+        args, lines, _, revisions = check(memory, proposal, vault)
+    except Stop as why:
+        if bound is not None:
+            refreshed = [f for f in verify_revisions(memory, vault, bound["revisions"]) if f[0] != "unchanged"]
+            if refreshed:
+                raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(refreshed))) from None
+        raise
     if args is None:
         raise Stop("\n".join(["There is nothing new to save."] + lines))
     if token(config, proposal, args, revisions, directory) != code:
+        if bound is not None:
+            refreshed = [f for f in verify_revisions(memory, vault, bound["revisions"]) if f[0] != "unchanged"]
+            if refreshed:
+                raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(refreshed)))
         raise Stop("This is not what the preview showed: the proposal, a source, the note, the indexed commit or "
                    "the memory is another. Check it again and show the new preview.")
     return args, revisions
@@ -152,12 +128,6 @@ def write(memory, config, args, revisions):
     return body
 
 
-def as_approved(line, sent, agent):
-    """Whether a stored line is the one the preview showed, with the id and the day filled in."""
-    stamp = re.search(r"\(by:%s@[0-9a-f]{8} (\d{4}-\d\d-\d\d)\)" % re.escape(agent.split(":")[1]), line)
-    return stamp is not None and line == stored(sent, stamp.group(0), stamp.group(1))
-
-
 def read_back(memory, args, body, agent):
     """The lines as the memory has them now, each with its place."""
     there = [(w["line"], w["line_id"]) for w in body["written"]]      # the same words twice have one id
@@ -181,7 +151,7 @@ def not_replaced(body):
             "person, and look at both." % u["line"] for u in body.get("unresolved") or []]
 
 
-def keep_note(bound_path, keep_path, config, vault, code, proposal, reason, same):
+def keep_note(bound_path, keep_path, config, vault, code, proposal, reason, same, forbidden_roots):
     """Keeps the unsaved proposal available for comparison and says where it is."""
     if bound_path:
         return ("\nUnsaved proposal kept at %s\nCompare or re-check with: "
@@ -196,7 +166,8 @@ def keep_note(bound_path, keep_path, config, vault, code, proposal, reason, same
             "proposal": proposal,
             "reason": reason,
         }
-        write_json_file(keep_path, payload, config["root"])
+        roots = list(forbidden_roots) + [dir_identity(config["root"]), REPO]
+        write_json_file(keep_path, payload, roots)
         return ("\nUnsaved proposal kept at %s\nRe-preview with: "
                 "python3 examples/dev-memory/check.py --from %s%s" % (keep_path, shlex.quote(keep_path), same))
     return ""
@@ -204,12 +175,13 @@ def keep_note(bound_path, keep_path, config, vault, code, proposal, reason, same
 
 def main():
     bound_path, keep_path, config, vault, code, proposal, same = None, None, None, None, None, None, ""
+    forbidden_roots = []
     try:
         def add_flags(parser):
             parser.add_argument("--bound", metavar="FILE",
                                 help="read the bound proposal and supporting revisions written by check.py --bind")
             parser.add_argument("--keep-unsaved", metavar="FILE",
-                                help="write the unsaved proposal to FILE (outside the memory) if saving is refused")
+                                help="write the unsaved proposal to FILE (outside the memory and checkout) if saving is refused")
 
         options, config, vault, _ = opened(__doc__, "code", allow_off=True, read_stdin=False, extra_args=add_flags)
         code = options.code
@@ -217,6 +189,11 @@ def main():
         if options.bound and options.keep_unsaved:
             raise Stop("--bound already keeps the unsaved proposal.")
         keep_path = options.keep_unsaved
+        initial_root = dir_identity(config["root"])
+        if initial_root is not None:
+            forbidden_roots.append(initial_root)
+        if config["capture"] != "ask":
+            raise Stop("Capture is off for this project.")
         bound = None
         if options.bound:
             bound = load_bundle(options.bound)
@@ -227,10 +204,9 @@ def main():
                 proposal = json.load(sys.stdin)
             except ValueError as why:
                 raise Stop("The proposal is not JSON: %s" % why) from None
-        if config["capture"] != "ask":
-            raise Stop("Capture is off for this project.")
         chain = [config["person"], config["agent"]]
         with pinned(config) as (pinned_config, directory):
+            forbidden_roots.append(directory)
             with Session(pinned_config, chain) as memory:
                 args, revisions = approved(memory, pinned_config, vault, proposal, code, directory, bound=bound)
             with Session(pinned_config, chain) as memory:
@@ -241,7 +217,7 @@ def main():
         note = ""
         if not msg.startswith("There is nothing new to save."):
             try:
-                note = keep_note(bound_path, keep_path, config, vault, code, proposal, msg, same)
+                note = keep_note(bound_path, keep_path, config, vault, code, proposal, msg, same, forbidden_roots)
             except Stop as keep_err:
                 note = "\n" + str(keep_err)
         sys.exit("Not saved. %s" % shown(msg + note))

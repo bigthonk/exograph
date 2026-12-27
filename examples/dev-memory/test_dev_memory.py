@@ -1660,7 +1660,7 @@ class DevMemory(unittest.TestCase):
         dup_bundle = self.base / ("dup-" + self.root.name + ".json")
         self.addCleanup(lambda: [p.unlink() for p in (bundle_path, swap_bundle, dup_bundle) if p.exists()])
 
-        # 1. Tampering only top-level vault fails in load_bundle with zero server calls.
+        # 1. Tampering only top-level vault fails in load_bundle with zero server calls (--compare, --bound, --from).
         relay_cfg, calls = self.counting_relay("tamper")
         priv_code, _ = self.bind(self.proposal(self.decision()), bundle_path)
         mutated = json.loads(bundle_path.read_text(encoding="utf-8"))
@@ -1669,10 +1669,13 @@ class DevMemory(unittest.TestCase):
         before_calls = calls()
         bad_cmp = self.cli("check.py", "--compare", str(bundle_path), "--share", "team/map", config=relay_cfg)
         bad_save = self.cli("save.py", priv_code, "--bound", str(bundle_path), "--share", "team/map", config=relay_cfg)
+        bad_from = self.cli("check.py", "--from", str(bundle_path), "--share", "team/map", config=relay_cfg)
         self.assertEqual(bad_cmp.returncode, 1)
         self.assertIn("inconsistent vault or note metadata", bad_cmp.stderr)
         self.assertEqual((bad_save.returncode, bad_save.stdout), (1, ""))
         self.assertIn("inconsistent vault or note metadata", bad_save.stderr)
+        self.assertEqual((bad_from.returncode, bad_from.stdout), (1, ""))
+        self.assertIn("inconsistent vault or note metadata", bad_from.stderr)
         self.assertEqual(calls(), before_calls, "no server or note reads happen on a tampered bundle")
 
         # 2. Switching a root symlink during check.py --bind refuses and writes no bundle.
@@ -1710,6 +1713,184 @@ class DevMemory(unittest.TestCase):
         self.assertIn("not what the preview showed", save_partial.stderr)
         self.assertEqual(calls("note_append"), before_appends)
         self.assertEqual(self.append_count(VAULT, "decisions/overview.md"), 0)
+
+    def test_keep_unsaved_root_switch_and_checkout_exclusion_and_capture_off(self):
+        # 1. Refused save after root symlink switch A -> B cannot write --keep-unsaved into A.
+        mem_a = Path(shutil.copytree(self.base / "seed", self.root / "mem-a"))
+        mem_b = Path(shutil.copytree(self.base / "seed", self.root / "mem-b"))
+        link = self.root / "mem-link"
+        link.symlink_to(mem_a)
+        cfg_link = self.config(link)
+        proposal = self.proposal(self.decision())
+        code = re.search(r"save\.py ([0-9a-f]{16})",
+                         self.cli("check.py", stdin=json.dumps(proposal), config=cfg_link).stdout).group(1)
+        target_in_a = mem_a / "vaults/person/mara/sources/issue-7.md"
+        before_a, before_b = self.files(mem_a), self.files(mem_b)
+        opt = self.root / "switch-keep.json"
+        opt.write_text(json.dumps(cfg_link))
+        orig_call = Session.call
+
+        def switch_and_mismatch(session, tool, **args):
+            if tool == "read" and args.get("note") == "Issue 7":
+                link.unlink()
+                link.symlink_to(mem_b)
+                target_in_a.write_text(ISSUE + "m2 theo: Changed.\n")
+            return orig_call(session, tool, **args)
+
+        given = {"argv": ["save.py", code, "--keep-unsaved", str(target_in_a), "--config", str(opt)],
+                 "stdin": io.StringIO(json.dumps(proposal))}
+        with mock.patch.object(Session, "call", switch_and_mismatch), mock.patch.multiple(sys, **given):
+            with self.assertRaises(SystemExit) as exc:
+                save.main()
+        self.assertIn("Keep proposal files outside the memory directory and checkout", str(exc.exception))
+        # Restore the simulated premise edit and verify target_in_a was NOT overwritten with proposal JSON.
+        self.assertEqual(target_in_a.read_text(encoding="utf-8"), ISSUE + "m2 theo: Changed.\n")
+        target_in_a.write_text(ISSUE)
+        self.assertEqual(self.files(mem_a), before_a)
+        self.assertEqual(self.files(mem_b), before_b)
+
+        # 2. --bind refuses a destination inside the repository checkout.
+        in_repo = REPO / "examples/dev-memory/should-not-exist.json"
+        self.addCleanup(lambda: in_repo.exists() and in_repo.unlink())
+        bad_repo = self.cli("check.py", "--bind", str(in_repo), stdin=json.dumps(proposal))
+        self.assertEqual(bad_repo.returncode, 1)
+        self.assertIn("outside the memory directory and checkout", bad_repo.stderr)
+        self.assertFalse(in_repo.exists())
+
+        # 3. Capture-off refuses save.py before reading/parsing stdin.
+        off_cfg = dict(self.cfg, capture="off")
+        off_res = self.cli("save.py", code, stdin="not valid json", config=off_cfg)
+        self.assertEqual((off_res.returncode, off_res.stdout), (1, ""))
+        self.assertIn("Capture is off for this project.", off_res.stderr)
+
+    def test_temporary_directory_replacement_during_preview_and_compare_cannot_read_other_memory(self):
+        mem_a = Path(shutil.copytree(self.base / "seed", self.root / "temp-a"))
+        mem_b = Path(shutil.copytree(self.base / "seed", self.root / "temp-b"))
+        aside = self.root / "temp-aside"
+        cfg_a = self.config(mem_a)
+        proposal = self.proposal(self.decision())
+        bundle_path = self.base / ("temp-rep-" + self.root.name + ".json")
+        self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        code, _ = self.bind(proposal, bundle_path, config=cfg_a)
+
+        # Mutate A so its source is stale, while B keeps the reviewed revision.
+        (mem_a / "vaults/person/mara/sources/issue-7.md").write_text(ISSUE + "m2 theo: Stale in A.\n")
+        opt = self.root / "temp-opt.json"
+        opt.write_text(json.dumps(cfg_a))
+        orig_enter = Session.__enter__
+
+        def swap_during_session(session):
+            mem_a.rename(aside)
+            mem_b.rename(mem_a)
+            try:
+                return orig_enter(session)
+            finally:
+                mem_a.rename(mem_b)
+                aside.rename(mem_a)
+
+        given = {"argv": ["check.py", "--compare", str(bundle_path), "--config", str(opt)]}
+        with mock.patch.object(Session, "__enter__", swap_during_session), mock.patch.multiple(sys, **given):
+            with self.assertRaises(SystemExit) as exc:
+                check.main()
+        self.assertNotEqual(exc.exception.code, 0)
+        self.assertIn("Not saved.", str(exc.exception))
+
+    def test_second_pass_classification_and_replacement_retries_and_final_head_check(self):
+        relay_cfg, calls = self.counting_relay("round2")
+
+        # 1. Second-pass unlink during approved() and --compare keeps 'missing' classification.
+        bundle_path = self.base / ("second-pass-" + self.root.name + ".json")
+        self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())
+        proposal = self.proposal(self.decision())
+        code, _ = self.bind(proposal, bundle_path, config=relay_cfg)
+        source = self.root / "vaults/person/mara/sources/issue-7.md"
+        opt = self.root / "second-opt.json"
+        opt.write_text(json.dumps(relay_cfg))
+        orig_call = Session.call
+
+        for mode in ("save", "compare"):
+            source.write_text(ISSUE)
+            state = {"reads": 0}
+
+            def unlink_on_second(session, tool, **args):
+                if tool == "read" and args.get("note") == "Issue 7":
+                    state["reads"] += 1
+                    if state["reads"] == 2:
+                        source.unlink()
+                return orig_call(session, tool, **args)
+
+            argv = (["save.py", code, "--bound", str(bundle_path), "--config", str(opt)] if mode == "save"
+                    else ["check.py", "--compare", str(bundle_path), "--config", str(opt)])
+            out = io.StringIO()
+            with mock.patch.object(Session, "call", unlink_on_second), mock.patch.multiple(sys, argv=argv), redirect_stdout(out):
+                with self.assertRaises(SystemExit) as exc:
+                    (save.main if mode == "save" else check.main)()
+            if mode == "save":
+                self.assertIn("missing   source Issue 7 (sources/issue-7.md): cannot verify", str(exc.exception))
+            else:
+                self.assertEqual(exc.exception.code, 1)
+                self.assertIn("missing   source Issue 7 (sources/issue-7.md): cannot verify", out.getvalue())
+                self.assertIn("0 mismatch, 1 missing/unreadable", out.getvalue())
+        source.write_text(ISSUE)
+        self.assertEqual(calls("note_append"), 0)
+
+        # 2. Retrying an already-applied replacement (both cross-note and same-note) reports nothing new to save.
+        self.save(self.proposal(self.decision(text="Initial cross-note decision"), note="decisions/cross-old.md", title="CrossOld"))
+        self.save(self.proposal(self.decision(text="Initial same-note decision"), note="decisions/same.md", title="Same"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            cross_old = m.note(VAULT, "decisions/cross-old.md")["lines"][0]["loc"]
+            same_old = m.note(VAULT, "decisions/same.md")["lines"][0]["loc"]
+
+        for label, dest_note, dest_title, old_loc, new_text in (
+            ("cross", "decisions/cross-new.md", "CrossNew", cross_old, "Updated cross-note decision"),
+            ("same", "decisions/same.md", None, same_old, "Updated same-note decision"),
+        ):
+            rep_bundle = self.base / ("rep-%s-%s.json" % (label, self.root.name))
+            self.addCleanup(lambda p=rep_bundle: p.exists() and p.unlink())
+            rep_claim = self.decision(text=new_text, supersedes={"note": old_loc["note"], "line_id": old_loc["line_id"]})
+            rep_prop = {"note": dest_note, "claims": [rep_claim]}
+            if dest_title:
+                rep_prop["title"] = dest_title
+            rep_code, _ = self.bind(rep_prop, rep_bundle, config=relay_cfg)
+            before_appends = calls("note_append")
+            first_save = self.cli("save.py", rep_code, "--bound", str(rep_bundle), config=relay_cfg)
+            self.assertEqual((first_save.returncode, first_save.stderr), (0, ""))
+            self.assertEqual(calls("note_append"), before_appends + 1)
+
+            retry = self.cli("save.py", rep_code, "--bound", str(rep_bundle), config=relay_cfg)
+            self.assertEqual((retry.returncode, retry.stdout), (1, ""))
+            self.assertIn("There is nothing new to save.", retry.stderr)
+            self.assertNotIn("Unsaved proposal kept", retry.stderr)
+            self.assertEqual(calls("note_append"), before_appends + 1, "retry of %s replacement sends no append" % label)
+
+            cmp_done = self.cli("check.py", "--compare", str(rep_bundle), config=relay_cfg)
+            self.assertEqual(cmp_done.returncode, 1)
+            self.assertIn("nothing new to save (already recorded)", cmp_done.stdout)
+
+        # 3. Targeted regression test for the final head_lookup() on the write connection after verify finishes.
+        both_bundle = self.base / ("final-head-" + self.root.name + ".json")
+        self.addCleanup(lambda: both_bundle.exists() and both_bundle.unlink())
+        both_prop = self.proposal(self.decision(text="Keep final head check"), self.finding(text="Finding for final head check"),
+                                  note="decisions/final-head.md", title="FinalHead")
+        both_code, _ = self.bind(both_prop, both_bundle, config=relay_cfg)
+        orig_head = Session.head_lookup
+        head_state = {"calls": 0}
+        fake_new_head = "f" * 40
+
+        def advance_only_on_final(session):
+            head_state["calls"] += 1
+            if head_state["calls"] == 4:    # 1: approved verify, 2: approved check, 3: verify session, 4: final write-session check
+                return "ok", fake_new_head
+            return orig_head(session)
+
+        before_appends = calls("note_append")
+        given = {"argv": ["save.py", both_code, "--bound", str(both_bundle), "--config", str(opt)]}
+        with mock.patch.object(Session, "head_lookup", advance_only_on_final), mock.patch.multiple(sys, **given):
+            with self.assertRaisesRegex(SystemExit, "mismatch  code repo .*: indexed commit changed.*now " + fake_new_head[:12]):
+                save.main()
+        self.assertEqual(head_state["calls"], 4, "final head_lookup() on write session was reached")
+        self.assertEqual(calls("note_append"), before_appends, "no note_append attempted when final head check fails")
+        self.assertEqual(self.append_count(VAULT, "decisions/final-head.md"), 0)
 
 
 if __name__ == "__main__":
