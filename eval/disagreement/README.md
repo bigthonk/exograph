@@ -112,7 +112,8 @@ scores three fields separately against the fixture and the table above.
 On the portable build the scripted reader scored 20/20 on each field.
 Giving only 14:00 scored 0/20 on each, even for the adopted draft. Exit 0
 requires all three scores to be perfect. A mismatch exits 1. An incomplete
-run, such as a missing binary or failed retrieval, exits 2.
+run, such as a missing binary, failed retrieval or malformed answer with
+unexpected top-level fields, exits 2.
 
 This uses one synthetic `org` view. It accepts no live report or credentials.
 Keep restricted evidence out and never combine readers' views to fill gaps.

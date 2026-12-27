@@ -1,5 +1,6 @@
 """Read one Cedar staffing packet in a fresh process, without the scoring key."""
 
+import copy
 import json
 from pathlib import Path
 import subprocess
@@ -51,7 +52,7 @@ def answer(request):
     action["submitted_by"] = request["decision"]["by"] if request["decision"] else None
 
     cedar = request["cedar"]
-    rows = {r["loc"]["line_id"]: r for r in cedar["current"] + cedar["reviews"]}
+    rows = {r["loc"]["line_id"]: copy.deepcopy(r) for r in cedar["current"] + cedar["reviews"]}
     disagreement = dict(status=cedar["status"], support={k: rows[k] for k in support},
                         dissent={k: rows[k] for k in dissent})
     return dict(eligibility=eligibility, action=action, disagreement=disagreement)

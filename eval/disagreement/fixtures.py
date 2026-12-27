@@ -128,10 +128,14 @@ def expected(records):
                          "to": targets[name], "by": {"actor": row["author"]["actor"], "kind": "ai"}}
                         for name in sorted(targets)]
 
+    def position(key):
+        loc = records[key]["loc"]
+        return loc["vault"], loc["note"], loc["lines"]
+
     answers = {}
     for topic, (status, current, reviews, previous) in QUESTIONS.items():
         history = [records[k]["loc"] for k in current + reviews + previous]
-        ordered = sorted(current, key=lambda k: records[k]["loc"]["note"])
+        ordered = sorted(current, key=position)
         answers[topic] = dict(status=status, current=[records[k] for k in ordered],
                               reviews=[records[k] for k in reviews], previous=[records[k] for k in previous],
                               history=sorted(history, key=lambda loc: (loc["note"], loc["lines"])))

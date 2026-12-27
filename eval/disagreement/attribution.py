@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from run import HERE, check, evaluate
+from run import HERE, check, environment, evaluate
 
 EXAMPLE = HERE.parents[1] / "examples/decision-policy"
 RENAMED = {"reed": "tern", "wren": "gull", "lark": "kite", "editor": "finch"}
@@ -63,6 +63,10 @@ def packet(cedar, name, names, missing):
         ids[old] = row["loc"]["line_id"]
     case["claims"] = {ids[k]: dict(c, depends_on=[ids[p] for p in c["depends_on"]])
                       for k, c in case["claims"].items()}
+    for row in rows:
+        claim = case["claims"][row["loc"]["line_id"]]
+        parents = [p["line_id"] for p in row["pointers"] if p["type"] == "endorses" and p["resolved"]]
+        check(claim["depends_on"], parents, "endorsement")
     case["participants"] = [c["by"] for c in case["claims"].values()]
     recommendation = dict(by=by_source["sources/radio.md@m6"]["author"]["actor"],
                           option=choice["option"], rationale=choice["rationale"])
@@ -80,7 +84,7 @@ def packet(cedar, name, names, missing):
 def read(request):
     with tempfile.TemporaryDirectory() as home:
         reply = subprocess.check_output(
-            [sys.executable, "-I", HERE / "staffing.py"], cwd=home, env={"HOME": home},
+            [sys.executable, "-I", HERE / "staffing.py"], cwd=home, env=environment(home),
             input=json.dumps(request), text=True, timeout=30)
     return json.loads(reply)
 
@@ -103,7 +107,7 @@ def score(request, name, missing, answer):
                         dissent={rows[m]["loc"]["line_id"]: rows[m] for m in ("m5", "m7")})
     expected = dict(eligibility=eligibility, action=adopted, disagreement=disagreement)
     if not isinstance(answer, dict) or answer.keys() - expected.keys():
-        return dict.fromkeys(expected, False)
+        raise ValueError("malformed staffing answer")
     grades = {}
     for field, value in expected.items():
         try:

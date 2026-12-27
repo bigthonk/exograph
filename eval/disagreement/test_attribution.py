@@ -1,12 +1,16 @@
 """Controls for the Cedar staffing reader and the three independent scores."""
 
 import copy
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from attribution import KEY, RENAMED, packet, read, score
 from fixtures import seed
+from run import environment
+from staffing import answer as staffing_answer
 
 
 def cedar(names=None):
@@ -15,6 +19,13 @@ def cedar(names=None):
 
 
 class AttributionTest(unittest.TestCase):
+    def test_isolated_environment_keeps_loader_paths(self):
+        with patch.dict(os.environ, {"LD_LIBRARY_PATH": "libs", "EXOGRAPH_TOKEN": "synthetic"}):
+            env = environment("empty")
+            self.assertEqual(env["HOME"], "empty")
+            self.assertEqual(env["LD_LIBRARY_PATH"], "libs")
+            self.assertNotIn("EXOGRAPH_TOKEN", env)
+
     def test_answer_only(self):
         evidence = cedar()
         for name in KEY:
@@ -72,6 +83,12 @@ class AttributionTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "citations"):
             packet(evidence, "independent", {}, False)
 
+    def test_misdirected_endorsement_stops_before_review(self):
+        evidence = cedar()
+        evidence["reviews"][0]["pointers"][0]["line_id"] = evidence["current"][1]["loc"]["line_id"]
+        with self.assertRaisesRegex(AssertionError, "endorsement"):
+            packet(evidence, "independent", {}, False)
+
     def test_an_attributed_guess_is_not_adoption(self):
         for name in ("self", "recommendation", "publication", "corrected"):
             with self.subTest(name=name):
@@ -84,6 +101,8 @@ class AttributionTest(unittest.TestCase):
     def test_independent_scores(self):
         request = packet(cedar(), "independent", {}, False)
         answer = read(request)
+        with self.assertRaisesRegex(ValueError, "malformed"):
+            score(request, "independent", False, dict(answer, note="extra"))
         for field in answer:
             with self.subTest(field=field):
                 wrong = copy.deepcopy(answer)
@@ -97,11 +116,13 @@ class AttributionTest(unittest.TestCase):
 
     def test_bad_attribution_and_citations(self):
         request = packet(cedar(), "independent", {}, False)
-        answer = read(request)
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, environment(home), clear=True):
+            answer = staffing_answer(request)
         answer["action"]["by"] = "agent:wren"
         answer["eligibility"]["owners"]["agent:wren"] = "person:dee"
         dissent = answer["disagreement"]["dissent"]
-        dissent["f7af39c184b7"]["message"] = "m5 Cedar leaves at 13:00."
+        review_id = request["cedar"]["reviews"][0]["loc"]["line_id"]
+        dissent[review_id]["message"] = "m5 Cedar leaves at 13:00."
         self.assertFalse(any(score(request, "independent", False, answer).values()))
 
 
