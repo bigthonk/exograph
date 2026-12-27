@@ -633,7 +633,7 @@ class Client(Home):
             block, = result["content"]
             body = result["structuredContent"]
             require(
-                block["type"] == "text" and json.loads(block["text"]) == body,
+                block["type"] == "text" and json.loads(block["text"], object_pairs_hook=unique_fields) == body,
                 f"invalid {tool} result",
             )
             if _expect_error:

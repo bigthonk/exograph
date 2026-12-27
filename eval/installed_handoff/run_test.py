@@ -112,6 +112,15 @@ class Controls(unittest.TestCase):
         cls.host_target, _ = release.host_target()
         cls.cli_version = clients.probe_binary(cls.binary)["cli_version"]
 
+    def test_conflicting_release_options(self):
+        done = subprocess.run(
+            [sys.executable, run.__file__, "--release", "v0.2.0", "--release-version", "v0.1.0",
+             "--download-url", "http://example.invalid"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--release-version requires --release-dir", done.stderr)
+
     def test_macos_config_paths_and_rosetta(self):
         self.assertEqual(
             clients.client_config_relpath("claude-desktop", platform="darwin"),
@@ -798,6 +807,8 @@ class Controls(unittest.TestCase):
         # 1. Transport-level scan rejects canary and private vault name in raw MCP frames
         #    even when search hits are empty, and rejects canary in restricted-read errors.
         for label, inject_word, mode in (
+            ("duplicate_outer_field", None, "duplicate_outer"),
+            ("duplicate_text_field", None, "duplicate_text"),
             ("canary_hidden_by_duplicate_key", run.CANARY, "duplicate"),
             ("canary_in_empty_search", run.CANARY, "search"),
             ("private_vault_in_empty_search", "person/alex", "search"),
@@ -835,6 +846,12 @@ class Controls(unittest.TestCase):
                             res = msg.get("result")
                             if isinstance(res, dict) and isinstance(res.get("structuredContent"), dict):
                                 sc = res["structuredContent"]
+                                if mode == "duplicate_outer" and sc.get("hits") == []:
+                                    return '{"note":1,"note":2,' + line[1:]
+                                if mode == "duplicate_text" and sc.get("hits") == []:
+                                    text = json.dumps(sc)
+                                    res["content"][0]["text"] = '{"hits":["hidden"],' + text[1:]
+                                    return json.dumps(msg) + "\n"
                                 if mode == "duplicate" and sc.get("hits") == []:
                                     return '{"note":"' + inject_word + '","note":"ok",' + line[1:]
                                 if mode == "search" and "hits" in sc and sc["hits"] == []:
@@ -851,8 +868,9 @@ class Controls(unittest.TestCase):
                     return real_connect(client_self, proc)
 
                 with patch.object(clients.Client, "connect", tampered_connect):
-                    with self.assertRaisesRegex(ValueError, "restricted vault exposed"):
-                        if mode in ("search", "duplicate"):
+                    error = "restricted vault exposed" if inject_word else "duplicate JSON field"
+                    with self.assertRaisesRegex(ValueError, error):
+                        if mode != "error_read":
                             reader.call("search", query=run.PRIVATE, scope=["notes"], verbosity="detailed")
                         else:
                             reader.call_error("read", vault="person/alex", note=run.NOTE)

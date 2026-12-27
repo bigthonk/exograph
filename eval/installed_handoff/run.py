@@ -21,7 +21,6 @@ from clients import (
     CLI_CLIENTS,
     Client,
     Home,
-    JSON_CLIENTS,
     REPO,
     RESOLVER,
     file_identity,
@@ -761,7 +760,7 @@ def unverified_conditions(host_info):
         "interactive model decisions, autonomous tool choice, UI approval prompts, and client app reload",
     ]
     if host_info["platform"] != "darwin":
-        items.append("macOS arm64 (aarch64-apple-darwin) live execution (verified on Linux host only)")
+        items.append("macOS arm64 live execution unverified on this host")
     elif host_info["target"] != "aarch64-apple-darwin":
         items.append("Apple Silicon arm64 native execution (running on x86_64 macOS)")
     return items
@@ -832,7 +831,6 @@ def build_parser():
     )
     parser.add_argument(
         "--release-version",
-        default=DEFAULT_RELEASE,
         help=f"version tag to stage when using --release-dir (default: {DEFAULT_RELEASE})",
     )
     parser.add_argument("--target", choices=sorted(TARGETS), help="override target triple")
@@ -918,13 +916,15 @@ def main(argv=None):
             report["host"] = host_info
             report["unverified"] = unverified_conditions(host_info)
 
+            if args.release_version is not None and args.release_dir is None:
+                raise ValueError("--release-version requires --release-dir")
             if args.binary is not None:
                 binary = Path(os.path.abspath(args.binary))
                 staging = None
             elif args.release_dir is not None:
                 staging = stage_release(
                     stage_base / "release",
-                    version=args.release_version,
+                    version=DEFAULT_RELEASE if args.release_version is None else args.release_version,
                     target=args.target or detected_target,
                     release_dir=args.release_dir,
                 )
