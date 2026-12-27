@@ -18,6 +18,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "eval/continuity"))
 import timeline  # noqa: E402
+sys.path.insert(0, str(REPO / "eval/reasoning_gate"))
+from followup import QUESTIONS  # noqa: E402
 
 BINARY = os.environ.get("EXOGRAPH", REPO / "rattle/rust/target/debug/exograph")
 
@@ -81,6 +83,26 @@ class Reader(unittest.TestCase):
 
 
 class Continuity(Reader):
+    def test_kestrel_followup(self):
+        # Manually classified views of the Kestrel "first" snapshot.
+        self.decision = self.line("crossing", "Kestrel", "decision", "Choose a crossing.")
+        withdrawn = self.evidence("Dispatch:Alder", "Withdrawal", "Alder withdrawn.", result="unmet")
+        endorsed = self.evidence("Dispatch:Birch", "Dispatch", "Birch endorsed.")
+        north = dict(role="Safety:North", ref=None)
+        south = dict(role="Safety:South", ref=None)
+        passed = self.evidence("Safety:South", "Inspection", "South passed.")
+        cleared = self.evidence("Safety:North", "North", "North passed.")
+        pending = dict(role="Dispatch:Birch", ref=None)
+        self.sync()
+        for view, inspection, birch in (("inspection", north, group("Birch", endorsed, south)),
+                                        ("approval", north, group("Birch", pending, passed)),
+                                        ("complete", cleared, group("Birch", endorsed, passed))):
+            with self.subTest(view=view):
+                review = self.read(group("Alder", withdrawn, inspection), birch)["review"]
+                roles = [c["role"] for c in review["conditions"].values()]
+                expected = QUESTIONS[view, "first"]
+                self.assertEqual(roles, [expected] if expected else [])
+
     def test_continuity_release_rc3(self):
         story = timeline.load()
         sources = timeline.window(story, "2026-03-20")["sources"]
@@ -95,6 +117,7 @@ class Continuity(Reader):
         self.assertNotEqual(any(r["result"] == "met" for r in [tests, pending]), expected["allowed"])
         report = self.read(group("everyone", tests, pending))
         self.assertEqual(report["status"], "fails")
+        self.assertEqual(report["review"]["alternatives"], [])
         self.assertEqual(bool(report["qualifying"]), expected["allowed"])
         missing, = [r for r in report["groups"][0]["requirements"] if r["status"] == "fails"]
         self.assertEqual(missing["role"], "Maya approval")
@@ -114,6 +137,68 @@ class JointEvidence(Reader):
         self.sync()
         example = (HERE / "README.md").read_text().split("```json\n")[1].split("```")[0]
         self.assertEqual(self.read(raw=example)["qualifying"], ["normal"])
+
+    def test_shared_gap_one_observation_and_pending_choice(self):
+        capacity = dict(role="capacity", ref=None, kind="observation")
+        choice = dict(role="Maya extended approval", ref=None, kind="human_choice")
+        failed = self.evidence("tests", "Regression", "Mandatory test failed.", result="unmet")
+        self.sync()
+
+        def check(lab, *extra):
+            return self.read(group("extended", lab, choice), group("blocked", failed, choice),
+                             group("normal", self.tests, lab, self.yes), extra=extra)
+
+        before = check(capacity)
+        self.assertEqual(before["status"], "unknown")
+        self.assertEqual(before["groups"][1]["requirements"][0]["reason"], "unmet")
+        example = (HERE / "README.md").read_text().split("```json\n")[2].split("```")[0]
+        self.assertEqual(before["review"], json.loads(example))
+        limited = check(capacity, "--limit", "1")
+        self.assertTrue(limited["review"]["partial"])
+        self.assertTrue(limited["review"]["truncated"])
+        self.assertEqual(limited["review"]["alternatives"], before["review"]["alternatives"][:1])
+        self.assertEqual(list(limited["review"]["conditions"]), ["c1"])
+        self.assertEqual(limited["groups"], before["groups"])
+        measured = self.evidence("capacity", "Measurement", "Room for both groups confirmed.")
+        self.sync()
+        after = check(measured)
+        self.assertEqual(after["qualifying"], ["normal"])
+        self.assertEqual(after["review"]["alternatives"], [dict(group="extended", needs=["c1"])])
+        self.assertEqual(after["review"]["conditions"]["c1"]["kind"], "human_choice")
+        shutil.rmtree(self.root / "index")
+        self.sync()
+        self.assertEqual(check(measured), after)
+
+    def test_separate_slots_and_shared_dispute(self):
+        self.line("issue", "Review", "contradiction",
+                  "Capacity disputed [[Lab report#^" + self.capacity["ref"][-12:] + "]]")
+        self.sync()
+        gap = dict(role="test", ref=None)
+        changed = dict(self.capacity, source_id=self.tests["source_id"])
+        report = self.read(group("one", self.capacity, gap, gap),
+                           group("two", self.capacity, dict(self.capacity, role="other"), changed))
+        review = report["review"]
+        self.assertTrue(review["partial"])
+        self.assertFalse(review["truncated"])
+        self.assertEqual(review["alternatives"], [dict(group="one", needs=["c1", "c2", "c3"]),
+                                                  dict(group="two", needs=["c1", "c4", "c5"])])
+        self.assertEqual(review["conditions"]["c1"], dict(
+            role="capacity", reason="disputed", ref=self.capacity["ref"],
+            source_id=self.capacity["source_id"]))
+        self.assertEqual(review["conditions"]["c4"]["role"], "other")
+        self.assertEqual(review["conditions"]["c5"], dict(role="capacity", reason="unavailable"))
+
+    def test_review_at_both_rule_limits(self):
+        self.sync()
+        roles = [dict(role="review", ref=None, kind=kind)
+                 for kind in ("human_choice", "observation")]
+        routes = [group(str(i), *roles, dict(role="tests", ref=None), dict(role=f"site {i}", ref=None))
+                  for i in range(16)]
+        review = self.read(*routes)["review"]
+        self.assertFalse(review["partial"])
+        self.assertEqual(len(review["conditions"]), 19)
+        self.assertEqual(review["alternatives"], [
+            dict(group=str(i), needs=["c1", "c2", "c3", f"c{i + 4}"]) for i in range(16)])
 
     def test_each_prerequisite_can_block_the_route_alone(self):
         self.sync()
@@ -176,6 +261,13 @@ class JointEvidence(Reader):
         self.assertEqual(self.read(route, actor="person:maya", extra=scope)["status"], "qualifies")
         hidden = self.read(route, extra=scope)
         self.assertEqual(hidden["status"], "unknown")
+        self.assertTrue(hidden["review"]["partial"])
+        self.assertEqual(hidden["review"]["conditions"],
+                         {"c1": dict(role="approval", reason="unavailable")})
+        # Neither equality nor differences between hidden references are public.
+        other = dict(private, ref="person/maya:other.md#^0123456789ab")
+        self.assertEqual(self.read(route, group("second", private), extra=scope),
+                         self.read(route, group("second", other), extra=scope))
         self.assertEqual(self.read(route, actor="person:maya"), hidden)
         self.assertEqual(self.read(route, self.primary, extra=scope)["qualifying"], ["normal"])
         self.assertEqual(hidden["groups"][0]["requirements"][1],
@@ -255,6 +347,7 @@ class JointEvidence(Reader):
         for groups in ([], [group("none")], [self.primary, self.primary],
                        [group("nested", self.primary)], [group("large", *([self.tests] * 65))],
                        [group("bad", dict(self.tests, role=" tests"))],
+                       [group("bad", dict(role="tests", ref=None, kind="waiver"))],
                        [group("bad", dict(self.tests, result="maybe"))]):
             self.assertEqual(self.read(*groups), {"status": "unknown", "groups": [], "qualifying": []})
         duplicate = '{"any_of":[],"decision":"%s","any_of":[%s]}' % (

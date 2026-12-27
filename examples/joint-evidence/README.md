@@ -113,6 +113,63 @@ check passes. A pending replacement gives `unavailable`. Review changes and
 renew the record explicitly. A missing, disputed or inactive decision, a
 malformed record or a failed session yields no groups.
 
+## Which one item would help?
+
+Read `review.alternatives` in the same command's output. For each undecided
+group, `needs` lists exactly its unknown requirements in rule order. Each
+one is necessary because the group requires all of them. The shortest
+lists come first, with ties in input order. Failed groups stay in `groups`
+for diagnosis. A known failure blocks the entire route even when another
+requirement lacks evidence. Qualifying groups need no review entry.
+
+When preparing the rule, mark a missing measurement with
+`{"role":"capacity","ref":null,"kind":"observation"}` and a pending choice
+with `{"role":"Maya extended approval","ref":null,"kind":"human_choice"}`.
+If you leave out `kind`, ask the owner what the role requires. Only the
+authorized person can make a choice. More measurements cannot replace it.
+
+For example, suppose the normal route has approval and passing tests,
+the extended route still needs a separate approval, and both need the
+same capacity measurement. A third route failed a mandatory test.
+The `review` object looks like this.
+
+```json
+{
+  "partial": false,
+  "truncated": false,
+  "conditions": {
+    "c1": {"role": "capacity", "reason": "unrecorded", "kind": "observation"},
+    "c2": {"role": "Maya extended approval", "reason": "unrecorded", "kind": "human_choice"}
+  },
+  "alternatives": [
+    {"group": "normal", "needs": ["c1"]},
+    {"group": "extended", "needs": ["c1", "c2"]}
+  ]
+}
+```
+
+Record a verified positive measurement in both slots, sync and rerun.
+Only `normal` qualifies. The extended route still needs a human choice.
+The [Kestrel follow-up question](../../eval/reasoning_gate/#ask-for-one-missing-record)
+tests the same distinction between asking for an inspection and asking
+for an endorsement.
+
+- IDs like `c1` apply only to this report. For unrecorded conditions,
+  matching roles and kinds across groups mean the same prerequisite.
+  Include the build, subject or other scope in the role when it differs.
+  Repeated slots within one group always need independent witnesses.
+- A `disputed` item calls for resolving a contradiction. Check its exact
+  reference and source revision. Only matching roles, references, revisions,
+  origins and assessments share a dispute. An `unavailable` item needs
+  verification by an authorized reader. These slots stay separate even
+  when the hidden records coincide. A one-item list alone guarantees
+  neither access nor a positive, independent result.
+- `--limit 1` shows only the shortest route in the summary. The default
+  is all 16 possible routes. `partial` is true if a viable route has
+  unavailable evidence or the limit omitted routes (`truncated`).
+  The full group checks and exit status are unchanged. No `review`
+  means the check itself was unavailable.
+
 ## Limits
 
 - The [watch](../decision-watch/) and [decision record](../decision-record/)
