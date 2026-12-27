@@ -31,6 +31,60 @@ Repeat the question with a different cutoff. Both dates are required, in
 | Feb 20 | Mar 10 | €80 | €80, line `c850201323f6` |
 | Feb 15 | Mar 10 | €50 | €50, ends Feb 16 |
 
+## When could the record first support a correction?
+
+Take the 12 digits after `#^` in a decision's `id` from the first command.
+Keep the same vault, note, query and effective day. Give both ends of the
+window of write cutoffs. For Harbor's €80 line, run
+
+```sh
+python3 examples/recorded-history/history.py --binary "$EXOGRAPH" \
+  --root target/harbor/root --as person:alice --vault team/harbor \
+  --note decisions/harbor-refunds.md --effective 2026-02-20 \
+  --recorded-from 2026-02-20 --recorded-through 2026-03-15 \
+  --trace-line c850201323f6 "refund limit"
+```
+
+The record first supports €80 **after the end of 9 March and by the end
+of 10 March**. It applied from 16 February. The opening view for 20 February
+still gives €50. For today's retrospective answer use the original command
+without `--recorded-from` and `--trace-line`.
+
+The trace uses the approval rules below. It rebuilds both endpoints and
+each distinct write day of the related observations between them, including
+reviews in other notes. Read `points` in order. Each point gives the answer
+for the same effective day, whether the selected line alone is supported
+(`supported`), and the citations. Follow `endorsed_by` and `replaced_by` IDs
+into `reviews` for the approval and its withdrawal. Check the note, line
+number, quote, `written` and effective range together.
+
+| Trace state | What the day-end records establish |
+| --- | --- |
+| `first_supported` | The first qualifying cutoff falls in `(first.after, first.through]`. |
+| `by_start` | Already supported at the opening cutoff. The earlier boundary is untested. |
+| `not_supported` | The line was found, but no day-end view in the window supported it as the sole answer. |
+| `unknown` | Check `reason`. Missing lines, sources, dates or access, incomplete reads and unresolved disputes can prevent a conclusion. |
+
+For a harder replay, run the following tests with the same `EXOGRAPH`.
+They use private temporary copies of Harbor.
+
+```sh
+python3 examples/recorded-history/test_history.py -v -k trace
+```
+
+In the delayed case the €80 line is inferred on 10 March. A stated human
+endorsement in `reviews.md` line 2 first supports it on 12 March. Line 3
+withdraws that endorsement on 15 March. Both window endpoints give €50.
+In the same-day cases, all lines stamped that day enter together.
+`same_day_order_unknown` means nothing establishes their order. Even a
+negative day-end result cannot rule out brief support within a day.
+
+Only surviving stamped observations and explicit review pointers establish
+these bounds. Source file availability is checked today. The trace cannot
+date a source import, verify a passage or code, or establish what an assistant
+actually received. Use a small, quiet vault. Each cutoff starts a fresh
+offline server. To vary the effective day instead, use the comparison below.
+
 ## Did an approval run out?
 
 Add `--compare-effective` to the same command. For example, the workshop
@@ -89,7 +143,7 @@ Read `change.state` first.
   A known approval end can still be reported when the remaining lines are
   unconfirmed, indirect or due to start later. None settles the new choice.
 
-In comparison mode only, a replacement displaces a choice when stated or
+In comparison and trace modes, a replacement displaces a choice when stated or
 endorsed by a human. An unsupported replacement can still point back to a
 single predecessor. A stated `[endorsed]` line counts only with a human
 author and only while it applies. A withdrawal must point at that approval.
@@ -98,7 +152,7 @@ An objection to an approval or withdrawal can leave the choice disputed.
 An empty or reversed withdrawal range makes the answer incomplete.
 When more than one supported choice survives, the result is disputed.
 The command cannot infer a withdrawal, a dependency or completion from prose.
-Use a query specific to the decision. Without `--compare-effective`, the
+Use a query specific to the decision. Outside these two modes, the
 single-day resolver still withholds an answer for an unconfirmed replacement.
 
 ## Read the answer

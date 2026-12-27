@@ -314,6 +314,129 @@ class History(unittest.TestCase):
         return self.ask(through, on, extra=("--compare-effective", DAY,
                                            "--compare-recorded-through", later), **kwargs)
 
+    def trace(self, target, start=DAY, end="2026-03-15", extra=(), **kwargs):
+        return self.ask(end, extra=("--trace-line", target, "--recorded-from", start, *extra),
+                        **kwargs)
+
+    def test_trace_time_axes_correction(self):
+        target = CASE["lines"]["late"]["line_id"]
+        self.add()
+        result = self.trace(target)
+        self.assertEqual(result["state"], "first_supported")
+        self.assertEqual(result["first"], {"after": "2026-03-09", "through": "2026-03-10"})
+        opening, change, closing = result["points"]
+        self.assertEqual(opening["recorded_through"], DAY)
+        self.assertIn("50 euros", opening["current"][0]["quote"])
+        self.assertNotIn(target, json.dumps(opening))
+        self.assertEqual(change["current"][0]["from"], "2026-02-16")
+        self.assertEqual(change["recorded_through"], "2026-03-10")
+        self.assertEqual(closing["recorded_through"], "2026-03-15")
+        self.assertEqual(closing["current"], change["current"])
+        self.assertEqual(self.trace(target, on="2026-02-15")["state"], "not_supported")
+        self.assertEqual(self.trace(target, start="2026-03-11")["state"], "by_start")
+
+    def test_trace_later_links_cannot_add_earlier_cutoffs(self):
+        target = CASE["lines"]["late"]["line_id"]
+        self.add()
+        fee = self.choice("decision", "Reserve fee", written="2026-03-11")
+        before = self.trace(target)
+        self.choice("supersedes", f"Combine [[Harbor refunds#^{target}]] and {fee}",
+                    written="2026-03-20", span="@effective:2026-02-18 ")
+        self.assertEqual(self.trace(target), before)
+
+    def delayed(self, approval_day="2026-03-12", withdrawal_day="2026-03-15"):
+        with (self.root / "exograph.toml").open("a") as f:
+            print('\n[legacy]\nalice = "human"', file=f)
+        correction = LATE.replace("#stated", "#inferred")
+        self.add(correction)
+        target = history.resolver.line_id(correction)
+        yes = (f"- [endorsed] Approved [[Harbor refunds#^{target}]] #stated "
+               f"(by:alice {approval_day}) src:[[Harbor call 2026-02-13]] @m1 (2026-02-16)")
+        stop = (f"- [supersedes] Withdraw [[Reviews#^{history.resolver.line_id(yes)}]] "
+                f"#stated (by:alice {withdrawal_day}) src:[[Harbor call 2026-02-13]] @m1 (2026-02-18)")
+        (self.vault / "reviews.md").write_text(f"# Reviews\n{yes}\n{stop}\n")
+        return target, yes, stop
+
+    def test_trace_finds_temporary_support_between_identical_endpoints(self):
+        target, yes, stop = self.delayed()
+        result = self.trace(target)
+        self.assertEqual(result, self.trace(target))
+        self.assertEqual(result["first"], {"after": "2026-03-11", "through": "2026-03-12"})
+        opening, proposed, approved, closing = result["points"]
+        self.assertEqual([p["supported"] for p in result["points"]], [False, False, True, False])
+        self.assertEqual(opening["current"][0]["id"], closing["current"][0]["id"])
+        self.assertIn(target, proposed["unconfirmed"][0]["id"])
+        self.assertNotIn("Approved", json.dumps(proposed))
+        self.assertNotIn("Withdraw", json.dumps(approved))
+        self.assertIn(target, approved["current"][0]["id"])
+        approval, = approved["reviews"]
+        self.assertEqual((approval["note"], approval["line"], approval["quote"]), ("reviews.md", 2, yes))
+        self.assertEqual(approval["id"], approved["current"][0]["endorsed_by"][0]["id"])
+        self.assertEqual({r["quote"] for r in closing["reviews"]}, {yes, stop})
+        withdrawal = next(row for row in closing["reviews"] if row["quote"] == stop)
+        self.assertEqual((withdrawal["note"], withdrawal["line"]), ("reviews.md", 3))
+        self.assertEqual(withdrawal["replaces"], [approval["id"]])
+        self.assertNotIn("checksum", json.dumps(result))
+        early = self.trace(target, end="2026-03-11")
+        self.assertEqual(early["state"], "not_supported")
+        self.assertNotIn("Approved", json.dumps(early))
+        self.assertEqual(self.trace(target, end="2026-03-12")["points"][-1], approved)
+
+    def test_trace_needs_a_human_for_inferred_support(self):
+        target, _, _ = self.delayed()
+        config = self.root / "exograph.toml"
+        config.write_text(config.read_text().split("[legacy]")[0])
+        result = self.trace(target)
+        self.assertEqual(result["state"], "not_supported")
+        self.assertTrue(all(p["supported"] is False for p in result["points"]))
+
+    def test_trace_same_day_bounds_and_no_tie_break(self):
+        target, _, _ = self.delayed(approval_day="2026-03-10")
+        result = self.trace(target)
+        self.assertEqual(result["first"], {"after": "2026-03-09", "through": "2026-03-10"})
+        self.assertIn("same_day_order_unknown", result["points"][1]["warnings"])
+        self.add(LATE.replace("80 euros", "90 euros"))
+        result = self.trace(target)
+        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(result["points"][1]["state"], "disputed")
+        self.assertIsNone(result["first"])
+
+    def test_trace_cannot_prove_support_within_one_day(self):
+        target, yes, stop = self.delayed(withdrawal_day="2026-03-12")
+        result = self.trace(target, start="2026-03-12", end="2026-03-12")
+        point, = result["points"]
+        self.assertFalse(point["supported"])
+        self.assertIsNone(result["first"])
+        self.assertIn("same_day_order_unknown", point["warnings"])
+        self.assertEqual({row["quote"] for row in point["reviews"]}, {yes, stop})
+
+    def test_trace_requires_evidence_and_access(self):
+        target, yes, _ = self.delayed()
+        with (self.root / "exograph.toml").open("a") as f:
+            print('\n[agents.helper]\nowner="person:alice"\nceiling=["org"]', file=f)
+        denied = self.trace(target, actor="agent:helper", extra=("--for", "person:alice"))
+        self.assertEqual(denied["state"], "unknown")
+        self.assertNotIn("Harbor", json.dumps(denied))
+        self.assertEqual(self.trace("abcd01234567")["state"], "unknown")
+        reviews = self.vault / "reviews.md"
+        reviews.write_text("# Reviews\n" + yes.replace(" (by:alice 2026-03-12)", "") + "\n")
+        self.assertEqual(self.trace(target)["reason"], "missing_write_day")
+        reviews.write_text("# Reviews\n" + yes.removesuffix(" (2026-02-16)") + "\n")
+        self.assertEqual(self.trace(target)["reason"], "undated")
+        reviews.write_text("# Reviews\n" + yes + "\n")
+        (self.vault / "sources/meetings/harbor-call-2026-02-13.md").unlink()
+        self.assertEqual(self.trace(target)["state"], "unknown")
+        self.note.unlink()
+        self.assertEqual(self.trace(target), denied)
+
+    def test_trace_requires_a_line_and_an_ordered_window(self):
+        target = CASE["lines"]["late"]["line_id"]
+        self.ask(extra=("--trace-line", target), code=2)
+        self.ask(extra=("--recorded-from", DAY), code=2)
+        self.trace("wrong", code=2)
+        self.trace(target, start="2026-03-16", code=2)
+        self.trace(target, extra=("--compare-effective", "2026-04-01"), code=2)
+
     def choice(self, category, text, tag="stated", written="2026-02-10", span=""):
         row = (f"- [{category}] {span}{text} #{tag} (by:alice {written}) "
                "src:[[Harbor sync 2026-02-02]] @m1 (2026-02-10)")
