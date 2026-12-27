@@ -18,8 +18,8 @@ The [walkthrough](walkthrough.py) creates synthetic notes in a temporary
 home, syncs without fetching and reads [the two positions](south.json).
 Both cite reports in Logs. Reed predicts 310–330 cm and Wren predicts
 275–295 cm. The rule requires at least 300 cm. The first read returns
-one candidate, **Is the depth at South berth on 2026-04-03 at least
-300 cm?** A recorded `no` moves that question to `resolved` on the
+one candidate, `measurable: Is the depth at South berth on 2026-04-03 at least 300 cm?`
+A recorded `no` moves that question to `resolved` on the
 next read. Neither forecast becomes an observation.
 
 ## From a disputed answer to gap priority
@@ -59,8 +59,25 @@ next read. Neither forecast becomes an observation.
    one matching question on that decision's paths. Keep the reference
    on later runs so answers and corrections are followed.
 5. Run the reader on the stable local root. For delegated calls repeat
-   `--for` in chain order. This command uses the example policy and the
-   tracked packet on a root with the walkthrough's notes.
+   `--for` in chain order. For the sample commands below, keep the
+   `EXOGRAPH` setting from above and create a fresh temporary root.
+   The walkthrough removes its own copy on exit.
+
+```sh
+ROOT=$(mktemp -d) &&
+python3 -IB -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, "examples/disagreement-gaps")
+import walkthrough
+root = Path(sys.argv[1])
+walkthrough.seed(root)
+walkthrough.demo.sync(sys.argv[2], root)
+' "$ROOT" "$EXOGRAPH"
+```
+
+After the setup succeeds, use the same shell for both reads. Remove
+that temporary directory when finished.
 
 ```sh
 python3 -IB examples/disagreement-gaps/derive.py --binary "$EXOGRAPH" \

@@ -100,7 +100,10 @@ class Disagreement(unittest.TestCase):
             self.assertEqual(result["case"], self.case)
         self.packet["reports"] = [self.report]
         self.case["class"] = "publication"
-        self.assertEqual(self.read()["human_review"], ["human_only"])
+        result = self.read()
+        self.assertEqual(result["human_review"], ["human_only"])
+        self.assertEqual(result["candidates"], [])
+        self.assertEqual(result["drafts"], [])
 
     def test_same_or_uncertain_prediction_and_same_action(self):
         for bounds in ([310, 320], [290, 300]):

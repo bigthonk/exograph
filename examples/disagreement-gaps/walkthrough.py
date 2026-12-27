@@ -48,5 +48,8 @@ if __name__ == "__main__":
         demo.sync(args.binary, root)
         after = run(args.binary, root, packet)
         after.check_returncode()
-        print(json.dumps(dict(before=json.loads(before.stdout), after=json.loads(after.stdout)),
-                         indent=2))
+        first, second = json.loads(before.stdout), json.loads(after.stdout)
+        candidate, = first["candidates"]
+        if second["candidates"] or second["resolved"][candidate["question_ref"]]["state"] != "no":
+            sys.exit("Expected the depth question to be resolved by a recorded no.")
+        print(json.dumps(dict(before=first, after=second), indent=2))

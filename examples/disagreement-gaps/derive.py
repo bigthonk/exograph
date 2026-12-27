@@ -42,7 +42,7 @@ def positions(reader, policy, case):
 
 
 def forecast(report, claims):
-    """A closed interval must lie wholly on one side of the inclusive threshold."""
+    """An interval crossing the inclusive threshold leaves its forecast inconclusive."""
     minimum, ranges = report["minimum_cm"], report["ranges_cm"]
     require(type(minimum) is int and minimum > 0)
     require(isinstance(ranges, dict) and ranges.keys() == claims.keys())
