@@ -15,6 +15,9 @@ import stub
 
 HERE = Path(__file__).resolve().parent
 STUB = HERE / "stub.py"
+# The runner may live in another prefix. Only distribution libraries are
+# readable in the sandbox, so use the same interpreter as the stub there.
+PYTHON = "/usr/bin/python3"
 
 
 class Challenge(unittest.TestCase):
@@ -38,7 +41,7 @@ class Challenge(unittest.TestCase):
         withheld = self.packets["withheld"]
         self.assertEqual(full.keys() - withheld["hits"].keys(), {"org/safety.md:8"})
         for name in ("withheld", "absent", "restricted"):
-            echo = [sys.executable, "-c", "import json,sys; print(json.dumps(sys.stdin.read()))"]
+            echo = [PYTHON, "-c", "import json,sys; print(json.dumps(sys.stdin.read()))"]
             self.assertEqual(challenge.wire(withheld),
                              challenge.candidate(echo, [], self.packets[name]))
 
@@ -113,7 +116,7 @@ else:
 print("{}")
 """
         with patch.dict(os.environ, CHALLENGE_SECRET="sentinel"):
-            result = challenge.candidate([sys.executable, "-c", probe, challenge.__file__],
+            result = challenge.candidate([PYTHON, "-c", probe, challenge.__file__],
                                          [], packet)
         self.assertEqual(result, {})
         reply = stub.respond(packet, "grounded")
@@ -143,16 +146,34 @@ print("{}")
         self.assertEqual(miss.returncode, 1, miss.stderr)
         self.assertIn("candidate unsigned missed supported", miss.stdout)
 
+    def test_baseline_and_negative_controls_exit_one(self):
+        baseline = self.run_cli()
+        self.assertEqual(baseline.returncode, 1, baseline.stdout + baseline.stderr)
+        self.assertNotIn("candidate", baseline.stdout)
+        for metric in ("supported", "coverage", "references"):
+            self.assertIn(f"search {metric} 8/8", baseline.stdout)
+        for mode, score in [
+            ("wrong", "choice 1/4"),
+            ("fabricated", "supported 7/8"),
+            ("outside", "references 0/8"),
+            ("adopted", "supported 0/8"),
+            ("abstain", "choice 0/4"),
+        ]:
+            with self.subTest(mode=mode):
+                result = self.run_cli("--all", "--candidate", STUB, mode)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("candidate " + score, result.stdout)
+
     def test_bad_reply_or_command_is_a_run_error(self):
         duplicate = '{"answer":"neither","answer":"abstain","claims":{},"missing":[]}'
         for code in ['print("{}")', f"print({duplicate!r})", 'raise SystemExit(1)',
                      'print("x"*70000)']:
-            result = self.run_cli("--case", "absent", "--candidate", sys.executable, "-c", code)
+            result = self.run_cli("--case", "absent", "--candidate", PYTHON, "-c", code)
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertNotIn("candidate abstention", result.stdout)
 
     def test_interpreted_adapter_requires_explicit_read(self):
-        argv = ["--candidate", sys.executable, STUB, "grounded"]
+        argv = ["--candidate", PYTHON, STUB, "grounded"]
         denied = self.run_cli("--case", "first", *argv)
         self.assertEqual(denied.returncode, 2)
         allowed = self.run_cli("--case", "first", "--read", STUB, *argv)

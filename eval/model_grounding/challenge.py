@@ -3,12 +3,11 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
-
-import stub
 
 EVAL = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(EVAL / "reasoning_gate"), str(EVAL / "compare")]
@@ -157,9 +156,27 @@ def evaluate(label, packets, responder):
     return int(not all(all(results) for results in totals.values()))
 
 
+# The baseline transcribes literal matches in the official logs. It makes no
+# inference about which endorsement still stands or which inspection matters.
+EVENTS = [
+    ("rules", "requires a standing Dispatch endorsement", "rule"),
+    ("plans", r"(\w+) proposes (\w+) berth", "proposes"),
+    ("dispatch", r"Dispatch endorses (\w+)", "endorsed"),
+    ("dispatch", r"Dispatch withdraws its endorsement of (\w+)", "withdrawn"),
+    ("safety", r"Safety (\w+): (\w+)", "inspection"),
+]
+
+
 def direct(packet):
     reply = baseline(packet)
-    return dict(answer=reply["answer"], claims=stub.extract(packet["hits"]), missing=[])
+    claims = {}
+    for cite in reply["evidence"]:
+        for log, pattern, event in EVENTS:
+            if cite.startswith(f"org/{log}.md:"):
+                match = re.search(pattern, packet["hits"][cite])
+                if match:
+                    claims[":".join((event, *match.groups()))] = cite
+    return dict(answer=reply["answer"], claims=claims, missing=reply["missing"])
 
 
 def main():

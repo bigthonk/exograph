@@ -11,7 +11,8 @@ to abstain if the reader left it out of the packet.
 Use the same Git and Exograph 0.2.0 on PATH, Python 3.9+ and Linux with the
 [comparison sandbox](../compare/sandbox.py) available (x86-64 or arm64,
 Landlock ABI 6, seccomp and procfs child lists). The candidate run fails closed
-without those facilities. From the repository root, run each command separately.
+without those facilities. The stub and test probes use the distribution's
+`/usr/bin/python3` (3.9+) inside the sandbox. From the repository root, run each command separately.
 The search baseline alone should exit 1.
 
 ```sh
@@ -59,7 +60,7 @@ directly. To grant read access to a separate adapter file, name it explicitly
 and pass its absolute path to the interpreter.
 
 ```sh
-python3 eval/model_grounding/challenge.py --case first --read eval/model_grounding/stub.py --candidate python3 "$PWD/eval/model_grounding/stub.py" grounded
+python3 eval/model_grounding/challenge.py --case first --read "$PWD/eval/model_grounding/stub.py" --candidate /usr/bin/python3 "$PWD/eval/model_grounding/stub.py" grounded
 ```
 
 Each process gets one JSON object on stdin. It contains just the Kestrel
@@ -97,15 +98,17 @@ The sandbox gives each invocation a fresh writable working directory with
 `packet.json`, sets HOME and TMPDIR there and supplies a system PATH.
 Only the executable, any explicit `--read` files and the sandbox's system
 paths are additionally readable. Sockets are blocked. Use trusted local
-programs and adapter files. File metadata can remain visible and the sandbox
+programs and adapter files. A custom interpreter can fail if its libraries live
+outside the system paths. Granting the executable does not grant its installation
+directory. File metadata can remain visible and the sandbox
 doesn't bound memory or process count. Keep secrets out of arguments and files.
 
 ## Read the scores
 
 Search runs first. The gate's baseline chooses the first approved proposal
-in search order and reports no gaps. The baseline and stub share a literal
-transcription of official lines into claim keys. The scorer has its own
-hand-labelled key and scores each response independently.
+in search order and reports no gaps. It transcribes literal matches in the
+official logs independently of the stub. The scorer pairs the Kestrel answer
+key with hand-labelled claims and scores each response independently.
 
 * `choice` covers the four decidable cases. `abstention` covers the other
   four. `missing` checks the exact gaps on every case.
