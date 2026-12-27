@@ -79,8 +79,9 @@ def needs_restart(held, fresh, initial, configured):
 def read(session, note):
     page = session.call("read", vault=run.TEAM, note=note, verbosity="detailed")
     checksum = "sha256:" + hashlib.sha256(page["text"].encode()).hexdigest()
+    loc = page["loc"]
     require(page["truncated"] is False and not page.get("cut")
-            and page["loc"] == dict(vault=run.TEAM, note=note, checksum=checksum),
+            and loc["vault"] == run.TEAM and loc["note"] == note and loc["checksum"] == checksum,
             "incomplete or inconsistent read")
     return page
 
@@ -101,7 +102,7 @@ def evidence(session, old, correction, quote):
     source = read(session, run.SOURCE)
     require(run.PASSAGE in source["text"].splitlines(), "wrong source passage")
     require(run.search(session, run.PRIVATE) == [], "unexpected private hit")
-    return link, source["loc"]
+    return link, source["loc"]["checksum"]
 
 
 def seed(writer, root, original):

@@ -15,9 +15,9 @@ Use only trusted Linux executables you have approved. Both must report
 the same MCP version. This pair reproduces [#1196](https://github.com/bigthonk/exograph/pull/1196)
 with two different 0.2.0 builds. The live tests expect the release to lack
 `codex-workflow` and the checkout to offer it. Without both environment
-variables they skip the live cases. The driver also needs readable and
-executable child images under `/proc`, a temporary filesystem that allows
-execution and links, and the Python, Git and client prerequisites above.
+variables they skip the live cases. Use Python 3.11+ with Git, `claude`
+and `codex` on PATH. The driver needs readable and executable child images
+under `/proc` and a temporary filesystem that allows execution and links.
 
 ## Read the result
 
