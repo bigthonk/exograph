@@ -321,6 +321,23 @@ async function factory(receipts = runs, messages = reports) {
 }
 
 describe('reports by receipt', () => {
+  it('recognizes repeated IDs with identical fields in a different order', async () => {
+    const memory = await factory(
+      runs +
+        '{"result":"pass","test":"guard-v1","run":"job-17","fixtures":["press-v2"],"assumptions":["power on"],"claim":"Guard closes"}\n',
+      reports + '{"report":"bench","result":"pass","claim":"Guard closes","run":"job-17"}\n',
+    );
+    // The duplicate message is in the source only. The same seven writes landed.
+    memory.writes.pop();
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(
+      screen.getByText('7 reports · 2 distinct visible runs · 2 with unknown origin'),
+    ).toBeVisible();
+    expect(screen.getByText('job-17 · pass · 4 reports')).toBeVisible();
+    expect(screen.queryByText(/Conflicting receipts/)).toBeNull();
+  });
+
   it('requires stated facts in both the raw quote and the Activity record', async () => {
     const memory = await factory();
     const original = memory.writes[0]?.lines[0];
@@ -550,6 +567,7 @@ describe('reports by receipt', () => {
       screen.getByText('7 reports · 0 distinct visible runs · 7 with unknown origin'),
     ).toBeVisible();
     expect(text()).not.toContain('secret');
+    expect(document.body.innerHTML).not.toContain('secret');
     expect(memory.calls.some(({ args }) => JSON.stringify(args).includes(PRIVATE))).toBe(false);
     expect(screen.getAllByText(/Unknown origin · /)).toHaveLength(7);
   });
