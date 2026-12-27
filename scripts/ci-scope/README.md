@@ -146,7 +146,7 @@ journeys. Actual savings need comparable post-change runs.
 From the repository root, run `python3 scripts/ci-scope/test_scope.py` and
 `actionlint .github/workflows/ci.yml .github/workflows/web.yml`. To replay a
 pull request merge, substitute commit IDs for the two arguments (the first parent and the merge
-below are a website change).
+commit below, a website change).
 
 ```sh
 PYTHONPATH=scripts/ci-scope python3 -c '
