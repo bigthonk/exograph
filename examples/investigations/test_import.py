@@ -147,6 +147,14 @@ class Import(unittest.TestCase):
                     self.call("run", data=self.request)
         self.execute.assert_not_called()
 
+    def test_unavailable_proposer_blocks_approval(self):
+        approval = self.call()["proposal"]
+        with patch.dict(sys.modules, {"explore": None}):
+            self.assertEqual(self.call(), {"status": "proposer unavailable"})
+            with self.assertRaises(ValueError):
+                self.call("approve", approval)
+        self.execute.assert_not_called()
+
     def test_different_build_cannot_use_or_renew_approval(self):
         approval = self.call()["proposal"]
         self.call("approve", approval)
@@ -187,3 +195,15 @@ class Import(unittest.TestCase):
         self.assertNotIn("retry", self.call("accept", data=first))
         self.assertEqual(first, self.call("run", data=self.request))
         self.execute.assert_called_once()
+
+    def test_verified_single_copy_refutes_the_duplicate(self):
+        self.execute.return_value = [1, 1, 1]
+        self.call("approve", self.call()["proposal"])
+        receipt = self.call("run", data=self.request)
+        self.assertEqual(receipt["outcome"], "refuted")
+        self.assertEqual(self.call("accept", data=receipt)["status"], "complete")
+        self.execute.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

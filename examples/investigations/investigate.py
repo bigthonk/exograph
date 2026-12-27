@@ -13,7 +13,8 @@ import tempfile
 
 from retry import measure
 
-SAMPLE = Path(__file__).resolve().parents[1] / "exploration" / "sample.json"
+EXPLORATION = Path(__file__).resolve().parents[1] / "exploration"
+SAMPLE = EXPLORATION / "sample.json"
 
 VAULT = "team/dock"
 DECISION = "d1"
@@ -138,9 +139,13 @@ def proposal(records, binary):
 
 def imported_proposal(path, binary):
     """Only the retry proposal from the public exploration fixture is registered."""
-    sys.path.insert(0, str(SAMPLE.parent))
+    if not (EXPLORATION / "explore.py").is_file():
+        return {"status": "proposer unavailable"}, None
+    sys.path.insert(0, str(EXPLORATION))
     try:
         import explore
+    except ImportError:
+        return {"status": "proposer unavailable"}, None
     finally:
         sys.path.pop(0)
 
