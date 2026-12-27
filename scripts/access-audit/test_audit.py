@@ -6,6 +6,9 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest.mock import patch
+
+import audit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "examples/hosted-smoke"))
@@ -16,6 +19,12 @@ POLICY = {
     "chain": ["person:ben", "agent:smoke-reader"],
     "required_reads": ["team/smoke"],
     "allowed_writes": [],
+}
+NO_DRIFT = {
+    "new_writes": 0, "removed_writes": 0, "new_writes_outside_policy": 0,
+    "new_allowed_writes": [], "new_writable_reads": [],
+    "lost_required_reads": [], "lost_current_reads": [],
+    "added_reads": 0, "removed_reads": 0, "policy_changes": {},
 }
 
 
@@ -141,7 +150,7 @@ class Audit(test_smoke.Case):
     def test_adapter_only(self):
         self.audit(0, save=self.before, allowed_writes=["team/smoke", "org", "person/ben"])
         self.audit(0, save=self.after, adapter="read-write")
-        self.assertEqual(self.compare(1)["drift"]["policy_changes"], {"adapter_intent": True})
+        self.assertEqual(self.compare(1)["drift"], dict(NO_DRIFT, policy_changes={"adapter_intent": True}))
 
     def test_same_count_replacement_and_changed_requirements(self):
         self.audit(1, save=self.before)
@@ -214,12 +223,7 @@ class Audit(test_smoke.Case):
         self.audit(1, save=self.after)
         unchanged = self.compare(1)
         self.assertEqual(unchanged["unexpected_writes"], 3)
-        self.assertEqual(unchanged["drift"], {
-            "new_writes": 0, "removed_writes": 0, "new_writes_outside_policy": 0,
-            "new_allowed_writes": [], "new_writable_reads": [],
-            "lost_required_reads": [], "lost_current_reads": [],
-            "added_reads": 0, "removed_reads": 0, "policy_changes": {},
-        })
+        self.assertEqual(unchanged["drift"], NO_DRIFT)
         self.after.chmod(0o644)
         self.assertIsNone(self.compare(3)["drift"])
         self.after.chmod(0o600)
@@ -240,6 +244,19 @@ class Audit(test_smoke.Case):
         self.after.unlink()
         self.after.symlink_to(self.before)
         self.assertIn("invalid_observation", self.compare(3)["warnings"])
+
+    def test_temporary_name_cleanup_failure_after_publication(self):
+        report = audit.new_report()
+        args = ["audit.py", "--policy", str(self.policy), "--url", self.proxy.url,
+                "--ca-file", self.certificate, "--token", "env:WORKER", "--adapter", "read-only",
+                "--save-observation", str(self.after)]
+        env = dict(self.service.env, WORKER=self.token)
+        with patch.object(sys, "argv", args), patch.dict("os.environ", env, clear=True), \
+                patch("audit.os.unlink", side_effect=OSError), self.assertRaises(audit.Failure) as error:
+            audit.audit(report)
+        self.assertTrue(self.after.is_file())
+        self.assertTrue(report["observation_saved"])
+        self.assertEqual(error.exception.reason, "observation_cleanup_failed")
 
     def test_failed_status_cannot_supply_a_review(self):
         self.audit(1, save=self.before)

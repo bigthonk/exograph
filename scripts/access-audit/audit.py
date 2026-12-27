@@ -107,19 +107,23 @@ def compare(report, policy, body):
     return code, {k: server[k] for k in EVIDENCE}
 
 
-def save_observation(path, url, adapter, policy, server):
+def save_observation(report, args, policy, server):
     # Publish only complete private files. Never overwrite a previous review.
-    observation = dict(schema=SCHEMA, id=secrets.token_hex(16), endpoint=url,
-                       adapter=adapter, policy=policy, server=server)
+    path = args.save_observation
+    observation = dict(schema=SCHEMA, id=secrets.token_hex(16), endpoint=args.url,
+                       adapter=args.adapter, policy=policy, server=server)
     try:
         fd, temporary = tempfile.mkstemp(dir=Path(path).parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as out:
                 json.dump(observation, out)
             os.link(temporary, path)
+            report["observation_saved"] = True
         finally:
             os.unlink(temporary)
     except OSError:
+        if report["observation_saved"]:
+            raise Failure("unavailable", "observation_cleanup_failed", "check the private directory") from None
         raise Failure("configuration", "observation_not_saved", "use a new private path") from None
 
 
@@ -247,8 +251,7 @@ def audit(report):
                 report["warnings"].append("session_cleanup_failed")
                 code = 3
     if args.save_observation is not None and code != 3 and evidence is not None:
-        save_observation(args.save_observation, args.url, args.adapter, policy, evidence)
-        report["observation_saved"] = True
+        save_observation(report, args, policy, evidence)
     return code
 
 

@@ -90,6 +90,8 @@ mismatch can provide evidence when the identity matches and both reach
 lists are complete. Wrong identity, failed status or unsuccessful session
 cleanup cannot. An existing file is never replaced. A successful save means
 the file was published without a durability guarantee after power loss.
+If you see `observation_cleanup_failed` (exit 3), the new file exists but
+its temporary name may still be in the private directory. Check both.
 If a check fails, stop and investigate. Never substitute a stale file for
 a failed review.
 
@@ -118,7 +120,8 @@ For example, widening the allowlist alone changes `policy_changes` and leaves
 `new_writes` at zero. A new grant there still increments `new_writes`.
 Exit 1 means **any** reach or policy change, or a continuing mismatch.
 Exit 0 requires unchanged reach and policy and a match. Check warnings as
-usual. Exit 3 with `drift: null` means no comparison. Check both files, the
+usual. Exit 2 means invalid arguments and has no `drift` field.
+Exit 3 with `drift: null` means no comparison. Check both files, the
 exact HTTPS URL, organisation and ordered chain. The command refuses files
 with the same capture ID. Keep shared entries in each policy list in their original
 relative order, even when adding or removing entries. The comparison uses
@@ -127,7 +130,8 @@ write selection.
 
 **Keep the observations private.** They contain the URL, identity, policy
 and exact vault names in clear text. They omit tokens, sessions and raw
-responses. Only compare your own trusted, unedited captures. The command
+responses. Only compare your own trusted, unedited captures. Both files
+are loaded in memory without a size limit. The command
 checks file ownership, private file permissions and evidence shape, and rejects
 a symlink as the observation file. You must secure the directory yourself.
 The command cannot detect forgery by the owner, establish time order,
