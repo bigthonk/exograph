@@ -98,13 +98,60 @@ with the receipt and counts. A missing or different copy leaves coverage
 incomplete. A coordinated rewrite of the trusted ledger and copies cannot
 be detected. Only the public retry request is supported.
 
+## Review from the shared register after losing the executor
+
+Use this path when the [handoff trial](../../eval/exploration_handoff/)
+was verified and shared **before** the executor disappeared. Follow
+[Recover a retry trial](../exploration/README.md#recover-a-retry-trial-on-another-machine)
+to record the request, receipt and closure. Keep the exact result copies
+and policy links described in steps 2 and 3 below. Use the handoff's
+original attempt ID and result reference in those copies. The register
+expects a 32-digit hexadecimal attempt ID. The private importer's
+`:1` attempts cannot be published in this format. Never rewrite an ID
+or run another trial to reconstruct missing evidence.
+
+As the new reviewer, check the [workflow identity and audience](../memory-workflow/WORKFLOW.md).
+You need access to the register, Dock and each consumer. In your synced
+`$ROOT`, use the collector's `prior` entry for the chosen trial. Set
+`ref` to its `recovery.result_ref`. The register projects match its scope
+line exactly. The separate `--project` arguments select consumer vaults.
+Repeat `--for` for acting parents. The cross-project flag grants no access.
+
+```sh
+python3 -B examples/result-impact/impact.py --binary "$EXOGRAPH_BIN" \
+  --root "$ROOT" --as person:alex --register org --result "$ref" \
+  --register-project Quill --register-project Atlas --register-project Loft \
+  --allow-cross-project --project team/orders --project team/mail --project team/other
+```
+
+The reader uses the collector's two passes with a zero proposal budget.
+It needs no private state, approval or request file. Open the exact
+`verification` references for the request, evidence, receipt and closure.
+Compare the recomputed `finding` with the Dock `origin` and each copy at
+the start of a review path. Follow step 5 below for the decisions.
+Only the owner can apply a change. The read starts no trial.
+
+- A verified `1, 1, 1` refutes the duplicate in this fixture and still
+  leaves the reviews open. A manual closure without a verified receipt,
+  missing or mismatched evidence, a failed trial or inconclusive counts
+  give `incomplete` and no finding. A missing consumer copy or broken
+  bridge can leave other supported paths visible with incomplete coverage.
+- The [collection limits](../exploration/README.md#limits-of-collection)
+  apply. The reader also searches Dock and each selected consumer for
+  unresolved `src:` citations, since a deleted premise may have no incoming
+  edge. Even an unrelated broken citation or more than 100 matching lines
+  in one vault can leave coverage incomplete. A removed citation with no
+  surviving trace is undetectable. Trust the authorized register keeper
+  and a stable synced root. This cannot authenticate the original executor,
+  restore its ledger or prove that the register is exhaustive.
+
 ## From the memory workflow
 
 1. Follow the [identity and evidence checks](../memory-workflow/WORKFLOW.md).
    This example uses one vault per project. The caller must have access to
-   the original `team/dock` investigation, the private ledger **and** each
-   requested consumer vault. Authorize sharing separately. Never copy a
-   result to a wider audience without permission.
+   the original `team/dock` investigation, each requested consumer vault
+   and either the private ledger or the shared register. Authorize sharing
+   separately. Never copy a result to a wider audience without permission.
 2. In a stable, synced synthetic root, identify the same accepted result
    in each vault. [Citations resolve inside a vault](../../docs/CONTRACT.md#72-vaults).
    The example checks an exact copy in `sources/retry-REF.md` in Dock and
@@ -144,15 +191,17 @@ be detected. Only the public retry request is supported.
 
 ## Interpretation and limits
 
-- The reader resolves the latest accepted, conclusive result under the
-  investigation lock with the same snapshot and build. It uses only local
-  `status`, `read` and incoming `links` plus an outgoing withdrawal check.
-  It follows resolved whole-note `src` relations through single-observation
+- In private mode the reader resolves the latest accepted, conclusive
+  result under the investigation lock with the same snapshot and build.
+  It uses only local `status`, `read` and incoming `links` plus an outgoing
+  withdrawal check. Shared mode adds `search` and the register checks above.
+  Both follow resolved whole-note `src` relations through single-observation
   `[premise]` notes. The shortest path comes first. With `--import-request`,
   a whole-note citation to a premise among several observations leaves
   possible consumers open for review. Paths through `ambiguous_premises`
   need manual confirmation and the report is incomplete. The local
-  `--result` walk stops at that ambiguity. Keywords, mentions and
+  `--state` plus `--result` walk stops at that ambiguity. Register reads
+  use the same ambiguity warning as imports. Keywords, mentions and
   context served to a session supply no edge. As in
   [source lineage](../source-lineage/), citing a derived premise requires
   hand-authored Markdown. `note_append` accepts only primary sources.

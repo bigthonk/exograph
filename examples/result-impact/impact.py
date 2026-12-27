@@ -13,6 +13,7 @@ EXAMPLES = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(EXAMPLES / name) for name in ("investigations", "decision-sensitivity")]
 import investigate  # noqa: E402
 from what_if import Reader, lineage, why  # noqa: E402
+import register_input  # noqa: E402
 
 ORIGIN = investigate.VAULT
 MAX_PROJECTS = 8
@@ -205,11 +206,17 @@ def trace(server, args):
                        disputed=None, controls=None, withdrawals=None)
     try:
         allowed, skipped = scope(server, args)
-        finding = accepted(args)
+        if args.register is not None:
+            require(args.register in allowed)
+            finding, verification = register_input.verified(server, args)
+        else:
+            finding = accepted(args)
         today = date.today().isoformat()
         report = dict(finding=finding, reviews=[], controls=[], withdrawals=[],
                       status="incomplete" if skipped else "complete")
-        if args.import_request is not None:
+        if args.register is not None:
+            report["verification"] = verification
+        if args.import_request is not None or args.register is not None:
             report["ambiguous_premises"] = []
         report["origin"] = source(server, ORIGIN, finding)
         for vault in [ORIGIN, *sorted(set(args.project))]:
@@ -217,6 +224,8 @@ def trace(server, args):
                 require(vault in allowed)
                 root = report["origin"] if vault == ORIGIN else source(server, vault, finding)
                 dependencies(server, root, report, today)
+                if args.register is not None:
+                    register_input.check_sources(server, vault)
             except UNAVAILABLE:
                 report["status"] = "incomplete"
         require(scope(server, args) == (allowed, skipped))
@@ -248,17 +257,29 @@ def trace(server, args):
     return report
 
 
-def investigation_args(parser):
+def investigation_args(parser, *, allow_register=False):
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--state", type=Path, required=True)
+    location = parser.add_mutually_exclusive_group(required=True)
+    location.add_argument("--state", type=Path)
+    if allow_register:
+        location.add_argument("--register", metavar="VAULT", help="shared exploration register")
+        parser.add_argument("--register-project", action="append", default=[], metavar="NAME")
+        parser.add_argument("--allow-cross-project", action="store_true")
     parser.add_argument("--records", type=Path)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--result", help="accepted local result reference")
+    source.add_argument("--result", help="opaque result reference")
     source.add_argument("--import-request", type=Path, metavar="FILE",
                         help="resolve the accepted result of the public exploration request")
     parser.set_defaults(command="read")
     args = parser.parse_args()
     args.binary = args.binary.absolute()
+    if allow_register:
+        if args.register is not None:
+            if args.result is None or args.records is not None or not args.register_project:
+                parser.error("--register needs --result and --register-project and excludes --records")
+            return args
+        if args.register_project or args.allow_cross_project:
+            parser.error("register options require --register")
     if args.import_request is not None and args.records is not None:
         parser.error("--records requires --result")
     if args.result is not None and args.records is None:
@@ -267,15 +288,16 @@ def investigation_args(parser):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="parents", action="append", default=[])
     parser.add_argument("--project", action="append", required=True, metavar="VAULT")
-    args = investigation_args(parser)
+    args = investigation_args(parser, allow_register=True)
     if ORIGIN in args.project or len(args.project) > MAX_PROJECTS:
         parser.error("choose up to eight consumer vaults outside team/dock")
-    report = trace(Reader(args), args)
+    reader = register_input.RegisterReader if args.register is not None else Reader
+    report = trace(reader(args), args)
     print(json.dumps(report, sort_keys=True, indent=2))
     return int(report["status"] == "incomplete")
 
