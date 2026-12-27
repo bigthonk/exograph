@@ -1,5 +1,16 @@
-import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
-import { holdsOn, lineBody, parseLine, pointerText, textParts, type NoteView } from '../provenance';
+import type { ApiClient } from '../api/client';
+import type { Lines, NoteLoc, ObsLine, ReadResult, Session } from '../api/generated';
+import { readToken } from '../api/token';
+import {
+  buildNote,
+  holdsOn,
+  lineBody,
+  parseLine,
+  pointerText,
+  textParts,
+  type NoteView,
+} from '../provenance';
+import { wholeLines } from './useNote';
 
 export function bytes(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -105,14 +116,7 @@ function item(kind: string, body: string, line: ObsLine, number: number, id: str
   return `- **${kind}** (${provenance ?? 'no provenance'}) ${quote(body)}  \n  ${cite.join(' · ')}\n`;
 }
 
-/** Only observations of this note. No source bodies, session evidence or linked notes. */
-export function handoff(
-  note: NoteView,
-  day: string,
-  filter: string,
-  budget: number,
-  historical = false,
-) {
+function select(note: NoteView, day: string, filter: string, historical: boolean) {
   const observations = note.rows.filter((row) => row.kind === 'observation');
   const byId = new Map<string, ObsLine>();
   // A decision record can cite the question that prompted it. A correction
@@ -206,6 +210,8 @@ export function handoff(
     )
       unresolved++;
     items.push({
+      id: line.loc.line_id,
+      number,
       kind,
       rank: priorities.indexOf(kind),
       text: item(
@@ -218,7 +224,23 @@ export function handoff(
     });
   }
   items.sort((a, b) => a.rank - b.rank);
+  return { items, match, observations, visible, filtered, unresolved };
+}
 
+/** Only observations of this note. No source bodies, session evidence or linked notes. */
+export function handoff(
+  note: NoteView,
+  day: string,
+  filter: string,
+  budget: number,
+  historical = false,
+) {
+  const { items, match, observations, visible, filtered, unresolved } = select(
+    note,
+    day,
+    filter,
+    historical,
+  );
   const scope = match ? `Limited to text ${quote(filter.trim())}. ` : '';
   const heading = `# Resume ${quote(`${note.vault ?? ''}/${note.path}`)} · ${day}\n${quote(note.checksum)}\n\nThis note only. ${scope}No linked notes, source bodies or session history.\n\n`;
   const other = visible.length - filtered - items.length;
@@ -231,7 +253,8 @@ export function handoff(
   };
   let size = bytes(heading);
   const included: string[] = [];
-  for (const { kind, text } of items) {
+  const citations: Citation[] = [];
+  for (const { id, number, kind, text } of items) {
     const cost = bytes(text);
     const count = remaining.get(kind) ?? 0;
     remaining.set(kind, count - 1);
@@ -240,8 +263,131 @@ export function handoff(
       continue;
     }
     included.push(text);
+    citations.push({ id, number });
     size += cost;
   }
   const report = summary(included.length);
-  return { markdown: included.length ? heading + included.join('') + report : '', report };
+  return {
+    markdown: included.length ? heading + included.join('') + report : '',
+    report,
+    citations,
+  };
+}
+
+// Verify the reader at both ends of a potentially paged read. Never follow a
+// replacement into another note or let an answer choose the next project.
+export async function reread(api: ApiClient, viewer: Session, note: NoteView, signal: AbortSignal) {
+  const token = readToken();
+  const check = () => {
+    signal.throwIfAborted();
+    if (readToken() !== token) throw new Error('Session changed');
+  };
+  const { vault, path } = note;
+  if (!vault) throw new Error('Missing vault');
+  const access = ({ mode, caller, vaults, tools, cut }: Session) => {
+    if (cut || caller.cut || vaults.cut || !vaults.read.includes(vault) || !tools.includes('read'))
+      throw new Error('Read access unavailable');
+    return JSON.stringify([mode, caller.actor, caller.chain, caller.identity_trust, vaults.read]);
+  };
+  const expected = access(viewer);
+  const verify = async () => {
+    const current = await api.session({ signal });
+    check();
+    if (access(current) !== expected) throw new Error('Read access changed');
+  };
+  await verify();
+  const reads: ReadResult[] = [];
+  let lines: Lines | undefined;
+  do {
+    check();
+    const span = wholeLines(
+      await api.call(
+        'read',
+        { vault, note: path, verbosity: 'detailed', ...(lines && { lines }) },
+        { signal },
+      ),
+    );
+    check();
+    const { loc, next } = span;
+    const start = lines?.[0] ?? 1;
+    if (
+      !('note' in loc) ||
+      loc.vault !== vault ||
+      loc.note !== path ||
+      !loc.checksum ||
+      !span.lines ||
+      (loc.lines?.[0] ?? 1) !== start ||
+      span.cut ||
+      (span.truncated &&
+        (!next || next[0] <= start || next[0] !== (loc.lines?.[1] ?? 0) + 1 || next[0] > next[1]))
+    )
+      throw new Error('Incomplete note');
+    reads.push(span);
+    lines = span.truncated ? next : undefined;
+  } while (lines);
+  const fresh = buildNote(reads);
+  if (!fresh || !complete(fresh, reads)) throw new Error('Inconsistent note');
+  await verify();
+  return fresh;
+}
+
+interface Citation {
+  id: string;
+  number: number;
+}
+
+// Compare only the statements that fit the original budget, even after free
+// edits. A new checksum alone changes the heading, not every statement.
+function evidence(note: NoteView, day: string, historical: boolean, citations: Citation[]) {
+  const { observations, items } = select(note, day, '', historical);
+  // Identical lines share an id (contract 4.4). Prefer the exact cited line.
+  const rows = new Map(observations.map((row) => [row.number, row]));
+  const byId = new Map(observations.map((row) => [row.line.loc.line_id, row]));
+  const rendered = new Map(items.map((item) => [item.number, item.text]));
+  return citations.map(({ id, number }) => {
+    const exact = rows.get(number);
+    const row = exact?.line.loc.line_id === id ? exact : byId.get(id);
+    if (!row) return undefined;
+    if (!row.raw) throw new Error('Missing text');
+    const { loc, superseded_by, ...record } = row.line;
+    const replacements = superseded_by?.map((by) => {
+      const next = by.lines && belongs(by, note) ? rows.get(by.lines[0]) : undefined;
+      if (!next?.raw || !by.line_id || next.line.loc.line_id !== by.line_id)
+        return { by, label: 'Replacement unverified in this note.' };
+      const { valid, provenance } = next.line;
+      return {
+        label: `L${next.number} #^${by.line_id} · ${provenance ?? 'no provenance'} · ${valid?.from ?? 'undated'} · ${lineBody(next.raw)}`,
+      };
+    });
+    return {
+      statement: `L${row.number} #^${loc.line_id} · ${lineBody(row.raw)}`,
+      rendered: rendered.get(row.number),
+      record,
+      replacements,
+    };
+  });
+}
+
+export function review(
+  note: NoteView,
+  fresh: NoteView,
+  day: string,
+  historical: boolean,
+  citations: Citation[],
+) {
+  const before = evidence(note, day, historical, citations);
+  const after = evidence(fresh, day, historical, citations);
+  const changes: string[] = [];
+  for (const [index, old] of before.entries()) {
+    const now = after[index];
+    if (!old || (!now && note.checksum === fresh.checksum)) throw new Error('Missing citation');
+    if (JSON.stringify(old) === JSON.stringify(now)) continue;
+    const reason = !now
+      ? 'No longer found in this note.'
+      : now.replacements?.length
+        ? `Replacement evidence — ${now.replacements.map((r) => r.label).join(' · ')}`
+        : 'Statement or evidence changed.';
+    changes.push(`${old.statement} — ${reason}`);
+  }
+  return { key: JSON.stringify([fresh.checksum, after]), changes };
 }
