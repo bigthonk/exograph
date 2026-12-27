@@ -68,6 +68,8 @@ def capture(search, body, scan, salt=None):
 def assess(old, current, changes, search, body, scan):
     if "unknown" in (old["result"], current["result"]):
         return "incomplete"
+    if old["result"] == "miss":
+        return "no_baseline_hit"
     # A vault filter can change the returned vault list. A correction can
     # change both the links and the end of validity in a single operation.
     inputs = set(changes)
@@ -75,8 +77,6 @@ def assess(old, current, changes, search, body, scan):
         return "ambiguous"
     if "revision" in inputs:
         return "revision_changed"
-    if old["rank"] is None:
-        return "no_baseline_hit"
     if inputs == {"mode"}:
         return "mode_changed"
     if current["result"] == "miss":
@@ -112,7 +112,7 @@ def compare(before, search, body, scan):
     if old["partial_match"] != current["partial_match"]:
         changes.append("partial_match")
     assessment = assess(old, current, changes, search, body, scan)
-    if "revision" in changes and current["result"] != "unknown":
+    if "revision" in changes and current["result"] == "hit":
         # A hit at the same coordinates now belongs to a different citation.
         current = dict(current, result="different_revision", rank=None)
     return dict(before=old, now=current, changes=changes, assessment=assessment)

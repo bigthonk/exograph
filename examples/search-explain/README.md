@@ -119,10 +119,14 @@ includes future replacements. A hit can have `more` results after it.
 | `mode_changed` | Only the search mode changed. Retry the previous mode to check whether it still finds the line. |
 | `scope_excluded`, `day_excluded` | The current path, searched vaults or validity interval rules out the previous hit. |
 | `replacement` | The same line gained a replacement link and its validity now ends on or before the same requested day. A link alone is insufficient. |
-| `revision_changed` | The note checksum changed. Even an edit elsewhere in that note breaks an exact citation. A new hit at the same span gets no rank in the comparison. Omit the optional checksum pin to inspect revision changes. |
+| `revision_changed` | The note checksum changed. Even an edit elsewhere in that note breaks an exact citation. Omit the optional checksum pin to inspect revision changes. |
 | `incomplete` | At least one search stopped after ten pages with more to check and no hit. That result is unknown. |
-| `no_baseline_hit`, `unexplained`, `ambiguous` | The first search missed, the evidence doesn't explain a miss, or changed inputs prevent a single explanation. Inspect `changes`. Several changes can come from one edit. |
+| `no_baseline_hit` | The first search missed, so there is no disappearance to explain. Check `now.result` to see if it turned up later. |
+| `unexplained`, `ambiguous` | The evidence doesn't explain a miss, or changed inputs prevent a single explanation. Inspect `changes`. Several changes can come from one edit. |
 
+If the note changed, only a new hit at the same span gets
+`now.result: "different_revision"` and a null rank. A miss or unknown
+keeps its original result. The revision change still appears in `changes`.
 Only an exhausted search can establish a miss. Absence never establishes
 deletion. Incomplete tool replies, a changed read, lost access, a missing
 reference or a mismatched baseline give the same unavailable message and

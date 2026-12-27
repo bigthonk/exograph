@@ -77,6 +77,8 @@ class Snapshots(unittest.TestCase):
         day = self.run_cli("--compare", "--as-of", "2026-02-01")
         self.assertEqual(day["assessment"], "day_excluded")
         self.assertEqual(day["changes"], ["as_of"])
+        earlier = self.run_cli("--compare", "--as-of", "2025-12-31")
+        self.assertEqual(earlier["assessment"], "day_excluded")
         for flag, value in [("--path", "revisions.md"), ("--search-vault", "person/alex")]:
             scope = self.run_cli("--compare", flag, value, "--as-of", "2026-01-31")
             self.assertEqual(scope["assessment"], "scope_excluded")
@@ -139,6 +141,26 @@ class Snapshots(unittest.TestCase):
         self.sync()
         # Editing the line itself also breaks the link from revisions.md.
         self.assertEqual(self.run_cli("--compare")["assessment"], "ambiguous")
+        source.write_text(original.replace("pager alerts", "notifications"))
+        self.sync()
+        missed = self.run_cli("--compare")
+        self.assertIn("revision", missed["changes"])
+        self.assertEqual(missed["now"]["result"], "miss")
+        self.assertIsNone(missed["now"]["rank"])
+
+    def test_miss_baseline_cannot_establish_disappearance(self):
+        day = ("--as-of", "2026-02-01")
+        self.run_cli("--snapshot", *day)
+        earlier = self.run_cli("--compare", "--as-of", "2026-01-31")
+        self.assertEqual(earlier["assessment"], "no_baseline_hit")
+        self.assertEqual(earlier["now"]["result"], "hit")
+        source = self.org / "operations.md"
+        source.write_text(source.read_text().replace("Monday", "Thursday"))
+        self.sync()
+        report = self.run_cli("--compare", *day)
+        self.assertEqual(report["changes"], ["revision"])
+        self.assertEqual(report["assessment"], "no_baseline_hit")
+        self.assertEqual(report["now"]["result"], "miss")
 
     def test_no_hit_and_changed_page_size(self):
         self.run_cli("--snapshot", "--as-of", "2026-02-01")
@@ -193,6 +215,7 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(self.run_cli("--compare", "--path", "operations.md")["assessment"],
                          "same_rank")
         self.assertEqual(self.run_cli("--compare")["changes"], ["path"])
+        self.assertEqual(set(self.home.iterdir()), {self.root, self.baseline})
         error = self.run_cli("--snapshot", status=1)
         self.assertEqual(self.baseline.read_text(), original)
         self.assertEqual(self.run_cli("--snapshot", status=1, path=self.org / "copy.md"), error)
