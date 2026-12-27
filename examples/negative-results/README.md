@@ -126,7 +126,7 @@ Neither is evidence against the hypothesis. A tool error stops the command.
 ## Verify
 
 ```sh
-python3 examples/negative-results/test_results.py -v
+python3 -m unittest discover -s examples/negative-results -v
 ```
 
 The tests use temporary homes and the binary above (or `exograph` on PATH).

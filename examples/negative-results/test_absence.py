@@ -122,9 +122,11 @@ class Inspection(unittest.TestCase):
             ([dict(COVERAGE, read=[2]), NEGATIVE], "page"),
             ([dict(COVERAGE, read=[1, 1]), NEGATIVE], "page"),
             ([dict(COVERAGE, read=[True, 2]), NEGATIVE], "page"),
+            ([dict(COVERAGE, pages=True, read=[1]), NEGATIVE], "page"),
             ([dict(COVERAGE, pages=0, read=[]), NEGATIVE], "page"),
             ([COVERAGE, NEGATIVE, dict(COVERAGE, status="timeout")], "coverage"),
             ([COVERAGE, NEGATIVE, '{"at":1,"at":2}'], "invalid"),
+            ([COVERAGE, NEGATIVE, dict(EVENT, receipt="late")], "invalid"),
         ]:
             with self.subTest(rows=rows):
                 self.report(*rows)
@@ -159,7 +161,7 @@ class Inspection(unittest.TestCase):
         self.assertEqual(self.ask(REPORT, other)["status"], "unknown")
         self.report(COVERAGE, NEGATIVE)
         self.assertEqual(self.ask(REPORT, other)["status"], "unknown")
-        self.report(COVERAGE, NEGATIVE, source=other)
+        self.report(dict(COVERAGE, pages=1, read=[1]), NEGATIVE, source=other)
         answer = self.ask(REPORT, other)
         self.assertEqual(answer["status"], "supported")
         self.assertEqual([c["note"] for c in answer["citations"]],
@@ -180,10 +182,12 @@ class Inspection(unittest.TestCase):
         self.assertEqual(self.ask(private, REPORT, actor="tomas")["status"], "contradicted")
 
     def test_unfinished_read_cannot_hide_an_event(self):
-        self.report(COVERAGE, NEGATIVE, *([""] * 2000), EVENT)
-        answer = self.ask()
-        self.assertEqual(answer["status"], "unknown")
-        self.assertFalse(answer["citations"])
+        for padding in ([""] * 2000, [" " * 300000]):
+            for rows in ([*padding, EVENT], [EVENT, *padding]):
+                self.report(COVERAGE, NEGATIVE, *rows)
+                answer = self.ask()
+                self.assertEqual(answer["status"], "unknown")
+                self.assertFalse(answer["citations"])
 
     def test_timeout_and_wrong_revision(self):
         session = Mock()

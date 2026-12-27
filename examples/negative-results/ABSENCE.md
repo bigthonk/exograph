@@ -33,9 +33,9 @@ check_duplicate person:jonas
 ```
 
 The answer is `supported`. Follow the citations to the coverage on line 2
-and the explicit check on line 3. Each gives the vault, path, whole-file
-checksum and inclusive line range. Now a receipt arrives late. Its event
-time falls inside the original window.
+and the explicit check on line 3. Each gives the `vault`, path in `note`,
+whole-file `checksum` and inclusive range in `lines`. Now a receipt arrives
+late. Its event time falls inside the original window.
 
 ```sh
 printf '%s\n' '{"scope":"retry-17","finding":"duplicate","at":"2026-03-19T10:40:00Z"}' >> "$report"
@@ -51,8 +51,9 @@ the saved decision before retrying.
 
 Repeat `--source VAULT NOTE` for each required source. Use one inspection
 per Markdown file under `sources/`, headed `# Inspection`, with one JSON
-object per nonblank line as above. Use a unique scope for the trial,
-including the system, population and conditions being checked. Times are
+object per nonblank line with exactly the fields shown above.
+Use a unique scope for the trial, including the system, population and
+conditions being checked. Times are
 UTC to the second, with the start included and the end excluded.
 
 - **Supported** requires exactly one complete coverage record and one
@@ -69,8 +70,9 @@ UTC to the second, with the start included and the end excluded.
   records, mismatched checks and zero events without an explicit check.
   Missing and inaccessible sources look alike. A report that does not
   fit one complete `read` (at most 2,000 lines and the server byte limit)
-  supplies no evidence. Check the JSON `status` even on exit 0. A bad
-  invocation or failure to start a verified session stops the command.
+  supplies no evidence, even for events in the returned prefix. Check
+  the JSON `status` even on exit 0. A bad invocation or failure to start a
+  verified session stops the command.
 
 The helper trusts the supplied source list and recorded inspection. It
 cannot detect an omitted source, prove a monitor worked or establish what

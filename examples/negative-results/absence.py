@@ -12,7 +12,7 @@ from results import Session, SOURCE, Stop, unique
 
 
 def timestamp(value):
-    """Canonical UTC seconds sort in time order."""
+    """True for canonical UTC seconds, which sort in time order."""
     if not isinstance(value, str):
         return False
     try:
