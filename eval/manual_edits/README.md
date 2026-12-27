@@ -65,9 +65,10 @@ reviewer who writes the observation. The original paste remains unattributed.
 ### What the check can establish
 
 - Detailed `read` supplies contiguous plain lines. Between initial `---` and a
-  closing `---` or `...`, the scanner assumes frontmatter when the first
-  nonblank, noncomment line starts with a simple YAML key like `title:`.
-  Otherwise it checks the enclosed prose too. It skips fenced blocks,
+  closing `---` or `...`, the scanner skips individual lines for the lowercase
+  Exograph fields `title`, `type`, `author`, `derived` and `created`, even when
+  indented. It keeps prose labels such as `Note:` and `Summary:`. Custom fields
+  and wrapped values may also appear as candidates. It skips fenced blocks,
   indented code and lines starting with common
   heading, list, quote or table markers. It is a heuristic for prose and does
   not parse nested Markdown. A complete empty list means no eligible paragraphs.

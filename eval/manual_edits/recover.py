@@ -44,7 +44,11 @@ def call(args, tool, **params):
             if not isinstance(body["server"].pop("config_error", ""), str):
                 raise Stop(failure)
             for repo in body["repos"]:
-                repo.pop("sync_error", None)
+                if "sync_error" in repo:
+                    error = repo.pop("sync_error")
+                    if (not isinstance(error, dict) or not isinstance(error.get("message"), str)
+                            or not mcp.TIME.fullmatch(error.get("since", ""))):
+                        raise Stop(failure)
         if mcp.check(tool, params, True, body):
             raise Stop(failure)
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError, TypeError,
@@ -70,9 +74,12 @@ def skip_frontmatter(lines):
     for end in range(1, len(lines)):
         if lines[end].rstrip() in ("---", "..."):
             lines[end] = ""
-            first = next((s for s in lines[1:end] if s.strip() and not s.lstrip().startswith("#")), "")
-            if re.match(r"[\w.-]+:(?:\s|$)", first):
-                lines[1:end] = [""] * (end - 1)
+            # Only skip fields Exograph reads or generates. A prose label
+            # such as "Note:" must not hide the rest of the block.
+            for i in range(1, end):
+                if re.match(r"""^(['"]?)(title|type|author|derived|created)\1\s*:(?:\s|$)""",
+                            lines[i].strip()):
+                    lines[i] = ""
             break
 
 

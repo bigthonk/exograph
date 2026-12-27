@@ -120,6 +120,17 @@ class Recovery(unittest.TestCase):
             self.assertEqual(item["lines"], [3, 3])
             self.assertEqual(self.invoke("--preview", item["preview"])["draft"]["text"], PASSAGE)
 
+    def test_labeled_prose_between_dividers(self):
+        for label in ("Note", "Summary", "Title", "note"):
+            text = f"{label}: {PASSAGE}"
+            self.note.write_text(f"---\n{text}\n---\n")
+            item, = self.invoke()["passages"]
+            self.assertEqual(item["lines"], [2, 2])
+            self.assertEqual(self.invoke("--preview", item["preview"])["draft"]["text"], text)
+        self.note.write_text(f"---\n  title: CONFIDENTIAL\n{PASSAGE}\n---\n")
+        item, = self.invoke()["passages"]
+        self.assertEqual(item["lines"], [3, 3])
+
     def test_unverified_citation_and_longer_statement(self):
         other = self.vault / "other.md"
         other.write_text(f"- [fact] {PASSAGE} On Fridays only. #stated src:[[{run.SOURCE}]]\n")
@@ -186,6 +197,10 @@ class Recovery(unittest.TestCase):
                                 sync_error=dict(message="CONFIDENTIAL", since="2026-12-01T00:00:00Z"))]
         status["totals"].update(repos=1, behind=1)
         self.assertEqual(self.invoke(binary=self.stub("status", status)), self.invoke())
+        for malformed in ("CONFIDENTIAL", {"message": "CONFIDENTIAL"}, None):
+            broken = dict(status, repos=[dict(status["repos"][0], sync_error=malformed)])
+            self.assertEqual(self.invoke(binary=self.stub("status", broken), error=True),
+                             {"status": "unavailable"})
         status["server"]["config_error"] = "CONFIDENTIAL"
         self.assertEqual(self.invoke(binary=self.stub("status", status)), self.invoke())
         status["vault"]["skipped"]["unreadable"] = 1
