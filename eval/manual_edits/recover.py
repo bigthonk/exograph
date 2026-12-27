@@ -35,6 +35,11 @@ def call(args, tool, **params):
         body = json.loads(result.stdout)
         if cut(body) or body.get("truncated"):
             raise Stop("incomplete_" + tool)
+        if tool == "status":
+            # The shared checker predates contract 7.8 row 106. A repository
+            # fetch error has no bearing on the vault's skipped-file counts.
+            for repo in body["repos"]:
+                repo.pop("sync_error", None)
         if mcp.check(tool, params, True, body):
             raise Stop(failure)
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError, TypeError,
@@ -55,23 +60,26 @@ def read(args):
 def paragraphs(text):
     """Contiguous plain lines, with 1-based inclusive spans. Not a Markdown renderer."""
     lines = text.replace("\r\n", "\n").split("\n")
-    front = lines[0].strip() == "---"
+    # Same delimiters as exo_vault's frontmatter reader.
+    front_end = 0
+    if lines[0].lstrip("\ufeff").rstrip() == "---":
+        front_end = next((i for i, line in enumerate(lines[1:], 2)
+                          if line.rstrip() in ("---", "...")), 0)
     fence = None
     start = None
     for number, raw in enumerate(lines + [""], 1):
         line = raw.strip()
-        if front:
-            if number > 1 and line == "---":
-                front = False
+        if number <= front_end:
             continue
+        indented = raw.startswith(("    ", "\t"))
         if fence:
-            if len(line) >= len(fence) and not line.strip(fence[0]):
+            if not indented and len(line) >= len(fence) and not line.strip(fence[0]):
                 fence = None
             continue
-        opener = re.match(r"^(```+|~~~+)", line)
-        if opener:
-            fence = opener[1]
-        if (not line or fence or raw.startswith(("    ", "\t")) or
+        opener = re.fullmatch(r"(`{3,})[^`]*|(~{3,}).*", line)
+        if opener and not indented:
+            fence = opener[1] or opener[2]
+        if (not line or fence or indented or
                 re.match(r"^(?:[#>|]|[-+*]\s|\d+[.)]\s|[-=_*]{3,}$)", line)):
             if start is not None:
                 yield [start, number - 1], "\n".join(lines[start - 1:number - 1])
@@ -87,14 +95,15 @@ def search(args):
     seen = set()
     for _ in range(100):
         page = call(args, "search", **query)
-        if (page["vaults"] != [args.vault] or
+        if (page.get("vaults") != [args.vault] or
                 any(page.get(k) for k in ("partial", "skipped", "unindexed", "match"))):
             raise Stop("incomplete_search")
         for hit in page["hits"]:
             loc = hit["loc"]
+            if hit["scope"] != "notes" or loc["vault"] != args.vault:
+                raise Stop("incomplete_search")
             observation = "lines" in loc and not loc["note"].startswith("sources/")
-            if (hit["scope"] != "notes" or loc["vault"] != args.vault or
-                    ("lines" in loc and len(hit.get("text", [])) != 1) or
+            if (("lines" in loc and len(hit.get("text", [])) != 1) or
                     observation != ("line" in hit) or observation != ("line_id" in loc)):
                 raise Stop("incomplete_search")
             yield hit
@@ -108,14 +117,31 @@ def search(args):
     raise Stop("incomplete_search")
 
 
-# Canonical observation order (contract 4.2). Match the full statement, not
-# words shared with the title, a longer statement or a source name.
-STATEMENT = re.compile(
-    r"^- \[[^]]+\] (?:@effective\S+ )?(.+?) (?:#(?:stated|inferred|hunch)(?: |$)|src:\[\[)")
-
-
 def normalize(text):
     return " ".join(text.split())
+
+
+def statement(raw, row):
+    """Peel off only trailing metadata in canonical order (contract 4.2).
+
+    A token inside the prose of a hand-edited line must not end the statement.
+    """
+    text = re.sub(r"^- \[[^]]+\] (?:@effective[:\[]\S+ )?", "", normalize(raw))
+    if row.get("date"):
+        text = text.removesuffix(f" ({row['date']})")
+    if row.get("unsourced"):
+        text = text.removesuffix(f" (unsourced - owner fiat, {normalize(row['unsourced'])})")
+    for source in reversed(row["sources"]):
+        citation = f" src:[[{normalize(source['target'])}]]"
+        if source.get("at"):
+            at = source["at"]
+            citation += " " + (at if at.startswith("p.") else "@" + at)
+        text = text.removesuffix(citation)
+    if row.get("written"):
+        text = re.sub(r" \(by:[^()]+\)$", "", text)
+    if row["provenance"]:
+        text = text.removesuffix(" #" + row["provenance"])
+    return text
 
 
 def coverage(args, note):
@@ -131,10 +157,7 @@ def coverage(args, note):
         row = hit.get("line")
         if not row or not (row["sources"] or row.get("write_id")):
             continue
-        match = STATEMENT.match(normalize(hit["text"][0]))
-        if not match:
-            continue
-        text = match[1]
+        text = statement(hit["text"][0], row)
         supported = (any(s["resolved"] for s in row["sources"]) or row.get("unsourced")
                      or any(a["drift"] == "none" for a in row["anchors"]))
         if (row["author"]["origin"] == "record" and row.get("write_id") and

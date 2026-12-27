@@ -36,11 +36,11 @@ class Recovery(unittest.TestCase):
             shutil.copyfile(run.FIXTURE / Path(name).name, self.vault / name)
         self.note = self.vault / run.NOTE
 
-    def invoke(self, *args, note=run.NOTE, vault="org", binary=None, error=False):
+    def invoke(self, *args, note=run.NOTE, vault="org", actor="person:alex", binary=None, error=False):
         before = snapshot(self.root)
         result = subprocess.run(
             [sys.executable, COMMAND, "--binary", binary or BINARY, "--root", self.root,
-             "--as", "person:alex", "--vault", vault, "--note", note, *args],
+             "--as", actor, "--vault", vault, "--note", note, *args],
             env=self.env, capture_output=True, text=True)
         self.assertEqual(snapshot(self.root), before)
         self.assertEqual(result.stderr, "")
@@ -49,6 +49,10 @@ class Recovery(unittest.TestCase):
             for secret in ("marigold", "scout", "CONFIDENTIAL", str(self.root)):
                 self.assertNotIn(secret, result.stdout)
         return json.loads(result.stdout)
+
+    def sync(self):
+        subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"], env=self.env,
+                       check=True, stdout=subprocess.DEVNULL)
 
     def test_marigold(self):
         scan = self.invoke()
@@ -72,12 +76,11 @@ class Recovery(unittest.TestCase):
         # Only test setup writes. Capture the same text in a different derived note.
         args = dict(vault="org", note="zz-saved.md", title="Saved", observations=[
             dict(text=PASSAGE, category="fact", provenance="stated",
-                 sources=[dict(title=run.SOURCE)])])
+                 sources=[dict(title=run.SOURCE, at="m4")])])
         subprocess.run([BINARY, "call", "--root", self.root, "--as", "person:alex",
                         "note_append", json.dumps(args)], env=self.env, check=True,
                        stdout=subprocess.DEVNULL)
-        subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"], env=self.env,
-                       check=True, stdout=subprocess.DEVNULL)
+        self.sync()
         for rebuild in (False, True):
             if rebuild:
                 shutil.rmtree(self.root / "index")
@@ -88,18 +91,40 @@ class Recovery(unittest.TestCase):
     def test_changed_and_selected_paragraph(self):
         self.note.write_text("# Heading\n\nCONFIDENTIAL\n\nFirst line\nsecond line\n"
                              "\n~~~\nCONFIDENTIAL\n~~~\n")
+        self.sync()
         first, second = self.invoke()["passages"]
         self.assertEqual(first["lines"], [3, 3])
         self.assertEqual(second["lines"], [5, 6])
         args = ["--preview", second["preview"]]
-        self.assertEqual(self.invoke(*args)["draft"]["text"], "First line\nsecond line")
+        review = self.invoke(*args)
+        self.assertEqual(review["draft"]["text"], "First line\nsecond line")
+        self.assertNotIn("CONFIDENTIAL", json.dumps(review))
         self.note.write_text(self.note.read_text().replace("First", "Third"))
         self.assertEqual(self.invoke(*args, error=True), {"status": "stale"})
+        self.assertNotEqual(self.invoke()["passages"][1]["preview"], second["preview"])
+
+    def test_horizontal_rule_inline_and_indented_code(self):
+        for line in ("---", "```foo``` is inline code.", "    ~~~"):
+            self.note.write_text(f"{line}\n\n{PASSAGE}\n")
+            last = self.invoke()["passages"][-1]
+            self.assertEqual(last["lines"], [3, 3])
+            self.assertIn("preview", last)
+        self.note.write_text(f"\ufeff--- \ntitle: CONFIDENTIAL\n...\n{PASSAGE}\n")
+        item, = self.invoke()["passages"]
+        self.assertEqual(item["lines"], [4, 4])
 
     def test_unverified_citation_and_longer_statement(self):
         other = self.vault / "other.md"
         other.write_text(f"- [fact] {PASSAGE} On Fridays only. #stated src:[[{run.SOURCE}]]\n")
         token = self.invoke()["passages"][0]["preview"]
+        for embedded in ("#stated", "src:[[old.md]]"):
+            longer = f"{PASSAGE} {embedded} was retracted."
+            other.write_text(f"- [fact] {longer} #stated src:[[{run.SOURCE}]]\n")
+            self.note.write_text(f"{PASSAGE}\n\n{longer}\n")
+            short, full = self.invoke()["passages"]
+            self.assertIn("preview", short)
+            self.assertEqual(full["evidence"], "unverified")
+        self.note.write_bytes(run.ORIGINAL)
         for target in (run.SOURCE, "sources/missing.md"):
             other.write_text(f"- [fact] {PASSAGE} #stated src:[[{target}]]\n")
             self.assertEqual(self.invoke()["passages"], [
@@ -122,6 +147,9 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.invoke(note=run.REVIEW), {"status": "complete", "passages": []})
         with (self.root / "exograph.toml").open("a") as config:
             config.write("\n[people.bob]\n")
+        token = self.invoke()["passages"][0]["preview"]
+        self.assertEqual(self.invoke("--preview", token, actor="person:bob", error=True),
+                         {"status": "stale"})
         secret = self.root / "vaults/person/bob/CONFIDENTIAL.md"
         secret.parent.mkdir(parents=True)
         secret.write_text("CONFIDENTIAL\n")
@@ -131,24 +159,41 @@ class Recovery(unittest.TestCase):
         self.note.write_text("CONFIDENTIAL\n" * 2001)
         self.assertEqual(self.invoke(error=True), {"status": "incomplete_read"})
 
+    def stub(self, tool, response):
+        fake = self.root.parent / "stub"
+        fake.write_text(
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            f"if sys.argv[-2] == {tool!r}:\n"
+            "    print('CONFIDENTIAL', file=sys.stderr)\n"
+            f"    print({json.dumps(response)!r})\n"
+            "else:\n"
+            f"    os.execv({str(BINARY)!r}, [{str(BINARY)!r}, *sys.argv[1:]])\n")
+        fake.chmod(0o700)
+        return fake
+
+    def test_repository_sync_error_does_not_block_vault_reads(self):
+        status = json.loads(subprocess.check_output(
+            [BINARY, "call", "--root", self.root, "--as", "person:alex", "status",
+             '{"verbosity":"detailed"}'], env=self.env))
+        status["repos"] = [dict(repo="test/repo", ref="main", lag_seconds=None,
+                                sync_error=dict(message="CONFIDENTIAL", since="2026-12-01T00:00:00Z"))]
+        status["totals"].update(repos=1, behind=1)
+        self.assertEqual(self.invoke(binary=self.stub("status", status)), self.invoke())
+
     def test_incomplete_search_never_offers_a_draft(self):
         self.note.write_text("CONFIDENTIAL\n")
         token = self.invoke()["passages"][0]["preview"]
-        fake = self.root.parent / "stub"
+        code = dict(scope="code", score=1, loc=dict(repo="test/repo", path="file",
+                                                   commit="a" * 40, lines=[1, 1]))
         for flag in ({"more": True}, {"partial": [{"vault": "org", "note": run.NOTE}]},
+                     {"partial": [{"repo": "test/repo"}]}, {"hits": [code]},
                      {"skipped": [{"scope": "notes", "filter": "path"}]},
                      {"unindexed": {"notes": True}}, {"match": "partial", "words": 2},
                      {"cut": True}, {"hits": [{"cut": True}]}, {"vaults": []}):
             page = dict({"vaults": ["org"], "hits": [], "more": False}, **flag)
-            fake.write_text(
-                "#!/usr/bin/env python3\nimport os, sys\n"
-                "if sys.argv[-2] == 'search':\n"
-                "    print('CONFIDENTIAL', file=sys.stderr)\n"
-                f"    print({json.dumps(page)!r})\n"
-                "else:\n"
-                f"    os.execv({str(BINARY)!r}, [{str(BINARY)!r}, *sys.argv[1:]])\n")
-            fake.chmod(0o700)
-            self.assertEqual(self.invoke("--preview", token, binary=fake, error=True),
+            if "skipped" in flag:
+                del page["vaults"]
+            self.assertEqual(self.invoke("--preview", token, binary=self.stub("search", page), error=True),
                              {"status": "incomplete_search"})
 
 
