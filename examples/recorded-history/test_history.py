@@ -596,6 +596,49 @@ class History(unittest.TestCase):
         closed, = self.compare()["change"]["lost"]
         self.assertEqual(closed["review"], "no_linked_action")
 
+    def test_invalid_withdrawal_cannot_establish_expiry(self):
+        _, yes = self.approve(end="")
+        self.choice("supersedes", "Withdraw " + yes, written=DAY, span=f"@effective[{DAY},{DAY}) ")
+        result = self.compare()
+        self.assertEqual(result["after"]["reason"], "incomplete")
+        self.assertEqual(result["change"], {"state": "unknown", "lost": []})
+
+    def test_objections_to_approval_and_withdrawal_remain_visible(self):
+        _, yes = self.approve(end="")
+        original = self.note.read_text()
+        self.choice("contradiction", "Never approved " + yes)
+        before = self.compare()["before"]
+        self.assertEqual(before["state"], "disputed")
+        self.assertTrue(any("Never approved" in line["quote"] for line in before["current"]))
+        self.note.write_text(original)
+        withdrawal = self.choice("supersedes", "Withdraw " + yes, written=DAY, span=f"@effective:{DAY} ")
+        self.choice("contradiction", "Still approved " + withdrawal, written=DAY, span=f"@effective:{DAY} ")
+        result = self.compare()
+        self.assertEqual(result["after"]["state"], "disputed")
+        self.assertTrue(any("Still approved" in line["quote"] for line in result["after"]["current"]))
+        self.assertIsNone(result["change"]["lost"][0]["restored"])
+
+    def test_step_completion_cannot_hide_an_unstamped_decision_target(self):
+        guess, _ = self.approve()
+        row = "- [decision] Extra cap #stated (2026-02-10)"
+        self.add(row)
+        step = self.choice("next", "Check refund limit " + guess)
+        self.choice("supersedes", f"Done refund limit {step} [[Harbor refunds#^{history.resolver.line_id(row)}]]")
+        result = self.compare()
+        self.assertEqual(result["before"]["reason"], "missing_write_day")
+        self.assertEqual(result["change"]["state"], "unknown")
+
+    def test_completion_of_an_unstamped_step_is_still_only_about_the_step(self):
+        guess, _ = self.approve()
+        row = f"- [next] Check refund limit {guess} #stated (2026-02-13)"
+        self.add(row)
+        self.choice("supersedes", f"Done refund limit [[Harbor refunds#^{history.resolver.line_id(row)}]]")
+        result = self.compare()
+        self.assertEqual(result["before"]["state"], "current")
+        self.assertEqual(result["after"]["state"], "current")
+        self.assertEqual(result["change"]["state"], "support_lost")
+        self.assertEqual(result["change"]["lost"][0]["review"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()

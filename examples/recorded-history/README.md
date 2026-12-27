@@ -92,6 +92,8 @@ endorsed by a human. An unsupported replacement can still point back to a
 single predecessor. A stated `[endorsed]` line counts only with a human
 author and only while it applies. A withdrawal must point at that approval.
 If the withdrawal also replaces a choice, it remains in the decision history.
+An objection to an approval or withdrawal can leave the choice disputed.
+An empty or reversed withdrawal range makes the answer incomplete.
 When more than one supported choice survives, the result is disputed.
 The command cannot infer a withdrawal, a dependency or completion from prose.
 Use a query specific to the decision. Without `--compare-effective`, the

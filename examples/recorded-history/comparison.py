@@ -4,14 +4,17 @@ from dataclasses import dataclass, field
 import current_answer as resolver
 
 
-def dependencies(related, categories):
-    """Find lines that concern only these categories, including reviews of reviews."""
-    found = {key for key, line in related.items() if line.obs["category"] in categories}
+def dependencies(related, roots, *, steps=False):
+    """Classify a review as ancillary only when all its targets are known."""
+    found = set(roots)
     while True:
         previous = len(found)
         for key, line in related.items():
-            links = line.replaces + line.endorses + line.contradicts
-            if links and all(resolver.key_of(loc) in found for loc in links):
+            links = line.replaces
+            if steps:
+                links = links + line.endorses + line.contradicts
+            if (links and all(p["resolved"] for p in line.obs["pointers"])
+                    and all(resolver.key_of(loc) in found for loc in links)):
                 found.add(key)
         if len(found) == previous:
             return found
@@ -19,6 +22,12 @@ def dependencies(related, categories):
 
 class Choices(resolver.Answer):
     """Only a supported replacement displaces a choice in the comparison."""
+
+    def __init__(self, *args, step_keys=()):
+        # Keep only the classification when blanking an unstamped step would
+        # otherwise turn its completion into a possible decision.
+        self.step_keys = set(step_keys)
+        super().__init__(*args)
 
     def replacements(self, line):
         return [other for other in super().replacements(line) if self.confirmed(other)]
@@ -33,12 +42,17 @@ class Choices(resolver.Answer):
     def related(self, seeds):
         related = super().related(seeds)
         # Even a step matching the search belongs to the action check alone.
-        self.step_keys = dependencies(related, {"next"})
-        # A withdrawal that also sets a new limit remains a candidate.
-        reviews = dependencies(related, {"next", "endorsed"})
+        steps = {key for key, line in related.items() if line.obs["category"] == "next"}
+        self.step_keys = dependencies(related, self.step_keys | steps, steps=True)
+        # Validate withdrawal dates before filtering pure withdrawals out
+        # of the choices. Objections and mixed replacements stay visible.
+        approvals = {key for key, line in related.items() if line.obs["category"] == "endorsed"}
+        roots = self.step_keys | approvals
+        withdrawals = dependencies(related, roots) - roots
+        if any(self.never_held(related[key]) for key in withdrawals):
+            self.reader.full = True
         return {key: line for key, line in related.items()
-                if key not in self.step_keys
-                and (key not in reviews or line.obs["category"] == "endorsed")}
+                if key not in self.step_keys and key not in withdrawals}
 
     def rivals(self):
         # A second inferred replacement can match the same words as an approved

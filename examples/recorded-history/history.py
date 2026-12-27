@@ -2,6 +2,7 @@
 """Compare today's evidence with surviving observations stamped through a given day."""
 import argparse
 from datetime import date
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -156,6 +157,8 @@ def recorded_at(args, scratch, settings, files, full, policy, before=None):
     current, answer = resolve(full, args, policy=policy)
     missing = any(stamp(line.obs) is None for line in decision_lines(answer, answer.seeds))
     projected, unstamped, targets, gap, steps = project(full, args, files)
+    if isinstance(answer, Choices):
+        policy = partial(Choices, step_keys=answer.step_keys)
     with serving(args, scratch, settings, projected) as client:
         recorded, past = resolve(client, args, historical=True, policy=policy)
         for line in decision_lines(past, past.reader.lines.values()):
