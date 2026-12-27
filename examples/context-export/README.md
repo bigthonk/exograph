@@ -293,13 +293,21 @@ If the revision changes between pages on the first pass, the command discards
 that read and starts it over once. A failed restart or incomplete final pass
 leaves every checked ID unknown.
 
-The check keeps one in-memory result and evidence digest per relevant position
-per pass. It compares the exact approved claims, source and pointer metadata,
-code anchors and compared heads, and visible replacements. Both passes must
-confirm the same support. An unrelated edit can change the note checksum
-without invalidating a claim. The output uses the original IDs in copy order.
-It includes every requested ID and any previously verified item that no longer
-verifies.
+Each pass keeps an in-memory result and up to two evidence digests per
+relevant position, for the original and reply. It compares the exact approved
+claims, source and pointer metadata, code anchors and compared heads when
+available, and visible replacements. Both passes must confirm the same support.
+An unrelated edit between complete passes can change the note checksum
+without invalidating a claim.
+
+For a multi-page final pass the command also keeps each page's read arguments,
+location and text digest in memory, up to the existing 2,000-page limit.
+After reaching the end it reopens each page supporting a positive result once
+under the same scope. A changed observation leaves the affected positions
+unknown. An inaccessible page or a changed note revision at this stage
+leaves all checked positions unknown, even for an unrelated edit.
+The output uses the original IDs in copy order. It includes every requested ID
+and any previously verified item that no longer verifies.
 
 | Result | Meaning |
 |---|---|
@@ -494,8 +502,9 @@ one request, changes the decision and approves a new pair separately.
 It checks the new pair before and after restoring access. The recipient also
 rechecks a repair after restoring a source, adding a competing correction and
 losing a separate reference, and rejects another sender. On a two-page note
-the test changes a source, appends another correction or unrelated prose,
-and revokes access during the final pass. An offline check changes the code
+the test removes a source during either walk, appends another correction or
+unrelated prose, and revokes access during the final checks. Offline checks
+replay source loss and a revision change between pages and change the code
 head between passes while both report no drift. Offline tests also try
 forgeries, a second invitation, a different packet and repeated returns.
 
