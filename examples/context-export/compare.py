@@ -25,17 +25,26 @@ class Withheld(ce.ExportError):
     """The first read found no note in this scope. It might not exist."""
 
 
+class RevisionChanged(ce.ExportError):
+    """A continuation page belongs to another revision of the selected note."""
+
+
+class UnrelatedReply(ValueError):
+    """The scoped read contradicts the reply's claimed lineage."""
+
+
 class LocalRead:
     """One-shot read. Starting a stdio server would also start its indexer and event log."""
 
-    def __init__(self, args):
+    def __init__(self, args, *, record_pages=False):
+        self.pages = [] if record_pages else None
         self.replay = ce.Replay(ce.RESPONSES) if args.replay else None
         self.who = self.replay.who if self.replay else " > ".join([*args.chain, args.who])
         self.command = [args.binary, "call", "--root", args.root, "--as", args.who]
         for identity in args.chain:
             self.command += ["--for", identity]
 
-    def call(self, tool, args):
+    def page(self, tool, args):
         if tool != "read":
             raise ValueError("only read is supported")
         if self.replay:
@@ -48,18 +57,57 @@ class LocalRead:
             if "lines" not in args and body.get("error", {}).get("code") == "not_found":
                 raise Withheld
             raise ValueError
+        return body
+
+    def call(self, tool, args):
+        body = self.page(tool, args)
         if ce.is_cut(body):
             return True, body  # read_note retries from the beginning with smaller pages.
         if not isinstance(body.get("lines"), list) or type(body["truncated"]) is not bool:
             raise ValueError
         # Detailed reads give the exact note bytes in contiguous pages. Lost
         # pages or a lossy UTF-8 decode could otherwise look like a withdrawal.
+        loc = body["loc"]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", loc["checksum"]):
+            raise ValueError
         if "lines" not in args:
             self.checksum = hashlib.sha256()
-        self.checksum.update(body["text"].encode())
-        if not body["truncated"] and body["loc"]["checksum"] != "sha256:" + self.checksum.hexdigest():
+            self.revision = loc["checksum"]
+            if self.pages is not None:
+                self.pages.clear()
+        elif loc["note"] != args["note"] or loc["vault"] != args["vault"]:
             raise ValueError
+        elif loc["checksum"] != self.revision:
+            raise RevisionChanged
+        self.checksum.update(body["text"].encode())
+        if not body["truncated"] and self.revision != "sha256:" + self.checksum.hexdigest():
+            raise ValueError
+        # A single-page answer already rechecks every position at once.
+        if self.pages is not None and (body["truncated"] or self.pages):
+            self.pages.append((args, loc, body["truncated"], ce.digest(body["text"].encode())))
         return True, body
+
+    def changed_lines(self, observed):
+        """Reopen only pages supporting positive results after a paged walk."""
+        changed = set()
+        unseen = set(observed)
+        for args, loc, truncated, digest in self.pages or ():
+            start, end = loc["lines"]
+            expected = {n: obs for n, obs in observed.items() if start <= n <= end}
+            if not expected:
+                continue
+            unseen.difference_update(expected)
+            page = self.page("read", args)
+            if (ce.is_cut(page) or page["loc"] != loc or page["truncated"] is not truncated
+                    or not isinstance(page["lines"], list)
+                    or ce.digest(page["text"].encode()) != digest):
+                raise ValueError
+            for obs in page["lines"]:
+                number = obs["loc"]["lines"][0]
+                if number in observed and expected.pop(number, None) != observation_digest(obs):
+                    changed.add(number)
+            changed.update(expected)
+        return changed | unseen
 
 
 def read_file(path, limit):
@@ -262,7 +310,7 @@ def repair_status(item, pair, current, selection):
     original, = old
     line, = revised
     if line is not original and (len(line.obs["pointers"]) != 1 or selection.replaces(line) != old):
-        raise ValueError
+        raise UnrelatedReply
     if state in ("replaced", "withdrawn", "outdated"):
         return "newly_changed"
     if state != "verified":
@@ -277,14 +325,70 @@ def repair_status(item, pair, current, selection):
     return "addressed"
 
 
-def repair_report(data, entries, baseline, pairs, results, current, selection):
-    rows = {}
+def observation_digest(obs, note=None):
+    """Compare exact page observations, or just support across whole-note revisions."""
+    if note is None:
+        fields = dict(obs)
+    else:
+        # The approved hash already pins the words. An unrelated edit may
+        # move the line or its local successors and change the note checksum.
+        fields = {"sources": obs["sources"], "pointers": obs["pointers"], "unsourced": obs.get("unsourced")}
+        fields["superseded_by"] = [loc["line_id"] if note.holds(loc) else loc
+                                   for loc in obs.get("superseded_by") or []]
+        fields["anchors"] = [{k: v for k, v in anchor.items() if k != "line"}
+                             for anchor in obs["anchors"]]
+    for key in ("sources", "pointers", "anchors", "superseded_by"):
+        if isinstance(fields.get(key), list):
+            fields[key] = sorted(fields[key], key=lambda ref: json.dumps(ref, sort_keys=True))
+    return ce.digest(json.dumps(fields, sort_keys=True).encode())
+
+
+def repair_snapshot(args, data, entries, baseline, pairs, client):
+    """Keep a verdict and at most two support digests per relevant packet position."""
+    results, current, selection = compare(args, data, client)
+    rows, observed, positions = {}, {}, {}
     for entry, before, item, now in zip(entries, baseline, data["items"], results):
+        if before == "-":
+            continue
+        claims = [item]
         if before == "r":
-            rows[entry] = (repair_status(item, pairs[entry], current, selection)
-                           if selection and entry in pairs else "still_unknown")
-        elif before == "v" and now != "verified":
-            rows[entry] = "newly_changed" if selection and now != "unverifiable" else "still_unknown"
+            state = "still_unknown"
+            if entry in pairs:
+                state = repair_status(item, pairs[entry], current, selection)
+                claims.extend(pairs[entry]["items"])
+        elif now == "verified":
+            state = "verified"
+        else:
+            state = "still_unknown" if now == "unverifiable" else "newly_changed"
+        support = None
+        if state in ("verified", "addressed"):
+            lines = [current[claim["hash"]][0] for claim in claims]
+            support = [observation_digest(line.obs, selection.note) for line in lines]
+            if client.pages:
+                observed.update((line.number, observation_digest(line.obs)) for line in lines)
+                positions[entry] = {line.number for line in lines}
+        rows[entry] = state, support
+    changed = client.changed_lines(observed)
+    for entry, numbers in positions.items():
+        if changed & numbers:
+            rows[entry] = "still_unknown", None
+    return rows
+
+
+def repair_report(args, data, entries, baseline, pairs, client):
+    try:
+        initial = repair_snapshot(args, data, entries, baseline, pairs, client)
+    except RevisionChanged:
+        # Never stitch revisions together. Allow one restart of the initial
+        # walk only. A failed final check cannot fall back to earlier answers.
+        initial = repair_snapshot(args, data, entries, baseline, pairs, client)
+    final = repair_snapshot(args, data, entries, baseline, pairs, LocalRead(args, record_pages=True))
+    rows = {}
+    for entry, (state, support) in final.items():
+        if support is not None and initial[entry] != (state, support):
+            state = "still_unknown"
+        if state != "verified":
+            rows[entry] = state
     for entry, state in rows.items():
         print(entry, state)
     return 2 if "still_unknown" in rows.values() else int("newly_changed" in rows.values())
@@ -352,6 +456,8 @@ def main(argv=None):
             return 2
     try:
         client = LocalRead(args)
+        if args.recheck:
+            return repair_report(args, data, entries, baseline, pairs, client)
         results, current, selection = compare(args, data, client)
         if args.resolve:
             print("Local only. Nothing sent. The recipient must check each new pair afresh.")
@@ -366,23 +472,23 @@ def main(argv=None):
                     print("No safe single-item preview. Review locally.")
                     complete = False
             return 0 if complete else 2
+    except UnrelatedReply:
+        print("Packet unverifiable")
+        return 2
     except Withheld:
-        current = selection = None
         results = ["withheld" if args.recipient else "unverifiable"] * len(data["items"])
     except (ce.ExportError, OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError,
             AttributeError, RecursionError):
         # Never include diagnostics from a scoped read in either report.
-        current = selection = None
         results = ["unverifiable"] * len(data["items"])
     if args.resolve:
         print("Cannot verify locally")
         return 2
     if args.recheck:
-        try:
-            return repair_report(data, entries, baseline, pairs, results, current, selection)
-        except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
-            print("Packet unverifiable")
-            return 2
+        for entry, before in zip(entries, baseline):
+            if before != "-":
+                print(entry, "still_unknown")
+        return 2
     if args.recipient:
         return recipient_report(args, results, entries, key)
     for item, result in zip(data["items"], results):

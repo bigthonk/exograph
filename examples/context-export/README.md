@@ -286,15 +286,33 @@ python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as pe
   --recheck request.txt --reply revised.md revised.md.revisions.json "$NEW" "$TAG"
 ```
 
-This writes and sends nothing. Each run checks the pairs against one fresh
-detailed read of your chosen note, including its pages. The output uses the
-original IDs in copy order. It includes every requested ID and any previously
-verified item that no longer verifies.
+This writes and sends nothing. The command checks the pairs twice, each time
+reading your chosen note in full under your original scope. Each pass checks
+the note revision across pages and verifies its checksum against the text.
+If the revision changes between pages on the first pass, the command discards
+that read and starts it over once. A failed restart or incomplete final pass
+leaves every checked ID unknown.
+
+Each pass keeps an in-memory result and up to two evidence digests per
+relevant position, for the original and reply. It compares the exact approved
+claims, source and pointer metadata, code anchors and compared heads when
+available, and visible replacements. Both passes must confirm the same support.
+An unrelated edit between complete passes can change the note checksum
+without invalidating a claim.
+
+For a multi-page final pass the command also keeps each page's read arguments,
+location and text digest in memory, up to the existing 2,000-page limit.
+After reaching the end it reopens each page supporting a positive result once
+under the same scope. A changed observation leaves the affected positions
+unknown. An inaccessible page or a changed note revision at this stage
+leaves all checked positions unknown, even for an unrelated edit.
+The output uses the original IDs in copy order. It includes every requested ID
+and any previously verified item that no longer verifies.
 
 | Result | Meaning |
 |---|---|
 | `addressed` | The same claim or its unique direct stated correction verifies now. A correction must retain the original source targets and positions and code anchors. The original line's own pointers must still resolve. |
-| `still_unknown` | Confirmation is missing. Examples include a missing reply, a local note without the correction, a dropped or substituted citation, ambiguous lineage, a failed read or loss of note access. |
+| `still_unknown` | Confirmation is missing. Examples include a missing reply, a local note without the correction, a dropped or substituted citation, ambiguous lineage, a change of supporting revision between checks, a failed read or loss of note access. |
 | `newly_changed` | A reply line is present but already outdated, or a previously verified item has changed or lost confirmation, including a source that no longer resolves. This describes the check, without diagnosing access or asserting the claim is false. |
 
 Exit 0 means all reported items are addressed. Exit 1 signals changes with
@@ -306,6 +324,15 @@ Check different supporting material manually. The check cannot establish
 what a source says, whether a rewrite means the same thing or which revision
 is newer. In the offline example, the rehearsal verifies by itself but leaves
 the load test's source out, so the repair stays `still_unknown`.
+
+For example, a second stated correction replacing the reply during the first
+pass can leave that ID `newly_changed` while a separate repair stays
+`addressed`. Run the same command again once changes settle. It needs no
+invitation and makes no new request. A new exchange requires a fresh invitation.
+The reads are separate calls. A change after the final read of a reference
+can still escape detection. The check never follows links. A source whose
+contents change while its name still resolves has no visible content revision
+in this note's metadata.
 
 `--retain` creates a private `received-*` file under `~/.context-export/`.
 It records which positions were requested or verified and a key derived
@@ -474,7 +501,11 @@ The repair test takes access away between checks, removes a source, exchanges
 one request, changes the decision and approves a new pair separately.
 It checks the new pair before and after restoring access. The recipient also
 rechecks a repair after restoring a source, adding a competing correction and
-losing a separate reference, and rejects another sender. Offline tests try
+losing a separate reference, and rejects another sender. On a two-page note
+the test removes a source during either walk, appends another correction or
+unrelated prose, and revokes access during the final checks. Offline checks
+replay source loss and a revision change between pages and change the code
+head between passes while both report no drift. Offline tests also try
 forgeries, a second invitation, a different packet and repeated returns.
 
 The tests find what a copy must hold in the fixture's files, by counting lines and

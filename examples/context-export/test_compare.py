@@ -1,5 +1,6 @@
 """Offline checks plus a round trip with EXOGRAPH set to the portable binary."""
 
+from functools import partial
 import hashlib
 import io
 import json
@@ -266,7 +267,7 @@ class Packet(unittest.TestCase):
         Path(reply[1]).write_text("private")
         self.assertEqual(self.recheck(approved, request, *reply), invalid)
 
-    def test_two_bound_replies_verify_after_their_start_dates(self):
+    def two_replies(self, position):
         approved = self.approved()
         invite = self.invite(approved)
         sender = self.home, self.copy, self.manifest
@@ -278,7 +279,7 @@ class Packet(unittest.TestCase):
         early = "2026-11-01"
         ids = self.report(approved, ["missing_confirmation"] * 7, day=early, code=2)
         request = self.home / "request"
-        self.recipient(approved, "--exchange", invite, "--refresh", ids[0], "--refresh", ids[5],
+        self.recipient(approved, "--exchange", invite, "--refresh", ids[position], "--refresh", ids[5],
                        "--retain", "--out", request, answer="export\n", day=early)
         self.home, self.copy, self.manifest = sender
         out = self.resolve(approved, invite, shutil.copy(request, self.home))
@@ -287,11 +288,100 @@ class Packet(unittest.TestCase):
         two = self.export_preview(second, "Tern", "two.md")
         self.home, self.copy, self.manifest = receiver
         replies = self.reply(second, *two) + self.reply(first, *one)
+        return approved, request, replies, ids
+
+    def test_two_bound_replies_verify_after_their_start_dates(self):
+        approved, request, replies, ids = self.two_replies(0)
         self.assertEqual(self.recheck(approved, request, *replies, code=0),
                          ids[0] + " addressed\n" + ids[5] + " addressed\n")
         receipt, = (self.home / ".context-export").iterdir()
         receipt.write_bytes(receipt.read_bytes().replace(b"r", b"v", 1))
         self.assertEqual(self.recheck(approved, request, *replies), "Packet unverifiable\n")
+
+    def replay_recheck(self, approved, request, replies, code):
+        argv = ["--replay", "--on", DAY, "Tern", "--copy", self.copy, "--manifest", self.manifest,
+                "--approved", approved, "--recipient", "--recheck", request, *replies]
+        with mock.patch.dict(os.environ, HOME=str(self.home)), \
+                mock.patch("sys.stdout", io.StringIO()) as out, \
+                mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(compare.main(list(map(str, argv))), code)
+        self.assertEqual(err.getvalue(), "")
+        return out.getvalue()
+
+    def test_recheck_loses_a_source_between_recorded_pages(self):
+        approved, request, replies, ids = self.two_replies(0)
+        read = ce.Replay.call
+        removed = False
+
+        def interleave(client, tool, args):
+            nonlocal removed
+            ok, page = read(client, tool, args)
+            # L15 cites the source. Lose it as the reader moves on to L16.
+            if page["loc"]["lines"][0] == 16:
+                removed = True
+            if removed:
+                for obs in page["lines"]:
+                    for source in obs["sources"]:
+                        if source["target"] == "Tern kickoff":
+                            source["resolved"] = False
+            return ok, page
+
+        with mock.patch.object(ce, "read_note", partial(ce.read_note, page=5)), \
+                mock.patch.object(ce.Replay, "call", interleave):
+            result = self.replay_recheck(approved, request, replies, 2)
+        self.assertEqual(result, f"{ids[0]} addressed\n{ids[5]} still_unknown\n")
+
+    def test_recheck_restarts_a_mixed_revision_once(self):
+        approved, request, replies, ids = self.two_replies(0)
+        read = ce.Replay.call
+        _, whole = ce.Replay(ce.RESPONSES).call("read", {
+            "note": "Tern", "verbosity": "detailed", "max_lines": ce.PAGE})
+        earlier = ce.digest(whole["text"].replace("ringing kit", "tools").encode())
+        self.assertNotEqual(earlier, whole["loc"]["checksum"])
+        starts = 0
+
+        def interleave(client, tool, args):
+            nonlocal starts
+            ok, page = read(client, tool, args)
+            if "lines" not in args:
+                starts += 1
+                if starts == 1:
+                    page["loc"]["checksum"] = earlier
+            return ok, page
+
+        with mock.patch.object(ce, "read_note", partial(ce.read_note, page=5)), \
+                mock.patch.object(ce.Replay, "call", interleave):
+            result = self.replay_recheck(approved, request, replies, 0)
+        self.assertEqual(result, f"{ids[0]} addressed\n{ids[5]} addressed\n")
+        self.assertEqual(starts, 3)
+
+    def test_recheck_pins_the_compared_code_revision(self):
+        approved, request, replies, ids = self.two_replies(4)
+        # Both passes would independently say "addressed". A different
+        # visible code revision still needs a new check, only for its ID.
+        replay = ce.Replay(ce.RESPONSES)
+        pages = []
+        for head in ("a", "b"):
+            _, page = replay.call("read", {"note": "Tern", "verbosity": "detailed", "max_lines": ce.PAGE})
+            anchor = next(obs["anchors"][0] for obs in page["lines"] if obs["anchors"])
+            anchor.update(drift="none", head=head * 40)
+            page["drift"] = []
+            pages.append((True, page))
+        for initial, code, state in ((pages[1], 0, "addressed"), (pages[0], 2, "still_unknown")):
+            with mock.patch.object(ce.Replay, "call", side_effect=[initial, pages[1]]):
+                result = self.replay_recheck(approved, request, replies, code)
+            self.assertEqual(result, f"{ids[4]} {state}\n{ids[5]} addressed\n")
+
+    def test_reference_order_is_not_revision_drift(self):
+        note = ce.read_note(ce.Replay(ce.RESPONSES), "Tern")
+        obs = note.at[15].obs
+        obs["sources"].append({"target": "Order", "at": "m1", "resolved": True})
+        for scope in (note, None):
+            before = compare.observation_digest(obs, scope)
+            obs["sources"].reverse()
+            self.assertEqual(compare.observation_digest(obs, scope), before)
+            obs["sources"][0]["at"] = "m3"
+            self.assertNotEqual(compare.observation_digest(obs, scope), before)
 
     def test_correction_cannot_hide_an_unresolved_pointer(self):
         note = ce.read_note(ce.Replay(ce.RESPONSES), "Tern")
@@ -590,6 +680,7 @@ class Packet(unittest.TestCase):
         plan.write_bytes(saved)
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet", code=0),
                          asked + " addressed\n")
+        self.check_during_repair(approved, request, reply, first, asked, note, plan, order)
         # An older local root cannot establish withdrawal of the correction.
         note.write_text(original)
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
@@ -611,6 +702,63 @@ class Packet(unittest.TestCase):
         note.unlink()
         self.assertEqual(self.recheck(approved, request, *reply, note="Gannet"),
                          first + " still_unknown\n" + asked + " still_unknown\n")
+
+    def check_during_repair(self, approved, request, reply, first, asked, note, plan, order):
+        """Change the fixture after a particular real, scoped page has been served."""
+        config = self.source[3] / "exograph.toml"
+        saved = {path: path.read_bytes() for path in (config, note, plan, order)}
+        long_note = note.read_text() + "\n" * ce.PAGE
+        later = ("- [supersedes] Keep records on paper [[Gannet#^%s]] #stated "
+                 "(by:mira 2026-11-25) src:[[Gannet plan]] @m1 (2026-11-25)\n"
+                 % line_id(long_note, "[supersedes]"))
+        denied = config.read_text().replace('[people.jonas]\nteams = ["survey"]', '[people.jonas]')
+        argv = [*self.source, "--on", DAY, "Gannet", "--copy", self.copy, "--manifest", self.manifest,
+                "--approved", approved, "--recipient", "--recheck", request, *reply]
+        homes = [self.folder / "sender", self.home]
+        before = [snapshot(home) for home in homes]
+        self.assertRegex(request.read_text(), r"^refresh %s\nexchange [a-f0-9]{64}\n\Z" % asked)
+        read = compare.LocalRead.page
+
+        def check(after, change, code, expected, repeat=False):
+            calls = []
+
+            def interleave(client, tool, args):
+                self.assertEqual((client.who, tool), ("person:jonas", "read"))
+                self.assertIn(args["note"], ("Gannet", "projects/gannet.md"))
+                calls.append("lines" in args)
+                self.assertLessEqual(len(calls), 7)
+                result = read(client, tool, args)
+                if len(calls) == after or (repeat and "lines" not in args):
+                    change()
+                return result
+
+            note.write_text(long_note)
+            try:
+                with mock.patch.dict(os.environ, HOME=str(self.home)), \
+                        mock.patch.object(compare.LocalRead, "page", interleave), \
+                        mock.patch("sys.stdout", io.StringIO()) as out, \
+                        mock.patch("sys.stderr", io.StringIO()) as err:
+                    actual = compare.main(list(map(str, argv)))
+                self.assertEqual((actual, out.getvalue(), err.getvalue()), (code, expected, ""))
+                self.assertEqual(calls[:after], [False, True, False, True][:after])
+                self.assertEqual([snapshot(home) for home in homes], before)
+            finally:
+                for path, data in saved.items():
+                    path.write_bytes(data)
+
+        # Source resolution can change behind a stable note checksum.
+        check(1, plan.unlink, 2, asked + " still_unknown\n")
+        check(3, plan.unlink, 2, asked + " still_unknown\n")
+        check(1, order.unlink, 1, first + " newly_changed\n" + asked + " addressed\n")
+        for after in (1, 2):
+            check(after, lambda: note.write_text(long_note + later), 1, asked + " newly_changed\n")
+            check(after, lambda: note.write_text(long_note + "Unrelated prose.\n"), 0, asked + " addressed\n")
+        unknown = first + " still_unknown\n" + asked + " still_unknown\n"
+        check(3, lambda: config.write_text(denied), 2, unknown)
+        check(4, lambda: config.write_text(denied), 2, unknown)
+        check(3, lambda: note.write_text(long_note + later), 2, unknown)
+        check(3, lambda: note.write_text(long_note + "Unrelated prose.\n"), 2, unknown)
+        check(1, lambda: note.write_text(note.read_text() + "More.\n"), 2, unknown, repeat=True)
 
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")
     def test_repair_across_homes(self):
