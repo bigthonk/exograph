@@ -170,6 +170,7 @@ it('moves the scrubber to the days the pair names, and keeps the comparison', as
   // At Now the pair says which side applies, and still when each was written down.
   await user.click(screen.getByRole('button', { name: 'Now' }));
   expect(await (await side(/^After/)).findByText('Applies now')).toBeVisible();
+  expect(panel.getByText(/Choose a day on the scrubber to check endorsements/)).toBeVisible();
   expect(address(router)).toMatchObject({ compare: PAIR });
   expect(address(router)['as_of']).toBeUndefined();
 });
@@ -448,6 +449,9 @@ function withReview(
   client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) =>
     tool === 'links' &&
     args.direction === 'in' &&
+    args.kind?.length === 1 &&
+    args.kind[0] === 'relation' &&
+    args.limit === 20 &&
     args.line_id === HARBOR_LINES.first &&
     args.note === HARBOR_NOTE &&
     args.vault === 'team/harbor'
@@ -496,15 +500,57 @@ it('separates a later endorsement from the original citation until its stamp day
 it('distinguishes a shortened citation from an unavailable source without opening a partial name', async () => {
   const client = harborClient(
     withFirst(() => ({
-      sources: [{ target: 'Harbor sync', resolved: true, cut: true }],
+      sources: [{ target: 'Harbor sync', at: 'm1', resolved: true, cut: true }],
     })),
   );
   renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
   const before = await side(/^Before/);
-  expect(before.getByText(/Citation shortened by the server/)).toBeVisible();
+  expect(before.getByText(/Citation shortened by the server/)).toHaveTextContent('message 1');
   expect(before.queryByText('Source unavailable')).toBeNull();
   expect(before.queryByRole('button', { name: 'Harbor sync' })).toBeNull();
   expect(client.reads).not.toContain('Harbor sync');
+});
+
+it('rechecks endorsements after a list or span failure while keeping the chosen date', async () => {
+  const user = userEvent.setup();
+  const client = withReview(review);
+  const call = client.call.bind(client);
+  let failList = true;
+  let failSpan = true;
+  client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) => {
+    if (
+      failList &&
+      tool === 'links' &&
+      args.direction === 'in' &&
+      args.line_id === HARBOR_LINES.first
+    ) {
+      return Promise.reject(new ApiError(503, 'internal', 'busy', undefined, undefined, 1));
+    }
+    if (failSpan && tool === 'read' && args.note === REVIEW) {
+      return Promise.reject(new Error('offline'));
+    }
+    return (call as (...all: unknown[]) => unknown)(tool, args, ...rest);
+  }) as typeof client.call;
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-20`);
+  const before = await side(/^Before/);
+  const retry = () =>
+    before.findByRole('button', { name: 'Retry endorsements' }, { timeout: 3000 });
+  expect(await before.findByRole('button', { name: 'Retry endorsements in 1s' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await user.click(screen.getByRole('button', { name: '2026-03-10 stamp of the replacement' }));
+  failList = false;
+  await user.click(await retry());
+  expect(await retry()).toBeVisible();
+  expect(before.getByRole('heading', { name: 'Evidence' })).toHaveFocus();
+  failSpan = false;
+  (await retry()).focus();
+  await user.keyboard('{Enter}');
+  const march = before.getByRole('group', { name: 'Stamped by 2026-03-10' });
+  expect(await within(march).findByText(/Checked the original limit/)).toBeVisible();
+  expect(before.queryByRole('button', { name: 'Retry endorsements' })).toBeNull();
+  expect(before.getByRole('heading', { name: 'Evidence' })).toHaveFocus();
 });
 
 it('separates imprecise and absent stamps from incomplete pages and unavailable sources', async () => {

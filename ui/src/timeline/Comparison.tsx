@@ -18,9 +18,10 @@ import {
 } from 'react';
 import { Link, NavigationType, useLocation, useNavigationType } from 'react-router';
 
-import type { ApiError } from '../api/client';
+import { ApiError } from '../api/client';
 import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
+import { useRetryAfter } from '../api/useRetryAfter';
 import { useApi, useReadySession } from '../app/session-context';
 import { asOfDay } from '../atlas/day';
 import { decisionText } from '../atlas/decisionText';
@@ -698,6 +699,7 @@ function Citations({
               return (
                 <li key={key} className="text-fg-muted">
                   Citation shortened by the server. Its exact location is unknown.
+                  {source.at ? ` Locator as returned · ${locatorText(source.at)}` : ''}
                 </li>
               );
             }
@@ -798,6 +800,7 @@ function EvidenceByDay({
 }) {
   const { line } = side;
   const { vault, note, line_id } = line.loc;
+  const heading = useRef<HTMLHeadingElement>(null);
   const cutoff = day !== null && isDay(day) ? day : null;
   const links = useToolQuery(
     'links',
@@ -852,6 +855,8 @@ function EvidenceByDay({
   if (direct) groups[groupOf(line)].push(side);
   let pending = links.loading;
   let unavailable = cutoff !== null && (!line_id || !!links.error);
+  let failure: Error | undefined = links.error;
+  const delay = (error: Error) => (error instanceof ApiError ? (error.retryAfter ?? 0) : 0);
   for (const loc of locations) {
     const result = reviews.got.get(locKey(loc));
     if (!result) {
@@ -859,6 +864,7 @@ function EvidenceByDay({
       continue;
     }
     if (result.incomplete || result.side?.line.cut) partial = true;
+    if (result.error && (!failure || delay(result.error) > delay(failure))) failure = result.error;
     const review = result.side;
     if (
       !review ||
@@ -873,9 +879,13 @@ function EvidenceByDay({
     }
     groups[groupOf(review.line)].push(review);
   }
+  const { wait } = useRetryAfter(failure);
 
   return (
     <>
+      <h5 ref={heading} tabIndex={-1} className="text-xs text-fg-subtle uppercase">
+        Evidence
+      </h5>
       {!direct ? children : null}
       {(['by', 'after', 'unknown'] as const).map((group) => {
         const items = groups[group];
@@ -911,6 +921,21 @@ function EvidenceByDay({
       ) : null}
       {unavailable ? (
         <p className="text-fg-muted">Supporting lines may be unavailable or have changed.</p>
+      ) : null}
+      {failure ? (
+        <Button
+          className="h-auto min-h-8 self-start text-sm"
+          aria-disabled={pending || wait > 0 || undefined}
+          onClick={() => {
+            if (pending || wait > 0) return;
+            // Recheck the relation as well as the span. Neither the note nor
+            // the viewer's access needs to have stayed the same.
+            heading.current?.focus();
+            links.reload();
+          }}
+        >
+          Retry endorsements{wait > 0 ? ` in ${wait}s` : ''}
+        </Button>
       ) : null}
     </>
   );
@@ -1004,7 +1029,6 @@ function SideCard({
         </Fact>
       </Facts>
       <div className="flex flex-col gap-2">
-        <h5 className="text-xs text-fg-subtle uppercase">Evidence</h5>
         <EvidenceByDay key={locKey(line.loc)} side={side} day={day} asOf={asOf}>
           <Citations line={line} role={role} asOf={asOf} inline={{ quote, onSource }} />
         </EvidenceByDay>
@@ -1580,6 +1604,10 @@ function OpenComparison({
           Evidence follows the stamp on the citing line or endorsement. Only records you can read
           now appear here. A missing citation cannot tell us what someone knew or how carefully they
           decided.
+        </p>
+      ) : change || alone ? (
+        <p className="text-fg-muted">
+          Choose a day on the scrubber to check endorsements alongside each line’s own citations.
         </p>
       ) : null}
       {body}

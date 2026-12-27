@@ -77,8 +77,9 @@ or date shown alongside the name. The Inspector keeps the chosen day.
 This comparison checks the first 20 incoming relations per line for direct
 `endorses` pointers in the same vault. It does not infer support from shared
 words, a replacement or material served to the author. A partial page or a
-shortened answer is labelled. Unavailable or changed lines cannot be dated
-here. Only records visible to you now can appear. Missing evidence tells us
+shortened answer is labelled. Use **Retry endorsements** after a failed request
+to check the links and supporting lines again. Unavailable or changed lines
+cannot be dated here. Only records visible to you now can appear. Missing evidence tells us
 neither what a person saw nor whether they took reasonable care.
 
 The keyboard test adds an endorsement to a temporary copy of the
