@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 from typing import NamedTuple
@@ -81,7 +82,8 @@ def assemble(server, manifest, previous):
         if edge["name"] != "src" or source["loc"]["checksum"] != loc["checksum"]:
             raise AssertionError("expected the current source revision")
         packet["citations"][key] = loc
-        packet["excerpts"][key] = source["text"].splitlines()[2]
+        message, = [line for line in source["text"].splitlines() if line.startswith("m1 ")]
+        packet["excerpts"][key] = message
     return packet, checks
 
 
@@ -117,6 +119,10 @@ def differences(packet, wanted):
 
 
 class Visibility(unittest.TestCase):
+    def sync(self):
+        subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"],
+                       check=True, capture_output=True)
+
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
@@ -128,6 +134,7 @@ class Visibility(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text(source.text(), encoding="utf-8")
         self.membership(True)
+        self.sync()
         with session(self.root, "person:nora") as (writer, _):
             def write(vault, name, category, text, **fields):
                 if "sources" not in fields:
@@ -186,12 +193,14 @@ class Visibility(unittest.TestCase):
             self.assertEqual(call(owner, "read", vault=TEAM, note=PRIVATE.note)["text"],
                              PRIVATE.text())
         shutil.rmtree(self.root / "index")
+        self.sync()
         rebuilt = self.receive(json.loads(self.cache), member=False, state="unavailable")
         self.assertEqual(rebuilt, revoked)
 
         # Same checklist and cached copy, reachable vault, missing source only.
         self.membership(True)
         (self.root / "vaults" / TEAM / PRIVATE.note).unlink()
+        self.sync()
         absent = self.receive(json.loads(self.cache), member=True, state="unconfirmed")
         self.assertEqual(absent, revoked)
         self.assertEqual(json.loads(self.cache), expected(self.manifest, True))

@@ -9,6 +9,13 @@ cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 eval/evidence_scope/visibility/test_visibility.py -v
 ```
 
+For comparison with the frozen binary from the parent evaluation, run
+
+```sh
+cargo build --locked
+EXOGRAPH_BINARY=target/debug/exograph python3 eval/evidence_scope/visibility/test_visibility.py -v
+```
+
 Each test makes a temporary home and invented vaults. No account, model or
 network is needed. A nonzero exit means the fixture or a check failed.
 The tests compare the whole packet and name mismatched fields. They include
@@ -24,8 +31,9 @@ receiver. Only the reviewed `--preview` reply is intended for the original
 sender, subject to policy. The checker does not create a team summary.
 Here `assemble` models a client that adds citations and quotes for local use.
 It runs the checker's `evaluate` and `preview` on the same checklist each time.
-It follows `links` from verified evidence and reads each source again as the
-receiver. It carries forward only the exact question supplied by the user.
+For both explicit passes and failures it follows `links` and reads the cited
+`m1` message again as the receiver. It carries forward only the exact question
+supplied by the user.
 
 Nora records a passing depth check in a team vault and a failed ramp check
 in the organisation vault. Omar saves a packet while on the team. He then
