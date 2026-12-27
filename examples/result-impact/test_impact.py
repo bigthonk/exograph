@@ -1,5 +1,6 @@
 """Exercise the accepted investigation and reverse reads in a disposable home."""
 
+from datetime import timedelta
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 import unittest
 
 import impact
-from replay_impact import Fixture, HIDDEN, PROJECTS, STAMP, pointer
+from replay_impact import CHANGE, Fixture, HIDDEN, INITIAL, PROJECTS, STAMP, TODAY, pointer
 
 HERE = Path(__file__).resolve().parent
 BINARY = os.environ.get("EXOGRAPH_BIN")
@@ -77,13 +78,20 @@ class Impact(unittest.TestCase):
         subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"],
                        env=self.env, check=True, capture_output=True, timeout=30)
 
-    def run_reader(self, projects=PROJECTS, actor="person:alex", code=0, ref=None, options=None):
+    def run_reader(self, projects=PROJECTS, actor="person:alex", code=0, ref=None,
+                   options=None, parents=()):
         cmd = [sys.executable, "-B", HERE / "impact.py", *(options or self.options),
                "--root", self.root, "--as", actor, "--result", ref or self.ref]
+        for parent in parents:
+            cmd.extend(["--for", parent])
         for vault in projects:
             cmd.extend(["--project", vault])
         done = subprocess.run(cmd, capture_output=True, env=self.env, timeout=30)
         self.assertEqual(done.returncode, code, (done.stderr, done.stdout))
+        if code == 2:
+            self.assertEqual(done.stdout, b"")
+            self.assertIn(b"usage:", done.stderr)
+            return
         self.assertEqual(done.stderr, b"")
         if actor != "person:bob":
             for private in (b"secret", b"night", b"Page night staff"):
@@ -95,6 +103,7 @@ class Impact(unittest.TestCase):
         self.assertNotIn("reviews", self.accepted)
         self.assertEqual(self.accepted["observations"][-1]["counts"], [1, 2, 2])
         before = self.run_reader()
+        self.assertEqual(before["status"], "review proposed")
         self.assertTrue(before["disputed"])
         self.assertFalse(before["revoked"])
         self.assertEqual(before["controls"][0]["counts"], [1, 1, 1])
@@ -123,6 +132,7 @@ class Impact(unittest.TestCase):
         original = snapshot()
         after = self.run_reader()
         self.assertEqual(original, snapshot())
+        self.assertEqual(after["status"], "review proposed")
         self.assertTrue(after["revoked"])
         self.assertTrue(after["disputed"])
         self.assertEqual(after["withdrawals"][0]["note"], "withdraw.md")
@@ -130,7 +140,10 @@ class Impact(unittest.TestCase):
         self.assertEqual([r["path"] for r in after["reviews"]], [mail["path"], orders["path"]])
         for review in after["reviews"]:
             self.assertEqual(review["status"], "open")
-            self.assertIn("withdrawn", " ".join(review["proposed"]))
+            steps = " ".join(review["proposed"])
+            self.assertIn("withdrawn", steps)
+            self.assertIn("conflicting control", steps)
+            self.assertEqual("changed premise" in steps, review["project"] == "team/mail")
         shutil.rmtree(self.root / "index")
         self.sync()
         self.assertEqual(after, self.run_reader(list(reversed(PROJECTS))))
@@ -138,21 +151,31 @@ class Impact(unittest.TestCase):
     def test_exhausted_edge_budget_leaves_coverage_unknown(self):
         for i in range(impact.MAX_EDGES + 1):
             self.fixture.note("team/other", f"mention{i}.md", f"Comment {i}",
-                              f"- [status] Comment {i}. {STAMP} {self.fixture.cite} (2026-01-01)")
+                              f"- [status] Comment {i}. {STAMP} {self.fixture.cite} ({INITIAL})")
         self.sync()
         answer = self.run_reader(["team/other"], code=1)
         self.assertEqual(answer["status"], "incomplete")
         self.assertEqual(answer["reviews"], [])
 
+    def test_acting_chain_and_required_scope(self):
+        self.assertEqual(self.run_reader(actor="agent:pilot", parents=["person:alex"]),
+                         self.run_reader())
+        for invalid in ([], ["team/dock"], ["team/mail"] * 9):
+            self.run_reader(invalid, code=2)
+
     def test_scope_and_coverage(self):
         self.assertEqual(self.run_reader(["team/other"])["status"], "none recorded")
         self.assertEqual(len(self.run_reader(["team/mail"])["reviews"]), 1)
         self.assertIn("secret.md", json.dumps(self.run_reader([HIDDEN], actor="person:bob")))
+        self.fixture.revoke()
+        self.sync()
+        selected = self.run_reader()
         hidden = self.run_reader([*PROJECTS, HIDDEN], code=1)
         self.assertEqual(hidden["status"], "incomplete")
         self.assertEqual(len(hidden["reviews"]), 2)
         shutil.rmtree(self.root / "vaults" / HIDDEN)
         self.sync()
+        self.assertEqual(selected, self.run_reader())
         self.assertEqual(hidden, self.run_reader([*PROJECTS, HIDDEN], code=1))
         self.assertEqual(hidden, self.run_reader([*PROJECTS, "team/absent"], code=1))
         self.assertIsNone(self.run_reader(["team/mail"], actor="person:eve", code=1)["finding"])
@@ -174,14 +197,14 @@ class Impact(unittest.TestCase):
 
     def test_missing_or_ambiguous_premise_and_inconclusive_control(self):
         self.fixture.note("team/mail", "risk.md", "Risk",
-                          f"- [premise] First. {STAMP} {self.fixture.cite} (2026-01-01)\n"
-                          f"- [premise] Second. {STAMP} (2026-01-01)")
+                          f"- [premise] First. {STAMP} {self.fixture.cite} ({INITIAL})\n"
+                          f"- [premise] Second. {STAMP} ({INITIAL})")
         self.sync()
         report = self.run_reader(code=1)
         self.assertTrue(report["disputed"])
         self.assertEqual([r["project"] for r in report["reviews"]], ["team/orders"])
         self.fixture.note("team/dock", "control.md", "Control",
-                          f"- [control] Counted 1, 1, 2. {STAMP} {self.fixture.cite} (2026-01-01)")
+                          f"- [control] Counted 1, 1, 2. {STAMP} {self.fixture.cite} ({INITIAL})")
         self.sync()
         report = self.run_reader(["team/orders"], code=1)
         self.assertIsNone(report["disputed"])
@@ -190,7 +213,7 @@ class Impact(unittest.TestCase):
     def test_withdrawing_a_local_copy_only_affects_that_project(self):
         self.fixture.note("team/mail", "withdraw.md", "Withdrawal",
                           f"- [withdrawal] Wrong environment. {STAMP} "
-                          f"{self.fixture.cite} (2026-02-01)")
+                          f"{self.fixture.cite} ({CHANGE})")
         self.sync()
         report = self.run_reader()
         self.assertFalse(report["revoked"])
@@ -209,10 +232,11 @@ class Impact(unittest.TestCase):
     def test_only_current_adopted_choices(self):
         self.fixture.note("team/orders", "replacement.md", "New choice",
                           f"- [supersedes] Stop retries. {pointer('Retry', self.fixture.direct)} "
-                          f"{STAMP} (2026-02-01)")
+                          f"{STAMP} ({CHANGE})")
+        future = (TODAY + timedelta(days=30)).isoformat()
         for i, edit in enumerate((self.fixture.direct.replace("stated", "inferred"),
                                   self.fixture.direct.replace("[decision]", "[alternative]"),
-                                  self.fixture.direct.replace("(2026-01-01)", "(2999-01-01)"))):
+                                  self.fixture.direct.replace(f"({INITIAL})", f"({future})"))):
             self.fixture.note("team/orders", f"other{i}.md", f"Other {i}", edit)
         self.sync()
         self.assertEqual(self.run_reader(["team/orders"])["status"], "none recorded")

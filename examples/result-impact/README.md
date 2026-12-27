@@ -24,7 +24,10 @@ shared by several projects. A direct-only check misses Mail. No account,
 model, network or deployed service is needed for the tests.
 
 To see the JSON, follow the investigation through `investigate accept`.
-Keep its shell function, binary and private state. Use the original
+Keep its `investigate` shell function, `EXOGRAPH_BIN` and the `work` directory
+created with `work=$(mktemp -d)` at the start of that flow. In a new shell,
+set `work` to **that existing directory** and restore the function.
+Use the original
 `--records FILE` too if you selected one. The replay builds temporary
 synthetic vaults for the accepted result. Its `--revoke` adds a withdrawal
 only in that disposable fixture.
@@ -45,8 +48,11 @@ python3 -B examples/result-impact/replay_impact.py --state "$work/state" \
 
 The result changes from `revoked: false` to `revoked: true`. The conflicting
 control stays alongside the finding and `disputed` stays true. The tests
-also compare the entire restricted output with and without an inaccessible
-consumer, and repeat the read after deleting and rebuilding the index.
+also remove an inaccessible consumer and compare the entire output for
+each fixed request. Selecting just the three projects above gives the same
+complete report before and after removal. Explicitly requesting the fourth
+as well gives the same incomplete report either way. The tests also repeat
+the read after deleting and rebuilding the index.
 
 ## From the memory workflow
 

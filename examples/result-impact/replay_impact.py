@@ -1,6 +1,7 @@
 """Apply a verified synthetic retry receipt to disposable project vaults."""
 
 import argparse
+from datetime import date, timedelta
 import hashlib
 import os
 from pathlib import Path
@@ -13,7 +14,10 @@ import impact
 
 PROJECTS = ["team/orders", "team/mail", "team/other"]
 HIDDEN = "team/night"
-STAMP = "#stated (by:alex 2026-01-01)"
+TODAY = date.today()
+INITIAL = (TODAY - timedelta(days=30)).isoformat()
+CHANGE = (TODAY - timedelta(days=10)).isoformat()
+STAMP = f"#stated (by:alex {INITIAL})"
 CONFIG = """schema = 2
 organisation = "port"
 [people.alex]
@@ -22,6 +26,9 @@ teams = ["dock", "orders", "mail", "other"]
 teams = ["dock", "night"]
 [people.eve]
 teams = ["mail"]
+[agents.pilot]
+kind = "ai"
+owner = "person:alex"
 """
 
 
@@ -40,7 +47,7 @@ class Fixture:
         counts = ", ".join(map(str, finding["counts"]))
         self.copy = f"Investigation {result['attempt_id']} counted {counts}."
         self.direct = (f"- [decision] Check for an order before retrying. "
-                       f"{STAMP} {self.cite} (2026-01-01)")
+                       f"{STAMP} {self.cite} ({INITIAL})")
 
     def note(self, vault, name, title, body):
         path = self.root / "vaults" / vault / name
@@ -54,23 +61,23 @@ class Fixture:
         self.note("team/orders", "retry.md", "Retry", self.direct)
         self.note("team/other", "retry.md", "Retry", self.direct.replace("src:", ""))
         self.note(HIDDEN, "secret.md", "Secret",
-                  f"- [decision] Page night staff. {STAMP} {self.cite} (2026-01-01)")
+                  f"- [decision] Page night staff. {STAMP} {self.cite} ({INITIAL})")
         premise = (f"- [premise] A retry can resend mail. {STAMP} "
-                   f"{self.cite} src:[[Loop]] (2026-01-01)")
+                   f"{self.cite} src:[[Loop]] ({INITIAL})")
         self.note("team/mail", "risk.md", "Risk", premise)
         self.note("team/mail", "loop.md", "Loop",
-                  f"- [premise] Consult the risk. {STAMP} src:[[Risk]] (2026-01-01)")
+                  f"- [premise] Consult the risk. {STAMP} src:[[Risk]] ({INITIAL})")
         self.note("team/mail", "changed.md", "Correction",
                   f"- [supersedes] Mail now uses request IDs. {pointer('Risk', premise)} "
-                  f"{STAMP} (2026-02-01)")
+                  f"{STAMP} ({CHANGE})")
         self.note("team/mail", "retry.md", "Retry",
-                  f"- [decision] Queue for manual resend. {STAMP} src:[[Risk]] (2026-01-01)")
+                  f"- [decision] Queue for manual resend. {STAMP} src:[[Risk]] ({INITIAL})")
         self.note(impact.ORIGIN, "control.md", "Control",
-                  f"- [control] Counted 1, 1, 1. {STAMP} {self.cite} (2026-01-01)")
+                  f"- [control] Counted 1, 1, 1. {STAMP} {self.cite} ({INITIAL})")
 
     def revoke(self):
         self.note(impact.ORIGIN, "withdraw.md", "Withdrawal",
-                  f"- [withdrawal] Bad setup. {STAMP} {self.cite} (2026-02-01)")
+                  f"- [withdrawal] Bad setup. {STAMP} {self.cite} ({CHANGE})")
 
 
 def main():
