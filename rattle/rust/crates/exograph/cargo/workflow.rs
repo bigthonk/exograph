@@ -16,9 +16,12 @@ const USAGE: &str = "From the project root, after init --client codex:
   exograph codex-workflow ask ROOT PERSON PROJECT
   exograph codex-workflow private ROOT PERSON PROJECT
   exograph codex-workflow connection-only
+  exograph codex-workflow verify BINDING PROJECT
+verify checks the binding from the installed instructions before memory use.
 check leaves instructions alone. ask and private preview and wait for consent.
 connection-only removes this profile's managed block and leaves notes and approvals alone.";
 const START: &str = "<!-- exograph-workflow ";
+const CREATED: &str = "new ";
 const END: &str = "<!-- /exograph-workflow -->";
 const ASK: &str = "Show the exact draft and destination. Wait for explicit permission before each write. Silence means skip.";
 const PRIVATE: &str = "Standing consent covers only these private project changes. Skip on request without asking again.";
@@ -68,10 +71,14 @@ fn split(text: &str) -> Result<(&str, String)> {
     }
     let (before, rest) = text.split_once(&format!("\n{START}")).ok_or(bad)?;
     let (sum, rest) = rest.split_once(" -->\n").ok_or(bad)?;
+    let (tag, sum) = match sum.strip_prefix(CREATED) {
+        Some(hash) => (CREATED, hash),
+        None => ("", sum),
+    };
     let (body, after) = rest.split_once(END).ok_or(bad)?;
     if text.matches(START).count() != 1
         || text.matches(END).count() != 1
-        || sha256_hex(body.as_bytes()) != sum
+        || sha256_hex(format!("{tag}{body}").as_bytes()) != sum
     {
         return Err(bad);
     }
@@ -164,6 +171,17 @@ fn stalled_probe_is_stopped() {
         Duration::from_millis(50),
     );
     assert_eq!(result, Err("probe timed out or stopped"));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn oversized_probe_is_refused() {
+    let result = output(
+        Command::new("python3").args(["-I", "-c", "print('x' * (16 * 1024 * 1024))"]),
+        b"",
+        LIMIT,
+    );
+    assert_eq!(result, Err("probe output unavailable or too large"));
 }
 
 fn codex(args: &[&str]) -> Result<Value> {
@@ -308,12 +326,21 @@ fn probe(entry: &Registration, report: bool) -> Result<()> {
 
 fn competing(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
+    // A project path can contain "exograph". Look for the product name
+    // as a word or a concrete policy, not every mention of memory.
+    if lower.split_whitespace().any(|word| {
+        word.trim_matches(|c: char| c.is_ascii_punctuation() && c != '/' && c != '\\') == "exograph"
+    }) {
+        return true;
+    }
     [
-        "exograph",
         "note_append",
-        "memory",
-        "memories",
-        "remember",
+        "use memory",
+        "use the client memory",
+        "save to memory",
+        "private capture",
+        "automatic capture",
+        "skip memory",
         "never save",
         "never write",
         "do not save",
@@ -343,17 +370,7 @@ fn visible(block: &str) -> Result<bool> {
             if !block.is_empty() {
                 found += text.matches(block.trim()).count();
             }
-            let other = text.replace(block.trim(), "").to_ascii_lowercase();
-            if [
-                "note_append",
-                "never save",
-                "always save",
-                "ask before saving",
-                "do not save",
-            ]
-            .iter()
-            .any(|rule| other.contains(rule))
-            {
+            if competing(&text.replace(block.trim(), "")) {
                 return Err("possible competing prompt policy");
             }
         }
@@ -387,8 +404,14 @@ fn workflow(args: &[String]) -> Result<()> {
     let path = home.join("AGENTS.md");
     let old = read(&path)?;
     let (installed, other) = split(&old)?;
+    let created = installed.starts_with(&format!("\n{START}{CREATED}"))
+        || (old.is_empty() && !path.try_exists().map_err(|_| "cannot check profile")?);
     if args == ["connection-only"] {
-        replace(&path, &old, &other)?;
+        if created && !installed.is_empty() && other.is_empty() {
+            remove_created(&path, &old)?;
+        } else {
+            replace(&path, &old, &other)?;
+        }
         println!(
             "Managed guidance removed. Restart Codex. Other instructions and existing notes remain."
         );
@@ -463,7 +486,9 @@ fn workflow(args: &[String]) -> Result<()> {
                 .replace("{person}", person)
                 .replace("{project}", name)
         );
-        format!("\n{START}{} -->\n{body}{END}", sha256_hex(body.as_bytes()))
+        let tag = if created { CREATED } else { "" };
+        let sum = sha256_hex(format!("{tag}{body}").as_bytes());
+        format!("\n{START}{tag}{sum} -->\n{body}{END}")
     };
     let ask = block(ASK);
     let private = block(PRIVATE);
@@ -503,11 +528,22 @@ Type {action} to install this policy, or press Enter to cancel.",
     };
     replace(&path, &old, &new)?;
     if visible(&wanted) != Ok(true) {
-        replace(&path, &new, &old)?;
+        if created && old.is_empty() {
+            remove_created(&path, &new)?;
+        } else {
+            replace(&path, &new, &old)?;
+        }
         return Err("policy not visible, reverted");
     }
     println!(
         "Installed guidance: {action}. Full managed block visible in project prompt: true. Restart Codex."
     );
     Ok(())
+}
+
+fn remove_created(path: &Path, expected: &str) -> Result<()> {
+    if read(path)? != expected {
+        return Err("AGENTS.md changed, check for edits");
+    }
+    fs::remove_file(path).map_err(|_| "could not remove managed AGENTS.md")
 }

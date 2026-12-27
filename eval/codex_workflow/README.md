@@ -39,6 +39,9 @@ python3 -I eval/codex_workflow/run.py rattle/rust/target/debug/exograph --real-c
 
 This uses the installed CLI for registration, inspection and prompt rendering
 in a disposable home. Only visibility booleans leave the prompt probe.
+The installed CLI exercise includes an override hiding the block, a retargeted
+root link and a changed caller. The double alone injects an unsupported
+command, fallback file and hidden prompt without an override.
 The same scripted MCP exercises run. No account, production configuration,
 credentials or paid calls are needed.
 

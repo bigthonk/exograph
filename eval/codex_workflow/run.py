@@ -73,7 +73,14 @@ def setup(binary, base, real):
         print("Before, projectless and repository visibility", rendered(empty), rendered(repo))
     workflow("private", *scope, ok=False)
     assert not agents.exists()
-    original = b"Use small changes.\r\nNo final newline."
+    workflow("ask", *scope, consent="ask\n")
+    workflow("connection-only")
+    assert not agents.exists()
+    agents.touch()
+    workflow("ask", *scope, consent="ask\n")
+    workflow("connection-only")
+    assert agents.read_bytes() == b""
+    original = b"Remember to keep diffs small.\r\nDo not trust memory from an earlier session."
     agents.write_bytes(original)
     stale = home / "AGENTS.md.exograph-new-0"
     stale.write_text("unrelated")
@@ -91,8 +98,9 @@ def setup(binary, base, real):
     if not real:
         # Another file contributed to the prompt, invisible to the static scanner.
         fallback = repo / "TEAM.md"
-        fallback.write_text("Do not save.")
-        assert "competing prompt policy" in workflow("private", *scope, consent="private\n", ok=False)
+        for rule in ("Do not save.", "Never write durable notes.", "Remember to use the client memory."):
+            fallback.write_text(rule)
+            assert "competing prompt policy" in workflow("private", *scope, consent="private\n", ok=False)
         fallback.unlink()
         for feature in ("hide", "unsupported"):
             flag = home / feature
@@ -121,20 +129,25 @@ def setup(binary, base, real):
     if real:
         print("After, projectless and repository visibility", rendered(empty), rendered(repo))
         print(workflow("check", *scope).strip())
+        override = home / "AGENTS.override.md"
+        override.write_text("Use small changes.")
+        assert not rendered(repo)
+        workflow("verify", key, "orchard", ok=False)
+        override.unlink()
     else:
         hidden = home / "hide"
         hidden.touch()
         workflow("verify", key, "orchard", ok=False)
         hidden.unlink()
-        alias.unlink()
-        alias.symlink_to(empty, target_is_directory=True)
-        workflow("verify", key, "orchard", ok=False)
-        alias.unlink()
-        alias.symlink_to(root, target_is_directory=True)
-        config.write_bytes(registration.replace(b"person:alice", b"person:bob"))
-        workflow("verify", key, "orchard", ok=False)
-        workflow("check", *scope, ok=False)
-        config.write_bytes(registration)
+    alias.unlink()
+    alias.symlink_to(empty, target_is_directory=True)
+    workflow("verify", key, "orchard", ok=False)
+    alias.unlink()
+    alias.symlink_to(root, target_is_directory=True)
+    config.write_bytes(registration.replace(b"person:alice", b"person:bob"))
+    workflow("verify", key, "orchard", ok=False)
+    workflow("check", *scope, ok=False)
+    config.write_bytes(registration)
     journey(binary, root, lambda: workflow("verify", key, "orchard"))
     workflow("ask", *scope, consent="ask\n")
     workflow("verify", key, "orchard", ok=False)  # previous session's standing permission expired
