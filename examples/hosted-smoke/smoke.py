@@ -256,7 +256,7 @@ class Run:
             self.layers["transport"] = "fail"
         if entry["phase"] in ("endpoint", "sessions") and failure.kind == "wrong_answer":
             self.layers["protocol"] = "fail"
-        if failure.reason in ("token_refused", "another_identity"):
+        if failure.reason in ("token_refused", "another_identity", "one_identity"):
             self.layers["credential"] = "fail"
         if self.failed is None or code == INTERRUPTED:
             self.failed = code
@@ -409,7 +409,7 @@ class Run:
                 self.chains[client.label], self.vaults[client.label] = chain, vaults
                 version, totals = dig(server, "version"), body.get("totals")
                 if client is self.b and self.options.reference and (
-                        not vaults or not all(READ_VAULT.fullmatch(v) for v in vaults)):
+                        server.get("vaults") != vaults or not all(READ_VAULT.fullmatch(v) for v in vaults)):
                     raise wrong("status", "status lacks a usable list of readable vaults")
                 evidence = {
                     "identity_trust": "credential", "identities_as_expected": all(self.expected.values()),
@@ -550,11 +550,15 @@ class Run:
             raise
         loc, text = body.get("loc"), body.get("text")
         checksum = dig(loc, "checksum")
+        try:
+            data = text.encode() if isinstance(text, str) else None
+        except UnicodeEncodeError:
+            data = None
         if (dig(loc, "vault") != vault or dig(loc, "note") != note or body.get("vaults") != [vault]
                 or "cut" in body or "cut" in loc or "lines" in loc or "next" in body
-                or body.get("truncated") is not False or not isinstance(text, str)
+                or body.get("truncated") is not False or data is None
                 or not isinstance(checksum, str) or not CHECKSUM.fullmatch(checksum)
-                or "sha256:" + hashlib.sha256(text.encode()).hexdigest() != checksum):
+                or "sha256:" + hashlib.sha256(data).hexdigest() != checksum):
             raise wrong("reference_unverified", "read did not give the complete selected note and its checksum")
         self.layers["visibility"] = "pass"
         if self.options.expect_checksum:

@@ -333,6 +333,22 @@ class Remote(Case):
         self.assertFailed(verdict, "read", "wrong_answer", "another_revision", "B")
         self.assertEqual(self.probe(visibility="pass")[0], 0)
 
+    def test_empty_and_missing_vault_lists_are_distinct(self):
+        def change(seen, body):
+            if seen["token"] == self.tokens["B"]:
+                if seen["tool"] == "status":
+                    body["server"].update(vaults=[], write_vaults=[])
+                if seen["tool"] == "search":
+                    body.update(vaults=[])
+
+        self.proxy.change = change
+        _, verdict = self.probe(visibility="fail")
+        self.assertFailed(verdict, "read", "permission", "vault_out_of_reach", "B")
+        self.proxy.change = lambda seen, body: seen["tool"] == "status" and body["server"].pop("vaults")
+        _, verdict = self.probe(credential="unknown")
+        self.assertFailed(verdict, "status", "wrong_answer", "status", "B")
+        self.assertEqual(len(self.proxy.tools("read")), 0)
+
     def test_unverified_and_refused_references_are_distinct(self):
         self.append("person:ada", "person/ada", "rota.md")
         _, verdict = self.probe(vault="person/ada", visibility="fail")
@@ -341,11 +357,17 @@ class Remote(Case):
         _, verdict = self.probe()
         self.assertFailed(verdict, "read", "wrong_answer", "tool_not_found", "B")
         self.append("person:ada", "team/smoke", "rota.md")
+        self.proxy.change = lambda seen, body: seen["tool"] == "read" and body.update(
+            error={"code": "refused", "message": CANARY})
+        _, verdict = self.probe(visibility="fail")
+        self.assertFailed(verdict, "read", "permission", "tool_refused", "B")
         for change in (lambda body: body["loc"].update(note=CANARY), lambda body: body.pop("text"),
                        lambda body: body["loc"].pop("checksum"), lambda body: body.update(cut=True),
-                       lambda body: body.update(text=CANARY), lambda body: body.update(truncated=True)):
+                       lambda body: body.update(text=CANARY), lambda body: body.update(truncated=True),
+                       lambda body: body.update(text="\ud800")):
             self.proxy.change = lambda seen, body: seen["tool"] == "read" and change(body)
-            self.assertNotEqual(self.probe("--expect-checksum", "sha256:" + "0" * 64)[0], 0)
+            _, verdict = self.probe("--expect-checksum", "sha256:" + "0" * 64)
+            self.assertFailed(verdict, "read", "wrong_answer", "reference_unverified", "B")
 
     def test_reference_is_withheld_until_the_service_and_reader_are_verified(self):
         self.proxy.answer = lambda _: (200, {"Content-Type": "text/html"}, CANARY.encode())
@@ -358,7 +380,8 @@ class Remote(Case):
         _, verdict = self.probe("--expect-version", "999.0.0", version="fail")
         self.assertFailed(verdict, "status", "wrong_answer", "another_version", "B")
         self.proxy.change = lambda seen, body: seen["tool"] == "status" and body["server"].pop("version")
-        self.assertNotEqual(self.probe("--expect-version", "999.0.0")[0], 0)
+        _, verdict = self.probe("--expect-version", "999.0.0")
+        self.assertFailed(verdict, "status", "wrong_answer", "version_unknown", "B")
         subprocess.run([BINARY, "credential", "revoke", "--root", self.service.root, self.tokens["B"].split("_")[1]],
                        env=self.service.env, check=True, capture_output=True)
         _, verdict = self.probe(protocol="unknown", credential="fail")
@@ -490,7 +513,9 @@ class Remote(Case):
         self.assertFailed(self.check("--expect-b", CHAINS["A"], tokens=dict(self.tokens, B=other))[1],
                           "status", "permission", "another_identity", "B")
         again = self.service.issue(CHAINS["A"])
-        self.assertFailed(self.check(tokens=dict(self.tokens, B=again))[1], "status", "configuration", "one_identity")
+        _, verdict = self.check(tokens=dict(self.tokens, B=again))
+        self.assertFailed(verdict, "status", "configuration", "one_identity")
+        self.assertEqual(verdict["layers"]["credential"], "fail")
 
     def test_a_vault_that_the_clients_do_not_reach(self):
         _, verdict = self.check("--allow-writes", "--disposable-vault", "team/elsewhere")
