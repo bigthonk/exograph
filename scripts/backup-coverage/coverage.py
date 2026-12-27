@@ -6,7 +6,6 @@ from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -276,23 +275,17 @@ def split_raw_lines(text):
     return lines
 
 
-def is_relations_boundary(raw_lines, line_no):
-    """Return True if line_no sits at or inside a trailing ## Relations section."""
-    idx = line_no - 1
-    if idx < 0 or idx >= len(raw_lines):
-        return False
-    text = raw_lines[idx]
-    stripped = text.strip()
-    if stripped == "## Relations" or RELATION_LINE_RE.match(text):
-        return True
-    if stripped == "":
-        # A blank separator immediately before ## Relations or another blank line leading to it.
-        for nxt in raw_lines[idx + 1:]:
-            s = nxt.strip()
-            if s == "":
-                continue
-            return s == "## Relations" or RELATION_LINE_RE.match(nxt) is not None
-    return False
+def relations_start(raw_lines):
+    """First separator line of a trailing Relations section, or past EOF."""
+    for idx in range(len(raw_lines) - 1, -1, -1):
+        text = raw_lines[idx].strip()
+        if text == "## Relations":
+            while idx > 0 and not raw_lines[idx - 1].strip():
+                idx -= 1
+            return idx + 1
+        if text and not RELATION_LINE_RE.fullmatch(text):
+            break
+    return len(raw_lines) + 1
 
 
 def result(match, complete=True):
@@ -302,14 +295,17 @@ def result(match, complete=True):
 
 
 def match_lines(state, receipts):
-    """Reserve attributed observations first, then unclaimed exact positions, then moves."""
+    """Match attributed lines first. Without a log, do not guess which write moved."""
     matches = {}
     ambiguous = set()
     by_id = defaultdict(list)
     for obs in state["obs_lines"]:
         by_id[obs["loc"]["line_id"]].append(obs)
     claims = defaultdict(list)
+    exact_versions = set()
     for index, receipt in receipts:
+        if receipt.get("checksum") == state["checksum"]:
+            exact_versions.add(index)
         if receipt.get("before_checksum") == state["checksum"]:
             continue
         for entry in receipt["written"]:
@@ -334,23 +330,21 @@ def match_lines(state, receipts):
             if pos is not None:
                 assign(claim, pos)
 
-        positions = defaultdict(list)
-        for claim in pending:
-            positions[claim[1]].append(claim)
-        for pos, group in positions.items():
-            if pos in remaining:
-                if len(group) == 1:
-                    assign(group[0], pos)
-                else:
-                    ambiguous.update(c[0] for c in group)
+        # The receipt's post-write checksum can identify an intact snapshot
+        # even when another write would put the same text one line later.
+        for claim in sorted(pending):
+            index, line, _ = claim
+            if len(exact_versions) == 1 and index in exact_versions and line in remaining:
+                assign(claim, line)
 
-        # Without attribution, a move cannot distinguish competing writes.
-        available = [pos for pos, obs in remaining.items() if not obs.get("write_id")]
-        if available and len({c[0] for c in pending}) > 1:
+        # A position alone cannot choose between identical writes after an edit.
+        # A lone unowned line elsewhere might predate the entire receipt window.
+        if len({c[0] for c in pending}) == 1:
+            for claim in sorted(pending):
+                if claim[1] in remaining:
+                    assign(claim, claim[1])
+        if any(not obs.get("write_id") for obs in remaining.values()):
             ambiguous.update(c[0] for c in pending)
-        else:
-            for claim, pos in zip(sorted(pending), available):
-                assign(claim, pos)
     return matches, ambiguous
 
 
@@ -432,7 +426,7 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
         else:
             total_lines = len(split_raw_lines(probe["text"]))
         if total_lines == 0:
-            state = {"status": "present", "checksum": checksum, "total_lines": 0,
+            state = {"status": "present", "checksum": checksum,
                      "obs_lines": [], "raw_lines": []}
             note_cache[key] = state
             return state
@@ -470,7 +464,7 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
             obs_lines.extend(page.get("lines", []))
             pos = end + 1
 
-        state = {"status": "present", "checksum": checksum, "total_lines": total_lines,
+        state = {"status": "present", "checksum": checksum,
                  "obs_lines": obs_lines, "raw_lines": raw_lines}
         note_cache[key] = state
         return state
@@ -562,6 +556,8 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
         state = read_note_full(vault, note)
         if state["status"] == "present":
             state["matches"], state["ambiguous"] = match_lines(state, receipts)
+            state["occupied"] = {obs["loc"]["lines"][0] for obs in state["matches"].values()}
+            state["relations_start"] = relations_start(state["raw_lines"])
 
     def evaluate_receipt(index, ack_ts, receipt):
         evidence = receipt["evidence"]
@@ -631,8 +627,6 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
                 "checks": checks,
             }
 
-        raw_lines = note_state["raw_lines"]
-        total_lines = note_state["total_lines"]
         created_note = "before_checksum" in receipt and receipt["before_checksum"] is None
         exact_pre_write = receipt.get("before_checksum") == note_state["checksum"]
         matches = note_state["matches"]
@@ -656,7 +650,6 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
         if not unmatched:
             checks["lines"] = "retained" if not relocated else "relocated"
         else:
-            occupied = {obs["loc"]["lines"][0] for obs in matches.values()}
             rewritten = False
             if not exact_pre_write:
                 if created_note and not matched:
@@ -664,8 +657,8 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
                 else:
                     for expected in unmatched:
                         line_no = expected["line"]
-                        if (line_no <= total_lines and line_no not in occupied
-                                and not is_relations_boundary(raw_lines, line_no)):
+                        if (line_no < note_state["relations_start"]
+                                and line_no not in note_state["occupied"]):
                             rewritten = True
                             break
             if rewritten:

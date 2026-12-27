@@ -59,8 +59,9 @@ values from your own acknowledgements and evidence.
 ### Capture one receipt
 
 Use the writer's authorized view and request `"verbosity": "detailed"` on
-`note_append`. In a fresh private directory save that complete acknowledgement
-as `append.json`. Before any other edit, save a detailed `read` of the written
+`note_append`. In a fresh private directory save the exact tool arguments
+(including explicit vault and note path) as `request.json` and the complete
+acknowledgement as `append.json`. Before any other edit, save a detailed `read` of the written
 note as `note.json` (use `"max_lines": 2000` or a range covering all written
 observations). Save the whole note's outgoing `links` response as `links.json`
 with `"kind": ["evidence"]` and `"direction": "out"`. Use a single uncut page
@@ -72,7 +73,7 @@ write record. With jq 1.6 or later, run this for an evidence-backed write.
 ```sh
 umask 077
 jq -e -s --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json \
-  --slurpfile links links.json -f receipt.jq append.json > receipt-0.json
+  --slurpfile request request.json --slurpfile links links.json -f receipt.jq append.json > receipt-0.json
 ```
 
 For an explicitly evidence-free write, the writer's served set must be empty.
@@ -80,7 +81,7 @@ For an explicitly evidence-free write, the writer's served set must be empty.
 ```sh
 umask 077
 jq -e -s --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json \
-  --argjson links null -f receipt.jq append.json > receipt-1.json
+  --slurpfile request request.json --argjson links null -f receipt.jq append.json > receipt-1.json
 ```
 
 **Stop on any failure.** Check that there is one receipt per acknowledged
@@ -118,13 +119,13 @@ jq -n -e --arg cutoff "2026-12-20T12:00:00Z" \
 Each receipt requires `evidence` (`[]` only for explicitly evidence-free
 writes). The two note checksums are optional.
 
-- Supply `before_checksum: null` when a write created the note, or the note's
-  pre-write `sha256:...` when appending to an existing note, to sharpen the
-  distinction between an untouched pre-write snapshot (`absent`) and a
-  truncated or replaced new note (`rewritten`).
-- The post-write `checksum` identifies the note at acknowledgement. The
-  comparator allows later appends to change it and checks the individual
-  observation references instead.
+- The filter records `before_checksum: null` for creation or the request's
+  `expected_checksum` for an append. Preserve this field when assembling
+  receipts manually. Without it, a truncated new note can look absent and
+  identical lines from earlier writes may leave the result unverifiable.
+- A matching post-write `checksum` can disambiguate identical lines in an
+  intact snapshot. Later appends may change it without invalidating earlier
+  observations.
 - Keep per-caller inventories separate when readers have different vault reach
   (for example, Alice's inventory includes cross-vault evidence in
   `person/alice`; Bob's inventory includes only vaults Bob can read).
@@ -207,9 +208,10 @@ findings and `oldest_unrecovered` back to your private inventory.
   per-line authorship, write IDs or evidence edges in `read`/`links` and should
   be omitted from `written`.
 - Within each note, one surviving line can match only one receipt. Recorded
-  write IDs take priority, followed by exact positions and then relocated
-  text. Competing claims on indistinguishable moved lines are
-  `unverifiable`. When a surviving observation moves into the place of a
+  write IDs take priority. Without a write ID, a matching post-write checksum
+  or an uncontested exact position can establish that the text survived.
+  Ambiguous duplicate claims and unowned text found only at a different
+  position are `unverifiable`. When a surviving observation moves into the place of a
   deleted one in a multiline write, the write is `partial`.
 - An evidence note edited after the write but before the backup will report
   `changed` (causing `partial`); compare with pre-backup note checksums as in

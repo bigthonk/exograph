@@ -14,10 +14,14 @@ def anchor:
 
 # Use the detailed acknowledgement to identify relations. Every other entry
 # must match an attributed observation, even when read covered only a range.
-select(length == 1 and ($note | length) == 1)
+select(length == 1 and ($note | length) == 1 and ($request | length) == 1)
 | .[0] as $app
 | $note[0] as $doc
+| $request[0] as $req
 | $app
+| select($req.vault == .vault and $req.note == .note)
+| select(($req.expected_checksum | type) == "string" or
+         (($req | has("expected_checksum") | not) and ($req.title | type) == "string"))
 | select(.cut != true and .author.origin == "record" and .write_id)
 | select((.text | type) == "array" and (.text | length) == (.written | length))
 | select($doc.truncated == false and $doc.cut != true)
@@ -25,7 +29,7 @@ select(length == 1 and ($note | length) == 1)
 | [range(0; .written | length) as $i
    | select(.text[$i] | test("^- [a-z][a-z0-9_]* \\[\\[.+\\]\\]$") | not)
    | .written[$i]] as $obs
-| select(($obs | length) > 0)
+| select(($obs | length) > 0 and ($obs | length) == ($req.observations | length))
 | [$obs[] | {vault: $app.vault, note: $app.note, checksum: $app.checksum,
              line_id, lines: [.line, .line]}] as $locations
 | select(all($locations[]; . as $loc | any($doc.lines[];
@@ -48,4 +52,4 @@ select(length == 1 and ($note | length) == 1)
 | select(([$targets[] | select(.repo and (.path | not)) | anchor] | sort)
          == (.served.commits | sort))
 | {acknowledged_at: $ack, vault, note, write_id, author, written: $obs, checksum,
-   evidence: $targets}
+   before_checksum: $req.expected_checksum, evidence: $targets}

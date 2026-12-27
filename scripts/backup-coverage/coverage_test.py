@@ -263,16 +263,31 @@ class Coverage(unittest.TestCase):
         self.assertEqual([r["status"] for r in report_no_before["receipts"]],
                          ["partial", "absent"])
 
-        # One unowned, shifted line cannot satisfy two different writes, in either order.
+        # W2 alone cannot claim W1's unowned line at another position.
+        both = self.inventory_data["receipts"]
+        self.inventory_data["receipts"] = [both[1]]
+        with self.subTest(case="no pre-write checksum or earlier receipt"):
+            lone = self.check(backup=snap)
+            self.assertEqual(lone["counts"]["unverifiable"], 1)
+            self.assertIsNone(lone["oldest_unrecovered"])
+        # Separate copies can acknowledge the same bytes and position under
+        # different write IDs. The shared checksum cannot break that tie.
+        self.inventory_data["receipts"] = [both[0], dict(both[0], write_id=both[1]["write_id"])]
+        self.assertEqual(self.check(backup=snap)["counts"]["unverifiable"], 2)
+        self.inventory_data["receipts"] = both
+
+        # W1 shifted onto W2's exact position or beyond both positions.
         note = snap / "vaults/org/dup.md"
-        note.write_text("\n\n" + note.read_text())
-        for _ in range(2):
-            ambiguous = self.check(1, backup=snap)
-            self.assertEqual(ambiguous["counts"]["unverifiable"], 2)
-            self.assertIsNone(ambiguous["oldest_unrecovered"])
-            for item in ambiguous["receipts"]:
-                self.assertEqual(item["checks"]["lines"], "unverifiable")
-            self.inventory_data["receipts"].reverse()
+        for shift in (1, 2):
+            note.write_text("\n" + note.read_text())
+            for reverse in (False, True):
+                with self.subTest(shift=shift, reverse=reverse):
+                    ambiguous = self.check(1, backup=snap)
+                    self.assertEqual(ambiguous["counts"]["unverifiable"], 2)
+                    self.assertIsNone(ambiguous["oldest_unrecovered"])
+                    for item in ambiguous["receipts"]:
+                        self.assertEqual(item["checks"]["lines"], "unverifiable")
+                both.reverse()
 
     def test_deleting_one_observation_shifts_survivors(self):
         fixture.sync(self.binary, self.backup)
@@ -401,6 +416,15 @@ class Coverage(unittest.TestCase):
         self.assertEqual(report["receipts"][1]["status"], "rewritten")
         self.assertEqual(report["counts"]["rewritten"], 1)
         self.assertEqual(report["oldest_unrecovered"]["status"], "rewritten")
+
+        # Relation-shaped text inside Observations is still a replacement.
+        lines = timing.read_text().splitlines(keepends=True)
+        lines[self.shared_receipt["written"][0]["line"] - 1] = "- depends_on [[other.md]]\n"
+        timing.write_text("".join(lines))
+        self.inventory_data["receipts"][1].pop("before_checksum")
+        with self.subTest(case="relation outside Relations"):
+            self.assertEqual(self.check()["receipts"][1]["status"], "rewritten")
+        self.inventory_data["receipts"][1]["before_checksum"] = None
 
         # Shortened newly created note (before_checksum is None) -> rewritten.
         timing.write_text("# Timing\n")
@@ -813,7 +837,7 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
             for args in (fixture.PRIVATE, fixture.SOURCE, {"anchor": self.anchor}):
                 ok, _, _ = server.call("read", args)
                 self.assertTrue(ok)
-            ok, multi, _ = server.call("note_append", {
+            request = {
                 "vault": "org", "note": "multi.md", "title": "Multi", "verbosity": "detailed",
                 "observations": [
                     {"category": "decision", "text": f"First cross-vault decision {self.anchor}",
@@ -821,7 +845,8 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
                     {"category": "decision", "text": f"Second cross-vault decision {self.anchor}",
                      "provenance": "inferred"},
                 ],
-            })
+            }
+            ok, multi, _ = server.call("note_append", request)
             self.assertTrue(ok)
         finally:
             server.close()
@@ -842,6 +867,7 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
         jq_dir = self.work / "jq_run"
         jq_dir.mkdir()
         shutil.copyfile(HERE / "receipt.jq", jq_dir / "receipt.jq")
+        (jq_dir / "request.json").write_text(json.dumps(request))
         (jq_dir / "append.json").write_text(json.dumps(multi))
         (jq_dir / "note.json").write_text(json.dumps(note_doc))
 
@@ -857,6 +883,8 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
         multi_receipt = json.loads((jq_dir / "receipt-0.json").read_text())
         self.assertEqual(len(multi_receipt["written"]), 2)
         self.assertEqual(len(multi_receipt["evidence"]), 3)
+        with self.subTest(case="created"):
+            self.assertIsNone(multi_receipt["before_checksum"])
         # Even a complete read cannot turn a served write into a plain one.
         plain = subprocess.run(["sh", "-e", "-c", plain_script], cwd=jq_dir, capture_output=True)
         self.assertNotEqual(plain.returncode, 0)
@@ -891,16 +919,27 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
         path.write_text("".join(path.read_text().splitlines(keepends=True)[:first]))
         self.inventory_data["receipts"] = [multi_receipt]
         self.assertEqual(self.check(backup=damaged)["receipts"][0]["checks"]["lines"], "partial")
+        path.write_text("# Multi\n")
+        with self.subTest(case="created then truncated"):
+            self.assertEqual(self.check(backup=damaged)["receipts"][0]["status"], "rewritten")
 
         # 2. Mixed observation + relation write through the documented evidence-free snippet.
-        mixed = fixture.call(self.binary, live, "note_append", {
-            "vault": "org", "note": "mixed.md", "title": "Mixed", "verbosity": "detailed",
+        existing = fixture.call(self.binary, live, "note_append", {
+            "vault": "org", "note": "mixed.md", "title": "Mixed",
+            "observations": [{"category": "fact", "text": "Existing note.",
+                              "provenance": "stated", "unsourced": "Fixture"}],
+        })
+        mixed_request = {
+            "vault": "org", "note": "mixed.md", "expected_checksum": existing["checksum"],
+            "verbosity": "detailed",
             "observations": [
                 {"category": "decision", "text": text, "provenance": "stated", "unsourced": "Fixture"}
                 for text in ("Observation paired with relation.", "Another standalone decision.")
             ],
             "relations": [{"type": "depends_on", "target": "timing.md"}],
-        })
+        }
+        mixed = fixture.call(self.binary, live, "note_append", mixed_request)
+        (jq_dir / "request.json").write_text(json.dumps(mixed_request))
         fixture.sync(self.binary, live)
         mixed_doc = fixture.call(self.binary, live, "read", {
             "vault": "org", "note": "mixed.md", "verbosity": "detailed",
@@ -917,13 +956,17 @@ runpy.run_path({str(HERE / 'coverage.py')!r}, run_name="__main__")
         self.assertEqual(len(mixed["written"]), 3)
         self.assertEqual(mixed_receipt["written"], mixed["written"][:2])
         self.assertEqual(mixed_receipt["evidence"], [])
+        with self.subTest(case="appended"):
+            self.assertEqual(mixed_receipt["before_checksum"], existing["checksum"])
 
         # Relation-only write must fail jq -e.
-        rel_only = fixture.call(self.binary, live, "note_append", {
+        rel_request = {
             "vault": "org", "note": "mixed.md", "expected_checksum": mixed["checksum"],
             "verbosity": "detailed",
             "relations": [{"type": "depends_on", "target": "multi.md"}],
-        })
+        }
+        rel_only = fixture.call(self.binary, live, "note_append", rel_request)
+        (jq_dir / "request.json").write_text(json.dumps(rel_request))
         fixture.sync(self.binary, live)
         rel_doc = fixture.call(self.binary, live, "read", {
             "vault": "org", "note": "mixed.md", "verbosity": "detailed",
