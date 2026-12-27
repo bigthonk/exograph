@@ -68,7 +68,7 @@ for (const [width, height, colorScheme] of [
     const homeLink = page.getByRole('link', { name: 'Exograph', exact: true });
     assert.ok(await homeLink.isVisible());
     const brand = await identity(page);
-    if (process.env.DEMO_DELAY_MARK === '1') await withPendingMark(page, () => homeLink.click());
+    if (process.env.DEMO_DELAY_MARK === '1') await clickWithPendingMark(page, homeLink);
     else await homeLink.click();
     assert.equal(page.url(), home.href);
     assert.deepEqual(brand, await identity(page));
@@ -166,13 +166,14 @@ for (const [width, height, colorScheme] of [
   });
 }
 
-async function withPendingMark(page, navigate) {
+async function clickWithPendingMark(page, homeLink) {
   const gate = Promise.withResolvers();
+  // The document icon and the header can request the same URL.
   await page.route(favicon.href, async route => {
     await gate.promise;
     await route.continue();
-  }, { times: 1 });
-  await navigate();
+  });
+  await homeLink.click();
   const mark = page.locator('header img');
   assert.ok(await mark.isVisible());
   assert.deepEqual(await mark.evaluate(img => [img.complete, img.naturalWidth]), [false, 0]);
@@ -191,7 +192,9 @@ test('the visible homepage mark can still be loading', { timeout: 10_000 }, asyn
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ offline: true, viewport: { width: 375, height: 812 } });
-  await withPendingMark(page, () => page.goto(home.href, { waitUntil: 'domcontentloaded' }));
+  await page.goto(demo.href);
+  await clickWithPendingMark(page, page.getByRole('link', { name: 'Exograph', exact: true }));
+  assert.equal(page.url(), home.href);
   assert.equal((await identity(page)).mark, favicon.href);
 });
 
@@ -199,8 +202,10 @@ test('a failed header request and a decoded substitute both fail the handoff', a
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ offline: true });
+  await page.goto(demo.href);
   await page.route(favicon.href, route => route.abort());
-  await page.goto(home.href);
+  await page.getByRole('link', { name: 'Exograph', exact: true }).click();
+  assert.equal(page.url(), home.href);
   await assert.rejects(identity(page), /failed.*currentSrc=favicon\.svg complete=true size=0x0/);
   await page.locator('header img').evaluate(img => { img.src = 'launch-hero/atlas.svg'; });
   await assert.rejects(identity(page), /decoded.*currentSrc=launch-hero\/atlas\.svg complete=true size=[1-9]/);
