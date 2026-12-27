@@ -68,7 +68,7 @@ and days it stamps are left out, and so are its own records under `.exograph/`.
 ## Check a private project after a switch
 
 An old instruction and a fresh server can agree on the caller and every grant
-while referring to different memories. Follow the [project check](WORKFLOW.md#after-switching-project-memories)
+while referring to different memories. Follow the [project check](WORKFLOW.md#check-private-project-memory-including-after-a-switch)
 even if registration appears unchanged. For [managed Codex instructions](clients/codex.md)
 keep using the installed `verify` command and the check of the live session.
 If you cannot establish the root behind the instruction, stop.

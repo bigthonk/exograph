@@ -508,6 +508,28 @@ class Works(unittest.TestCase):
             self.assertNotIn("note_append", [x["tool"] for x in c.log])
         self.assertEqual(replay.on_disk(self.root), before)
 
+    def test_project_policy_changes_during_source_read(self):
+        before = self.project()
+        link = self.root + "-link"
+        os.symlink(self.root, link)
+        estimate = next(i for i in FULL["memory"]["lines"] if i["id"] == "estimate")
+        draft = dict(self.item, asked=False, line=estimate["line"], source_says=estimate["source_says"])
+        with self.project_client(dict(self.policy, root=link)) as c:
+            c.identify(ALICE)
+            says = c.says
+
+            def retarget(vault, source):
+                words = says(vault, source)
+                os.unlink(link)
+                os.symlink(self.decoy, link)
+                return words
+
+            with mock.patch.object(c, "says", retarget):
+                with self.assertRaisesRegex(replay.Stop, "policy root"):
+                    c.remember(draft)
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        self.assertEqual(replay.on_disk(self.root), before)
+
     def test_project_approved_write_after_disconnect(self):
         self.project()
         with self.project_client(self.policy, fallback=self.root) as c:
