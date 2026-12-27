@@ -1,0 +1,183 @@
+"""Exercise the read-only checklist on a disposable hosted team."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import bootstrap
+from run import DANA, FOR_DANA, OMAR, ONE, TEAM, Hosted, Session, issue, tree, write
+
+SCRIPT = Path(__file__).with_name("departure_preview.py")
+BINARY = os.environ.get("EXOGRAPH_BINARY", bootstrap.BINARY)
+OWNER, EDITOR, OUTSIDE = "person:lee", "person:jo", "person:ivy"
+NOTE = "notes/work.md"
+CANARY = "Restricted travel plans"
+
+
+class DeparturePreview(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        env = patch.dict(os.environ, HOME=str(home), PATH=os.environ["PATH"],
+                         GIT_CONFIG_NOSYSTEM="1", clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.root = home / "shared"
+        config = Path(bootstrap.SAMPLE).read_text()
+        for person in (OMAR, OWNER, EDITOR, OUTSIDE):
+            config += f"\n[people.{person.split(':')[1]}]\n"
+            if person != OUTSIDE:
+                config += 'teams = ["engineering"]\n'
+        bootstrap.make(BINARY, self.root, config.encode())
+        self.tokens = {who: issue(BINARY, self.root, who)
+                       for who in (DANA, FOR_DANA, ONE, OMAR, OWNER, EDITOR, OUTSIDE)}
+        self.server = Hosted(BINARY, self.root)
+        self.addCleanup(self.server.stop)
+        self.dana = Session(self.server.address, self.tokens[DANA])
+        builder = Session(self.server.address, self.tokens[ONE])
+        ok, receipt = write(builder, "agent/builder-one", "notes/test.md", "Rehearsal passed", None)
+        self.assertTrue(ok)
+        self.evidence = {k: receipt[k] for k in ("vault", "note", "checksum")}
+        server = Session(self.server.address, self.tokens[OMAR]).ask("status")[1]["server"]
+        self.assertIn(self.evidence["vault"], server["vaults"])
+        self.assertNotIn(self.evidence["vault"], server["write_vaults"])
+        ok, _ = self.dana.ask("note_append", vault="person/dana", note="notes/private.md",
+                              title=CANARY, observations=[self.entry("question", "Owner person:dana " + CANARY)])
+        self.assertTrue(ok)
+        self.revision = None
+        self.add("question", "Owner person:lee Ask person:dana about dates")
+        done = self.add("question", "Owner person:dana Old work")
+        self.add("supersedes", f"Closed [[Work#^{done}]]")
+        self.question = self.add("question", "Owner person:dana Which day?")
+        self.request = self.add("approval-request", "Owner person:dana Release")
+        self.policy = {
+            self.question: {"finishers": [OWNER], "evidence": [self.evidence]},
+            self.request: {"finishers": [OWNER], "evidence": [self.evidence],
+                           "participants": [], "reviewers": [DANA, OWNER, EDITOR]},
+        }
+
+    @staticmethod
+    def entry(kind, text):
+        return dict(category=kind, text=text, provenance="stated", unsourced="team review")
+
+    def add(self, kind, text):
+        revision = {"expected_checksum": self.revision} if self.revision else {"title": "Work"}
+        ok, result = self.dana.ask("note_append", vault=TEAM, note=NOTE,
+                                   observations=[self.entry(kind, text)], **revision)
+        self.assertTrue(ok)
+        self.revision = result["checksum"]
+        return result["written"][0]["line_id"]
+
+    def preview(self, candidate=OWNER, reviewer=EDITOR, code=0, token_for=None, note=NOTE,
+                reviewer_token_for=None):
+        plan = self.root.parent / "plan.json"
+        plan.write_text(json.dumps(dict(organisation="acme", vault=TEAM, note=note,
+                                        checksum=self.revision, duties=self.policy)))
+        command = [sys.executable, "-I", "-B", SCRIPT, "--port", self.server.address.split(":")[-1],
+                   "--plan", plan, "--departing", DANA, "--candidate", candidate]
+        env = dict(os.environ, EXOGRAPH_TOKEN=self.tokens[token_for or candidate])
+        if reviewer:
+            command.extend(["--reviewer", reviewer, "EDITOR_TOKEN"])
+            env["EDITOR_TOKEN"] = self.tokens[reviewer_token_for or reviewer]
+        before = tree(str(self.root))
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+        self.assertTrue(before == tree(str(self.root)), "team state changed")
+        self.assertEqual(result.stderr, "")
+        for secret in (CANARY, "Rehearsal passed", "Which day?", ".md", "exg_", "Traceback"):
+            self.assertNotIn(secret, result.stdout)
+        self.assertEqual(result.returncode, code, result.stdout)
+        return json.loads(result.stdout)
+
+    def test_visible_evidence_alone_cannot_finish_the_work(self):
+        report = self.preview(OMAR)
+        self.assertEqual(report["scope"], "one_note")
+        self.assertEqual(report["items"], [
+            dict(line_id=self.question, kind="question", evidence="yes", authority="no",
+                 independent_review="not_required"),
+            dict(line_id=self.request, kind="approval-request", evidence="yes", authority="no",
+                 independent_review="yes"),
+        ])
+        self.assertEqual(report["checklist"], [
+            dict(line_id=line, uncovered=["authority"], verify=[])
+            for line in (self.question, self.request)])
+        report = self.preview()
+        self.assertEqual(report["checklist"], [])
+        self.assertEqual(report["items"][1]["authority"], "yes")
+
+    def test_departing_person_new_owner_and_participant_cannot_review(self):
+        self.policy[self.request]["participants"] = [EDITOR]
+        self.assertEqual(self.preview()["checklist"], [
+            dict(line_id=self.request, uncovered=["independent_review"], verify=[])])
+
+    def test_authority_is_per_line_and_an_outsider_cannot_cover_review(self):
+        self.policy[self.question]["finishers"] = []
+        self.policy[self.request]["reviewers"] = [OUTSIDE]
+        self.assertEqual(self.preview(reviewer=OUTSIDE)["checklist"], [
+            dict(line_id=self.question, uncovered=["authority"], verify=[]),
+            dict(line_id=self.request, uncovered=["independent_review"], verify=[])])
+
+    def test_missing_or_wrong_reviewer_session_is_unknown(self):
+        for options in (dict(reviewer=None), dict(reviewer_token_for=OMAR), dict(reviewer_token_for=FOR_DANA)):
+            report = self.preview(code=1, **options)
+            self.assertEqual(report["checklist"], [
+                dict(line_id=self.request, uncovered=[], verify=["independent_review"])])
+
+    def test_reviewer_needs_own_access_to_the_evidence(self):
+        lee = Session(self.server.address, self.tokens[OWNER])
+        ok, receipt = lee.ask("note_append", vault="person/lee", note="notes/private.md",
+                              title=CANARY, observations=[self.entry("decision", "Private trial")])
+        self.assertTrue(ok)
+        self.policy[self.request]["evidence"] = [
+            self.evidence, {k: receipt[k] for k in ("vault", "note", "checksum")}]
+        report = self.preview()
+        self.assertEqual(report["items"][1]["evidence"], "yes")
+        self.assertEqual(report["checklist"], [
+            dict(line_id=self.request, uncovered=["independent_review"], verify=[])])
+
+    def test_missing_participants_do_not_establish_independence(self):
+        del self.policy[self.request]["participants"]
+        report = self.preview(code=1)
+        self.assertEqual(report["items"][1]["independent_review"], "unknown")
+
+    def test_unavailable_is_distinct_from_no_access(self):
+        self.evidence["vault"] = "person/dana"
+        self.evidence["note"] = "notes/private.md"
+        self.assertEqual(self.preview()["items"][0]["evidence"], "no")
+        self.evidence["vault"] = "org"
+        self.assertEqual(self.preview(code=1)["items"][0]["evidence"], "unknown")
+        self.evidence.update(vault="agent/builder-one", note="notes/test.md", checksum="sha256:" + "0" * 64)
+        self.assertEqual(self.preview(code=1)["items"][0]["evidence"], "unknown")
+
+    def test_missing_policy_is_not_a_denial(self):
+        del self.policy[self.question]
+        self.assertEqual(self.preview(code=1)["checklist"], [
+            dict(line_id=self.question, uncovered=[], verify=["evidence", "authority"])])
+
+    def test_no_inventory_without_verified_access(self):
+        for options in (dict(candidate=OUTSIDE), dict(token_for=FOR_DANA), dict(token_for=OMAR),
+                        dict(candidate=DANA), dict(note="notes/absent.md")):
+            self.assertEqual(self.preview(code=1, **options), {"status": "unavailable"})
+
+    def test_changed_note_or_ambiguous_work_cannot_reuse_a_grant(self):
+        old = self.revision
+        self.add("question", "Who takes this?")
+        self.assertEqual(self.preview(code=1), {"status": "unavailable"})
+        self.revision = old
+        self.assertEqual(self.preview(code=1), {"status": "unavailable"})
+
+    def test_empty_is_scoped_to_current_work_for_this_person(self):
+        for ident in self.policy:
+            self.add("supersedes", f"Closed [[Work#^{ident}]]")
+        self.policy.clear()
+        report = self.preview()
+        self.assertEqual((report["items"], report["checklist"]), ([], []))
+        self.assertEqual(report["scope"], "one_note")
+
+
+if __name__ == "__main__":
+    unittest.main()
