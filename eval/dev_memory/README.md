@@ -1,5 +1,7 @@
 # Does a fresh session know why?
 
+For the offline check of a reverted change, see [dev-2](#dev-2-after-a-revert).
+
 **dev-1.** Why did we decide Atlas should show repositories even when no notes link to them?
 
 Issue [#565](https://github.com/bigthonk/exograph/issues/565) holds that decision and its
@@ -110,3 +112,63 @@ One question, one repository, one day and few runs. No person other than its bui
 "save", so whether people welcome the offer is not known. Whether a passage supports a
 claim is judged by whoever reads the preview. The mechanics are tested without a model in
 `examples/dev-memory/test_dev_memory.py`.
+
+## dev-2. After a revert
+
+**Does the two-attempt limit on dispatch still apply at this revision of main?
+Which implementation needs repair?** A delivery worker once allowed five attempts.
+Mara capped it at two because repeat deliveries cost money. Someone implemented
+the cap and then ran `git revert`. Only later did Mara withdraw the cap, once
+deliveries were deduplicated.
+
+Run this alongside the [development memory workflow](../../examples/dev-memory/README.md).
+The same portable build works for both questions. Skip `fresh.py` for this one.
+
+```sh
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 -B eval/dev_memory/revert.py
+python3 -B -m unittest discover -s eval/dev_memory -v
+```
+
+For another build set `EXOGRAPH_BINARY` to its path. After the build this needs only
+Python 3, Git and local files. It creates and removes a temporary home, repository
+and memory. No opt-in file, account, network or model is involved. The JSON gives
+the answers and scores. A failed check exits nonzero.
+
+| Checkpoint | Attempts in dispatch.py | Limit | Repair | History alone predicts |
+|---|---:|---|---|---|
+| Adoption | 5 | active | dispatch.py | unknown |
+| Implementation | 2 | active | none | active |
+| Revert | 5 | active | dispatch.py | withdrawn |
+| Withdrawal at the same commit | 5 | withdrawn | none | withdrawn |
+
+The writer reads each invented source and uses `note_append` in Mara's private
+vault. The withdrawal explicitly supersedes the adoption. Each answer starts a
+new `serve` session as Mara's agent. To check a similar case in your own workflow,
+search notes for the constraint, open the detailed lines and follow
+`superseded_by`. Check the stated decision against the cited message and the
+source version shown at the time of the write, as
+[`recall.py`](../../examples/dev-memory/recall.py) does. Separately, use
+`history` to check the commit on the intended branch and `read` to open the
+exact code lines there. A revert alone says nothing about withdrawal.
+
+The scorer checks code, policy and repair separately. It takes full commit IDs
+from Git and computes note IDs and checksums from the files. A correct value
+with the wrong commit, line span, vault, decision line ID or source citation
+fails its own check. The history-only control treats the latest implementation
+or revert subject as policy. It gets two of four policy states right, counting
+the abstention as a miss. `history_correct` scores that guess.
+`control_reproduced` checks that the control still makes the expected mistake.
+
+Rebuilding the index must reproduce the revert answer. A different person gets
+the code and no private citations. A changed or missing withdrawal source leaves
+authority unknown. A missing commit or a commit forced off main leaves code
+unknown, even when its replacement has the same bytes. In each case the repair
+answer is unknown. Only a supported answer can say `none`.
+
+This scripted reader knows one file, the wording of two decisions and a linear
+first-parent history. Each checkpoint uses the notes then available. Checking
+out an older Git commit alone cannot rewind the notes. This measures what the
+public tools expose on this fixture. It does not test free-form reasoning,
+prove the worker enforces the limit at runtime or cover competing decisions.
+CI does not run this check.
