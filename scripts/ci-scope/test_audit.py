@@ -102,14 +102,74 @@ class Audit(unittest.TestCase):
             }
         ''')
         for path in ("ui/src/lib/x.ts", "docs/GUIDE.md", "docs/stories/a.md",
-                     "docs/stories/b/c.md", "site/a.html", "site/pages/b.html"):
+                     "docs/stories/b/c.md", "site/a.html", "site/.b.html", "site/pages/b.html"):
             self.write(path, "example")
         self.commit()
         report = self.audit(1)
         for name in ("build.rs", "README.md", "ui/src/lib/x.ts", "docs/GUIDE.md",
-                     "docs/stories/a.md", "docs/stories/b/c.md", "site/a.html"):
+                     "docs/stories/a.md", "docs/stories/b/c.md", "site/a.html", "site/.b.html"):
             self.assertIn(name, report)
         self.assertNotIn("site/pages/b.html", report)
+
+    def test_free_functions_and_reads_from_open_files(self):
+        self.write("build.rs", '''
+            use std::{fs::File, io::Read};
+            fn main() {
+                File::open("input.txt").unwrap().read_to_string(&mut String::new()).unwrap();
+                let _ = File::open("input.txt").unwrap().read(&mut [0; 4]);
+            }
+        ''')
+        self.commit()
+        self.audit(0)
+        self.write("site/a", "example")
+        self.write("build.rs", '''
+            fn main() {
+                let _ = std::fs::File::open("README.md");
+                let _ = std::fs::read_dir("site");
+                let _ = std::fs::read("CONTRIBUTING.md");
+            }
+        ''')
+        self.write("CONTRIBUTING.md", "example")
+        self.commit()
+        report = self.audit(1)
+        for name in ("README.md", "site/a", "CONTRIBUTING.md"):
+            self.assertIn(name, report)
+        self.write("Cargo.toml", '[package]\nname = "sample"\nbuild = false')
+        self.commit()
+        self.audit(0)
+
+    def test_multiline_rerun_directives(self):
+        self.write("build.rs", '''fn main() {
+            println!(r"cargo:rerun-if-env-changed=FOO
+cargo:rerun-if-changed=input.txt
+cargo::rerun-if-changed=README.md");
+        }''')
+        self.commit()
+        self.assertIn("README.md", self.audit(1))
+        self.write("build.rs", 'fn main() { println!("{}cargo:rerun-if-changed=README.md", ""); }')
+        self.commit()
+        self.audit(2)
+
+    def test_generated_manifest_is_only_expected_in_the_asset_modules(self):
+        package = "rattle/rust/crates/exo_cli"
+        self.write(f"{package}/Cargo.toml", '[package]\nname = "exo_cli"')
+        for source, prefix in (("src/mcp/api/assets.rs", ""),
+                               (f"{package}/src/api/assets.rs", "../../../../")):
+            self.write(source, 'include!(concat!(env!("CARGO_MANIFEST_DIR"), '
+                       f'"/{prefix}ui/dist/embed.rs"));')
+        self.commit()
+        self.audit(0)
+        self.write("src/lib.rs", 'include!("../ui/dist/embed.rs");')
+        self.commit()
+        self.assertIn("ui/dist/embed.rs", self.audit(2))
+
+    def test_module_beside_explicit_target(self):
+        self.write("Cargo.toml", '[package]\nname = "sample"\n'
+                   '[[bin]]\nname = "other"\npath = "cargo/main.rs"')
+        self.write("cargo/main.rs", "mod helper;\nfn main() {}")
+        self.write("cargo/helper.rs", 'const COPY: &str = include_str!("../README.md");')
+        self.commit()
+        self.assertIn("cargo/helper.rs", self.audit(1))
 
     def test_custom_script_uses_package_not_script_directory(self):
         package = "docs/audits/harness/2026-12-p1-props"

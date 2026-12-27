@@ -94,6 +94,9 @@ def consumers(files):
             raise ValueError(f"cannot read Cargo targets in {ascii(manifest)}") from error
         roots = tuple(posixpath.join(package, p)
                       for p in ("src/", "tests/", "benches/", "examples/"))
+        # The rewrite also has binaries under cargo/ and skeleton/src/.
+        roots += tuple(posixpath.dirname(p) + "/" for p in explicit
+                       if posixpath.dirname(p) not in ("", package))
         paths = {p for p in files if p.startswith(roots) and p.endswith(".rs")}
         paths.update(explicit)
         if not paths or paths - files.keys():
@@ -114,6 +117,7 @@ TOKEN = re.compile(
     rf'//[^\n]*|/\*.*?\*/|{STRING}|'
     r"""'(?:\\.|[^'\\\n])'|"""
     r'(?P<embed>\binclude(?:_str|_bytes)?\s*!\s*[\[({])|'
+    r'\.\s*read(?:_to_string)?\s*\(|'  # Read methods take buffers, not paths.
     r'(?P<call>\b(?:glob|read_dir|read_to_string|read|File::open)\s*\()',
     re.S,
 )
@@ -148,21 +152,25 @@ def argument(code, start):
     return value, bool(prefix)
 
 
-def dependency(token, source, package, build):
+def dependencies(token, source, package, build):
     if token["embed"]:
         path, manifest = argument(token.string, token.end())
-        return package if manifest else posixpath.dirname(source), path, "file"
-    if build and token["call"]:
+        yield package if manifest else posixpath.dirname(source), path, "file"
+    elif build and token["call"]:
         path, _ = argument(token.string, token.end())
         call = token[0].split("(")[0].strip()
-        return package, path, {"glob": "glob", "read_dir": "tree"}.get(call, "file")
-    if build and token[0].startswith(('"', 'r')) and "rerun-if-changed" in token[0]:
-        rerun = RERUN.fullmatch(literal(token[0]))
-        if rerun:
-            if "{" in rerun[1] or "}" in rerun[1]:
-                raise ValueError("computed rerun-if-changed")
-            return package, rerun[1], "tree"
-    return None
+        yield package, path, {"glob": "glob", "read_dir": "tree"}.get(call, "file")
+    elif build and token[0].startswith(('"', 'r')) and "rerun-if-changed" in token[0]:
+        computed = False
+        for line in literal(token[0]).splitlines():
+            if "rerun-if-changed" in line:
+                rerun = RERUN.fullmatch(line)
+                if not rerun or "{" in line or "}" in line:
+                    computed = True
+                else:
+                    yield package, rerun[1], "tree"
+        if computed:
+            raise ValueError("computed rerun-if-changed")
 
 
 def matches(parts, pattern):
@@ -218,12 +226,15 @@ def audit(files):
         check(source, job, posixpath.join(package, "Cargo.toml"))
         for token in TOKEN.finditer(text):
             try:
-                item = dependency(token, source, package, build)
-                if not item:
-                    continue
-                for name in expand(files, source, *item):
-                    count += 1
-                    check(name, job, source)
+                for item in dependencies(token, source, package, build):
+                    try:
+                        names = expand(files, source, *item)
+                    except ValueError as error:
+                        errors.append(f"{ascii(source)}: {error}")
+                        continue
+                    count += len(names)
+                    for name in names:
+                        check(name, job, source)
             except ValueError as error:
                 errors.append(f"{ascii(source)}: {error}")
     for name, route, job, source in sorted(gaps):

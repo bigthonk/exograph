@@ -82,7 +82,9 @@ the workflow, its outputs or the required checks.
 - The root package, the rewrite's `crates/*`, `platform` and `compat`,
   and the P1 property harness map to the `rust`, `rewrite` and `props` jobs.
   It checks explicit Cargo target paths and Rust files under each package's
-  `src`, `examples`, `benches` and `tests`. The three integration tests
+  `src`, `examples`, `benches` and `tests`. It also scans Rust files below
+  explicit targets' directories such as `cargo/`, except for targets at
+  the package or repository root. The three integration tests
   selected by **content** are already covered. Compiling a library during
   those tests still skips its unit tests and other full-suite consumers.
 - It recognizes `include!`, `include_str!` and `include_bytes!` with
