@@ -25,6 +25,14 @@ class Withheld(ce.ExportError):
     """The first read found no note in this scope. It might not exist."""
 
 
+class RevisionChanged(ce.ExportError):
+    """A continuation page belongs to another revision of the selected note."""
+
+
+class UnrelatedReply(ValueError):
+    """The scoped read contradicts the reply's claimed lineage."""
+
+
 class LocalRead:
     """One-shot read. Starting a stdio server would also start its indexer and event log."""
 
@@ -54,10 +62,18 @@ class LocalRead:
             raise ValueError
         # Detailed reads give the exact note bytes in contiguous pages. Lost
         # pages or a lossy UTF-8 decode could otherwise look like a withdrawal.
+        loc = body["loc"]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", loc["checksum"]):
+            raise ValueError
         if "lines" not in args:
             self.checksum = hashlib.sha256()
+            self.revision = loc["checksum"]
+        elif loc["note"] != args["note"] or loc["vault"] != args["vault"]:
+            raise ValueError
+        elif loc["checksum"] != self.revision:
+            raise RevisionChanged
         self.checksum.update(body["text"].encode())
-        if not body["truncated"] and body["loc"]["checksum"] != "sha256:" + self.checksum.hexdigest():
+        if not body["truncated"] and self.revision != "sha256:" + self.checksum.hexdigest():
             raise ValueError
         return True, body
 
@@ -262,7 +278,7 @@ def repair_status(item, pair, current, selection):
     original, = old
     line, = revised
     if line is not original and (len(line.obs["pointers"]) != 1 or selection.replaces(line) != old):
-        raise ValueError
+        raise UnrelatedReply
     if state in ("replaced", "withdrawn", "outdated"):
         return "newly_changed"
     if state != "verified":
@@ -277,14 +293,59 @@ def repair_status(item, pair, current, selection):
     return "addressed"
 
 
-def repair_report(data, entries, baseline, pairs, results, current, selection):
+def support_digest(claims, current, note):
+    """Pin the visible evidence for the approved words, including compared code heads."""
+    refs = []
+    for claim in claims:
+        line, = current[claim["hash"]]
+        obs = line.obs
+        # Identify local successors by line ID across unrelated note edits.
+        # Keep the full visible revision for replacements in other notes.
+        successors = [loc["line_id"] if note.holds(loc) else loc
+                      for loc in obs.get("superseded_by") or []]
+        anchors = [{k: v for k, v in anchor.items() if k != "line"} for anchor in obs["anchors"]]
+        refs.append([claim["hash"], obs["sources"], obs["pointers"], anchors, successors])
+    return ce.digest(json.dumps(refs, sort_keys=True).encode())
+
+
+def repair_snapshot(args, data, entries, baseline, pairs, client):
+    """Keep only a verdict and one support digest per relevant packet position."""
+    results, current, selection = compare(args, data, client)
     rows = {}
     for entry, before, item, now in zip(entries, baseline, data["items"], results):
+        if before == "-":
+            continue
+        claims = [item]
         if before == "r":
-            rows[entry] = (repair_status(item, pairs[entry], current, selection)
-                           if selection and entry in pairs else "still_unknown")
-        elif before == "v" and now != "verified":
-            rows[entry] = "newly_changed" if selection and now != "unverifiable" else "still_unknown"
+            state = "still_unknown"
+            if entry in pairs:
+                state = repair_status(item, pairs[entry], current, selection)
+                claims.extend(pairs[entry]["items"])
+        elif now == "verified":
+            state = "verified"
+        else:
+            state = "still_unknown" if now == "unverifiable" else "newly_changed"
+        support = None
+        if state in ("verified", "addressed"):
+            support = support_digest(claims, current, selection.note)
+        rows[entry] = state, support
+    return rows
+
+
+def repair_report(args, data, entries, baseline, pairs, client):
+    try:
+        initial = repair_snapshot(args, data, entries, baseline, pairs, client)
+    except RevisionChanged:
+        # Never stitch revisions together. Allow one restart of the initial
+        # walk only. A failed final check cannot fall back to earlier answers.
+        initial = repair_snapshot(args, data, entries, baseline, pairs, client)
+    final = repair_snapshot(args, data, entries, baseline, pairs, client)
+    rows = {}
+    for entry, (state, support) in final.items():
+        if support is not None and initial[entry] != (state, support):
+            state = "still_unknown"
+        if state != "verified":
+            rows[entry] = state
     for entry, state in rows.items():
         print(entry, state)
     return 2 if "still_unknown" in rows.values() else int("newly_changed" in rows.values())
@@ -352,6 +413,8 @@ def main(argv=None):
             return 2
     try:
         client = LocalRead(args)
+        if args.recheck:
+            return repair_report(args, data, entries, baseline, pairs, client)
         results, current, selection = compare(args, data, client)
         if args.resolve:
             print("Local only. Nothing sent. The recipient must check each new pair afresh.")
@@ -366,23 +429,23 @@ def main(argv=None):
                     print("No safe single-item preview. Review locally.")
                     complete = False
             return 0 if complete else 2
+    except UnrelatedReply:
+        print("Packet unverifiable")
+        return 2
     except Withheld:
-        current = selection = None
         results = ["withheld" if args.recipient else "unverifiable"] * len(data["items"])
     except (ce.ExportError, OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError,
             AttributeError, RecursionError):
         # Never include diagnostics from a scoped read in either report.
-        current = selection = None
         results = ["unverifiable"] * len(data["items"])
     if args.resolve:
         print("Cannot verify locally")
         return 2
     if args.recheck:
-        try:
-            return repair_report(data, entries, baseline, pairs, results, current, selection)
-        except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
-            print("Packet unverifiable")
-            return 2
+        for entry, before in zip(entries, baseline):
+            if before != "-":
+                print(entry, "still_unknown")
+        return 2
     if args.recipient:
         return recipient_report(args, results, entries, key)
     for item, result in zip(data["items"], results):
