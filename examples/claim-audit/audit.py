@@ -1,4 +1,4 @@
-"""Review changes in certainty along one explicitly linked chain of reports."""
+"""Review a report's certainty or compare two explicitly linked handoffs."""
 
 import argparse
 import hashlib
@@ -29,6 +29,10 @@ def valid(row, decision):
             return False
         if "run" in row:
             fields.add("run")
+        if "change" in row:
+            if "derived_from" not in row or row["change"] not in ("inference", "correction"):
+                return False
+            fields.add("change")
     if not all(check.label(row.get(k)) for k in fields):
         return False
     if decision or "derived_from" in row:
@@ -63,16 +67,17 @@ def read(server, vault, note, decision):
     return rows
 
 
-def chain(server, tip, claims, decisions):
+def chain(server, tip, claims, decisions, notes):
     """Only open named sources on the walk, under the original identity."""
-    notes = {}
     seen = set()
     path = []
     while True:
         vault, note, key = tip
         target = vault, note
-        if tip in seen or len(path) == MAX_RECORDS:
-            return path, "cycle or record limit"
+        if tip in seen:
+            return path, "cycle"
+        if len(path) == MAX_RECORDS:
+            return path, "record limit"
         seen.add(tip)
         if (target in claims) == (target in decisions):
             return path, "source outside selection or ambiguous role"
@@ -80,7 +85,7 @@ def chain(server, tip, claims, decisions):
             try:
                 notes[target] = read(server, vault, note, target in decisions)
             except (check.why.CannotInspect, ValueError, RecursionError):
-                return path, "unavailable record"
+                notes[target] = {}
         row = notes[target].get(key)
         if not row or (path and row["claim"] != path[-1]["claim"]):
             return path, "unavailable record"
@@ -107,10 +112,13 @@ def measurement(step, entries, used, gap, complete):
 
 
 def inspect(server, tip, claims, decisions, runs):
-    path, gap = chain(server, tuple(tip), set(map(tuple, claims)), set(map(tuple, decisions)))
+    path, gap = chain(server, tuple(tip), set(map(tuple, claims)), set(map(tuple, decisions)), {})
+    return review(path, gap, *check.collect(server, runs, True))
+
+
+def review(path, gap, receipts, complete):
     path.reverse()
     gaps = [gap] if gap else []
-    receipts, complete = check.collect(server, runs, True)
     if not complete:
         gaps.append("incomplete execution notes")
     matching = [r for r in receipts if path and r["record"]["claim"] == path[0]["claim"]]
@@ -123,7 +131,7 @@ def inspect(server, tip, claims, decisions, runs):
             step["kind"] = "operational choice"
             continue  # A choice leaves the certainty of its premise alone.
 
-        step["kind"] = "copy" if previous or gap else "origin"
+        step["kind"] = step.get("change", "copy" if previous or gap else "origin")
         if "run" in step:
             run = step["run"]
             step["kind"] = measurement(step, by_run.get(run), used, gap, complete)
@@ -142,6 +150,74 @@ def inspect(server, tip, claims, decisions, runs):
     return dict(status=status, path=path, gaps=gaps, candidates=candidates)
 
 
+def reference(step):
+    return step["loc"]["vault"], step["loc"]["note"], step["id"]
+
+
+def first_difference(path, common, shared_runs):
+    """Skip choices and copied assertions. Keep the actual edge for review."""
+    previous = None
+    used = set(shared_runs)
+    for step in path:
+        if "decided_by" in step:
+            continue
+        if common:
+            if "run" in step:
+                used.add(step["run"])
+            if reference(step) == reference(common):
+                common = None
+            previous = step
+            continue
+
+        reasons = []
+        if previous and step["certainty"] != previous["certainty"]:
+            reasons.append("certainty")
+        if "change" in step:
+            reasons.append(step["change"])
+        if "run" in step and step["run"] not in used:
+            unresolved = step["kind"] == "unresolved measurement"
+            reasons.append("unresolved measurement" if unresolved else "measurement")
+        if reasons:
+            return dict(before=previous, after=step, reasons=reasons)
+        previous = step
+    return None
+
+
+def compare(server, tip, other, claims, decisions, runs):
+    notes = {}
+    claims, decisions = set(map(tuple, claims)), set(map(tuple, decisions))
+    receipts, complete = check.collect(server, runs, True)
+
+    def review_tip(start):
+        path, gap = chain(server, tuple(start), claims, decisions, notes)
+        return dict(review(path, gap, receipts, complete), first_difference=None)
+
+    left, right = review_tip(tip), review_tip(other)
+    result = dict(status="partial", left=left, right=right, last_common=None, shared_runs=[])
+    a, b = left["path"], right["path"]
+    if not a or not b or any("cycle" in side["gaps"] for side in (left, right)):
+        return result
+    partial = left["gaps"] or right["gaps"]
+    if a[-1]["claim"] != b[-1]["claim"]:
+        if not partial:
+            result["status"] = "different claims"
+        return result
+
+    # A shared ancestor may be visible even if an older link is unavailable
+    # or the two walks hit the record limit at different places.
+    ancestors = {reference(step) for step in a if "certainty" in step}
+    common = next((step for step in reversed(b) if reference(step) in ancestors), None)
+    shared = {s["run"] for s in a if "run" in s} & {s["run"] for s in b if "run" in s}
+    result.update(last_common=common, shared_runs=sorted(shared))
+    if not partial:
+        result["status"] = ("shared premise" if common else
+                            "shared measurement" if shared else "no common origin")
+    if common or not partial:
+        for report in (left, right):
+            report["first_difference"] = first_difference(report["path"], common, shared)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="exograph")
@@ -149,6 +225,8 @@ def main():
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="parents", action="append", default=[])
     parser.add_argument("--tip", nargs=3, metavar=("VAULT", "NOTE", "ID"), required=True)
+    parser.add_argument("--compare", nargs=3, metavar=("VAULT", "NOTE", "ID"),
+                        help="compare the tip with this second report")
     for flag, help_text in [("--claims", "report log in scope"),
                             ("--decisions", "trusted human decision log"),
                             ("--runs", "trusted execution receipts")]:
@@ -158,7 +236,10 @@ def main():
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
     try:
         with check.why.connect(args.binary, args.root, caller) as server:
-            result = inspect(server, args.tip, args.claims, args.decisions, args.runs)
+            if args.compare:
+                result = compare(server, args.tip, args.compare, args.claims, args.decisions, args.runs)
+            else:
+                result = inspect(server, args.tip, args.claims, args.decisions, args.runs)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError, RecursionError):
         print("Unavailable. Check the server and inputs.", file=sys.stderr)
         return 2

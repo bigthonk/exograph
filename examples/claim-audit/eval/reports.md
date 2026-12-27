@@ -13,3 +13,10 @@
 {"id":"after-choice","claim":"Relay R trips above 30 C at idle","certainty":"confirmed","text":"The shutdown proves the threshold.","derived_from":["org","sources/choices.md","shutdown"]}
 {"id":"notice","claim":"Relay R trips above 30 C at idle","certainty":"confirmed","text":"We confirmed the trip above 30 C.","derived_from":["person/alex","sources/bridge.md","analysis"]}
 {"id":"unlinked","claim":"Relay R trips above 30 C at idle","certainty":"confirmed","text":"The relay trips above 30 C."}
+{"id":"dispatch","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"The relay could trip above 30 C.","derived_from":["org","sources/reports.md","brief"]}
+{"id":"counter","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"Perhaps the sensor trips above 30 C and the relay stays on.","change":"inference","derived_from":["org","sources/reports.md","dispatch"]}
+{"id":"revision","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"Correction: I meant the alarm, not the sensor. The relay may stay on.","change":"correction","derived_from":["org","sources/reports.md","counter"]}
+{"id":"dissent","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"The alarm may trip while the relay stays on.","derived_from":["org","sources/reports.md","revision"]}
+{"id":"field","claim":"Relay R trips above 30 C at idle","certainty":"inferred","text":"A second rig stayed on at 32 C.","derived_from":["org","sources/reports.md","brief"],"run":"job-10"}
+{"id":"loop-a","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"Relay trip possible.","derived_from":["org","sources/reports.md","loop-b"]}
+{"id":"loop-b","claim":"Relay R trips above 30 C at idle","certainty":"hunch","text":"Relay trip possible.","derived_from":["org","sources/reports.md","loop-a"]}
