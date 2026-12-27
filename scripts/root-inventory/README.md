@@ -150,6 +150,71 @@ import. A registration cannot tell you which client made it, and a client
 may have kept its former target after a settings change. Review both roots
 with their owner before any recovery. The script copies no notes.
 
+## Does a Codex profile still point to the approved memory?
+
+Alongside the [Codex workflow](../../examples/memory-workflow/clients/codex.md#choose-one-policy),
+record the directory identities **at approval**, before any switch.
+The managed block binds a project, launch and policy but cannot tell you
+the device and inode the owner approved. If those are already in doubt,
+stop and review with the owner. Never reconstruct consent from today's
+registration or use this report to authorize a write.
+
+After the owner chooses `ask` or `private` and verifies the project with
+`codex-workflow check`, quit the clients and servers. Export that profile's
+registration and unedited `AGENTS.md` privately. Use the **original** profile
+directory for `--profile` (only its directory identity is read). Choose one
+authorized person vault, one client number and the independently confirmed
+root number in the inventory snapshot. For example, if client 1 uses a
+link to approved root 1, in a fresh private folder outside the inputs:
+
+```sh
+umask 077
+python3 -IB scripts/root-inventory/inventory.py --snapshot --vault person/alice \
+  --root "$OLD" --root "$ALIAS" --client "$BACKUP/config.toml" > "$BACKUP/initial.json"
+python3 -IB scripts/root-inventory/consent.py --vault person/alice \
+  --inventory "$BACKUP/initial.json" --client 1 --profile "$PROFILE" \
+  --workflow "$BACKUP/AGENTS.md" --capture 1 > "$BACKUP/approved.json"
+```
+
+Keep the baseline only on exit 0. It holds the capture ID and private,
+linkable fingerprints of the vault, root, profile and policy including
+the binding. Keep it separate from backups you might clone or replace.
+For a later audit, quit clients again, take **fresh** exports and a new
+snapshot, and repeat for each profile with its own baseline. Select the
+client by its number in the new snapshot, even if the order changed.
+
+```sh
+umask 077
+python3 -IB scripts/root-inventory/inventory.py --snapshot --vault person/alice \
+  --root "$OLD" --root "$ROOT" --root "$ALIAS" --client "$EXPORTS/config.toml" \
+  > "$EXPORTS/current.json"
+python3 -IB scripts/root-inventory/consent.py --vault person/alice \
+  --inventory "$EXPORTS/current.json" --client 1 --profile "$PROFILE" \
+  --workflow "$EXPORTS/AGENTS.md" --approved "$BACKUP/approved.json"
+```
+
+- `roots` lists the client's current aliases by number. `memory: different`
+  means a distinct directory, even for a byte-for-byte clone reached by
+  the same link. A copied profile can independently show `profile: different`
+  with the same label and policy. A changed managed body gives
+  `workflow: different`. Unrelated profile prose is ignored.
+- Exit 0 on comparison means all three matched. Exit 1 means review,
+  including a known difference. `workflow: absent` means a readable export
+  without a managed block. `unknown` includes missing inputs, an edited or
+  unsupported block, unavailable identity or reuse of the initial snapshot.
+  The client's `no_named_entry` and `unselected` retain their meanings above.
+  Exit 2 means invalid invocation.
+- Supply trusted, correctly paired exports from the same machine. Use only
+  snapshots you may read in full. As above, reused identities and remounts
+  can mislead. Log availability is independent of directory identity.
+  The comparison reads the selected files and the checkout's workflow
+  template. It never runs a launcher, probes a server, follows paths from
+  an export or changes a profile. It cannot authenticate the baseline,
+  check a changed caller or executable, establish prompt visibility or
+  detect a store replaced in place. Keep using the workflow's scope checks.
+  After a deliberate switch, review the new destination and consent with
+  the owner before taking a new baseline.
+
 ## Preview one write with the vault owner
 
 To check an attempt from `old.new_only`, take the **after** snapshot above
@@ -245,11 +310,16 @@ square of the number of groups.
 
 ```sh
 python3 -IB scripts/root-inventory/test_inventory.py
+python3 -IB scripts/root-inventory/test_consent.py
 EXOGRAPH_TEST_BINARY=rattle/rust/target/debug/exograph python3 -IB scripts/root-inventory/test_inventory.py
+EXOGRAPH_TEST_BINARY=rattle/rust/target/debug/exograph python3 -IB scripts/root-inventory/test_consent.py
 ```
 
-The second command includes a real local write with a built binary. Tests
-use disposable homes. `Inventory.test_upgrade_clients` exercises the
+The binary runs include a real local write and both managed policies with
+the offline Codex double from [codex-workflow-1](../../eval/codex_workflow/README.md).
+Tests use disposable homes. `Consent.test_switch_with_unchanged_registration`
+checks the directory change and verifies that neither profile nor store
+changed during inspection. `Inventory.test_upgrade_clients` exercises the
 [upgrade client question](../../eval/launch_upgrade/README.md#what-it-checks)
 with preserved settings that still point at different roots.
 `Inventory.test_stranded_after_switch` checks the same question after new
