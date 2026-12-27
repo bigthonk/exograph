@@ -29,6 +29,69 @@ Search now finds `dawn` only in the source and `noon` only on derived line 10.
 On the review, `read` reports `resolved: false` for the opening time. The closing
 time still resolves. The defect count stays at one.
 
+## Preview a missing paragraph
+
+Before copying or writing anything, run [recover.py](recover.py) from the repository
+root with the portable build below. Use your own configured person, one exact vault
+and the path of the note that contains the paste. As with `exograph call --as`, this
+is for a trusted local operator with access to the root.
+
+```sh
+python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+  --root myroot --as person:alex --vault org --note stall.md
+```
+
+The JSON lists line spans without printing the note, its path or any author.
+For the fixture, the one passage at `[6, 6]` has `search` set to `missing` and
+`evidence` set to `none`. The title, the source copy and the pasted bullet on
+line 10 cannot establish a recorded write. To review **only** that passage, repeat
+the command with its `preview` value. The output now contains private text.
+
+```sh
+python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+  --root myroot --as person:alex --vault org --note stall.md --preview TOKEN
+```
+
+The draft quotes the passage, marks the original author `unknown` and locates
+the paste by vault, path, inclusive lines and whole-note checksum. The token
+binds that location to the caller. Both runs check access and search again.
+A changed note or a newly captured passage invalidates the selection. Discard
+old output and rerun before acting, since separate calls cannot lock a snapshot.
+The tool never syncs or appends. **Do not submit the draft to note_append.**
+The locator tells you where to check the paste. For evidence, verify an immutable
+copy under `sources/` and follow the workflow below. A new stamp identifies the
+reviewer who writes the observation. The original paste remains unattributed.
+
+### What the check can establish
+
+- Detailed `read` supplies contiguous plain lines. Between initial `---` and a
+  closing `---` or `...`, the scanner skips individual lines for the lowercase
+  Exograph fields `title`, `type`, `author`, `derived` and `created`, even when
+  indented. It keeps prose labels such as `Note:` and `Summary:`. Custom fields
+  and wrapped values may also appear as candidates. It skips fenced blocks,
+  indented code and lines starting with common
+  heading, list, quote or table markers. It is a heuristic for prose and does
+  not parse nested Markdown. A complete empty list means no eligible paragraphs.
+- A paged `.` regex search of `scope: ["notes"]` in this vault keeps paragraph
+  text out of command arguments. `indexed` requires hits at the actual lines.
+  Only `missing` passages with `none` for evidence get tokens.
+- `captured` means a matching canonical observation anywhere in that vault with
+  provenance, a recorded author, a write ID and a resolved citation, undrifted
+  anchor or explicit owner reason. An exact cited match with missing records
+  or unresolved evidence is `unverified` and also withheld. The comparison
+  collapses whitespace and preserves case. It misses paraphrases and noncanonical
+  token order. It cannot prove a citation supports a claim or that a past
+  observation is still current.
+- Exit 1 with `unavailable` means the requested data could not be read or
+  validated, including denied access. On `stale`, discard the token and scan
+  again. If a fresh scan still reports `stale`, check for concurrent edits
+  and refresh the index separately with `exograph sync --root myroot --no-fetch`.
+  `incomplete_read`, `incomplete_status` or `incomplete_search` withhold all
+  drafts. Limits include 2,000 note lines, 100 pages of 100 hits, 30 seconds per
+  call, response cuts and partial results. Skipped files or rejected author
+  records in **any** vault visible to the caller also stop the check because
+  `status` aggregates them. Treat errors as unknown coverage.
+
 ## Bring in Markdown and record a fact
 
 1. Keep the original. [Copy the Markdown](../../docs/GUIDE.md#bringing-existing-notes-in)
@@ -73,8 +136,12 @@ From the repository root with Python 3.9+ and the portable Rust build, run
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 eval/manual_edits/run.py --binary rattle/rust/target/debug/exograph
+python3 eval/manual_edits/recover_test.py --binary rattle/rust/target/debug/exograph
 ```
 
 The check uses MCP over stdio and offline sync. It verifies file bytes, exact
 hits, attribution, counts and pointers, then deletes the temporary index and
 checks the answers again in a fresh session. No model or API key is needed.
+The recovery tests use isolated temporary homes, compare every file in the root
+before and after each invocation, and exercise a later-page citation, changed
+text, denied reads, skipped files and incomplete responses.
