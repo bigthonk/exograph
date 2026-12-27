@@ -11,7 +11,7 @@ client but lacks the workflow check and policy.
 
 ## What runs
 
-CI uses Python 3 on Linux with an empty home, synthetic Git project, local
+CI uses Python 3 on Linux with an isolated home, synthetic Git project, local
 root and a Codex CLI double. It drives the distributed Cargo binary through
 registration, preview, refusal, installation, repeated setup, mode changes,
 scope checks and removal. A hidden block, edited block, competing instructions,

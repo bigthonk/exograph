@@ -92,7 +92,8 @@ agent acting for you. Restart the client and name Exograph when you ask it to re
 something ("Remember in Exograph: ..."): some clients have a memory of their own and may
 use that instead. The line is stamped with the client's agent and with you.
 
-For Codex CLI, the Cargo build also offers a separate
+For Codex CLI, try `exograph codex-workflow --help` to see if your installed
+binary includes the separate
 [workflow check and policy choice](../examples/memory-workflow/clients/codex.md).
 Registration alone leaves guidance unchanged. Choose ask-before-saving or
 private project capture explicitly, then test recall in a fresh session.

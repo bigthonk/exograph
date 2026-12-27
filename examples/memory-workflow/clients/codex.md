@@ -27,8 +27,9 @@ type `/mcp` to see the server. To undo: `codex mcp remove exograph`. Your notes 
 Registration alone remains the default. It tells Codex how to connect. It cannot
 tell you whether an assistant searched or saved anything.
 
-The Cargo build with `exograph codex-workflow --help` supports one project per
-Codex CLI profile. Use a trusted project, a dedicated profile if possible and
+Check for `exograph codex-workflow --help` first. Release archives and the
+checkout use the Cargo build, but older releases lack this command. It supports
+one project per Codex CLI profile. Use a trusted project, a dedicated profile if possible and
 the same binary on PATH that you registered. From the Git project root, give
 the memory root, owner and a unique short project name (lowercase letters,
 digits and hyphens). Use the same values for each check.
@@ -57,7 +58,7 @@ directory, profile and registration before using memory. This is guidance,
 not access control. The server may allow other writes. The policy permits only
 `person/alice`, note `projects/orchard.md`. Markdown history and backups can
 outlive removal of the instructions. Say “skip memory” or “skip saving” at
-any time. Removal works even after uninstalling Codex.
+any time. Removal needs the profile directory but does not need Codex installed.
 
 Run `check` again. Resolve overrides and competing policies yourself. The
 check flags override files, common policy phrases and a missing or edited

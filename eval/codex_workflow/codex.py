@@ -20,6 +20,9 @@ elif args[:2] == ["debug", "prompt-input"]:
         sys.exit("private diagnostic canary")
     path = home / "AGENTS.md"
     policy = path.read_text() if path.exists() and not (home / "hide").exists() else ""
+    for path in (Path("AGENTS.md"), Path("TEAM.md")):
+        if path.exists():
+            policy += "\n" + path.read_text()
     print(json.dumps([dict(role="user", content=[dict(text="private prompt canary\n" + policy)])]))
 else:
     sys.exit(1)

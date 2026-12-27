@@ -2,9 +2,10 @@
 //! (like client registration), so only the distributed Cargo binary has it.
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
 
 use exo_cli::Launch;
 use exo_hash::sha256_hex;
@@ -84,8 +85,12 @@ fn replace(path: &Path, old: &str, new: &str) -> Result<()> {
     if old == new {
         return Ok(());
     }
-    let tmp = path.with_file_name("AGENTS.md.exograph-new");
-    let file = fs::File::create_new(&tmp).map_err(|_| "cannot create sibling file")?;
+    let (tmp, file) = (0..32)
+        .find_map(|n| {
+            let tmp = path.with_file_name(format!("AGENTS.md.exograph-new-{n}"));
+            fs::File::create_new(&tmp).ok().map(|file| (tmp, file))
+        })
+        .ok_or("cannot create sibling file")?;
     let save = || -> io::Result<()> {
         if let Ok(meta) = fs::metadata(path) {
             file.set_permissions(meta.permissions())?;
@@ -104,20 +109,75 @@ fn replace(path: &Path, old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 
-fn codex(args: &[&str]) -> Result<Value> {
-    let out = Command::new("codex")
-        .args(args)
-        .stdin(Stdio::null())
+// Drain concurrently so a full pipe cannot stall a probe. Also bound the
+// wait for EOF if a client helper inherited the pipe and outlives its parent.
+fn output(command: &mut Command, input: &'static [u8], limit: Duration) -> Result<Vec<u8>> {
+    const MAX: u64 = 16 * 1024 * 1024;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
-        .map_err(|_| "Codex CLI unavailable")?;
-    if !out.status.success() {
-        return Err("Codex command unsupported or failed");
+        .spawn()
+        .map_err(|_| "probe executable unavailable")?;
+    let start = Instant::now();
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Some(mut pipe) = stdin {
+            let _ = pipe.write_all(input);
+        }
+        let mut bytes = Vec::new();
+        if let Some(pipe) = stdout
+            && pipe.take(MAX + 1).read_to_end(&mut bytes).is_ok()
+            && bytes.len() <= MAX as usize
+        {
+            let _ = tx.send(bytes);
+        }
+    });
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                return rx
+                    .recv_timeout(limit.saturating_sub(start.elapsed()))
+                    .map_err(|_| "probe output unavailable or too large");
+            }
+            Ok(Some(_)) => return Err("probe unsupported or failed"),
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("probe timed out or stopped");
+            }
+        }
     }
-    parse_bytes(&out.stdout).map_err(|_| "unsupported Codex output")
 }
 
-fn registration() -> Result<Value> {
+const LIMIT: Duration = Duration::from_secs(15);
+
+#[cfg(all(test, unix))]
+#[test]
+fn stalled_probe_is_stopped() {
+    let result = output(
+        Command::new("sleep").arg("10"),
+        b"",
+        Duration::from_millis(50),
+    );
+    assert_eq!(result, Err("probe timed out or stopped"));
+}
+
+fn codex(args: &[&str]) -> Result<Value> {
+    let out = output(Command::new("codex").args(args), b"", LIMIT)?;
+    parse_bytes(&out).map_err(|_| "unsupported Codex output")
+}
+
+struct Registration {
+    launch: Launch,
+    root: PathBuf,
+    person: String,
+}
+
+fn registration() -> Result<Registration> {
     let entry = codex(&["mcp", "get", "exograph", "--json"])?;
     let t = &entry["transport"];
     if entry["enabled"].as_bool() != Some(true)
@@ -140,53 +200,68 @@ fn registration() -> Result<Value> {
             return Err("required tool disabled");
         }
     }
-    Ok(entry)
+    let exe = env::current_exe()
+        .and_then(fs::canonicalize)
+        .map_err(|_| "unknown executable")?;
+    let path = Path::new(t["command"].as_str().ok_or("unknown command")?);
+    let args = &t["args"];
+    let root = Path::new(args[2].as_str().ok_or("unknown root")?);
+    let person = args[6]
+        .as_str()
+        .and_then(|s| s.strip_prefix("person:"))
+        .ok_or("unknown caller")?;
+    let launch = Launch::serve(&exe, root, "codex", person);
+    if !path.is_absolute()
+        || !root.is_absolute()
+        || path.canonicalize().ok().as_ref() != Some(&exe)
+        || *args != launch.json_entry()["args"]
+    {
+        return Err("binary, root or caller mismatch");
+    }
+    Ok(Registration {
+        launch,
+        root: root.canonicalize().map_err(|_| "unknown registered root")?,
+        person: person.to_owned(),
+    })
 }
 
 // Recheck the project, profile and exact MCP launch before using standing
 // consent. A changed registration with the same person name is still different.
-fn binding(home: &Path, project: &str, entry: &Value, policy: &str, name: &str) -> String {
-    let t = &entry["transport"];
+fn binding(home: &Path, project: &str, entry: &Registration, policy: &str, name: &str) -> String {
     let key = format!(
-        "{home:?}\n{project}\n{policy}\n{name}\n{}\n{}",
-        t["command"], t["args"]
+        "{home:?}\n{project}\n{policy}\n{name}\n{:?}\n{}",
+        entry.root,
+        entry.launch.json_entry()
     );
     sha256_hex(key.as_bytes())
 }
 
-fn inspect(root: &Path, person: &str) -> Result<Value> {
+fn inspect(root: &Path, person: &str) -> Result<Registration> {
     let entry = registration()?;
-    let transport = &entry["transport"];
-    let exe = env::current_exe().map_err(|_| "unknown executable")?;
-    let path = Path::new(transport["command"].as_str().ok_or("unknown command")?);
-    let launch = Launch::serve(&exe, root, "codex", person);
-    if !path.is_absolute()
-        || path.canonicalize().ok() != Some(exe)
-        || transport["args"] != launch.json_entry()["args"]
-    {
-        return Err("binary, root or caller mismatch");
+    if entry.root != root || entry.person != person {
+        return Err("root or caller mismatch");
     }
     println!("Registration: matched local stdio");
+    probe(&entry, true)?;
+    Ok(entry)
+}
+
+fn probe(entry: &Registration, report: bool) -> Result<()> {
     // Start only this executable, never a command taken on trust from the client.
-    let mut proc = Command::new(&launch.command)
-        .args(launch.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "server unavailable")?;
+    let person = &entry.person;
     let request = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"workflow","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}
 "#;
-    if let Some(mut pipe) = proc.stdin.take() {
-        let _ = pipe.write_all(request);
-    }
     let bad = "fresh MCP identity or write scope unavailable";
-    let out = proc.wait_with_output().map_err(|_| bad)?;
+    let out = output(
+        Command::new(&entry.launch.command).args(&entry.launch.args),
+        request,
+        LIMIT,
+    )?;
     let mut frames = Vec::new();
-    for line in std::str::from_utf8(&out.stdout).map_err(|_| bad)?.lines() {
+    for line in std::str::from_utf8(&out).map_err(|_| bad)?.lines() {
         frames.push(parse(line).map_err(|_| bad)?);
     }
     let result = |id: u64| {
@@ -199,23 +274,24 @@ fn inspect(root: &Path, person: &str) -> Result<Value> {
     let hello = result(1)?;
     let tools = result(2)?["tools"].as_array().ok_or(bad)?;
     let server = &result(3)?["structuredContent"]["server"];
-    println!(
-        "Fresh MCP server: {} {}, chain {}, trust {}",
-        hello["serverInfo"]["name"],
-        hello["serverInfo"]["version"],
-        server["chain"],
-        server["identity_trust"]
-    );
-    println!("Write scope: {} (first is default)", server["write_vaults"]);
     let described = tools
         .iter()
         .any(|t| t["name"].as_str() == Some("note_append") && t["description"].is_string());
-    println!(
-        "Initialize instructions: {}. note_append described: {described}",
-        hello["instructions"].is_string()
-    );
-    if !out.status.success()
-        || hello["serverInfo"]["name"].as_str() != Some("exograph")
+    if report {
+        println!(
+            "Fresh MCP server: {} {}, chain {}, trust {}",
+            hello["serverInfo"]["name"],
+            hello["serverInfo"]["version"],
+            server["chain"],
+            server["identity_trust"]
+        );
+        println!("Write scope: {} (first is default)", server["write_vaults"]);
+        println!(
+            "Initialize instructions: {}. note_append described: {described}",
+            hello["instructions"].is_string()
+        );
+    }
+    if hello["serverInfo"]["name"].as_str() != Some("exograph")
         || server["chain"]
             != Value::Array(vec![
                 format!("person:{person}").into(),
@@ -227,7 +303,7 @@ fn inspect(root: &Path, person: &str) -> Result<Value> {
     {
         return Err("unexpected identity, default vault or tool");
     }
-    Ok(entry)
+    Ok(())
 }
 
 fn competing(text: &str) -> bool {
@@ -328,13 +404,18 @@ fn workflow(args: &[String]) -> Result<()> {
         } else {
             ASK
         };
+        let entry = registration()?;
         if !installed.contains(&format!("codex-workflow verify {expected} {name}`"))
             || conflict(&home, &cwd, &other)?
-            || binding(&home, project, &registration()?, policy, name) != *expected
+            || binding(&home, project, &entry, policy, name) != *expected
+            || !visible(installed)?
         {
             return Err("workflow scope mismatch");
         }
-        println!("Project and registration match.");
+        probe(&entry, false)?;
+        println!(
+            "Project, registration, prompt and fresh server match. Check the current MCP session too."
+        );
         return Ok(());
     }
     let [action, root, person, name] = args else {

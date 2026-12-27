@@ -45,7 +45,13 @@ def setup(binary, base, real):
         return out
 
     run("git", "init", "-q")
-    run(binary, "init", "--client", "codex", "--name", "alice", "--root", root)
+    root.mkdir()
+    alias = base / "memory-link"
+    alias.symlink_to(root, target_is_directory=True)
+    run(binary, "init", "--client", "codex", "--name", "alice", "--root", alias)
+    link = base / "cli-link"
+    link.symlink_to(binary)
+    run(link, "codex-workflow", "check", alias, "alice", "orchard")
     config = home / ("config.toml" if real else "entry.json")
     registration = config.read_bytes()
     agents = home / "AGENTS.md"
@@ -54,7 +60,7 @@ def setup(binary, base, real):
     before = workflow("check", *scope)
     for fact in ("Registration: matched", "Installed guidance: none", "Behavior: unverified",
                  'chain ["person:alice","agent:codex"]', 'Write scope: ["person/alice","org"]',
-                 "note_append described: true", "visible in project prompt: false"):
+                 "note_append described: true", "Full managed block visible in project prompt: false"):
         assert fact in before, fact
     if real:
         print(run("codex", "--version").strip(), sys.platform)
@@ -69,6 +75,8 @@ def setup(binary, base, real):
     assert not agents.exists()
     original = b"Use small changes.\r\nNo final newline."
     agents.write_bytes(original)
+    stale = home / "AGENTS.md.exograph-new-0"
+    stale.write_text("unrelated")
     workflow("private", root, "bob", "orchard", consent="private\n", ok=False)
     assert agents.read_bytes() == original
     for d in (home, repo):
@@ -81,6 +89,11 @@ def setup(binary, base, real):
     workflow("private", *scope, consent="private\n", ok=False)
     local.unlink()
     if not real:
+        # Another file contributed to the prompt, invisible to the static scanner.
+        fallback = repo / "TEAM.md"
+        fallback.write_text("Do not save.")
+        assert "competing prompt policy" in workflow("private", *scope, consent="private\n", ok=False)
+        fallback.unlink()
         for feature in ("hide", "unsupported"):
             flag = home / feature
             flag.touch()
@@ -109,6 +122,15 @@ def setup(binary, base, real):
         print("After, projectless and repository visibility", rendered(empty), rendered(repo))
         print(workflow("check", *scope).strip())
     else:
+        hidden = home / "hide"
+        hidden.touch()
+        workflow("verify", key, "orchard", ok=False)
+        hidden.unlink()
+        alias.unlink()
+        alias.symlink_to(empty, target_is_directory=True)
+        workflow("verify", key, "orchard", ok=False)
+        alias.unlink()
+        alias.symlink_to(root, target_is_directory=True)
         config.write_bytes(registration.replace(b"person:alice", b"person:bob"))
         workflow("verify", key, "orchard", ok=False)
         workflow("check", *scope, ok=False)
@@ -123,6 +145,7 @@ def setup(binary, base, real):
     workflow("connection-only")
     workflow("connection-only")
     assert agents.read_bytes() == original + b"\nLater edit."
+    assert stale.read_text() == "unrelated"
     assert config.read_bytes() == registration
 
 
