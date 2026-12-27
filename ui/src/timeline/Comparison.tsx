@@ -879,17 +879,17 @@ type Endorsements = ReturnType<typeof useEndorsements>;
 function sameDayOrder(
   before: ObsLine,
   after: ObsLine | undefined,
-  earlier: Side[],
-  later: Side[],
+  earlier: Endorsements,
+  later: Endorsements | undefined,
   cutoff: string | null,
   asOf: string | null,
 ) {
   if (before.loc.cut || !before.loc.line_id || after?.loc.cut) return null;
   const votes = new Map<string, { line: ObsLine; original: boolean; replacement: boolean }>();
-  for (const { line } of earlier) {
+  for (const { line } of earlier.items) {
     votes.set(locKey(line.loc), { line, original: true, replacement: false });
   }
-  for (const { line } of later) {
+  for (const { line } of later?.items ?? []) {
     const key = locKey(line.loc);
     votes.set(key, { line, original: votes.has(key), replacement: true });
   }
@@ -903,11 +903,24 @@ function sameDayOrder(
       {label}
     </Link>
   );
+  const original = () => link(before, after ? 'the earlier line' : 'the selected line');
+  const incomplete = (list: Endorsements) => list.partial || list.failed || list.unavailable;
+  // A pointer names its note by title or path. A matching id alone cannot prove
+  // which note it names, and an incomplete incoming list cannot rule it out.
+  function unverified(line: ObsLine, target: ObsLine, list: Endorsements) {
+    return (
+      list.pending ||
+      incomplete(list) ||
+      line.cut ||
+      line.pointers.some(
+        (p) => p.type === 'endorses' && (p.cut || p.line_id === target.loc.line_id),
+      )
+    );
+  }
   return [...new Set(stamps.filter(isDay))].sort().map((stamp) => {
     if (stamps.filter((s) => s === stamp).length < 2) return null;
     const title = `Same-day order · ${stamp}`;
     const reviews = [...votes.values()].filter((v) => v.line.written === stamp);
-    const original = link(before, after ? 'the earlier line' : 'the selected line');
     return (
       <div
         key={stamp}
@@ -921,20 +934,35 @@ function sameDayOrder(
           References put the cited line first. Stamps and display order cannot tell us who saw what
           or when.
         </p>
+        {earlier.pending || later?.pending ? (
+          <p role="status">Still checking endorsement references…</p>
+        ) : null}
+        {incomplete(earlier) || (later && incomplete(later)) ? (
+          <p>Some references may be missing. See Evidence on the cards for details.</p>
+        ) : null}
         {after &&
         before.written === stamp &&
         (after.written === stamp || reviews.some((v) => v.replacement)) ? (
           <p>
-            {link(after, 'The replacement')} supersedes {original}.
+            {link(after, 'The replacement')} supersedes {original()}.
           </p>
         ) : null}
         {reviews.map(({ line, original: citesBefore, replacement: citesAfter }) => (
           <p key={locKey(line.loc)}>
             {link(line, `Endorsement in ${line.loc.note} · line ${line.loc.lines?.[0] ?? ''}`)}{' '}
-            endorses {citesBefore ? original : null}
+            endorses {citesBefore ? original() : null}
             {citesBefore && citesAfter ? ' and ' : null}
             {citesAfter && after ? link(after, 'the replacement') : null}.
-            {after?.written === stamp && !citesAfter ? (
+            {!citesBefore && unverified(line, before, earlier)
+              ? ' Whether it also endorses the earlier line is unverified.'
+              : null}
+            {after && later && !citesAfter && unverified(line, after, later) ? (
+              <>
+                {' '}
+                Whether it also endorses the replacement is unverified.
+                {after.written === stamp ? ' Their order is unknown.' : null}
+              </>
+            ) : after?.written === stamp && !citesAfter ? (
               <>
                 {' '}
                 Order relative to the replacement is unknown from this reference. It does not
@@ -1508,7 +1536,7 @@ function OpenComparison({
             The replacement reference is incomplete or has changed. Its order cannot be checked.
           </p>
         ) : (
-          sameDayOrder(change.before.line, after?.line, earlier.items, later.items, cutoff, asOf)
+          sameDayOrder(change.before.line, after?.line, earlier, later, cutoff, asOf)
         )}
         <div className="grid items-start gap-3 md:grid-cols-2">
           <SideCard
@@ -1663,7 +1691,7 @@ function OpenComparison({
             </Button>
           </p>
         ) : null}
-        {alone ? sameDayOrder(alone.line, undefined, earlier.items, [], cutoff, asOf) : null}
+        {alone ? sameDayOrder(alone.line, undefined, earlier, undefined, cutoff, asOf) : null}
         {alone ? (
           <SideCard
             endorsements={earlier}

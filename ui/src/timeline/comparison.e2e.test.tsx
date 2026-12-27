@@ -614,6 +614,43 @@ it.each([false, true])(
   },
 );
 
+it.each(['failed', 'partial', 'pending'])(
+  'leaves a second target open when its endorsement list is %s',
+  async (state) => {
+    const client = withReview({
+      ...review,
+      text: review.text.replace(' #stated', ` [[Harbor refunds#^${HARBOR_LINES.late}]] #stated`),
+      lines: [
+        {
+          ...endorsement,
+          pointers: [
+            ...endorsement.pointers,
+            ...endorsement.pointers.map((p) => ({ ...p, line_id: HARBOR_LINES.late })),
+          ],
+        },
+      ],
+    });
+    const call = client.call.bind(client);
+    client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) => {
+      if (tool === 'links' && args.direction === 'in' && args.line_id === HARBOR_LINES.late) {
+        if (state === 'failed') return Promise.reject(new Error('offline'));
+        if (state === 'pending') return new Promise(() => {});
+        return Promise.resolve({ more: true, edges: [] });
+      }
+      return (call as (...all: unknown[]) => unknown)(tool, args, ...rest);
+    }) as typeof client.call;
+    renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-03-10`);
+    const order = await screen.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+    expect(order).toHaveTextContent(
+      state === 'pending' ? 'Still checking' : 'Some references may be missing',
+    );
+    expect(order).toHaveTextContent('endorses the earlier line');
+    expect(order).toHaveTextContent('Whether it also endorses the replacement is unverified');
+    expect(order).toHaveTextContent('Their order is unknown');
+    expect(order).not.toHaveTextContent('does not establish approval');
+  },
+);
+
 it('distinguishes a shortened citation from an unavailable source without opening a partial name', async () => {
   const client = harborClient(
     withFirst(() => ({

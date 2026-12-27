@@ -96,8 +96,9 @@ relative to the replacement unknown, even when all three stamps match.
 An endorsement pointing directly at the replacement identifies that version.
 One endorsement may name both lines. The list order tells you nothing about
 which reviewer acted first, when a line reached the vault or what anyone saw.
-Only the references verified for these cards are compared. A missing or
-partial answer leaves open whether other references exist. A month, year,
+Only the references verified for these cards are compared. While checks
+are pending or incomplete, a second target may be **unverified**. Look
+under **Evidence** for details and retry failed checks there. A month, year,
 observation date or effective date cannot establish a shared stamp day.
 
 The keyboard test adds two endorsements to a temporary copy of the
