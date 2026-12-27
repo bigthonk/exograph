@@ -15,6 +15,64 @@ client CLIs register or inspect settings in disposable homes. Python drives
 the tool calls. For [Codex project memory](../../examples/memory-workflow/clients/codex.md),
 run the separate check below even if all four default rows pass.
 
+## Which workflows can each client's executable run?
+
+Review each local stdio registration yourself. Copy only its trusted
+Exograph executable's absolute path. Resolve bare commands in the client's
+launch environment first. Your shell may find a different build. For example,
+after building and staging the release as [below](#reproduce-the-comparison),
+compare these two candidate launches.
+
+```sh
+python3 -B scripts/example-compatibility/clients.py \
+  --client codex-dev "$EXOGRAPH" codex-workflow,client-freshness \
+  --client codex-release "$PWD"/target/release-check/*/exograph codex-workflow \
+  --client editor "$EXOGRAPH" verify-citations,reconcile-append
+```
+
+Give each launch a unique public label (1–64 ASCII letters, digits, dots,
+underscores or hyphens, starting with a letter or digit). Request a
+comma-separated subset of `verify-citations`, `installed-handoff`,
+`recorded-history`, `client-freshness`, `codex-workflow` and
+[`reconcile-append`](reconcile-append/README.md). Only `installed-handoff`
+uses installed client CLIs in disposable profiles. This list is the entire
+input. Never supply a client config, arguments, secrets, a shell command
+or a wrapper. The checker reads no existing profiles and forwards no launch
+arguments. It prints labels, versions and hashes. Keep the report private
+if they identify sensitive builds.
+
+Read `clients` in input order. Each row lists only that label's requests.
+Identical SHA-256 values share one run of each requested probe, including
+aliases and byte-for-byte copies. The [statuses](#reading-the-json) and
+exit codes below apply. A run of the two 0.2.0 builds can show
+`unavailable_command` for one client's Codex setup even when both passed
+the default checks.
+
+- For a missing command, follow `fallback`. For Codex, keep the registration
+  and use the [manual ask-first workflow](../../examples/memory-workflow/WORKFLOW.md)
+  after checking identity and access. For an uncertain append, stop for
+  review. Never resend a write based on this report.
+- `passing_binary_labels` identifies candidates that passed that same
+  check. If empty, try the portable build below and rerun before switching.
+  Review only the executable. Keep the intended root, caller, permissions
+  and consent unchanged. Never borrow another client's settings.
+- A missing binary or prerequisite, a broken reply or an inconclusive check
+  leaves support unverified. Check `step` and repeat without widening access.
+  For handoff and Codex, `simulated_recall` records a confirmed scripted
+  pass or `unknown`. The configured `connection` and
+  `observed_client_behavior` stay `unverified` even on success. Separately
+  verify `status` through the intended client and [observe a fresh
+  session](../../eval/codex_workflow/README.md#ordinary-prompt-test-separate-from-ci).
+
+Use standalone executables and a private temporary location that permits
+execution. The checker runs a digest-verified copy and rechecks the copy
+and each original launch path. A detected change invalidates the affected
+results (`inconclusive`, `binary changed`). Keep the files in place. These
+checks cannot exclude transient swaps or verify path-dependent behavior,
+custom environments, running processes or remote connections. Trusted
+code only. To run the regression tests, use
+`EXOGRAPH="$EXOGRAPH" python3 -B scripts/example-compatibility/test_clients.py -v`.
+
 ## Can this binary set up the Codex workflow?
 
 Before choosing a policy in your own profile, run

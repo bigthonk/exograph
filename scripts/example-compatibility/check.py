@@ -233,6 +233,22 @@ def smoke(case, binary, commands):
         raise Stop("incompatible_response", case.driver)
 
 
+def version_of(binary, *, isolated):
+    match = re.fullmatch(r"exograph ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][\w.+-]+)?)",
+                         probe(binary, "--version", isolated=isolated), re.ASCII)
+    if not match:
+        raise Stop("incompatible_response", "--version")
+    return match[1]
+
+
+def advertised_commands(binary):
+    commands = re.findall(r"^[ \t]*(?:Usage: )?exograph ([a-z][a-z-]*)(?=\s|$)",
+                          probe(binary, "--help"), re.M)
+    if not commands:
+        raise Stop("incompatible_response", "--help")
+    return commands
+
+
 def check(path, codex=False):
     version = None
     digest = None
@@ -244,18 +260,11 @@ def check(path, codex=False):
         if codex:
             with binary.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        match = re.fullmatch(r"exograph ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][\w.+-]+)?)",
-                             probe(binary, "--version", isolated=codex), re.ASCII)
-        if not match:
-            raise Stop("incompatible_response", "--version")
-        version = match[1]
+        version = version_of(binary, isolated=codex)
         if codex:
             probe_codex(binary)
         else:
-            commands = re.findall(r"^[ \t]*(?:Usage: )?exograph ([a-z][a-z-]*)(?=\s|$)",
-                                  probe(binary, "--help"), re.M)
-            if not commands:
-                raise Stop("incompatible_response", "--help")
+            commands = advertised_commands(binary)
     except Stop as error:
         failure = error
     except (OSError, RuntimeError):
