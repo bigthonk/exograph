@@ -198,6 +198,23 @@ class Import(unittest.TestCase):
         self.assertFalse(self.starts.exists())
 
     @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
+    def test_temporary_unavailability_preserves_the_unused_grant(self):
+        self.current_fixture()
+        token = self.cli(*self.flags, "read")["proposal"]
+        issued = self.cli(*self.flags, "approve", token)
+        self.assertEqual(self.cli("read"), {"status": "current evidence unavailable"})
+        self.config.write_text(self.people.replace('teams = ["dock"]', '', 1))
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="current evidence unavailable")
+        self.config.write_text(self.people)
+        skipped = self.notes / "skipped.md"
+        skipped.symlink_to("missing.md")
+        self.cli(*self.flags, "run", data=issued, rejected=True, diagnostic="current evidence unavailable")
+        skipped.unlink()
+        self.assertFalse(self.starts.exists())
+        self.assertEqual(self.cli(*self.flags, "run", data=issued)["outcome"], "supported")
+        self.assertEqual(self.starts.read_text().splitlines(), ["start"])
+
+    @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN for scoped reads")
     def test_only_the_approved_chain_can_use_the_grant(self):
         self.current_fixture()
         chain = [*self.flags[:-2], "--for", "person:alex", "--for", "agent:scout",

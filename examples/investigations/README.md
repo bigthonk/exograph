@@ -191,6 +191,8 @@ root, clock and operator with access to all three projects.
   launching. No replacement is followed automatically.
 - Missing or denied reads, skipped files in readable vaults, partial
   replies and malformed notes can give `current evidence unavailable`.
+  Restore access and check again. Temporary unavailability leaves the
+  unused grant intact if the approved evidence still matches.
   Neither refusal starts a test, spends an attempt or refutes a hypothesis.
   A refused `run` exits 1 without a receipt. Once reserved, even a failed
   or interrupted attempt spends the grant. Replay and acceptance check
@@ -312,5 +314,7 @@ test and return the three counts or raise `RuntimeError` on failure.
 The local adapter holds
 the evidence behind `result_refs`. An outside executor needs its own trusted
 resolver and verification of the underlying observations before accepting its
-results. Only the opt-in import check consults a local evidence vault.
-No external queue is connected.
+results. The retry experiment reads and writes a disposable vault.
+The hosted follow-up uses separate disposable roots. Only the opt-in
+import check reads the operator's evidence root. It makes no writes to
+that vault. No external queue is connected.

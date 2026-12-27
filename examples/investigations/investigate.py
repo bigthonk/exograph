@@ -305,15 +305,15 @@ def cycle(args, data, executor=measure):
     history = ledger["attempts"]
     original = view
     scoped = getattr(args, "current_root", None) is not None
-    if scoped:
-        try:
+    try:
+        if scoped:
             view = scoped_import(args, view, ledger, issued, path)
-        except Blocked as error:
-            if args.command == "read":
-                return {"status": str(error)}
-            raise
-    elif "scope" in ledger:
-        raise Blocked("current evidence unavailable")
+        elif "scope" in ledger:
+            raise Blocked("current evidence unavailable")
+    except Blocked as error:
+        if args.command == "read":
+            return {"status": str(error)}
+        raise
     if args.command == "approve" and args.token == view["proposal"]:
         if issued and (history or not scoped or "grant" in ledger):
             return {"status": "already issued"}
