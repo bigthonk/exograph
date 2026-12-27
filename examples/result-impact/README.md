@@ -54,6 +54,49 @@ complete report before and after removal. Explicitly requesting the fourth
 as well gives the same incomplete report either way. The tests also repeat
 the read after deleting and rebuilding the index.
 
+## Start with an imported exploration request
+
+Follow [Import the exploration sample](../investigations/README.md#import-the-exploration-sample)
+through `imported accept`. Keep that private `$trial` directory. Check that
+`imported read` says `complete`. The replay below uses the original request
+file, state and executable. It builds disposable project vaults and runs
+the reader in another process. No receipt fields need to be copied.
+
+```sh
+replay() {
+    HOME="$trial" python3 -B examples/result-impact/replay_impact.py \
+        --binary "$trial/exograph" --state "$trial/state" \
+        --import-request "$trial/request.json"
+}
+replay > "$trial/reviews.json"
+replay | cmp - "$trial/reviews.json"
+cat "$trial/reviews.json"
+```
+
+Expect the same two open reviews on each read. Check `finding.result` for
+the original exploration request ID, attempt `:1` and the opaque reference
+issued by the importer. The counts come from its one verified trial.
+The importer rechecks the public Quill, Atlas and Loft premises and the
+approved build. A changed request, stale approval, pending attempt,
+failed trial or inconclusive counts cannot establish a finding.
+
+For an existing synced root, follow the sharing and citation steps below.
+Use the approved `$trial` inputs in place of `--records` and `--result`.
+For example, to check just Orders and Mail as their authorized reader, run
+
+```sh
+HOME="$trial" python3 -B examples/result-impact/impact.py \
+  --binary "$trial/exograph" --state "$trial/state" \
+  --import-request "$trial/request.json" --root "$ROOT" --as person:alex \
+  --project team/orders --project team/mail
+```
+
+The importer grants no vault access. Keep the private ledger and approved
+copies together under the same audience. The reader compares each source
+with the receipt and counts. A missing or different copy leaves coverage
+incomplete. A coordinated rewrite of the trusted ledger and copies cannot
+be detected. Only the public retry request is supported.
+
 ## From the memory workflow
 
 1. Follow the [identity and evidence checks](../memory-workflow/WORKFLOW.md).
@@ -104,7 +147,11 @@ the read after deleting and rebuilding the index.
   investigation lock with the same snapshot and build. It uses only local
   `status`, `read` and incoming `links` plus an outgoing withdrawal check.
   It follows resolved whole-note `src` relations through single-observation
-  `[premise]` notes. The shortest path comes first. Keywords, mentions and
+  `[premise]` notes. The shortest path comes first. With `--import-request`,
+  a whole-note citation to a premise among several observations leaves
+  possible consumers open for review. Paths through `ambiguous_premises`
+  need manual confirmation and the report is incomplete. The local
+  `--result` walk stops at that ambiguity. Keywords, mentions and
   context served to a session supply no edge. As in
   [source lineage](../source-lineage/), citing a derived premise requires
   hand-authored Markdown. `note_append` accepts only primary sources.
