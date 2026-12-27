@@ -14,8 +14,10 @@ now points at the correction.
    `read`. For a source you rely on, also keep `loc` from a complete read of
    the file under `sources/`. Keep these original references with the intended
    action. Regenerating them at check time would lose the comparison.
-2. Just before acting, supply the **receiver's** local root, identity chain,
-   one vault and exact intended action independently. Use a trusted binary and
+2. For [a shared server](#on-a-shared-server), save its address and organisation
+   too. For a local check, just before acting, supply the **receiver's** local
+   root, identity chain, one vault and exact intended action independently.
+   Use a trusted binary and
    local configuration. The handoff cannot select the program, root or caller.
    Local identity flags rely on local trust. Never expose them to remote users.
 3. Stop on `review` or `unavailable`. After a change, reopen the evidence and
@@ -61,10 +63,53 @@ A year or month means its first day.
 | `review` | 1 | `changes` gives reasons and the affected original `ref`, with a new checksum or direct `superseded_by` locations where applicable. Handoff expiry affects the whole set. |
 | `unavailable` | 2 | The check could not establish a complete answer. Missing and denied reads look alike. No partial results or tool errors are printed. Check the scope, references, access and server before retrying. |
 
+## On a shared server
+
+Use the same workflow over [hosted MCP](../../docs/CONTRACT.md#74-credentials-and-transports).
+When saving the original evidence, add the exact MCP URL you used and the
+organisation from the authenticated `status` response to the handoff.
+
+```python
+handoff["server"] = "https://memory.example.org/mcp"
+handoff["organisation"] = status["server"]["principal"]
+```
+
+Keep credentials out of the handoff. The receiver chooses the trusted endpoint,
+expected identity chain (in `status.server.chain` order), vault and action
+independently. Never take command flags from the handoff. Have the receiver's
+secret manager supply their bearer token in `EXOGRAPH_TOKEN` for this process.
+Run from the checkout with Python 3.9+ and the sibling
+[`hosted-smoke` client](../hosted-smoke/mcp_http.py) in place.
+
+```sh
+python3 examples/action-check/hosted_check.py \
+  --server https://memory.example.org/mcp \
+  --expect 'person:bob > agent:codex' --vault team/juniper \
+  --scope 'schedule Juniper launch' < handoff.json
+```
+
+In Python, call `hosted_check.check(handoff, server=url, token=token,
+expect=chain, vault=vault, scope=action)` with the same strings. The token
+alone authenticates. The chain is only a check. HTTPS uses the system trust
+store. Plain HTTP requires a numeric loopback address and explicit port for
+testing. Both use `/mcp` with no redirects, user information, query or fragment.
+The hosted command never tries a local root. The local command refuses a
+hosted handoff.
+
+The result and exit codes above apply to both commands. Hosted checks open
+one session, check `status`, read each pin twice in two passes, check `status`
+again and close the session. Only `status` and `read` are called. A stable
+change from the saved evidence means `review`. Conflicting revisions of one
+note, disagreement between passes, changed access, skipped files anywhere
+in the receiver's readable vaults, and incomplete or refused answers all
+mean `unavailable`. You cannot infer that no correction exists from that result.
+
 ## Limits
 
-- Each check makes at most eight one-line `exograph call … read` requests,
-  each in a fresh process with a shared ten-second timeout budget. The
+- Each check accepts at most eight pins. Locally each pin takes a one-line
+  `exograph call … read` in a fresh process. Hosted checks make up to 16
+  one-line reads. Both reject results after ten seconds. Network setup
+  (including DNS) and session cleanup can delay returning an error. The
   CLI accepts up to 32 KiB and the helper checks the same bound on
   re-encoded JSON. A scope or vault mismatch, undated observation, cut
   response, inaccessible line or more than eight replacements for a line
@@ -79,22 +124,29 @@ A year or month means its first day.
 - This compares the evidence the receiver can read. It cannot establish
   that the handoff is authentic, complete or appropriate for that action.
   Scope is an exact label. The command only reads and reports. It grants
-  no permission and never executes the action. Reads are separate snapshots.
+  no permission and never executes the action. A URL and organisation name
+  cannot distinguish a restored or substituted root with the same names.
+  Reads are separate snapshots, even with two passes.
   A correction or access change can race a later read or land between check
   and action. Recheck after any delay and keep the action's own approval
   and concurrency checks in place.
 
 ## Reproduce
 
-From the repository root with Git, Python and Cargo
+From the repository root with Git, Python, Cargo and OpenSSL for the local TLS proxy
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/action-check/test_action_check.py -v
+EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examples/action-check -v
 ```
 
 The tests use temporary homes and the [cold handoff](../../eval/handoff/)
 `juniper/current` question. They keep the writer and reader open together,
 put the correction in a different note, compare the result after deleting
 and rebuilding the index, and exercise unrelated edits, expiry and loss of
-access. Only fixture setup and the test writer change the synthetic root.
+access. The hosted tests run a loopback server with separate Alice and Bob
+credentials. A local TLS proxy checks the tools called and simulates a
+redirect and a dropped answer. The tests compare local and hosted results, revoke Bob's token
+while his local access still works, and check the configuration, credentials,
+vault files and write logs for changes around each hosted check. The server
+manages its own index and Git metadata.
