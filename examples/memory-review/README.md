@@ -116,61 +116,65 @@ until somebody replaces it. To see pinned and current code side by side, use
 
 ## Endorsing a moved symbol
 
-When a pinned symbol is renamed or moved (`code_gone`) and a maintainer has verified that the
-decision still holds at the new location, append a `#stated` human `[endorsed]` line in the
-decision's vault with `note_append` (existing references only — no new syntax):
+If a pinned symbol is gone, check the replacement yourself. Use `read` on the old and new
+`code://` anchors. If the decision still holds, use `note_append` in the decision's vault
+as a person. Choose category `endorsed`, provenance `stated` and a date. In the observation's
+`text`, include the following references.
 
 - Point at the active statement with `[[Note Title#^<line_id>]]`.
-- Pin the exact replacement location at the same granularity (`symbol` for a symbol, `lines` for
-  a line span, or a file path for a file). The replacement location must be a new place not
-  already cited on that decision (to drop one of two pins after merging them into the other,
-  replace the decision with `[supersedes]`).
-- If the decision cites more than one code pin, also cite the exact old `code_gone` pin on the
-  same `[endorsed]` line so the pairing is explicit and cannot shift or reverse if another pin
-  drifts later.
+- Pin one exact replacement at the same granularity (symbol, line span or file). It must be
+  a new location for every statement named. If two pins merge into one already on the
+  decision, write a `[supersedes]` line instead.
+- If any statement cites several pins, include the exact old pin as well. Every statement
+  named must cite that old pin. Use separate endorsements for different moves.
 
-For example, in the print shop where `exports.py#columns` was renamed to `exports.py#fields` and
-both active statements (`032c21a16d5f` and `90718e1b3cb0`) cite the old symbol:
+In the print shop, `exports.py#columns` became `exports.py#fields`. Both active statements in
+`org/exports.md` cite the old pin. Noor can use this observation in `note_append`.
 
-```markdown
-- [endorsed] Columns became fields [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1 #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)
+```json
+{
+  "category": "endorsed",
+  "provenance": "stated",
+  "date": "2026-10-09",
+  "text": "Columns became fields [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1",
+  "sources": [{"title": "Planning"}]
+}
 ```
 
-The queue keeps drift detection unchanged (`code_gone`), sets the finding aside (and out of
-`--grouped` repairs), and shows both locations and the supporting review: `cited:` and `moved:`
-(`cited` and `moved_to` in `--json`) plus `rechecked by` (`rechecked_by`). Both anchors can be
-passed to `read` unless shortened at 2,000 characters (`cited_cut` or `moved_to_cut`, shown with
-`…` in text); when shortened, call `read` on the note line named by `lines` or `rechecked_by` to
-recover the complete anchor. In `org/exports.md`, the separate `competing` finding between those
-two active statements remains open until somebody settles the dispute. Historical (inactive)
-statements are already set aside and do not receive move reconciliation metadata.
+Run the queue again. The original pin still reports `code_gone`. Its finding moves to
+`SET ASIDE` and drops out of `--grouped` repairs. The dispute between the statements stays
+open. The queue shows the old and new locations (`cited` and `moved_to` in JSON) and the
+supporting review (`rechecked_by`). You can pass either anchor to `read`. If the queue
+shortened one at 2,000 characters (`…` in text, `cited_cut` or `moved_to_cut` in JSON), use
+`read` on the note line named by `lines` or `rechecked_by` to recover it. Historical
+statements stay set aside without move information.
 
-What stays open:
+### When the pin stays open
 
-- **Unapproved identical copies and copied symbols.** Moves are never inferred. An identical copy
-  without an explicit human endorsement stays open, and a symbol that still exists at its original
-  place (`code_changed`, not `code_gone`) cannot be reconciled by pinning a copy elsewhere.
-- **Ambiguous moves.** An endorsement listing multiple replacement pins, two active endorsements
-  naming different replacement places for the same old pin, or a single replacement pin on a
-  decision with multiple code pins (or co-endorsed statements with different pins) stays open. To
-  switch an earlier endorsed move to a different place, supersede the earlier endorsement or replace
-  the decision.
-- **Subsequent edits.** As soon as the replacement pin itself drifts (`changed`, `gone` or
-  `unresolved`), the decision returns to the open queue until a person re-endorses it at the new
-  head or replaces the decision.
-- **Unconfirmed, agent, inactive or cross-vault reviews.** `#inferred`, `#hunch`, agent, undated,
-  future, ended and superseded endorsements do not reconcile moves. Pointers never cross vaults.
-- **Granularity mismatches.** A symbol move requires a parsed replacement pin with `basis: symbol`;
-  whole-file, whole-commit, line-span or unparsed `blob` fallbacks stay open. A whole-file move
-  requires a file path under its longest configured repository, never a whole-commit pin.
-- **Missing data versus a negative result.** `code_unavailable` (`unresolved`) on either the old
-  or replacement pin is never reconciled (including by same-place endorsement). Cut lines, unread
-  replacements of an endorsement, failed `links` disambiguation, truncated or unstable scans of
-  endorsements or replacements (including anchor drift changing mid-scan), skipped notes, config
-  errors, or incomplete detailed `status` for a file move keep the move open and report
-  `Coverage: PARTIAL` with the reason.
-- **Access boundaries.** Each reader only sees decisions and endorsements in vaults they may read;
-  nothing from hidden vaults appears in queues, counts, repairs or `SET ASIDE`.
+- **Copies.** The queue never infers a move from matching content. A copy without an
+  endorsement has no effect. When the original symbol still exists, an endorsement
+  pointing to a copy cannot clear a change to the original.
+- **Ambiguity.** A review with several possible replacements cannot establish a move.
+  If active reviews propose different replacement places for the same pin, supersede
+  the earlier endorsement or replace the decision. An unresolved or unrelated target
+  on a joint endorsement prevents reconciliation for the statements it names.
+- **Later edits.** A change to the replacement, or its disappearance, reopens the old
+  finding. A person can endorse the new revision at the same place after checking it.
+- **Authorship and scope.** Only dated, active `#stated` endorsements by a human count.
+  Pointers stay in their vault. Each reader sees only the vaults they may read, including
+  in counts, repairs and `SET ASIDE`.
+- **Granularity.** A symbol requires a parsed replacement with `basis: symbol`. An
+  unparsed file comparison cannot verify it. A file move requires a file path under
+  the longest matching configured repository. A whole commit cannot stand in for a file.
+- **Unavailable code.** An unresolved original pin stays `code_unavailable`. If the server
+  cannot compare a proposed replacement, the open `code_gone` finding points to the
+  review (`replacement_unavailable_at` in JSON). A complete note scan can still report
+  unavailable code.
+- **Partial coverage.** A cut or incomplete scan of decisions, endorsements or replacements
+  can hide a conflict. The queue withholds moves and explains why under `Coverage: PARTIAL`.
+  This also applies to inconsistent scans, missing successors, failed or inconsistent
+  link checks, skipped notes, configuration errors and indexes reported behind. Incomplete
+  detailed repository status prevents file moves. Run the queue again after resolving the gap.
 
 ## Before and after
 
@@ -189,9 +193,9 @@ function returns the same. The server still gives that decision as holding, and 
 python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 ```
 
-- It calls `search`, `status` and, where two notes of a vault hold the same line, `links`. It never
-  writes, endorses, supersedes, syncs or fetches. To act on an item, a person writes the
-  line with `note_append`.
+- It calls `search` and `status`. It uses `links` to distinguish identical lines in different
+  notes and to verify endorsement targets when coverage is partial or repeated scans disagree.
+  Each call starts a server process. The queue never writes, endorses, supersedes, syncs or fetches.
 - It reads all endorsements, then all replacements and objections, then the decisions, at most
   2,000 lines of each of these three (`--scan`, up to 20,000). At the end it reads all but the
   decisions a second time, to notice a line written meanwhile.

@@ -623,6 +623,10 @@ class ShopTest(unittest.TestCase):
         isolated_ids["superseded"] = d_sup
         for label, did in isolated_ids.items():
             self.assertEqual([f["kind"] for f in open_findings(did)], ["code_gone"], label)
+        unavailable, = open_findings(isolated_ids["unresolved_rev"])
+        self.assertEqual(unavailable["replacement_unavailable_at"]["note"], "exports.md")
+        self.assertIn("replacement unavailable at org/exports.md:", text_of(report(self.shop)))
+        self.assertNotIn("replacement_unavailable_at", open_findings(isolated_ids["no_anchor"])[0])
 
         # 2. Ambiguous moves: each ambiguity pattern on its own isolated decision.
         for label, body_fn in (
@@ -845,10 +849,9 @@ class ShopTest(unittest.TestCase):
         self.assertEqual([f["kind"] for f in open_findings(d_one)], ["code_gone"])
         self.assertEqual([f["kind"] for f in open_findings(d_two)], ["code_gone"])
 
-        self.append_line(
-            "org", "exports.md",
-            f"[endorsed] Both competing statements moved [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] "
-            f"{gone_columns} {new_fields} #stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        self.shop.append("noor", "exports.md", category="endorsed", date="2026-10-09",
+                         text=f"Columns became fields [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] "
+                              f"{gone_columns} {new_fields}")
         self.assertEqual([f["kind"] for f in open_findings("54b1e00c327e")], ["competing"])
         # Confirming an unavailable pin cannot be reconciled as a move or by same-place endorsement.
         self.append_line(
@@ -865,6 +868,23 @@ class ShopTest(unittest.TestCase):
             f"[endorsed] Same place at head [[Exports#^{d_unres_same}]] {new_fields} #stated "
             "(by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
         self.assertEqual([f["kind"] for f in open_findings(d_unres_same)], ["code_unavailable"])
+
+    def test_one_pair_cannot_reverse_between_two_decisions(self):
+        left = "def left():\n    return 1\n"
+        right = "def right():\n    return 2\n"
+        revision = self.commit("Both sides", {"pair.py": left + "\n\n" + right})
+        pins = [f"code://{sample.REPO}/pair.py#{name}@{revision}" for name in ("left", "right")]
+        ids = [self.append_line("org", "exports.md", f"[decision] Keep {pin} #stated "
+                                "(by:noor 2026-09-01) src:[[Planning]] (2026-09-01)") for pin in pins]
+        self.append_line("org", "exports.md",
+                         f"[endorsed] Pair [[Exports#^{ids[0]}]] [[Exports#^{ids[1]}]] {pins[0]} {pins[1]} "
+                         "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)")
+        for remaining, missing in ((right, 0), (left, 1)):
+            with self.subTest(missing=pins[missing]):
+                self.commit("Keep one side", {"pair.py": remaining})
+                out = report(self.shop)
+                self.assertTrue(out["coverage"]["complete"])
+                self.assertIn(ids[missing], {i["decision"]["line_id"] for i in out["open"]["items"]})
 
 
 class RulesTest(unittest.TestCase):
@@ -1429,6 +1449,59 @@ class PartialTest(unittest.TestCase):
         self.assertTrue(out["coverage"]["complete"], out["coverage"])
         self.assertEqual(replay.queue_of(out), NOOR)
 
+    def test_incomplete_evidence_cannot_remove_a_conflicting_move(self):
+        old = f"code://{sample.REPO}/exports.py#columns@{sample.REVISIONS['pinned']}"
+        current = f"code://{sample.REPO}/exports.py"
+        stamp = "#stated (by:noor 2026-10-09) src:[[Planning]] (2026-10-09)"
+        decision = f"[decision] First {old} {stamp}"
+        other = f"[decision] Second {old} {stamp}"
+
+        def identifier(body):
+            return hashlib.sha256(body.encode()).hexdigest()[:12]
+
+        first = f"[[Exports#^{identifier(decision)}]]"
+        both = f"{first} [[Exports#^{identifier(other)}]]"
+        approval = f"[endorsed] Fields {first} {current}#fields@{sample.REVISIONS['busy']} {stamp}"
+        conflict = f"[endorsed] Separator {both} {current}#separator@{sample.REVISIONS['busy']} {stamp}"
+        with (self.shop.path / "vaults/org/exports.md").open("a", encoding="utf-8") as note:
+            for line in (decision, other, approval, conflict):
+                note.write(f"- {line}\n")
+        # Force disambiguation of the first decision by note.
+        (self.shop.path / "vaults/org/duplicate.md").write_text(
+            f"---\ntitle: Duplicate\ntype: project\nauthor: noor\n---\n- {decision}\n", encoding="utf-8")
+        self.shop.index()
+
+        def check_open(out):
+            self.assertEqual({i["decision"]["note"] for i in out["open"]["items"]
+                              if i["decision"]["line_id"] == identifier(decision)}, {"exports.md", "duplicate.md"})
+
+        baseline = report(self.shop)
+        self.assertTrue(baseline["coverage"]["complete"])
+        check_open(baseline)
+
+        def omit_other(tool, params, answer):
+            if tool == "search" and params["kind"] == ["decision"]:
+                answer["hits"] = [h for h in answer["hits"] if h["loc"]["line_id"] != identifier(other)]
+                answer["more"] = True
+                answer.pop("cursor", None)
+
+        def empty_links(tool, params, answer):
+            if tool == "links" and params["line_id"] == identifier(conflict):
+                answer["edges"] = []
+
+        def unread_successor(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == identifier(conflict):
+                        hit["line"]["superseded_by"] = [dict(hit["loc"], line_id="deadbeefcafe")]
+
+        for change, reason in ((omit_other, "decisions were read"), (empty_links, "links"),
+                               (unread_successor, "was not read")):
+            with self.subTest(change=change.__name__):
+                out = self.changed(change)
+                self.assertPartial(out, reason)
+                check_open(out)
+
     def test_missing_data_keeps_endorsed_moves_open_with_partial_coverage(self):
         """Missing or cut data never falsely approves a move, and marks coverage partial."""
         old_pin = f"code://{sample.REPO}/exports.py#columns@{sample.REVISIONS['pinned']}"
@@ -1447,6 +1520,21 @@ class PartialTest(unittest.TestCase):
         clean = memory_review.report(self.real, ON, limit=50)
         self.assertTrue(clean["coverage"]["complete"], clean["coverage"])
         self.assertNotIn(dec_id, {item["decision"]["line_id"] for item in clean["open"]["items"]})
+
+        # A change of author attribution between searches cannot authorize a move.
+        reads = []
+
+        def changed_author(tool, params, answer):
+            if tool == "search" and params["kind"] == ["endorsed"]:
+                reads.append(1)
+                if len(reads) == 2:
+                    for hit in answer["hits"]:
+                        if hit["loc"]["line_id"] == end_id:
+                            hit["line"]["author"]["kind"] = "ai"
+
+        out = self.changed(changed_author)
+        self.assertPartial(out, "changed while the notes were read")
+        self.assertIn(dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
 
         # Cut endorsement line keeps the move open and flags partial coverage.
         def cut_endorsement(tool, params, answer):
@@ -1478,6 +1566,23 @@ class PartialTest(unittest.TestCase):
         self.real = self.shop.call("noor")
         self.assertNotIn(pair_dec_id, {item["decision"]["line_id"]
                                        for item in memory_review.report(self.real, ON, limit=50)["open"]["items"]})
+
+        scans = []
+
+        def old_pin_disappears(tool, params, answer):
+            if tool == "search" and params["kind"] == ["endorsed"]:
+                scans.append(1)
+                for hit in answer["hits"]:
+                    if hit["loc"]["line_id"] == hashlib.sha256(pair_end.encode()).hexdigest()[:12]:
+                        old, new = hit["line"]["anchors"]
+                        if len(scans) == 1:
+                            old["drift"] = "none"
+                        else:
+                            new["drift"] = "changed"
+
+        out = self.changed(old_pin_disappears)
+        self.assertPartial(out, "changed while the notes were read")
+        self.assertIn(pair_dec_id, {item["decision"]["line_id"] for item in out["open"]["items"]})
 
         def cut_explicit_decision(tool, params, answer):
             if tool == "search":
