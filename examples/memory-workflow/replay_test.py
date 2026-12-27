@@ -364,6 +364,164 @@ class Works(unittest.TestCase):
         client.server.proc.kill()
         client.server.proc.wait(timeout=5)
 
+    def project(self):
+        self.recovery()
+        for root in (self.root, self.decoy):
+            config = os.path.join(root, "exograph.toml")
+            self.addCleanup(self.assert_config, config, os.stat(config).st_mtime_ns)
+        self.item = dict(self.item, vault="person/alice")
+        self.policy = dict(mode="ask", root=self.root, chain=ALICE,
+                           vault=self.item["vault"], note=self.item["note"])
+        return replay.on_disk(self.root)
+
+    def assert_config(self, config, modified):
+        self.assertEqual(os.stat(config).st_mtime_ns, modified)
+        with open(config) as f:
+            self.assertEqual(f.read(), FULL["memory"]["config"])
+
+    def project_client(self, policy, *, launch=None, intended=None, fallback=None):
+        project = replay.Project(policy, intended or self.root, self.item["vault"], self.item["note"])
+        return replay.Client(BINARY, launch or self.root, ALICE, project=project, fallback_root=fallback)
+
+    def test_project_stale_instruction_or_launch(self):
+        before = self.project()
+        with replay.Client(BINARY, self.decoy, ALICE) as old:
+            old.identify(ALICE)
+        with replay.Client(BINARY, self.root, ALICE) as new:
+            new.identify(ALICE)
+        self.assertEqual(old.scope, new.scope)
+        for launch, policy_root, intended, why in [
+                (self.root, self.decoy, self.root, "policy root"),
+                (self.decoy, self.decoy, self.root, "intended root"),
+                (self.root, self.root, self.decoy, "intended root"),
+                (self.root, self.root, self.root + "-missing", "unverified")]:
+            policy = dict(self.policy, root=policy_root)
+            with self.subTest(why=why), self.project_client(policy, launch=launch, intended=intended) as c:
+                with self.assertRaisesRegex(replay.Stop, why) as caught:
+                    c.identify(ALICE)
+                    c.remember(dict(self.item, asked=False))
+                self.assertNotIn(self.tmp.name, str(caught.exception))
+                self.assertEqual([x["tool"] for x in c.log], ["status"])
+        self.assertEqual(replay.on_disk(self.root), before)
+
+    def test_project_missing_evidence_and_access_boundaries(self):
+        before = self.project()
+        for policy in (None, {}, dict(self.policy, chain=None), dict(self.policy, note=None)):
+            with self.project_client(policy) as c:
+                with self.assertRaisesRegex(replay.Stop, "unverified"):
+                    c.identify(ALICE)
+        with self.project_client(self.policy) as c:
+            with self.assertRaisesRegex(replay.Stop, "unverified"):
+                c.remember(self.item)
+            c.identify(ALICE)
+            with self.assertRaisesRegex(replay.Stop, "outside"):
+                c.search("Juniper", vault="team/juniper")
+            with self.assertRaisesRegex(replay.Stop, "outside"):
+                c.whole("person/bob", self.item["note"])
+            self.assertEqual([x["tool"] for x in c.log], ["status"])
+            self.assertEqual(c.answer("nonexistent term"), {"lines": [], "complete": True})
+            for vaults in ([], ["team/juniper"]):
+                empty = {"hits": [], "more": False, "vaults": vaults}
+                with mock.patch.object(c.server, "call", return_value=(True, empty, 0)):
+                    with self.assertRaisesRegex(replay.Stop, "unverified"):
+                        c.answer("Juniper")
+            with mock.patch.object(c.server, "call", return_value=(True, {"cut": True}, 0)):
+                with self.assertRaisesRegex(replay.Stop, "unverified"):
+                    c.remember(self.item)
+        self.assertEqual(replay.on_disk(self.root), before)
+
+    def test_project_no_consent_or_stale_private_target(self):
+        before = self.project()
+        for change, why in [
+                ({"mode": "connection-only"}, "connection only"),
+                ({"mode": "unknown"}, "unverified"),
+                ({"root": None}, "unverified"),
+                ({"chain": BOB}, "caller"),
+                ({"chain": ALICE + ["agent:other"]}, "caller"),
+                ({"vault": "person/bob"}, "private vault"),
+                ({"vault": "team/juniper"}, "private vault"),
+                ({"note": "projects/old.md"}, "note")]:
+            with self.subTest(why=why), self.project_client(dict(self.policy, **change)) as c:
+                with self.assertRaisesRegex(replay.Stop, why):
+                    c.identify(ALICE)
+                    c.remember(self.item)
+                self.assertEqual([x["tool"] for x in c.log], ["status"])
+        # Even matching instructions and draft cannot redirect a private save to a writable team vault.
+        self.item = dict(self.item, vault="team/juniper", share=True)
+        with self.project_client(dict(self.policy, vault=self.item["vault"])) as c:
+            with self.assertRaisesRegex(replay.Stop, "private vault"):
+                c.identify(ALICE)
+                c.remember(self.item)
+        self.assertEqual(replay.on_disk(self.root), before)
+
+    def test_project_recheck_before_offer_and_write(self):
+        before = self.project()
+        link = self.root + "-link"
+        os.symlink(self.root, link)
+        with self.project_client(dict(self.policy, root=link)) as c:
+            c.identify(ALICE)
+            for change in ({"vault": None}, {"vault": "team/juniper", "share": True},
+                           {"note": "projects/old.md"}, {"asked": "no"}):
+                with self.assertRaises(replay.Stop):
+                    c.remember(dict(self.item, **change))
+            os.unlink(link)
+            os.symlink(self.decoy, link)
+            with self.assertRaisesRegex(replay.Stop, "policy root"):
+                c.remember(dict(self.item, asked=False))
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        with self.project_client(self.policy) as c:
+            c.identify(ALICE)
+            call = c.server.call
+
+            def changed(tool, args):
+                ok, body, elapsed = call(tool, args)
+                if tool == "status" and any(x["tool"] == "read" for x in c.log):
+                    body["server"]["write_vaults"] = ["team/juniper"]
+                return ok, body, elapsed
+
+            c.server.call = changed
+            with self.assertRaisesRegex(replay.Stop, "grants"):
+                c.remember(self.item)
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        self.assertEqual(replay.on_disk(self.root), before)
+
+    def test_project_correction_alias_and_fresh_recall(self):
+        before = self.project()
+        link = self.root + "-link"
+        os.symlink(self.root, link)
+        stale = dict(self.policy, root=self.decoy)
+        with self.project_client(stale) as c:
+            with self.assertRaisesRegex(replay.Stop, "policy root"):
+                c.identify(ALICE)
+                c.remember(self.item)
+        self.assertEqual(stale["root"], self.decoy)
+        self.assertEqual(replay.on_disk(self.root), before)
+        corrected = dict(stale, root=link)
+        with self.project_client(corrected) as c:
+            c.identify(ALICE)
+            self.assertEqual(c.remember(dict(self.item, asked=False))["outcome"], "proposed")
+            self.assertEqual(replay.on_disk(self.root), before)
+            saved = c.remember(self.item)
+            self.assertEqual(saved["outcome"], "written to person/alice")
+        with self.project_client(corrected, intended=link) as c:
+            c.identify(ALICE)
+            answer = c.answer("Juniper rollback rehearsal")
+            self.assertTrue(answer["complete"])
+            self.assertEqual([line["loc"] for line in answer["lines"]], [saved["loc"]])
+            self.assertEqual(c.remember(self.item)["outcome"], "already in person/alice")
+            self.assertTrue(all(x["args"]["vault"] == ["person/alice"] for x in c.log if x["tool"] == "search"))
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+            self.disconnect(c)
+            with self.assertRaisesRegex(replay.Stop, "without a verified local fallback"):
+                c.answer("Juniper rollback rehearsal")
+        with self.project_client(dict(corrected, mode="private"), fallback=link) as c:
+            c.identify(ALICE)
+            self.disconnect(c)
+            self.assertEqual(c.remember(self.item)["loc"], saved["loc"])
+            self.assertTrue(c.local)
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        self.assertEqual(sum(t.count(self.item["line"]["text"]) for t in replay.on_disk(self.root).values()), 1)
+
     def lose_reply(self, client, commit=True):
         call = client.server.call
 

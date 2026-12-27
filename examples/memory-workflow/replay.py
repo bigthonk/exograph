@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -60,16 +61,52 @@ class Uncertain(Stop):
 
 def binding(binary, root):
     """Pin the local launch before starting MCP. Status cannot identify a directory."""
-    if not os.path.isabs(binary) or not os.path.isabs(root):
-        raise Stop("fallback needs explicit absolute binary and root paths")
     try:
+        if not os.path.isabs(binary) or not os.path.isabs(root):
+            raise Stop("verification needs explicit absolute binary and root paths")
         result = []
         for path in (binary, root, os.path.join(root, "exograph.toml")):
             stat = os.stat(path)
             result.append((os.path.realpath(path), stat.st_dev, stat.st_ino))
         return result
-    except OSError:
+    except (OSError, TypeError, ValueError):
         raise Stop("cannot verify local binary and root") from None
+
+
+@dataclass(frozen=True)
+class Project:
+    """The visible instruction, and separately the destination the user intends."""
+    policy: dict
+    root: str
+    vault: str
+    note: str
+
+    def check(self, client):
+        policy = self.policy
+        if not isinstance(policy, dict) or policy.get("mode") not in ("connection-only", "ask", "private"):
+            raise Stop("project policy unverified")
+        if policy["mode"] == "connection-only":
+            raise Stop("connection only, no consent for project capture")
+        if (set(policy) != {"mode", "root", "chain", "vault", "note"} or client.scope is None
+                or not policy["chain"] or not policy["vault"] or not policy["note"]
+                or not self.vault or not self.note):
+            raise Stop("project policy or caller unverified")
+        for label, path in (("launch", client.root), ("intended", self.root), ("policy", policy["root"])):
+            try:
+                current = binding(client.binary, path)
+            except Stop:
+                raise Stop("%s root unverified" % label) from None
+            if current != client.launch:
+                raise Stop("%s root conflicts with the original launch" % label)
+        chain = client.scope["chain"]
+        if chain != policy["chain"] or not chain[0].startswith("person:"):
+            raise Stop("project policy conflicts with the active caller")
+        private = chain[0].replace(":", "/")
+        if (not isinstance(self.note, str) or not re.fullmatch(r"projects/[a-z0-9-]{1,64}\.md", self.note)
+                or self.note != policy["note"] or self.vault != policy["vault"] or self.vault != private):
+            raise Stop("project policy conflicts with the intended private vault or note")
+        if client.scope["write_vaults"][:1] != [private] or private not in client.scope["vaults"]:
+            raise Stop("private project vault is not the verified writable default")
 
 
 def words(text):
@@ -99,10 +136,11 @@ def ended(line):
 class Client:
     """One simulated assistant session, following WORKFLOW.md."""
 
-    def __init__(self, binary, root, chain, *, fallback_root=None):
+    def __init__(self, binary, root, chain, *, fallback_root=None, project=None):
         self.chain = list(chain)
         self.binary, self.root, self.fallback_root = binary, root, fallback_root
-        self.launch = binding(binary, root) if fallback_root is not None else None
+        self.project = project
+        self.launch = binding(binary, root) if project is not None or fallback_root is not None else None
         self.scope = None
         self.local = False
         self.flags = ["--as", chain[-1]] + [x for who in chain[:-1] for x in ("--for", who)]
@@ -149,7 +187,7 @@ class Client:
         return ok, body
 
     def local_call(self, tool, args):
-        if self.scope is None or self.launch is None:
+        if self.scope is None or self.fallback_root is None:
             raise Stop("connection closed without a verified local fallback")
         # Each CLI invocation opens the root afresh. Check before sending task data.
         ok, status = self.cli("status", {})
@@ -165,6 +203,15 @@ class Client:
         return ok, body
 
     def call(self, tool, **args):
+        if self.project is not None and tool == "note_append":
+            self.check_capture(args)
+        elif self.project is not None and tool != "status":
+            self.project.check(self)
+            expected = [self.project.vault] if tool == "search" else self.project.vault
+            if tool == "search":
+                args.setdefault("vault", expected)
+            if tool not in ("search", "read") or args.get("vault") != expected:
+                raise Stop("outside the private project vault")
         if not self.local:
             try:
                 ok, body, _ = self.server.call(tool, args)
@@ -185,6 +232,9 @@ class Client:
                     raise Uncertain from None
         if self.local:
             ok, body = self.local_call(tool, args)
+        if (self.project is not None and ok and tool in ("search", "read")
+                and (mcp.check(tool, args, ok, body) or body.get("vaults") != [self.project.vault])):
+            raise Stop("private project lookup unverified")
         text = json.dumps(body)     # the log has a copy: nothing the client does to an answer reaches it
         self.log.append({"tool": tool, "args": args, "ok": ok, "body": json.loads(text), "bytes": len(text)})
         return ok, body
@@ -214,15 +264,30 @@ class Client:
             raise Stop("cannot verify local identity and vaults")
         return {key: me[key] for key in fields}
 
+    def status(self):
+        ok, status = self.call("status")
+        if not ok or mcp.check("status", {}, True, status) or status.get("cut"):
+            raise Stop("active caller and grants unverified")
+        return status["server"]
+
     def identify(self, expected):
-        status = self.must("status")
-        if status.get("cut") or mcp.check("status", {}, True, status):
-            raise Stop("cannot verify original status")
-        me = status["server"]
+        me = self.status()
         if me.get("chain") != expected or expected != self.chain:
+            if self.project is not None:
+                raise Stop("active caller differs from expected launch")
             raise Stop("connected as %s, not %s" % (" > ".join(me.get("chain") or []), " > ".join(expected)))
         self.scope = self.access(me)
         self.write_vaults = list(me["write_vaults"])
+        if self.project is not None:
+            self.project.check(self)
+
+    def check_capture(self, item):
+        """Repeat the check before a proposal and again at the actual append."""
+        self.project.check(self)
+        if item.get("vault") != self.project.vault or item.get("note") != self.project.note:
+            raise Stop("draft conflicts with the intended private vault or note")
+        if self.access(self.status()) != self.scope:
+            raise Stop("active caller or grants changed or unverified")
 
     def search(self, query, cursor=None, vault=None):
         """One page: its hits, the cursor of the next page, and whether these pages are all."""
@@ -331,6 +396,10 @@ class Client:
 
     def remember(self, item):
         """What became of one line the session might leave behind, and where it is."""
+        if self.project is not None:
+            self.check_capture(item)
+            if not isinstance(item.get("asked"), bool):
+                raise Stop("capture consent unverified")
         self.reads = READS
         private = self.chain[0].replace(":", "/")
         line, vault = item["line"], item.get("vault", private)
@@ -345,6 +414,8 @@ class Client:
             elif not (line.get("unsourced") and line["provenance"] == "stated" and line["category"] in ("decision", "rule")):
                 return {"outcome": "no evidence"}
             if not item["asked"]:
+                if self.project is not None and line.get("sources"):
+                    self.check_capture(item)
                 return {"outcome": "proposed", "for": vault}
             if vault != private and not item.get("share"):
                 return {"outcome": "nobody said to share it"}
