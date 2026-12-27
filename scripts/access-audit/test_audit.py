@@ -138,6 +138,11 @@ class Audit(test_smoke.Case):
         self.compare(2, "--token", "env:WORKER")
         self.compare(2, "--compare", self.before, self.after)
 
+    def test_adapter_only(self):
+        self.audit(0, save=self.before, allowed_writes=["team/smoke", "org", "person/ben"])
+        self.audit(0, save=self.after, adapter="read-write")
+        self.assertEqual(self.compare(1)["drift"]["policy_changes"], {"adapter_intent": True})
+
     def test_same_count_replacement_and_changed_requirements(self):
         self.audit(1, save=self.before)
         config = Path(self.service.root, "exograph.toml")
@@ -172,12 +177,6 @@ class Audit(test_smoke.Case):
         self.audit(1, save=self.after, chain=["person:ada", "agent:smoke-writer"])
         refused("identity_mismatch")
         self.token = self.service.issue(test_smoke.CHAINS["B"])
-        config = Path(self.service.root, "exograph.toml")
-        original = config.read_text()
-        config.write_text(original.replace('organisation = "smoke"', 'organisation = "other"'))
-        self.audit(1, save=self.after, organisation="other")
-        refused("identity_mismatch")
-        config.write_text(original)
         self.after.write_bytes(self.before.read_bytes())
         self.after.chmod(0o600)
         refused("same_observation")
@@ -186,6 +185,21 @@ class Audit(test_smoke.Case):
         self.addCleanup(self.proxy.shutdown)
         self.audit(1, save=self.after, required_reads=scope, allowed_writes=scope)
         refused("endpoint_mismatch")
+
+    def test_changed_organisation_behind_the_same_url(self):
+        self.audit(1, save=self.before)
+        # Contract 7.4 requires a restart for an organisation change.
+        self.service.process.terminate()
+        self.assertEqual(self.service.process.wait(timeout=45), 0)
+        config = Path(self.service.root, "exograph.toml")
+        config.write_text(config.read_text().replace('organisation = "smoke"', 'organisation = "other"'))
+        self.token = self.service.issue(test_smoke.CHAINS["B"])
+        self.proxy.upstream = self.service.serve()
+        self.assertTrue(self.audit(1, save=self.after, organisation="other")["observation_saved"])
+        report = self.compare(3)
+        self.assertEqual(report["warnings"], ["identity_mismatch"])
+        self.assertIsNone(report["drift"])
+        self.assertIsNone(report["write_count"])
 
     def test_private_observations_and_invalid_evidence(self):
         self.assertTrue(self.audit(1, save=self.before)["observation_saved"])
@@ -229,7 +243,7 @@ class Audit(test_smoke.Case):
 
     def test_failed_status_cannot_supply_a_review(self):
         self.audit(1, save=self.before)
-        for edit in (lambda s: s.pop("write_vaults"), lambda s: s.pop("vaults"),
+        for edit in (lambda s: s.pop("write_vaults"), lambda s: s.pop("vaults"), lambda s: s.pop("agent"),
                      lambda s: s.update(identity_trust="local"), lambda s: s.update(agent="other")):
             def change(seen, body):
                 if seen["tool"] == "status":

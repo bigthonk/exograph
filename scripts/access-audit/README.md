@@ -61,7 +61,8 @@ URLs, paths, tokens, sessions and raw errors stay out of the report. Treat
 `--adapter read-only` or `--adapter read-write` records declared intent.
 `adapter_enforcement` stays unverified. The command cannot see which settings
 a worker loaded, prove a write would succeed or guarantee future permissions.
-Only an authenticated `identity_trust: credential` response counts. A local
+Only an authenticated `identity_trust: credential` response counts. The
+`server.agent` name must match the last actor in the chain. A local
 `exograph call` self-report cannot verify the hosted worker. An unavailable
 write list never establishes read-only access.
 
@@ -87,8 +88,10 @@ python3 -B scripts/access-audit/audit.py --policy "$POLICY" --adapter read-only 
 Check the exit code and require `observation_saved: true`. Even a policy
 mismatch can provide evidence when the identity matches and both reach
 lists are complete. Wrong identity, failed status or unsuccessful session
-cleanup cannot. An existing file is never replaced. If a check fails, stop
-and investigate. Never substitute a stale file for a failed review.
+cleanup cannot. An existing file is never replaced. A successful save means
+the file was published without a durability guarantee after power loss.
+If a check fails, stop and investigate. Never substitute a stale file for
+a failed review.
 
 At the next review repeat the command with the then-approved policy and
 adapter intent, saving to `"$REVIEWS/after.json"`. Compare in time order.
