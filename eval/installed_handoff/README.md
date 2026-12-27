@@ -78,8 +78,11 @@ Default mode (`--profile default`) runs `claude-code -> codex` and
 `codex -> claude-code`. Negative controls can also be run directly:
 
 ```sh
-# Break the receiver's registered executable path (exits 1 at launch).
+# Break the resolver path (exit 1 at resolver launch for Codex or Claude Code).
 python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" --break-client codex
+
+# Break the Exograph path (exit 1 at retrieval for Cursor or Claude Desktop).
+python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" --clients claude-desktop,cursor --break-client cursor
 
 # Point the receiver's registered exograph command at a stale executable (exits 1 at retrieval).
 python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" --stale-client codex
@@ -169,9 +172,12 @@ Within a run, Blair's private query (`locker key`) requires:
 
 ## Release and checkout results
 
-Tested on x86-64 Linux (`x86_64-unknown-linux-musl`) with Claude Code 2.1.354,
-Codex CLI 0.179.0, Python 3.12.3, Git 2.43.0 and resolve-mcp 1. All runs use
-the checkout's installer and capture scripts alongside the chosen binary.
+The latest x86-64 Linux checks used Codex CLI 0.179.0, Python 3.12.3,
+Git 2.43.0 and resolve-mcp 1. A local fixture handled Claude Code's
+`--version`, `mcp add` and `mcp get` commands. Both servers ran over real
+stdio. The last check with Claude Code 2.1.354 used an earlier revision.
+The operator commands above use the CLIs on your PATH. All runs use the
+checkout's installer and capture scripts alongside the chosen binary.
 For `claude-code <-> codex`, each direction makes nine client tool calls: two
 sender `resolve` calls and seven receiver calls (`search`, `resolve`, `read`,
 `search`, `resolve`, restricted `read`, `resolve`), plus session-startup
@@ -181,8 +187,8 @@ receiver calls (`search`, `read`, `read`, `search`, restricted `read`, `read`).
 
 | Exograph binary | `claude-code <-> codex` | `claude-desktop <-> cursor` | Binary swap |
 | --- | --- | --- | --- |
-| Portable checkout 0.2.0 | Pass | Pass | Pass (simulated pre-swap version proxy) |
-| Published v0.2.0 Linux x86-64 musl | Pass | Pass | Pass (simulated pre-swap version proxy) |
+| Portable checkout 0.2.0 | Pass (Claude Code registration fixture) | Pass | Pass (simulated pre-swap version proxy) |
+| Published v0.2.0 Linux x86-64 musl | Pass (Claude Code registration fixture) | Pass | Pass (simulated pre-swap version proxy) |
 | Published v0.2.0 macOS arm64 (`aarch64-apple-darwin`) | Unverified (no macOS arm64 runner here) | Unverified (no macOS arm64 runner here) | Unverified (no macOS arm64 runner here) |
 
 The two-release control also passed on x86-64 Linux with the published
@@ -192,6 +198,14 @@ v0.1.0 and v0.2.0 executables. The already-open session still returned
 ```sh
 python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" \
   --clients claude-desktop,cursor --pre-swap-binary "$OLD_EXOGRAPH"
+```
+
+Set `OLD_EXOGRAPH` to a trusted older native binary with a different version
+to include this check in the regression suite. Without it the suite skips
+the two-release case and still runs the simulated version control.
+
+```sh
+EXOGRAPH="$EXOGRAPH" OLD_EXOGRAPH="$OLD_EXOGRAPH" python3 eval/installed_handoff/run_test.py -v
 ```
 
 **Unverified conditions on Linux:** live execution on macOS arm64 hardware

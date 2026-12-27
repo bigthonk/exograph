@@ -249,6 +249,37 @@ class Controls(unittest.TestCase):
                     self.assertEqual(result.returncode, run.EXIT_FAIL)
                     self.assertIn("broken client installation", result.stderr)
 
+    def test_absent_git_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            report = base / "report.json"
+            path = _filtered_path(base / "tools", exclude={"git"})
+            done = subprocess.run(
+                [sys.executable, run.__file__, "--binary", str(self.binary),
+                 "--json-report", str(report)],
+                env=dict(os.environ, PATH=path), capture_output=True, text=True,
+            )
+            self.assertEqual(done.returncode, run.EXIT_INCOMPLETE, done.stdout + done.stderr)
+            self.assertIn("INCOMPLETE: git CLI absent on PATH", done.stdout)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["status"], "incomplete")
+            self.assertEqual(data["environment"]["git"]["status"], "absent")
+            self.assertEqual(data["directions"], [])
+
+    @unittest.skipUnless(os.environ.get("OLD_EXOGRAPH"), "set OLD_EXOGRAPH for the two-release check")
+    def test_two_release_binary_swap(self):
+        old = Path(os.environ["OLD_EXOGRAPH"]).resolve()
+        version = clients.probe_binary(old, require_native=True)["cli_version"]
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            result = run.check_binary_swap(Path(tmp).resolve(), self.binary, pre_swap_binary=old)
+        self.assertEqual(result["version_source"], "genuine_binary")
+        self.assertNotEqual(version, self.cli_version)
+        self.assertEqual(result["open_session_after_swap"], version)
+        self.assertEqual(result["cli_after_swap"], self.cli_version)
+        self.assertEqual(result["fresh_session_after_swap"], self.cli_version)
+        self.assertEqual([s["server_info"]["version"] for s in result["sessions"]], [version, self.cli_version])
+        self.assertTrue(all(s["version_matches_cli"] for s in result["sessions"]))
+
     def test_broken_registration(self):
         # Spaces + non-BMP Unicode must remain valid in JSON and TOML after the edit.
         for receiver in run.CLIENTS:
@@ -767,6 +798,7 @@ class Controls(unittest.TestCase):
         # 1. Transport-level scan rejects canary and private vault name in raw MCP frames
         #    even when search hits are empty, and rejects canary in restricted-read errors.
         for label, inject_word, mode in (
+            ("canary_hidden_by_duplicate_key", run.CANARY, "duplicate"),
             ("canary_in_empty_search", run.CANARY, "search"),
             ("private_vault_in_empty_search", "person/alex", "search"),
             ("canary_in_restricted_read_error", run.CANARY, "error_read"),
@@ -803,6 +835,8 @@ class Controls(unittest.TestCase):
                             res = msg.get("result")
                             if isinstance(res, dict) and isinstance(res.get("structuredContent"), dict):
                                 sc = res["structuredContent"]
+                                if mode == "duplicate" and sc.get("hits") == []:
+                                    return '{"note":"' + inject_word + '","note":"ok",' + line[1:]
                                 if mode == "search" and "hits" in sc and sc["hits"] == []:
                                     sc["_leaked"] = inject_word
                                     res["content"][0]["text"] = json.dumps(sc)
@@ -818,7 +852,7 @@ class Controls(unittest.TestCase):
 
                 with patch.object(clients.Client, "connect", tampered_connect):
                     with self.assertRaisesRegex(ValueError, "restricted vault exposed"):
-                        if mode == "search":
+                        if mode in ("search", "duplicate"):
                             reader.call("search", query=run.PRIVATE, scope=["notes"], verbosity="detailed")
                         else:
                             reader.call_error("read", vault="person/alex", note=run.NOTE)

@@ -566,6 +566,11 @@ class Client(Home):
     def connect(self, proc):
         ident = 0
 
+        def unique_fields(pairs):
+            fields = dict(pairs)
+            require(len(fields) == len(pairs), "duplicate JSON field in MCP reply")
+            return fields
+
         def request(method, _reject=None, **params):
             nonlocal ident
             ident += 1
@@ -574,13 +579,20 @@ class Client(Home):
             proc.stdin.flush()
             raw = proc.stdout.readline()
             require(bool(raw), f"server closed stdout before replying to {method}")
-            reply = json.loads(raw)
-            folded = json.dumps(reply).casefold()
+            # Scan the wire as well as decoded values. Escaping and duplicate
+            # fields must not hide a leak from the receiver's privacy check.
             blocked = self.reject if _reject is None else _reject
-            require(
-                not any(word.casefold() in folded for word in blocked),
-                "restricted vault exposed",
-            )
+
+            def check_private(text):
+                folded = text.casefold()
+                require(
+                    not any(word.casefold() in folded for word in blocked),
+                    "restricted vault exposed",
+                )
+
+            check_private(raw)
+            reply = json.loads(raw, object_pairs_hook=unique_fields)
+            check_private(json.dumps(reply))
             require(
                 reply["jsonrpc"] == "2.0" and reply["id"] == ident and "error" not in reply,
                 f"bad MCP reply to {method}",
