@@ -1,4 +1,4 @@
-"""The lift evaluation and a synthetic routing benchmark."""
+"""The Cedar and lift evaluations and a synthetic routing benchmark."""
 
 import hashlib
 from itertools import permutations
@@ -171,6 +171,7 @@ class Reproduction(unittest.TestCase):
         duplicate["record"]["fixtures"].reverse()
         group = check.group([runs[0], duplicate], reports[:3])[CLAIM]
         self.assertEqual(group["executions"], ["job-17"])
+        self.assertEqual(group["comparisons"][0]["status"], "single")
         self.assertEqual(group["repeated_reports"], {"job-17": ["bench", "digest", "rerun"]})
         self.assertEqual([r["agrees_with_run"] for r in group["reports"]], [True, True, False])
         self.assertEqual(group["reports"][2]["kind"], "report")
