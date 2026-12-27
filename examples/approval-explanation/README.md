@@ -45,8 +45,9 @@ see in one authorized view. Never combine readers' answers.
    assignments independently of the surviving votes. For the synthetic example,
    set `POLICY=examples/approval-explanation/kitchen.json` to use the
    [kitchen directory](kitchen.json) in the decision-policy format.
-   Prepare one protected
-   record like this. Keep every required slot even when its receipt is
+   The sample below uses a stricter two-vote rule for delivery to illustrate
+   the hold. The original kitchen drill uses `any` for delivery.
+   Keep every required slot even when its receipt is
    missing. Replace each available `null` receipt with its original JSON
    object. Use one or two slots, `any` or `all`, canonical reviewer names
    or registered aliases, the required roles and the first UTC day each
@@ -56,7 +57,7 @@ see in one authorized view. Never combine readers' answers.
 ```json
 {
   "action": "delivery",
-  "rule": "any",
+  "rule": "all",
   "slots": [
     {
       "reviewer": "person:alice", "role": "dispatch", "expires": "2099-01-01",
@@ -122,6 +123,8 @@ both votes are required and the second log is lost, the report looks like this.
 - `wrong_note`, `wrong_action`, `changed_proposal` and `expired_authority`
   point to different checks of the note, wording, revision and assignment.
   For an invalid input, check the file or argument named in `next`.
+- A visible empty note can have missing receipts. If a receipt names a
+  line absent from the read, `missing_line` asks you to compare the two.
 - `supported` or `valid_alternative` describes the evidence only.
   `explicit_denial` requires an actual matching refusal on every path to
   approval. A missing vote counts neither way. An incomplete or unreadable

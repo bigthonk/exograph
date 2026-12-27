@@ -64,16 +64,20 @@ def vote(root, read, action, slot, actor, principal, expected, today):
         return finding("wrong_note", "The receipt names a different shared note.",
                        "Check the receipt for this decision's note.")
 
-    # The integrity helper checks the reader's location and line before opening org.
-    # Never print its recovery report, which contains operator-only identifiers.
-    issues = check.approval_review(root, read, receipt, actor or "")
-    if issues is None:
-        return UNAVAILABLE
     line_id = receipt["written"][0]["line_id"]
-    matches = [row for row in read["lines"] if row["loc"].get("line_id") == line_id]
+    if not re.fullmatch("[0-9a-f]{12}", line_id):
+        return BAD_RECEIPT
+    matches = [row for row in read["lines"] if row["loc"]["line_id"] == line_id]
+    if not matches:
+        return finding("missing_line", "No visible line matches the receipt.",
+                       "Compare the receipt's line reference with this read.")
     if len(matches) != 1:
         return ATTRIBUTION
     line = matches[0]
+    # Never print the integrity report, which contains operator-only identifiers.
+    issues = check.approval_review(root, read, receipt, actor or "")
+    if issues is None:
+        return UNAVAILABLE
     if principal is None:
         result = finding("unknown_reviewer", "The directory cannot resolve the reviewer.",
                          "Check the reviewer's current name or alias with the policy owner.")
@@ -164,6 +168,15 @@ def validate_record(record):
         require(valid_name(slot["reviewer"]) and valid_name(slot["role"]), "invalid_slot")
 
 
+def located(row):
+    loc = row.get("loc") if isinstance(row, dict) else None
+    if not isinstance(loc, dict) or not valid_name(loc.get("line_id")):
+        return False
+    span = loc.get("lines")
+    return (isinstance(span, list) and len(span) == 2
+            and all(type(n) is int and n > 0 for n in span) and span[0] == span[1])
+
+
 def explain(args):
     try:
         read = load(args.read, "read")
@@ -172,16 +185,20 @@ def explain(args):
                        "Check the file supplied with --read.")
     loc = read.get("loc")
     lines = read.get("lines")
-    if (read.get("truncated") is not False or not complete(read) or not lines
+    if (read.get("truncated") is not False or not complete(read) or lines is None
             or "next" in read or "error" in read or read.get("vaults") != ["org"]
             or not isinstance(loc, dict) or loc.get("vault") != "org"):
         return UNAVAILABLE
     if (not isinstance(lines, list) or not isinstance(read.get("text"), str)
             or not valid_name(loc.get("note")) or not valid_name(loc.get("checksum"))
-            or any(not isinstance(row, dict) or not isinstance(row.get("loc"), dict)
-                   for row in lines)):
+            or not all(map(located, lines))):
         return finding("invalid_read", "The detailed read is malformed.",
                        "Check the file supplied with --read.")
+    # A title-only note is visible. A list stripped of observations still
+    # present in the text cannot establish an empty note.
+    if not lines and any(check.read_line(text) is not None
+                         for _, text in check.text_lines(read["text"].split("\n"))):
+        return UNAVAILABLE
     try:
         record = load(args.record, "record")
         validate_record(record)

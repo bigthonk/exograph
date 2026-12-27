@@ -98,6 +98,7 @@ class Explanation(unittest.TestCase):
         self.assertEqual(report["checks"][1]["line"], receipt["written"][0]["line"])
         examples = (HERE / "README.md").read_text().split("```json\n")[1:]
         record, sample = [json.loads(block.split("```")[0]) for block in examples]
+        self.assertEqual(record["rule"], self.record["rule"])
         self.assertEqual([slot["proposal"] for slot in record["slots"]], [PIN, PIN])
         self.assertEqual(report, sample)
         self.record["rule"] = "any"
@@ -125,9 +126,14 @@ class Explanation(unittest.TestCase):
         author = sources.parent / ".exograph/authors" / (bob["author"]["id"] + ".md")
         outcomes = dict(supported="approved", valid_alternative="approved",
                         missing_second_vote="hold", hold="hold", explicit_denial="denied")
-        for loss in (None, log, author):
-            if loss:
-                loss.unlink()
+        saved = log.read_bytes()
+        for loss in ("complete", "log", "both", "author"):
+            if loss == "log":
+                log.unlink()
+            elif loss == "both":
+                author.unlink()
+            elif loss == "author":
+                log.write_bytes(saved)
             self.sync()
             for action, (rule, reviewers) in kitchen.POLICY.items():
                 with self.subTest(action=action, loss=loss):
@@ -141,6 +147,10 @@ class Explanation(unittest.TestCase):
                     self.record = dict(action=action, rule=rule, slots=slots)
                     report = self.explain(read, proposal)
                     self.assertEqual(outcomes[report["reason"]], expected)
+                    if action == "restart" and loss != "complete":
+                        self.assertEqual(report["reason"], "missing_second_vote")
+                        reason = "missing_write" if loss == "log" else "missing_authorship"
+                        self.assertEqual(report["checks"][1]["reason"], reason)
 
     def test_missing_author_and_receipt_are_distinct(self):
         self.sign(self.first)
@@ -151,6 +161,37 @@ class Explanation(unittest.TestCase):
         report = self.explain()
         self.assertEqual(report["reason"], "missing_second_vote")
         self.assertEqual(report["checks"][1]["reason"], "missing_authorship")
+
+    def test_empty_note_is_visible(self):
+        org = self.root / "vaults/org"
+        org.mkdir(parents=True)
+        (org / "delivery.md").write_text("# Delivery\n")
+        report = self.explain()
+        self.assertEqual(report["reason"], "hold")
+        self.assertEqual([item["reason"] for item in report["checks"]], ["missing_receipt"] * 2)
+
+    def test_missing_line_and_malformed_read_are_distinct(self):
+        self.sign(self.first)
+        self.sign(self.second)
+        read = self.read()
+        self.second["receipt"]["written"][0]["line_id"] = "abcdef012345"
+        report = self.explain(read)
+        self.assertEqual(report["reason"], "missing_second_vote")
+        self.assertEqual(report["checks"][1]["reason"], "missing_line")
+        self.assertNotIn("abcdef012345", json.dumps(report))
+        del read["lines"][1]["loc"]["lines"]
+        self.assertEqual(self.explain(read)["reason"], "invalid_read")
+
+    def test_wrong_reviewer_and_unreadable_author_record(self):
+        self.sign(self.first)
+        receipt = self.first["receipt"]
+        self.second["receipt"] = receipt
+        self.assertEqual(self.explain()["checks"][1]["reason"], "unverified")
+        self.record["slots"] = [self.first]
+        self.assertEqual(self.explain()["reason"], "supported")
+        author = receipt["author"]["id"]
+        (self.root / f"vaults/org/.exograph/authors/{author}.md").write_text("incomplete")
+        self.assertEqual(self.explain()["checks"][0]["reason"], "invalid_author")
 
     def test_two_roles_one_owner(self):
         self.sign(self.first)
