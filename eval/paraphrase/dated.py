@@ -31,7 +31,9 @@ def relevance(rows, fixtures, original):
         day, status = row["date"], row["status"]
         vault, note, line = row["vault"], row["note"], int(row["line"])
         pin = vault, note, line
-        if vault != "org" or pin in dates[day] or (day == BEFORE and note == CHANGE):
+        if day not in dates or (day == BEFORE and note == CHANGE):
+            raise ValueError("unexpected snapshot date for pin")
+        if vault != "org" or pin in dates[day]:
             raise ValueError("unexpected or duplicate pin")
         _, lines = fixtures[vault, note]
         if not 1 <= line <= len(lines) or not row["evidence"] or row["evidence"] not in lines[line - 1]:
@@ -62,10 +64,11 @@ def score(labels, hits):
             "support": support}
 
 
-def location(hit, fixtures):
+def location(hit, fixtures, *, owner=False):
     loc = hit["loc"]
     vault, note = loc["vault"], loc["note"]
-    if hit["scope"] != "notes" or vault != "org":
+    allowed = ("org", run.PRIVATE) if owner else ("org",)
+    if hit["scope"] != "notes" or vault not in allowed:
         raise RuntimeError("unexpected scope or private hit")
     checksum, lines = fixtures[vault, note]
     if checksum != loc["checksum"]:
@@ -78,40 +81,40 @@ def location(hit, fixtures):
     return vault, note, start
 
 
+def checked_search(server, args, fixtures, *, owner=False):
+    ok, body, _ = server.call("search", args)
+    if not ok or run.mcp.check("search", args, ok, body) or run.was_cut(body) or any(
+            body.get(k) for k in ("more", "partial", "unindexed", "skipped")):
+        raise RuntimeError("failed or incomplete search")
+    expected = ["org", run.PRIVATE] if owner else ["agent/scout", "org", "person/lee"]
+    if body["vaults"] != expected:
+        raise RuntimeError("unexpected vaults")
+    if len(body["hits"]) > recall.LIMIT or (args.get("mode") == "literal" and "match" in body):
+        raise RuntimeError("unexpected search result")
+    # Even a hit that does not survive merging has to be readable and intact.
+    return body, [location(hit, fixtures, owner=owner) for hit in body["hits"]]
+
+
 def rankings(server, glossary, fixtures):
     # Capture the direct response from the actual client, before its merge.
+    args = {"scope": ["notes"], "limit": recall.LIMIT, "query": QUERY}
     calls = {}
 
-    def search(args):
-        query = args["query"]
-        mode = args.get("mode", "words")
-        expected = {"scope": ["notes"], "limit": recall.LIMIT, "query": query}
-        if mode == "literal":
-            expected["mode"] = mode
-        if args != expected:
+    def search(request):
+        query = request["query"]
+        if request != dict(args, query=query):
             raise RuntimeError("unexpected search arguments")
-        ok, body, _ = server.call("search", args)
-        if not ok or run.mcp.check("search", args, ok, body) or run.was_cut(body) or any(
-                body.get(k) for k in ("more", "partial", "unindexed", "skipped")):
-            raise RuntimeError("failed or incomplete search")
-        if body["vaults"] != ["agent/scout", "org", "person/lee"]:
-            raise RuntimeError("unexpected vaults")
-        if len(body["hits"]) > recall.LIMIT or (mode == "literal" and "match" in body):
-            raise RuntimeError("unexpected search result")
-        # Even a hit that does not survive merging has to be readable and intact.
-        calls[mode, query] = [location(hit, fixtures) for hit in body["hits"]]
-        return ok, body
+        body, calls[query] = checked_search(server, request, fixtures)
+        return True, body
 
-    args = {"scope": ["notes"], "limit": recall.LIMIT, "query": QUERY}
     _, expanded = recall.recall(search, args, glossary)
     if ([s["query"] for s in expanded["searches"]] != [QUERY, ALIAS]
             or expanded.get("more_expansions")):
         raise RuntimeError("rotation alias not tested")
-    direct = calls["words", QUERY]
+    direct = calls[QUERY]
     partial = expanded["searches"][0].get("match") == "partial"
-    search(dict(args, mode="literal"))
-    return {"words": [] if partial else direct, "words+partial": direct,
-            "literal": calls["literal", QUERY],
+    _, literal = checked_search(server, dict(args, mode="literal"), fixtures)
+    return {"words": [] if partial else direct, "words+partial": direct, "literal": literal,
             "aliases": [location(hit, fixtures) for hit in expanded["hits"]]}
 
 
@@ -121,8 +124,9 @@ def measure(binary, root, glossary, fixtures, private=True):
         raise RuntimeError("incomplete sync")
     if private:
         with run.session(binary, root, ["--as", "person:ren"]) as owner:
-            control = run.search(owner, QUERY, "literal", owner=True)
-            if (run.PRIVATE, "sources/operations.md", 2) not in control.locations:
+            args = {"scope": ["notes"], "limit": recall.LIMIT, "query": QUERY, "mode": "literal"}
+            _, control = checked_search(owner, args, fixtures, owner=True)
+            if (run.PRIVATE, "sources/operations.md", 2) not in control:
                 raise RuntimeError("missing private control")
     with run.session(binary, root, ["--as", "agent:scout", "--for", "person:lee"]) as server:
         return rankings(server, glossary, fixtures)

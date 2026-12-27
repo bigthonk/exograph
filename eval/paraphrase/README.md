@@ -36,6 +36,10 @@ python3 eval/paraphrase/dated_test.py
 python3 eval/paraphrase/dated.py --binary "$EXOGRAPH"
 ```
 
+Without `EXOGRAPH`, the test suite skips the live comparison and runs
+the offline controls. The runner reports rankings, including misses.
+The live test checks that they reproduce the measurements below.
+
 The first snapshot (2026-12-13) uses the original vaults. The second adds
 [a decision effective December 14](rota-change.md) to a temporary copy.
 Monday remains searchable but Tuesday replaces it. The Friday suggestion
@@ -44,7 +48,8 @@ evidence for each day independently of rank. These are two synthetic
 snapshots of Markdown sources. They do not exercise server-side `as_of`
 or infer supersession from the text.
 
-The JSON lists hits as `[vault, note, line]` in retrieval order. It uses the
+The JSON lists hits as `[vault, note, line]` in retrieval order. A title
+hit has a null line and occupies a rank. The comparison uses the
 three policies below and the existing glossary client's `aliases` merge, all
 with a five-hit budget. On the portable build at `ff6b8d82a` the first
 applicable citation moved as follows.

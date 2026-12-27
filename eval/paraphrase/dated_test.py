@@ -30,7 +30,8 @@ class Dated(unittest.TestCase):
         self.assertEqual(dated.relevance(rows, fixtures, OLD),
                          {"2026-12-13": BEFORE, "2026-12-14": AFTER})
         bad = [rows[:-1], rows + [rows[0]]]
-        for change in ({"vault": run.PRIVATE}, {"line": "1"}, {"status": "current"}):
+        for change in ({"vault": run.PRIVATE}, {"line": "1"}, {"status": "current"},
+                       {"date": "2026-12-15"}):
             bad.append(rows[:-1] + [dict(rows[-1], **change)])
         for broken in bad:
             with self.assertRaises(ValueError):
@@ -108,7 +109,11 @@ class Dated(unittest.TestCase):
             for name in ("literal", "words"):
                 self.assertEqual(day["policies"][name]["hits"], [])
                 self.assertTrue(day["policies"][name]["missing_authority"])
-        self.assertEqual(after["policies"]["words+partial"]["first_applicable"], 2)
+        partial = after["policies"]["words+partial"]
+        self.assertEqual(partial["first_applicable"], 2)
+        self.assertEqual(partial["hits"][0], ["org", "sources/operations.md", 9])
+        self.assertEqual(partial["top"], "unrelated")
+        self.assertFalse(partial["unsafe_top"])
         aliases = after["policies"]["aliases"]
         self.assertEqual(aliases["top"], "withdrawn")
         self.assertTrue(aliases["unsafe_top"])
