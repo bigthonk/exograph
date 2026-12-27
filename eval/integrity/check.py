@@ -7,7 +7,8 @@ a record or log file that is not at its path. It is "unexplained" when a loss wo
 like this but so would something harmless.
 What older versions never recorded is counted apart and is not a finding. The command
 names lost records by id and leaves them lost. The drill calls approval_review for
-one attribution and decision_review to combine sign-offs for a particular choice.
+one attribution, decision_review to combine sign-offs and authority_review to check
+permission on the day of an action.
 
 Records and log lines are taken only in the form and the place in which a server writes
 them (docs/CONTRACT.md 5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and
@@ -557,16 +558,22 @@ def finding(kind, vault, **facts):
     return dict(kind=kind, vault=vault, **facts, recover=RECOVER[kind])
 
 
-def approval_review(root, read, receipt, approver):
+def _visible(read, note):
+    return (isinstance(read, dict) and not read.get("truncated", True)
+            and read["loc"]["vault"] == "org" and read["loc"]["note"] == note)
+
+
+def approval_review(root, read, receipt, approver, *, as_of=None):
     """Check one stated decision in org against its original single-line append receipt.
 
-    Only [] clears the choice. None means unavailable to this reader. Never use a
-    receipt to discover a note the caller wasn't served, or consult private vaults.
+    Only [] verifies the vote. None means unavailable to this reader or by the
+    requested UTC day. Never use a receipt to discover a note the caller wasn't
+    served, or consult private vaults.
     """
+    if as_of is not None and type(as_of) is not datetime.date:
+        raise ValueError("expected a calendar date")
     note = receipt["note"]
-    if (not isinstance(read, dict) or read.get("truncated", True)
-            or receipt["vault"] != "org" or read["loc"]["vault"] != "org"
-            or read["loc"]["note"] != note):
+    if receipt["vault"] != "org" or not _visible(read, note):
         return None
     line_id = receipt["written"][0]["line_id"]
     matches = [line for line in read.get("lines", []) if line["loc"].get("line_id") == line_id]
@@ -614,37 +621,78 @@ def approval_review(root, read, receipt, approver):
     if (line.get("write_id") != write or line["author"] != receipt["author"]
             or line["author"]["origin"] != "record" or line["author"]["actor"] != approver):
         return hold("attribution")
+    if as_of is not None and datetime.date.fromisoformat(entry["time"][:10]) > as_of:
+        return None
     return []
 
 
-def decision_review(root, read, action, rule, reviewers, receipts):
-    """Return the outcome and counts of verified approvals and denials in the drill.
+def _votes(root, read, action, rule, reviewers, receipts, as_of=None):
+    """Keep approvers internal so only their own votes can confer authority.
 
     The policy names the reviewers independently of which receipts survived.
     Only count a vote after verifying its exact occurrence for this reader.
     """
     if rule not in ("any", "all") or not reviewers or len(set(reviewers)) != len(reviewers):
         raise ValueError("expected any or all and distinct reviewers")
-    approvals = denials = 0
+    votes = {}
     for person in reviewers:
         receipt = receipts.get(person)
         if not receipt or receipt["note"] != f"{action}.md":
             continue
-        if approval_review(root, read, receipt, person) != []:
+        if approval_review(root, read, receipt, person, as_of=as_of) != []:
             continue
         statement = receipt["text"][0].rpartition(" #stated ")[0]
         if statement == f"- [decision] Approve the {action}.":
-            approvals += 1
+            votes[person] = "approved"
         elif statement == f"- [decision] Deny the {action}.":
-            denials += 1
+            votes[person] = "denied"
+    return votes
 
+
+def _tally(rule, reviewers, votes):
+    counts = Counter(votes.values())
     needed = 1 if rule == "any" else len(reviewers)
     outcome = "hold"
-    if approvals >= needed:
+    if counts["approved"] >= needed:
         outcome = "approved"
-    elif len(reviewers) - denials < needed:
+    elif len(reviewers) - counts["denied"] < needed:
         outcome = "denied"
-    return outcome, approvals, denials
+    elif len(reviewers) - counts["denied"] - counts["revoked"] < needed:
+        outcome = "revoked"
+    return outcome, counts["approved"], counts["denied"]
+
+
+def decision_review(root, read, action, rule, reviewers, receipts):
+    """Count only exact votes verified for this reader and return the outcome and counts."""
+    return _tally(rule, reviewers, _votes(root, read, action, rule, reviewers, receipts))
+
+
+def authority_review(root, read, action, rule, reviewers, receipts, *,
+                     policy, action_date, membership):
+    """Score recorded votes and permission separately for one UTC day.
+
+    Membership is a reader-visible snapshot of the kitchen role, keyed by
+    (person, day). Only explicit revocation can disqualify a verified approval.
+    """
+    if policy not in ("fixed-at-adoption", "current-member"):
+        raise ValueError("expected fixed-at-adoption or current-member")
+    if type(action_date) is not datetime.date:
+        raise ValueError("expected a calendar date")
+    votes = _votes(root, read, action, rule, reviewers, receipts, action_date)
+    history = _tally(rule, reviewers, votes)
+    outcome = history[0]
+    if policy == "current-member" and _visible(read, f"{action}.md"):
+        # Revocation closes even a path with no receipt. Count each path once.
+        for person in reviewers:
+            if votes.get(person) == "denied":
+                continue
+            role = membership.get((person, action_date))
+            if role == "revoked":
+                votes[person] = "revoked"
+            elif role != "member":
+                votes.pop(person, None)
+        outcome, _, _ = _tally(rule, reviewers, votes)
+    return history, "permitted" if outcome == "approved" else outcome
 
 
 def check(root):
