@@ -124,7 +124,7 @@ port, expected organisation, policy or expected digest from a submission.
    caller is `agent:reader`, alone or acting for `person:dee`.
 
    ```sh
-   python3 -I verify.py --port "$PORT" --organisation ferries \
+   python3 -I -B verify.py --port "$PORT" --organisation ferries \
      --trusted-policy "$POLICY" --expected "$PROPOSAL" \
      --case cedar.json --decision choice.json
    ```
@@ -141,6 +141,9 @@ content and prints no evidence, owners, session IDs or other vaults.
   is `ineligible`. Missing data, unavailable access, stale inputs or
   conflicting ownership give `hold`. Team ownership and longer chains
   also hold. Corrections give `reconsider` on an otherwise eligible route.
+  A blocked route ends the check before choice validation. For example,
+  a correction still reopens review if the choice changed too. Only
+  `eligible` confirms a matching proposal digest.
 - Human-only decisions always require separate trusted evidence of the
   person's approval of that exact proposal. Even a direct person credential
   gives `human_required` on an otherwise eligible route. This command
@@ -180,9 +183,11 @@ and exits 2 without JSON.
 
 This is a local example for trusted, small inputs (2–256 claims, at least
 two authors and two distinct options). Use the exact fields shown. IDs and
-options compare literally. The caller must verify the identities, ownership,
-roles, decision class, completeness and actual human approval outside this
-command. The snapshot detects changed inputs and provides no authentication.
+options compare literally. With `evaluate.py` alone, the caller must verify
+identities, ownership, roles, decision class, completeness and actual human
+approval separately. [Verify the reviewer](#verify-the-reviewer) adds live
+caller, owner and access checks. The snapshot detects changed inputs and
+provides no authentication.
 Anyone who controls the files can fabricate assertions. There is no discovery
 of hidden dependencies, live permission check, access grant, automatic write
 or monitoring for later changes.

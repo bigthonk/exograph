@@ -58,6 +58,8 @@ class PolicyTest(unittest.TestCase):
         self.assertNotIn("decision", result)
         record = self.run_case(fixture("choice.json"), status="adopted")
         self.assertEqual(record["identity_trust"], "self_report")
+        self.assertEqual(record["proposal"],
+                         "b74a9b90107500588dc482037b63cdcd2a67014e829a17ef378df0cfa9367fb7")
         other = self.run_case(dict(fixture("choice.json"), option="13:00"), status="adopted")
         self.assertNotEqual(record["proposal"], other["proposal"])
         self.assertEqual(record["case"], self.case)

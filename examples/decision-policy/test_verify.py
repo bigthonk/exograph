@@ -77,7 +77,7 @@ class VerifiedTest(unittest.TestCase):
 
     def check(self, status, reason, token=None, organisation="ferries"):
         before = self.files()
-        args = [sys.executable, "-I", HERE / "verify.py", "--port", str(self.port),
+        args = [sys.executable, "-I", "-B", HERE / "verify.py", "--port", str(self.port),
                 "--organisation", organisation, "--expected", self.expected]
         for name, data in (("trusted-policy", self.policy), ("case", self.case),
                            ("decision", self.decision)):
@@ -143,8 +143,11 @@ class VerifiedTest(unittest.TestCase):
                           identity_trust="credential", vaults=["org"])
             author = dict(chain=["agent:reader"], actor="agent:reader", kind="ai",
                           identity_trust="credential", owners={"agent:reader": "person:dee"})
+            longer = ["person:dee", "agent:relay", "agent:reader"]
             for change, by in [({"identity_trust": "local"}, {}), ({"cut": True}, {}),
                                ({"config_error": "bad"}, {}), ({}, {"identity_trust": "local"}),
+                               ({}, {"owners": {"agent:reader": "team:desk"}}),
+                               ({"chain": longer}, {"chain": longer}),
                                ({}, {"chain": ["agent:reed"]}), ({}, {"owners": {}})]:
                 client.return_value.tool.return_value = dict(server=dict(server, **change),
                                                             author=dict(author, **by))
