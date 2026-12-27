@@ -123,16 +123,19 @@ python3 scripts/verify-citations/verify.py --support --binary "$EXOGRAPH" \
 Each entry makes one detailed `read` of that exact anchor through Exograph
 with the supplied identity, including any `--for` flags. The verifier never
 opens a repository directly, follows a move or substitutes the head.
-The commit selects the revision, so omit `--on`. Use a plain file, line
+The commit selects the revision, so omit `--on`. Use a file, line
 (`#L6` or `#L6-L7`) or symbol anchor with a full 40- or 64-digit lowercase
-commit ID. The script accepts up to 4,096 printable characters, without
-whitespace, percent escapes or extra `#` or `@` characters.
+commit ID. Keep the anchor's percent escapes and give the symbol as
+it appears in the outline. The script accepts up to 4,096 printable
+characters without raw whitespace. Empty, `.` and `..` path components
+are invalid even when escaped. Only Exograph knows where the configured
+repository ID ends. If the address resolves to a whole commit, its diff
+has no file span to check and both results are `incomplete`.
 
 The example returns exit 0 and the following JSON.
 
 ```json
-{"ok":true,"check":"predicates","semantic_support":"not_checked",
- "results":[{"address":"verified","support":"matched","lines":[7,7]}]}
+{"ok": true, "check": "predicates", "semantic_support": "not_checked", "results": [{"address": "verified", "support": "matched", "lines": [7, 7]}]}
 ```
 
 `address` is `verified` when the complete pinned target was served. Missing,
@@ -150,7 +153,8 @@ the default 400 lines. A verified address can still yield any of these
 
 Only `matched` for every entry yields 0. Any other result yields 1.
 Malformed input yields 2. Match case and indentation exactly, with LF
-between lines and an optional final LF. A prefix like `    return 30`
+between lines and an optional final LF. For CRLF files keep each `\r` in
+the quote, including on the last line. A prefix like `    return 30`
 cannot match `    return 30 * 2 ** (attempt - 1)`. Uniqueness is local
 to the returned span. A symbol anchor selects the first definition by
 file order under [§4.3](../../docs/CONTRACT.md#43-code-anchors). Use a

@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 MAX_BYTES = 65536
 MAX_CITATIONS = 16
@@ -197,7 +198,8 @@ def verify(command, citations, on):
     return results
 
 
-PIN = re.compile(r"code://([^#@%\s]+)(?:#([^#@%\s]+))?@([0-9a-f]{40}|[0-9a-f]{64})")
+# Split at the first # and final @ before decoding any escapes (§4.3).
+PIN = re.compile(r"code://([^#\s]+)(?:#(\S+))?@([0-9a-f]{40}|[0-9a-f]{64})")
 SPAN = re.compile(r"L([0-9]+)(?:-L([0-9]+))?")
 
 
@@ -209,9 +211,12 @@ def predicate(entry):
     anchor = entry["anchor"]
     pin = PIN.fullmatch(anchor)
     if (not pin or len(anchor) > 4096 or not anchor.isprintable()
-            or "/" not in pin[1] or any(p in ("", ".", "..") for p in pin[1].split("/"))
             or not entry["symbol"].isprintable() or "\0" in entry["quote"]):
         return False
+    place = unquote(pin[1], errors="strict")
+    if "/" not in place or any(p in ("", ".", "..") for p in place.split("/")):
+        return False
+    unquote(pin[2] or "", errors="strict")  # Validate escaped UTF-8 before any reads.
     entry["quote"].encode("utf-8")  # Reject lone surrogates even in escaped JSON.
     span = SPAN.fullmatch(pin[2] or "")
     return not span or 1 <= int(span[1]) <= int(span[2] or span[1]) <= 2**32 - 1
@@ -235,7 +240,8 @@ def code_span(body, anchor):
     loc = body["loc"]
     text = body["text"]
     if (body["truncated"] is not False or not isinstance(text, str)
-            or loc["commit"] != commit or loc["repo"] + "/" + loc["path"] != place):
+            or loc["commit"] != commit
+            or loc["repo"] + "/" + loc["path"] != unquote(place, errors="strict")):
         raise Incomplete
     lines = code_lines(text)
     if fragment is None:
@@ -247,7 +253,7 @@ def code_span(body, anchor):
     if span:
         if "symbol" in loc or [first, last] != [int(span[1]), int(span[2] or span[1])]:
             raise Incomplete
-    elif loc["symbol"] != fragment:
+    elif loc["symbol"] != unquote(fragment, errors="strict"):
         raise Incomplete
     if last - first + 1 != len(lines):
         raise Incomplete
@@ -326,11 +332,9 @@ def main():
                       help="check exact symbol and quoted lines at each code anchor")
     mode.add_argument("--on", default=datetime.now(timezone.utc).date().isoformat(),
                       help="effective day YYYY-MM-DD (default today UTC)")
-    check = "structure"
+    check = "predicates" if "--support" in sys.argv[1:] else "structure"
     try:
         args = parser.parse_args()
-        if args.support:
-            check = "predicates"
         on = day(args.on)
         if sys.stdin is None:
             raise ValueError

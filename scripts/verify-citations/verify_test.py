@@ -372,6 +372,8 @@ class CodeSupport(unittest.TestCase):
         cls.env = dict(HOME=home.name, PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1")
         demo = HERE.parents[1] / "demo/decision"
         cls.root = shutil.copytree(demo / "root", Path(home.name) / "root")
+        with (cls.root / "exograph.toml").open("a") as config:
+            config.write('\n[agents.reader]\nkind = "ai"\nowner = "person:ines"\n')
         expected = json.loads((demo / "expected.json").read_text())
         cls.pin = expected["decision"]["anchor"]
         cls.commits = {r["name"]: r["commit"] for r in expected["revisions"]}
@@ -410,6 +412,11 @@ M 100644 inline probe.txt
 data <<END
     ping()
 END
+M 100644 inline @scope/my #file%.py
+data <<END
+def L7():
+    return 42
+END
 
 done
 """)
@@ -422,10 +429,10 @@ done
         anchor = f"code://example.test/juniper/webhooks/{target}@{self.commits[revision]}"
         return dict(anchor=anchor, symbol=symbol, quote=quote)
 
-    def check(self, entries, code, *results):
+    def check(self, entries, code, *results, caller=("--as", "person:ines")):
         job = subprocess.run(
             [sys.executable, HERE / "verify.py", "--binary", BINARY, "--root", self.root,
-             "--as", "person:ines", "--support"],
+             *caller, "--support"],
             input=json.dumps(entries).encode(), capture_output=True, env=self.env, timeout=15,
         )
         self.assertEqual(job.returncode, code, job)
@@ -435,6 +442,17 @@ done
         if code == 2:
             expected = dict(ok=False, check="predicates", error="invalid_input")
         self.assertEqual(json.loads(job.stdout), expected)
+
+    def test_caller_chain_and_refusal(self):
+        caller = ["--as", "agent:reader", "--for"]
+        self.check([self.entry()], 0, dict(address="verified", support="matched", lines=[7, 7]),
+                   caller=[*caller, "person:ines"])
+        self.check([self.entry()], 1, dict(address="incomplete", support="incomplete"),
+                   caller=[*caller, "person:mara"])
+
+    def test_encoded_pin(self):
+        entry = self.entry("@scope/my%20%23file%25.py#%4C7", "probe", "L7", "    return 42")
+        self.check([entry], 0, dict(address="verified", support="matched", lines=[2, 2]))
 
     def test_pinned_even_after_move(self):
         self.assertEqual(self.entry()["anchor"], self.pin)
@@ -452,6 +470,8 @@ done
         # deliver calls retry_delay. A mention cannot satisfy the symbol predicate.
         unrelated = self.entry("retry.py#deliver", quote="            sleep(retry_delay(attempt))")
         self.check([unrelated], 1, dict(address="verified", support="mismatch", reason="symbol"))
+        self.check([self.entry("retry.py", "renamed")], 1,
+                   dict(address="verified", support="mismatch", reason="symbol"))
         self.check([self.entry("retry.py", symbol="deliver"), self.entry(revision="doubled"),
                     self.entry()], 1,
                    dict(address="verified", support="mismatch", reason="outside_symbol"),
@@ -471,6 +491,7 @@ done
         for entry in (self.entry("retry.py#wait_before", "moved"),
                       self.entry("delivery.py#send", "removed", "send", "    return post(event)"),
                       self.entry("retry.py#L6-L99"),
+                      dict(self.entry(), anchor=self.pin.replace("/retry.py#retry_delay", "")),
                       dict(self.entry(), anchor=self.pin.replace("juniper", "unknown"))):
             self.check([entry], 1, dict(address="incomplete", support="incomplete"))
 
@@ -505,10 +526,13 @@ done
     def test_invalid_predicates(self):
         entry = self.entry()
         for change in (dict(anchor=self.pin[:-1]), dict(anchor=self.pin.split("@")[0] + "@HEAD"),
+                       dict(anchor=self.pin.replace("retry.py", "%2E%2E/retry.py")),
+                       dict(anchor=self.pin.replace("retry.py", "%FF.py")),
                        dict(anchor="../retry.py"), dict(symbol=""), dict(quote=" \n"),
                        dict(quote="\ud800"), dict(tool="note_append")):
             self.check([entry, dict(entry, **change)], 2)
         self.check([dict(anchor=self.pin)], 2)
+        self.check([entry], 2, caller=["--as", "person:ines", "--on", "2026-01-01"])
 
 
 if __name__ == "__main__":
