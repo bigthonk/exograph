@@ -35,9 +35,14 @@ def call(args, tool, **params):
         body = json.loads(result.stdout)
         if cut(body) or body.get("truncated"):
             raise Stop("incomplete_" + tool)
+        if tool == "search" and body.get("partial"):
+            # The checker only knows the older repository-shaped partial.
+            raise Stop("incomplete_search")
         if tool == "status":
-            # The shared checker predates contract 7.8 row 106. A repository
-            # fetch error has no bearing on the vault's skipped-file counts.
+            # The shared checker predates these diagnostics (7.8, rows 104
+            # and 106). Both read and search still enforce access separately.
+            if not isinstance(body["server"].pop("config_error", ""), str):
+                raise Stop(failure)
             for repo in body["repos"]:
                 repo.pop("sync_error", None)
         if mcp.check(tool, params, True, body):
@@ -57,20 +62,28 @@ def read(args):
     return note
 
 
+def skip_frontmatter(lines):
+    """Keep line numbers even when the opening rule encloses ordinary prose."""
+    if lines[0].lstrip("\ufeff").rstrip() != "---":
+        return
+    lines[0] = ""
+    for end in range(1, len(lines)):
+        if lines[end].rstrip() in ("---", "..."):
+            lines[end] = ""
+            first = next((s for s in lines[1:end] if s.strip() and not s.lstrip().startswith("#")), "")
+            if re.match(r"[\w.-]+:(?:\s|$)", first):
+                lines[1:end] = [""] * (end - 1)
+            break
+
+
 def paragraphs(text):
-    """Contiguous plain lines, with 1-based inclusive spans. Not a Markdown renderer."""
+    """Contiguous plain lines, with 1-based inclusive spans."""
     lines = text.replace("\r\n", "\n").split("\n")
-    # Same delimiters as exo_vault's frontmatter reader.
-    front_end = 0
-    if lines[0].lstrip("\ufeff").rstrip() == "---":
-        front_end = next((i for i, line in enumerate(lines[1:], 2)
-                          if line.rstrip() in ("---", "...")), 0)
+    skip_frontmatter(lines)
     fence = None
     start = None
     for number, raw in enumerate(lines + [""], 1):
         line = raw.strip()
-        if number <= front_end:
-            continue
         indented = raw.startswith(("    ", "\t"))
         if fence:
             if not indented and len(line) >= len(fence) and not line.strip(fence[0]):
@@ -96,7 +109,7 @@ def search(args):
     for _ in range(100):
         page = call(args, "search", **query)
         if (page.get("vaults") != [args.vault] or
-                any(page.get(k) for k in ("partial", "skipped", "unindexed", "match"))):
+                any(page.get(k) for k in ("skipped", "unindexed", "match"))):
             raise Stop("incomplete_search")
         for hit in page["hits"]:
             loc = hit["loc"]
@@ -175,7 +188,10 @@ def recover(args):
             and mcp.CHAIN_IDENTITY.fullmatch(args.actor)):
         raise Stop("unavailable")
     note = read(args)
-    counts = call(args, "status")["vault"]
+    status = call(args, "status")
+    if status["server"].get("chain") != [args.actor] or args.vault not in status["server"]["vaults"]:
+        raise Stop("unavailable")
+    counts = status["vault"]
     if any(counts["skipped"].values()) or counts["rejected_authors"]:
         raise Stop("incomplete_search")
     indexed, evidence = coverage(args, note)

@@ -113,6 +113,13 @@ class Recovery(unittest.TestCase):
         item, = self.invoke()["passages"]
         self.assertEqual(item["lines"], [4, 4])
 
+    def test_prose_between_dividers(self):
+        for end in ("---", "..."):
+            self.note.write_text(f"---\n\n{PASSAGE}\n\n{end}\n")
+            item, = self.invoke()["passages"]
+            self.assertEqual(item["lines"], [3, 3])
+            self.assertEqual(self.invoke("--preview", item["preview"])["draft"]["text"], PASSAGE)
+
     def test_unverified_citation_and_longer_statement(self):
         other = self.vault / "other.md"
         other.write_text(f"- [fact] {PASSAGE} On Fridays only. #stated src:[[{run.SOURCE}]]\n")
@@ -171,7 +178,7 @@ class Recovery(unittest.TestCase):
         fake.chmod(0o700)
         return fake
 
-    def test_repository_sync_error_does_not_block_vault_reads(self):
+    def test_status_diagnostics_do_not_block_authorized_reads(self):
         status = json.loads(subprocess.check_output(
             [BINARY, "call", "--root", self.root, "--as", "person:alex", "status",
              '{"verbosity":"detailed"}'], env=self.env))
@@ -179,6 +186,16 @@ class Recovery(unittest.TestCase):
                                 sync_error=dict(message="CONFIDENTIAL", since="2026-12-01T00:00:00Z"))]
         status["totals"].update(repos=1, behind=1)
         self.assertEqual(self.invoke(binary=self.stub("status", status)), self.invoke())
+        status["server"]["config_error"] = "CONFIDENTIAL"
+        self.assertEqual(self.invoke(binary=self.stub("status", status)), self.invoke())
+        status["vault"]["skipped"]["unreadable"] = 1
+        self.assertEqual(self.invoke(binary=self.stub("status", status), error=True),
+                         {"status": "incomplete_search"})
+        status["vault"]["skipped"]["unreadable"] = 0
+        status["server"]["vaults"].remove("org")
+        status["server"]["write_vaults"].remove("org")
+        self.assertEqual(self.invoke(binary=self.stub("status", status), error=True),
+                         {"status": "unavailable"})
 
     def test_incomplete_search_never_offers_a_draft(self):
         self.note.write_text("CONFIDENTIAL\n")

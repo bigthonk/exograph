@@ -64,8 +64,11 @@ reviewer who writes the observation. The original paste remains unattributed.
 
 ### What the check can establish
 
-- Detailed `read` supplies contiguous plain lines. The scanner skips initial
-  `---` frontmatter, fenced blocks, indented code and lines starting with common
+- Detailed `read` supplies contiguous plain lines. Between initial `---` and a
+  closing `---` or `...`, the scanner assumes frontmatter when the first
+  nonblank, noncomment line starts with a simple YAML key like `title:`.
+  Otherwise it checks the enclosed prose too. It skips fenced blocks,
+  indented code and lines starting with common
   heading, list, quote or table markers. It is a heuristic for prose and does
   not parse nested Markdown. A complete empty list means no eligible paragraphs.
 - A paged `.` regex search of `scope: ["notes"]` in this vault keeps paragraph
@@ -79,7 +82,9 @@ reviewer who writes the observation. The original paste remains unattributed.
   token order. It cannot prove a citation supports a claim or that a past
   observation is still current.
 - Exit 1 with `unavailable` means the requested data could not be read or
-  validated, including denied access. `stale` calls for a fresh scan.
+  validated, including denied access. On `stale`, discard the token and scan
+  again. If a fresh scan still reports `stale`, check for concurrent edits
+  and refresh the index separately with `exograph sync --root myroot --no-fetch`.
   `incomplete_read`, `incomplete_status` or `incomplete_search` withhold all
   drafts. Limits include 2,000 note lines, 100 pages of 100 hits, 30 seconds per
   call, response cuts and partial results. Skipped files or rejected author
