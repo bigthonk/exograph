@@ -43,7 +43,7 @@ def claim(quote):
     return "unrecognized"
 
 
-def conclude(lines, names):
+def conclude(lines, names, title):
     """Return a disposition only when a new line explicitly replaces the opposing claim."""
     if len(names) != len(set(names)) or not {"release", "hold"} <= set(names):
         return "unknown"
@@ -56,7 +56,7 @@ def conclude(lines, names):
         return "unknown"
     adopted, hold = by_name["adoption"], by_name["hold"]
     if (adopted["category"] == "supersedes"
-            and adopted["pointers"] == [{"type": "supersedes", "target": "Line 1",
+            and adopted["pointers"] == [{"type": "supersedes", "target": title,
                                         "line_id": hold["loc"]["line_id"], "resolved": True}]
             and hold.get("superseded_by") == [adopted["loc"]]
             and not any(x.get("superseded_by") for x in (adopted, by_name["release"]))):
@@ -73,7 +73,7 @@ def score(answer, expected):
 def matches(hit, row, quote):
     return (hit.get("scope") == "notes" and not hit.get("cut")
             and hit.get("loc") == row["loc"] and hit.get("line") == row
-            and hit.get("by", {}).get("actor") == row["author"]["actor"]
+            and hit.get("by") == {k: row["author"][k] for k in ("actor", "kind")}
             and hit.get("text") == [quote] and hit.get("superseded_by") == row.get("superseded_by"))
 
 
@@ -97,7 +97,8 @@ def assess(search, read, trace, expected, days):
         problems.append("missing or extra observations")
     for name, row, quote, (item, author, _, _) in zip(names, lines, quotes, expected):
         loc = row["loc"]
-        if (quote not in [judge.line_of(item, author, day) for day in days]
+        if (row.get("written") not in days or row.get("date") != item.date
+                or quote != judge.line_of(item, author, row["written"])
                 or row["author"] != author or row["provenance"] != "stated"
                 or row["category"] != item.category or not row.get("write_id")
                 or loc["line_id"] != judge.durable.line_id(quote)
@@ -116,8 +117,13 @@ def assess(search, read, trace, expected, days):
     if read.get("superseded", []) != replaced:
         problems.append("inconsistent replacement summary")
     if not problems:
-        trace["answer"] = conclude(lines, names)
+        title = expected[0][0].title
+        trace["answer"] = conclude(lines, names, title)
         if trace["answer"] == "release":
+            adopted = lines[names.index("adoption")]
+            hold = lines[names.index("hold")]
+            trace["adoption"] = {"written": adopted["written"], "date": adopted["date"],
+                                 "title": title, "hold_line": hold["loc"]["lines"][0]}
             trace["supersedes"] = {"from": citations["adoption"][1], "to": citations["hold"][1]}
     resolved = len(expected) == 3
     want = "release" if resolved else "disputed"

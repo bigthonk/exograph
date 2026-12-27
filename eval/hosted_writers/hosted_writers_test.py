@@ -452,10 +452,11 @@ class Disagreement(unittest.TestCase):
             quote = quotes[n - 1]
             loc = dict(self.read["loc"], lines=[n, n], line_id=durable.line_id(quote))
             row = dict(loc=loc, category=item.category, author=copy.deepcopy(author), provenance="stated",
+                       date=item.date, written=self.stamp,
                        pointers=[], write_id="private-write-%d" % n)
             self.read["lines"].append(row)
             self.search["hits"].append(dict(scope="notes", loc=loc, line=row,
-                                            by={"actor": author["actor"]}, text=[quote]))
+                                            by={"actor": author["actor"], "kind": author["kind"]}, text=[quote]))
 
     def assess(self):
         session = mock.Mock()
@@ -507,11 +508,22 @@ class Disagreement(unittest.TestCase):
 
     def test_credential_trust_in_both_replies(self):
         hit = self.search["hits"][0]
+        hit["by"]["identity_trust"] = "local"
+        self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
+        del hit["by"]["identity_trust"]
         hit["line"] = copy.deepcopy(hit["line"])
         hit["line"]["author"]["identity_trust"] = "local"
         self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
         self.read["lines"][0]["author"]["identity_trust"] = "local"
         self.assertIn("wrong citation or attribution", self.assess()[1])
+
+    def test_observation_date_and_write_stamp_are_distinct(self):
+        row = self.read["lines"][0]
+        for field, value in (("date", self.stamp), ("written", row["date"])):
+            original = row[field]
+            row[field] = value
+            self.assertIn("wrong citation or attribution", self.assess()[1])
+            row[field] = original
 
     def test_only_explicit_resolved_replacement_in_both_directions(self):
         release_item, hold_item = [x[0] for x in self.expected]
@@ -522,14 +534,17 @@ class Disagreement(unittest.TestCase):
     def check_adoption(self, release_item, hold_item, hold_index):
         ident = durable.line_id(judge.line_of(hold_item, by(hold_item), self.stamp))
         adoption = dataclasses.replace(run.handoff("assembly", NOTE), category="supersedes", date="2026-12-02",
-                                       text="Kilncheck adopt release [[Line 1#^%s]]" % ident)
+                                       text="Kilncheck adopt release [[%s#^%s]]" % (hold_item.title, ident))
         items = [release_item, adoption]
         items.insert(hold_index, hold_item)
         self.fixture(*items)
+        quote = self.read["text"].splitlines()[-1]
+        self.assertIn(" 2026-12-27) (unsourced", quote)
+        self.assertTrue(quote.endswith("(2026-12-02)"))
         lines = self.read["lines"]
         hold, release, decision = lines[hold_index], lines[1 - hold_index], lines[2]
         hit = self.search["hits"][hold_index]
-        pointer = dict(type="supersedes", target="Line 1", line_id=hold["loc"]["line_id"], resolved=True)
+        pointer = dict(type="supersedes", target=hold_item.title, line_id=hold["loc"]["line_id"], resolved=True)
         decision["pointers"] = [pointer]
         self.assertEqual(self.assess()[0]["answer"], "unknown")
         hold["superseded_by"] = [decision["loc"]]
@@ -540,7 +555,10 @@ class Disagreement(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(trace["answer"], "release")
         self.assertEqual(trace["supersedes"], {"from": decision["loc"]["line_id"], "to": ident})
-        for change in (dict(type="endorses"), dict(resolved=False), dict(line_id=release["loc"]["line_id"])):
+        self.assertEqual(trace["adoption"], {"written": self.stamp, "date": "2026-12-02",
+                                             "title": hold_item.title, "hold_line": hold_index + 1})
+        for change in (dict(type="endorses"), dict(resolved=False), dict(target="Other note"),
+                       dict(line_id=release["loc"]["line_id"])):
             decision["pointers"] = [dict(pointer, **change)]
             self.assertEqual(self.assess()[0]["answer"], "unknown")
         decision["pointers"] = [pointer]

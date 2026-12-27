@@ -152,7 +152,9 @@ from before the note existed. That reader has no basis to say whether anyone obj
 
 The JSON report keeps these parts' traces on failure too. Look in `parts[].facts` for
 write outcomes, hit and line counts, verified synthetic actors and line IDs, the answer
-and the last-writer control. Raw replies, exception text and credential details stay out
+and the last-writer control. Under `after.adoption`, compare the stamp (`written`) with
+the observation date (`date`) and the note title with the hold line number.
+Raw replies, exception text and credential details stay out
 of these traces. Keep any `--keep` directory private. It contains the server roots.
 
 This checks fixed sentences, one note and immediate discovery on the portable build.

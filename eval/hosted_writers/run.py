@@ -416,9 +416,11 @@ def disagreement(part, ordered=False):
     elif not part.check("write order", attempts, order):
         return
     observe("before")
-    hold = outcomes[host.agents.index("packing")].tries[-1]["answer"]["written"][0]["line_id"]
+    packing = host.agents.index("packing")
+    hold = outcomes[packing].tries[-1]["answer"]["written"][0]["line_id"]
+    pointer = "[[%s#^%s]]" % (items[packing].title, hold)
     decision = dataclasses.replace(handoff("assembly", SHARED), category="supersedes", date="2026-12-02",
-                                   text=dispute.CLAIMS["adoption"] + " [[Line 1#^%s]]" % hold)
+                                   text=dispute.CLAIMS["adoption"] + " " + pointer)
     part.check("adoption", part.deliver(part.expect(decision)).state, "written")
     observe("after")
 
