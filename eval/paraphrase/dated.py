@@ -138,6 +138,8 @@ def measure(binary, root, glossary, fixtures, private=True):
 
 
 def experiment(binary):
+    if ("org", CHANGE) in run.FIXTURES:
+        raise ValueError("rotation change already in the original vault")
     (question, original), = [pair for pair in run.cases() if pair[0]["id"] == "01"]
     key = recall.normal(QUERY)
     entry = recall.load_glossary(EXAMPLE / "glossary.json")[key]

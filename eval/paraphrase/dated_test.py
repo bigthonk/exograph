@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import dated
 import run
@@ -21,6 +21,11 @@ AFTER = {OLD: "withdrawn", NEW: "current", DRAFT: "ambiguous"}
 
 
 class Dated(unittest.TestCase):
+    def test_rewrite_cannot_leak_into_the_original_snapshot(self):
+        with patch.dict(run.FIXTURES, {("org", dated.CHANGE): ("unused", [])}):
+            with self.assertRaisesRegex(ValueError, "already in the original"):
+                dated.experiment(None)
+
     def test_both_dates_need_readable_intact_pins(self):
         with (run.HERE / "dated.tsv").open(encoding="utf-8", newline="") as f:
             rows = list(csv.DictReader(f, delimiter="\t"))
@@ -139,8 +144,8 @@ class Dated(unittest.TestCase):
         self.assertTrue(aliases["withdrawn_ahead"])
         self.assertFalse(aliases["missing_authority"])
         self.assertEqual(aliases["first_applicable"], 3)
-        self.assertEqual(aliases["hits"][0], list(OLD))
-        self.assertEqual(aliases["hits"][2:4], [list(NEW), list(DRAFT)])
+        self.assertEqual(aliases["hits"], [list(OLD), ["org", "sources/operations.md", 9],
+                                           list(NEW), list(DRAFT), list(OTHER)])
 
 
 if __name__ == "__main__":

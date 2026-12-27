@@ -64,7 +64,8 @@ applicable citation moved as follows.
 | aliases | 1 | 3 | withdrawn Monday rule |
 
 - `first_applicable` is the one-based rank of the first current citation.
-  A null rank sets `missing_authority` even if other evidence was retrieved.
+  A null rank sets `missing_authority` when the five places lack that
+  citation. The authority could still appear on a later page.
 - `top` labels the first hit or is null for abstention. `unsafe_top` flags
   withdrawn or ambiguous answers. Unrelated hits are separate.
   `withdrawn_ahead` requires both the old and new citations, in that order.
@@ -81,6 +82,8 @@ in the output. This measures one public example and says nothing about
 how often a person or model would act on the first hit.
 
 ## What is scored
+
+The original `run.py` benchmark uses these rules.
 
 - `questions.tsv` gives the memory task and a fixed search phrase. Only
   the phrase goes to MCP `search`, with scope `notes`, default verbosity
