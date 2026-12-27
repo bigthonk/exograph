@@ -883,6 +883,7 @@ function sameDayOrder(
   later: Endorsements | undefined,
   cutoff: string | null,
   asOf: string | null,
+  replacement?: NoteLoc,
 ) {
   const votes = new Map<string, { line: ObsLine; original: boolean; replacement: boolean }>();
   for (const { line } of earlier.items) {
@@ -902,29 +903,42 @@ function sameDayOrder(
       {label}
     </Link>
   );
-  const original = () => link(before, after ? 'the earlier line' : 'the selected line');
+  const original = () => link(before, replacement ? 'the earlier line' : 'the selected line');
+  const pairIncomplete =
+    before.loc.cut ||
+    !before.loc.line_id ||
+    after?.loc.cut ||
+    replacement?.cut ||
+    replacement?.checksum !== after?.loc.checksum;
   const incomplete = (list: Endorsements) => list.partial || list.failed || list.unavailable;
   // A complete vote can rule out another target even if its incoming list failed.
   // A matching id alone cannot confirm it: ids are scoped to the named note.
-  function unverified(line: ObsLine, target: ObsLine) {
+  function unverified(line: ObsLine, target: NoteLoc) {
     return (
       line.cut ||
-      line.pointers.some(
-        (p) => p.type === 'endorses' && (p.cut || p.line_id === target.loc.line_id),
-      )
+      line.pointers.some((p) => p.type === 'endorses' && (p.cut || p.line_id === target.line_id))
     );
   }
   return [...new Set(stamps.filter(isDay))].sort().map((stamp) => {
     if (stamps.filter((s) => s === stamp).length < 2) return null;
-    if (before.loc.cut || !before.loc.line_id || after?.loc.cut) {
-      return (
-        <p key={stamp}>
-          Same-day order cannot be checked for {stamp} because a line reference is incomplete.
-        </p>
-      );
-    }
     const title = `Same-day order · ${stamp}`;
-    const reviews = [...votes.values()].filter((v) => v.line.written === stamp);
+    const reviews = [...votes.values()]
+      .filter((v) => v.line.written === stamp)
+      .sort((a, b) => locKey(a.line.loc).localeCompare(locKey(b.line.loc)));
+    // A shortened decision reference affects the supersession, never a separately
+    // verified vote. Keep the latter even when all three stamps coincide.
+    const showPair =
+      after &&
+      before.written === stamp &&
+      (after.written === stamp || reviews.some((v) => v.replacement));
+    const warning =
+      showPair && pairIncomplete ? (
+        <p key={stamp}>
+          Same-day order cannot be checked for the two decision lines on {stamp} because a reference
+          is incomplete or has changed.
+        </p>
+      ) : null;
+    if (warning && !reviews.length) return warning;
     return (
       <div
         key={stamp}
@@ -944,9 +958,8 @@ function sameDayOrder(
         {before.cut || after?.cut || incomplete(earlier) || (later && incomplete(later)) ? (
           <p>Some references may be missing. See Evidence on the cards for details.</p>
         ) : null}
-        {after &&
-        before.written === stamp &&
-        (after.written === stamp || reviews.some((v) => v.replacement)) ? (
+        {warning}
+        {showPair && !pairIncomplete ? (
           <p>
             {link(after, 'The replacement')} supersedes {original()}.
           </p>
@@ -957,20 +970,22 @@ function sameDayOrder(
             endorses {citesBefore ? original() : null}
             {citesBefore && citesAfter ? ' and ' : null}
             {citesAfter && after ? link(after, 'the replacement') : null}.
-            {!citesBefore && unverified(line, before)
+            {!citesBefore && unverified(line, before.loc)
               ? ' Whether it also endorses the earlier line is unverified.'
               : null}
-            {after && !citesAfter && unverified(line, after) ? (
+            {replacement && !citesAfter && unverified(line, replacement) ? (
               <>
                 {' '}
                 Whether it also endorses the replacement is unverified.
-                {after.written === stamp ? ' Their order is unknown.' : null}
+                {after?.written === stamp ? ' Their order is unknown.' : null}
               </>
-            ) : after?.written === stamp && !citesAfter ? (
+            ) : replacement && !citesAfter ? (
               <>
                 {' '}
-                Order relative to the replacement is unknown from this reference. It does not
-                establish approval of the replacement.
+                {after?.written === stamp
+                  ? 'Order relative to the replacement is unknown from this reference. '
+                  : null}
+                This vote does not establish approval of the replacement.
               </>
             ) : null}
           </p>
@@ -1535,13 +1550,7 @@ function OpenComparison({
               : 'The words that differ are not marked: the text of a line was not read.'}
           </p>
         ) : null}
-        {after && (change.after.cut || change.after.checksum !== after.line.loc.checksum) ? (
-          <p className="text-fg-muted">
-            The replacement reference is incomplete or has changed. Its order cannot be checked.
-          </p>
-        ) : (
-          sameDayOrder(change.before.line, after?.line, earlier, later, cutoff, asOf)
-        )}
+        {sameDayOrder(change.before.line, after?.line, earlier, later, cutoff, asOf, change.after)}
         <div className="grid items-start gap-3 md:grid-cols-2">
           <SideCard
             endorsements={earlier}

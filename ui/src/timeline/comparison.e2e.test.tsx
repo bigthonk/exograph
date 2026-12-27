@@ -443,8 +443,9 @@ const support = {
 function withReview(
   answer: ReadResult | Error,
   page: LinksResult = { more: false, edges: [support] },
+  note: ReadResult = HARBOR_READ,
 ) {
-  const client = harborClient(HARBOR_READ, { [REVIEW]: answer });
+  const client = harborClient(note, { [REVIEW]: answer });
   const call = client.call.bind(client);
   client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) =>
     tool === 'links' &&
@@ -599,9 +600,9 @@ it.each([false, true])(
         .getAllByRole('link', { name: /^Endorsement/ })
         .map((link) => link.textContent),
     ).toEqual([
+      'Endorsement in reviews/direct.md · line 7',
       'Endorsement in reviews/harbor.md · line 7',
       'Endorsement in reviews/other.md · line 7',
-      'Endorsement in reviews/direct.md · line 7',
     ]);
     const directVote = within(order).getByRole('link', {
       name: /Endorsement in reviews\/direct.md/,
@@ -616,16 +617,24 @@ it.each([false, true])(
   },
 );
 
-it.each([true, false])(
-  'checks the same-day pair at Now with a shortened locator=%s',
-  async (cut) => {
+it.each(['before', 'after', 'complete', 'reversed'])(
+  'checks the same-day pair at Now with locator case %s',
+  async (mode) => {
     const both = withFirst((line) => ({
       written: '2026-03-10',
-      loc: cut ? { ...line.loc, cut: true } : line.loc,
+      loc: mode === 'before' ? { ...line.loc, cut: true } : line.loc,
     }));
+    if (mode === 'reversed') both.lines?.reverse();
+    if (mode === 'after') {
+      both.lines = (both.lines ?? []).map((line) =>
+        line.loc.line_id === HARBOR_LINES.late
+          ? { ...line, loc: { ...line.loc, cut: true } }
+          : line,
+      );
+    }
     renderApp(harborClient(both), `/atlas?${NOTE}&compare=${PAIR}`);
     const panel = await comparison();
-    if (cut) {
+    if (mode === 'before' || mode === 'after') {
       expect(await panel.findByText(/Same-day order cannot be checked/)).toBeVisible();
       expect(panel.queryByRole('group', { name: /Same-day order/ })).toBeNull();
     } else {
@@ -633,6 +642,35 @@ it.each([true, false])(
       expect(order).toHaveTextContent('The replacement supersedes the earlier line');
       expect(order).not.toHaveTextContent('Stamped by');
       expect(panel.getByText(/Choose a day on the scrubber/)).toBeVisible();
+    }
+  },
+);
+
+it.each(['cut', 'cut on the same day', 'imprecise', 'absent', 'another day'])(
+  'keeps the verified earlier-line vote when the replacement stamp or reference is %s',
+  async (mode) => {
+    const note = withFirst(() => ({ written: '2026-03-10' }));
+    note.lines = (note.lines ?? []).map((line) => {
+      if (line.loc.line_id !== HARBOR_LINES.late) return line;
+      if (mode === 'absent') return without(line, 'written');
+      if (mode === 'cut on the same day') return { ...line, loc: { ...line.loc, cut: true } };
+      return {
+        ...line,
+        written: mode === 'imprecise' ? '2026-03' : '2026-03-11',
+        loc: mode === 'cut' ? { ...line.loc, cut: true } : line.loc,
+      };
+    });
+    renderApp(
+      withReview(review, undefined, note),
+      `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-03-10`,
+    );
+    const order = await screen.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+    expect(order).toHaveTextContent('endorses the earlier line');
+    expect(order).toHaveTextContent('does not establish approval of the replacement');
+    expect(order).not.toHaveTextContent('supersedes');
+    if (mode === 'cut on the same day') {
+      expect(order).toHaveTextContent('Same-day order cannot be checked');
+      expect(within(order).queryByRole('link', { name: 'the replacement' })).toBeNull();
     }
   },
 );

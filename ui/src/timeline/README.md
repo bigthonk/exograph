@@ -100,8 +100,10 @@ which reviewer acted first, when a line reached the vault or what anyone saw.
 Only the references verified for these cards are compared. A vote with
 a complete pointer list can rule out a second target even when other votes
 are missing. When a second pointer could name that target but the reference
-cannot be confirmed, it stays **unverified**. Look
-under **Evidence** for details and retry failed checks there. A month, year,
+cannot be confirmed, it stays **unverified**. A shortened or changed
+reference between the two decision lines can prevent checking their order.
+The comparison says so and keeps independently verified votes visible.
+Look under **Evidence** for details and retry failed checks there. A month, year,
 observation date or effective date cannot establish a shared stamp day.
 
 The keyboard test adds two endorsements to a temporary copy of the
