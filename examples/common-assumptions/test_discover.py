@@ -1,5 +1,6 @@
 """Cross-claim discovery on invented receipts and a disposable local server."""
 
+from copy import deepcopy
 from itertools import product
 import json
 import os
@@ -11,6 +12,7 @@ import unittest
 
 import demo
 import discover
+import protocol
 
 HERE = Path(__file__).resolve().parent
 FAILED = ["garden", "pay"]
@@ -196,6 +198,120 @@ class Discovery(unittest.TestCase):
         self.assertIn("Recover", rare["evidence_needed"])
 
 
+class Protocol(unittest.TestCase):
+    def setUp(self):
+        runs = rows("runs.md") + rows("bridge.md")
+        self.result = discover.discover(runs, rows("reports.md"), FAILED, CONTROLS)
+        self.spec = json.loads((HERE / "eval/replays.json").read_text())
+        self.allowed = self.spec["allowed"]
+        self.swap = self.allowed["day only"]
+
+    def propose(self, budget=2):
+        return protocol.propose(self.result, self.spec, budget)
+
+    def test_cheaper_bundle_cannot_separate_day_from_clock(self):
+        self.assertNotIn("protocol", self.result)
+        answer = self.propose()
+        self.assertEqual(answer["status"], "proposed")
+        replay = answer["protocol"]
+        self.assertEqual(replay["name"], "day only")
+        self.assertEqual(replay["replace"], {"day": "day-v2"})
+        self.assertEqual(replay["distinguish_on"], FAILED)
+        self.assertEqual(set(replay["controls"]), set(CONTROLS))
+        for key, expected in [("day", [[4, 5], [3]]), ("clock", [[4, 4], [3, 3]])]:
+            paths = answer["causes"][key]["paths"]
+            self.assertEqual([[step["loc"]["lines"][0] for step in paths[run]]
+                              for run in FAILED], expected)
+        days = json.loads((HERE / "eval/days.json").read_text())
+        for option in self.allowed.values():
+            for prediction in option["predict"].values():
+                self.assertTrue(all(prediction[run] == "pass" for run in CONTROLS))
+            # Score the hypothetical replays independently. In the clock model
+            # the old clock still drops hour 2 on a corrected day.
+            hours = days[option["replace"]["day"]]
+            for cause in ("day", "clock"):
+                observed = set(hours)
+                if cause == "clock" and "clock" not in option["replace"]:
+                    observed.discard(2)
+                predicted = option["predict"][cause]
+                self.assertEqual(predicted["pay"] == "pass", len(observed & set(range(8))) == 8)
+                self.assertEqual(predicted["garden"] == "pass", 2 in observed)
+
+        limited = self.propose(1)
+        self.assertEqual(limited["status"], "unresolved")
+        self.assertNotIn("protocol", limited)
+        self.assertEqual(limited["excluded"], {"clean environment": "identical predictions",
+                                                "day only": "over budget"})
+        self.assertEqual(set(self.propose(0)["excluded"].values()), {"over budget"})
+        del self.allowed["day only"]
+        self.assertEqual(self.propose(100)["status"], "unresolved")
+        self.allowed.clear()
+        self.assertEqual(self.propose()["reason"], "no interventions allowed")
+
+    def test_all_binary_predictions_for_four_checks(self):
+        runs = FAILED + CONTROLS
+        for values in product(("fail", "pass"), repeat=8):
+            self.swap["predict"] = {"day": dict(zip(runs, values[:4])),
+                                    "clock": dict(zip(runs, values[4:]))}
+            stable = values[2:4] + values[6:] == ("pass",) * 4
+            separates = values[:2] != values[4:6]
+            self.assertEqual("protocol" in self.propose(), stable and separates, values)
+
+    def test_minimum_cost_then_change_count_then_name(self):
+        self.allowed["a bundle"] = dict(self.swap, replace={"clock": "UTC", "day": "day-v2"})
+        self.allowed["a swap"] = deepcopy(self.swap)
+        self.allowed["a swap"]["predict"]["clock"]["pay"] = "pass"
+        chosen = self.propose()["protocol"]
+        self.assertEqual(chosen["name"], "a swap")
+        self.assertEqual(chosen["distinguish_on"], ["garden"])
+        self.allowed["a bundle"]["cost"] = 1
+        self.spec["allowed"] = dict(reversed(self.allowed.items()))
+        self.assertEqual(self.propose()["protocol"]["name"], "a bundle")
+
+    def test_do_not_move_controls_or_treat_missing_as_failure(self):
+        self.swap["predict"]["clock"]["pay-ok"] = "fail"
+        self.assertEqual(self.propose()["excluded"]["day only"], "a control could fail")
+        del self.swap["predict"]["clock"]["pay-ok"]
+        self.assertEqual(self.propose()["status"], "incomplete")
+        self.swap["predict"]["clock"]["pay-ok"] = "pass"
+        del self.allowed["clean environment"]["predict"]["day"]["pay"]
+        self.assertNotIn("protocol", self.propose())
+        self.assertEqual(self.propose()["status"], "incomplete")
+        del self.allowed["clean environment"]
+        self.spec["causes"]["day"]["name"] = "runner-v2"
+        self.assertEqual(self.propose()["excluded"]["day only"], "a control uses a changed input")
+        self.spec["causes"]["day"]["name"] = "unseen"
+        answer = self.propose()
+        self.assertEqual(answer["status"], "incomplete")
+        self.assertNotIn("unseen", json.dumps(answer))
+
+    def test_incomplete_traversal_with_visible_causes(self):
+        self.result = discover.discover(rows("runs.md") + rows("bridge.md"), [], FAILED,
+                                        CONTROLS, limit=22)
+        self.assertEqual(len(self.result["candidates"]), 3)
+        self.assertEqual(self.propose()["gaps"], ["edge limit"])
+        self.assertNotIn("protocol", self.propose())
+
+    def test_reject_ambiguous_or_unbounded_inputs(self):
+        for cost in (-1, 0, True, 0.5):
+            self.swap["cost"] = cost
+            with self.assertRaises(ValueError):
+                self.propose()
+        self.swap["cost"] = 2
+        for changes in ({}, {"day": "day-v1"}, {"unlisted": "x"}):
+            self.swap["replace"] = changes
+            with self.assertRaises(ValueError):
+                self.propose()
+        self.swap["replace"] = {"day": "day-v2"}
+        self.spec["allowed"] = {str(i): self.swap for i in range(protocol.MAX_OPTIONS + 1)}
+        with self.assertRaises(ValueError):
+            self.propose()
+        self.spec["allowed"] = self.allowed
+        self.spec["causes"]["clock"] = self.spec["causes"]["day"]
+        with self.assertRaises(ValueError):
+            self.propose()
+
+
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to test the portable binary")
 class Portable(unittest.TestCase):
     def test_private_bridge_and_rebuild(self):
@@ -205,9 +321,13 @@ class Portable(unittest.TestCase):
             env = {"HOME": directory, "PATH": os.environ["PATH"]}
             demo.seed(binary, root, env)
 
-            def read(actor, expected):
-                process = subprocess.run(demo.command(binary, root, actor),
-                                         env=env, capture_output=True, text=True)
+            def read(actor, expected, budget=None):
+                cmd = demo.command(binary, root, actor)
+                data = None
+                if budget is not None:
+                    cmd.extend(["--budget", str(budget)])
+                    data = (HERE / "eval/replays.json").read_text()
+                process = subprocess.run(cmd, input=data, env=env, capture_output=True, text=True)
                 self.assertEqual(process.stderr, "")
                 self.assertEqual(process.returncode, expected)
                 return process.stdout
@@ -217,12 +337,21 @@ class Portable(unittest.TestCase):
             self.assertEqual(private["vault"], "person/alex")
             self.assertEqual(private["lines"], [3, 3])
             hidden = read("person:bob", 1)
+            proposed = read("person:alex", 0, 2)
+            self.assertEqual(json.loads(proposed)["protocol"]["name"], "day only")
+            self.assertEqual(json.loads(proposed)["causes"]["clock"]["paths"]["pay"][-1]["loc"],
+                             private)
+            self.assertEqual(json.loads(read("person:alex", 1, 1))["status"], "unresolved")
+            incomplete = read("person:bob", 1, 2)
+            self.assertEqual(json.loads(incomplete)["status"], "incomplete")
+            self.assertNotIn("protocol", json.loads(incomplete))
             partial = json.loads(hidden)
             self.assertEqual(partial["visited_edges"], 19)
             self.assertEqual([c["name"] for c in partial["candidates"]], ["day-v1", "runner-v2"])
             for secret in ("person/alex", "bridge.md", "clocks agree", "probe-a",
                            private["checksum"]):
                 self.assertNotIn(secret, hidden)
+                self.assertNotIn(secret, incomplete)
 
             def rebuild():
                 shutil.rmtree(root / "index")
@@ -232,7 +361,11 @@ class Portable(unittest.TestCase):
             rebuild()
             self.assertEqual(full, read("person:alex", 0))
             self.assertEqual(hidden, read("person:bob", 1))
+            self.assertEqual(proposed, read("person:alex", 0, 2))
+            self.assertEqual(incomplete, read("person:bob", 1, 2))
             (root / "vaults/person/alex/sources/bridge.md").unlink()
             rebuild()
             self.assertEqual(hidden, read("person:bob", 1))
             self.assertEqual(hidden, read("person:alex", 1))
+            self.assertEqual(incomplete, read("person:bob", 1, 2))
+            self.assertEqual(incomplete, read("person:alex", 1, 2))

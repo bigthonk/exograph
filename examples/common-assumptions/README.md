@@ -71,6 +71,66 @@ python3 -B examples/common-assumptions/discover.py --binary "$EXOGRAPH" \
    for that result. Review `evidence_needed` with a person. The command
    never dispatches work, runs experiments or writes conclusions.
 
+## Which test would tell the causes apart?
+
+Alex finds that both failures use the old day **and** depend on an
+assumption that two clocks agree. A missing hour in the day and a clock
+that skips an hour could look the same. Switching to a ready-made clean
+environment addresses both at once. Two passes there would still leave
+the question open.
+
+Try these [predictions](eval/replays.json) in the disposable demo.
+
+```sh
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --as person:alex --budget 2
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --as person:alex --budget 1
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --as person:bob --budget 2
+```
+
+| Allowed replay | Cost | Day explanation predicts | Clock explanation predicts |
+| --- | ---: | --- | --- |
+| Clean environment | 1 | Both pass | Both pass |
+| Substitute day-v2, keep the clocks | 2 | Both pass | Both fail |
+
+Both explanations predict that `pay-ok` and `garden-ok` still pass.
+At budget 2 Alex gets a **proposed** day-only replay. Apply a substitution
+wherever the failed checks use the input, including the stub and calendar
+builds. Keep other inputs fixed. Repeat the controls unchanged. Compare
+the entire result with each prediction. A missing check, a changed control
+or a mixed result here leaves the question open. A match can distinguish
+these predictions without proving a cause.
+
+For your own comparison, repeat step 3 with the same reader, notes and
+run IDs, adding `--budget 2 < replays.json` to the command. The planner
+reads one local JSON object from standard input (up to 64 KiB). Keep
+your predictions within the reader's audience. This option returns the
+design in place of the ranking, using the same scoped reads. The edge
+limit and the replay budget are independent.
+
+- Give two distinct `causes` short keys. Copy the exact `kind` and `name`
+  from discovery. Both must have a path from every selected failure.
+- List up to 32 named replays in `allowed`. Use positive integer `cost`s
+  in a common unit and a nonnegative budget. In `replace`, map one or both
+  cause keys to new labels. Only these substitutions are considered.
+  A changed input on a control path disqualifies a replay.
+- Under `predict`, for **each** cause give `pass` or `fail` for every
+  failure and control ID. Both predictions must preserve every control
+  and differ on at least one failed run. The first eligible replay wins
+  by cost, then fewer substitutions, then replay name.
+
+Exit 0 gives the proposal with both sets of cited paths, control receipts,
+predictions and distinguishing run IDs. Inspect `excluded` for the reasons
+earlier options lost. Exit 1 means **unresolved** when no allowed test
+qualifies (Alex at 1), or **incomplete** for discovery gaps (Bob),
+missing paths or missing predictions that could affect the choice.
+Exit 2 indicates a malformed request or server error.
+
+Costs, feasibility and predictions come from the analyst. Check them
+and the full dependency list before acting. The paths show one shortest
+route each and can miss other uses. This comparison considers one replay
+at a time and deterministic predictions only. It never schedules or
+performs a replay.
+
 ## How to interpret the ranking
 
 A candidate needs at least two distinct failed receipts. The first sort
