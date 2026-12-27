@@ -60,7 +60,7 @@ def refuse(error):
     raise error
 
 
-def questions(folder, readable):
+def questions(folder, readable, cases=None):
     """[{id, class, query, pin, outdated}]: (vault, note, line) of the line that answers
     and of the line it replaced, or None. Not every set pins outdated lines. No note is
     opened outside the `readable` vaults."""
@@ -68,7 +68,8 @@ def questions(folder, readable):
         # A copy of what a link points to could be in a vault where the original is not.
         if any(os.path.islink(os.path.join(here, name)) for name in folders + files):
             raise ValueError("a symbolic link in %s" % here)
-    asked, expected = table(folder, "questions.tsv"), table(folder, "expected.tsv")
+    cases = cases or folder
+    asked, expected = table(cases, "questions.tsv"), table(cases, "expected.tsv")
     if asked.keys() != expected.keys():
         raise ValueError("questions.tsv and expected.tsv have different ids")
     out = []
@@ -246,11 +247,13 @@ def report(rows, each):
                   "%.2f" % statistics.median(g["ms"] for g in got), sep="\t")
 
 
-def run(binary, folder, glossary, caller_folder=None, repeat=1):
+def run(binary, folder, glossary, caller_folder=None, repeat=1, *, cases=None, only=None):
     """(rows, bodies) of a set, after the checks on copies of its root. `caller_folder` has
-    the exograph.toml and the caller.json; the set's own folder unless given."""
+    the exograph.toml and the caller.json; the set's own folder unless given. For callers
+    sharing one root, `cases` supplies caller.json and both tables together. `only`
+    selects one question by id after checking the pins."""
     caller_folder = caller_folder or folder
-    with open(os.path.join(caller_folder, "caller.json"), encoding="utf-8") as f:
+    with open(os.path.join(cases or caller_folder, "caller.json"), encoding="utf-8") as f:
         caller = json.load(f)
     if not all(re.fullmatch(VAULT, v) for v in caller["readable"] + caller["hidden"]) or (
             set(caller["readable"]) & set(caller["hidden"])):
@@ -258,7 +261,11 @@ def run(binary, folder, glossary, caller_folder=None, repeat=1):
     hidden = [os.path.join("vaults", *vault.split("/")) for vault in caller["hidden"]]
     if not hidden or not all(os.path.isdir(os.path.join(folder, v)) for v in hidden):
         raise ValueError("the set needs a vault that the caller may not read")
-    asked = questions(folder, caller["readable"])
+    asked = questions(folder, caller["readable"], cases)
+    if only is not None:
+        asked = [q for q in asked if q["id"] == only]
+        if not asked:
+            raise ValueError("missing question %s" % only)
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "root")
         os.mkdir(root)

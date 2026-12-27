@@ -15,6 +15,58 @@ python3 examples/recall-experiment/recall.py --binary rattle/rust/target/release
 It needs Python 3.9 or later, a local Exograph (either implementation) and no network,
 model or package.
 
+## Should both teams use the same alias?
+
+Run this check before sharing a glossary. From the repository root, use the binary
+built above.
+
+```sh
+python3 examples/recall-experiment/scopes.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/scopes_test.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/recall_test.py --binary rattle/rust/target/release/exograph
+```
+
+Support means pager duty by “weekly rotation”. The keys team means changing signing
+keys. [Their questions and targets](scopes/) are separate tables for each caller on
+the same invented root. Each target names a readable vault, path, line and evidence
+to check before searching. The runner loads [the practice glossary](glossary.json)
+once and selects just “weekly rotation” → “on-call rota” in memory. Every comparison
+must exercise that pair. It compares direct `words` with the client's merged hits, five places
+each. The JSON gives the expected source and the actual first hit on each side.
+
+| Case | Target rank, direct → expanded | Precision, direct → expanded | Missed correction, direct → expanded |
+| --- | --- | --- | --- |
+| support/handoff | miss → 1 | empty → 1/1 | yes → no |
+| keys/handoff | 1 → miss | 1/1 → 0/5 | no → yes |
+| keys/audit | 1 → 2 | 1/2 → 1/2 | — |
+| paraphrase/01 (withheld) | miss → 1 | 0/2 → 1/3 | — |
+
+Rank starts at one. A miss means the target fell outside the returned page or was
+absent. Precision is the fraction of returned hits matching the single pin, undefined
+(`null`) for an empty answer. A correction is missed if the current line is absent
+and the table names an older line it replaces. A dash (`null`) means no such pair
+was specified. These are hand-labelled corrections. The runner does not infer them
+from search results. A missing target, incomplete scan or untested alias stops the
+run with an error. An ordinary partial word match counts.
+
+The proposal flags `cross_project_conflict` when a gain and a displacement occurred
+in different projects and lists the supporting cases. It recommends the pair only
+in projects with at least one improvement and no displacement, here **support**.
+For keys, four pager rules and a staffing review crowd out the correction. The audit
+answer slips even though precision stays the same. The proposal is fixed before running
+[paraphrase question 01](../../eval/paraphrase/), so this policy would forgo a real
+gain there. That public question was already known. It tests the fallback on another
+project and gives no estimate of how often this happens elsewhere.
+
+The check runs as `person:lee` (support) and `person:jo` (keys) on temporary copies
+of [scopes/](scopes/) in an isolated home. It repeats each search after rebuilding
+the index and after removing hidden vaults. It prints public case locations, so keep
+the inputs synthetic.
+
+The proposal leaves the glossary and the client's defaults alone. For direct search
+on your own root, omit `--glossary` from the opening command, keeping your caller and
+filters. To try the pair in a chosen project, pass a glossary with just that pair.
+
 ## The glossary
 
 A JSON file of your own, a term to its other wording, or to several when the term has
