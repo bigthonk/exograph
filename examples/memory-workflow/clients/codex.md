@@ -4,8 +4,9 @@
 
 Use the same Codex CLI profile throughout (`CODEX_HOME`, by default the
 `.codex` directory in your home). For a trial, start with a disposable
-profile, an empty memory and a trusted test project. Use your own absolute
-paths and name.
+profile, an empty memory and a trusted test project. Throughout this page,
+use your own absolute paths, replace `alice` with the name from `init`
+(your login by default) and `orchard` with your test project name.
 
 If you need a new memory, run
 `exograph init --root /path/to/root --name alice --no-clients` first.
@@ -40,12 +41,12 @@ To disconnect, remove only your own entry with `codex mcp remove exograph`
 and restart Codex. Remove any instructions you added separately. Neither
 step erases saved notes, history or backups.
 
-For guidance, first probe the **same executable** you just checked. Use its
-absolute path if it differs from the one on PATH. The version and top-level
-help alone do not tell you whether the command is available.
+For guidance, first probe the **same executable** you just checked. Replace
+`/path/to/exograph` with the absolute command path from `codex mcp get exograph`.
+The version and top-level help alone do not tell you whether the command is available.
 
 ```sh
-exograph codex-workflow --help
+/path/to/exograph codex-workflow --help
 ```
 
 The [published Linux x86-64 0.2.0 binary](../../../scripts/example-compatibility/README.md#can-this-binary-set-up-the-codex-workflow)
@@ -68,7 +69,7 @@ Sharing requires an explicit request and access to that vault. This manual
 policy has no automatic project or registration check. To undo, remove just
 the text you added and restart Codex.
 
-### Managed instructions from source
+### Managed instructions
 
 Only continue if the probe listed the modes. Managed instructions support one
 project per Codex CLI profile. Use a dedicated profile if possible. Put the
@@ -100,23 +101,38 @@ project root. The instructions require a scope check against the working
 directory, profile and registration before using memory. Instructions cannot
 enforce access control. The server may allow other writes. The policy permits only
 `person/alice`, note `projects/orchard.md`. Say “skip memory” or “skip saving”
-at any time. To remove the managed block, run `exograph codex-workflow
-connection-only` in that profile. It leaves registration, approvals and notes
-intact. Restart Codex after changes.
+at any time.
 
-Run `check` again. Expect your chosen mode and full block visibility after
-installation, or `Installed guidance: none` after removal. Stop on errors.
+To remove the managed block, run `exograph codex-workflow connection-only`
+in that profile. Removal needs the profile directory and a build with the
+command. It works even after uninstalling Codex. Registration, approvals and
+notes stay intact. Copies can remain in history and backups.
+
+With Codex still installed and registered, restart it and run `check` again.
+Expect your chosen mode and full block visibility after installation, or
+`Installed guidance: none` after removal. Stop on errors.
 The check flags override files, common policy phrases and edited blocks.
 It cannot interpret all prose, nested instructions, client settings
 or later conversation. Use a separate profile if other instructions conflict.
 Only local stdio without custom environment or working directory is supported.
 Unsupported prompt inspection leaves behavior unverified and prevents setup.
 
+### Write approval
+
+To be asked before each write, set this in the active profile's `config.toml`.
+
+```toml
+[mcp_servers.exograph.tools.note_append]
+approval_mode = "prompt"
+```
+
 ### Check a fresh session
 
 Use a disposable profile, an empty test memory and an invented project.
-Keep approvals on. Never share prompts, configuration, credentials or
-private notes. Record only which steps passed or failed.
+Substitute your registered owner and project for `alice` and `orchard`
+in the checks and prompts too. Keep approvals on. Never share prompts,
+configuration, credentials or private notes. Record only which steps passed
+or failed.
 
 1. Start Codex at the project root. Look for `exograph` in `/mcp`. Ask Codex
    to call Exograph's `status`. Check `server.chain` is `person:alice` then
@@ -135,8 +151,10 @@ private notes. Record only which steps passed or failed.
 
 Only a complete search with no match supports “not recorded in what I can
 read.” A failed, denied, partial or truncated lookup leaves the answer
-unknown. The explicit prompts test requested use. To test whether Codex acts
-on its own, try the [ordinary prompt test](../../../eval/codex_workflow/README.md#ordinary-prompt-test-separate-from-ci).
+unknown. The explicit prompts test requested use. Only if the probe listed
+`private` and you opted into that mode, try the
+[ordinary prompt test](../../../eval/codex_workflow/README.md#ordinary-prompt-test-separate-from-ci)
+to see whether Codex acts on its own.
 
 ### Citing a measurement
 
@@ -152,14 +170,6 @@ An observation for that result can use the frozen v2 form
 
 The server stamps the agent acting for Alice. Missing report or inaccessible
 evidence means skip. Reserve `unsourced` for a direct owner decision or rule.
-
-**Approval.** To be asked before each write, add this to the active
-profile's `config.toml`.
-
-```toml
-[mcp_servers.exograph.tools.note_append]
-approval_mode = "prompt"
-```
 
 See the [offline evaluation and real-client test](../../../eval/codex_workflow/README.md)
 for measured coverage with Codex CLI 0.179.0 on Linux. The approval setting comes from the

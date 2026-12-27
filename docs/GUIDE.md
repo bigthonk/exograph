@@ -93,15 +93,16 @@ something ("Remember in Exograph: ..."): some clients have a memory of their own
 use that instead. The line is stamped with the client's agent and with you.
 
 **Codex CLI.** Registration alone adds no instructions to search or save.
-Run `codex mcp get exograph` and check the executable, root and caller. With
-that executable, run `exograph codex-workflow --help`. The published Linux
-x86-64 0.2.0 archive reported `unknown command` even with working registration.
-The checkout's Cargo build reported the same version and had the command.
+Run `codex mcp get exograph` and check the executable, root and caller.
+In `/path/to/exograph codex-workflow --help`, substitute the absolute command
+path from that entry. The published Linux x86-64 0.2.0 archive reported
+`unknown command` even with working registration. The checkout's Cargo build
+reported the same version and had the command.
 
 - **Unknown command?** Keep the connection or
   [add instructions to one project by hand](../examples/memory-workflow/clients/codex.md#manual-project-instructions).
 - **Workflow help lists the modes?** You can also
-  [opt into ask-before-saving or private project capture](../examples/memory-workflow/clients/codex.md#managed-instructions-from-source).
+  [opt into ask-before-saving or private project capture](../examples/memory-workflow/clients/codex.md#managed-instructions).
 
 Either way, [check a fresh session](../examples/memory-workflow/clients/codex.md#check-a-fresh-session)
 with an invented decision before relying on recall.
