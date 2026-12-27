@@ -152,6 +152,11 @@ watch_dest() {
   organisation, a revoked vault and a missing line both return `unavailable`
   with no cached note or vault names leaked.
 - `stale` (nonzero exit) means `--approve` does not match the definition digest.
+  On `import`, `--approve` pins the canonical definition (not whether the watch
+  is currently present locally) so repeating the same command stays idempotent;
+  if another process removes an existing watch after a `keep` preview, applying
+  that digest adds the watch fresh with `seen: []`, still requiring a new `poll`
+  and `ack`.
 - Limitations: transfers move one selected watch definition at a time and never
   synchronize acknowledgements across clients; each machine must still `poll`
   and `ack` its own view. Scope matching relies on `status.server.principal`

@@ -27,6 +27,7 @@ TRANSFER_KEYS = frozenset({"version", "kind", "principal", "vault", "note", "lin
 EXCLUDED_FIELDS = ("acknowledgements", "local_id", "machine_paths", "note_bodies", "secrets")
 OK_STATUSES = frozenset({"added", "removed", "ok", "empty", "acknowledged",
                          "preview", "exported", "imported", "unchanged"})
+WATCH_ID = re.compile(r"[0-9a-f]{16}")
 REFERENCE = re.compile(r"(org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*):(.+\.md)#\^([a-f0-9]{12})")
 POINTER = re.compile(r"\[\[([^\[\]|]+?)#\^([a-f0-9]{12})\s*(?:\|[^\[\]]*)?\]\]")
 
@@ -34,6 +35,10 @@ POINTER = re.compile(r"\[\[([^\[\]|]+?)#\^([a-f0-9]{12})\s*(?:\|[^\[\]]*)?\]\]")
 def require(complete):
     if not complete:
         raise record.Stop("unavailable")
+
+
+def valid_watch_id(value):
+    return isinstance(value, str) and bool(WATCH_ID.fullmatch(value))
 
 
 def unique_object(pairs):
@@ -185,26 +190,22 @@ def write_transfer(path_arg, definition, state_dir):
     dir_fd = open_no_symlink_dir(parent)
     try:
         require(not inside_dir(dir_fd, state_info))
-        fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
-        created = None
+        tmp_name = f".watch-export-{secrets.token_hex(8)}.tmp"
+        fd = os.open(tmp_name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
         try:
-            created = os.fstat(fd)
             with os.fdopen(fd, "wb") as f:
                 fd = None
                 f.write(payload)
                 f.flush()
                 os.fsync(f.fileno())
-        except BaseException:
+            os.link(tmp_name, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        finally:
             if fd is not None:
                 os.close(fd)
-            if created is not None:
-                try:
-                    current = os.lstat(name, dir_fd=dir_fd)
-                    if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):
-                        os.unlink(name, dir_fd=dir_fd)
-                except OSError:
-                    pass
-            raise
+            try:
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
     finally:
         os.close(dir_fd)
 
@@ -236,9 +237,10 @@ def find_watch(watches, principal, ref_str):
     require(isinstance(watches, dict))
     matches = []
     for ident, entry in watches.items():
-        require(isinstance(ident, str) and isinstance(entry, dict)
+        require(valid_watch_id(ident) and isinstance(entry, dict)
                 and isinstance(entry.get("ref"), str)
                 and valid_text(entry.get("principal"), 256))
+        parse(entry["ref"])
         if entry["principal"] == principal and entry["ref"] == ref_str:
             matches.append((ident, entry))
     require(len(matches) <= 1)
@@ -355,7 +357,7 @@ def describe(kind, key, target, lines):
 
 
 def poll(client, watch_id, watch, profile=""):
-    require(isinstance(watch, dict) and isinstance(watch.get("ref"), str))
+    require(valid_watch_id(watch_id) and isinstance(watch, dict) and isinstance(watch.get("ref"), str))
     key = parse(watch["ref"])
     expected_principal = watch.get("principal")
     seen = watch.get("seen")
@@ -389,29 +391,50 @@ def local_state():
         info = os.fstat(fd)
         require(info.st_uid == os.getuid() and not info.st_mode & 0o077)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        path = directory / "watches.json"
         try:
-            with path.open("rb") as f:
-                data = f.read(MAX_STATE + 1)
-            require(len(data) <= MAX_STATE)
-            state = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
+            state_fd = os.open("watches.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         except FileNotFoundError:
             state = {}
+        else:
+            try:
+                st = os.fstat(state_fd)
+                require(stat.S_ISREG(st.st_mode))
+                with os.fdopen(state_fd, "rb") as f:
+                    state_fd = None
+                    data = f.read(MAX_STATE + 1)
+            finally:
+                if state_fd is not None:
+                    os.close(state_fd)
+            require(len(data) <= MAX_STATE)
+            state = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
         original = digest(state)
         yield state
         if digest(state) != original:
             data = json.dumps(state, sort_keys=True).encode()
             require(len(data) <= MAX_STATE)
-            tmp = directory / "watches.tmp"
-            tmp.unlink(missing_ok=True)
+            tmp = "watches.tmp"
             try:
-                with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as f:
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, path)
+                os.unlink(tmp, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+            try:
+                tmp_fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                                 0o600, dir_fd=fd)
+                try:
+                    with os.fdopen(tmp_fd, "wb") as f:
+                        tmp_fd = None
+                        f.write(data)
+                        f.flush()
+                        os.fsync(f.fileno())
+                finally:
+                    if tmp_fd is not None:
+                        os.close(tmp_fd)
+                os.replace(tmp, "watches.json", src_dir_fd=fd, dst_dir_fd=fd)
             finally:
-                tmp.unlink(missing_ok=True)
+                try:
+                    os.unlink(tmp, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
     finally:
         os.close(fd)
 
@@ -455,7 +478,7 @@ def run(args, state):
         key = (definition["vault"], definition["note"], definition["line_id"])
         ref_str = ref(key)
         existing_id, existing_entry = find_watch(watches, definition["principal"], ref_str)
-        check_id = existing_id if existing_id is not None else "import"
+        check_id = existing_id if existing_id is not None else "0" * 16
         check_entry = (existing_entry if existing_entry is not None
                        else {"principal": definition["principal"], "ref": ref_str, "seen": []})
         with record.Client(args.binary, str(root), chain, name="decision-watch") as client:

@@ -198,9 +198,16 @@ class Replay(unittest.TestCase):
         state = json.loads(self.state.read_bytes())
         watches, = state.values()
         entry = watches[damaged]
-        for fields in ({}, {"seen": ""}, {"seen": {}}, {"seen": [None]}):
-            with self.subTest(fields=fields):
-                watches[damaged] = {"ref": entry["ref"], **fields}
+        cases = [
+            {"principal": entry["principal"], "ref": entry["ref"]},
+            {"principal": entry["principal"], "ref": entry["ref"], "seen": ""},
+            {"principal": entry["principal"], "ref": entry["ref"], "seen": {}},
+            {"principal": entry["principal"], "ref": entry["ref"], "seen": [None]},
+            {"ref": entry["ref"], "seen": []},
+        ]
+        for broken in cases:
+            with self.subTest(broken=broken):
+                watches[damaged] = broken
                 self.state.write_text(json.dumps(state))
                 items = self.run_cli("poll", code=1)["watches"]
                 self.assertEqual({i["id"]: i["status"] for i in items},
@@ -622,7 +629,8 @@ class Replay(unittest.TestCase):
         )
         self.assertFalse(inside_state.exists())
 
-        # Redirecting the export parent directory during an fsync failure cannot unlink watches.json.
+        # Redirecting the export parent directory or replacing the target filename during an fsync
+        # failure cannot unlink watches.json or an unrelated file at the destination filename.
         swap_dir = self.home / "swap-drop"
         swap_dir.mkdir()
         swap_path = swap_dir / "watches.json"
@@ -637,7 +645,36 @@ class Replay(unittest.TestCase):
             with self.assertRaises(OSError):
                 watch.write_transfer(str(swap_path), valid, self.state.parent)
         self.assertEqual(self.state.read_bytes(), saved_state)
-        self.assertFalse((self.home / "swap-moved" / "watches.json").exists())
+        self.assertEqual(list((self.home / "swap-moved").iterdir()), [])
+
+        race_dir = self.home / "race-drop"
+        race_dir.mkdir()
+        race_path = race_dir / "refunds.watch.json"
+
+        def create_competitor(_fd):
+            race_path.write_text("unrelated file")
+            raise OSError("disk full")
+
+        with patch.object(watch.os, "fsync", side_effect=create_competitor):
+            with self.assertRaises(OSError):
+                watch.write_transfer(str(race_path), valid, self.state.parent)
+        self.assertEqual(race_path.read_text(), "unrelated file")
+        self.assertEqual([p.name for p in race_dir.iterdir()], ["refunds.watch.json"])
+
+        race_dir2 = self.home / "race-drop-2"
+        race_dir2.mkdir()
+        race_path2 = race_dir2 / "refunds.watch.json"
+        real_fsync = os.fsync
+
+        def race_before_link(fd):
+            real_fsync(fd)
+            race_path2.write_text("concurrently created")
+
+        with patch.object(watch.os, "fsync", side_effect=race_before_link):
+            with self.assertRaises(FileExistsError):
+                watch.write_transfer(str(race_path2), valid, self.state.parent)
+        self.assertEqual(race_path2.read_text(), "concurrently created")
+        self.assertEqual([p.name for p in race_dir2.iterdir()], ["refunds.watch.json"])
 
         transfer = self.home / "valid.watch.json"
         self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
@@ -653,6 +690,15 @@ class Replay(unittest.TestCase):
             self.assertEqual(self.run_cli("import", bad_path, root=root_b, env=env_b, code=1),
                              {"status": "unavailable"})
 
+        # Exact MAX_TRANSFER size succeeds for valid JSON; MAX_TRANSFER + 1 fails even for valid JSON.
+        base_valid = json.dumps(valid, sort_keys=True)
+        exact_file = self.home / "exact-max.json"
+        exact_file.write_text(base_valid + " " * (watch.MAX_TRANSFER - len(base_valid.encode())))
+        self.assertEqual(len(exact_file.read_bytes()), watch.MAX_TRANSFER)
+        self.assertEqual(self.run_cli("import", exact_file, root=root_b, env=env_b)["status"], "preview")
+        over_valid = base_valid + " " * (watch.MAX_TRANSFER + 1 - len(base_valid.encode()))
+        self.assertEqual(len(over_valid.encode()), watch.MAX_TRANSFER + 1)
+
         bad_payloads = [
             json.dumps({**valid, "seen": []}),
             json.dumps({**valid, "root": "/tmp/root"}),
@@ -667,7 +713,7 @@ class Replay(unittest.TestCase):
             '{"version":1,"version":1,"kind":"exograph-decision-watch-definition",'
             '"principal":"harbor-works","vault":"team/harbor",'
             '"note":"decisions/harbor-refunds.md","line_id":"0ca6a6b41913"}',
-            " " * (watch.MAX_TRANSFER + 1),
+            over_valid,
         ]
         for idx, payload in enumerate(bad_payloads):
             bad_file = self.home / f"bad-{idx}.json"
@@ -713,13 +759,35 @@ class Replay(unittest.TestCase):
         self.assertEqual(state_b.read_bytes(), dup_raw)
         state_b.write_bytes(before_b)
 
-        # Damaged local entry without ref blocks import so duplicates cannot slip in.
-        data = json.loads(state_b.read_bytes())
-        watches_b, = data.values()
-        watches_b["broken"] = {"seen": []}
-        state_b.write_text(json.dumps(data))
-        self.assertEqual(self.run_cli("import", courier_file, "--approve", courier_digest,
-                                      root=root_b, env=env_b, code=1),
+        # Damaged local entries (missing ref, malformed ref, or malformed watch ID like broken.id)
+        # fail closed on import so duplicates or unacknowledgeable watches cannot slip through.
+        for bad_id, bad_entry in (
+            ("0123456789abcdef", {"seen": []}),
+            ("0123456789abcdef", {"principal": "harbor-works", "ref": "not-a-ref", "seen": []}),
+            ("broken.id", {"principal": "harbor-works", "ref": REFUNDS, "seen": []}),
+        ):
+            with self.subTest(bad_id=bad_id, bad_entry=bad_entry):
+                data = json.loads(before_b)
+                watches_b, = data.values()
+                if bad_id == "broken.id":
+                    watches_b.clear()
+                watches_b[bad_id] = bad_entry
+                state_b.write_text(json.dumps(data))
+                target_file, target_digest = (
+                    (transfer, digest) if bad_id == "broken.id" else (courier_file, courier_digest)
+                )
+                self.assertEqual(self.run_cli("import", target_file, "--approve", target_digest,
+                                              root=root_b, env=env_b, code=1),
+                                 {"status": "unavailable"})
+
+        # A symlink or FIFO at local watches.json fails closed immediately without hanging or following.
+        state_b.unlink()
+        os.mkfifo(state_b)
+        self.assertEqual(self.run_cli("import", transfer, root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+        state_b.unlink()
+        state_b.symlink_to(self.state)
+        self.assertEqual(self.run_cli("import", transfer, root=root_b, env=env_b, code=1),
                          {"status": "unavailable"})
 
 
