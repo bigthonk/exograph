@@ -187,16 +187,19 @@ A run counts once if it has a matching, unambiguous `pass` and survives
 withdrawal. It counts as independent here only if cited on one side.
 This assumes the test actually supports that interpretation. Check its
 conditions and result yourself. A surviving shared pass or a common
-premise without a run leaves the two interpretations disputed. An
-unmeasured hunch stays a hunch. If both sides have separate passes the
-pair is also disputed. No pass or remaining premise means unsupported.
+premise without a run leaves the two interpretations disputed. Read
+the original certainty in `support.premise`. If both sides have separate
+passes the pair is also disputed. No pass or remaining premise means unsupported.
 The audit cannot infer opposition, causality or test independence from words.
 
 Outside the declared interval, with incomplete paths, an invalid or
 unavailable history, or an unresolved receipt needed by that day, expect
 `partial` (exit 1), `support.status` of `unknown` and null sides. Inspect
-`support.gap`. The count can catch a dropped row. The audit trusts the
-dates, coverage declaration and stable IDs. It cannot detect an omitted
+`support.gap`. The audit checks event fields and withdrawal targets across
+the whole interval. It resolves later observations against execution
+receipts only as their days arrive. The count can catch a dropped row.
+The audit trusts the dates, coverage declaration and stable IDs.
+It cannot detect an omitted
 event with a matching count, authenticate a withdrawal or reconstruct
 past vault contents or permissions. It applies the dated events to two
 fixed reports visible to the reader today.

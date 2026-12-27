@@ -206,7 +206,7 @@ def day(value):
     return value
 
 
-def history_events(entries, tips, common):
+def history_events(entries, tips, common, baseline_runs):
     """Validate the whole declared interval, including rows beyond the cutoff."""
     if not entries:
         raise ValueError("missing coverage")
@@ -229,6 +229,16 @@ def history_events(entries, tips, common):
               or not check.label(row["run"]) or not check.label(row["text"])):
             raise ValueError("invalid observation")
         events.append(dict(row, loc=at))
+
+    # Validate references throughout the log. A withdrawal wins a same-day
+    # tie, so first collect all observations made that day.
+    events.sort(key=lambda e: (e["on"], "withdraw" in e))
+    cited = set(baseline_runs)
+    for event in events:
+        if "run" in event:
+            cited.add(event["run"])
+        elif event["withdraw"] != header["premise"] and event["withdraw"] not in cited:
+            raise ValueError("unknown withdrawal target")
     return dict(header, loc=loc), events
 
 
@@ -244,19 +254,18 @@ def support_as_of(as_of, entries, left, right, receipts):
     tips = [list(reference(path[-1])) for path in paths]
     other = {reference(s) for s in right if "certainty" in s}
     common = [list(reference(s)) for s in left if reference(s) in other]
-    coverage, events = history_events(entries, tips, common)
+    evidence = {s["run"]: s["receipt"] for path in paths for s in path if "run" in s}
+    coverage, events = history_events(entries, tips, common, evidence)
     if not coverage["from"] <= as_of <= coverage["through"]:
         return unknown(as_of, "outside history coverage", coverage=coverage)
     premise = next(s for s in left if list(reference(s)) == coverage["premise"])
     matching = [r for r in receipts if r["record"]["claim"] == premise["claim"]]
     by_run = check.index(matching, "run")
     uses = [{s["run"] for s in path if "run" in s} for path in paths]
-    evidence = {s["run"]: s["receipt"] for path in paths for s in path if "run" in s}
     observations, withdrawals = [], []
     withdrawn = set()
     premise_active = "run" not in premise or premise["receipt"]["record"]["result"] == "pass"
-    # A withdrawal wins a same-day tie, regardless of line order.
-    for event in sorted(events, key=lambda e: (e["on"], "withdraw" in e)):
+    for event in events:
         if event["on"] > as_of:
             break
         if "withdraw" in event:
@@ -265,10 +274,8 @@ def support_as_of(as_of, entries, left, right, receipts):
                 premise_active = False
                 if "run" in premise:
                     withdrawn.add(premise["run"])
-            elif event["withdraw"] in evidence:
-                withdrawn.add(event["withdraw"])
             else:
-                raise ValueError("unknown withdrawal target")
+                withdrawn.add(event["withdraw"])
         else:
             run = event["run"]
             receipt = receipt_for(by_run.get(run))

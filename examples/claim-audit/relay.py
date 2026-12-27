@@ -49,6 +49,8 @@ if __name__ == "__main__":
     parser.add_argument("--compare")
     parser.add_argument("--as-of", metavar="YYYY-MM-DD")
     args = parser.parse_args()
+    if args.as_of is not None and args.compare is None:
+        parser.error("--as-of requires --compare")
     with tempfile.TemporaryDirectory() as directory:
         env = {"HOME": directory, "PATH": os.environ["PATH"]}
         seed(args.binary, Path(directory), env)

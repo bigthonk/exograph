@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -136,6 +137,8 @@ class Support(unittest.TestCase):
         self.assertEqual(support["withdrawn_runs"], ["job-8"])
 
     def test_history_coverage(self):
+        last = self.compare("2026-03-05")["support"]
+        self.assertEqual(last["left"]["independent_runs"], ["job-11"])
         for day in ("2026-02-28", "2026-03-06"):
             self.assert_unknown(self.compare(day))
         for text in (self.history.replace("03-02", "02-30"), self.history.replace("03-02", "03-06"),
@@ -154,6 +157,20 @@ class Support(unittest.TestCase):
         result = self.compare()
         self.assert_unknown(result)
         self.assertNotIn("private diagnostic", json.dumps(result))
+
+    def test_withdrawals_must_name_a_run_already_cited_in_the_log(self):
+        for day, run in (("05", "missing"), ("03", "job-11")):
+            withdrawal = dict(on="2026-03-" + day, withdraw=run, reason="Calibration error.")
+            self.reader.notes[HISTORY] = (self.history.replace('"events":3', '"events":4')
+                                          + json.dumps(withdrawal) + "\n")
+            self.assert_unknown(self.compare("2026-03-01"))
+            self.assert_unknown(self.compare())
+
+    def test_demo_requires_a_pair_before_sync(self):
+        proc = subprocess.run([sys.executable, "-B", HERE / "relay.py", "--binary", "unused",
+                               "--as-of", "2026-03-01"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--as-of requires --compare", proc.stderr)
 
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to test the portable binary")
