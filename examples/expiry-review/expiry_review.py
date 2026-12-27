@@ -65,7 +65,9 @@ EFFECTIVE_MALFORMED_COLON_SEARCH_RE = (
     r"|[0-9]{4}-02-(?:29|30|31)|[0-9]{4}-(?:04|06|09|11)-31"
     r"|[0-9]{4}-[0-9]{2}-[0-9]{2}[^\s.,;)\]])"
 )
-REVIEW_SEARCH_RE = r"\breview(?:[-_]|[ \t]+)by\b"
+# The parser removes metadata and normalizes Unicode whitespace before matching.
+# Search the raw line broadly, then apply the same parser before charging a candidate.
+REVIEW_SEARCH_RE = r"rev[iİı]ew.*by"
 REVIEW_COLON_RE = re.compile(
     r"\breview(?:[-_]|[ \t]+)by:(?:[ \t]*([^\s,;)\]]+))?", re.IGNORECASE
 )
@@ -137,6 +139,53 @@ def ref_of(key):
 
 def key_of(loc):
     return (loc["vault"], loc["note"], loc["line_id"])
+
+
+def usable_note_loc(loc):
+    check = mcp.Check(detailed=True)
+    check.note_loc(loc, "loc")
+    # Errors can quote untrusted fields. Never include them in report diagnostics.
+    return not check.errors and bool(loc["note"].strip())
+
+
+def checked_sources(sources):
+    """Accept only the scalar citation fields of ObsLine.sources (contract §3.2)."""
+    if not isinstance(sources, list):
+        raise Unavailable("sources_malformed", "invalid observation citations")
+    checked = []
+    for source in sources:
+        if (
+            not isinstance(source, dict)
+            or source.keys() - {"target", "resolved", "at"}
+            or not isinstance(source.get("target"), str)
+            or not isinstance(source.get("resolved"), bool)
+            or ("at" in source and not isinstance(source["at"], str))
+        ):
+            raise Unavailable("sources_malformed", "invalid observation citation")
+        checked.append(dict(source))
+    return checked
+
+
+def observation_numbers(lines):
+    """Find potential missing metadata across page boundaries, excluding fenced examples."""
+    start = 0
+    if lines and lines[0].lstrip("\ufeff").rstrip() == "---":
+        start = next((i + 1 for i in range(1, len(lines)) if lines[i].rstrip() in ("---", "...")), 0)
+    fence = None
+    for i in range(start, len(lines)):
+        line = lines[i].lstrip()
+        if fence:
+            if line.startswith(fence) and not line.rstrip().strip(fence[0]):
+                fence = None
+            continue
+        marker = re.match(r"`{3,}|~{3,}", line)
+        if marker and (line[0] == "~" or "`" not in line[marker.end():]):
+            fence = marker.group()
+            continue
+        if line.startswith("- ["):
+            category, _, body = line[3:].partition("]")
+            if category.strip() and category not in ("x", "X", "-") and body.startswith(" ") and body.strip():
+                yield i + 1
 
 
 def parse_exact_day(value):
@@ -441,7 +490,7 @@ class Inspector:
         self.checksums = {}      # (vault, note) -> checksum
         self.note_links = {}     # (vault, note, direction) -> (edges, complete)
         self.line_links = {}     # (vault, note, line_id, direction) -> (edges, complete)
-        self.decision_role_cache = {}  # key -> bool (True for [decision] and its [supersedes] chain)
+        self.role_cache = {}     # correction key -> (original category, original key)
         self.gaps = []
         self._gap_keys = set()
         self.unattributed_note_links = []
@@ -656,6 +705,11 @@ class Inspector:
         if truncated:
             self.add_gap("note_truncated", ref=f"{vault}:{note_path}")
 
+        represented = {obs["loc"]["lines"][0] for obs, _ in all_obs}
+        if any(number not in represented for number in observation_numbers(all_text)):
+            self.add_gap("note_obs_missing", ref=f"{vault}:{note_path}")
+            had_invalid_obs = True
+
         by_id = {}
         ordered_obs = []
         for obs, raw_text in all_obs:
@@ -714,7 +768,7 @@ class Inspector:
             "valid": valid,
             "effective": eff,
             "review_deadline": review,
-            "sources": list(obs.get("sources") or []),
+            "sources": checked_sources(obs.get("sources")),
             "unsourced": obs.get("unsourced"),
             "pointers": list(obs.get("pointers") or []),
             "anchors": [
@@ -768,17 +822,24 @@ class Inspector:
             if not set(self.readable_vaults).issubset(returned_vaults):
                 raise Unavailable("links_scope_reduced", "links did not cover all readable vaults")
             for edge in body["edges"]:
-                for end_name in ("from", "to"):
-                    end = edge.get(end_name) or {}
-                    if "note" in end:
-                        end_vault = end.get("vault")
-                        if end_vault not in self.readable_vaults:
-                            raise Unavailable(
-                                "vault_scope_mismatch",
-                                "links returned an endpoint in an unreadable vault",
-                            )
-                        self.accessed_vaults.add(end_vault)
-                        self._check_revision(end)
+                if (
+                    not isinstance(edge, dict)
+                    or edge.get("kind") != "relation"
+                    or not isinstance(edge.get("name"), str) or not edge["name"]
+                    or not self._is_non_bool_int(edge.get("depth")) or edge["depth"] != 1
+                    or not usable_note_loc(edge.get("from"))
+                    or not usable_note_loc(edge.get("to"))
+                ):
+                    raise Unavailable("links_malformed", "invalid one-hop relation")
+                # A note query includes its line edges. A line query must match the exact ID.
+                near = edge["to" if direction == "in" else "from"]
+                if any(near.get(field) != value for field, value in subject_args.items()):
+                    raise Unavailable("links_malformed", "relation does not match requested subject")
+                for end in (edge["from"], edge["to"]):
+                    if end["vault"] not in self.readable_vaults:
+                        raise Unavailable("vault_scope_mismatch", "links returned an unreadable endpoint")
+                    self.accessed_vaults.add(end["vault"])
+                    self._check_revision(end)
                 edges.append(edge)
             if not body["more"]:
                 return edges, True
@@ -858,15 +919,22 @@ class Inspector:
                 )
 
             for hit in body["hits"]:
-                loc = hit.get("loc") or {}
-                if "line_id" not in loc or loc.get("note", "").startswith("sources/"):
+                if not isinstance(hit, dict) or not usable_note_loc(hit.get("loc")):
+                    raise Unavailable("search_malformed", "invalid note search hit")
+                loc = hit["loc"]
+                if loc["vault"] not in self.scoped_vaults:
+                    raise Unavailable("vault_scope_mismatch", "search returned an out-of-scope hit")
+                if "line_id" not in loc or loc["note"].startswith("sources/"):
                     continue
-                if loc.get("vault") not in self.scoped_vaults:
-                    continue
+                hit_lines = hit.get("text", [])
+                if not isinstance(hit_lines, list) or not all(isinstance(s, str) for s in hit_lines):
+                    raise Unavailable("search_malformed", "invalid note search text")
+                if label == "review_deadlines" and hit_lines and not was_cut(hit):
+                    if all(parse_review_deadlines(line)["raw"] is None for line in hit_lines):
+                        continue
                 # Filter out valid leap-day open-ended @effective:YYYY-02-29 hits from the
                 # malformed-colon regex before charging the candidate budget.
                 if label == "malformed_effective_tokens":
-                    hit_lines = hit.get("text") or []
                     if hit_lines and parse_effective_tokens(hit_lines[0])["malformed"] is None:
                         continue
                 self._check_revision(loc)
@@ -1295,15 +1363,15 @@ class Inspector:
         # 4. Decision-record convention: a `[reason]` line points AT the `[decision]` it
         # explains. Tag outgoing `mentions` as candidates; verified to be `[decision]`
         # only when resolved within traversal budgets.
-        if obs["category"] == "reason":
-            out_edges, _ = self.get_line_links(key, "out")
-            for edge in out_edges:
-                if edge.get("name") != "mentions":
-                    continue
-                target = edge.get("to") or {}
-                if "line_id" not in target:
-                    continue
-                candidates.append(("reason_for", key_of(target)))
+        role, original = self._record_role(obs)
+        if role == "reason":
+            # A correction changes the motive, but the original pointer identifies
+            # the exact decision version it explains. Do not revive the old motive.
+            for reason_key in dict.fromkeys((key, original)):
+                out_edges, _ = self.get_line_links(reason_key, "out")
+                for edge in out_edges:
+                    if edge["name"] == "mentions" and "line_id" in edge["to"]:
+                        candidates.append(("reason_for", key_of(edge["to"])))
 
         # Deterministic sort so BFS shortest-path tie-breaking is reproducible.
         candidates.sort(key=lambda item: (RELATION_ORDER.get(item[0], 99), ref_of(item[1])))
@@ -1316,64 +1384,55 @@ class Inspector:
                 unique.append(pair)
         return unique
 
-    def _cached_is_decision(self, obs):
-        """Return bool when decision role is known without extra I/O, else None."""
-        if obs["category"] == "decision":
-            return True
-        if obs["category"] != "supersedes":
-            return False
-        return self.decision_role_cache.get(obs["key"])
-
-    def _is_decision_record(self, obs):
-        """True for `[decision]` lines and `[supersedes]` corrections of a `[decision]` record."""
+    def _record_role(self, obs):
+        """Resolve a correction to its original decision or reason within the chain limits."""
         key = obs["key"]
-        if key in self.decision_role_cache:
-            return self.decision_role_cache[key]
-        if obs["category"] == "decision":
-            self.decision_role_cache[key] = True
-            return True
         if obs["category"] != "supersedes":
-            self.decision_role_cache[key] = False
-            return False
+            return obs["category"], key
+        if key in self.role_cache:
+            return self.role_cache[key]
 
         visited = {key}
-        queue = deque([(obs, 0)])
-        is_decision = False
+        queue = deque([(key, 0)])
+        origins = set()
         while queue:
-            cur, depth = queue.popleft()
+            current, depth = queue.popleft()
             if depth >= MAX_SUPERSESSION_DEPTH:
                 self.add_gap("supersession_depth_limit", ref=obs["ref"])
                 break
-            out_edges, _ = self.get_line_links(cur["key"], "out")
+            out_edges, _ = self.get_line_links(current, "out")
             for edge in out_edges:
-                if edge.get("name") != "supersedes":
+                if edge["name"] != "supersedes" or "line_id" not in edge["to"]:
                     continue
-                target = edge.get("to") or {}
-                if "line_id" not in target:
+                target = key_of(edge["to"])
+                if target in visited:
                     continue
-                t_key = key_of(target)
-                if t_key in visited:
-                    continue
-                visited.add(t_key)
-                t_obs = self.get_obs(t_key)
-                if t_obs is None:
-                    self.add_gap("superseded_target_unavailable", ref=ref_of(t_key))
-                    continue
-                if t_obs["category"] == "decision":
-                    is_decision = True
+                if len(visited) > MAX_SUPERSESSION_EXPAND:
+                    self.add_gap("supersession_expand_limit", ref=obs["ref"])
+                    queue.clear()
                     break
-                if t_obs["category"] == "supersedes":
-                    queue.append((t_obs, depth + 1))
-            if is_decision:
-                break
-        self.decision_role_cache[key] = is_decision
-        return is_decision
+                visited.add(target)
+                prior = self.get_obs(target)
+                if prior is None:
+                    self.add_gap("superseded_target_unavailable", ref=ref_of(target))
+                elif prior["category"] == "supersedes":
+                    queue.append((target, depth + 1))
+                elif prior["category"] in ("decision", "reason"):
+                    origins.add((prior["category"], target))
 
-    @staticmethod
-    def _is_conjectural_intermediate(obs):
-        """Decision-record convention: non-stated `[reason]` or `#hunch` intermediates are conjectural."""
+        if len(origins) > 1:
+            self.add_gap("ambiguous_record_role", ref=obs["ref"])
+        role = next(iter(origins)) if len(origins) == 1 else ("supersedes", key)
+        self.role_cache[key] = role
+        return role
+
+    def _is_decision_record(self, obs):
+        return self._record_role(obs)[0] == "decision"
+
+    def _is_conjectural_intermediate(self, obs):
+        role, _ = self._record_role(obs)
         return obs["provenance"] == "hunch" or (
-            obs["category"] == "reason" and obs["provenance"] != "stated"
+            role in ("reason", "decision") and obs["provenance"] != "stated"
         )
 
     def _hop_summary(self, obs, relation=None):
@@ -1389,6 +1448,9 @@ class Inspector:
             "author": obs["author"],
             "excerpt": obs["excerpt"],
         }
+        role, original = self._record_role(obs)
+        if role == "reason" and original != obs["key"]:
+            hop["original_reason"] = ref_of(original)
         if relation is not None:
             hop["relation"] = relation
         if obs["sources"]:
@@ -1409,8 +1471,8 @@ class Inspector:
           - Requires a genuine downstream path (`hops >= 1`).
           - Recognizes both `[decision]` lines and active `[supersedes]` corrections
             of a `[decision]` record.
-          - Keeps paths passing through conjectural intermediates (non-stated `[reason]`
-            or `#hunch`) separate from established support so conjecture never inflates
+          - Keeps paths passing through conjectural intermediates (non-stated reasons
+            or decisions, or any `#hunch`) separate from established support so conjecture never inflates
             established decision counts or hides provenance.
           - Charges every attempted unvisited neighbor resolution against visit budgets
             before issuing reads.
@@ -1424,15 +1486,17 @@ class Inspector:
             self.add_gap("max_total_visits_reached", ref=start_obs["ref"])
             return [], []
 
+        start_role, _ = self._record_role(start_obs)
         start_can_inherit = (
-            start_obs["category"] == "supersedes" and self._has_started_on_as_of(start_obs)
+            start_obs["category"] == "supersedes" and start_role != "reason"
+            and self._has_started_on_as_of(start_obs)
         )
         start_path = [self._hop_summary(start_obs)]
-        # State key is (node_key, is_conjectural) so a shorter conjectural path cannot
-        # shadow an established path to the same decision.
-        queue = deque([(start_obs, 0, start_path, start_can_inherit, False)])
-        visited_depth = {(start_key, False): 0}
-        path_keys = {(start_key, False): (start_key,)}
+        # Track the strength reaching a decision separately from the strength it
+        # passes on. A shorter conjectural path must not hide an established one.
+        start_conj = self._is_conjectural_intermediate(start_obs)
+        queue = deque([(start_obs, 0, start_path, start_can_inherit, start_conj)])
+        path_keys = {(start_key, start_conj): (start_key,)}
         multi_path_states = set()
         inspected_here = 1
         self.total_visits += 1
@@ -1468,67 +1532,29 @@ class Inspector:
                         "path": path,
                     }
 
-            raw_neighbors = self._downstream_neighbor_keys(current, is_start_chain)
-            if depth >= max_depth:
-                # Record alternate acyclic paths to already-visited nodes at the boundary
-                # and detect unvisited neighbors without reading any new dependent notes.
-                has_more = False
-                for rel, nxt_key in raw_neighbors:
-                    cached = self.get_cached_obs(nxt_key)
-                    if cached is not None:
-                        known_dec = self._cached_is_decision(cached)
-                        if rel == "reason_for" and known_dec is False:
-                            continue
-                        if known_dec is not None:
-                            step_conj = is_conjectural or (
-                                not known_dec
-                                and self._is_conjectural_intermediate(cached)
-                            )
-                            nxt_state = (nxt_key, step_conj)
-                            if nxt_state in visited_depth:
-                                if nxt_key not in path_keys[cur_state]:
-                                    multi_path_states.add(nxt_state)
-                                continue
-                        elif (nxt_key, is_conjectural) in visited_depth:
-                            if nxt_key not in path_keys[cur_state]:
-                                multi_path_states.add((nxt_key, is_conjectural))
-                            continue
-                        if not (is_start_chain and rel == "supersedes") and not self._is_active_on_as_of(cached):
-                            continue
-                        has_more = True
-                    else:
-                        if (nxt_key, is_conjectural) in visited_depth:
-                            if nxt_key not in path_keys[cur_state]:
-                                multi_path_states.add((nxt_key, is_conjectural))
-                            continue
-                        has_more = True
-                if has_more:
-                    self.add_gap(
-                        "max_depth_reached",
-                        ref=start_obs["ref"],
-                        detail=f"stopped at depth {max_depth} from {current['ref']}",
-                    )
-                continue
-
-            for relation, nxt_key in raw_neighbors:
+            onward_conj = is_conjectural or self._is_conjectural_intermediate(current)
+            for relation, nxt_key in self._downstream_neighbor_keys(current, is_start_chain):
+                # Never revisit a node on this path, even if its support strength changed.
+                if nxt_key in path_keys[cur_state]:
+                    continue
+                nxt_state = (nxt_key, onward_conj)
                 cached = self.get_cached_obs(nxt_key)
-                if cached is not None:
-                    known_dec = self._cached_is_decision(cached)
-                    if relation == "reason_for" and known_dec is False:
-                        continue
-                    if known_dec is not None:
-                        step_conj = is_conjectural or (
-                            not known_dec
-                            and self._is_conjectural_intermediate(cached)
-                        )
-                        nxt_state = (nxt_key, step_conj)
-                        if nxt_state in visited_depth:
-                            if nxt_key not in path_keys[cur_state]:
-                                multi_path_states.add(nxt_state)
+                if relation == "reason_for" and cached is not None:
+                    # Avoid extra role-resolution reads at a depth or visit boundary.
+                    if cached["category"] != "supersedes" or nxt_key in self.role_cache:
+                        if not self._is_decision_record(cached):
                             continue
-                elif (nxt_key, is_conjectural) in visited_depth:
-                    if nxt_key not in path_keys[cur_state]:
-                        multi_path_states.add((nxt_key, is_conjectural))
+                if nxt_state in path_keys:
+                    multi_path_states.add(nxt_state)
+                    continue
+                next_is_start_chain = is_start_chain and relation == "supersedes"
+                if depth >= max_depth:
+                    if cached is None or next_is_start_chain or self._is_active_on_as_of(cached):
+                        self.add_gap(
+                            "max_depth_reached",
+                            ref=start_obs["ref"],
+                            detail=f"stopped at depth {max_depth} from {current['ref']}",
+                        )
                     continue
 
                 # Charge every attempted unvisited state resolution against visit budgets
@@ -1552,29 +1578,17 @@ class Inspector:
                     self.add_gap(gap_kind, ref=ref_of(nxt_key))
                     continue
 
-                is_dec = self._is_decision_record(nxt)
-                if relation == "reason_for" and not is_dec:
+                if relation == "reason_for" and not self._is_decision_record(nxt):
                     continue
 
-                next_is_start_chain = is_start_chain and relation == "supersedes"
                 if next_is_start_chain and nxt["category"] == "supersedes" and not self._has_started_on_as_of(nxt):
                     continue
                 if not next_is_start_chain and not self._is_active_on_as_of(nxt):
                     continue
 
-                step_conj = is_conjectural or (
-                    not is_dec and self._is_conjectural_intermediate(nxt)
-                )
-                nxt_state = (nxt_key, step_conj)
-                if nxt_state in visited_depth:
-                    if nxt_key not in path_keys[cur_state]:
-                        multi_path_states.add(nxt_state)
-                    continue
-
-                visited_depth[nxt_state] = depth + 1
                 path_keys[nxt_state] = path_keys[cur_state] + (nxt_key,)
                 nxt_path = path + [self._hop_summary(nxt, relation=relation)]
-                queue.append((nxt, depth + 1, nxt_path, next_is_start_chain, step_conj))
+                queue.append((nxt, depth + 1, nxt_path, next_is_start_chain, onward_conj))
 
         def finalize(mapping, is_conj):
             out = []
@@ -1616,7 +1630,10 @@ class Inspector:
             if bucket is None:
                 continue
             decisions, conjectural_decisions = self.find_downstream_decisions(obs)
-            shortest_hops = decisions[0]["hops"] if decisions else None
+            shortest_hops = min(
+                (group[0]["hops"] for group in (decisions, conjectural_decisions) if group),
+                default=None,
+            )
             entry = {
                 "status": bucket,
                 "ref": obs["ref"],
@@ -1843,7 +1860,8 @@ def format_path(path):
         prov = hop.get("provenance") or "unlabeled"
         actor = (hop.get("author") or {}).get("actor")
         who = f" by {actor}" if actor else ""
-        parts.append(f"{prefix}[{hop['category']} #{prov}{who}] {hop['ref']}")
+        original = f" (corrects {hop['original_reason']})" if "original_reason" in hop else ""
+        parts.append(f"{prefix}[{hop['category']} #{prov}{who}] {hop['ref']}{original}")
     return " ".join(parts)
 
 

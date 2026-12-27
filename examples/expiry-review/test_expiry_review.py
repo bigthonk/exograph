@@ -807,7 +807,11 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
             "- [assumption] @effective[2026-01-01,2026-04-01) Solo vendor quote "
             "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
         )
-        self.write_note("team/shipping", "solo.md", "# Solo Quote\n\n## Observations\n" + solo + "\n")
+        self.write_note(
+            "team/shipping", "solo.md",
+            "# Solo Quote\n\n- [x] Recorded\n~~~md\n- [fact] Example only\n~~~\n\n## Observations\n"
+            + solo + "\n",
+        )
 
         multi_1 = (
             "- [assumption] @effective[2026-01-01,2026-04-01) Multi line one "
@@ -1213,6 +1217,73 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
         )
         self.assertTrue(leap_rep["complete"])
         self.assertEqual(leap_rep["summary"]["candidates_inspected"], 0)
+
+    def test_review_discovery_includes_unicode_spaces_and_stripped_metadata(self):
+        lines = [
+            f"- [fact] Check rate; review{sep}by 2026-04-01 #stated (2026-01-01)"
+            for sep in ("\u00a0", "\u2003", " [[Memo]] ")
+        ]
+        self.write_note("org", "rates.md", "# Rates\n" + "\n".join(lines) + "\n")
+        self.sync()
+        report = self.run_cli("--vault", "org", "--as-of", "2026-03-25")
+        self.assertEqual({e["line_id"] for e in report["approaching_review"]}, set(map(lid, lines)))
+
+    def test_conjectural_start_cycle_and_shortest_hop_order(self):
+        decision = "- [decision] Ship by van; review-by: 2026-04-01 #stated (2026-01-01)"
+        base = "- [assumption] Temporary rate; review-by: 2026-04-01 #stated (2026-01-01)"
+        reason = (
+            f"- [reason] Perhaps [[A#^{lid(base)}]] explains [[D#^{lid(decision)}]] "
+            "review-by: 2026-04-01 #hunch (2026-01-02)"
+        )
+        for title, line in (("D", decision), ("A", base), ("Z", reason)):
+            self.write_note("org", title.lower() + ".md", f"# {title}\n{line}\n")
+        self.sync()
+        report = self.run_cli("--vault", "org", "--as-of", "2026-03-25")
+        entries = report["approaching_review"]
+        by_note = {e["note"]: e for e in entries}
+        with self.subTest("no self-dependency via a hunch"):
+            self.assertEqual(by_note["d.md"]["conjectural_decisions"], [])
+            self.assertEqual(by_note["d.md"]["decisions"], [])
+        with self.subTest("starting reason"):
+            self.assertEqual(by_note["z.md"]["decision_count"], 0)
+            self.assertEqual(by_note["z.md"]["conjectural_decisions"][0]["line_id"], lid(decision))
+        with self.subTest("shortest conjectural paths first"):
+            self.assertEqual([(e["note"], e["shortest_hops"]) for e in entries],
+                             [("z.md", 1), ("a.md", 2), ("d.md", None)])
+
+    def test_decision_provenance_affects_only_onward_support(self):
+        base = "- [assumption] Rate; review-by: 2026-04-01 #stated (2026-01-01)"
+        lines = [base]
+        for tag in ("hunch", "inferred"):
+            first = f"- [decision] Ship via {tag} [[Routes#^{lid(base)}]] #{tag} (2026-01-02)"
+            second = f"- [decision] Reserve van [[Routes#^{lid(first)}]] #stated (2026-01-03)"
+            lines.extend([first, second])
+        self.write_note("org", "routes.md", "# Routes\n" + "\n".join(lines) + "\n")
+        self.sync()
+        entry = self.run_cli("--vault", "org", "--as-of", "2026-03-25")["approaching_review"][0]
+        self.assertEqual({d["line_id"] for d in entry["decisions"]}, set(map(lid, lines[1::2])))
+        self.assertEqual({d["line_id"] for d in entry["conjectural_decisions"]}, set(map(lid, lines[2::2])))
+
+    def test_corrected_reason_keeps_original_decision_and_current_provenance(self):
+        base = "- [assumption] Discount; review-by: 2026-04-01 #stated (2026-01-01)"
+        self.write_note("org", "rate.md", f"# Rate\n{base}\n")
+        lines = []
+        for tag in ("stated", "inferred"):
+            decision = f"- [decision] Route {tag} #stated (2026-01-01)"
+            reason = f"- [reason] Original motive [[Routes#^{lid(decision)}]] #stated (2026-01-02)"
+            correction = f"- [supersedes] Updated [[Routes#^{lid(reason)}]] #stated (2026-02-01)"
+            latest = f"- [supersedes] Use [[Rate]] instead [[Routes#^{lid(correction)}]] #{tag} (2026-03-01)"
+            lines.extend([decision, reason, correction, latest])
+        self.write_note("org", "routes.md", "# Routes\n" + "\n".join(lines) + "\n")
+        self.sync()
+        entry = self.run_cli("--vault", "org", "--as-of", "2026-03-25")["approaching_review"][0]
+        for offset, group in ((0, "decisions"), (4, "conjectural_decisions")):
+            with self.subTest(group=group):
+                self.assertEqual([d["line_id"] for d in entry[group]], [lid(lines[offset])])
+                path = entry[group][0]["path"]
+                self.assertEqual(path[1]["line_id"], lid(lines[offset + 3]))
+                self.assertEqual(path[1]["original_reason"], f"org:routes.md#^{lid(lines[offset + 1])}")
+                self.assertEqual(path[-1]["relation"], "reason_for")
 
     def test_corrected_decision_retains_decision_role_and_conjectural_reasons_stay_separate(self):
         self.write_note("team/shipping", "sources/s.md", "# S\nm1 Rate A.\nm2 Rate B.\n")
@@ -1766,6 +1837,18 @@ class IncompleteAndFailureModeUnitTests(unittest.TestCase):
         self.assertIn("note_line_id_mismatch", [g["reason"] for g in report["coverage"]["gaps"]])
         self.assertEqual(report["approaching_review"][0]["decision_count"], 0)
 
+        def omit_fact(tool, **args):
+            ok, body = fake_call(tool, **args)
+            if tool == "read" and args["note"] == "n.md":
+                body["lines"].pop()
+            return ok, body
+
+        client.call.side_effect = omit_fact
+        report = expiry_review.Inspector(client, self._config()).build_report()
+        self.assertFalse(report["complete"])
+        self.assertIn("note_obs_missing", [g["reason"] for g in report["coverage"]["gaps"]])
+        self.assertEqual(report["approaching_review"][0]["decision_count"], 0)
+
     def test_reduced_links_vaults_fails_closed(self):
         a_line = "- [assumption] @effective[2026-01-01,2026-04-01) Org rate #stated (2026-01-01)"
         a_id = lid(a_line)
@@ -2089,6 +2172,73 @@ class IncompleteAndFailureModeUnitTests(unittest.TestCase):
         with self.assertRaises(expiry_review.Unavailable) as ctx:
             expiry_review.Inspector(c_links, self._config()).build_report()
         self.assertEqual(ctx.exception.code, "links_malformed")
+
+    def test_malformed_search_hits_fail_closed(self):
+        for hit in ({}, None, {"loc": []}, {"loc": {"vault": "org", "note": 1}},
+                    {"loc": {"vault": "org", "note": "n.md", "checksum": "abc", "line_id": []}}):
+            with self.subTest(hit=hit):
+                client = Mock(chain=["person:alice"])
+
+                def fake_call(tool, **args):
+                    if tool == "status":
+                        return True, {"server": {"chain": ["person:alice"], "vaults": ["org"]},
+                                      "vault": {"skipped": {"unreadable": 0, "oversize": 0}}}
+                    self.assertEqual(tool, "search")
+                    return True, {"vaults": ["org"], "more": False, "hits": [hit]}
+
+                client.call.side_effect = fake_call
+                with self.assertRaises(expiry_review.Unavailable) as ctx:
+                    expiry_review.Inspector(client, self._config()).build_report()
+                self.assertEqual(ctx.exception.code, "search_malformed")
+
+    def test_source_metadata_cannot_leak_locations_in_serialized_report(self):
+        line = "- [assumption] Rate; review-by: 2026-04-01 #stated (2026-01-01)"
+        loc = {"vault": "org", "note": "a.md", "checksum": "sha256:" + "a" * 64, "lines": [1, 1]}
+        obs_loc = dict(loc, line_id=lid(line))
+        private = {"vault": "team/private", "note": "confidential.md"}
+
+        def fake_call(tool, **args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:alice"], "vaults": ["org"]},
+                              "vault": {"skipped": {"unreadable": 0, "oversize": 0}}}
+            if tool == "search":
+                return True, {"vaults": ["org"], "more": False, "hits": [{"loc": obs_loc}]}
+            if tool == "links":
+                return True, {"vaults": ["org"], "more": False, "edges": []}
+            self.assertEqual(tool, "read")
+            return True, {"vaults": ["org"], "loc": loc, "text": line, "truncated": False,
+                          "lines": [{"loc": obs_loc, "category": "assumption", "sources": [source]}]}
+
+        with patch.object(expiry_review, "ReadOnlyClient") as factory:
+            client = factory.return_value.__enter__.return_value
+            client.chain = ["person:alice"]
+            client.call.side_effect = fake_call
+            for source in ({"target": "S", "resolved": True, "loc": private},
+                           {"target": "S", "resolved": True, "at": private}):
+                with self.subTest(source=source):
+                    report = expiry_review.run_review(self._config())
+                    serialized = json.dumps(report)
+                    self.assertNotIn("team/private", serialized)
+                    self.assertNotIn("confidential.md", serialized)
+                    self.assertEqual(report["status"], "unavailable")
+
+    def test_edges_must_match_subject_direction_kind_and_depth(self):
+        loc = {"vault": "org", "note": "a.md", "line_id": "a" * 12, "checksum": "sha256:" + "a" * 64}
+        other = dict(loc, note="d.md", line_id="d" * 12)
+        edge = {"kind": "relation", "name": "mentions", "from": other, "to": loc, "depth": 1}
+        for direction, changes in (
+            ("in", {"to": dict(loc, note="b.md")}), ("in", {"to": dict(loc, line_id="b" * 12)}),
+            ("out", {}), ("in", {"kind": "evidence"}), ("in", {"depth": 2}),
+            ("in", {"depth": True}), ("in", {"name": None}),
+        ):
+            with self.subTest(direction=direction, changes=changes):
+                client = Mock()
+                client.call.return_value = True, {"vaults": ["org"], "more": False, "edges": [edge | changes]}
+                inspector = expiry_review.Inspector(client, self._config())
+                inspector.readable_vaults = ["org"]
+                with self.assertRaises(expiry_review.Unavailable) as ctx:
+                    inspector.get_line_links(expiry_review.key_of(loc), direction)
+                self.assertEqual(ctx.exception.code, "links_malformed")
 
     def test_read_only_client_refuses_note_append(self):
         client = expiry_review.ReadOnlyClient.__new__(expiry_review.ReadOnlyClient)

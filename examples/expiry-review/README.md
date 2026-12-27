@@ -120,10 +120,11 @@ by unique downstream decisions (`by_decision`):
   evidence path (breadth-first search with deterministic tie-breaking, carrying
   each hop's `provenance` and `author`) and setting `has_alternate_paths` when
   another distinct acyclic path also reaches a node along that shortest path.
-  Paths that pass through conjectural intermediates (a non-stated `[reason]` or
-  `#hunch` intermediate, per [CONVENTION.md](../decision-record/CONVENTION.md))
-  are kept separate under `conjectural_decisions` / `conjectural` so guesses
-  never inflate established decision counts. An expiring decision does not
+  A path is conjectural if it starts from or passes through a `#hunch`, a
+  non-stated reason, or a non-stated decision. A decision's own provenance
+  affects the support it passes on to later decisions. Conjectural-only paths
+  appear under `conjectural_decisions` / `conjectural` and participate in the
+  shortest-hop tie-breaker. An expiring decision does not
   count itself as a downstream dependency (`is_decision: true` marks it
   separately). Decisions and non-extension intermediates that are already ended
   (`valid.to <= as_of`) or not yet active (`valid.from > as_of`) are excluded.
@@ -145,6 +146,10 @@ by unique downstream decisions (`by_decision`):
   unreplaced observation and passed full read verification. `contradicts` edges
   and sibling observations sharing a `sources/` document are never treated as
   downstream support.
+- **Corrected reasons** retain the original reason's decision pointer and use
+  the correction's provenance. The path shows the correction and links the
+  original line in `original_reason`. If several original decisions or reasons
+  compete for the same correction, coverage reports `ambiguous_record_role`.
 
 ## Access boundaries and missing data vs. negative results
 
@@ -156,6 +161,9 @@ by unique downstream decisions (`by_decision`):
   narrows or an unreadable vault is named mid-run. Requesting a `--vault`
   outside the caller's readable vaults returns `status: "unavailable"`
   (`complete: false`, exit `1`) without revealing whether that vault exists.
+  The report rejects malformed citations, search locations and one-hop
+  relations. Missing observation metadata produces a `note_obs_missing` gap
+  and prevents whole-note attribution.
 - **Negative result vs. missing data:**
   - Exit code `0` (`status: "complete"`, `complete: true`): `status` was healthy
     with zero skipped files, all searches and reads finished without cuts or
@@ -170,6 +178,9 @@ by unique downstream decisions (`by_decision`):
 
 ## Limitations
 
+- **Evidence review** remains a human step. Established paths reflect recorded
+  provenance. Open the cited words to check whether they support the reason,
+  as described in the [decision record convention](../decision-record/CONVENTION.md).
 - **Explicit syntax only:** free-form prose deadlines without `@effective[from,to)`
   or `review-by` / `review_by` / `review by <date>` are not parsed. Ordinary
   prose such as `"review by Alice"` and dates inside `src:[[...]]` titles are
