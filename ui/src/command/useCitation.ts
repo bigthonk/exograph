@@ -82,13 +82,39 @@ export function useCitation(query: string, close: () => void): Command[] | null 
       })),
     ];
 
-  const { vault, note } = result.found;
+  const repeated = 'occurrences' in result;
+  const { vault, note } = repeated ? result.scope : result.found;
+  const address = vault + ' · ' + note + suffix;
+  const previews: Command[] = [];
+  if (repeated) {
+    const count = result.occurrences.length;
+    previews.push(
+      status(
+        result.incomplete
+          ? 'Could not verify uniqueness within 25 reads. More occurrences may follow.'
+          : `${String(count)} occurrences share this line ID. The Inspector link cannot select a specific occurrence.`,
+      ),
+      ...result.occurrences.map(({ number, provenance, preview }, index): Command => ({
+        ...status('Occurrence ' + String(index + 1)),
+        id: 'citation.line.' + String(number),
+        subtitle: address + ' · ' + provenance,
+        preview,
+      })),
+    );
+    if (result.incomplete) return [...previews, ...chooseAgain];
+  }
+  const line = repeated ? undefined : citation.line;
   return [
+    ...previews,
     {
       id: 'citation.open',
-      title: citation.line ? 'Open exact line' : 'Open exact note',
-      subtitle: vault + ' · ' + note + suffix,
-      ...(result.preview ? { preview: result.preview } : {}),
+      title: repeated
+        ? 'Open note without selecting a line'
+        : line
+          ? 'Open exact line'
+          : 'Open exact note',
+      subtitle: repeated ? vault + ' · ' + note : address,
+      ...(!repeated && result.preview ? { preview: result.preview } : {}),
       group: 'Citation',
       wrap: 'whole',
       stayOpen: true,
@@ -99,20 +125,17 @@ export function useCitation(query: string, close: () => void): Command[] | null 
         setAnswer(null);
         void resolveCitation(api, session, citation, signal).then((checked) => {
           if (signal.aborted) return;
-          if (
-            'found' in checked &&
-            checked.found.vault === vault &&
-            checked.found.note === note &&
-            checked.checksum === result.checksum &&
-            checked.preview === result.preview
-          ) {
+          // Compare the entire normalized result, including the checksum and
+          // write provenance in file order, even for a note-only fallback.
+          if (JSON.stringify(checked) === JSON.stringify(result)) {
             close();
-            navigate(inspectHref({ vault, note, line: citation.line }) + '&via=citation');
+            navigate(inspectHref({ vault, note, line }) + '&via=citation');
           } else {
             setAnswer({
               citation,
               signal,
-              result: 'found' in checked ? { message: unavailable } : checked,
+              result:
+                'found' in checked || 'occurrences' in checked ? { message: unavailable } : checked,
             });
           }
         });

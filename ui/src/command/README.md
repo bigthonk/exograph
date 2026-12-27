@@ -3,8 +3,8 @@
 Press Cmd+K (Ctrl+K outside macOS) and paste one reference. Wait for **Open exact
 line** or **Open exact note**, check the vault and path, then press Enter. Escape
 returns focus without leaving the page. After opening, use browser Back to return.
-For a single match with a line ID, the preview shows just the cited line and
-its number. You can open it without waiting for the rest of a long note.
+For a line ID, the palette checks up to 25 pages of the note for other
+occurrences. A unique line still takes one Enter to open.
 
 | Example                                           | What it checks                           |
 | ------------------------------------------------- | ---------------------------------------- |
@@ -28,9 +28,9 @@ This leaves questions like “who wrote README.md” in general search.
    `[supersedes]` observation on each side, even across read spans. These are
    nearby statements and may concern a different topic. Without an ID, the
    preview starts at the first observation if one was read. Looking for a
-   later decision can take extra time on a long note. After 25 reads, **More
-   context may follow** means you can still open the verified citation, but
-   the preview stops before the end of the note.
+   later decision can take extra time on a long note. For a title without
+   a line ID, **More context may follow** means you can open the verified
+   note even though the preview stopped at the read limit.
 3. Choose **Check another note with this name** to compare another result, or
    press Enter on **Open exact line** or **Open exact note** to open this one.
    A fresh read checks access, the match and the note version. If the note
@@ -42,9 +42,31 @@ full vault and path. The server gives paths priority over titles and may report
 duplicates from just one vault. A vault prefix such as `team/quay/` always names
 a vault, even if there is a folder with that name.
 
+## Compare repeated lines in one note
+
+Identical observations can share a line ID, even across separate writes.
+When the ID repeats, use the arrow keys to compare **Occurrence** rows in
+file order. Each shows the vault, path, file line number, nearby text up to
+the next copy, and available write ID, actor, stamp date and provenance.
+**Write ID unavailable** means the read supplied no ID. Neither a date nor a
+shared write ID proves which copy the sender meant.
+
+The Inspector link accepts only the line ID and could select the first copy.
+Enter on a preview does nothing. Choose **Open note without selecting a line**
+to recheck the note and open it without a line ID. In the Inspector, compare
+the line number and write ID under **Technical details**. Ask the sender for
+those details if the context is inconclusive. If the order, provenance or note
+version changes during the recheck, paste the citation again. A later edit
+can still change what the Inspector reads.
+
+If the note continues after 25 reads, the palette shows any occurrences found
+so far and cannot verify uniqueness. It offers no link for that citation.
+Remove the anchor to open the note itself.
+
+## Access and history
+
 The palette reads the current note with your session.
-It opens the cited line even if another line replaced it. Identical lines share
-an ID. The Inspector selects the first. **No exact match** means the title
+It opens a unique line even if another line replaced it. **No exact match** means the title
 differed or the note has no such observation. Files in `sources/` have no
 observation IDs. Omit the anchor to open one. **Could not verify** includes
 unavailable notes, lost access, changed previews, incomplete replies and checks
