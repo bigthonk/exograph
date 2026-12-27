@@ -282,6 +282,107 @@ class Rule(unittest.TestCase):
             self.settle(Vault((["a"], ["w.1"]), {"error": {"code": "refused"}}))
 
 
+class Receipt(unittest.TestCase):
+    """A receiver has the previous acknowledgement and the next request, never its reply."""
+
+    def setUp(self):
+        self.prior = {"vault": run.VAULT, "note": run.LOG, "checksum": SENT["expected_checksum"],
+                      "author": {"actor": "agent:pilot", "id": "0a0a0a0a"}, "write_id": "aaaaaaaaaaaa.1",
+                      "written": [{"line": 5, "line_id": durable.line_id(line("a"))}]}
+        self.notes = {}
+        self.old = self.note(run.LOG, [line("a"), line("ferry")])[-1]
+        ident = self.old["loc"]["line_id"]
+        correction = line("Use berth five [[Log#^%s]]" % ident).replace("[decision]", "[supersedes]")
+        correction = correction.replace("2026-12-01", "2026-12-02")
+        self.new = self.note(run.NEW, [correction])[-1]
+        self.new.update(category="supersedes", valid={"from": "2026-12-02"}, pointers=[
+            {"type": "supersedes", "target": "Log", "line_id": ident, "resolved": True}])
+        self.old["valid"]["to"] = "2026-12-02"
+        self.old["superseded_by"] = [self.new["loc"]]
+        self.notes[run.LOG]["superseded"] = [{"line": 6, "by": [self.new["loc"]]}]
+
+    def note(self, note, rows):
+        text = HEAD + "".join(r + "\n" for r in rows)
+        loc = {"vault": run.VAULT, "note": note, "checksum": durable.checksum(text.encode())}
+        session = "aaaaaaaaaaaa" if note == run.LOG else "bbbbbbbbbbbb"
+        lines = [{"loc": dict(loc, lines=[n, n], line_id=durable.line_id(row)),
+                  "write_id": "%s.%d" % (session, n - 4), "author": self.prior["author"],
+                  "category": "decision", "valid": {"from": "2026-12-01"}}
+                 for n, row in enumerate(rows, 5)]
+        self.notes[note] = {"vaults": [run.VAULT], "loc": loc, "text": text, "truncated": False, "lines": lines}
+        return lines
+
+    def verify(self):
+        return run.receipt(self.notes.get, self.prior, SENT)
+
+    def test_the_two_citations_are_different(self):
+        self.assertEqual(self.verify(), {"delivery": "delivered", "action": "use correction",
+                                         "original": dict(self.old["loc"], write_id="aaaaaaaaaaaa.2"),
+                                         "current": dict(self.new["loc"], write_id="bbbbbbbbbbbb.1")})
+
+    def test_words_author_and_line_id_cannot_identify_the_write(self):
+        for other in ("bbbbbbbbbbbb.2", "aaaaaaaaaaaa.3", None):
+            self.old["write_id"] = other
+            self.assertEqual(self.verify(), {"delivery": "unknown", "action": "withhold"})
+        self.old["write_id"] = "aaaaaaaaaaaa.2"
+        self.notes[run.LOG]["lines"].append(self.old)
+        self.assertEqual(self.verify(), {"delivery": "unknown", "action": "withhold"})
+
+    def test_no_answer_is_not_a_negative_answer(self):
+        self.note(run.LOG, [line("a")])
+        self.assertEqual(self.verify(), {"delivery": "undelivered", "action": "withhold"})
+        full = self.notes[run.LOG]
+        for body in (None, dict(full, truncated=True), dict(full, vaults=[]), dict(full, lines=[]),
+                     dict(full, text=""), dict(full, cut=True)):
+            self.notes[run.LOG] = body
+            self.assertEqual(self.verify(), {"delivery": "unknown", "action": "withhold"})
+
+    def test_both_sides_of_the_handoff_must_match(self):
+        unknown = {"delivery": "unknown", "action": "withhold"}
+        for prior in (None, {}, dict(self.prior, write_id="bbbbbbbbbbbb.1"), dict(self.prior, written=[]),
+                      dict(self.prior, checksum="stale"), dict(self.prior, author={})):
+            self.assertEqual(run.receipt(self.notes.get, prior, SENT), unknown)
+        changed = dict(SENT, observations=[run.observation("different")])
+        self.assertEqual(run.receipt(self.notes.get, self.prior, changed), unknown)
+        self.old["author"] = dict(self.prior["author"], id="0b0b0b0b")
+        self.assertEqual(self.verify(), unknown)
+
+    def test_index_unavailable_at_either_read(self):
+        for answers, delivery in (([run.NotIndexed()], "unknown"),
+                                  ([self.notes[run.LOG], run.NotIndexed()], "delivered")):
+            got = run.receipt(unittest.mock.Mock(side_effect=answers), self.prior, SENT)
+            self.assertEqual((got["delivery"], got["action"]), (delivery, "withhold"))
+            self.assertNotIn("current", got)
+
+    def test_a_missing_or_stale_correction_never_revives_the_old_line(self):
+        held = {"delivery": "delivered", "action": "withhold",
+                "original": dict(self.old["loc"], write_id="aaaaaaaaaaaa.2")}
+        body = self.notes.pop(run.NEW)
+        self.assertEqual(self.verify(), held)
+        for change in ({"pointers": []}, {"pointers": [dict(self.new["pointers"][0], resolved=False)]},
+                       {"loc": dict(self.new["loc"], checksum="stale")}, {"write_id": None},
+                       {"valid": {"from": "2026-12-01", "to": "2026-12-03"}},
+                       {"superseded_by": [self.old["loc"]]}):
+            self.notes[run.NEW] = dict(body, lines=[dict(self.new, **change)])
+            self.assertEqual(self.verify(), held)
+        self.notes[run.NEW] = body
+        self.old["superseded_by"] = [self.new["loc"]] * 2
+        self.assertEqual(self.verify(), held)
+        self.old["superseded_by"] = []
+        self.assertEqual(self.verify(), held)
+        self.old["superseded_by"] = [self.new["loc"]]
+        del self.notes[run.LOG]["superseded"]
+        self.assertEqual(self.verify(), held)
+
+    def test_no_lookup_across_vaults(self):
+        self.new["loc"]["vault"] = run.PRIVATE
+        read = unittest.mock.Mock(side_effect=self.notes.get)
+        result = run.receipt(read, self.prior, SENT)
+        read.assert_called_once_with(run.LOG)
+        self.assertEqual(result["action"], "withhold")
+        self.assertNotIn(run.PRIVATE, json.dumps(result))
+
+
 class Report(unittest.TestCase):
     def test_a_server_that_does_not_work_fails(self):
         with tempfile.TemporaryDirectory() as d:

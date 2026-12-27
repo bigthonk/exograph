@@ -56,6 +56,57 @@ An answer that never came says nothing. Read the note again, then:
 writes, and refuses any other call. To look for your line, know how the server writes it: a
 `superseded` observation is there as `[supersedes]`, for example.
 
+## Did it land, and what holds now?
+
+Use the receipt check **before considering a retry** if someone could have corrected the
+decision. It runs as part of the same command. To isolate the test home and keep a JSON report
+with the portable binary built above, run from the repository root.
+
+```sh
+home=$(mktemp -d)
+env -i PATH="$PATH" HOME="$home" python3 -B eval/interrupted_writes/run.py \
+  --binary rattle/rust/target/release/exograph --out report.json
+rm -r "$home"
+```
+
+The sender keeps the previous successful append answer and the next request on the same
+serial session. The previous answer supplies the author, note, checksum and write number.
+The next call uses that checksum. In the two correction cases the sender closes its pipes
+without reading the reply. After the server exits, Bob appends a `supersedes` observation
+pointing at the old decision. A fresh session then calls `receipt` with only scoped detailed
+reads and the sender's two records. It never calls `note_append` or falls back to `reconcile`.
+Only the evaluation reads the vault files to check the result.
+
+| Part | Delivery | Action | Copies before correction, after recovery, after rebuild |
+|---|---|---|---|
+| Lost reply, same-note correction | delivered | use correction | 1, 1, 1 |
+| Lost reply, cross-note correction | delivered | use correction | 1, 1, 1 |
+| Request never forwarded | undelivered | withhold | 0, 0, 0 |
+| Lost reply, reader lost access | unknown | withhold | 1, 1, 1 |
+
+In `report.json`, each of these parts has `copies` and a `receipt` from the rebuilt index.
+The evaluation checks both reads against the files. Counts come from the fixture, even
+when Bob has lost team access and receives neither citation.
+
+- **Delivery.** Look at `original`. It names the next write ID in the same session
+  ([contract §5.2](../../docs/CONTRACT.md#52-write-log)), with the exact author and
+  rendered observation immediately after the verified pre-send note. A same-note correction
+  changes the checksum in this citation. A missing note, incomplete read or lookalike write
+  leaves delivery unknown. Only a complete, unchanged note proves non-delivery in this
+  stopped-writer, append-only test.
+- **Action.** Use only `current`. The original's `superseded_by` and the note's
+  `superseded` must agree on one location. The reader checks the vault, note, checksum,
+  line number and line ID against the detailed read, then checks the resolved pointer back
+  to the original and the validity dates. Missing or conflicting evidence withholds action
+  even when delivery is certain. Never replay a delivered decision.
+
+This checks one immediate correction effective 2026-12-02, in Log or Night in the team vault.
+It assumes a trusted handoff, no intervening call on the sending session, and a quiet root
+during recovery. It does not resolve chains, future changes, manual edits, withdrawals or
+competing corrections. A first write without a preceding acknowledgement lacks this proof.
+Keep the result unknown and ask a person in doubtful cases.
+
+
 ## What happens
 
 A write leaves four things, in this order: the author's record, the entry in the write log, a
