@@ -208,6 +208,64 @@ reader. Keep the output within that audience. Use this view separately from
 links. It cannot authenticate jobs, detect unrecorded copies, establish
 statistical independence or decide which result to adopt.
 
+## If we withdraw one execution, what still supports the decision?
+
+Take a claim and run ID from the execution view above. Check the adopted
+line in the [memory workflow](../memory-workflow/WORKFLOW.md) and supply
+the exact result it relies on. For example, the decision to keep the
+guard relies on a `pass` for `Guard closes`. With the same reader and
+source notes, preview the loss of job-17.
+
+```sh
+python3 examples/source-lineage/withdraw.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:bob --withdraw "Guard closes" job-17 \
+  --decision team/floor choice.md "$ID" pass \
+  --reports team/floor sources/reports.md --runs team/floor sources/runs.md
+```
+
+Repeat `--decision VAULT NOTE LINE_ID RESULT` for each decision to review.
+The JSON follows input order. Repeat `--for`, `--reports` and `--runs` as
+in the execution view. This checks only the decisions and catalogs you
+select. It uses the current reader's `read` and `links` results. It never
+writes a withdrawal or reverses an adoption.
+
+Check `withdrawn.locations` for every visible receipt of that execution.
+For each affected decision, follow `removed_reports[].paths` from the
+decision through each cited report, its copies and the receipt. All
+those paths lose the same execution. For the remaining cited runs in
+that claim, compare the following lists.
+
+- `support` gives distinct executions with the requested result and
+  the withdrawn run's recorded controls. `dissent` gives different
+  results under those same controls. Both can be present.
+- `other_controls` keeps results from different tests or inputs separate.
+  This uses the [checker's ordinary comparison groups](../reproduction-check/README.md).
+  An omitted field matches only another omission.
+- Each original has receipt `locations` and cited `reports` with their
+  paths. Check `agrees_with_run` for a report or intermediate copy that
+  contradicts the runner. Copies never vote.
+
+| Status | Interpretation |
+| --- | --- |
+| no visible support | The decision cited the withdrawn run and no matching original remains in this complete view. |
+| surviving support | At least one matching original remains. Check dissent too. |
+| unaffected | A complete walk found no citation to the withdrawn run. |
+| partial access | Check `unknown` and `problems`. Visible results remain useful, but an empty list is inconclusive. |
+
+In the [writers test](test_receipts.py), the original report, Digest
+and Relay all lose job-17. Adding a cited job-19 gives Alice surviving
+support even with job-18's failure. Bob gets partial access, exactly as
+if the additional receipt were missing.
+
+Partial access gives exit 1. `affected` is `null` when the walk cannot
+establish whether the decision cited the run. An unavailable or
+conflicting selection gives `withdrawn: null` and exit 1. Complete
+reports exit 0, including a complete loss of support. The limits above
+apply, with up to 16,384 path steps per decision in the withdrawal
+report. This preview trusts the supplied result, runner IDs and explicit
+links. It cannot infer intent, prove independence, discover other
+decisions or reconstruct past access. Keep the report with its reader.
+
 ## Verify with the portable binary
 
 With `EXOGRAPH` set as above, the tests also reproduce the fixture and
