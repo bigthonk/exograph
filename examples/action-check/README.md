@@ -104,6 +104,14 @@ note, disagreement between passes, changed access, skipped files anywhere
 in the receiver's readable vaults, and incomplete or refused answers all
 mean `unavailable`. You cannot infer that no correction exists from that result.
 
+The server counts skipped files across all readable vaults. Only the evidence
+reads take a vault argument. Code anchors compare against the indexed head.
+If a checked line has an anchor, a repository reported behind or a
+`sync_error` in either status response makes the check `unavailable`, even
+if the affected repository might be unrelated. A notes-only handoff does
+not depend on repository sync. No check fetches a remote or proves it has
+not changed since the server last checked it.
+
 ## Limits
 
 - Each check accepts at most eight pins. Locally each pin takes a one-line
@@ -146,7 +154,10 @@ put the correction in a different note, compare the result after deleting
 and rebuilding the index, and exercise unrelated edits, expiry and loss of
 access. The hosted tests run a loopback server with separate Alice and Bob
 credentials. A local TLS proxy checks the tools called and simulates a
-redirect and a dropped answer. The tests compare local and hosted results, revoke Bob's token
+redirect and a dropped answer. The tests compare local and hosted results
+after an unrelated edit, on the expiry day and after rebuilding the index
+behind the same proxy. They also check skipped files inside and outside
+Bob's reach, revoke Bob's token
 while his local access still works, and check the configuration, credentials,
 vault files and write logs for changes around each hosted check. The server
 manages its own index and Git metadata.

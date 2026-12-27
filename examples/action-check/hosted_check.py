@@ -66,8 +66,9 @@ def fetch(client, refs, organisation, expect, vault):
         for key in ("vaults", "write_vaults"):
             require(isinstance(server[key], list) and all(isinstance(v, str) for v in server[key]))
         require(vault in server["vaults"])
+        # status has no vault argument. Its counts cover every readable vault.
         require(status["vault"]["skipped"] == {"unreadable": 0, "oversize": 0})
-        return server["vaults"], server["write_vaults"]
+        return (server["vaults"], server["write_vaults"]), status
 
     def read(ref):
         body = call("read", local.arguments(ref))
@@ -85,7 +86,7 @@ def fetch(client, refs, organisation, expect, vault):
                 require(body["drift"] == drift)
         return body
 
-    before = access()
+    before, first = access()
     bodies = [read(ref) for ref in refs]
     current = [body["loc"] for body in bodies]
     for body in bodies:
@@ -95,7 +96,15 @@ def fetch(client, refs, organisation, expect, vault):
     # A second pass also catches links changing while the pinned bytes stay put.
     for ref, body in zip(refs, bodies):
         require(read(ref) == body)
-    require(access() == before)
+    after, last = access()
+    require(after == before)
+    # Drift compares against the indexed head. Repository sync failures can
+    # leave that head stale even when both reads report identical anchors.
+    if any(line["anchors"] for body in bodies for line in body.get("lines", [])):
+        for status in (first, last):
+            require(status["totals"]["behind"] == 0)
+            require(isinstance(status["repos"], list))
+            require(all(isinstance(repo, dict) and "sync_error" not in repo for repo in status["repos"]))
     return bodies
 
 

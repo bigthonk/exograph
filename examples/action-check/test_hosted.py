@@ -1,5 +1,6 @@
 """Run the Juniper handoff across two credential-bound clients."""
 
+from datetime import date
 import http.client
 import ipaddress
 import json
@@ -26,7 +27,7 @@ MISSING = action_check.unavailable()
 
 class Shared(Case):
     def setUp(self):
-        server = LocalRoot(str(BINARY))
+        self.server = server = LocalRoot(str(BINARY))
         self.addCleanup(server.remove)
         env = patch.dict(os.environ, dict(server.env, GIT_CONFIG_NOSYSTEM="1",
                                          GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.test"),
@@ -43,7 +44,7 @@ class Shared(Case):
         self.url = "http://" + endpoint.authority + endpoint.path
         self.writer = Client("writer", endpoint, self.writer_token, 10)
         self.writer.initialize()
-        self.addCleanup(self.writer.close)
+        self.addCleanup(lambda: self.writer.close() if self.writer.session else None)
         first = self.case["sessions"][0]["writes"][0]
         self.note = first["note"]
         self.append(first, first["lines"][0])
@@ -80,17 +81,20 @@ class Shared(Case):
         return json.loads(result.stdout)
 
     def local(self):
-        packet = dict(scope=SCOPE, evidence=self.packet["evidence"])
+        packet = {k: v for k, v in self.packet.items() if k not in ("server", "organisation")}
         return action_check.check(packet, root=self.root, binary=BINARY, actor="agent:codex",
                                   principals=["person:bob"], vault=VAULT, scope=SCOPE)
+
+    def correct_launch(self):
+        correction = self.case["sessions"][-1]["writes"][0]["lines"][0]
+        text = correction["text"].replace("{replaces}", f"[[Juniper launch#^{self.loc['line_id']}]]")
+        return self.append(dict(note="changes.md", title="Changes"), dict(correction, text=text))
 
     def test_current(self):
         self.assertEqual(self.local()["status"], "proceed")
         self.assertEqual(self.hosted(0), self.local())
         self.assertEqual(self.hosted(2, self.writer_token), MISSING)
-        correction = self.case["sessions"][-1]["writes"][0]["lines"][0]
-        text = correction["text"].replace("{replaces}", f"[[Juniper launch#^{self.loc['line_id']}]]")
-        ack = self.append(dict(note="changes.md", title="Changes"), dict(correction, text=text))
+        ack = self.correct_launch()
         self.assertEqual(self.read(self.note)["loc"]["checksum"], self.loc["checksum"])
         result = self.hosted(1)
         self.assertEqual(result, self.local())
@@ -99,6 +103,7 @@ class Shared(Case):
         self.assertNotIn("Friday", json.dumps(result))
 
         self.packet["evidence"].append(dict(self.source, note="sources/missing.md"))
+        self.assertEqual(self.local(), MISSING)
         self.assertEqual(self.hosted(2), MISSING)
         self.packet["evidence"].pop()
         self.case["people"]["bob"]["teams"] = []
@@ -127,7 +132,29 @@ class Shared(Case):
         self.assertEqual(result, self.local())
         self.assertEqual(result["changes"][0]["reasons"], ["drift"])
 
-    def test_tls_and_only_read_calls(self):
+    def test_expiry_and_unrelated_edit(self):
+        unrelated = self.case["sessions"][0]["writes"][0]["lines"][2]
+        self.append(dict(note="spruce.md", title="Spruce"), unrelated)
+        self.assertEqual(self.hosted(0), self.local())
+        self.packet["expires"] = date.today().isoformat()
+        result = self.hosted(1)
+        self.assertEqual(result, self.local())
+        self.assertEqual(result["changes"], [{"reasons": ["handoff_expired"]}])
+
+    def test_skipped_files_count_across_readable_vaults_only(self):
+        for vault, code in (("person/alice", 0), ("org", 2), (VAULT, 2)):
+            with self.subTest(vault=vault):
+                skipped = self.root / "vaults" / vault / "skipped.md"
+                skipped.parent.mkdir(parents=True, exist_ok=True)
+                skipped.symlink_to("absent.md")
+                try:
+                    answer = self.hosted(code)
+                    self.assertEqual(answer, MISSING if code else self.local())
+                finally:
+                    skipped.unlink()
+        self.assertEqual(self.hosted(0), self.local())
+
+    def tls_proxy(self):
         # The smoke proxy opens a persistent upstream connection for each request.
         connection = http.client.HTTPConnection
 
@@ -143,6 +170,24 @@ class Shared(Case):
         self.addCleanup(proxy.server_close)
         self.addCleanup(proxy.shutdown)
         self.packet["server"] = self.url = proxy.url
+        return proxy
+
+    def test_rebuild_keeps_the_pinned_endpoint_and_answer(self):
+        proxy = self.tls_proxy()
+        os.environ["SSL_CERT_FILE"] = self.certificate
+        self.correct_launch()
+        before = self.hosted(1)
+        self.assertEqual(before, self.local())
+        self.writer.close()
+        self.server.process.terminate()
+        self.assertEqual(self.server.process.wait(timeout=45), 0)
+        handoff.rebuild(BINARY, self.root)
+        proxy.upstream = self.server.serve()
+        self.assertEqual(self.hosted(1), before)
+        self.assertEqual(self.local(), before)
+
+    def test_tls_and_only_read_calls(self):
+        proxy = self.tls_proxy()
         self.assertEqual(self.hosted(2), MISSING)  # Untrusted test certificate.
         self.assertFalse(proxy.seen)
         os.environ["SSL_CERT_FILE"] = self.certificate
@@ -182,7 +227,8 @@ class Boundaries(unittest.TestCase):
         self.packet = dict(scope=SCOPE, evidence=[self.ref], server=self.server, organisation="juniper")
         self.access = dict(identity_trust="credential", chain=READER.split(" > "), principal="juniper",
                            vaults=[VAULT], write_vaults=[])
-        self.status = dict(server=self.access, vault=dict(skipped=dict(unreadable=0, oversize=0)))
+        self.status = dict(server=self.access, vault=dict(skipped=dict(unreadable=0, oversize=0)),
+                           totals=dict(behind=0), repos=[])
         client = patch.object(hosted_check, "Session")
         self.client = client.start()
         self.addCleanup(client.stop)
@@ -243,6 +289,17 @@ class Boundaries(unittest.TestCase):
             self.assertEqual(self.check(self.status, bad, bad, self.status), MISSING)
         changed = dict(self.status, server=dict(self.access, vaults=[VAULT, "org"]))
         self.assertEqual(self.check(self.status, self.body, self.body, changed), MISSING)
+
+    def test_stale_code_index_cannot_confirm_an_anchor(self):
+        anchor = dict(anchor="code://github.com/acme/app/a.rs@" + "a" * 40, drift="none",
+                      basis="blob", line=4)
+        anchored = dict(self.body, lines=[dict(self.line, anchors=[anchor])])
+        self.assertEqual(self.check(self.status, anchored, anchored, self.status)["status"], "proceed")
+        for stale in (dict(self.status, totals=dict(behind=1)),
+                      dict(self.status, repos=[dict(repo="github.com/acme/app", sync_error={})])):
+            self.assertEqual(self.check(stale, anchored, anchored, self.status), MISSING)
+            self.assertEqual(self.check(self.status, anchored, anchored, stale), MISSING)
+            self.assertEqual(self.check(stale, self.body, self.body, stale)["status"], "proceed")
 
     def test_revisions_and_replacements(self):
         def replaced(by):
