@@ -86,9 +86,18 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await page.getByRole('link', { name: 'Install Exograph' }).click();
         await details.evaluate(el => { el.open = false; });
         await expect(caption).toBeHidden();
+        // Record before Back so even an instant scroll is observed. A no-op
+        // at the fragment's position doesn't fire scrollend.
+        await page.evaluate(() => {
+          window.lastScrollEnd = scrollY;
+          document.addEventListener('scrollend', () => { window.lastScrollEnd = scrollY; });
+        });
         await page.goBack();
         assert.equal(new URL(page.url()).hash, '#benchmarks');
         await expect(caption).toBeVisible();
+        // A smooth scroll can pass through the caption on its way elsewhere.
+        await page.waitForFunction(() => window.lastScrollEnd === scrollY &&
+          Math.abs(document.querySelector('#benchmarks').getBoundingClientRect().top) < 1);
         await expect(caption).toBeInViewport({ ratio: 1 });
 
         // Moving away with the fragment still selected must work too.
@@ -102,7 +111,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             details: el?.getBoundingClientRect() ?? null,
             caption: el?.querySelector('caption')?.getBoundingClientRect() ?? null,
           };
-        })));
+        }).catch(() => null)));
         throw error;
       }
     });

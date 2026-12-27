@@ -21,9 +21,12 @@ opens. The page scrolls to a newly opened comparison once. An already open
 comparison keeps the browser's usual history behavior and you can scroll away.
 Without JavaScript, open the summary yourself.
 
-On failure, compare the caption rectangle with the viewport and check the fragment,
-scroll position and disclosure state. A missing rectangle (`null`) means the element
-was absent. A rectangle outside the viewport means it was present but off screen.
+The test checks the full caption at the end of the scroll so passing through it
+on the way elsewhere cannot count. On failure, compare the caption rectangle with
+the viewport and check the fragment, scroll position and disclosure state. A missing
+rectangle (`null`) means the element was absent. A rectangle outside the viewport
+means it was present but off screen. If the whole snapshot is `null`, Chromium
+couldn't supply the geometry.
 These checks cover Chromium at the tested sizes and cannot reproduce every timing.
 
 `installer.test.mjs` runs the check that the page gives for the installer. It downloads and
