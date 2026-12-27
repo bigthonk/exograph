@@ -285,7 +285,9 @@ The list covers current `question` and `approval-request` lines with the
 original `Owner` prefix above. A repeated reference adds no work. The
 [assignment rules](#who-took-this-work) apply in the original note. A
 withdrawal can also come from another note in the same team when its exact
-pointer resolves. A grant covers just one vault, path and id. A question
+pointer resolves. Use the inventory for those withdrawals. The single-note
+`assignment.py` reports `incomplete` when it needs a second note to check one.
+A grant covers just one vault, path and id. A question
 leaves the list after a verified transfer. An approval request also needs
 the new assignee's own subsequent approval of that exact assignment. Closing
 the work itself removes either kind.
@@ -298,8 +300,9 @@ no writes and follows no sources. It checks local identity and access with
 teams, then checks each hit against a detailed `read`. Use a quiet, indexed
 root and the append-only convention above. The calls share no snapshot.
 
-Only `complete` with empty `items` (exit 0) means no outstanding handoffs
-under this convention. Exit 1 with `unavailable` means the session or a
+Exit 0 means the scan is `complete`. Check `items` even on success. Only an
+empty list means no outstanding handoffs under this convention.
+Exit 1 with `unavailable` means the session or a
 selected team was unavailable. Exit 1 with `incomplete` withholds the list
 on missing coverage, including a page limit, a cut response, inconsistent
 locations, an ownerless question or a stale grant. Skipped files reported
@@ -354,7 +357,7 @@ still running, and the other ways to leave. The second checks Bob's review and
 an outsider's before and after departure, a fresh approval and an index rebuild.
 The third replays competing claims, replacement, expiry and withdrawn consent
 through a returning assistant in temporary homes. The fourth finds an approval
-on page two, checks a move and a withdrawal across notes, and compares the
+request on page two, checks a move and a withdrawal across notes, and compares the
 member, outsider and capped scans.
 CI does not run these scripts.
 

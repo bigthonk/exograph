@@ -68,6 +68,26 @@ class Inventory(WorkNote):
         self.assertEqual(self.scan("--page-size", "1"), expected)
         self.add(run.BOB, "supersedes", f"Closed [[Yearly#^{request}]]")
         self.assertEqual(self.scan(), {"status": "complete", "items": []})
+        self.assertEqual(self.scan("--allow", run.BOB + "=" + cite(request, release), code=1),
+                         {"status": "incomplete"})
+
+    def test_missing_owner_is_not_a_negative_result(self):
+        self.append("notes/other.md", "question", "Ask person:alice before Friday")
+        self.assertEqual(self.scan(code=1), {"status": "incomplete"})
+
+    def test_competing_claims_stay_visible_even_with_consent(self):
+        with (self.root / "exograph.toml").open("a") as config:
+            config.write('\n[people.cara]\nteams = ["platform"]\n')
+        ref = cite(self.request)
+        first = self.add(run.BOB, "assignment", "Take " + self.request)
+        self.add(run.BOB, "approval", "Approve " + first)
+        second = self.add("person:cara", "assignment", "Take " + self.request)
+        bob = ["--allow", run.BOB + "=" + ref]
+        self.assertEqual(self.scan(*bob)["items"][-1]["status"], "unverified")
+        items = self.scan(*bob, "--allow", "person:cara=" + ref)["items"]
+        self.assertEqual(items[-1], dict(kind="approval-request", status="disputed",
+                                         owner=run.ALICE, work=ref,
+                                         assignments=[cite(first), cite(second)]))
 
     def test_replacement_needs_its_own_approval_even_after_a_move(self):
         ref = cite(self.request)
