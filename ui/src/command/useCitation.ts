@@ -135,7 +135,8 @@ export function useCitation(query: string, close: () => void): Command[] | null 
         return {
           id: 'citation.copy.' + String(number),
           title: 'Copy ' + label,
-          subtitle: feedback + 'Line ' + String(number) + (writeId ? ' · Write ID ' + writeId : ''),
+          subtitle:
+            feedback + 'Line ' + String(number) + ' · Write ID: ' + (writeId || 'unavailable'),
           group: 'Citation',
           wrap: 'whole',
           stayOpen: true,

@@ -427,6 +427,7 @@ describe('palette citations', () => {
     const { client, reads } = repeated();
     const { user, dialog, router } = await paste(wiki, client);
     const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 2/ });
+    expect(copy).toHaveTextContent('Line 5 · Write ID: sample.2');
     const write = vi.spyOn(navigator.clipboard, 'writeText');
     await user.keyboard('{End}{ArrowUp}');
     expect(dialog.getByRole('combobox')).toHaveAttribute('aria-activedescendant', copy.id);
@@ -516,6 +517,7 @@ describe('palette citations', () => {
     writes.length = 0;
     const { user, dialog } = await paste(`org:${loc.note}#^${sharedId}`, client);
     const copy = await dialog.findByRole('option', { name: /Copy citation for occurrence 1/ });
+    expect(copy).toHaveTextContent('Line 2 · Write ID: unavailable');
     const write = vi
       .spyOn(navigator.clipboard, 'writeText')
       .mockRejectedValueOnce(new Error('private detail'));
