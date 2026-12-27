@@ -53,15 +53,20 @@ a tool error or a hosted session is never a reason to switch to local access.
 | JSON `status` | What you can conclude |
 | --- | --- |
 | `matched` | One new observation matches the words, evidence, dates and full author. Verify `line`, `line_id` and `write_id` in the target. Do not repeat it. |
-| `unchanged` | The original revision is still visible. The request could still be in flight. Keep the original checksum and review before deciding what to do. |
+| `unchanged` | The original checksum and all prior line and write IDs still agree. The request could still be in flight. Keep the original checksum and review before deciding what to do. |
 | `unresolved` | Stop for review. This exits 1, with a reason on stderr. Missing data, lost access, unknown attribution, changed history and competing matches cannot establish a result. |
+
+An invalid command line prints usage and exits 2. If capture fails after
+creating a file (for example, the disk filled up), discard that file. Use
+a fresh filename for the next capture. Never treat a failed capture as a
+baseline or send the request after it.
 
 The baseline is created once with mode 0600 outside the root. It stores only
 a count and two digests covering the executable, root and configuration
 paths and filesystem identities, principal, caller and vault scope, author,
 request and ordered prior line and write IDs. Replacing the executable or
 configuration can therefore require manual review. Keep both files private
-and remove them when finished. The digest checks consistency and assumes
+and remove them when finished. The digests check consistency and assume
 trusted local files. The command rechecks local access on every invocation.
 It does not authenticate to a hosted service.
 

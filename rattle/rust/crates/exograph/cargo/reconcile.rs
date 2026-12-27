@@ -14,7 +14,8 @@ use exo_json::{ObjectBuilder, Value, parse_bytes};
 const USAGE: &str = "exograph reconcile-append capture|check FILE [--harness 'NAME VERSION'] --root ROOT --as ID [--for ID]... < request.json
 Use the same single-observation note_append arguments both times, including vault,
 note and expected_checksum. Choose a new private file outside the root.
-Capture before sending. Check after a lost reply. Never retries. See cargo/reconcile.md.";
+Capture before sending. Check after a lost reply. Never retries.
+https://github.com/bigthonk/exograph/blob/main/rattle/rust/crates/exograph/cargo/reconcile.md";
 const ACCESS: &str = "root, caller or authorized target unavailable";
 const PARTIAL: &str = "complete detailed read unavailable";
 const UNKNOWN: &str = "missing or conflicting attribution";
@@ -33,6 +34,10 @@ pub fn run() -> ExitCode {
         Ok(answer) => {
             println!("{answer}");
             ExitCode::SUCCESS
+        }
+        Err(USAGE) => {
+            eprintln!("{USAGE}");
+            ExitCode::from(exo_cli::EXIT_USAGE)
         }
         Err(reason) => {
             println!(r#"{{"status":"unresolved"}}"#);
@@ -146,8 +151,8 @@ fn reconcile(args: &[String]) -> Result<Value> {
             &dir,
             &root.config,
         )
-        .ok_or(ACCESS)?
-        .map_err(|_| ACCESS)?;
+        .ok_or(PARTIAL)?
+        .map_err(|_| "target missing, inaccessible or unreadable")?;
     let loc = &answer["loc"];
     let text = answer["text"].as_str().ok_or(PARTIAL)?;
     let rows = answer["lines"].as_array().ok_or(PARTIAL)?;

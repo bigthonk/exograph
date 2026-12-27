@@ -88,9 +88,21 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 fn run(home: &Home, op: &str, root: &str, who: &[&str], body: &str, expected: &str) -> Value {
+    run_at(home, op, "baseline", root, who, body, expected)
+}
+
+fn run_at(
+    home: &Home,
+    op: &str,
+    file: &str,
+    root: &str,
+    who: &[&str],
+    body: &str,
+    expected: &str,
+) -> Value {
     let before = snapshot(&home.path().join(root));
     let mut child = cmd(home)
-        .args(["reconcile-append", op, "baseline"])
+        .args(["reconcile-append", op, file])
         .args(who)
         .args(["--root", root])
         .stdin(Stdio::piped())
@@ -317,4 +329,58 @@ fn local_stdio_client_keeps_the_original_harness() {
     run(&home, "check", "memory", WHO, &draft, "unresolved");
     let found = run(&home, "check", "memory", &flags, &draft, "matched");
     assert_eq!(found["write_id"], receipt["write_id"]);
+}
+
+#[test]
+fn help_and_bad_usage_do_not_need_a_root() {
+    let home = Home::new();
+    let help = cmd(&home)
+        .args(["reconcile-append", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(
+        String::from_utf8(help.stdout)
+            .unwrap()
+            .contains("capture|check")
+    );
+    let bad = cmd(&home).arg("reconcile-append").output().unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+}
+
+#[test]
+fn person_can_check_but_cannot_store_a_baseline_in_the_root() {
+    let (home, draft) = fixture();
+    let person = ["--as", "person:alice"];
+    run_at(
+        &home,
+        "capture",
+        "memory/before",
+        "memory",
+        &person,
+        &draft,
+        "unresolved",
+    );
+    let oversized = draft.clone() + &" ".repeat(exo_cli::ANSWER_MAX_BYTES + 1 - draft.len());
+    run(
+        &home,
+        "capture",
+        "memory",
+        &person,
+        &oversized,
+        "unresolved",
+    );
+    run(&home, "capture", "memory", &person, &draft, "captured");
+    let out = cmd(&home)
+        .args(["call", "--root", "memory"])
+        .args(person)
+        .args(["note_append", &draft])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let found = run(&home, "check", "memory", &person, &draft, "matched");
+    assert_eq!(
+        found["write_id"],
+        parse_bytes(&out.stdout).unwrap()["write_id"]
+    );
 }
