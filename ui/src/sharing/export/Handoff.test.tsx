@@ -169,6 +169,7 @@ it('reviews a shared omission by keyboard and copies only the remaining qualifie
   review().focus();
   await user.keyboard('{Enter}');
   const first = editor().getByRole('checkbox', { name: /Rehearse/ });
+  expect(screen.getByRole('checkbox', { name: /Rehearse/ })).toBe(first);
   expect(first).toHaveFocus();
   expect(first).toHaveAccessibleName(/Some evidence omitted/);
   expect(copy()).toBeDisabled();
@@ -200,7 +201,23 @@ it('reviews a shared omission by keyboard and copies only the remaining qualifie
   expect(new TextEncoder().encode(await navigator.clipboard.readText())).toEqual(bytes);
 });
 
-it('cancels even an empty edit without changing selections, exclusions or the clipboard', async () => {
+it('cancels an unchanged review and copies the partial label with its remaining reference', async () => {
+  const { user } = await openPair();
+  await user.click(screen.getByRole('checkbox', { name: /Check the volume/ }));
+  await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
+  await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
+  const before = preview();
+  await user.click(review());
+  await user.click(screen.getByRole('button', { name: 'Cancel changes' }));
+  expect(preview()).toBe(before);
+  expect(before).toContain(`Some evidence omitted · [1]\n\n[1] Code · ${ANCHOR}`);
+  expect(before).not.toMatch(/private|会議|page 42|volume|cursor|By /);
+  await user.click(copy());
+  const utf8 = new TextEncoder();
+  expect(utf8.encode(await navigator.clipboard.readText())).toEqual(utf8.encode(before));
+});
+
+it('cancels removal of the last observation without changing selections, exclusions or the clipboard', async () => {
   const { user } = await openPair();
   const write = vi.spyOn(navigator.clipboard, 'writeText');
   await user.click(screen.getByRole('checkbox', { name: /Check the volume/ }));

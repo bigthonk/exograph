@@ -131,7 +131,7 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
       )}
       {draft && preview && (
         <>
-          <fieldset disabled={busy || !!pending} className="flex flex-col gap-2">
+          <fieldset hidden={!!pending} disabled={busy || !!pending} className="flex flex-col gap-2">
             <legend className="mb-2 font-semibold">Include in the copy</legend>
             {draft.claims.map((claim, index) => (
               <label key={index} className="wrap-anywhere">

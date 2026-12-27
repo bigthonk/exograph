@@ -16,7 +16,8 @@ none of those details. To send selected observations as text instead, use the sa
    contribute references. Each selected observation shows how many citations you kept and
    removed. Removing a shared source changes both counts for every observation that cites it.
    An observation with a second citation keeps that reference.
-4. Under **Final handoff**, choose **Review omissions**. Use Tab to move and Space to untick
+4. When a selected observation loses a citation, **Review omissions** appears under
+   **Final handoff**. Choose it, then use Tab to move and Space to untick
    any affected observation whose meaning changed. The text, numbered references and UTF-8
    byte count update with each choice. A line you keep says **Some evidence omitted** if
    another reference remains, or **Evidence omitted · No citation included** if you removed
