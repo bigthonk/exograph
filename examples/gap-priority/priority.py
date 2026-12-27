@@ -10,6 +10,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision-watch"))
 from watch import parse, read_line, readable_vaults, record, ref, relations, require  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import proposal  # noqa: E402
 
 
 class Reader:
@@ -26,6 +28,16 @@ class Reader:
         reply = subprocess.run([*self.command, tool, json.dumps(args)], check=True,
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         return json.loads(reply.stdout)
+
+    def call(self, tool, args):
+        """Use the same one-shot reader for the reproduction checker's page API."""
+        require(tool == "read")
+        try:
+            body = self.must(tool, **args)
+        except subprocess.CalledProcessError:
+            return False, {}, None
+        require(args["vault"] in body["vaults"])
+        return True, body, None
 
 
 class Graph:
@@ -156,7 +168,7 @@ def rank(checks, decisions):
     return dict(coverage="complete", ranked=ordered, choices=choices, resolved=resolved)
 
 
-def inspect(reader, choices, limit):
+def inspect(reader, choices, limit, review=None, budget=None):
     require(1 <= limit <= 64 and 1 <= len(choices) <= 16)
     vault = parse(choices[0][1])[0]
     require(vault in readable_vaults(reader))
@@ -168,8 +180,11 @@ def inspect(reader, choices, limit):
         require(yes.strip() == yes and no.strip() == no and yes and no)
         require(graph.read(key)[0]["category"] == "decision")
         decisions[name] = (int(weight), yes, no, graph.walk(key))
+    result = rank(graph.checks, decisions)
+    if review is not None:
+        result["proposal"] = proposal.propose(reader, vault, result["ranked"], review, budget)
     require(vault in readable_vaults(reader))
-    return rank(graph.checks, decisions), graph.locations
+    return result, graph.locations
 
 
 def main():
@@ -179,19 +194,28 @@ def main():
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="parents", action="append", default=[])
     parser.add_argument("--limit", type=int, default=64)
+    parser.add_argument("--budget", type=int,
+                        help="consider one reviewed inspection from JSON on stdin at this cost cap")
     parser.add_argument("--choice", nargs=4, action="append", required=True,
                         metavar=("PRIORITY", "REF", "ALL_YES", "ANY_NO"))
     args = parser.parse_args()
+    review = None
+    if args.budget is not None:
+        try:
+            review = proposal.mapping(sys.stdin.buffer, args.budget)
+        except (ValueError, OSError, RecursionError):
+            parser.error("expected a nonnegative budget and a review of at most 64 KiB")
     try:
         reader = Reader(args)
-        result, locations = inspect(reader, args.choice, args.limit)
-        require(inspect(reader, args.choice, args.limit) == (result, locations))
+        inputs = reader, args.choice, args.limit, review, args.budget
+        result, locations = inspect(*inputs)
+        require(inspect(*inputs) == (result, locations))
     except (record.Stop, OSError, subprocess.SubprocessError, ValueError, LookupError,
             TypeError, AttributeError, RecursionError):
         print(json.dumps(dict(coverage="incomplete", ranked=None)))
         return 1
     print(json.dumps(result, sort_keys=True, indent=2))
-    return 0
+    return int(review is not None and result["proposal"]["status"] == "incomplete")
 
 
 if __name__ == "__main__":

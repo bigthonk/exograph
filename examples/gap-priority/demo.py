@@ -35,6 +35,9 @@ SAIL = observation("decision", "Sail Birch " + pointer("Checks", SOUTH))
 COPIES = [observation("report", f"Copy {i} " + pointer("Checks", INK)) for i in range(12)]
 PRINT = observation("decision", "Print timetable " + " ".join(pointer("Reports", c) for c in COPIES))
 CHOICES = choice(9, SAIL, "Birch", "neither") + choice(1, PRINT, "print", "print")
+DEPTH = observation("question", "measurable: Does South meet the depth threshold?")
+BERTH = observation("decision", "Choose berth " + pointer("Checks", DEPTH))
+INSPECTION = choice(10, BERTH, "South", "divert") + CHOICES
 
 
 def answer(question, value="yes", day=2):
@@ -55,6 +58,15 @@ def seed(root):
     note(root, "Choices", SAIL, PRINT)
 
 
+def inspection(root):
+    seed(root)
+    note(root, "Checks", SOUTH, INK, DEPTH)
+    note(root, "Choices", SAIL, PRINT, BERTH)
+    sources = root / "vaults/org/sources"
+    sources.mkdir()
+    (sources / "inspection.md").write_bytes((HERE / "eval/inspection.md").read_bytes())
+
+
 def environment(root):
     return {"HOME": str(root), "PATH": os.environ["PATH"]}
 
@@ -64,26 +76,37 @@ def sync(binary, root):
                    stdout=subprocess.DEVNULL, check=True)
 
 
-def run(binary, root, choices=CHOICES, actor="person:reader", *extra):
+def run(binary, root, choices=CHOICES, actor="person:reader", *extra, review=None):
     return subprocess.run(
         [sys.executable, "-IB", HERE / "priority.py", "--binary", binary, "--root", root,
          "--as", actor, *choices, *extra], env=environment(root), timeout=60,
-        capture_output=True, text=True)
+        capture_output=True, text=True, input=review)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--budget", type=int, help="also review a depth inspection at this cost cap")
     args = parser.parse_args()
+    if args.budget is not None and args.budget < 0:
+        parser.error("budget must be nonnegative")
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
-        seed(home)
+        choices, extra, review = CHOICES, [], None
+        checks = [SOUTH, INK, answer(SOUTH)]
+        if args.budget is None:
+            seed(home)
+        else:
+            inspection(home)
+            choices, extra = INSPECTION, ["--budget", str(args.budget)]
+            review = (HERE / "eval/review.json").read_text()
+            checks = [SOUTH, INK, DEPTH, answer(DEPTH)]
         sync(args.binary, home)
-        before = run(args.binary, home)
+        before = run(args.binary, home, choices, "person:reader", *extra, review=review)
         before.check_returncode()
-        note(home, "Checks", SOUTH, INK, answer(SOUTH))
+        note(home, "Checks", *checks)
         sync(args.binary, home)
-        after = run(args.binary, home, CHOICES, "person:pilot")
+        after = run(args.binary, home, choices, "person:pilot", *extra, review=review)
         after.check_returncode()
         print(json.dumps(dict(before=json.loads(before.stdout), after=json.loads(after.stdout)),
                          indent=2))
