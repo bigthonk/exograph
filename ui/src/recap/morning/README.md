@@ -29,10 +29,14 @@ tiles and replay still cover the usual window.
 
 For example, seven reports that the guard was tested trace to four mentions of
 job-17 (pass), one of job-18 (fail) and two unknown origins. Both outcomes stay
-visible. Open a run to inspect its receipt source or follow **Inspect source**
+visible. Open a run to inspect its exact receipt line or follow **Inspect source**
 on an original report. A correction stays visible even with the run closed.
 Choose **Group by receipt** again to return to all changes and **Mark as seen**.
 Opening and closing groups leaves your seen mark and deferrals alone.
+
+**Partial count** means Activity could not supply all the writes or lines.
+Other outcomes may be missing. A readable report in a shortened entry stays
+visible with unknown origin. Retry the reading before drawing conclusions.
 
 - Use the same vault for [reports](../../../../eval/writers/reports.md) at
   `sources/reports.md` and [receipts](../../../../eval/writers/runs.md) at

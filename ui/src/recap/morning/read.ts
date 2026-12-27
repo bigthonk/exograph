@@ -299,7 +299,7 @@ export async function readMorning(
     ),
   );
   const entries = reportsIn(writes, rowOf);
-  for (const { write } of entries) detailed.add(noteKey(write.vault, write.note));
+  for (const { write, cut } of entries) if (!cut) detailed.add(noteKey(write.vault, write.note));
   const replaced = await readReplaced(
     api,
     [...writes, ...carried.map(({ vault, note, line }) => ({ vault, note, lineIds: [line] }))],

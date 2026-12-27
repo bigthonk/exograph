@@ -179,13 +179,15 @@ function Source({
   vault,
   note,
   line,
+  at,
 }: {
   of: string;
   vault: string;
   note: string;
   line?: string;
+  at?: string | undefined;
 }) {
-  const href = inspectHref({ vault, note, ...(line === undefined ? {} : { line }) });
+  const href = inspectHref({ vault, note, line, at });
   return (
     <Link
       className={`${LINK} text-sm`}
@@ -268,17 +270,18 @@ function Write({
   only?: ActivityLine;
 }) {
   const row = reading.rowOf(write);
+  const author = row?.cut || row?.author.cut ? undefined : row?.author;
   const title = reading.titleOf(write) ?? noteName(write.note);
   return (
     <article
-      aria-label={`${write.contributor} wrote to ${title}`}
+      aria-label={`${author?.actor ?? 'An agent'} wrote to ${title}`}
       className="rounded-md border border-line p-3"
     >
       <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
         <time dateTime={new Date(write.at).toISOString()} className="tabular-nums">
           {when(write.at)}
         </time>
-        {row ? <AuthorChip author={row.author} /> : write.contributor}
+        {author ? <AuthorChip author={author} /> : 'Author unavailable'}
         <span className="min-w-0 break-words">
           in <span className="font-medium text-fg">{title}</span>
           {write.on === 'new' ? ', a new note' : ''} ({write.vault})
@@ -322,12 +325,20 @@ function Write({
 
 function Reports({ reading }: { reading: Reading }) {
   const day = currentDay(reading.replaced.written);
+  const partial =
+    reading.window.counts.observations === null ||
+    reading.window.late.some((write) => !write.lineIds.length);
   return (
     <div className="mt-4 flex flex-col gap-3">
       <p className="text-sm text-fg-muted">
         Only reports in this reading, including late arrivals. Each visible run ID counts once per
         claim and vault. Unknown means the evidence could not be verified.
       </p>
+      {partial ? (
+        <p className="text-md text-fg">
+          Activity is incomplete. Other reports and outcomes may be missing.
+        </p>
+      ) : null}
       {reading.reports.claims.map(({ key, vault, name, runs, conflicts, unknown, count }) => {
         function original({ write, line, key }: (typeof unknown)[number]) {
           return (
@@ -343,10 +354,11 @@ function Reports({ reading }: { reading: Reading }) {
               {name} ({vault})
             </h3>
             <p className="mt-1 text-md text-fg">
+              {partial ? 'Partial count · ' : ''}
               {plural(count, 'report')} · {plural(runs.size, 'distinct visible run')} ·{' '}
               {unknown.length} with unknown origin
             </p>
-            {[...runs.values()].map(({ receipt, entries }) => {
+            {[...runs.values()].map(({ receipt: { row: receipt, at }, entries }) => {
               const different = [...new Set(entries.map((e) => e.message.result))].filter(
                 (result) => result !== receipt.result,
               );
@@ -366,7 +378,7 @@ function Reports({ reading }: { reading: Reading }) {
                     </summary>
                     <p className="mt-2 text-sm text-fg-muted">
                       {receipt.test} ·{' '}
-                      <Source of={receipt.run} vault={vault} note="sources/runs.md" />
+                      <Source of={receipt.run} vault={vault} note="sources/runs.md" at={at} />
                     </p>
                     {entries.filter((entry) => !changed.has(entry)).map(original)}
                   </details>

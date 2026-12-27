@@ -335,6 +335,10 @@ describe('reports by receipt', () => {
     await userEvent.click(pass);
     const details = pass.closest('details');
     if (!details) throw new Error('Missing run disclosure');
+    expect(within(details).getByRole('link', { name: 'Inspect source: job-17' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fharbor&note=sources%2Fruns.md&at=2.034e0223',
+    );
     const links = within(details).getAllByRole('link', {
       name: /^Inspect source: \{/,
     });
@@ -376,6 +380,46 @@ describe('reports by receipt', () => {
     await userEvent.click(button('Group by receipt'));
     await userEvent.click(button('Show 3 more: Agent writes'));
     expect(screen.getByText('Guard closes. Job-17 passed.')).toBeVisible();
+  });
+
+  it.each(['author', 'line', 'write'])(
+    'retains dissent but marks a cut %s as partial',
+    async (part) => {
+      const memory = await factory();
+      const last = memory.writes.at(-1);
+      if (!last?.lines[0]) throw new Error('Missing rerun');
+      if (part === 'author') {
+        last.author.cut = true;
+        last.author.actor = 'agent:withheld';
+      } else if (part === 'line') last.lines[0].cut = true;
+      else last.cut = true;
+      visit(memory);
+      await userEvent.click(await find('Group by receipt'));
+      expect(
+        screen.getByText(
+          'Partial count · 7 reports · 1 distinct visible run · 3 with unknown origin',
+        ),
+      ).toBeVisible();
+      expect(screen.getByText('Unknown origin · rerun reported fail')).toBeVisible();
+      expect(document.body.innerHTML).not.toContain('withheld');
+    },
+  );
+
+  it('warns beside the counts when another Activity page is missing', async () => {
+    const memory = await factory();
+    const read = memory.override;
+    memory.override = (route, args) =>
+      route === 'activity'
+        ? { writes: memory.writes.slice(0, 6), more: true }
+        : read?.(route, args);
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(screen.getByText(/Other reports and outcomes may be missing/)).toBeVisible();
+    expect(
+      screen.getByText(
+        'Partial count · 6 reports · 1 distinct visible run · 2 with unknown origin',
+      ),
+    ).toBeVisible();
   });
 
   it('traces a late report to a source message from before the seen mark', async () => {

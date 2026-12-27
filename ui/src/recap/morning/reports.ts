@@ -3,6 +3,7 @@
 import { ApiError, type ApiClient } from '../../api/client';
 import type { ActivityWrite } from '../../api/generated';
 import { inTurn } from '../../briefing/load';
+import { textPlace } from '../../provenance/model';
 import type { WriteChange } from '../window';
 import type { Replaced } from './replaced';
 
@@ -93,19 +94,33 @@ export function reportsIn(
 ) {
   return writes.flatMap((write) => {
     const row = rowOf(write);
-    if (!row || row.cut || row.author.cut) return [];
+    if (!row) return [];
     return row.lines.flatMap((line, index) => {
-      if (line.cut) return [];
+      // Keep a readable outcome even when the row cannot establish its origin.
+      const cut = !!(row.cut || row.author.cut || line.cut);
       const quote = /^(?:- \[[^\]]+\] )?(\{.*\})(?: #stated |$)/.exec(line.text)?.[1];
       const message = quote && report(quote);
       return message
-        ? [{ write, line, message, quote, key: JSON.stringify([write.id, line.line_id, index]) }]
+        ? [
+            {
+              write,
+              line,
+              message,
+              quote,
+              cut,
+              key: JSON.stringify([write.id, line.line_id, index]),
+            },
+          ]
         : [];
     });
   });
 }
 
 type Entry = ReturnType<typeof reportsIn>[number];
+interface SourceRow<T> {
+  row: T;
+  at: string | undefined;
+}
 
 async function source<T>(
   api: Pick<ApiClient, 'call'>,
@@ -114,7 +129,7 @@ async function source<T>(
   heading: string,
   parse: (text: string) => T | undefined,
   signal?: AbortSignal,
-): Promise<T[]> {
+): Promise<SourceRow<T>[]> {
   try {
     const page = await api.call('read', { vault, note, max_lines: 2000 }, signal ? { signal } : {});
     const { loc, text } = page;
@@ -133,12 +148,12 @@ async function source<T>(
     if (loc.checksum !== checksum) return [];
     const [title, ...lines] = text.split(/\r?\n/);
     if (title !== heading) return [];
-    const records: T[] = [];
-    for (const line of lines) {
+    const records: SourceRow<T>[] = [];
+    for (const [i, line] of lines.entries()) {
       if (!line.trim()) continue;
       const value = parse(line);
       if (!value) return [];
-      records.push(value);
+      records.push({ row: value, at: textPlace({ checksum, lines: [i + 2, i + 2] }) });
     }
     return records;
   } catch (error) {
@@ -150,18 +165,19 @@ async function source<T>(
 
 // Build the entire index before following any links. A conflicting ID cannot
 // establish an origin, whichever copy happened to arrive first.
-function index<T extends Report | Receipt>(rows: T[], id: (row: T) => string) {
-  const byId = new Map<string, Map<string, T>>();
-  for (const row of rows) {
+function index<T extends Report | Receipt>(rows: SourceRow<T>[], id: (row: T) => string) {
+  const byId = new Map<string, Map<string, SourceRow<T>>>();
+  for (const source of rows) {
+    const { row } = source;
     const key = JSON.stringify([row.claim, id(row)]);
-    const variants = byId.get(key) ?? new Map<string, T>();
-    variants.set(JSON.stringify(row, Object.keys(row).sort()), row);
+    const variants = byId.get(key) ?? new Map<string, SourceRow<T>>();
+    variants.set(JSON.stringify(row, Object.keys(row).sort()), source);
     byId.set(key, variants);
   }
   return (claim: string, name: string) => byId.get(JSON.stringify([claim, name]));
 }
 
-function resolve(messages: Report[], receipts: Receipt[], records: Replaced) {
+function resolve(messages: SourceRow<Report>[], receipts: SourceRow<Receipt>[], records: Replaced) {
   const parent = index(messages, (row) => row.report);
   const execution = index(receipts, (row) => row.run);
   return ({ write, line, quote, message }: Entry) => {
@@ -182,14 +198,14 @@ function resolve(messages: Report[], receipts: Receipt[], records: Replaced) {
       !/^m[1-9]\d*$/.test(citation.at ?? '')
     )
       return;
-    if (JSON.stringify(messages[Number(citation.at?.slice(1)) - 1]) !== quote) return;
+    if (JSON.stringify(messages[Number(citation.at?.slice(1)) - 1]?.row) !== quote) return;
     const seen = new Set<string>();
     let next: string | undefined = message.report;
     while (next && !seen.has(next)) {
       seen.add(next);
       const variants = parent(message.claim, next);
       if (variants?.size !== 1) return;
-      const row = variants.values().next().value;
+      const row = variants.values().next().value?.row;
       if (row?.run) return execution(message.claim, row.run);
       next = row?.copy_of;
     }
@@ -200,7 +216,7 @@ export interface Claim {
   key: string;
   vault: string;
   name: string;
-  runs: Map<string, { receipt: Receipt; entries: Entry[] }>;
+  runs: Map<string, { receipt: SourceRow<Receipt>; entries: Entry[] }>;
   conflicts: Map<string, string[]>;
   unknown: Entry[];
   count: number;
@@ -213,7 +229,9 @@ export async function readReports(
   budget: number,
   signal?: AbortSignal,
 ) {
-  const vaults = [...new Set(entries.map((entry) => entry.write.vault))].sort();
+  const vaults = [
+    ...new Set(entries.filter((entry) => !entry.cut).map((entry) => entry.write.vault)),
+  ].sort();
   const lookups = new Map<string, ReturnType<typeof resolve>>();
   await inTurn(
     vaults.slice(0, Math.floor(budget / 2)).map((vault) => async () => {
@@ -241,19 +259,19 @@ export async function readReports(
     };
     claims.set(key, claim);
     claim.count++;
-    const variants = lookups.get(vault)?.(entry);
+    const variants = entry.cut ? undefined : lookups.get(vault)?.(entry);
     const receipt = variants?.values().next().value;
     if (!receipt || variants.size !== 1) {
       claim.unknown.push(entry);
-      if (receipt && !claim.conflicts.has(receipt.run))
+      if (receipt && !claim.conflicts.has(receipt.row.run))
         claim.conflicts.set(
-          receipt.run,
-          [...new Set([...variants.values()].map((r) => r.result))].sort(),
+          receipt.row.run,
+          [...new Set([...variants.values()].map((r) => r.row.result))].sort(),
         );
     } else {
-      const group = claim.runs.get(receipt.run) ?? { receipt, entries: [] };
+      const group = claim.runs.get(receipt.row.run) ?? { receipt, entries: [] };
       group.entries.push(entry);
-      claim.runs.set(receipt.run, group);
+      claim.runs.set(receipt.row.run, group);
     }
   }
   return { claims: [...claims.values()], limited: lookups.size < vaults.length };
