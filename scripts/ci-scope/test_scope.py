@@ -67,10 +67,15 @@ class Routing(unittest.TestCase):
             def check(start, end, expected, event="push", ref="refs/heads/main"):
                 self.assertEqual(scope.classify(event, ref, start, end, home), expected)
 
-            check(base, renamed, "full")  # Old name matters too.
-            check(base, head, "full")  # Last commit alone is editorial.
-            check(renamed, head, "editorial")
-            check(head, deleted, "editorial")
+            # A push to main runs everything: a newer push cancels the older main
+            # runs, which may have needed the full route.
+            check(renamed, head, "full")
+            check(head, deleted, "full")
+            # The range logic applies to pull request merges.
+            pr = ("pull_request", "refs/pull/1/merge")
+            check(base, merge(base, renamed), "full", *pr)  # Old name matters too.
+            check(base, merge(base, head), "full", *pr)  # Last commit alone is editorial.
+            check(head, merge(head, deleted), "editorial", *pr)
             check(renamed, merge(renamed, head), "editorial", "pull_request", "refs/pull/1/merge")
             check(renamed, head, "full", "pull_request", "refs/pull/1/merge")
             # A stale event base can hide a change. The merge restores src.rs
@@ -85,7 +90,7 @@ class Routing(unittest.TestCase):
             check(renamed, head, "full", "release")
             check(renamed, head, "full", "push", "refs/tags/v1")
             for missing in ("", "0" * 40, "f" * 40, "HEAD", deleted):
-                check(missing, head, "full")
+                check(missing, merge(renamed, head), "full", "pull_request", "refs/pull/1/merge")
 
 
 class Required(unittest.TestCase):
@@ -98,6 +103,7 @@ class Required(unittest.TestCase):
     def test_workflow_selects_the_required_jobs(self):
         # Workflow edits always take the full route. Pin the other routes too.
         self.assertIn("    uses: ./.github/workflows/web.yml\n", self.jobs["web"])
+
         self.assertIn("    needs: rust\n", self.jobs["demo"])
         self.assertIn("shellcheck -s sh ui/scripts/check-web.sh", self.jobs["checks"])
         self.assertIn("run: ui/scripts/check-web.sh checks\n", self.jobs["checks"])
@@ -119,6 +125,21 @@ class Required(unittest.TestCase):
         }.items():
             self.assertIn("    needs: scope\n", self.jobs[name])
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
+
+    def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
+        ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        block = ci.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(block + chr(10), (
+            "  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && "
+            "github.event_name == 'pull_request' && "
+            "format('pr-{0}', github.event.pull_request.number) || "
+            "github.run_attempt == 1 && github.event_name == 'push' && "
+            "github.ref == 'refs/heads/main' && 'push-main' || "
+            "format('run-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: ${{ github.run_attempt == 1 && "
+            "(github.event_name == 'pull_request' || (github.event_name == 'push' "
+            "&& github.ref == 'refs/heads/main')) }}\n"
+        ))
 
     def test_aggregate_sees_all_jobs_and_exits_nonzero_on_failure(self):
         aggregate = self.jobs["required"]
