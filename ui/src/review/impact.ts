@@ -96,8 +96,7 @@ export function dependents(source: NoteLoc, corrected: string, pages: LinksResul
         !isValidNotePath(from.note) ||
         !isValidNotePath(to.note) ||
         !isValidRevision(from.checksum) ||
-        typeof to.checksum !== 'string' ||
-        !to.checksum ||
+        !isValidRevision(to.checksum) ||
         (from.line_id !== undefined && !isValidLineId(from.line_id)) ||
         (to.line_id !== undefined && !isValidLineId(to.line_id)) ||
         (from.lines !== undefined && !isValidLineSpan(from.lines)) ||
@@ -119,10 +118,6 @@ export function dependents(source: NoteLoc, corrected: string, pages: LinksResul
         if (revisions.has(loc.note) && revisions.get(loc.note) !== loc.checksum)
           return { rows: [], incomplete: true, changed: true };
         revisions.set(loc.note, loc.checksum);
-      }
-      if (!isValidRevision(to.checksum)) {
-        incomplete = true;
-        continue;
       }
       edges.push({ from, to, relation: name, text });
     }

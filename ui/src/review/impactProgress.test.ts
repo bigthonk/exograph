@@ -1,3 +1,4 @@
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ALICE, WRITER } from '../compose/testing';
@@ -18,6 +19,7 @@ import {
   STORAGE_PREFIX,
   summarizeProgress,
   toggleDependentInspected,
+  useImpactProgress,
   type CorrectionScope,
 } from './impactProgress';
 
@@ -74,6 +76,17 @@ afterEach(() => {
 });
 
 describe('impactProgress', () => {
+  it('warns when an individual check cannot fit and leaves it unresolved', () => {
+    const { result } = renderHook(() => useImpactProgress(WRITER, scopeOrg));
+    const oversized = JSON.stringify(['x'.repeat(MAX_STORAGE_BYTES), null]);
+    act(() => result.current.setInspected(oversized, rev1, true));
+    expect(result.current.kept).toBe(false);
+    expect(result.current.inspected).toEqual({});
+    expect(allProgressKeys()).toHaveLength(0);
+    act(() => result.current.setInspected(depA, rev1, true));
+    expect(result.current.kept).toBe(true);
+  });
+
   it('keys progress by project, caller, correction and dependent revision', () => {
     const corrOrg = correctionKey(scopeOrg);
     const corrOtherProject = correctionKey(scopeOtherProject);
@@ -164,6 +177,9 @@ describe('impactProgress', () => {
     const key = dependentStorageKey(ada, corr, depA);
     window.localStorage.setItem(key, '{not json');
     expect(readInspected(ada, corr)).toEqual({});
+    setDependentInspected(ada, corr, depB, rev1, true);
+    expect(window.localStorage.getItem(key)).toBeNull();
+    setDependentInspected(ada, corr, depB, rev1, false);
 
     const badLineIdKey = JSON.stringify(['seats.md', 'Set out 80 chairs']);
     const badSpanKey = JSON.stringify(['seats.md', [0, -1]]);
@@ -283,6 +299,58 @@ describe('impactProgress', () => {
     const unseen = JSON.stringify(['dep-new.md', 'ffffffffffff']);
     setDependentInspected(ada, corr, unseen, rev1, true);
     expect(readInspected(ada, corr)).toEqual({ [unseen]: rev1 });
+  });
+
+  it('clears a mixture of saved and page-only checks even if reads fail during clear', () => {
+    const corr = correctionKey(scopeOrg);
+    for (let i = 0; i < MAX_DEPENDENTS; i++) {
+      const dep = JSON.stringify([`saved-${String(i)}.md`, null]);
+      window.localStorage.setItem(
+        dependentStorageKey(ada, corr, dep),
+        JSON.stringify({ v: 1, t: Date.now(), r: rev1 }),
+      );
+    }
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota exceeded', 'QuotaExceededError');
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    for (let i = 0; i < 10; i++) {
+      setDependentInspected(
+        ada,
+        corr,
+        JSON.stringify([`temporary-${String(i)}.md`, null]),
+        rev1,
+        true,
+      );
+    }
+    const visible = readInspected(ada, corr);
+    expect(Object.keys(visible)).toHaveLength(MAX_DEPENDENTS + 10);
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    clearCorrectionProgress(ada, corr, visible);
+    get.mockRestore();
+    expect(readInspected(ada, corr)).toEqual({});
+    vi.restoreAllMocks();
+    setDependentInspected(ada, corr, depC, rev2, true);
+    resetImpactProgress();
+    expect(readInspected(ada, corr)).toEqual({ [depC]: rev2 });
+  });
+
+  it('unmarks a temporary check that also exists on disk once storage recovers', () => {
+    const corr = correctionKey(scopeOrg);
+    setDependentInspected(ada, corr, depA, rev1, true);
+    const blocked = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    expect(readInspected(ada, corr)).toEqual({});
+    setDependentInspected(ada, corr, depA, rev1, true);
+    blocked.mockRestore();
+    setDependentInspected(ada, corr, depA, rev1, false);
+    resetImpactProgress();
+    expect(readInspected(ada, corr)).toEqual({});
   });
 
   it('bounds persistent storage across dependents, corrections, callers, clock rollbacks and UTF-8 bytes', () => {

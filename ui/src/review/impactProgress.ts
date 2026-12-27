@@ -6,7 +6,7 @@
 // No note text, line text, titles or tokens are stored, and nothing is written
 // to the server.
 
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { Session } from '../api/generated';
 import {
@@ -243,6 +243,7 @@ function remember(store: Map<string, StoredRecord>, key: string, record: StoredR
 function saveMark(key: string, record: StoredRecord) {
   const storage = window.localStorage;
   const entries: Entry[] = [];
+  const corrupt: string[] = [];
   for (let i = 0; i < storage.length; i++) {
     const other = storage.key(i);
     if (!other?.startsWith(STORAGE_PREFIX) || other === key) continue;
@@ -250,12 +251,23 @@ function saveMark(key: string, record: StoredRecord) {
     const value = parseRecord(raw);
     if (value && raw)
       entries.push({ key: other, t: value.t, bytes: utf8Bytes(other) + utf8Bytes(raw) });
+    else if (raw !== null) corrupt.push(other);
+  }
+  // Recover space taken by unreadable records, without deleting a repaired record.
+  for (const victim of corrupt) {
+    if (!parseRecord(storage.getItem(victim))) storage.removeItem(victim);
   }
   const raw = JSON.stringify(record);
   entries.push({ key, t: record.t, bytes: utf8Bytes(key) + utf8Bytes(raw) });
   // Do not evict older checks if the browser refuses the new one.
   storage.setItem(key, raw);
-  prune(entries, key, (victim) => storage.removeItem(victim));
+  try {
+    prune(entries, key, (victim) => storage.removeItem(victim));
+    return true;
+  } catch {
+    // The new check is already persistent even if the browser blocks eviction.
+    return false;
+  }
 }
 
 function readProgress(caller: string, correction: string) {
@@ -270,6 +282,7 @@ function readProgress(caller: string, correction: string) {
       const depKey = key.slice(prefix.length);
       const record = parseRecord(storage.getItem(key));
       if (record && isValidDependentKey(depKey)) items.set(depKey, record.r);
+      else kept = false;
     }
   } catch {
     kept = false;
@@ -292,14 +305,25 @@ export function readInspected(caller: string, correction: string): InspectedMap 
   return readProgress(caller, correction).inspected;
 }
 
-function removeMatching(key: string, expected: StoredRecord) {
+function removeMatching(key: string, expected: StoredRecord, temporary = false) {
+  // During a read outage, temporary checks must not crowd out retries for
+  // persisted checks. Once readable, the same revision can exist in both.
+  let needsRetry = !temporary;
   try {
     const storage = window.localStorage;
-    if (parseRecord(storage.getItem(key))?.r === expected.r) storage.removeItem(key);
+    if (parseRecord(storage.getItem(key))?.r === expected.r) {
+      needsRetry = true;
+      storage.removeItem(key);
+    }
     removals.delete(key);
   } catch {
-    remember(removals, key, expected);
+    if (needsRetry) remember(removals, key, expected);
   }
+}
+
+function forgetMark(key: string, expected: StoredRecord) {
+  const temporary = marks.delete(key);
+  removeMatching(key, expected, temporary);
 }
 
 // Retry only removals for this caller and correction. A newer inspection
@@ -318,25 +342,28 @@ export function setDependentInspected(
   dependentKey: string,
   revision: string,
   inspected: boolean,
-): void {
+): boolean {
   if (!caller || !correction || !isValidDependentKey(dependentKey) || !isValidRevision(revision))
-    return;
+    return false;
   const key = dependentStorageKey(caller, correction, dependentKey);
   const record: StoredRecord = { v: 1, t: nextTimestamp(), r: revision };
-  if (utf8Bytes(key) + utf8Bytes(JSON.stringify(record)) > MAX_STORAGE_BYTES) return;
+  if (inspected && utf8Bytes(key) + utf8Bytes(JSON.stringify(record)) > MAX_STORAGE_BYTES)
+    return false;
   retryRemovals(caller, correction);
-  marks.delete(key);
+  let accepted = true;
   if (inspected) {
     try {
-      saveMark(key, record);
+      accepted = saveMark(key, record);
+      marks.delete(key);
       removals.delete(key);
     } catch {
       remember(marks, key, record);
     }
   } else {
-    removeMatching(key, record);
+    forgetMark(key, record);
   }
   emit();
+  return accepted;
 }
 
 /**
@@ -372,8 +399,7 @@ export function clearCorrectionProgress(
   for (const [dependentKey, revision] of Object.entries(expected)) {
     if (!isValidDependentKey(dependentKey) || !isValidRevision(revision)) continue;
     const key = dependentStorageKey(caller, correction, dependentKey);
-    marks.delete(key);
-    removeMatching(key, { v: 1, t: nextTimestamp(), r: revision });
+    forgetMark(key, { v: 1, t: nextTimestamp(), r: revision });
   }
   emit();
 }
@@ -401,6 +427,7 @@ export function useImpactProgress(
 ): ImpactProgressHandle {
   const caller = callerKey(session);
   const correction = correctionKey(scope);
+  const [rejected, setRejected] = useState(false);
   const snapshot = useSyncExternalStore(
     subscribe,
     useCallback(() => JSON.stringify(readProgress(caller, correction)), [caller, correction]),
@@ -411,15 +438,16 @@ export function useImpactProgress(
   );
   const setInspected = useCallback(
     (dependentKey: string, revision: string, checked: boolean) => {
-      setDependentInspected(caller, correction, dependentKey, revision, checked);
+      setRejected(!setDependentInspected(caller, correction, dependentKey, revision, checked));
     },
     [caller, correction],
   );
   const clear = useCallback(
     (expected: InspectedMap) => {
       clearCorrectionProgress(caller, correction, expected);
+      setRejected(false);
     },
     [caller, correction],
   );
-  return { inspected, kept, setInspected, clear };
+  return { inspected, kept: kept && !rejected, setInspected, clear };
 }

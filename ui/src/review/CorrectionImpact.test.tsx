@@ -432,11 +432,21 @@ it('keeps the first page on a network failure and reports earlier cuts after ret
 
 it('drops earlier rows if a later page names another revision of an intermediate', async () => {
   const { user } = openReview(
-    replies(first, { more: false, edges: [{ ...mention, to: { ...seats, checksum: 'changed' } }] }),
+    replies(first, {
+      more: false,
+      edges: [{ ...mention, to: { ...seats, checksum: `sha256:${'3'.repeat(64)}` } }],
+    }),
   );
   await user.click(await more());
   await screen.findByText(/A note changed/);
   expect(screen.queryByText(/chairs|ticket|No matching links/)).toBeNull();
+});
+
+it('keeps valid rows but reports incomplete coverage for a malformed target checksum', () => {
+  const answer = walk(citation, { ...mention, to: { ...seats, checksum: 'not-a-hash' } });
+  expect(answer.rows).toHaveLength(1);
+  expect(answer.incomplete).toBe(true);
+  expect(answer.changed).toBeUndefined();
 });
 
 it('starts with a fresh first page when a live read sees a new source revision', async () => {
@@ -550,7 +560,7 @@ it('opens a non-observation relation at its line and version', async () => {
 it('can recheck the source after an edit between read and links', async () => {
   const { api, user } = openReview({
     more: false,
-    edges: [{ ...citation, to: { ...capacity, checksum: 'different' } }],
+    edges: [{ ...citation, to: { ...capacity, checksum: `sha256:${'4'.repeat(64)}` } }],
   });
   await screen.findByText(/Incomplete/);
   expect(screen.queryByText(/chairs/)).toBeNull();
