@@ -8,7 +8,7 @@ and checks what is left on disk. No model, no network, no key; a few seconds.
 cargo build --release
 python3 eval/writers/run.py
 python3 eval/writers/run.py --notes 10 --out report.json
-python3 eval/writers/writers_test.py          # checks the evaluation itself, no binary needed
+python3 eval/writers/writers_test.py          # skips the live race unless EXOGRAPH is set
 ```
 
 The last line is `PASS` or `FAIL`, and a failure exits 1. `--binary` takes any binary with

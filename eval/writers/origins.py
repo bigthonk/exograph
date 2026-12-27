@@ -68,8 +68,7 @@ def observe(memory, vault, answer):
             continue
         [source] = obs["sources"]
         [first, last] = obs["loc"]["lines"]
-        if (not 1 <= first == last <= len(text)
-                or obs["loc"] != dict(body["loc"], lines=[first, last], line_id=checks.line_id(text[first - 1]))):
+        if not 1 <= first == last <= len(text):
             raise ValueError("invalid report citation")
         message = next((m for n, m in enumerate(messages, 1)
                         if source == dict(target="Reports", at="m%d" % n, resolved=True)), None)
@@ -102,12 +101,16 @@ LEDGER = {
 }
 
 
-def grade(result, vault):
+def grade(result, vault, text):
     """Exact matches, including each cited location, even if the totals look right."""
     def loc(name, line):
         return dict(vault=vault, note="sources/" + name, lines=[line, line],
                     checksum=checks.checksum((HERE / name).read_bytes()))
 
+    # The race determines line order. Locate each expected quote in the verbatim
+    # note independently of the structured observations used by the join.
+    messages = (HERE / "reports.md").read_text().splitlines()
+    note = dict(vault=vault, note=NOTE, checksum=checks.checksum(text.encode()))
     problems = []
     rows = result["reports"]
     if sorted(r["record"]["report"] for r in rows) != sorted(LEDGER):
@@ -118,7 +121,11 @@ def grade(result, vault):
         if name not in LEDGER:
             continue
         station, line, run, parent, original, outcome = LEDGER[name]
+        prefix = "- [fact] %s #stated (by:%s@" % (messages[line - 1], station)
+        citations = [dict(note, lines=[n, n], line_id=checks.line_id(raw))
+                     for n, raw in enumerate(text.splitlines(), 1) if raw.startswith(prefix)]
         if (row["actor"] != "agent:" + station or row["loc"] != loc("reports.md", line)
+                or citations != [row["observation"]]
                 or record.get("run") != run or record.get("copy_of") != parent
                 or record["result"] != outcome or row["execution"] != original):
             problems.append((name, "wrong attribution, citation, result or execution"))

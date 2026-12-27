@@ -3,8 +3,8 @@
 
     python3 eval/writers/writers_test.py
 
-Python standard library only; no binary is needed. The vault the checks read is written
-here by hand, in the form the contract gives, and then damaged one way at a time.
+Python standard library only. Set EXOGRAPH to a binary to include the live race.
+The offline checks use a synthetic vault damaged one way at a time.
 """
 
 import json
@@ -555,7 +555,7 @@ class Origins(unittest.TestCase):
 
     def test_count_by_author_fails_even_among_resolved_reports(self):
         result = self.observe()
-        self.assertEqual(origins.grade(result, run.VAULT), [])
+        self.assertEqual(origins.grade(result, run.VAULT, self.body["text"]), [])
         self.assertEqual((result["authors"], result["known_authors"]), (7, 5))
         self.assertEqual(result["origins"], ["job-17", "job-18"])
         self.assertEqual(result["unknown"], ["outside", "rumour"])
@@ -570,7 +570,7 @@ class Origins(unittest.TestCase):
         result = self.observe()
         self.assertIn("digest", result["unknown"])
         self.assertIn("relay", result["unknown"])
-        self.assertTrue(origins.grade(result, run.VAULT))
+        self.assertTrue(origins.grade(result, run.VAULT, self.body["text"]))
 
     def test_missing_receipts_are_unknown_even_for_the_report_of_failure(self):
         self.sources["runs.md"] = "not a receipt note"
@@ -578,24 +578,31 @@ class Origins(unittest.TestCase):
         self.assertFalse(result["inputs_complete"])
         self.assertEqual((result["origins"], result["comparisons"]), ([], []))
         self.assertEqual(len(result["unknown"]), 7)
-        self.assertTrue(origins.grade(result, run.VAULT))
+        self.assertTrue(origins.grade(result, run.VAULT, self.body["text"]))
 
     def test_a_report_citing_someone_elses_message(self):
         self.body["lines"][0]["sources"][0]["at"] = "m1"
         with self.assertRaisesRegex(ValueError, "differs"):
             self.observe()
 
+    def test_an_unresolved_or_unexpected_source_is_not_used(self):
+        source = self.body["lines"][0]["sources"][0]
+        for change in (dict(resolved=False), dict(target="sources/reports.md"), dict(at="m0")):
+            with self.subTest(change=change), mock.patch.dict(source, change):
+                with self.assertRaisesRegex(ValueError, "unresolved report citation"):
+                    self.observe()
+
     def test_correct_counts_cannot_hide_wrong_attribution_or_citations(self):
-        for field in ("actor", "loc", "execution"):
+        for field in ("actor", "loc", "execution", "observation"):
             with self.subTest(field=field):
                 result = self.observe()
                 rows = {r["record"]["report"]: r for r in result["reports"]}
                 first, other = rows["bench"], rows["rerun"]
                 first[field], other[field] = other[field], first[field]
-                self.assertTrue(origins.grade(result, run.VAULT))
+                self.assertTrue(origins.grade(result, run.VAULT, self.body["text"]))
         result = self.observe()
         result["comparisons"][0]["outcomes"]["fail"]["job-18"][0]["lines"] = [2, 2]
-        self.assertTrue(origins.grade(result, run.VAULT))
+        self.assertTrue(origins.grade(result, run.VAULT, self.body["text"]))
 
     def test_unexpected_private_access_fails_without_forwarding_the_answer(self):
         with mock.patch.object(self, "call", return_value=(True, {"text": "private"})):

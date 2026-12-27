@@ -4,7 +4,7 @@
     python3 eval/writers/run.py [--binary target/release/exograph] [--notes 3]
                                 [--deadline 60] [--out report.json] [--keep DIR]
 
-Python standard library only. No model, no network, no key. In one new root:
+Python standard library only. No model, no network, no key. One new root and a temporary HOME:
 
 1. `--notes` races, each on a note of its own. Seven processes, each with its own server
    and identity, read the note, meet at a barrier and write on the one checksum. One must
@@ -12,7 +12,8 @@ Python standard library only. No model, no network, no key. In one new root:
 2. The same race with two of the writes made uncertain: one lands and its answer is lost,
    one times out without landing. Each report must survive once, with its own evidence.
 3. Seven writers at once on seven notes: nobody shares a checksum, so all land first time.
-4. All notes are read through a new server, and again after `index/` is deleted and rebuilt.
+4. Bob, a new participant, reads every note through a fresh server before and after the
+   index rebuild. The independence grade checks which executions the reports in step 2 cite.
 5. The control: the writer whose answer was lost reads the note again for its checksum, but
    sends without looking whether its line is there. The checks must find that line twice,
    and nothing else wrong.
@@ -304,8 +305,9 @@ class Evaluation:
         self.part("%d notes read after a restart and after a rebuild" % len(self.notes), problems)
 
     def independence(self, memory, bodies, when, evidence):
-        result = origins.observe(memory, VAULT, bodies[origins.NOTE])
-        problems = origins.grade(result, VAULT)
+        answer = bodies[origins.NOTE]
+        result = origins.observe(memory, VAULT, answer)
+        problems = origins.grade(result, VAULT, answer[1]["text"])
         if evidence and result != evidence[0]:
             problems.append((None, "the evidence changed when the index was rebuilt"))
         evidence.append(result)
