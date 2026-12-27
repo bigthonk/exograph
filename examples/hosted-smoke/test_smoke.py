@@ -381,8 +381,10 @@ class Remote(Case):
         self.assertFailed(self.decision(rule, fresh, "fail"), "read", "decision", "endorsement_inactive", "B")
 
     def test_decision_and_review_in_one_note(self):
-        original = self.observation("rota.md", "decision", "Alder uses gate one.")
-        approval = self.observation("rota.md", "endorsed", "Alder approved [[Rota#^%s]]" % original["id"], original)
+        # Partial observation dates yield full validity dates in a detailed read.
+        original = self.observation("rota.md", "decision", "Alder uses gate one.", date="2020-01")
+        approval = self.observation("rota.md", "endorsed", "Alder approved [[Rota#^%s]]" % original["id"],
+                                    original, date="2021")
         code, _ = self.probe("--decision", original["id"], "rota.md", approval["id"],
                              visibility="pass", decision="pass")
         self.assertEqual(code, 0)
@@ -431,6 +433,14 @@ class Remote(Case):
                                                and change(b))
             self.assertFailed(self.decision(rule, approval, "unknown"), "read", "wrong_answer",
                               "decision_unverified", "B")
+        self.proxy.change = lambda s, b: (s["tool"] == "read" and s["arguments"]["note"] == "rota.md"
+                                           and b["lines"][0]["loc"].update(note=CANARY))
+        self.assertFailed(self.decision(rule, approval, "unknown"), "read", "wrong_answer",
+                          "decision_unverified", "B")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        self.proxy.change = lambda s, b: (s["tool"] == "read" and s["arguments"]["note"] == "rota.md"
+                                           and b["lines"][0]["valid"].update(to=today))
+        self.assertFailed(self.decision(rule, approval, "fail"), "read", "decision", "decision_inactive", "B")
         self.proxy.change = lambda *_: None
         future = self.observation("review.md", "endorsed", "Alder approved [[Rota#^%s]]" % rule["id"],
                                   approval, date="2099-12-31")

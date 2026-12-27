@@ -65,6 +65,7 @@ Read-only verdicts include `layers`. Each value is `pass`, `fail` or `unknown`.
 | `version` | B's authenticated `status.server.version` exactly matches `--expect-version`. The local CLI version says nothing about the endpoint. |
 | `visibility` | B read the exact vault and path. The complete UTF-8 text hashes to the returned checksum. |
 | `revision` | That checksum matches `--expect-checksum` (`sha256:` and 64 lowercase hex digits). |
+| `decision` (only with `--decision`) | B sees the required active endorsement pointing to the selected active decision line. |
 
 An omitted or unverified check stays `unknown`. A requested check that cannot be verified
 still gives a nonzero exit. See the failed phase for the reason. For example, a revoked
@@ -109,11 +110,13 @@ or an unknown result here exits 19, even when `transport` and `visibility` passe
 | `unknown` | B could not verify the pair. Check the failed phase for access, a missing note, incomplete evidence or an unresolved pointer. Missing evidence says nothing about approval. |
 
 Use small notes with unique, dated lines and a single literal `[[Title#^id]]` pointer
-on each `[endorsed]` or `[supersedes]` line being checked. Supply a `[decision]` or its
-explicit `[supersedes]` replacement. Both selected lines must be unsuperseded and valid
-today in UTC (start inclusive, end exclusive). The probe takes your choice of replacement
-as given. It checks no other decisions, reviewer authority, disputes or policy. Calls
-are separate observations and cannot establish an atomic snapshot or authorize an action.
+on each `[endorsed]` or `[supersedes]` line being checked. The endorsement's outgoing
+relations must fit one default page of `links` (20 edges) or the result is `unknown`.
+Supply a `[decision]` or its explicit `[supersedes]` replacement. Both selected lines must
+be unsuperseded and valid today in UTC (start inclusive, end exclusive). The probe takes
+your choice of replacement as given. It checks no other decisions, reviewer authority,
+disputes or policy. Calls are separate observations and cannot establish an atomic
+snapshot or authorize an action.
 
 ### Test a new write
 
@@ -156,7 +159,7 @@ status is 0, or the code of the first phase that failed. Each phase has its `res
 | `tools` | 16 | The eight tools are there, only `note_append` writes, and a search answers |
 | `write` | 17 | A's note is written to the vault, with A as its author |
 | `search` | 18 | B finds that one line, in its vault, with its line id and A as its author |
-| `read` | 19 | B verifies the selected reference in read-only mode, or reads A's line with the same id, author and checksum and checks its text against the id |
+| `read` | 19 | In read-only mode B verifies the reference and any requested decision and endorsement. After a write B checks A's line id, author, checksum and text |
 | `cleanup` | 20 | Both sessions are closed and stay closed. The local server stops and its folder is gone |
 
 Code 1 is a fault outside the phases, 2 a wrong option or credential reference, and 130 a
