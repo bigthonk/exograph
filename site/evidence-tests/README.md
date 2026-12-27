@@ -15,7 +15,8 @@ node --test --test-name-pattern='Back reopens' site/evidence-tests/homepage.test
 ```
 
 Follow **Benchmarks** in the footer, then **Install Exograph**, then go Back.
-The test closes the comparison from the Install entry to exercise reopening it.
+The test sets the comparison's `open` property to `false` on the Install entry
+to exercise reopening it without scrolling back to the summary first.
 Chromium can restore the position of the Install link even when the comparison
 opens. The page scrolls to a newly opened comparison once. An already open
 comparison keeps the browser's usual history behavior and you can scroll away.
@@ -23,7 +24,9 @@ Without JavaScript, open the summary yourself.
 
 The test checks the full caption at the end of the scroll so passing through it
 on the way elsewhere cannot count. On failure, compare the caption rectangle with
-the viewport and check the fragment, scroll position and disclosure state. A missing
+the viewport and check the fragment, scroll position and disclosure state.
+`backScroll` records the offset before Back and the latest scroll end since then.
+An `end` of `null` means no scroll end was observed. A missing
 rectangle (`null`) means the element was absent. A rectangle outside the viewport
 means it was present but off screen. If the whole snapshot is `null`, Chromium
 couldn't supply the geometry.

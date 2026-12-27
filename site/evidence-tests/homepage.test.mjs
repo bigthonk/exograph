@@ -86,21 +86,24 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await page.getByRole('link', { name: 'Install Exograph' }).click();
         await details.evaluate(el => { el.open = false; });
         await expect(caption).toBeHidden();
-        // Record before Back so even an instant scroll is observed. A no-op
-        // at the fragment's position doesn't fire scrollend.
+        // Listen before Back to catch instant scrolling too. Only an unchanged
+        // position can count as settled without a scrollend.
         await page.evaluate(() => {
-          window.lastScrollEnd = scrollY;
-          document.addEventListener('scrollend', () => { window.lastScrollEnd = scrollY; });
+          window.backScroll = { start: scrollY, end: null };
+          document.addEventListener('scrollend', () => { window.backScroll.end = scrollY; });
         });
         await page.goBack();
         assert.equal(new URL(page.url()).hash, '#benchmarks');
         await expect(caption).toBeVisible();
         // A smooth scroll can pass through the caption on its way elsewhere.
-        await page.waitForFunction(() => window.lastScrollEnd === scrollY &&
+        await page.waitForFunction(() => (window.backScroll.end ?? window.backScroll.start) === scrollY &&
           Math.abs(document.querySelector('#benchmarks').getBoundingClientRect().top) < 1);
         await expect(caption).toBeInViewport({ ratio: 1 });
 
-        // Moving away with the fragment still selected must work too.
+        // One page down from the Install link would leave the caption below us.
+        await page.keyboard.press('PageDown');
+        await page.waitForFunction(() => window.backScroll.end === scrollY &&
+          document.querySelector('#benchmarks caption').getBoundingClientRect().bottom < 0);
         await page.keyboard.press('End');
         await expect(page.getByRole('link', { name: 'Benchmarks' })).toBeInViewport({ ratio: 1 });
       } catch (error) {
@@ -108,6 +111,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           const el = document.querySelector('#benchmarks');
           return {
             hash: location.hash, scrollY, innerWidth, innerHeight, open: el?.open,
+            backScroll: window.backScroll ?? null,
             details: el?.getBoundingClientRect() ?? null,
             caption: el?.querySelector('caption')?.getBoundingClientRect() ?? null,
           };
