@@ -49,6 +49,20 @@ class Matrix(unittest.TestCase):
                 check.smoke(case, FIXTURE, case.commands)
         self.assertEqual(caught.exception.status, "inconclusive")
 
+    def test_handoff_needs_explicit_pass(self):
+        case = check.CASES[1]
+        with patch.object(check.shutil, "which", return_value="present"), \
+                patch.object(check, "run", return_value=(0, "  ok  setup\n")):
+            with self.assertRaises(check.Stop) as caught:
+                check.smoke(case, FIXTURE, case.commands)
+        self.assertEqual(caught.exception.status, "inconclusive")
+
+    def test_group_cleanup_does_not_mask_the_result_of_an_exited_child(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                check.os, "killpg", side_effect=PermissionError):
+            self.assertEqual(check.run([sys.executable, "-c", "pass"], Path(tmp),
+                                       FIXTURE, "probe", 5), (0, ""))
+
     def test_timeout_and_output_limit(self):
         for program, reason in (("import time; time.sleep(10)", "timeout"),
                                 ("print('x' * 70000)", "output limit")):
@@ -80,7 +94,9 @@ Path({str(marker)!r}).write_text(str(home))
 print("unexpected private output")
 """)
             binary.chmod(0o700)
-            report, = self.matrix(binary, HOME=tmp, EXOGRAPH_ROOT=tmp, TOKEN="test")
+            alias = Path(tmp) / "link"
+            alias.symlink_to(tmp, target_is_directory=True)
+            report, = self.matrix(binary, HOME=tmp, EXOGRAPH_ROOT=tmp, TOKEN="test", TMPDIR=str(alias))
             self.assertFalse(Path(marker.read_text()).exists())
             self.assertNotIn("private", json.dumps(report))
             self.assertNotIn(tmp, json.dumps(report))

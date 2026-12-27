@@ -99,11 +99,15 @@ def run(argv, home, binary, step, seconds):
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            except PermissionError:
+                # A group with only an exited child can reject the signal.
+                # Popen checks whether the child still needs stopping.
+                proc.kill()
 
 
 def probe(binary, flag):
     with tempfile.TemporaryDirectory() as tmp:
-        code, text = run([binary, flag], Path(tmp), binary, flag, 5)
+        code, text = run([binary, flag], Path(tmp).resolve(), binary, flag, 5)
     if code:
         raise Stop("incompatible_response", flag)
     return text.strip()
@@ -117,7 +121,7 @@ def smoke(case, binary, commands):
         if command not in commands:
             raise Stop("unavailable_command", command)
     with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp)
+        home = Path(tmp).resolve()
         for name in (case.driver, *case.files):
             source = REPO / name
             if not source.is_file() or source.resolve() != source:
@@ -128,19 +132,19 @@ def smoke(case, binary, commands):
         args = ["-fv", *case.tests] if case.tests else ["--binary", binary]
         code, text = run([sys.executable, "-Bu", home / case.driver, *args],
                          home, binary, case.driver, 120 if not case.tests else 60)
-        if case.tests:
+        if code == 0:
             # unittest also exits zero for skips. Require the whole named set.
-            count = len(case.tests)
-            summary = rf"Ran {count} tests? in [\d.]+s\s+OK\s*$"
-            if code == 0 and re.search(summary, text):
+            if case.tests:
+                summary = rf"Ran {len(case.tests)} tests? in [\d.]+s\s+OK\s*$"
+                if re.search(summary, text):
+                    return
+            elif text.splitlines()[-1:] == ["PASS"]:
                 return
-            if code == 0:
-                raise Stop("inconclusive", case.driver)
+            raise Stop("inconclusive", case.driver)
+        if case.tests:
             for test in case.tests:
                 if re.search(rf"^(ERROR|FAIL): {test.split('.')[1]} ", text, re.M):
                     raise Stop("incompatible_response", test)
-        elif code == 0 and text.splitlines()[-1:] == ["PASS"]:
-            return
         else:
             # Report only known stages. The rest of a failure can contain notes.
             stage = re.search(
