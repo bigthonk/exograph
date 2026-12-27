@@ -139,12 +139,12 @@ def history(entries, projects, receipts):
         result = item["result"]
         key = result["request_id"]
         entry = requests[key]
-        require("result" not in entry)
+        require("result" not in entry and result["attempt_id"] not in attempts)
+        attempts.add(result["attempt_id"])
         if "receipt_ref" in item:
             ref = item.pop("receipt_ref")
             verified = recover(entry["request"], request_refs[key], receipts[ref], result)
-            require(result["attempt_id"] not in attempts and verified["result_ref"] not in outputs)
-            attempts.add(result["attempt_id"])
+            require(verified["result_ref"] not in outputs)
             outputs.add(verified["result_ref"])
             used.add(ref)
             entry["recovery"] = dict(verified, closed_ref=reference(loc))

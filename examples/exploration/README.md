@@ -112,6 +112,8 @@ the same `#stated (YYYY-MM-DD)` suffix with the actual date. After
 checking the result, append a `[closed]` line in the same format with
 the JSON object containing `closed_seq` and `result` from the
 [replay](#replay-a-negative-result). The result names the request ID.
+Use each attempt ID only once across the register, including when
+combining manual closures with recovered trials.
 Use exact finding or copy refs for evidence. Decision and result refs
 can also point to a project entry like
 `- [context] One durable save #stated (2026-03-21)`.

@@ -63,6 +63,7 @@ class Recovery(unittest.TestCase):
                     closed_seq=9, result=saved["result"], receipt_ref=self.receipt_ref))
             shutil.copytree(writer.directory, self.reader.directory, dirs_exist_ok=True)
         self.assertFalse(state.exists())
+        self.assertFalse(list(self.reader.root.rglob("trial.json")))
         self.assertFalse((self.reader.root / "index").exists())
         return result
 
@@ -119,12 +120,12 @@ class Recovery(unittest.TestCase):
         self.assertEqual([p["request"]["test_id"] for p in report["candidates"]], ["rename"])
 
     def test_missing_measurement_is_inconclusive(self):
-        self.transfer(counts=[1, 2, None], outcome="inconclusive")
+        self.transfer(counts=[1, 2, None], outcome="inconclusive", full_sample=True)
         report = self.recover()
         prior, = report["prior"]
         self.assertEqual(prior["outcome"], "inconclusive")
         self.assertEqual(prior["recovery"]["counts"], [1, 2, None])
-        self.assertEqual(report["candidates"], [])
+        self.assertEqual([p["request"]["test_id"] for p in report["candidates"]], ["rename"])
 
     def test_paraphrase_copy_and_material_change(self):
         self.transfer(paraphrase=True, counts=[1, 1, 1], outcome="refuted")
@@ -157,21 +158,51 @@ class Recovery(unittest.TestCase):
             self.receipt_ref, self.receipt_ref.replace("org/", "person/alex/")))
         self.assertEqual(self.recover(), INCOMPLETE)
 
-    def test_an_attempt_cannot_close_another_request(self):
+    def test_manual_and_recovered_closures_cannot_share_an_attempt(self):
+        result = self.transfer()
+        context = self.reader.add("Quill", "context", "Two copies survived")
+        request = explore.propose(sample())["candidates"][0]["request"]
+        request.update(id="second", evidence_refs=self.originals)
+        self.reader.add("history", "request", request)
+        result.update(request_id="second", result_refs=[context])
+        self.reader.add("history", "closed", dict(closed_seq=11, result=result))
+        self.assertEqual(self.recover(), INCOMPLETE)
+        path = self.reader.directory / "history.md"
+        lines = path.read_text().splitlines(keepends=True)
+        path.write_text("".join(lines[:3] + lines[5:] + lines[3:5]))
+        self.assertEqual(self.recover(), INCOMPLETE)
+        path.write_text(path.read_text().replace(result["attempt_id"], "manual", 1))
+        self.assertEqual(len(self.recover()["prior"]), 2)
+
+    def second_receipt(self, *, attempt_id="c" * 32, output="d" * 32, wrong_request=False):
         result = self.transfer()
         request = explore.propose(sample())["candidates"][0]["request"]
         request.update(id="second", evidence_refs=self.originals)
         request_ref = self.reader.add("history", "request", request)
-        attempt = dict(id=result["attempt_id"], ref="c" * 32, error=None, counts=[1, 2, 2])
+        attempt = dict(id=attempt_id, ref=output, error=None, counts=[1, 2, 2])
         receipt = self.reader.add("Atlas", "receipt", dict(
-            request_ref=request_ref, attempt=attempt))
-        result.update(request_id="second", result_refs=[attempt["ref"]])
+            request_ref=self.request_ref if wrong_request else request_ref, attempt=attempt))
+        result.update(request_id="second", attempt_id=attempt_id, result_refs=[output])
         self.reader.add("history", "closed", dict(
             closed_seq=11, result=result, receipt_ref=receipt))
+
+    def test_an_attempt_cannot_close_another_request(self):
+        self.second_receipt(attempt_id="a" * 32)
+        self.assertEqual(self.recover(), INCOMPLETE)
+
+    def test_two_attempts_cannot_share_an_output(self):
+        self.second_receipt(output="b" * 32)
+        self.assertEqual(self.recover(), INCOMPLETE)
+
+    def test_receipt_must_point_at_its_own_request(self):
+        self.second_receipt(wrong_request=True)
         self.assertEqual(self.recover(), INCOMPLETE)
 
     def test_no_closure_is_not_completion(self):
         self.transfer(close=False)
+        self.assertEqual(self.recover(), INCOMPLETE)
+        history = self.reader.directory / "history.md"
+        history.write_text("".join(history.read_text().splitlines(keepends=True)[:3]))
         self.assertEqual(self.recover(), INCOMPLETE)
 
     def test_a_claim_of_two_copies_needs_matching_counts(self):
