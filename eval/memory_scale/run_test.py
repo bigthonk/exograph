@@ -148,8 +148,8 @@ class Scale(unittest.TestCase):
         loc = dict(vault=run.VAULT, note=run.note(0), checksum="old")
         hit = dict(loc=loc, text=["receipt000000"], scope="notes")
         with self.assertRaisesRegex(ValueError, "checksum"):
-            run.check_hit(dict(hits=[hit], more=False), run.note(0), "receipt000000",
-                          b"new", "Dispatch 0", "m2")
+            run.check_hit(dict(hits=[hit], more=False, vaults=list(run.ALICE_VAULTS)),
+                          run.note(0), "receipt000000", b"new", "Dispatch 0", "m2")
 
     def test_hit_needs_exact_evidence_and_a_complete_match(self):
         data = b"receipt000000 issued\n"
@@ -159,9 +159,11 @@ class Scale(unittest.TestCase):
         hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes",
                    line=dict(loc=loc, sources=[source], category="fact", provenance="stated",
                              date="2026-12-01", author=dict(actor="person:alice")))
-        body = dict(hits=[hit], more=False)
+        body = dict(hits=[hit], more=False, vaults=list(run.ALICE_VAULTS))
         args = run.note(0), "receipt000000", data, "Dispatch 0", "m2"
         run.check_hit(body, *args)
+        with self.assertRaisesRegex(ValueError, "unexpected search vault reach"):
+            run.check_hit(dict(body, vaults=["org", "person/alice", "person/bob", run.VAULT]), *args)
         for incomplete in (dict(match="partial"), dict(partial=[{"repo": "r"}]),
                            dict(cut=True), dict(hits=[dict(hit, cut=True)]),
                            dict(unindexed={"notes": True}), dict(skipped=[{"scope": "notes"}])):
@@ -201,13 +203,22 @@ class Scale(unittest.TestCase):
                                       "receipt000000", run.VAULT, expected_vaults=run.BOB_VAULTS)
 
     def test_outsider_error_rejects_leaked_protected_content(self):
-        args = dict(vault=run.VAULT, note=run.note(0), verbosity="detailed")
-        clean = dict(error=dict(code="not_found", message="no such note"))
-        run.check_outsider_error("read", args, clean, ("receipt000000", "parcel000000", "issued"))
+        path = run.note(0)
+        args = dict(vault=run.VAULT, note=path, verbosity="detailed")
+        clean = dict(error=dict(code="not_found", message=f"no note {path}"))
+        control = dict(error=dict(code="not_found", message=f"no note {run.CONTROL_MISSING_NOTE}"))
+        run.check_outsider_error("read", args, clean, control_body=control, path=path,
+                                 forbidden_substrings=("receipt000000", "parcel000000", "issued"))
         leaked = dict(error=dict(code="refused",
                                  message="Access denied. Note contains receipt000000 issued."))
         with self.assertRaisesRegex(ValueError, "leaked protected content"):
-            run.check_outsider_error("read", args, leaked, ("receipt000000", "parcel000000", "issued"))
+            run.check_outsider_error("read", args, leaked, control_body=control, path=path,
+                                     forbidden_substrings=("receipt000000", "parcel000000", "issued"))
+        # Metadata disclosure without either search token must also fail against the control.
+        leaked_meta = dict(error=dict(code="not_found",
+                                      message="Access denied. Title: Parcel 0. Author: alice."))
+        with self.assertRaisesRegex(ValueError, "differed from missing-note control"):
+            run.check_outsider_error("read", args, leaked_meta, control_body=control, path=path)
 
     def test_original_observation_cannot_inherit_the_new_write(self):
         data = b"parcel000000 arrived\n"
@@ -217,7 +228,7 @@ class Scale(unittest.TestCase):
                     date="2026-12-01", written="2026-12-01",
                     sources=[dict(target="Dispatch 0", at="m1", resolved=True)])
         hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes", line=line)
-        body = dict(hits=[hit], more=False)
+        body = dict(hits=[hit], more=False, vaults=list(run.ALICE_VAULTS))
         args = run.note(0), "parcel000000", data, "Dispatch 0", "m1"
         run.check_hit(body, *args)
         original_id = loc.pop("line_id")
@@ -251,11 +262,15 @@ class Scale(unittest.TestCase):
 
         good_links = {
             "more": False,
-            "vaults": [run.VAULT],
+            "vaults": list(run.ALICE_VAULTS),
             "edges": [make_edge("aaaaaaaaaaaa"), make_edge("bbbbbbbbbbbb")],
         }
         run.check_links(good_links, run.note(0), note_bytes, run.source_note(0), src_bytes,
                         ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        with self.assertRaisesRegex(ValueError, "unexpected links vault reach"):
+            run.check_links(dict(good_links, vaults=["org", "person/alice", "person/bob", run.VAULT]),
+                            run.note(0), note_bytes, run.source_note(0), src_bytes,
+                            ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
         with self.assertRaisesRegex(ValueError, "expected 2 outgoing references"):
             run.check_links(dict(good_links, edges=[make_edge("aaaaaaaaaaaa")]),
                             run.note(0), note_bytes, run.source_note(0), src_bytes,
@@ -270,16 +285,34 @@ class Scale(unittest.TestCase):
                             run.note(0), note_bytes, run.source_note(0), src_bytes,
                             ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
 
+        expected_obs = [
+            {
+                "loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum, "line_id": "aaaaaaaaaaaa"},
+                "sources": [{"target": "Dispatch 0", "at": "m1", "resolved": True}],
+            },
+            {
+                "loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum, "line_id": "bbbbbbbbbbbb"},
+                "sources": [{"target": "Dispatch 0", "at": "m2", "resolved": True}],
+            },
+        ]
         good_read = {
             "truncated": False,
+            "vaults": [run.VAULT],
             "loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum},
             "text": note_bytes.decode(),
-            "lines": [
-                {"loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum, "line_id": "aaaaaaaaaaaa"}},
-                {"loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum, "line_id": "bbbbbbbbbbbb"}},
-            ],
+            "lines": copy.deepcopy(expected_obs),
         }
-        run.check_read(good_read, run.note(0), note_bytes, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        run.check_read(good_read, run.note(0), note_bytes, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"],
+                       expected_lines=expected_obs)
+        with self.assertRaisesRegex(ValueError, "unexpected read vault reach"):
+            run.check_read(dict(good_read, vaults=["person/bob", run.VAULT]),
+                           run.note(0), note_bytes, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"],
+                           expected_lines=expected_obs)
+        with self.assertRaisesRegex(ValueError, "disagree with verified search observations"):
+            wrong_meta = copy.deepcopy(good_read)
+            wrong_meta["lines"][1]["sources"][0]["at"] = "m1"
+            run.check_read(wrong_meta, run.note(0), note_bytes, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"],
+                           expected_lines=expected_obs)
         with self.assertRaisesRegex(ValueError, "wrong read location or checksum"):
             bad = copy.deepcopy(good_read)
             bad["loc"]["checksum"] = "sha256:" + "0" * 64
@@ -320,16 +353,37 @@ class Scale(unittest.TestCase):
                 "src:[[Dispatch 0]] @m2 (2026-12-01)")
         before = b"Original\n"
 
-        def check(text, number, actor="person:alice"):
+        def check(text, number, actor="person:alice", extra=None):
             after = before + text.encode() + b"\n"
-            body = dict(vault=run.VAULT, note=run.note(0), text=[text],
-                        author=dict(actor=actor, id="12345678"),
-                        checksum=run.checksum(after), written=[dict(line=number)])
+            body = dict(
+                vault=run.VAULT,
+                note=run.note(0),
+                text=[text],
+                write_id="123456789abc.1",
+                author=dict(
+                    id="12345678",
+                    kind="human",
+                    actor=actor,
+                    chain=[actor],
+                    owners={},
+                    identity_trust="local",
+                    origin="record",
+                ),
+                checksum=run.checksum(after),
+                written=[dict(line=number, line_id="e308cc51ae42")],
+            )
+            if extra:
+                body.update(extra)
+            append_args = dict(vault=run.VAULT, note=run.note(0), verbosity="detailed")
             run.check_append(body, run.note(0), before, after, "receipt000000", "Dispatch 0",
-                             {"2026-12-01", "2026-12-02"})
+                             {"2026-12-01", "2026-12-02"}, args=append_args)
 
         check(line, 2)
         check(line.replace("2026-12-01", "2026-12-02", 1), 2)
+        with self.assertRaisesRegex(ValueError, "cut append response"):
+            check(line, 2, extra=dict(cut=True))
+        with self.assertRaisesRegex(ValueError, "invalid note_append response"):
+            check(line, 2, extra=dict(unexpected=True))
         with self.assertRaisesRegex(ValueError, "inactive writer"):
             run.check_append({}, run.note(0), before, before, "receipt000000", "Dispatch 0",
                              {"2026-12-01"})
@@ -460,6 +514,49 @@ class Scale(unittest.TestCase):
                  self.assertRaisesRegex(ValueError, pattern):
                 run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
+        # 7) Consistent-across-rebuild unauthorized vault reach in search, links, or read must fail,
+        # and consistent-across-rebuild structured read metadata mismatch must fail.
+        def extra_vault_search(binary, root, client, token, **kwargs):
+            body, sample = real_search(binary, root, client, token, **kwargs)
+            if kwargs.get("caller", run.CALLER) == run.CALLER:
+                body = copy.deepcopy(body)
+                body["vaults"] = ["org", "person/alice", "person/bob", run.VAULT]
+            return body, sample
+
+        with patch.object(run, "search", extra_vault_search), \
+             self.assertRaisesRegex(ValueError, "unexpected search vault reach"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        def extra_vault_links(binary, root, client, path, **kwargs):
+            body, sample = real_links(binary, root, client, path, **kwargs)
+            body = copy.deepcopy(body)
+            body["vaults"] = ["org", "person/alice", "person/bob", run.VAULT]
+            return body, sample
+
+        with patch.object(run, "links", extra_vault_links), \
+             self.assertRaisesRegex(ValueError, "unexpected links vault reach"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        def extra_vault_read(binary, root, client, path, **kwargs):
+            body, sample = real_read(binary, root, client, path, **kwargs)
+            body = copy.deepcopy(body)
+            body["vaults"] = ["person/bob", run.VAULT]
+            return body, sample
+
+        with patch.object(run, "read_note", extra_vault_read), \
+             self.assertRaisesRegex(ValueError, "unexpected read vault reach"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        def wrong_read_source_at(binary, root, client, path, **kwargs):
+            body, sample = real_read(binary, root, client, path, **kwargs)
+            body = copy.deepcopy(body)
+            body["lines"][1]["sources"][0]["at"] = "m1"
+            return body, sample
+
+        with patch.object(run, "read_note", wrong_read_source_at), \
+             self.assertRaisesRegex(ValueError, "disagree with verified search observations"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
     def test_phase_index_bytes_reflects_actual_index_growth_and_sync_boundaries(self):
         real_call = run.call
         real_sync = run.sync
@@ -478,17 +575,24 @@ class Scale(unittest.TestCase):
             extra,
         )
 
-        # Initial sync leaving an empty index must fail immediately, before readers start.
-        def empty_initial_sync(binary, root, count, lines, **kwargs):
+        # Initial sync leaving an empty index must fail immediately, before trial() is entered.
+        sync_calls = 0
+
+        def empty_initial_sync_only(binary, root, count, lines, **kwargs):
+            nonlocal sync_calls
+            sync_calls += 1
             sample = real_sync(binary, root, count, lines, **kwargs)
-            for p in (root / "index").rglob("*"):
-                if p.is_file():
-                    p.write_bytes(b"")
+            if sync_calls == 1:
+                for p in (root / "index").rglob("*"):
+                    if p.is_file():
+                        p.write_bytes(b"")
             return sample
 
-        with patch.object(run, "sync", empty_initial_sync), \
+        with patch.object(run, "sync", empty_initial_sync_only), \
+             patch.object(run, "trial") as mock_trial, \
              self.assertRaisesRegex(ValueError, "empty index"):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+        mock_trial.assert_not_called()
 
         # Post-rebuild verification calls writing extra files under index/ must not pollute
         # the rebuild phase's index_bytes measurement.
@@ -516,6 +620,7 @@ class Scale(unittest.TestCase):
             self.assertFalse((root / "index").exists())
             before = run.other_notes(root, run.note(0), 20)
             self.assertEqual(len(before), 19)
+            run.check_other_notes_bytes(root, run.note(0), 20, 4)
 
         real_call = run.call
 
@@ -527,6 +632,20 @@ class Scale(unittest.TestCase):
             return result
 
         with patch.object(run, "call", edit), self.assertRaisesRegex(ValueError, "another note"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # Same-tick, same-length collateral edit ("arrived" -> "delayed") where metadata is
+        # mocked as unchanged must still be caught by deterministic content verification.
+        def same_len_edit(binary, root, client, tool, args, **kwargs):
+            result = real_call(binary, root, client, tool, args, **kwargs)
+            if tool == "note_append":
+                other = root / "vaults" / run.VAULT / run.note(15)
+                other.write_text(other.read_text().replace("arrived", "delayed"))
+            return result
+
+        with patch.object(run, "call", same_len_edit), \
+             patch.object(run, "other_notes", return_value={}), \
+             self.assertRaisesRegex(ValueError, "another note changed content"):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
     def test_access_boundaries_isolate_private_vault_and_outsider(self):

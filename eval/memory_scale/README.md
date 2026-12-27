@@ -65,10 +65,11 @@ waiting, `sync --no-fetch`, and MCP tool calls) and never parse private
   settled note bodies against a settled index before the separate writer
   appends.
 - **immediate** runs `sync --no-fetch` and the trial right after seeding,
-  asserting via public file timestamps and monotonic elapsed time (both
-  `SETTLE_SECONDS` and `OWN_WAIT_SECONDS` = 3 s) before `first`, after `first`,
-  and after `changed` that neither wall-clock settlement nor the process-local
-  wait threshold was crossed before the measured post-append refresh completed.
+  checking wall-clock file timestamps (`SETTLE_SECONDS = 3`) before `first`,
+  after `first` and after `changed`, and checking process-local monotonic
+  elapsed time (`OWN_WAIT_SECONDS = 3`, anchored immediately before `first`
+  starts — before any reader's `Files::since` is initialized) after `first` and
+  after `changed`.
 
 ## What a sample measures
 
@@ -88,23 +89,28 @@ launched from a barrier.
    unindexed and skipped results fail.
 2. **repeat** asks the identical question and requires identical answers.
 3. **append** calls `note_append` from the separate writer session (or fresh
-   process) with the old checksum and one new receipt. Checks verify that the
-   note actually grew and changed checksum on disk (catching an accidentally
+   process) with the old checksum and one new receipt. Checks validate the
+   contract v2 response shape (rejecting unknown fields and `cut`), verify that
+   the note actually grew and changed checksum on disk (catching an accidentally
    inactive writer), that the old bytes survive, that the appended bytes match
    the returned line number, checksum, author ID, date (allowing midnight
    rollover) and citation, and that the write ID appears in the session log.
 4. **changed** searches for the new receipt from both readers. Both must return
-   the new line ID, write ID, author, date, new checksum and resolved source.
-   **repeat_changed** must give identical answers again. Logical `index/` size
-   is measured after each phase outside timing (so it reflects both the stored
-   index and any runtime files written under `index/`, such as event logs).
+   the new line ID, write ID, author, date, new checksum, resolved source and
+   exact expected vault reach. **repeat_changed** must give identical answers
+   again. Logical `index/` size is measured after each phase outside timing (so
+   it reflects both the stored index and any runtime files written under
+   `index/`, such as event logs).
 5. **Untimed reader verification (before rebuild)** checks both readers for:
    - original observation search (`parcel*`) with only its note checksum
-     updated;
+     updated and exact expected vault reach;
    - outgoing references (`links` with `direction: "out"`,
-     `kind: ["relation"]`), requiring both the original and appended citation
-     edges with matching note and source checksums and line IDs;
-   - full note `read`, requiring exact text, checksum and both observations;
+     `kind: ["relation"]`), requiring exact vault reach and both the original
+     and appended citation edges with matching note and source checksums and
+     line IDs;
+   - full note `read`, requiring exact vault reach (`["team/dispatch"]`), exact
+     text, checksum, and structured `lines` matching the verified search
+     observations;
    - `status`, confirming `server.role == "reader"`, exact expected vault and
      write-vault reach, and zero `vault.skipped` / `defects` /
      `rejected_authors` (distinguishing missing or skipped data from a negative
@@ -113,18 +119,20 @@ launched from a barrier.
      confirming Bob's exact identity and vault reach (`["org", "person/bob"]`),
      a complete negative search (`hits == []`, not partial/cut/unindexed/
      skipped), no `team/dispatch` in `vaults` or `write_vaults`, and
-     `not_found`/`refused` on `links` and `read` without leaking protected
-     tokens or note content in the error message.
+     `not_found`/`refused` errors on `links` and `read` whose code and
+     path-normalized message are indistinguishable from querying a non-existent
+     control note in the same vault.
 6. **rebuild** closes all sessions, releases the lease, removes only the
    temporary root's `index/` and times `sync --no-fetch`, measuring the rebuilt
    `index/` size immediately after `sync` (before post-rebuild verification
    calls can write runtime files). Verifies exact note and observation counts
-   with no skips or defects, compares a public filesystem snapshot of all other
-   Markdown files under `vaults/` (paths, sizes, mtime, ctime, device and
-   inode, excluding `.exograph/`) to ensure no collateral edit occurred, and
-   compares **both readers'** answers for `search` (old and new), `links`
-   (references), `read` (checksums and text) and normalized `status`
-   identically against fresh calls on the clean rebuild.
+   with no skips or defects, compares both a public filesystem metadata snapshot
+   and the exact deterministic bytes of every non-edited Markdown file under
+   `vaults/` (excluding `.exograph/`, catching even same-tick, same-length
+   collateral edits), and compares **both readers'** answers for `search` (old
+   and new), `links` (references), `read` (checksums, text and structured
+   observations) and normalized `status` identically against fresh calls on the
+   clean rebuild.
 
 Each trial edits a distinct authored note; there must be at least twice as many
 authored notes as trial pairs. Any failed check exits nonzero without emitting a

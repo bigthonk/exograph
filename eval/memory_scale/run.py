@@ -17,6 +17,7 @@ import platform
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,21 @@ def write_bytes_fast(path, data):
         os.close(fd)
 
 
+def expected_source_bytes(i):
+    return (
+        f"---\ntitle: Dispatch {i}\ntype: source\n---\n# Dispatch {i}\n\n"
+        f"m1 Alice: Bay {i} opened.\nm2 Alice: The shift ended.\n"
+    ).encode()
+
+
+def expected_note_bytes(i, sources):
+    return (
+        f"---\ntitle: Parcel {i}\ntype: log\nauthor: alice\n---\n# Parcel {i}\n\n"
+        f"## Observations\n\n- [fact] parcel{i:06} arrived #stated (by:alice 2026-12-01) "
+        f"src:[[Dispatch {i % sources}]] @m1 (2026-12-01)\n"
+    ).encode()
+
+
 def seed(root, count, percent):
     (root / "exograph.toml").write_text(
         'schema = 2\norganisation = "example"\n'
@@ -83,16 +99,9 @@ def seed(root, count, percent):
     s_prefix = os.fspath(sources_dir)
     n_prefix = os.fspath(notes_dir)
     for i in range(sources):
-        write_bytes_fast(f"{s_prefix}/log-{i:06}.md", (
-            f"---\ntitle: Dispatch {i}\ntype: source\n---\n# Dispatch {i}\n\n"
-            f"m1 Alice: Bay {i} opened.\nm2 Alice: The shift ended.\n"
-        ).encode())
+        write_bytes_fast(f"{s_prefix}/log-{i:06}.md", expected_source_bytes(i))
     for i in range(count - sources):
-        write_bytes_fast(f"{n_prefix}/parcel-{i:06}.md", (
-            f"---\ntitle: Parcel {i}\ntype: log\nauthor: alice\n---\n# Parcel {i}\n\n"
-            f"## Observations\n\n- [fact] parcel{i:06} arrived #stated (by:alice 2026-12-01) "
-            f"src:[[Dispatch {i % sources}]] @m1 (2026-12-01)\n"
-        ).encode())
+        write_bytes_fast(f"{n_prefix}/parcel-{i:06}.md", expected_note_bytes(i, sources))
 
 
 def checksum(data):
@@ -359,7 +368,16 @@ def sync(binary, root, count, lines, *, require_counters=True):
 
 
 def index_bytes(root):
-    size = sum(p.stat().st_size for p in (root / "index").rglob("*") if p.is_file())
+    size = 0
+    for p in (root / "index").rglob("*"):
+        if p.name.endswith(".tmp"):
+            continue
+        try:
+            st = p.stat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            size += st.st_size
     require(size > 0, "empty index")
     return size
 
@@ -443,6 +461,41 @@ def other_notes(root, path, count):
     return notes
 
 
+def check_other_notes_bytes(root, path, count, sources):
+    """Verify every non-edited Markdown note under vaults/ still matches its deterministic seeded bytes.
+
+    Runs outside timed phases so same-tick, same-length collateral edits cannot escape
+    metadata-only checks.
+    """
+    vaults_root = root / "vaults"
+    expected = {f"{VAULT}/{source_note(i)}": expected_source_bytes(i) for i in range(sources)}
+    for i in range(count - sources):
+        rel = f"{VAULT}/{note(i)}"
+        if note(i) != path:
+            expected[rel] = expected_note_bytes(i, sources)
+    seen = set()
+    stack = [os.fspath(vaults_root)]
+    prefix_len = len(os.fspath(vaults_root)) + 1
+    target = f"{VAULT}/{path}"
+    while stack:
+        current = stack.pop()
+        with os.scandir(current) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name != ".exograph":
+                        stack.append(entry.path)
+                elif entry.name.endswith(".md"):
+                    rel = entry.path[prefix_len:].replace(os.sep, "/")
+                    if rel == target:
+                        continue
+                    require(rel in expected, f"unexpected Markdown file under vaults/: {rel}")
+                    seen.add(rel)
+                    with open(entry.path, "rb") as fh:
+                        actual = fh.read()
+                    require(actual == expected[rel], f"another note changed content: {rel}")
+    require(seen == set(expected), f"missing non-edited vault notes: {len(seen)} != {len(expected)}")
+
+
 def search(binary, root, client, token, *, caller=CALLER, require_counters=True):
     args = dict(query=token, scope=["notes"], verbosity="detailed")
     body, sample = call(binary, root, client, "search", args,
@@ -505,8 +558,11 @@ def check_negative_search(body, token, excluded_vault, *, expected_vaults=None):
                 f"negative search used unexpected vault reach {vaults!r}, expected {list(expected_vaults)!r}")
 
 
-def check_hit(body, path, token, data, source, at):
+def check_hit(body, path, token, data, source, at, *, expected_vaults=ALICE_VAULTS):
     check_search_complete(body, token)
+    if expected_vaults is not None:
+        require(body.get("vaults") == list(expected_vaults),
+                f"unexpected search vault reach for {token}: {body.get('vaults')!r}")
     require(len(body["hits"]) == 1, f"expected one complete hit for {token}: {body}")
     hit = body["hits"][0]
     loc = hit["loc"]
@@ -533,9 +589,11 @@ def check_hit(body, path, token, data, source, at):
                 "wrong attribution for original observation")
 
 
-def check_links(body, path, data, source_path, source_data, expected_line_ids):
+def check_links(body, path, data, source_path, source_data, expected_line_ids, *,
+                expected_vaults=ALICE_VAULTS):
     require(not body["more"] and not cut(body), f"incomplete links for {path}: {body}")
-    require(VAULT in body.get("vaults", []), f"links missed vault {VAULT}: {body}")
+    require(body.get("vaults") == list(expected_vaults),
+            f"unexpected links vault reach for {path}: {body.get('vaults')!r}")
     edges = body["edges"]
     require(len(edges) == len(expected_line_ids),
             f"expected {len(expected_line_ids)} outgoing references for {path}, got {len(edges)}")
@@ -560,8 +618,11 @@ def check_links(body, path, data, source_path, source_data, expected_line_ids):
             f"wrong reference line IDs for {path}: {actual_ids} != {list(expected_line_ids)}")
 
 
-def check_read(body, path, data, expected_line_ids):
+def check_read(body, path, data, expected_line_ids, *, expected_lines=None,
+               expected_vaults=(VAULT,)):
     require(not body["truncated"] and not cut(body), f"incomplete read for {path}: {body}")
+    require(body.get("vaults") == list(expected_vaults),
+            f"unexpected read vault reach for {path}: {body.get('vaults')!r}")
     loc = body["loc"]
     note_sum = checksum(data)
     require(loc.get("vault") == VAULT and loc.get("note") == path
@@ -580,6 +641,9 @@ def check_read(body, path, data, expected_line_ids):
         actual_ids.append(line_loc.get("line_id"))
     require(actual_ids == list(expected_line_ids),
             f"wrong observation line IDs in read for {path}: {actual_ids} != {list(expected_line_ids)}")
+    if expected_lines is not None:
+        require(lines == list(expected_lines),
+                f"structured read observations disagree with verified search observations for {path}")
 
 
 def normalize_status(body):
@@ -621,8 +685,17 @@ def check_status(body, count, expected_lines, expected_role="reader"):
             f"unexpected status vault counts: {vault}")
 
 
-def check_outsider_error(tool, args, err_body, forbidden_substrings):
-    """Verify a refused/not_found outsider error matches contract shape and leaks no protected content."""
+CONTROL_MISSING_NOTE = "notes/nonexistent-control.md"
+
+
+def check_outsider_error(tool, args, err_body, *, control_body=None, path=None,
+                         control_path=CONTROL_MISSING_NOTE, forbidden_substrings=()):
+    """Verify a refused/not_found outsider error matches contract shape and discloses nothing.
+
+    When `control_body` is supplied (from querying a non-existent control note in the same
+    vault), the error code and path-normalized message must be indistinguishable from the
+    control, preventing existence, title, author or content disclosure.
+    """
     problems = mcp.check(tool, args, False, err_body)
     require(not problems, f"invalid outsider error response for {tool}: {problems}")
     require(err_body["error"]["code"] in ("not_found", "refused"),
@@ -631,6 +704,18 @@ def check_outsider_error(tool, args, err_body, forbidden_substrings):
     for secret in forbidden_substrings:
         require(secret not in message,
                 f"outsider {tool} error message leaked protected content {secret!r}: {err_body}")
+    if control_body is not None:
+        ctrl_args = dict(args, note=control_path)
+        ctrl_problems = mcp.check(tool, ctrl_args, False, control_body)
+        require(not ctrl_problems, f"invalid outsider control error for {tool}: {ctrl_problems}")
+        require(err_body["error"]["code"] == control_body["error"]["code"],
+                f"outsider {tool} error code differed from missing-note control: "
+                f"{err_body} vs {control_body}")
+        norm_real = message.replace(path, "<NOTE>") if path else message
+        norm_ctrl = control_body["error"].get("message", "").replace(control_path, "<NOTE>")
+        require(norm_real == norm_ctrl,
+                f"outsider {tool} error message differed from missing-note control "
+                f"(possible metadata/content leak): {err_body} vs {control_body}")
 
 
 def check_access_boundary(binary, root, path, token, *, expected_role=None,
@@ -665,17 +750,31 @@ def check_access_boundary(binary, root, path, token, *, expected_role=None,
                            verbosity="detailed")),
             ("read", dict(vault=VAULT, note=path, verbosity="detailed")),
         ):
+            ctrl_args = dict(args, note=CONTROL_MISSING_NOTE)
             with deadline(outsider):
                 ok, err_body, _ = outsider.call(tool, args)
             require(not ok, f"outsider {tool} unexpectedly succeeded on {VAULT}/{path}: {err_body}")
-            check_outsider_error(tool, args, err_body, secrets)
+            with deadline(outsider):
+                ctrl_ok, ctrl_body, _ = outsider.call(tool, ctrl_args)
+            require(not ctrl_ok,
+                    f"outsider control {tool} unexpectedly succeeded on {VAULT}/{CONTROL_MISSING_NOTE}: {ctrl_body}")
+            check_outsider_error(tool, args, err_body, control_body=ctrl_body,
+                                 path=path, forbidden_substrings=secrets)
 
 
-def check_append(body, path, before, after, token, source, dates):
+def check_append(body, path, before, after, token, source, dates, *, args=None):
     require(after != before and len(after) > len(before),
             f"inactive writer: target note {path} did not grow on disk")
     require(checksum(after) != checksum(before),
             f"inactive writer: target note {path} checksum did not change")
+    require(not cut(body), f"cut append response: {body}")
+    if args is not None:
+        # Contract v2 §7.6 adds `vault` to `note_append`, while eval/mcp.py's
+        # Check.note_append validates the remaining fields strictly.
+        require(body.get("vault") == VAULT, f"wrong append vault: {body}")
+        problems = mcp.check("note_append", args, True,
+                             {k: v for k, v in body.items() if k != "vault"})
+        require(not problems, f"invalid note_append response: {problems}")
     line = after[len(before):].decode()
     author = body["author"]
     require(author["actor"] == "person:alice" and re.fullmatch("[0-9a-f]{8}", author["id"]),
@@ -746,15 +845,15 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
 
         obs = dict(category="fact", text=f"{new} issued", provenance="stated",
                    date="2026-12-01", sources=[dict(title=source, at="m2")])
+        append_args = dict(vault=VAULT, note=path, expected_checksum=checksum(before),
+                           observations=[obs], verbosity="detailed")
         start_day = date.today().isoformat()
-        body, sample = call(binary, root, writer, "note_append",
-                            dict(vault=VAULT, note=path, expected_checksum=checksum(before),
-                                 observations=[obs], verbosity="detailed"),
+        body, sample = call(binary, root, writer, "note_append", append_args,
                             require_counters=require_counters)
         append_index_size = index_bytes(root)
         dates = {start_day, date.today().isoformat()}
         after = file.read_bytes()
-        written = check_append(body, path, before, after, new, source, dates)
+        written = check_append(body, path, before, after, new, source, dates, args=append_args)
         write_id = body["write_id"]
         require(re.fullmatch(r"[0-9a-f]{12}\.1", write_id), "expected one write from this session")
         logs = root / "vaults" / VAULT / ".exograph/writes"
@@ -790,6 +889,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         # Compare references (links), full note reads (checksums/text/lines) and status
         # across both readers before closing sessions.
         expected_ids = [old_line_id, new_line_id]
+        expected_obs_lines = [original_answers[0]["hits"][0]["line"], changed["hits"][0]["line"]]
         reader_links = []
         reader_reads = []
         reader_statuses = []
@@ -798,7 +898,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
             check_links(lk, path, after, src_path, src_bytes, expected_ids)
             reader_links.append(lk)
             rd, _ = read_note(binary, root, client, path, require_counters=require_counters)
-            check_read(rd, path, after, expected_ids)
+            check_read(rd, path, after, expected_ids, expected_lines=expected_obs_lines)
             reader_reads.append(rd)
             st, _ = status(binary, root, client, require_counters=require_counters)
             check_status(st, count, lines_after, expected_role="reader")
@@ -808,7 +908,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         require(reader_statuses[0] == reader_statuses[1], "readers disagree on status")
         check_access_boundary(binary, root, path, new,
                               expected_role="reader",
-                              forbidden_substrings=(old, new, source, "issued", "arrived"),
+                              forbidden_substrings=(old, new, f"Parcel {i}", source, "alice", "issued", "arrived"),
                               require_counters=require_counters)
 
     shutil.rmtree(root / "index")
@@ -817,6 +917,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
     # can append runtime files such as events-v1.rattle.
     rebuilt_index_size = index_bytes(root)
     require(other_notes(root, path, count) == unchanged, "another note changed")
+    check_other_notes_bytes(root, path, count, sources)
     rebuilt_old, _ = search(binary, root, None, old, require_counters=require_counters)
     rebuilt_new, _ = search(binary, root, None, new, require_counters=require_counters)
     rebuilt_links, _ = links(binary, root, None, path, require_counters=require_counters)
