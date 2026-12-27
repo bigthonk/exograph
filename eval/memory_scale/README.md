@@ -16,15 +16,7 @@ size.
 
 Run this alongside the [session and rebuild checks](../../docs/EVAL.md#how-to-run).
 The runner supplies its own roots and uses the same MCP driver. It leaves the
-evaluation root and saved answers from that workflow untouched. For the
-existing [refresh regression check](../../rattle/rust/crates/exo_tools/NOTES.md),
-run these commands after building the same release binary. The first checks
-the settled read budget and the second starts immediately.
-
-```sh
-python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph
-python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph --young
-```
+evaluation root and saved answers from that workflow untouched.
 
 Supported Linux needs readable `/proc/<pid>/io` and `/proc/<pid>/status`, GNU
 time at `/usr/bin/time`, Python 3.9+ and the repository's Rust toolchain. No
@@ -32,12 +24,21 @@ model, network service or private data is needed. Each run uses public synthetic
 fixtures and an isolated temporary `HOME` (clearing `EXOGRAPH_ROOT`).
 
 From a clean checkout, build the optimized portable binary and run the colocated
-tests and runner:
+tests and runner.
 
 ```sh
 cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 python3 eval/memory_scale/run_test.py
 python3 eval/memory_scale/run.py --revision "$(git rev-parse HEAD)"
+```
+
+The existing [refresh regression check](../../rattle/rust/crates/exo_tools/NOTES.md)
+uses the same release binary and fixtures. The first command checks the settled
+read budget and the second starts immediately.
+
+```sh
+python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph
+python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph --young
 ```
 
 The default runs 20 notes with one trial pair for both `--start settled` and
@@ -104,13 +105,12 @@ launched from a barrier.
    unindexed and skipped results fail.
 2. **repeat** asks the identical question and requires identical answers.
 3. **append** calls `note_append` from the separate writer session (or fresh
-   process) with the old checksum and one new receipt. Checks validate the
-   contract v2 response shape (rejecting unknown fields, `cut`, and any
-   unresolved pointers or non-empty `served` prior read set on the fresh writer session), verify that
-   the note actually grew and changed checksum on disk (catching an accidentally
-   inactive writer), that the old bytes survive, that the appended bytes match
-   the returned line number, checksum, author ID, date (allowing midnight
-   rollover) and citation, and that the write ID appears in the session log.
+   process) with the old checksum and one new receipt. The runner rejects
+   unknown fields, `cut`, unresolved pointers and any prior reads reported in
+   `served`. To catch an inactive writer, it checks that the note grew and
+   changed checksum on disk. The old bytes must survive, the appended bytes
+   must match the returned line number, checksum, author ID, date (allowing
+   midnight rollover) and citation, and the session log must contain the write ID.
 4. **changed** searches for the new receipt from both readers. Both must return
    the new line ID, write ID, author, date, new checksum, resolved source, exact
    expected vault reach and no unexpected supersession, pointers or anchors.

@@ -2,14 +2,14 @@
 
 ## Post-#949 measurements, 2026-12-27 (settled and immediate)
 
-Portable Rust release build of `74ddd63ca4d222e76985edec8782ccef2149f732`,
+Portable Rust release build and runner at `74d1cfb5700796afefc9b85ea98dcea121c88925`,
 binary SHA-256 `76491cc36f95c5fa420bee4de8f58dded3d3f7f83fc078f24eee48decf178d5f`.
 Linux 7.0.0 x86-64, AMD EPYC 9R14, 64 logical CPUs available, 246 GiB RAM.
-The machine was shared with other builds. All measurements come from:
+Other builds ran on the same machine. These commands produced the measurements.
 
 ```sh
 cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-python3 eval/memory_scale/run.py --revision 74ddd63ca4d222e76985edec8782ccef2149f732 --notes 1000 10000 --samples 3
+python3 eval/memory_scale/run.py --revision 74d1cfb5700796afefc9b85ea98dcea121c88925 --notes 1000 10000 --samples 3
 ```
 
 Every trial began from a freshly seeded temporary root so settled and immediate
@@ -25,21 +25,21 @@ verified directly through public MCP tools (see [Limitations](README.md#limitati
 
 Read calls (`syscr`) and read bytes (`rchar`) come from Linux `/proc/<pid>/io`
 and include OS-cached reads, stdin frames and EOF checks. One-shot `fresh` and
-`rebuild` commands report `null` with `unsupported_counters` rather than `0`.
+`rebuild` commands report `null` with `unsupported_counters`.
 Do not infer wall-time savings from fewer read calls or bytes.
 
 | Notes | Start | Reader `changed` calls (min–max, p50) | Reader `changed` bytes (min–max, p50) | Reader `changed` ms (p50 / p95) | Peak KiB P / F (`changed`) |
 |---:|---|---:|---:|---:|---:|
-| 1,000 | settled | 13–22 (13) | 1,932–6,087 (1,932) | 27.98 / 28.70 | 13,520 / 11,708 |
-| 1,000 | immediate | 2,013–2,023 (2,022) | 436,592–443,548 (440,751) | 31.84 / 34.00 | 13,984 / 12,456 |
-| 10,000 | settled | 13–23 (13) | 1,932–6,884 (1,932) | 322.79 / 335.51 | 59,832 / 51,088 |
-| 10,000 | immediate | 20,013–20,023 (20,017) | 4,374,403–4,401,159 (4,392,717) | 353.62 / 355.26 | 65,488 / 52,912 |
+| 1,000 | settled | 13–23 (22) | 1,932–6,874 (6,087) | 29.95 / 31.34 | 13,244 / 11,584 |
+| 1,000 | immediate | 2,013–2,023 (2,022) | 439,601–444,547 (443,760) | 30.36 / 32.15 | 13,760 / 12,088 |
+| 10,000 | settled | 13–23 (13) | 1,932–6,884 (1,932) | 328.66 / 343.79 | 59,664 / 50,816 |
+| 10,000 | immediate | 20,013–20,023 (20,022) | 4,403,410–4,408,381 (4,407,577) | 349.10 / 355.74 | 65,264 / 52,828 |
 
-At 10,000 notes, settled refreshes cut per-reader `changed` read calls from
-20,017 to 13 and median bytes from 4,392,717 bytes (4.19 MiB) to 1,932 bytes
-(1.89 KiB), while median wall time moved only slightly (353.62 ms to 322.79 ms)
-because readers still walk the vault, open each note to verify access and
-identity, reload logs and author records, and rebuild the in-memory index.
+At 10,000 notes the two start conditions produced markedly different read
+counts and byte totals. The elapsed times in the table are separate samples
+on a shared machine. They do not establish a speedup. Readers still walk the
+vault, open notes to verify access and identity, reload logs and author records,
+and rebuild the in-memory index.
 
 ### All phases (20% sources, 80% authored, 3 trial pairs per case)
 
@@ -51,33 +51,33 @@ persistent (P) then fresh (F). `index_bytes` is measured after each phase
 
 | Notes | Start | Phase | n each | Persistent ms p50 / p95 | Fresh ms p50 / p95 | Peak KiB P / F | Index bytes P / F |
 |---:|---|---|---:|---:|---:|---:|---:|
-| 1,000 | settled | first | 6 | 21.02 / 21.32 | 25.29 / 26.34 | 10,152 / 9,784 | 315,083 / 312,255 |
-| 1,000 | settled | repeat | 6 | 7.67 / 7.71 | 25.32 / 26.13 | 11,056 / 9,644 | 315,481 / 312,255 |
-| 1,000 | settled | append | 3 | 19.54 / 24.32 | 32.74 / 39.70 | 6,968 / 6,040 | 316,356 / 312,255 |
-| 1,000 | settled | changed | 6 | 27.98 / 28.70 | 35.67 / 41.75 | 13,520 / 11,708 | 316,750 / 312,255 |
-| 1,000 | settled | repeat_changed | 6 | 7.44 / 7.61 | 35.73 / 37.67 | 13,524 / 12,152 | 317,537 / 312,255 |
-| 1,000 | settled | rebuild | 3 | 34.11 / 35.85 | 35.82 / 36.48 | 10,556 / 10,700 | 315,677 / 313,646 |
-| 1,000 | immediate | first | 6 | 29.63 / 31.20 | 32.76 / 33.88 | 10,936 / 10,088 | 450,689 / 449,865 |
-| 1,000 | immediate | repeat | 6 | 15.88 / 16.97 | 31.49 / 32.29 | 11,280 / 10,012 | 451,475 / 449,865 |
-| 1,000 | immediate | append | 3 | 29.02 / 57.83 | 28.10 / 32.26 | 7,028 / 6,112 | 451,958 / 449,865 |
-| 1,000 | immediate | changed | 6 | 31.84 / 34.00 | 35.73 / 37.50 | 13,984 / 12,456 | 452,746 / 449,865 |
-| 1,000 | immediate | repeat_changed | 6 | 14.83 / 15.63 | 36.13 / 37.80 | 13,984 / 12,472 | 453,534 / 449,865 |
-| 1,000 | immediate | rebuild | 3 | 41.68 / 42.34 | 40.87 / 44.73 | 10,992 / 10,768 | 451,141 / 451,120 |
-| 10,000 | settled | first | 6 | 222.15 / 225.77 | 226.83 / 233.93 | 32,776 / 32,296 | 3,145,562 / 3,144,584 |
-| 10,000 | settled | repeat | 6 | 88.68 / 91.46 | 231.18 / 232.71 | 33,436 / 32,352 | 3,146,348 / 3,144,584 |
-| 10,000 | settled | append | 3 | 43.30 / 52.20 | 78.34 / 86.12 | 7,668 / 6,980 | 3,146,831 / 3,144,584 |
-| 10,000 | settled | changed | 6 | 322.79 / 335.51 | 364.88 / 391.59 | 59,832 / 51,088 | 3,147,591 / 3,144,584 |
-| 10,000 | settled | repeat_changed | 6 | 79.67 / 81.71 | 351.08 / 358.70 | 59,832 / 51,260 | 3,148,409 / 3,144,584 |
-| 10,000 | settled | rebuild | 3 | 322.28 / 336.45 | 332.39 / 332.68 | 49,032 / 49,064 | 3,146,148 / 3,145,965 |
-| 10,000 | immediate | first | 6 | 312.73 / 313.77 | 312.53 / 316.62 | 34,788 / 34,680 | 4,503,292 / 4,482,456 |
-| 10,000 | immediate | repeat | 6 | 167.83 / 169.07 | 314.11 / 320.54 | 35,908 / 34,444 | 4,504,080 / 4,482,456 |
-| 10,000 | immediate | append | 3 | 62.57 / 69.39 | 45.86 / 63.63 | 7,724 / 7,096 | 4,504,563 / 4,482,456 |
-| 10,000 | immediate | changed | 6 | 353.62 / 355.26 | 358.19 / 363.53 | 65,488 / 52,912 | 4,505,353 / 4,482,456 |
-| 10,000 | immediate | repeat_changed | 6 | 160.69 / 162.09 | 362.74 / 374.43 | 65,488 / 52,884 | 4,506,143 / 4,482,456 |
-| 10,000 | immediate | rebuild | 3 | 340.29 / 418.14 | 328.58 / 333.18 | 51,180 / 48,996 | 4,503,742 / 3,127,380 |
+| 1,000 | settled | first | 6 | 22.14 / 23.67 | 25.74 / 27.09 | 9,856 / 9,444 | 316,094 / 315,270 |
+| 1,000 | settled | repeat | 6 | 8.00 / 8.59 | 24.99 / 26.91 | 10,752 / 9,348 | 316,869 / 315,270 |
+| 1,000 | settled | append | 3 | 20.09 / 30.16 | 25.66 / 59.41 | 7,000 / 5,792 | 317,361 / 315,270 |
+| 1,000 | settled | changed | 6 | 29.95 / 31.34 | 34.77 / 38.04 | 13,244 / 11,584 | 318,149 / 315,270 |
+| 1,000 | settled | repeat_changed | 6 | 8.02 / 9.20 | 35.57 / 37.31 | 13,308 / 11,416 | 318,926 / 315,270 |
+| 1,000 | settled | rebuild | 3 | 32.28 / 33.98 | 33.51 / 34.12 | 10,388 / 10,364 | 316,688 / 316,667 |
+| 1,000 | immediate | first | 6 | 28.50 / 31.11 | 32.46 / 34.81 | 10,700 / 9,336 | 451,688 / 450,864 |
+| 1,000 | immediate | repeat | 6 | 14.37 / 16.97 | 32.50 / 34.38 | 10,972 / 9,400 | 452,474 / 450,864 |
+| 1,000 | immediate | append | 3 | 23.49 / 25.96 | 23.91 / 33.46 | 7,060 / 6,256 | 452,957 / 450,864 |
+| 1,000 | immediate | changed | 6 | 30.36 / 32.15 | 35.92 / 37.31 | 13,760 / 12,088 | 453,745 / 450,864 |
+| 1,000 | immediate | repeat_changed | 6 | 14.39 / 15.09 | 35.99 / 37.75 | 13,760 / 12,400 | 454,139 / 450,864 |
+| 1,000 | immediate | rebuild | 3 | 40.51 / 41.63 | 41.61 / 42.70 | 10,812 / 10,380 | 452,146 / 452,125 |
+| 10,000 | settled | first | 6 | 225.91 / 229.25 | 229.92 / 231.63 | 32,092 / 32,128 | 3,156,465 / 3,156,471 |
+| 10,000 | settled | repeat | 6 | 90.47 / 94.49 | 230.07 / 232.31 | 33,272 / 32,116 | 3,157,684 / 3,156,471 |
+| 10,000 | settled | append | 3 | 53.91 / 56.97 | 45.46 / 75.04 | 7,692 / 7,276 | 3,158,077 / 3,156,471 |
+| 10,000 | settled | changed | 6 | 328.66 / 343.79 | 350.39 / 356.74 | 59,664 / 50,816 | 3,158,955 / 3,156,471 |
+| 10,000 | settled | repeat_changed | 6 | 85.26 / 87.51 | 346.17 / 349.96 | 59,664 / 51,020 | 3,159,744 / 3,156,471 |
+| 10,000 | settled | rebuild | 3 | 327.40 / 328.81 | 327.10 / 331.53 | 49,244 / 48,768 | 3,157,883 / 3,157,856 |
+| 10,000 | immediate | first | 6 | 313.93 / 322.11 | 316.73 / 319.32 | 34,720 / 34,172 | 4,510,514 / 4,509,354 |
+| 10,000 | immediate | repeat | 6 | 168.17 / 173.54 | 315.58 / 322.35 | 35,972 / 34,492 | 4,510,908 / 4,509,354 |
+| 10,000 | immediate | append | 3 | 45.65 / 46.54 | 45.74 / 48.51 | 7,720 / 7,280 | 4,511,770 / 4,509,354 |
+| 10,000 | immediate | changed | 6 | 349.10 / 355.74 | 357.67 / 361.28 | 65,264 / 52,828 | 4,512,575 / 4,509,354 |
+| 10,000 | immediate | repeat_changed | 6 | 161.55 / 165.05 | 360.72 / 366.96 | 65,264 / 52,748 | 4,513,365 / 4,509,354 |
+| 10,000 | immediate | rebuild | 3 | 341.59 / 363.00 | 334.08 / 335.05 | 49,776 / 49,252 | 3,571,115 / 3,154,292 |
 
-Unverified in this run: 100,000-note scale, 80% source mix, non-Linux hosts,
-physical disk I/O, network filesystems and native Rattle builds.
+This run did not cover 100,000 notes, the 80% source mix, non-Linux hosts,
+physical disk I/O, network filesystems or native Rattle builds.
 
 ---
 
