@@ -75,7 +75,8 @@ tool's JSON size limit) and append-only history. Request JSON is limited
 to 256 KiB. Creation, relations, multiple observations and per-call `model`
 are unsupported. Capture does not validate whether a write would succeed.
 An earlier identical observation can have the same line ID. Only a distinct
-new write ID qualifies. Another session with the same author can send an
+new write ID with one observation qualifies. An unrelated multi-observation
+write does not rule out a match. Another session with the same author can send an
 identical request, and manual edits or restores can break attribution.
 The command identifies what the tools show now. It cannot prove delivery
 of a particular network request or recover a deleted write.

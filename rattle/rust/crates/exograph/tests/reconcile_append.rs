@@ -346,6 +346,25 @@ fn help_and_bad_usage_do_not_need_a_root() {
     );
     let bad = cmd(&home).arg("reconcile-append").output().unwrap();
     assert_eq!(bad.status.code(), Some(2));
+    let missing = cmd(&home)
+        .args([
+            "reconcile-append",
+            "capture",
+            "baseline",
+            "--root",
+            "memory",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(
+        cmd(&home)
+            .args(["reconcile-append", "capture", "--help"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 }
 
 #[test]
@@ -370,6 +389,8 @@ fn person_can_check_but_cannot_store_a_baseline_in_the_root() {
         &oversized,
         "unresolved",
     );
+    let implicit = draft.replace(r#""vault":"person/alice","#, "");
+    run(&home, "capture", "memory", &person, &implicit, "unresolved");
     run(&home, "capture", "memory", &person, &draft, "captured");
     let out = cmd(&home)
         .args(["call", "--root", "memory"])
@@ -383,4 +404,32 @@ fn person_can_check_but_cannot_store_a_baseline_in_the_root() {
         found["write_id"],
         parse_bytes(&out.stdout).unwrap()["write_id"]
     );
+}
+
+fn with_another_observation(draft: &str) -> String {
+    draft.replace(
+        "]}",
+        r#",{"category":"rule","text":"Keep dry","provenance":"stated","unsourced":"Review"}]}"#,
+    )
+}
+
+#[test]
+fn an_unrelated_batch_does_not_hide_a_single_write() {
+    let (home, draft) = fixture();
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    let receipt = append(&home, &draft);
+    append(
+        &home,
+        &with_another_observation(&next(&receipt, "Use pine")),
+    );
+    let found = run(&home, "check", "memory", WHO, &draft, "matched");
+    assert_eq!(found["write_id"], receipt["write_id"]);
+}
+
+#[test]
+fn a_matching_line_with_a_sibling_is_not_the_single_write() {
+    let (home, draft) = fixture();
+    run(&home, "capture", "memory", WHO, &draft, "captured");
+    append(&home, &with_another_observation(&draft));
+    run(&home, "check", "memory", WHO, &draft, "unresolved");
 }

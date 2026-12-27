@@ -1,6 +1,5 @@
 //! A local client for one interrupted observation. Only the private baseline
 //! is created. The only tool dispatched is a detailed read.
-use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -12,6 +11,7 @@ use exo_hash::{is_lower_hex, line_id, note_checksum, sha256_hex};
 use exo_json::{ObjectBuilder, Value, parse_bytes};
 
 const USAGE: &str = "exograph reconcile-append capture|check FILE [--harness 'NAME VERSION'] --root ROOT --as ID [--for ID]... < request.json
+For an agent acting alone, --agent NAME is shorthand for --as agent:NAME.
 Use the same single-observation note_append arguments both times, including vault,
 note and expected_checksum. Choose a new private file outside the root.
 Capture before sending. Check after a lost reply. Never retries.
@@ -25,7 +25,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 pub fn run() -> ExitCode {
     let args = exo_cli::utf8_args(std::env::args_os().skip(2).collect());
-    if matches!(args.as_deref(), Ok([flag]) if flag == "--help" || flag == "-h") {
+    let help = |flag: &str| matches!(flag, "--help" | "-h");
+    if matches!(args.as_deref(), Ok([flag]) if help(flag))
+        || matches!(args.as_deref(), Ok([op,flag]) if matches!(op.as_str(), "capture" | "check") && help(flag))
+    {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
@@ -98,6 +101,9 @@ fn reconcile(args: &[String]) -> Result<Value> {
     else {
         return Err(USAGE);
     };
+    if who.is_empty() {
+        return Err(USAGE);
+    }
     let request = read_draft()?;
     let observation = observation(&request)?;
     let vault = request["vault"].as_str().ok_or(DRAFT)?;
@@ -311,10 +317,6 @@ fn find_match(
         prefix, evidence, ..
     } = obs;
     let raw: Vec<_> = text.lines().collect();
-    let mut seen: HashSet<_> = rows[..count]
-        .iter()
-        .filter_map(|r| r["write_id"].as_str())
-        .collect();
     let mut found = None;
     for row in &rows[count..] {
         let write = row["write_id"].as_str().ok_or(UNKNOWN)?;
@@ -322,7 +324,6 @@ fn find_match(
         if session.len() != 12
             || !is_lower_hex(session)
             || !seq.parse::<u32>().is_ok_and(|n| n > 0)
-            || !seen.insert(write)
             || row["author"]["origin"].as_str() != Some("record")
         {
             return Err(UNKNOWN);
@@ -344,7 +345,13 @@ fn find_match(
         let day = row["written"].as_str().ok_or(UNKNOWN)?;
         let date = obs.date.as_deref().unwrap_or(day);
         if *line == format!("{prefix} (by:{name}@{by} {day}){evidence} ({date})") {
-            if row["author"] != *author || found.is_some() {
+            // One write can add many observations. Only the matching
+            // write must be new and have exactly one observation.
+            let occurrences = rows
+                .iter()
+                .filter(|other| other["write_id"] == row["write_id"])
+                .count();
+            if occurrences != 1 || row["author"] != *author || found.is_some() {
                 return Err(UNKNOWN);
             }
             found = Some(
