@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision-watch"))
 from watch import parse, read_line, readable_vaults, record, ref, relations, require  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import export_request  # noqa: E402
 import proposal  # noqa: E402
 
 
@@ -196,22 +197,37 @@ def main():
     parser.add_argument("--limit", type=int, default=64)
     parser.add_argument("--budget", type=int,
                         help="consider one reviewed inspection from JSON on stdin at this cost cap")
+    parser.add_argument("--export-request", action="store_true",
+                        help="with --budget, print only a portable v1 request for review")
     parser.add_argument("--choice", nargs=4, action="append", required=True,
                         metavar=("PRIORITY", "REF", "ALL_YES", "ANY_NO"))
     args = parser.parse_args()
+    if args.export_request and args.budget is None:
+        parser.error("--export-request requires --budget and a reviewed mapping")
     review = None
     if args.budget is not None:
         try:
             review = proposal.mapping(sys.stdin.buffer, args.budget)
         except (ValueError, OSError, RecursionError):
+            if args.export_request:
+                parser.error("expected a nonnegative budget and a valid yes/no review of at most "
+                             "64 KiB with unique fields and disjoint run IDs")
             parser.error("expected a nonnegative budget and a review of at most 64 KiB")
     try:
         reader = Reader(args)
         inputs = reader, args.choice, args.limit, review, args.budget
         result, locations = inspect(*inputs)
         require(inspect(*inputs) == (result, locations))
+        if args.export_request:
+            revisions = {ref(key): loc["checksum"] for key, loc in locations.items()}
+            print(export_request.export(result["proposal"], revisions))
+            return 0
+    except export_request.Unsupported as error:
+        parser.exit(1, f"No request. {error}\n")
     except (record.Stop, OSError, subprocess.SubprocessError, ValueError, LookupError,
             TypeError, AttributeError, RecursionError):
+        if args.export_request:
+            parser.exit(1, "No request. Coverage incomplete or changed.\n")
         print(json.dumps(dict(coverage="incomplete", ranked=None)))
         return 1
     print(json.dumps(result, sort_keys=True, indent=2))

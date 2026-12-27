@@ -209,6 +209,10 @@ class Ranking(unittest.TestCase):
             self.assertEqual(checked, report)
             self.assertIsNone(proposal["candidate"])
             self.assertEqual(proposal["status"], "human review" if len(expected) == 2 else "no impact")
+            exported = d.run(BINARY, self.root, d.CHOICES, "person:reader", "--budget", "2",
+                             "--export-request", review=review)
+            self.assertEqual((exported.returncode, exported.stdout), (1, ""))
+            self.assertIn(proposal["status"], exported.stderr)
             if case == "restricted":
                 self.assertEqual(report, previous)
             previous = report
