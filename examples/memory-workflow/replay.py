@@ -6,6 +6,8 @@
 
 The client here is SIMULATED: it follows WORKFLOW.md by fixed rules, with no model. It
 shows what the server does with those calls, not how well an assistant follows the text.
+After a dropped connection, the replay can resume through the verified local CLI. It
+reads back uncertain appends without repeating them and reports use of the fallback.
 
 The same script (`ask` and `remember` in script.json) runs four times: as Alice's and as
 Bob's assistant on a team's memory, then as two of Alice's assistants on the empty root
@@ -175,7 +177,7 @@ class Client:
                     # A partial frame can end mid-character. Require a closed
                     # server too, so an invalid live reply cannot trigger fallback.
                     try:
-                        self.server.proc.wait(timeout=0.2)
+                        self.server.proc.wait(timeout=1)
                     except subprocess.TimeoutExpired:
                         raise Stop("invalid MCP reply, result unverified") from None
                 self.local = True

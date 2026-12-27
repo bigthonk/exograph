@@ -89,8 +89,10 @@ any work. Omitting `fallback_root` disables recovery. It compares canonical path
 device and inode numbers, then checks local status before each fallback operation.
 This assumes a trusted executable and stable local filesystem and configuration.
 It cannot detect every in-place change or protect against concurrent path swaps.
-It does not inspect a live editor, change registration, recover across sessions or
-switch from hosted credentials to local access.
+The one-shot CLI needs a usable index. If the first server closed before it created
+one, report that the memory is unavailable and restart the verified server.
+The replay does not inspect a live editor, change registration, recover across
+sessions or switch from hosted credentials to local access.
 
 Run the interruption tests alone with
 

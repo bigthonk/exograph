@@ -5,8 +5,8 @@
 
 `Broken` turns one rule of WORKFLOW.md off at a time and expects the replay to say so.
 `Works` runs what must work: the replay itself, a wrong identity, a race between two
-writers, a search cut short, and the command on each client's page. EXOGRAPH_BINARY names
-another binary.
+writers, a search cut short, and the command on each client's page. Use -k recovery for
+the interruption cases with a decoy root. EXOGRAPH_BINARY names another binary.
 """
 import contextlib
 import copy
@@ -170,7 +170,9 @@ class Works(unittest.TestCase):
         replay.seed(BINARY, self.root, FULL["memory"])
 
     def test_the_workflow(self):
-        self.assertEqual(problems(), "")
+        runs, errors = replay.replay(BINARY, FULL)
+        self.assertEqual(errors, [])
+        self.assertFalse(any(run["used_fallback"] for sessions in runs.values() for run in sessions))
 
     def test_the_wrong_identity_stops_before_anything_is_written(self):
         self.seed()
@@ -376,11 +378,16 @@ class Works(unittest.TestCase):
 
     def test_recovery_truncated_search_reply(self):
         self.recovery()
-        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
-            c.identify(ALICE)
-            self.disconnect(c)
-            c.server.call = mock.Mock(side_effect=json.JSONDecodeError("EOF", '{"result":', 10))
-            self.assertTrue(c.answer("Juniper launch budget")["lines"])
+        for error in (json.JSONDecodeError("EOF", '{"result":', 10),
+                      UnicodeDecodeError("utf-8", b"\xc3", 0, 1, "EOF")):
+            with self.subTest(error=error), replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+                c.identify(ALICE)
+                c.server.call = mock.Mock(side_effect=error)
+                with self.assertRaisesRegex(replay.Stop, "invalid MCP reply"):
+                    c.answer("Juniper launch budget")
+                self.assertFalse(c.local)
+                self.disconnect(c)
+                self.assertTrue(c.answer("Juniper launch budget")["lines"])
 
     def test_recovery_no_switch_on_refusal_or_protocol_error(self):
         self.recovery()
@@ -480,13 +487,18 @@ class Works(unittest.TestCase):
 
         def interrupt(client, expected):
             identify(client, expected)
+            # On the brand-new empty root, let serve create its first
+            # catalog. The one-shot CLI is a reader, not an indexer.
+            client.search("index readiness")
             self.disconnect(client)
 
         with mock.patch.object(replay.Client, "identify", interrupt):
-            run = replay.run_task(BINARY, self.root, ALICE, FULL)
-        self.assertTrue(run["used_fallback"])
-        self.assertEqual(run["not_read_back"], [])
-        self.assertEqual({k: v["outcome"] for k, v in run["remember"].items()}, FULL["expect"]["team"][0]["remember"])
+            runs, errors = replay.replay(BINARY, FULL)
+        self.assertEqual(errors, [])
+        for sessions in runs.values():
+            for run in sessions:
+                self.assertTrue(run["used_fallback"])
+                self.assertEqual(run["not_read_back"], [])
 
     def test_recovery_no_fallback_before_identification(self):
         self.recovery()
