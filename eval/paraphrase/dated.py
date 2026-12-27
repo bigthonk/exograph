@@ -29,6 +29,8 @@ def relevance(rows, fixtures, original):
     dates = {BEFORE: {}, AFTER: {}}
     for row in rows:
         day, status = row["date"], row["status"]
+        if status not in ("current", "withdrawn", "ambiguous"):
+            raise ValueError("unknown rotation status")
         vault, note, line = row["vault"], row["note"], int(row["line"])
         pin = vault, note, line
         if day not in dates or (day == BEFORE and note == CHANGE):
@@ -84,12 +86,15 @@ def location(hit, fixtures, *, owner=False):
 def checked_search(server, args, fixtures, *, owner=False):
     ok, body, _ = server.call("search", args)
     if not ok or run.mcp.check("search", args, ok, body) or run.was_cut(body) or any(
-            body.get(k) for k in ("more", "partial", "unindexed", "skipped")):
+            body.get(k) for k in ("partial", "unindexed", "skipped")):
         raise RuntimeError("failed or incomplete search")
     expected = ["org", run.PRIVATE] if owner else ["agent/scout", "org", "person/lee"]
     if body["vaults"] != expected:
         raise RuntimeError("unexpected vaults")
-    if len(body["hits"]) > recall.LIMIT or (args.get("mode") == "literal" and "match" in body):
+    count = len(body["hits"])
+    if count > args["limit"] or (body["more"] and count < args["limit"]):
+        raise RuntimeError("unexpected page size")
+    if args.get("mode") == "literal" and "match" in body:
         raise RuntimeError("unexpected search result")
     # Even a hit that does not survive merging has to be readable and intact.
     return body, [location(hit, fixtures, owner=owner) for hit in body["hits"]]

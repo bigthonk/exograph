@@ -31,7 +31,7 @@ class Dated(unittest.TestCase):
                          {"2026-12-13": BEFORE, "2026-12-14": AFTER})
         bad = [rows[:-1], rows + [rows[0]]]
         for change in ({"vault": run.PRIVATE}, {"line": "1"}, {"status": "current"},
-                       {"date": "2026-12-15"}):
+                       {"date": "2026-12-15"}, {"status": "unknown"}):
             bad.append(rows[:-1] + [dict(rows[-1], **change)])
         for broken in bad:
             with self.assertRaises(ValueError):
@@ -46,6 +46,22 @@ class Dated(unittest.TestCase):
             server.call.side_effect = [(True, empty, 0), (True, dict(empty, **changes), 0)]
             with self.assertRaises(RuntimeError):
                 dated.rankings(server, glossary, run.FIXTURES)
+
+    def test_a_full_page_is_enough_even_when_more_hits_exist(self):
+        server = Mock()
+        glossary = {("weekly", "rotation"): (dated.QUERY, [dated.ALIAS])}
+        empty = {"vaults": ["agent/scout", "org", "person/lee"], "hits": [], "more": False}
+        hits = []
+        for line in range(2, 7):
+            loc = {"vault": "org", "note": OLD[1], "lines": [line, line],
+                   "checksum": run.FIXTURES["org", OLD[1]][0]}
+            hits.append({"scope": "notes", "score": 1, "loc": loc, "matched": 1})
+        page = dict(empty, hits=hits, more=True, cursor="next", words=2, match="partial")
+        server.call.side_effect = [(True, page, 0), (True, empty, 0), (True, empty, 0)]
+        got = dated.rankings(server, glossary, run.FIXTURES)
+        self.assertEqual(got["words"], [])
+        self.assertEqual(got["words+partial"], [("org", OLD[1], n) for n in range(2, 7)])
+        self.assertEqual(got["aliases"], got["words+partial"])
 
     def test_title_hit_occupies_a_rank_and_private_hits_are_rejected(self):
         note = OLD[1]
@@ -77,6 +93,7 @@ class Dated(unittest.TestCase):
         result = dated.score(AFTER, [OTHER, OLD, NEW])
         self.assertEqual(result["first_applicable"], 3)
         self.assertEqual(result["top"], "unrelated")
+        self.assertFalse(result["unsafe_top"])
         self.assertTrue(result["withdrawn_ahead"])
         draft = dated.score(AFTER, [DRAFT, NEW])
         self.assertTrue(draft["unsafe_top"])
@@ -86,7 +103,7 @@ class Dated(unittest.TestCase):
     def test_missing_authority_preserves_the_reason(self):
         for hits, support, unsafe in [
             ([], "none", False), ([OTHER], "none", False),
-            ([OLD, OTHER], "withdrawn-only", True),
+            ([OLD], "withdrawn-only", True), ([OLD, OTHER], "withdrawn-only", True),
             ([DRAFT], "ambiguous-only", True), ([OLD, DRAFT], "mixed", True),
         ]:
             with self.subTest(hits=hits):
@@ -104,6 +121,8 @@ class Dated(unittest.TestCase):
         self.assertEqual(before["date"], "2026-12-13")
         self.assertEqual(after["date"], "2026-12-14")
         self.assertEqual(before["policies"]["aliases"]["first_applicable"], 1)
+        self.assertEqual(before["policies"]["aliases"]["hits"],
+                         [list(OLD), list(OTHER), ["org", "sources/operations.md", 9]])
         self.assertEqual(before["policies"]["words+partial"]["support"], "none")
         for day in (before, after):
             for name in ("literal", "words"):

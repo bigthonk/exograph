@@ -49,9 +49,11 @@ snapshots of Markdown sources. They do not exercise server-side `as_of`
 or infer supersession from the text.
 
 The JSON lists hits as `[vault, note, line]` in retrieval order. A title
-hit has a null line and occupies a rank. The comparison uses the
-three policies below and the existing glossary client's `aliases` merge, all
-with a five-hit budget. On the portable build at `ff6b8d82a` the first
+hit has a null line and occupies a rank. Each of the four policies gets
+five places. A full page with `more: true` counts, and later hits are outside
+the budget. If five full direct hits prevent the glossary client from
+trying the alias, the comparison is unavailable.
+On the portable build at `ff6b8d82a` the first
 applicable citation moved as follows.
 
 | Policy | Dec 13 | Dec 14 | First hit on Dec 14 |
