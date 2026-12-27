@@ -79,6 +79,7 @@ it('drops every link to shared evidence and keeps only data about what remains',
   expect(full.count).toBe(2);
   const kept = handoff(draft, new Set([shared]), false);
   expect(kept.unsupported).toEqual([1, 3]);
+  expect(kept.text).toContain(`2. ${words} · Some evidence omitted · [1]`);
   expect(kept.text).toContain(`[1] ${code}`);
   expect(kept.sources).toBe(0);
   expect(JSON.stringify(kept)).not.toMatch(/private|scout|Source ·|\[2\]/);
@@ -99,6 +100,7 @@ it('copies exactly the visible UTF-8 text and rebuilds citations and counts afte
   await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
   await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
   expect(preview()).not.toMatch(/private|page 42|cursor|ada|\[2\]/);
+  expect(preview()).toContain('Some evidence omitted · [1]');
   expect(preview()).toContain(`[1] Code · ${ANCHOR}`);
   expect(screen.queryByRole('alert')).toBeNull();
   await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
@@ -238,7 +240,7 @@ it('cancels removal of the last observation without changing selections, exclusi
   expect(screen.getByRole('checkbox', { name: /Attribution/ })).not.toBeChecked();
   expect(screen.getByRole('checkbox', { name: /Check the volume/ })).not.toBeChecked();
   await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
-  expect(preview()).not.toContain('evidence omitted');
+  expect(preview()).not.toMatch(/evidence omitted/i);
   expect(screen.queryByRole('button', { name: 'Review omissions' })).toBeNull();
 });
 
@@ -324,6 +326,7 @@ it('keeps a backup citation, restores shared support and omits only affected obs
   await user.click(omit());
   expect(second).not.toBeChecked();
   expect(preview()).toContain(words);
+  expect(preview()).toContain('Some evidence omitted · [1]');
   expect(preview()).toContain(`[1] Code · ${ANCHOR}`);
   expect(preview()).not.toMatch(/volume|Evidence omitted|private|By /);
   await user.click(copy());

@@ -32,7 +32,8 @@ none of those details. To send selected observations as text instead, use the sa
 You can tick an observation again under **Include in the copy**. Any reference you unticked
 stays off, even if its switch disappeared. Changing the references recalculates the labels.
 If a fresh check finds different words or citations, the preview and observation choices
-are discarded. Preview the note again and check every line. If you had excluded references,
+are discarded. Preview the note again and check every line. **Attribution** keeps its
+previous setting for that note. If you had excluded references,
 the new preview of that note starts with all references off. Choosing another note starts
 a new draft.
 
