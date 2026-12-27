@@ -884,7 +884,6 @@ function sameDayOrder(
   cutoff: string | null,
   asOf: string | null,
 ) {
-  if (before.loc.cut || !before.loc.line_id || after?.loc.cut) return null;
   const votes = new Map<string, { line: ObsLine; original: boolean; replacement: boolean }>();
   for (const { line } of earlier.items) {
     votes.set(locKey(line.loc), { line, original: true, replacement: false });
@@ -905,12 +904,10 @@ function sameDayOrder(
   );
   const original = () => link(before, after ? 'the earlier line' : 'the selected line');
   const incomplete = (list: Endorsements) => list.partial || list.failed || list.unavailable;
-  // A pointer names its note by title or path. A matching id alone cannot prove
-  // which note it names, and an incomplete incoming list cannot rule it out.
-  function unverified(line: ObsLine, target: ObsLine, list: Endorsements) {
+  // A complete vote can rule out another target even if its incoming list failed.
+  // A matching id alone cannot confirm it: ids are scoped to the named note.
+  function unverified(line: ObsLine, target: ObsLine) {
     return (
-      list.pending ||
-      incomplete(list) ||
       line.cut ||
       line.pointers.some(
         (p) => p.type === 'endorses' && (p.cut || p.line_id === target.loc.line_id),
@@ -919,6 +916,13 @@ function sameDayOrder(
   }
   return [...new Set(stamps.filter(isDay))].sort().map((stamp) => {
     if (stamps.filter((s) => s === stamp).length < 2) return null;
+    if (before.loc.cut || !before.loc.line_id || after?.loc.cut) {
+      return (
+        <p key={stamp}>
+          Same-day order cannot be checked for {stamp} because a line reference is incomplete.
+        </p>
+      );
+    }
     const title = `Same-day order · ${stamp}`;
     const reviews = [...votes.values()].filter((v) => v.line.written === stamp);
     return (
@@ -937,7 +941,7 @@ function sameDayOrder(
         {earlier.pending || later?.pending ? (
           <p role="status">Still checking endorsement references…</p>
         ) : null}
-        {incomplete(earlier) || (later && incomplete(later)) ? (
+        {before.cut || after?.cut || incomplete(earlier) || (later && incomplete(later)) ? (
           <p>Some references may be missing. See Evidence on the cards for details.</p>
         ) : null}
         {after &&
@@ -953,10 +957,10 @@ function sameDayOrder(
             endorses {citesBefore ? original() : null}
             {citesBefore && citesAfter ? ' and ' : null}
             {citesAfter && after ? link(after, 'the replacement') : null}.
-            {!citesBefore && unverified(line, before, earlier)
+            {!citesBefore && unverified(line, before)
               ? ' Whether it also endorses the earlier line is unverified.'
               : null}
-            {after && later && !citesAfter && unverified(line, after, later) ? (
+            {after && !citesAfter && unverified(line, after) ? (
               <>
                 {' '}
                 Whether it also endorses the replacement is unverified.

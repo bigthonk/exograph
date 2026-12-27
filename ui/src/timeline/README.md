@@ -85,7 +85,8 @@ neither what a person saw nor whether they took reasonable care.
 ### Check same-day order (#1330)
 
 In **Compare**, look above the cards for **Same-day order** when two or more
-lines share a full stamp date. Choose a day to include endorsements. The
+lines share a full stamp date. **Now** compares the two decision lines
+alone. Choose a day to include endorsements. The
 heading gives the shared stamp, even when it falls after your cutoff.
 Tab to a line in the explanation and press Enter to inspect it on the chosen
 day. Use Back to return.
@@ -96,8 +97,10 @@ relative to the replacement unknown, even when all three stamps match.
 An endorsement pointing directly at the replacement identifies that version.
 One endorsement may name both lines. The list order tells you nothing about
 which reviewer acted first, when a line reached the vault or what anyone saw.
-Only the references verified for these cards are compared. While checks
-are pending or incomplete, a second target may be **unverified**. Look
+Only the references verified for these cards are compared. A vote with
+a complete pointer list can rule out a second target even when other votes
+are missing. When a second pointer could name that target but the reference
+cannot be confirmed, it stays **unverified**. Look
 under **Evidence** for details and retry failed checks there. A month, year,
 observation date or effective date cannot establish a shared stamp day.
 

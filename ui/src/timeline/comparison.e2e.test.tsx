@@ -592,6 +592,8 @@ it.each([false, true])(
     expect(order).toHaveTextContent(
       'Endorsement in reviews/harbor.md · line 7 endorses the earlier line',
     );
+    expect(order).toHaveTextContent('Order relative to the replacement is unknown');
+    expect(order).toHaveTextContent('does not establish approval of the replacement');
     expect(
       within(order)
         .getAllByRole('link', { name: /^Endorsement/ })
@@ -614,22 +616,54 @@ it.each([false, true])(
   },
 );
 
-it.each(['failed', 'partial', 'pending'])(
-  'leaves a second target open when its endorsement list is %s',
-  async (state) => {
-    const client = withReview({
-      ...review,
-      text: review.text.replace(' #stated', ` [[Harbor refunds#^${HARBOR_LINES.late}]] #stated`),
-      lines: [
-        {
-          ...endorsement,
-          pointers: [
-            ...endorsement.pointers,
-            ...endorsement.pointers.map((p) => ({ ...p, line_id: HARBOR_LINES.late })),
-          ],
-        },
-      ],
-    });
+it.each([true, false])(
+  'checks the same-day pair at Now with a shortened locator=%s',
+  async (cut) => {
+    const both = withFirst((line) => ({
+      written: '2026-03-10',
+      loc: cut ? { ...line.loc, cut: true } : line.loc,
+    }));
+    renderApp(harborClient(both), `/atlas?${NOTE}&compare=${PAIR}`);
+    const panel = await comparison();
+    if (cut) {
+      expect(await panel.findByText(/Same-day order cannot be checked/)).toBeVisible();
+      expect(panel.queryByRole('group', { name: /Same-day order/ })).toBeNull();
+    } else {
+      const order = await panel.findByRole('group', { name: 'Same-day order · 2026-03-10' });
+      expect(order).toHaveTextContent('The replacement supersedes the earlier line');
+      expect(order).not.toHaveTextContent('Stamped by');
+      expect(panel.getByText(/Choose a day on the scrubber/)).toBeVisible();
+    }
+  },
+);
+
+it.each(
+  ['failed', 'partial', 'pending'].flatMap((state) =>
+    [true, false].map((dual) => ({ state, dual })),
+  ),
+)(
+  'distinguishes a missing list from a missing pointer ($state, dual=$dual)',
+  async ({ state, dual }) => {
+    const client = withReview(
+      dual
+        ? {
+            ...review,
+            text: review.text.replace(
+              ' #stated',
+              ` [[Harbor refunds#^${HARBOR_LINES.late}]] #stated`,
+            ),
+            lines: [
+              {
+                ...endorsement,
+                pointers: [
+                  ...endorsement.pointers,
+                  ...endorsement.pointers.map((p) => ({ ...p, line_id: HARBOR_LINES.late })),
+                ],
+              },
+            ],
+          }
+        : review,
+    );
     const call = client.call.bind(client);
     client.call = ((tool: string, args: LinksArgs, ...rest: unknown[]) => {
       if (tool === 'links' && args.direction === 'in' && args.line_id === HARBOR_LINES.late) {
@@ -645,9 +679,15 @@ it.each(['failed', 'partial', 'pending'])(
       state === 'pending' ? 'Still checking' : 'Some references may be missing',
     );
     expect(order).toHaveTextContent('endorses the earlier line');
-    expect(order).toHaveTextContent('Whether it also endorses the replacement is unverified');
-    expect(order).toHaveTextContent('Their order is unknown');
-    expect(order).not.toHaveTextContent('does not establish approval');
+    if (dual) {
+      expect(order).toHaveTextContent('Whether it also endorses the replacement is unverified');
+      expect(order).toHaveTextContent('Their order is unknown');
+      expect(order).not.toHaveTextContent('does not establish approval');
+    } else {
+      expect(order).not.toHaveTextContent('unverified');
+      expect(order).toHaveTextContent('Order relative to the replacement is unknown');
+      expect(order).toHaveTextContent('does not establish approval of the replacement');
+    }
   },
 );
 
