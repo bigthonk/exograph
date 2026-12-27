@@ -438,7 +438,7 @@ export function TraceDrawer({
                 Clear comparison
               </Button>
             </div>
-          ) : comparison === 'expired' ? (
+          ) : !verifying && comparison === 'expired' ? (
             <p role="status" className="px-3 py-1 text-sm text-fg-muted">
               Comparison cleared. A selected request is no longer visible.
             </p>

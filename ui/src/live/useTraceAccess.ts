@@ -28,7 +28,12 @@ export function useTraceAccess(scope: string | null) {
   );
   const pending = useRef<AbortController | null>(null);
 
+  // A source can deliver a call before React commits the checking state.
+  const confirmed = useRef(access === 'ready');
+  const mayPublish = useCallback(() => confirmed.current, []);
+
   const hide = useCallback(() => {
+    confirmed.current = false;
     pending.current?.abort();
     setAccess('hidden');
   }, []);
@@ -39,6 +44,7 @@ export function useTraceAccess(scope: string | null) {
       return;
     }
     pending.current?.abort();
+    confirmed.current = false;
     pending.current = new AbortController();
     const { signal } = pending.current;
     // Do not remount a discarded stream until a retry has succeeded.
@@ -47,9 +53,9 @@ export function useTraceAccess(scope: string | null) {
       .session({ signal })
       .then((current) => {
         if (signal.aborted) return;
-        setAccess(
-          scope && token === readToken() && traceScope(current) === scope ? 'ready' : 'unavailable',
-        );
+        confirmed.current =
+          scope !== null && token === readToken() && traceScope(current) === scope;
+        setAccess(confirmed.current ? 'ready' : 'unavailable');
       })
       .catch(() => {
         if (!signal.aborted) setAccess('unavailable');
@@ -73,5 +79,5 @@ export function useTraceAccess(scope: string | null) {
     };
   }, [check, hide]);
 
-  return { access, check };
+  return { access, check, mayPublish };
 }

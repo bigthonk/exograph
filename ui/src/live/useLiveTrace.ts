@@ -152,7 +152,11 @@ function replayDelay(event: LiveEvent): number {
   return event.tool === 'note_append' || event.write ? REPLAY_WRITE_MS : REPLAY_MS;
 }
 
-export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]): LiveTrace {
+export function useLiveTrace(
+  injected?: LiveSource,
+  viewer?: readonly string[],
+  mayPublish?: () => boolean,
+): LiveTrace {
   const [status, setStatus] = useState<StreamStatus>('connecting');
   const [polling, setPolling] = useState(false);
   const [events, setEvents] = useState<LiveEvent[]>([]);
@@ -259,7 +263,12 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       setLostMessage('Live connection lost');
       setPolling(false);
       setStatus('connecting');
-      publishLiveState({ status: 'connecting', polling: false });
+      pausedRef.current = false;
+      setPausedState(false);
+      setShowOwn(false);
+      publishLiveState({ status: 'connecting', polling: false, showOwn: false });
+      // Restart with the default filter, never the previous viewer's opt-in.
+      if (showOwn) return;
     }
     const source = resolveLiveSource(injected, showOwn);
     source.start(
@@ -343,7 +352,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             const shown = !sessionLocked.current || event.session === chosenSession.current;
             if (opened.current && pausedRef.current && shown) setHeld((n) => n + 1);
             // The atlas paints live calls, not the history loaded before the stream opened.
-            if (opened.current && shown && !history) {
+            if (opened.current && shown && !history && (!mayPublish || mayPublish())) {
               publishLiveEvent(event);
               const now = Date.now();
               if (now - lastSpoken.current >= ANNOUNCE_MS) {
@@ -403,7 +412,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       cancelled = true;
       controller.abort();
     };
-  }, [injected, generation, showOwn, follow, viewerKey]);
+  }, [injected, generation, showOwn, follow, viewerKey, mayPublish]);
 
   const sourceEvents = replayed ?? events;
   const visible = useMemo(
@@ -488,7 +497,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     let i = 0;
     const play = () => {
       const step = steps[i];
-      if (!step) {
+      if (!step || (mayPublish && !mayPublish())) {
         replayingRef.current = false;
         publishLiveState({ replaying: false });
         setReplaying(false);
@@ -506,7 +515,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       replayTimer.current = window.setTimeout(play, replayDelay(step));
     };
     play();
-  }, [events, session, showOwn, stopReplay]);
+  }, [events, session, showOwn, stopReplay, mayPublish]);
 
   const retry = useCallback(() => {
     publishLiveState({ status: 'connecting' });

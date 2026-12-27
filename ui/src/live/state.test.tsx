@@ -90,7 +90,11 @@ describe('the state of the trace', () => {
     const { result, rerender } = renderHook((actor: string) => useLiveTrace(source, [actor]), {
       initialProps: 'person:alice',
     });
-    const first = streams[0];
+    act(() => {
+      result.current.setShowOwn(true);
+      result.current.setPaused(true);
+    });
+    const first = streams[1];
     if (!first) throw new Error('No live stream');
     act(() => {
       for (const event of FIXTURE_EVENTS) first.handlers.onEvent(event);
@@ -101,12 +105,14 @@ describe('the state of the trace', () => {
     });
     rerender('person:bob');
     expect(first.signal.aborted).toBe(true);
-    expect(streams).toHaveLength(2);
+    expect(streams).toHaveLength(3);
     act(() => {
       first.handlers.onEvent(finishedCall({ seq: 81, tool: 'read' }));
       vi.advanceTimersByTime(5000);
     });
     expect(result.current).toMatchObject({
+      showOwn: false,
+      paused: false,
       events: [],
       listed: [],
       visible: [],

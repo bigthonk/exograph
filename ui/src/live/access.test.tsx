@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../api/generated';
 import { SessionContext } from '../app/session-context';
+import { subscribeAtlas } from '../atlas/firing';
 import { KeyboardContext } from '../keyboard/context';
 import { fakeClient, SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
+import { subscribeLiveEvents } from './bus';
 import { finishedCall } from './fixture';
 import { LiveHost } from './LiveHost';
 import { readLiveState } from './state';
@@ -121,7 +123,7 @@ afterEach(() => {
 
 describe('the trace access boundary', () => {
   it.each([other, narrow])(
-    'discards an open comparison when the frame changes to $caller.actor with less access',
+    'discards an open comparison when the frame grants less access to $caller.actor',
     async (next) => {
       const { change, signal, old, signOut } = await comparing();
       change(next);
@@ -147,6 +149,28 @@ describe('the trace access boundary', () => {
     expectClear();
     expect(signal.aborted).toBe(true);
     expect(screen.getByRole('alert')).toHaveTextContent(/access/i);
+  });
+
+  it('withholds live calls and pending step focus from the Atlas during a check', async () => {
+    const { session, old } = await comparing();
+    click('Clear comparison');
+    const pending = deferred<Session>();
+    session.mockReturnValueOnce(pending.promise);
+    click(/private timetable/);
+    fireEvent(window, new Event('focus'));
+    const heard = vi.fn();
+    const unsubscribe = subscribeAtlas(heard);
+    const release = subscribeLiveEvents(heard);
+    try {
+      act(() => old.onEvent({ ...second, seq: 43 }));
+      await new Promise((done) => requestAnimationFrame(done));
+      expect(heard).not.toHaveBeenCalled();
+      await pending.settle(narrow);
+      expectClear();
+    } finally {
+      unsubscribe();
+      release();
+    }
   });
 
   it('fails closed on an unverifiable disclosure and ignores an earlier successful check', async () => {

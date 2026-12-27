@@ -35,7 +35,7 @@ export function LiveHost(props: HostProps) {
 }
 
 function ScopedHost({ scope, ...props }: HostProps & { scope: string | null }) {
-  const { access, check } = useTraceAccess(scope);
+  const { access, check, mayPublish } = useTraceAccess(scope);
   if (access === 'hidden') return null;
   if (access === 'unavailable') {
     return (
@@ -50,7 +50,14 @@ function ScopedHost({ scope, ...props }: HostProps & { scope: string | null }) {
       </div>
     );
   }
-  return <ViewerTrace {...props} verifying={access === 'checking'} check={check} />;
+  return (
+    <ViewerTrace
+      {...props}
+      verifying={access === 'checking'}
+      check={check}
+      mayPublish={mayPublish}
+    />
+  );
 }
 
 function ViewerTrace({
@@ -58,9 +65,11 @@ function ViewerTrace({
   onSelect,
   verifying,
   check,
+  mayPublish,
 }: HostProps & {
   verifying: boolean;
   check: () => void;
+  mayPublish: () => boolean;
 }) {
   const { signOut, state } = useSession();
   // The viewer's chain tells their own calls from an agent's through the same API.
@@ -72,7 +81,7 @@ function ViewerTrace({
   const { overlayOpen } = useKeyboard();
   const { pathname } = useLocation();
   const served = source !== undefined || liveBackendServed();
-  const trace = useLiveTrace(served ? source : undefined, viewer);
+  const trace = useLiveTrace(served ? source : undefined, viewer, mayPublish);
   const [open, setOpen] = useState(false);
   const changeOpen = useCallback(
     (next: boolean) => {
@@ -179,7 +188,7 @@ function ViewerTrace({
     let frame = 0;
     const attempt = () => {
       const places = pending.current;
-      if (!places) return;
+      if (!places || !mayPublish()) return;
       // The atlas loads lazily; give up after a while rather than focus much later.
       if (performance.now() - pendingAt > PENDING_FOCUS_MS) {
         pending.current = null;
@@ -196,7 +205,7 @@ function ViewerTrace({
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [onAtlas, pendingAt, isListening, focus]);
+  }, [onAtlas, pendingAt, isListening, focus, mayPublish]);
 
   if (!served) return null;
 
