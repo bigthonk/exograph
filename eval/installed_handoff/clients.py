@@ -64,7 +64,12 @@ class Home:
         (self.path / ".codex").mkdir(parents=True, exist_ok=True)
         (self.path / ".config").mkdir(parents=True, exist_ok=True)
         (self.path / ".tmp").mkdir(parents=True, exist_ok=True)
-        effective_path = os.environ["PATH"] if path_env is None else path_env
+        effective_path = os.environ.get("PATH", "") if path_env is None else path_env
+        # Registration only considers absolute PATH entries. Relative entries
+        # would also change meaning when a client starts in its private home.
+        effective_path = os.pathsep.join(
+            p for p in effective_path.split(os.pathsep) if os.path.isabs(p)
+        )
         self.env = dict(
             HOME=str(self.path),
             CODEX_HOME=str(self.path / ".codex"),
@@ -106,7 +111,11 @@ class Home:
 
 
 def _probe_cli(command, probe_home, timeout=15):
-    found = shutil.which(command, path=probe_home.env["PATH"])
+    # Match exo_cli::clients::find_on_path, including unusable installations.
+    found = next((
+        str(Path(p) / command) for p in probe_home.env["PATH"].split(os.pathsep)
+        if p and (Path(p) / command).is_file()
+    ), None)
     if not found:
         return {"available": False, "status": "absent", "path": None, "version": None}
     try:
@@ -152,9 +161,15 @@ def _probe_cli(command, probe_home, timeout=15):
     }
 
 
+def file_identity(binary):
+    info = Path(binary).stat()
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
 def probe_binary(binary, target=None, path_env=None, require_native=False, probe_home=None, timeout=15):
     """Validate binary architecture, run --version in an isolated home, and compare against PATH."""
     binary = Path(binary)
+    identity = file_identity(binary)
     info = check_binary_for_host(binary, target=target, require_native=require_native)
     effective_path = os.environ.get("PATH", "") if path_env is None else path_env
 
@@ -188,6 +203,7 @@ def probe_binary(binary, target=None, path_env=None, require_native=False, probe
         with tempfile.TemporaryDirectory(prefix="exograph-probe-") as tmp:
             done = _exec(Home(Path(tmp).resolve(), path_env=effective_path))
 
+    require(file_identity(binary) == identity, "binary changed during preflight")
     cli_version = parse_exograph_version(done.stdout)
     on_path = shutil.which("exograph", path=effective_path)
     if on_path is None:
@@ -200,6 +216,7 @@ def probe_binary(binary, target=None, path_env=None, require_native=False, probe
         path_relation = "same_binary" if same else "different_binary"
     return {
         "path": str(binary),
+        "file_identity": identity,
         "resolved": str(binary.resolve()),
         "format": info.describe(),
         "cli_version": cli_version,
@@ -317,6 +334,7 @@ class Client(Home):
         self.launches = []
         self.sessions = []
         self.expected_binary = None
+        self.expected_identity = None
         self.expected_version = None
         self._last_handshake = None
 
@@ -324,6 +342,7 @@ class Client(Home):
         binary = Path(binary)
         root = Path(root)
         self.expected_binary = binary
+        self.expected_identity = file_identity(binary)
         self.expected_version = expected_version
         cli = "codex" if self.name == "codex" else "claude" if self.name == "claude-code" else None
         if cli:
@@ -423,8 +442,12 @@ class Client(Home):
             return call(tool, _expect_error=True, **arguments)
 
     @contextmanager
-    def session(self, server, verify_version=True):
+    def session(self, server):
         command = self.command(server)
+        require(
+            file_identity(self.expected_binary) == self.expected_identity,
+            "stale launcher: binary changed since preflight",
+        )
         detected_target, rosetta = host_target()
         exe = Path(command[0])
         if exe.exists():
@@ -460,7 +483,7 @@ class Client(Home):
             timer = threading.Timer(60, proc.kill)
             timer.start()
             try:
-                call, _meta = self._connect_with_meta(proc, server, command, verify_version)
+                call, _meta = self._connect_with_meta(proc, server, command)
                 yield call
                 require(proc.poll() is None, f"{server} exited before disconnect")
                 proc.stdin.close()
@@ -479,7 +502,7 @@ class Client(Home):
                         proc.wait()
                 timer.cancel()
 
-    def _connect_with_meta(self, proc, server, command, verify_version):
+    def _connect_with_meta(self, proc, server, command):
         self._last_handshake = None
         call = self.connect(proc)
         handshake = self._last_handshake or {}
@@ -511,14 +534,11 @@ class Client(Home):
             "version_matches_cli": version_matches,
         }
         self.sessions.append(record)
-        # Always verify identity/chain on exograph sessions, even when version checking is
-        # deferred (such as during a pre-swap probe).
         if server == "exograph":
             require(
                 status_chain == self.chain,
                 f"identity mismatch for {server}: got {status_chain}, expected {self.chain}",
             )
-        if verify_version and server == "exograph":
             if self.expected_version is not None:
                 require(
                     info is not None
@@ -530,15 +550,15 @@ class Client(Home):
                 )
             if self.expected_binary is not None:
                 require(
-                    Path(command[0]).samefile(self.expected_binary),
+                    file_identity(command[0]) == self.expected_identity,
                     f"stale launcher: {server} launched {command[0]}, "
                     f"expected {self.expected_binary}",
                 )
-        elif verify_version and server == RESOLVER and self.expected_binary is not None:
+        elif server == RESOLVER and self.expected_binary is not None:
             require("--binary" in command, f"missing --binary in {server} launch command")
             backend = Path(command[command.index("--binary") + 1])
             require(
-                backend.exists() and backend.samefile(self.expected_binary),
+                file_identity(backend) == self.expected_identity,
                 f"stale launcher: {server} targets {backend}, expected {self.expected_binary}",
             )
         return call, record

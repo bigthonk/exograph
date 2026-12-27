@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.error
+import zlib
 
 from clients import (
     ALL_CLIENTS,
@@ -23,6 +24,7 @@ from clients import (
     JSON_CLIENTS,
     REPO,
     RESOLVER,
+    file_identity,
     parse_exograph_version,
     probe_binary,
     probe_environment,
@@ -284,7 +286,9 @@ def human(home, binary, root, person, category, action, target):
         f"{category} was not recorded as requested",
     )
     written, = result["written"]
-    return written, result["text"][0]
+    quote, = result["text"]
+    require(quote.startswith(f"- [{category}] {line['text']} "), f"wrong {category} action")
+    return written, quote
 
 
 def key(line_id):
@@ -393,7 +397,8 @@ def cite_direct(reader, link, quote):
         and note_doc["loc"]["note"] == link["note"]
         and note_doc["loc"]["checksum"] == link["checksum"]
         and 1 <= line_no <= len(lines)
-        and lines[line_no - 1] == quote,
+        and lines[line_no - 1] == quote
+        and quote.startswith(f"- [supersedes] {NEW} "),
         "correction line at search pointer does not match note read",
     )
     refs = SRC_REF_RE.findall(lines[line_no - 1])
@@ -418,18 +423,24 @@ def cite_direct(reader, link, quote):
 
 
 def journey(base, binary, sender, receiver, broken=False, stale=False,
-            expected_version=None, path_env=None):
+            expected_version=None, path_env=None, expected_identity=None):
     require(sender != receiver, f"sender and receiver must differ (got {sender})")
     print(f"{sender} -> {receiver}")
     if expected_version is None:
         expected_version = probe_binary(binary, path_env=path_env)["cli_version"]
     with stage("setup"):
+        identity = expected_identity or file_identity(binary)
+        require(file_identity(binary) == identity, "binary changed since preflight")
         home = Home(base / "admin", path_env=path_env)
         root = base / "memory"
         writer = Client(base, sender, "alex", path_env=path_env)
         reader = Client(base, receiver, "blair", path_env=path_env)
         reader.reject = (CANARY, "person/alex")
         setup(home, binary, root, writer, reader, expected_version=expected_version)
+        require(
+            writer.expected_identity == reader.expected_identity == identity,
+            "binary changed during setup",
+        )
     with ExitStack() as sender_session:
         with stage("capture"):
             sender_server = RESOLVER if writer.has_resolver else "exograph"
@@ -459,12 +470,15 @@ def journey(base, binary, sender, receiver, broken=False, stale=False,
                     h
                     for h in search(writer, QUERY, expected_vaults=(TEAM, "person/alex"))
                     if h["loc"].get("line_id") == old
+                    and h["loc"]["vault"] == TEAM and h["loc"]["note"] == NOTE
+                    and OLD in h["text"][0]
                 ]
                 require(len(shared_hits) == 1, "initial decision missing from sender search")
                 priv_hits = [
                     h
                     for h in search(writer, PRIVATE, expected_vaults=(TEAM, "person/alex"))
                     if h["loc"].get("line_id") == private and h["loc"]["vault"] == "person/alex"
+                    and h["loc"]["note"] == NOTE and CANARY in h["text"][0]
                 ]
                 require(len(priv_hits) == 1, "owner cannot recover private canary via search")
         with stage("human correction"):
@@ -531,7 +545,10 @@ def journey(base, binary, sender, receiver, broken=False, stale=False,
             note_doc = reader.call("read", vault=TEAM, note=NOTE)
             lines = note_doc["text"].splitlines()
             require(
-                quote in lines and objection in lines,
+                not note_doc["truncated"]
+                and note_doc["loc"]["vault"] == TEAM and note_doc["loc"]["note"] == NOTE
+                and quote in lines and objection in lines
+                and objection.startswith(f"- [contradiction] {OTHER} "),
                 "unresolved disagreement missing from note read",
             )
     for client in writer, reader:
@@ -559,7 +576,9 @@ def journey(base, binary, sender, receiver, broken=False, stale=False,
         "sender": sender,
         "receiver": receiver,
         "status": "pass",
-        "resolver_exercised": reader.has_resolver,
+        "resolver_exercised": writer.has_resolver or reader.has_resolver,
+        "sender_resolver_exercised": writer.has_resolver,
+        "receiver_resolver_exercised": reader.has_resolver,
         "citation_mode": "resolver_and_read" if reader.has_resolver else "direct_read_only",
         "clients": {
             client.name: {
@@ -573,7 +592,8 @@ def journey(base, binary, sender, receiver, broken=False, stale=False,
     }
 
 
-def check_binary_swap(base, binary, expected_version=None, pre_swap_binary=None, path_env=None):
+def check_binary_swap(base, binary, expected_version=None, pre_swap_binary=None, path_env=None,
+                      expected_identity=None):
     """Verify a live MCP stdio session outlives an atomic binary swap.
 
     When `pre_swap_binary` is provided, two genuine executables are used. Otherwise,
@@ -584,6 +604,8 @@ def check_binary_swap(base, binary, expected_version=None, pre_swap_binary=None,
     binary = Path(binary)
     if expected_version is None:
         expected_version = probe_binary(binary, path_env=path_env)["cli_version"]
+    identity = expected_identity or file_identity(binary)
+    require(file_identity(binary) == identity, "binary changed since preflight")
     swap_dir = Path(base) / "Application Support" / "Exograph Swap"
     staged = swap_dir / "bin" / "exograph"
     staged.parent.mkdir(parents=True, exist_ok=True)
@@ -593,7 +615,7 @@ def check_binary_swap(base, binary, expected_version=None, pre_swap_binary=None,
     with stage("binary swap setup"):
         if pre_swap_binary is not None:
             pre_path = Path(pre_swap_binary)
-            pre_version = probe_binary(pre_path, path_env=path_env)["cli_version"]
+            pre_version = probe_binary(pre_path, path_env=path_env, require_native=True)["cli_version"]
             require(
                 pre_version != expected_version,
                 f"pre-swap binary version {pre_version} must differ from target {expected_version}",
@@ -619,17 +641,16 @@ owner = "person:blair"
             encoding="utf-8",
         )
         home.run(staged, "sync", "--root", root)
-        client.install(staged, root, expected_version=expected_version)
+        client.install(staged, root, expected_version=pre_version)
         if version_source == "simulated_version_proxy":
             write_version_proxy(staged, binary, pre_version)
+            client.expected_identity = file_identity(staged)
         require(
             parse_exograph_version(home.run(staged, "--version")) == pre_version,
             "pre-swap CLI version mismatch",
         )
     with stage("session outlives binary swap"):
-        # Identity/chain is still enforced by Client._connect_with_meta; only version match
-        # is deferred for this pre-swap probe.
-        with client.session("exograph", verify_version=False) as open_call:
+        with client.session("exograph") as open_call:
             before_status = open_call("status", _record=False)["server"]["version"]
             require(
                 before_status == pre_version,
@@ -641,6 +662,7 @@ owner = "person:blair"
                 try:
                     tmp.close()
                     shutil.copy2(binary, tmp_path)
+                    require(file_identity(binary) == identity, "binary changed during swap")
                     os.chmod(tmp_path, 0o755)
                     os.replace(tmp_path, staged)
                 finally:
@@ -657,9 +679,9 @@ owner = "person:blair"
                 f"open session did not retain pre-swap version: open={open_after}, cli={cli_after}",
             )
     with stage("fresh session after binary swap"):
-        client.expected_binary = staged
+        client.expected_identity = file_identity(staged)
         client.expected_version = expected_version
-        with client.session("exograph", verify_version=True) as fresh_call:
+        with client.session("exograph") as fresh_call:
             fresh_status = fresh_call("status", _record=False)["server"]["version"]
             require(
                 fresh_status == expected_version,
@@ -674,6 +696,7 @@ owner = "person:blair"
         "version_source": version_source,
         "config": str(client.config),
         "launch_command": client.command("exograph"),
+        "sessions": client.sessions,
         "pre_swap_version": pre_version,
         "cli_after_swap": cli_after,
         "open_session_after_swap": open_after,
@@ -942,6 +965,8 @@ def main(argv=None):
             OSError,
             RuntimeError,
             tarfile.TarError,
+            EOFError,
+            zlib.error,
             subprocess.TimeoutExpired,
             urllib.error.URLError,
             http.client.HTTPException,
@@ -952,12 +977,7 @@ def main(argv=None):
             return finalize(EXIT_FAIL)
 
         git_status = probe["git"]["status"]
-        if git_status == "absent":
-            report["status"] = "incomplete"
-            report["error"] = "git CLI absent on PATH"
-            print("INCOMPLETE: git CLI absent on PATH (missing prerequisite, not a negative result)")
-            return finalize(EXIT_INCOMPLETE)
-        if git_status != "available":
+        if git_status == "error":
             detail = probe["git"].get("error", "git probe failed")
             report["status"] = "fail"
             report["error"] = f"broken git installation: {detail}"
@@ -981,32 +1001,25 @@ def main(argv=None):
                 )
                 pairs = [(partner, control_target)]
 
+        # A known probe failure takes precedence over a missing prerequisite.
+        broken = [
+            f"{c} ({probe['clients'][c].get('error', 'probe error')})"
+            for c in CLI_CLIENTS
+            if probe["clients"][c]["status"] == "error" and any(c in pair for pair in pairs)
+        ]
+        if broken:
+            report["error"] = "broken client installation: " + "; ".join(broken)
+            print(f"FAIL preflight: {report['error']}", file=sys.stderr)
+            return finalize(EXIT_FAIL)
+        if git_status == "absent":
+            report["status"] = "incomplete"
+            report["error"] = "git CLI absent on PATH"
+            print("INCOMPLETE: git CLI absent on PATH (missing prerequisite, not a negative result)")
+            return finalize(EXIT_INCOMPLETE)
+
         skipped = []
         cli_version = probe["exograph"]["cli_version"]
         for sender, receiver in pairs:
-            errored = [
-                f"{c} ({probe['clients'][c].get('error', 'probe error')})"
-                for c in (sender, receiver)
-                if probe["clients"][c]["status"] == "error"
-            ]
-            if errored:
-                detail = "; ".join(errored)
-                report["status"] = "fail"
-                report["error"] = f"{sender} -> {receiver}: broken client installation: {detail}"
-                report["directions"].append(
-                    {
-                        "direction": f"{sender} -> {receiver}",
-                        "sender": sender,
-                        "receiver": receiver,
-                        "status": "fail",
-                        "error": f"broken client installation: {detail}",
-                    }
-                )
-                print(
-                    f"FAIL {sender} -> {receiver}: broken client installation: {detail}",
-                    file=sys.stderr,
-                )
-                return finalize(EXIT_FAIL)
             missing = [
                 c for c in (sender, receiver) if probe["clients"][c]["status"] == "absent"
             ]
@@ -1035,6 +1048,7 @@ def main(argv=None):
                         broken=(args.break_client == receiver),
                         stale=(args.stale_client == receiver),
                         expected_version=cli_version,
+                        expected_identity=probe["exograph"]["file_identity"],
                     )
                 except (RuntimeError, ValueError, OSError) as error:
                     report["status"] = "fail"
@@ -1064,6 +1078,7 @@ def main(argv=None):
                         Path(swap_tmp).resolve(),
                         binary,
                         expected_version=cli_version,
+                        expected_identity=probe["exograph"]["file_identity"],
                         pre_swap_binary=pre_bin,
                     )
                 except (RuntimeError, ValueError, OSError) as error:

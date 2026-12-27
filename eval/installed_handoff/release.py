@@ -1,5 +1,6 @@
 """Stage published Exograph releases and verify host/binary architecture."""
 from dataclasses import dataclass
+import gzip
 import hashlib
 import hmac
 import io
@@ -27,6 +28,8 @@ HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 MAX_MANIFEST_BYTES = 1 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_TAR_BYTES = 80 * 1024 * 1024
+MAX_MEMBERS = 128
 MAX_BINARY_BYTES = 64 * 1024 * 1024
 _CHUNK_BYTES = 64 * 1024
 
@@ -73,13 +76,16 @@ def normalize_version(version):
 
 def _rosetta_translated():
     try:
-        done = subprocess.run(
-            ["sysctl", "-n", "sysctl.proc_translated"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-        )
+        with tempfile.TemporaryDirectory(prefix="exograph-rosetta-") as tmp:
+            done = subprocess.run(
+                ["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"],
+                env={"HOME": tmp, "TMPDIR": tmp, "PATH": "/usr/bin:/bin"},
+                cwd=tmp,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+            )
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0 and done.stdout.strip() == "1"
@@ -270,7 +276,7 @@ def stage_release(dest, version=DEFAULT_RELEASE, target=None, release_dir=None,
         archive_bytes = _download_https(
             f"{base_url}/{archive_name}", max_archive_bytes, archive_name
         )
-        source = "github-release"
+        source = "github-release" if download_url.rstrip("/") == RELEASE_BASE_URL else "custom-mirror"
 
     expected = parse_checksums(sums_text, archive_name)
     actual = hashlib.sha256(archive_bytes).hexdigest()
@@ -284,43 +290,36 @@ def stage_release(dest, version=DEFAULT_RELEASE, target=None, release_dir=None,
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "exograph"
 
-    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
-        try:
-            member = archive.getmember(member_name)
-        except KeyError as exc:
-            raise ValueError(f"archive {archive_name} does not contain {member_name}") from exc
-        if not member.isfile():
+    # Bound the whole inflated stream, including unrelated entries and tar metadata.
+    # Reading through EOF also checks the gzip trailer before any executable is staged.
+    with gzip.GzipFile(fileobj=io.BytesIO(archive_bytes), mode="rb") as stream:
+        tar_bytes = _read_bounded(stream, MAX_TAR_BYTES, "decompressed archive")
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as archive:
+        member = None
+        for index, candidate in enumerate(archive, 1):
+            if index > MAX_MEMBERS:
+                raise ValueError("too many archive members")
+            if candidate.name == member_name:
+                if member is not None:
+                    raise ValueError(f"duplicate archive member {member_name}")
+                member = candidate
+        if member is None:
+            raise ValueError(f"archive {archive_name} does not contain {member_name}")
+        if not member.isfile() or member.issparse():
             raise ValueError(f"{member_name} in {archive_name} is not a regular file")
-        if member.size > max_binary_bytes:
-            raise ValueError(
-                f"{member_name} exceeds size limit of {max_binary_bytes} bytes "
-                f"(declared {member.size})"
-            )
-        extracted = archive.extractfile(member)
-        if extracted is None:
-            raise ValueError(f"could not read {member_name} from {archive_name}")
-        with tempfile.NamedTemporaryFile(dir=out_dir, delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-            try:
-                written = 0
-                while True:
-                    chunk = extracted.read(_CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > max_binary_bytes:
-                        raise ValueError(
-                            f"{member_name} exceeds size limit of {max_binary_bytes} bytes"
-                        )
-                    tmp.write(chunk)
-                tmp.close()
-                os.chmod(tmp_path, 0o755)
-                os.replace(tmp_path, out_path)
-            finally:
-                tmp_path.unlink(missing_ok=True)
-
-    # Bind the extracted executable to the declared release target (native format required).
-    check_binary_for_host(out_path, target=target, require_native=True)
+        if not 0 < member.size <= max_binary_bytes:
+            raise ValueError(f"{member_name} exceeds size limit or has invalid size")
+        with archive.extractfile(member) as extracted:
+            with tempfile.NamedTemporaryFile(dir=out_dir, delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+                try:
+                    tmp.write(_read_bounded(extracted, max_binary_bytes, member_name))
+                    tmp.close()
+                    os.chmod(tmp_path, 0o755)
+                    check_binary_for_host(tmp_path, target=target, require_native=True)
+                    os.replace(tmp_path, out_path)
+                finally:
+                    tmp_path.unlink(missing_ok=True)
 
     return {
         "binary": out_path,

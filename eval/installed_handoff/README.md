@@ -17,12 +17,12 @@ isolated `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`,
 `~/Library/Application Support/Claude/claude_desktop_config.json`,
 `~/.cursor/mcp.json`) and `~/exograph` are never modified.
 
-Stage and verify the published arm64 archive automatically (checks
-`SHA256SUMS` over HTTPS-only redirects, enforces archive/binary size limits,
-verifies the native Mach-O arm64 header and release version, detects Rosetta
-shells and selects native `aarch64-apple-darwin`, exercises paths with spaces,
-tests multiple client launch paths and verifies a session outliving a binary
-swap):
+The command below stages the published arm64 archive and verifies
+`SHA256SUMS` over HTTPS. It checks the Mach-O arm64 header and release
+version, limits the compressed and expanded archive sizes, member count
+and executable size, and selects the native target under Rosetta.
+It exercises paths with spaces, multiple client launch paths and a
+session that stays open through an atomic replacement.
 
 ```sh
 python3 eval/installed_handoff/run.py --release v0.2.0 --profile macos
@@ -38,6 +38,11 @@ python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" --profile macos
 python3 eval/installed_handoff/run.py --release-dir target/release-check --profile macos
 ```
 
+The profile selects the test matrix. The host selects the release target, so a
+Linux run of this profile still uses a Linux executable. Use only trusted
+release directories and HTTPS mirrors. The checksum verifies the archive
+against the supplied manifest. It cannot authenticate an untrusted mirror.
+
 If only a subset of client CLIs is installed on the machine, `--profile macos`
 still runs every available client direction plus the binary-swap check and
 exits `2` (`INCOMPLETE`) to distinguish absent prerequisites from a failure.
@@ -51,7 +56,10 @@ python3 eval/installed_handoff/run.py --release v0.2.0 --clients available --che
 
 Add `--json-report /path/to/report.json` to write a structured report of host
 target, binary format, CLI availability, registered launch commands, live MCP
-versions, execution boundaries and per-direction results.
+versions, execution boundaries and per-direction results. Keep reports and
+terminal logs private. They include local paths and may include CLI diagnostics.
+For mixed pairs, `sender_resolver_exercised` and `receiver_resolver_exercised`
+show which side called the resolver.
 
 ## Run from the existing Linux or checkout workflow
 
@@ -65,6 +73,7 @@ python3 eval/installed_handoff/run.py --binary "$EXOGRAPH"
 EXOGRAPH="$EXOGRAPH" python3 eval/installed_handoff/run_test.py -v
 ```
 
+The full regression suite needs both client CLIs on an absolute `PATH`.
 Default mode (`--profile default`) runs `claude-code -> codex` and
 `codex -> claude-code`. Negative controls can also be run directly:
 
@@ -106,7 +115,8 @@ python3 eval/installed_handoff/run.py --release-dir target/release-check --targe
   Every `exograph` stdio session in this harness records its exact registered
   launch command and compares both `initialize` `serverInfo.version` and live
   `status` `server.version` (plus caller chain) against the target binary's
-  CLI `--version` and executable identity (`samefile`). `--check-swap`
+  CLI `--version` and a snapshot of the executable’s device, inode, size
+  and modification time. `--check-swap`
   (included in `--profile macos`) tests an atomic `os.replace` while an MCP
   stdio session stays open:
   - By default (single binary), the atomic replacement and continued stdio
@@ -114,7 +124,10 @@ python3 eval/installed_handoff/run.py --release-dir target/release-check --targe
     **simulated version proxy** wrapping the target binary (reported as
     `version_source: "simulated_version_proxy"`).
   - Pass `--pre-swap-binary /path/to/older-exograph` to test two genuinely
-    different executables (reported as `version_source: "genuine_binary"`).
+    different native executables (reported as `version_source: "genuine_binary"`).
+    The older build must support this registration, status and MCP protocol.
+    The harness copies both executables into temporary storage for the swap.
+    Only the staged path is replaced.
 
 ## Execution boundaries
 
@@ -171,6 +184,15 @@ receiver calls (`search`, `read`, `read`, `search`, restricted `read`, `read`).
 | Portable checkout 0.2.0 | Pass | Pass | Pass (simulated pre-swap version proxy) |
 | Published v0.2.0 Linux x86-64 musl | Pass | Pass | Pass (simulated pre-swap version proxy) |
 | Published v0.2.0 macOS arm64 (`aarch64-apple-darwin`) | Unverified (no macOS arm64 runner here) | Unverified (no macOS arm64 runner here) | Unverified (no macOS arm64 runner here) |
+
+The two-release control also passed on x86-64 Linux with the published
+v0.1.0 and v0.2.0 executables. The already-open session still returned
+`0.1.0` after replacement. The CLI and fresh session both returned `0.2.0`.
+
+```sh
+python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" \
+  --clients claude-desktop,cursor --pre-swap-binary "$OLD_EXOGRAPH"
+```
 
 **Unverified conditions on Linux:** live execution on macOS arm64 hardware
 (`aarch64-apple-darwin`) and native macOS `Library/Application Support/Claude`

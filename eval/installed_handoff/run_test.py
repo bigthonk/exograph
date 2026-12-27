@@ -88,6 +88,9 @@ def _filtered_path(dest_dir, exclude):
     for tool in needed:
         if tool in exclude:
             continue
+        if tool in ("codex", "claude"):
+            _write_script(dest_dir / tool, "echo fixture\n")
+            continue
         found = shutil.which(tool)
         if found:
             link = dest_dir / tool
@@ -191,6 +194,60 @@ class Controls(unittest.TestCase):
             self.assertTrue(seen["XDG_CONFIG_HOME"].startswith(seen["HOME"]))
             self.assertTrue(seen["TMPDIR"].startswith(seen["HOME"]))
             self.assertEqual(list(sentinel_home.iterdir()), [])
+
+    def test_rosetta_probe_uses_system_tool_in_disposable_home(self):
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "1")) as probe:
+            self.assertEqual(release.host_target("Darwin", "x86_64"), ("aarch64-apple-darwin", True))
+        self.assertEqual(probe.call_args.args[0][0], "/usr/sbin/sysctl")
+        options = probe.call_args.kwargs
+        self.assertEqual(options["cwd"], options["env"]["HOME"])
+        self.assertFalse(Path(options["cwd"]).exists())
+
+    def test_wrong_action_and_redacted_owner_hit(self):
+        real_run = clients.Home.run
+        real_search = run.search
+
+        def corrupt_write(home, *args, **kwargs):
+            if "note_append" in args and action in args[-1]:
+                args = (*args[:-1], args[-1].replace(action, "Collect the crates on Tuesday"))
+            return real_run(home, *args, **kwargs)
+
+        def redact(*args, **kwargs):
+            hits = real_search(*args, **kwargs)
+            if args[1] == run.PRIVATE:
+                for hit in hits:
+                    hit["text"] = ["redacted"]
+            return hits
+
+        for action, stage in ((run.NEW, "human correction"), (run.OTHER, "conflict"), ("", "capture")):
+            damage = patch.object(clients.Home, "run", corrupt_write) if action else patch.object(run, "search", redact)
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
+                with damage, redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, f"^{stage} failed:"):
+                    run.journey(Path(tmp).resolve(), self.binary, *clients.JSON_CLIENTS)
+
+    def test_mismatched_pre_swap_handshake(self):
+        proxy = run._VERSION_PROXY_PY.replace('sinfo["version"] = fake_ver', 'sinfo["version"] = "9.9.9"')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run, "_VERSION_PROXY_PY", proxy):
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "MCP version 9.9.9"):
+                run.check_binary_swap(Path(tmp).resolve(), self.binary)
+
+    def test_permission_denied_and_missing_git(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            path = _filtered_path(base / "path", exclude={"codex"})
+            bad = Path(path) / "codex"
+            bad.touch(mode=0o644)
+            for missing_git in (False, True):
+                if missing_git:
+                    (Path(path) / "git").unlink()
+                    _write_script(bad, "exit 1\n")
+                with self.subTest(missing_git=missing_git):
+                    result = subprocess.run(
+                        [sys.executable, run.__file__, "--binary", str(self.binary)],
+                        capture_output=True, text=True, env=dict(os.environ, PATH=path),
+                    )
+                    self.assertEqual(result.returncode, run.EXIT_FAIL)
+                    self.assertIn("broken client installation", result.stderr)
 
     def test_broken_registration(self):
         # Spaces + non-BMP Unicode must remain valid in JSON and TOML after the edit.
@@ -341,6 +398,16 @@ class Controls(unittest.TestCase):
                 with client.session("exograph"):
                     pass
 
+            # Replace the registered path itself with a same-version copy.
+            client.config.unlink()
+            client.install(other_bin, root, expected_version=self.cli_version)
+            replacement = base / "replacement"
+            shutil.copy2(self.binary, replacement)
+            os.replace(replacement, other_bin)
+            with self.assertRaisesRegex(ValueError, "stale launcher"):
+                with client.session("exograph"):
+                    pass
+
         # 3. Live stdio session outliving an atomic binary swap (simulated version proxy).
         with tempfile.TemporaryDirectory() as tmp:
             with redirect_stdout(io.StringIO()):
@@ -441,6 +508,57 @@ class Controls(unittest.TestCase):
 
             # Real user home must remain completely untouched across every case.
             self.assertEqual(list(sentinel_home.iterdir()), [])
+
+    def test_macos_with_only_codex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            path = _filtered_path(base / "tools", exclude={"claude", "codex"})
+            os.symlink(shutil.which("codex"), base / "tools/codex")
+            # Preserve interpreter dependencies for a Node-based Codex launcher.
+            if node := shutil.which("node"):
+                os.symlink(node, base / "tools/node")
+            report = base / "mixed.json"
+            done = subprocess.run(
+                [sys.executable, run.__file__, "--binary", str(self.binary),
+                 "--profile", "macos", "--json-report", str(report)],
+                env=dict(os.environ, PATH=path), capture_output=True, text=True,
+            )
+            self.assertEqual(done.returncode, run.EXIT_INCOMPLETE, done.stdout + done.stderr)
+            results = json.loads(report.read_text(encoding="utf-8"))
+            mixed = [d for d in results["directions"] if "codex" in d["direction"] and d["status"] == "pass"]
+            self.assertEqual(len(mixed), 2)
+            for item in mixed:
+                self.assertTrue(item["resolver_exercised"])
+                self.assertEqual(item["sender_resolver_exercised"], item["sender"] == "codex")
+                self.assertEqual(item["receiver_resolver_exercised"], item["receiver"] == "codex")
+
+    def test_release_traversal_limits_and_mirror(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            stem = "exograph-v0.2.0-aarch64-apple-darwin"
+            executable = _make_macho(base / "arm", 0x0100000C)
+            blob = io.BytesIO()
+            with tarfile.open(fileobj=blob, mode="w:gz") as tar:
+                tar.add(executable, arcname=f"{stem}/exograph")
+                extra = tarfile.TarInfo(name="unrelated")
+                extra.size = 32768
+                tar.addfile(extra, io.BytesIO(bytes(extra.size)))
+            archive = blob.getvalue()
+            sums = f"{hashlib.sha256(archive).hexdigest()}  {stem}.tar.gz\n".encode()
+
+            def stage():
+                with patch.object(release, "_download_https", side_effect=[sums, archive]):
+                    return release.stage_release(
+                        base, target="aarch64-apple-darwin", download_url="https://example.invalid"
+                    )
+
+            with patch.object(release, "MAX_TAR_BYTES", 16384):
+                with self.assertRaisesRegex(ValueError, "decompressed archive exceeds"):
+                    stage()
+            with patch.object(release, "MAX_MEMBERS", 1):
+                with self.assertRaisesRegex(ValueError, "too many archive members"):
+                    stage()
+            self.assertEqual(stage()["source"], "custom-mirror")
 
     def test_wrong_architecture_and_release_staging(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -583,22 +701,22 @@ class Controls(unittest.TestCase):
             # 7. Checksum-valid corrupted gzip fails cleanly through structured preflight (no traceback).
             corrupt_dir = base / "rel-corrupt"
             corrupt_dir.mkdir()
-            corrupt_bytes = b"not a valid gzip archive"
-            corrupt_name = f"exograph-{version_tag}-{self.host_target}.tar.gz"
-            (corrupt_dir / corrupt_name).write_bytes(corrupt_bytes)
-            corrupt_sha = hashlib.sha256(corrupt_bytes).hexdigest()
-            (corrupt_dir / "SHA256SUMS").write_text(f"{corrupt_sha}  {corrupt_name}\n", encoding="utf-8")
-            corrupt_rep = base / "report-corrupt.json"
-            corrupt_run = subprocess.run(
-                [sys.executable, run.__file__, "--release-dir", str(corrupt_dir),
-                 "--release-version", version_tag, "--json-report", str(corrupt_rep)],
-                encoding="utf-8",
-                capture_output=True,
-            )
-            self.assertEqual(corrupt_run.returncode, run.EXIT_FAIL, corrupt_run)
-            self.assertIn("FAIL preflight:", corrupt_run.stderr)
-            self.assertNotIn("Traceback", corrupt_run.stderr)
-            self.assertEqual(json.loads(corrupt_rep.read_text(encoding="utf-8"))["status"], "fail")
+            for corrupt_bytes in (b"not a valid gzip archive", b"\x1f\x8b"):
+                corrupt_name = f"exograph-{version_tag}-{self.host_target}.tar.gz"
+                (corrupt_dir / corrupt_name).write_bytes(corrupt_bytes)
+                corrupt_sha = hashlib.sha256(corrupt_bytes).hexdigest()
+                (corrupt_dir / "SHA256SUMS").write_text(f"{corrupt_sha}  {corrupt_name}\n", encoding="utf-8")
+                corrupt_rep = base / "report-corrupt.json"
+                corrupt_run = subprocess.run(
+                    [sys.executable, run.__file__, "--release-dir", str(corrupt_dir),
+                     "--release-version", version_tag, "--json-report", str(corrupt_rep)],
+                    encoding="utf-8",
+                    capture_output=True,
+                )
+                self.assertEqual(corrupt_run.returncode, run.EXIT_FAIL, corrupt_run)
+                self.assertIn("FAIL preflight:", corrupt_run.stderr)
+                self.assertNotIn("Traceback", corrupt_run.stderr)
+                self.assertEqual(json.loads(corrupt_rep.read_text(encoding="utf-8"))["status"], "fail")
 
             # 8. Symlink and hardlink executable members are rejected.
             for kind, label in ((tarfile.SYMTYPE, "symlink"), (tarfile.LNKTYPE, "hardlink")):
