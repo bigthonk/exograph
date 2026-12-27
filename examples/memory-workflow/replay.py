@@ -8,6 +8,8 @@ The client here is SIMULATED: it follows WORKFLOW.md by fixed rules, with no mod
 shows what the server does with those calls, not how well an assistant follows the text.
 After a dropped connection, the replay can resume through the verified local CLI. It
 reads back uncertain appends without repeating them and reports use of the fallback.
+For an existing note, remember(item, recovery=directory) opts into reconcile-append
+capture and check. A new verified session can call recover(item, directory) read-only.
 
 The same script (`ask` and `remember` in script.json) runs four times: as Alice's and as
 Bob's assistant on a team's memory, then as two of Alice's assistants on the empty root
@@ -29,12 +31,14 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -46,6 +50,7 @@ PAGES = 3       # of one search
 READS = 20      # lines and sources opened for one question
 START_WAIT = 10  # seconds a new root may answer `not_indexed`
 SESSION = 60    # seconds before a server that does not answer is killed
+MANUAL = "inspect the whole approved note manually after verifying access, no retry"
 
 
 class Stop(Exception):
@@ -71,6 +76,11 @@ def binding(binary, root):
         return result
     except (OSError, TypeError, ValueError):
         raise Stop("cannot verify local binary and root") from None
+
+
+def private_file(path):
+    info = path.lstat()
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not info.st_mode & 0o077
 
 
 @dataclass(frozen=True)
@@ -159,11 +169,14 @@ class Client:
         self.server.proc.stdout.close()
         self.timer.cancel()
 
-    def cli(self, tool, args):
-        """One local tool call, never relying on PATH, the current directory or a default root."""
+    def check_binding(self):
         if (binding(self.binary, self.root) != self.launch
                 or binding(self.binary, self.fallback_root) != self.launch):
             raise Stop("cannot verify the same local root and executable")
+
+    def cli(self, tool, args):
+        """One local tool call, never relying on PATH, the current directory or a default root."""
+        self.check_binding()
         command = [self.binary, "call", "--root", self.fallback_root, *self.flags, tool, json.dumps(args)]
         try:
             run = subprocess.run(command, capture_output=True, timeout=SESSION)
@@ -186,13 +199,16 @@ class Client:
             raise Stop("local %s failed or returned an invalid reply" % tool) from None
         return ok, body
 
-    def local_call(self, tool, args):
+    def check_local(self):
         if self.scope is None or self.fallback_root is None:
-            raise Stop("connection closed without a verified local fallback")
+            raise Stop("cannot proceed without a verified local fallback")
         # Each CLI invocation opens the root afresh. Check before sending task data.
         ok, status = self.cli("status", {})
         if not ok or status.get("cut") or self.access(status["server"]) != self.scope:
             raise Stop("local principal, chain or vault access differs")
+
+    def local_call(self, tool, args):
+        self.check_local()
         if tool == "note_append" and args.get("vault") not in self.scope["write_vaults"]:
             raise Stop("no verified writable vault")
         ok, body = self.cli(tool, args)
@@ -202,7 +218,7 @@ class Client:
                 raise Stop("local %s covered different vaults" % tool)
         return ok, body
 
-    def call(self, tool, **args):
+    def call(self, tool, *, recovery=None, **args):
         if self.project is not None and tool == "note_append":
             self.check_project(args)
         elif self.project is not None and tool != "status":
@@ -212,6 +228,8 @@ class Client:
             if tool not in ("search", "read") or args.get("vault") != expected:
                 raise Stop("outside the private project vault")
             self.check_project()
+        if tool == "note_append" and recovery is not None:
+            self.capture(args, recovery)
         if not self.local:
             try:
                 ok, body, _ = self.server.call(tool, args)
@@ -338,8 +356,13 @@ class Client:
             text, typed = text + body["text"].splitlines(), typed + (body.get("lines") or [])
         return {"checksum": checksum, "text": text, "lines": typed}
 
-    def read_line(self, loc):
-        body = self.open(vault=loc["vault"], note=loc["note"], lines=loc["lines"], verbosity="detailed")
+    def read_line(self, loc, *, strict=False):
+        args = dict(vault=loc["vault"], note=loc["note"], lines=loc["lines"], verbosity="detailed")
+        body = self.open(**args)
+        if strict and (not body or mcp.check("read", args, True, body)
+                       or body.get("vaults") != [loc["vault"]] or len(body.get("lines", [])) != 1
+                       or any(body["loc"].get(k) != loc[k] for k in ("vault", "note", "lines"))):
+            raise Stop("unverified read-back")
         if body and body["truncated"]:
             raise Incomplete("the line came shortened")
         for line in (body or {}).get("lines") or []:
@@ -401,12 +424,12 @@ class Client:
 
     # ---- when a task ends
 
-    def remember(self, item):
+    def remember(self, item, *, recovery=None):
         """What became of one line the session might leave behind, and where it is."""
         if self.project is not None:
             self.check_project(item)
-            if not isinstance(item.get("asked"), bool):
-                raise Stop("capture consent unverified")
+        if (self.project is not None or recovery is not None) and not isinstance(item.get("asked"), bool):
+            raise Stop("capture consent unverified")
         self.reads = READS
         private = self.chain[0].replace(":", "/")
         line, vault = item["line"], item.get("vault", private)
@@ -429,13 +452,15 @@ class Client:
             there = self.already(vault, line)
             if there:
                 return self.existing(vault, there)
-            ok, body = self.add(vault, item["note"], item["title"], line)
+            ok, body = self.add(vault, item["note"], item["title"], line, recovery=recovery)
             error = body.get("error", {})
-            if error.get("code") == "stale_checksum" or (
-                    error.get("field") == "title" and self.open(vault=vault, note=item["note"])):
+            if recovery is None and (error.get("code") == "stale_checksum" or (
+                    error.get("field") == "title" and self.open(vault=vault, note=item["note"]))):
                 # Another writer changed the note, or made it first: look again, once.
                 ok, body = self.add(vault, item["note"], item["title"], line)
         except Uncertain:
+            if recovery is not None:
+                return self.recover(item, recovery)
             return self.reconcile(vault, item["note"], line)
         except Incomplete as why:
             return {"outcome": "not written, could not check: %s" % why}
@@ -469,6 +494,95 @@ class Client:
         return (typed["author"]["chain"] == self.chain and typed["author"]["identity_trust"] == "local"
                 and typed["provenance"] == line["provenance"] and typed["category"] == line["category"]
                 and typed.get("date") == expected["date"] and unstamped(text) == rendered(self.chain, expected))
+
+    def recovery_key(self, args, author):
+        """Bind the draft to the verified launch and grants at capture and on restart."""
+        self.check_local()
+        if args["vault"] not in self.scope["write_vaults"] or args["vault"] not in self.scope["vaults"]:
+            raise Stop("unverified recovery vault")
+        mode = self.project.policy["mode"] if self.project else None
+        data = [self.launch, self.scope, mode, args, author]
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+    def reconcile_append(self, action, directory, args, author):
+        """Only the selected executable sees the draft. Never infer support from a version."""
+        command = [self.binary, "reconcile-append"]
+        self.check_binding()
+        probe = subprocess.run([*command, "--help"], capture_output=True, timeout=SESSION)
+        if probe.returncode or b"reconcile-append" not in probe.stdout:
+            raise Stop("reconcile-append unavailable")
+        command.extend([action, directory / "before"])
+        if author.get("harness_trust") == "client-reported":
+            command.extend(["--harness", author["harness"]])
+        command.extend(["--root", self.fallback_root, *self.flags])
+        self.check_binding()
+        run = subprocess.run(command, input=json.dumps(args).encode(), capture_output=True, timeout=SESSION)
+        self.check_binding()
+        if run.returncode:
+            raise Stop("reconcile-append unavailable or unresolved")
+        return json.loads(run.stdout)
+
+    def capture(self, args, recovery):
+        """Keep the original checksum and writer, never the observation text."""
+        try:
+            status = self.must("status", verbosity="detailed")
+            if (mcp.check("status", {"verbosity": "detailed"}, True, status) or status.get("cut")
+                    or self.access(status["server"]) != self.scope):
+                raise Stop("writer scope unverified")
+            author = status["author"]
+            if (author["origin"] != "record" or author["chain"] != self.chain or author["identity_trust"] != "local"
+                    or ("harness" in author) != ("harness_trust" in author)
+                    or (not self.local and not author.get("harness"))):
+                raise Stop("writer attribution unverified")
+            key = self.recovery_key(args, author)
+            directory = Path(recovery).resolve()
+            if directory.is_relative_to(Path(self.root).resolve()):
+                raise Stop("keep recovery files outside the root")
+            directory.mkdir(mode=0o700)
+            result = self.reconcile_append("capture", directory, args, author)
+            if result != {"status": "captured"} or not private_file(directory / "before"):
+                raise Stop("capture not confirmed")
+            with open(directory / "pending.json", "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+                json.dump(dict(checksum=args["expected_checksum"], author=author, key=key), f)
+        except (Stop, OSError, RuntimeError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError):
+            raise Stop("cannot capture this save, " + MANUAL) from None
+
+    def recover(self, item, recovery):
+        """Read-only, including from a new identified session with the original draft."""
+        reason = "save unverified"
+        try:
+            if self.project is not None:
+                self.check_project(item)
+            directory = Path(recovery).resolve()
+            pending_file = directory / "pending.json"
+            if (directory.is_relative_to(Path(self.root).resolve()) or directory.stat().st_mode & 0o077
+                    or not private_file(pending_file) or not private_file(directory / "before")):
+                raise Stop("private recovery files unavailable")
+            with pending_file.open() as f:
+                pending = json.load(f)
+            vault = item.get("vault", self.chain[0].replace(":", "/"))
+            args = dict(vault=vault, note=item["note"], observations=[item["line"]],
+                        expected_checksum=pending["checksum"])
+            author = pending["author"]
+            if self.recovery_key(args, author) != pending["key"]:
+                raise Stop("writer or request changed")
+            match = self.reconcile_append("check", directory, args, author)
+            if match == {"status": "unchanged"}:
+                reason = "note unchanged, save may still be in flight"
+                raise Stop
+            if (not isinstance(match, dict) or set(match) != {"status", "line", "line_id", "write_id"}
+                    or match["status"] != "matched" or type(match["line"]) is not int or match["line"] < 1
+                    or not mcp.LINE_ID.fullmatch(match["line_id"]) or not mcp.WRITE_ID.fullmatch(match["write_id"])):
+                raise Stop("invalid occurrence")
+            loc = dict(vault=vault, note=args["note"], lines=[match["line"]] * 2, line_id=match["line_id"])
+            self.reads = 1
+            back = self.read_line(loc, strict=True)
+            if (back.get("write_id") != match["write_id"] or back["author"] != author
+                    or not self.approved(item["line"], back, back["text"])):
+                raise Stop("occurrence changed")
+        except (Stop, Incomplete, OSError, RuntimeError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError):
+            raise Stop(reason + ", " + MANUAL) from None
+        return {"outcome": "verified in %s" % vault, "loc": back["loc"], "write_id": match["write_id"]}
 
     def reconcile(self, vault, path, line):
         """Only an exact observation at the approved target can settle a lost reply."""
@@ -516,18 +630,23 @@ class Client:
             raise Incomplete("the search for the same line did not finish")
         return None
 
-    def add(self, vault, path, title, line):
+    def add(self, vault, path, title, line, *, recovery=None):
         """Appends the line unless the note has it. The checksum sent is that of the very
         text that was looked through, so a line added since then makes the write fail.
         Returns (written, the answer), or (False, the place) when the line is there."""
         note = self.whole(vault, path)
         args = {"vault": vault, "note": path, "observations": [line]}
         if note is None:
+            if recovery is not None:
+                raise Stop("recovery needs an existing note, " + MANUAL)
             return self.call("note_append", title=title, **args)
         for there in note["lines"]:
             if self.same(line, there, note["text"][there["loc"]["lines"][0] - 1]):
                 return False, there["loc"]
-        return self.call("note_append", expected_checksum=note["checksum"], **args)
+        args["expected_checksum"] = note["checksum"]
+        if recovery is not None:
+            return self.call("note_append", recovery=recovery, **args)
+        return self.call("note_append", **args)
 
 
 def not_read_back(log):
@@ -761,6 +880,8 @@ def show(results, full):
             for item in full["remember"]:
                 done = run["remember"][item["id"]]
                 about = "  [%s]" % place(done["loc"]) if "loc" in done else ""
+                if "write_id" in done:
+                    about += "  write " + done["write_id"]
                 if "for" in done:   # what the user would say yes to: the label, the source, the vault and the note
                     about = "  [%s, from %s, for %s %s]" % (item["line"]["provenance"], ", ".join(
                         "%s %s" % (x["title"], x["at"]) for x in item["line"]["sources"]), done["for"], item["note"])

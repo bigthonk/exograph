@@ -80,12 +80,22 @@ any unverified save. A refusal or a tool error is never a reason to switch.
    doubt or change. Check the intended write vault by name.
 2. Resume reads with the same scope and limits. Say when you used the local client.
    A failed lookup leaves the answer unknown.
-3. If an append might have landed, first read the **whole target note** in that exact
-   vault. Verify one matching observation, including text, category, evidence, dates,
-   provenance and author chain. Read its line back and give the vault, note and line ID.
-   Say it is present. You may not know which attempt wrote it. If you cannot confirm it,
-   explain why and stop without retrying. Before a later attempt, check again for the
-   line and repeat all the approval, search and checksum steps below.
+3. If an append might have landed and you captured a baseline below, use the same
+   executable's `reconcile-append check` with the original request, baseline, root,
+   caller and harness. Only `matched` with exit zero gives a candidate. Read that
+   exact line back in detail. Verify the approved observation, full author, location,
+   line ID and write ID. Report the vault, note, line number and both IDs. Say the
+   occurrence is present. Another session could have sent the same request.
+4. Otherwise stop for manual inspection. An unchanged note may still have a write
+   in flight. Missing data, a failed check or lost access leaves the result unknown.
+   After verifying access, read the **whole target note** in the approved vault.
+   Compare text, category, evidence, dates, provenance and author chain. Read any
+   candidate back and compare its line and write IDs with the pre-save history if
+   available. If exactly one observation checks out, report it as present with
+   its location and available IDs. The original attempt may still be unverified.
+   A missing reply or a matching version never justifies a second append.
+   Before any later attempt resolve the uncertainty with the user and repeat all
+   the approval, search and checksum steps below.
 
 ### When a task ends
 
@@ -107,12 +117,23 @@ any unverified save. A refusal or a tool error is never a reason to switch.
    say where. If none of these fits, do not write the line. Tell the user what is missing.
 5. **Look before you write.** `search` the vault for the line, then `read` the whole note.
    If it is there, do not add it again. If the search did not finish, say so and do not
-   write. Send the checksum of that same `read`. On `stale_checksum` someone else wrote:
-   read the note again and look again, once.
+   write. Send the checksum of that same `read`. Choose one path before sending.
+   - **Ordinary save.** On `stale_checksum` read the note again and look again, once.
+   - **Optional local recovery.** For one observation on an existing note, with
+     permission, probe the actual writer with `reconcile-append --help`. In a fresh
+     private directory outside the root, keep the approved request JSON including
+     checksum, the baseline, launch evidence and detailed `status.author` harness
+     for restart. Use owner-only permissions. Follow the
+     [capture steps](README.md#prepare-one-save-for-recovery) **before** sending
+     once. On a definite refusal including `stale_checksum`, report it and stop.
+     If support, capture or the original inputs are uncertain, stop for manual
+     inspection. Never reuse a baseline for a changed request. Remove private
+     recovery files when finished.
 6. **Correct by adding.** Use category `supersedes` and put `[[Note Title#^<line id>]]` of
    the old line in the text. Nothing is edited or deleted.
 7. **Report what happened.** `read` the line back, verify the content and `line_id`,
-   then name the vault, note, line number and ID. Explain any refusal or missing receipt.
+   then name the vault, note, line number and ID. For a recovered match also verify
+   and report the `write_id` as described above. Explain any refusal or missing receipt.
 
 The write is `note_append`. `note` is a path ending in `.md`, not the title. A new note
 takes `title` and no `expected_checksum`; a note that exists takes the opposite.
