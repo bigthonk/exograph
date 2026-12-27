@@ -29,12 +29,9 @@ class Explanation(unittest.TestCase):
         self.root.mkdir()
         (self.root / "exograph.toml").write_text(
             'schema = 2\norganisation = "kitchen"\n[people.alice]\n[people.bob]\n')
-        self.policy = dict(vault="org", version="1", classes={}, principals={})
+        self.policy = json.loads((HERE / "kitchen.json").read_text())
         self.record = dict(action="delivery", rule="all", slots=[])
         for name, role in [("alice", "dispatch"), ("bob", "safety")]:
-            actor = "person:" + name
-            self.policy["principals"][actor] = dict(
-                kind="human", owner=actor, roles=[role], aliases=[name])
             self.record["slots"].append(dict(
                 reviewer=name, role=role, expires="2099-01-01", proposal=PIN, receipt=None))
         self.first, self.second = self.record["slots"]
@@ -59,13 +56,17 @@ class Explanation(unittest.TestCase):
         return kitchen.restore.call(BINARY, self.root, "read", dict(
             vault="org", note="delivery.md", verbosity="detailed"))
 
-    def explain(self, read=None, expected=PIN):
-        args = [sys.executable, "-I", "-B", HERE / "explain.py", "--root", self.root,
-                "--expected", expected, "--on", DAY]
+    def explain(self, read=None, expected=PIN, on=DAY, omit=None):
+        root = self.root / "missing" if omit == "root" else self.root
+        args = [sys.executable, "-I", "-B", HERE / "explain.py", "--root", root,
+                "--expected", expected, "--on", on]
         for name, value in [("record", self.record), ("trusted-policy", self.policy),
                             ("read", self.read() if read is None else read)]:
             path = self.root.parent / name
-            path.write_text(json.dumps(value))
+            if name == omit:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(json.dumps(value))
             args.extend(["--" + name, path])
         result = subprocess.run(args, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -167,6 +168,33 @@ class Explanation(unittest.TestCase):
         self.assertEqual(changed["reason"], "hold")
         self.assertEqual(changed["checks"][0]["reason"], "changed_proposal")
 
+    def test_receipt_for_another_shared_note(self):
+        self.sign(self.first)
+        self.second["receipt"] = kitchen.restore.call(BINARY, self.root, "note_append", dict(
+            vault="org", note="restart.md", title="Restart", verbosity="detailed",
+            observations=kitchen.decision("Deny the restart.")), "bob")
+        report = self.explain()
+        self.assertEqual(report["reason"], "missing_second_vote")
+        self.assertEqual(report["checks"][1]["reason"], "wrong_note")
+        self.assertNotIn("restart", json.dumps(report))
+
+    def test_recheck_the_faulty_input(self):
+        self.sign(self.first)
+        read = self.read()
+        for name, reason in [("record", "invalid_record"), ("trusted-policy", "invalid_policy"),
+                             ("read", "invalid_read"), ("root", "invalid_root")]:
+            with self.subTest(name=name):
+                self.assertEqual(self.explain(read, omit=name)["reason"], reason)
+        self.assertEqual(self.explain(read, expected="bad")["reason"], "invalid_digest")
+        self.assertEqual(self.explain(read, on="2098-02-31")["reason"], "invalid_date")
+        self.assertEqual(self.explain(dict(read, lines=[None]))["reason"], "invalid_read")
+        self.policy["vault"] = "person/bob"
+        self.assertEqual(self.explain(read)["reason"], "invalid_policy")
+        self.policy["vault"] = "org"
+        del self.record["rule"]
+        self.assertEqual(self.explain(read)["reason"], "invalid_record")
+        self.assertEqual(self.explain(dict(read, truncated=True))["reason"], "unavailable")
+
     def test_expiry_is_exclusive_and_role_is_current(self):
         self.sign(self.first)
         self.sign(self.second)
@@ -198,10 +226,14 @@ class Explanation(unittest.TestCase):
         self.sign(self.first)
         self.sign(self.second)
         read = self.read()
-        for change in [dict(provenance="inferred"), dict(superseded_by=[{}]),
-                       dict(valid={"from": "2099-01-01"}), dict(write_id="other")]:
+        for change, reason in [(dict(provenance="inferred"), "unverified"),
+                               (dict(superseded_by=[{}]), "unverified"),
+                               (dict(valid={"from": "2099-01-01"}), "outside_dates"),
+                               (dict(write_id="other"), "unverified")]:
             other = dict(read, lines=[read["lines"][0], dict(read["lines"][1], **change)])
-            self.assertEqual(self.explain(other)["reason"], "missing_second_vote")
+            report = self.explain(other)
+            self.assertEqual(report["reason"], "missing_second_vote")
+            self.assertEqual(report["checks"][1]["reason"], reason)
         self.second["proposal"] = None
         self.assertEqual(self.explain()["checks"][1]["reason"], "missing_proposal")
         self.second.update(proposal=PIN, expires=None)

@@ -19,6 +19,8 @@ def finding(reason, condition, step):
 
 UNAVAILABLE = finding("unavailable", "This view cannot establish the sign-off.",
                       "Obtain a complete detailed read with the same access.")
+BAD_RECEIPT = finding("invalid_receipt", "The receipt is incomplete or damaged.",
+                      "Check the original single-line append receipt.")
 ATTRIBUTION = finding("unverified", "The line and receipt do not establish a direct vote.",
                       "Compare the original receipt with a fresh detailed read.")
 CONFIRM = "Confirm the proposal and authority through the normal approval process."
@@ -54,8 +56,13 @@ def vote(root, read, action, slot, actor, principal, expected, today):
     if receipt is None:
         return finding("missing_receipt", "No receipt was supplied for this vote.",
                        "Check for the original single-line append receipt.")
-    if not complete(receipt) or len(receipt["written"]) != 1 or len(receipt["text"]) != 1:
+    if not complete(receipt) or receipt["vault"] != "org":
         return UNAVAILABLE
+    if not valid_name(receipt["note"]) or len(receipt["written"]) != 1 or len(receipt["text"]) != 1:
+        return BAD_RECEIPT
+    if receipt["note"] != read["loc"]["note"]:
+        return finding("wrong_note", "The receipt names a different shared note.",
+                       "Check the receipt for this decision's note.")
 
     # The integrity helper checks the reader's location and line before opening org.
     # Never print its recovery report, which contains operator-only identifiers.
@@ -142,36 +149,79 @@ def summarize(rule, checks, owners):
                    "Check the unresolved evidence below.")
 
 
-def explain(root, read, record, policy, expected, today):
+def validate_record(record):
     fields(record, "action rule slots", "invalid_record")
     action, rule, slots = record["action"], record["rule"], record["slots"]
     require(re.fullmatch("[a-z][a-z0-9-]*", action) and rule in ("any", "all")
             and isinstance(slots, list) and 1 <= len(slots) <= 2, "invalid_record")
-    if (read.get("truncated") is not False or not complete(read) or not read.get("lines")
-            or "next" in read or "error" in read or read.get("vaults") != ["org"]
-            or read["loc"]["vault"] != "org"
-            or read["loc"]["note"] != f"{action}.md" or policy["vault"] != "org"):
-        return UNAVAILABLE
-
-    require(check.SHA256.fullmatch(expected), "invalid_digest")
-    aliases = directory(policy)
-    checks, owners = [], []
     for slot in slots:
         fields(slot, "reviewer role expires proposal receipt", "invalid_slot")
         require(valid_name(slot["reviewer"]) and valid_name(slot["role"]), "invalid_slot")
+
+
+def explain(args):
+    try:
+        read = load(args.read, "read")
+    except Hold:
+        return finding("invalid_read", "The read file could not be loaded.",
+                       "Check the file supplied with --read.")
+    loc = read.get("loc")
+    lines = read.get("lines")
+    if (read.get("truncated") is not False or not complete(read) or not lines
+            or "next" in read or "error" in read or read.get("vaults") != ["org"]
+            or not isinstance(loc, dict) or loc.get("vault") != "org"):
+        return UNAVAILABLE
+    if (not isinstance(lines, list) or not isinstance(read.get("text"), str)
+            or not valid_name(loc.get("note")) or not valid_name(loc.get("checksum"))
+            or any(not isinstance(row, dict) or not isinstance(row.get("loc"), dict)
+                   for row in lines)):
+        return finding("invalid_read", "The detailed read is malformed.",
+                       "Check the file supplied with --read.")
+    try:
+        record = load(args.record, "record")
+        validate_record(record)
+    except (Hold, TypeError):
+        return finding("invalid_record", "The approval record is missing or malformed.",
+                       "Check the action, rule and required slots in --record.")
+    action = record["action"]
+    if loc.get("note") != f"{action}.md":
+        return finding("wrong_note", "The shared read does not match the requested action.",
+                       "Check the note selected for --read.")
+    try:
+        policy = load(args.trusted_policy, "policy")
+        aliases = directory(policy)
+        require(policy["vault"] == "org", "wrong_vault")
+    except Hold:
+        return finding("invalid_policy", "The shared reviewer directory could not be validated.",
+                       "Check --trusted-policy with the policy owner.")
+    if not check.SHA256.fullmatch(args.expected):
+        return finding("invalid_digest", "The current proposal digest is malformed.",
+                       "Supply all 64 lowercase hexadecimal digits with --expected.")
+    try:
+        today = day(args.on)
+    except (Hold, ValueError):
+        return finding("invalid_date", "The check day is invalid.",
+                       "Supply a UTC day as YYYY-MM-DD with --on.")
+    org = args.root / "vaults/org"
+    if org.parent.is_symlink() or org.is_symlink() or not org.is_dir():
+        return finding("invalid_root", "The stopped shared copy is unavailable.",
+                       "Check the copy selected with --root.")
+
+    checks, owners = [], []
+    for slot in record["slots"]:
         actor = aliases.get(slot["reviewer"])
         principal = policy["principals"].get(actor)
         try:
-            result = vote(root, read, action, slot, actor, principal, expected, today)
+            result = vote(args.root, read, action, slot, actor, principal, args.expected, today)
         except (ValueError, LookupError, TypeError, AttributeError):
             # A damaged receipt cannot disqualify an independent alternative.
-            result = UNAVAILABLE
-        if result["reason"] not in ("unavailable", "missing_receipt") and principal:
+            result = BAD_RECEIPT
+        if "line" in result and principal:
             owners.append(principal["owner"])
         checks.append(result)
     if all(item == UNAVAILABLE for item in checks):
         return UNAVAILABLE
-    return dict(summarize(rule, checks, owners), checks=checks)
+    return dict(summarize(record["rule"], checks, owners), checks=checks)
 
 
 class Parser(argparse.ArgumentParser):
@@ -188,9 +238,8 @@ def main():
     parser.add_argument("--on", required=True, help="UTC day, YYYY-MM-DD")
     args = parser.parse_args()
     try:
-        result = explain(args.root, load(args.read, "read"), load(args.record, "record"),
-                         load(args.trusted_policy, "policy"), args.expected, day(args.on))
-    except (Hold, ValueError, LookupError, TypeError, AttributeError, OSError, RecursionError):
+        result = explain(args)
+    except (OSError, RecursionError):
         result = UNAVAILABLE
     print(json.dumps(result, indent=2))
 

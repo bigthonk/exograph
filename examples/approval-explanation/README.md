@@ -41,9 +41,11 @@ see in one authorized view. Never combine readers' answers.
    rationale, never its earlier `snapshot`. For the synthetic kitchen example
    below the value is `evaluate.digest({"action": "delivery", "revision": 1})`.
    If the binding was lost, use `null` for that vote's digest.
-3. Have the policy owner provide the current
-   [directory](../decision-policy/policy.json) for `org` and the required
-   assignments independently of the surviving votes. Prepare one protected
+3. Have the policy owner provide the current directory for `org` and the required
+   assignments independently of the surviving votes. For the synthetic example,
+   set `POLICY=examples/approval-explanation/kitchen.json` to use the
+   [kitchen directory](kitchen.json) in the decision-policy format.
+   Prepare one protected
    record like this. Keep every required slot even when its receipt is
    missing. Replace each available `null` receipt with its original JSON
    object. Use one or two slots, `any` or `all`, canonical reviewer names
@@ -88,25 +90,38 @@ python3 -I -B examples/approval-explanation/explain.py \
 
 ## Read the report
 
-Read `condition` and `next` first. The `checks` follow the slot order and
-cite the current line number when identifiable. For example, losing the
-second log with both votes required gives `missing_second_vote`. The second
-check explains the next step.
+Read the overall `condition` and `next` first. The `checks` follow the slot
+order and cite the current line number when identifiable. For example, if
+both votes are required and the second log is lost, the report looks like this.
 
 ```json
 {
-  "reason": "missing_write",
-  "condition": "No unique logged write matches this line and receipt.",
-  "next": "Ask the operator to compare this write log with the backup.",
-  "line": 13
+  "reason": "missing_second_vote",
+  "condition": "Both votes are required. Only one can be verified.",
+  "next": "Follow the check for the other vote.",
+  "checks": [
+    {
+      "reason": "approval",
+      "condition": "The approval matches the receipt, role and proposal.",
+      "next": "Confirm the proposal and authority through the normal approval process.",
+      "line": 12
+    },
+    {
+      "reason": "missing_write",
+      "condition": "No unique logged write matches this line and receipt.",
+      "next": "Ask the operator to compare this write log with the backup.",
+      "line": 13
+    }
+  ]
 }
 ```
 
 - `missing_authorship` means the name on the line survived without its
   author record. Check that file instead. After any repair, rebuild, read
   again and repeat the check.
-- `wrong_action`, `changed_proposal` and `expired_authority` point to
-  different checks of the wording, revision and assignment.
+- `wrong_note`, `wrong_action`, `changed_proposal` and `expired_authority`
+  point to different checks of the note, wording, revision and assignment.
+  For an invalid input, check the file or argument named in `next`.
 - `supported` or `valid_alternative` describes the evidence only.
   `explicit_denial` requires an actual matching refusal on every path to
   approval. A missing vote counts neither way. An incomplete or unreadable
