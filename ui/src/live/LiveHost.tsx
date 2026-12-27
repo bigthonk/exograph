@@ -2,7 +2,7 @@
 // `t` toggles the drawer when character keys are on and nothing is being typed.
 // The host renders once GET /api/trace is in the contract.
 
-import { useCallback, useMemo, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { readToken } from '../api/token';
@@ -15,17 +15,52 @@ import { onTraceDrawerRequest } from './drawer-request';
 import { liveBackendServed } from './source';
 import { TraceDrawer } from './TraceDrawer';
 import type { LiveEvent, LiveSource } from './types';
+import { traceScope, useTraceAccess } from './useTraceAccess';
 import { useLiveTrace } from './useLiveTrace';
 
 /** How long a step clicked away from the atlas waits for the atlas to open. */
 const PENDING_FOCUS_MS = 10_000;
 
-export function LiveHost({
-  source,
-  onSelect,
-}: {
+interface HostProps {
   source?: LiveSource;
   onSelect?: (event: LiveEvent) => void;
+}
+
+export function LiveHost(props: HostProps) {
+  const { state } = useSession();
+  if (state.status !== 'ready') return null;
+  const scope = traceScope(state.session);
+  // Tear down the whole lifetime, including the stream, replay and pending Atlas focus.
+  return <ScopedHost key={scope} scope={scope} {...props} />;
+}
+
+function ScopedHost({ scope, ...props }: HostProps & { scope: string | null }) {
+  const { access, check } = useTraceAccess(scope);
+  if (access === 'hidden') return null;
+  if (access === 'unavailable') {
+    return (
+      <div
+        role="alert"
+        className="fixed inset-x-0 bottom-0 z-20 bg-surface p-2 text-sm text-fg md:start-60"
+      >
+        Trace access could not be confirmed. History cleared. Reload if access changed.{' '}
+        <button type="button" className="underline" onClick={check}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+  return <ViewerTrace {...props} verifying={access === 'checking'} check={check} />;
+}
+
+function ViewerTrace({
+  source,
+  onSelect,
+  verifying,
+  check,
+}: HostProps & {
+  verifying: boolean;
+  check: () => void;
 }) {
   const { signOut, state } = useSession();
   // The viewer's chain tells their own calls from an agent's through the same API.
@@ -39,9 +74,13 @@ export function LiveHost({
   const served = source !== undefined || liveBackendServed();
   const trace = useLiveTrace(served ? source : undefined, viewer);
   const [open, setOpen] = useState(false);
-  const toggle = useCallback(() => {
-    setOpen((value) => !value);
-  }, []);
+  const changeOpen = useCallback(
+    (next: boolean) => {
+      if (next && !open) check();
+      setOpen(next);
+    },
+    [check, open],
+  );
   const onAtlas = pathname === '/atlas' || pathname.startsWith('/atlas/');
   // The palette's "Open trace drawer" (spec 5): opens it, or moves focus into it when it
   // is already open.
@@ -49,10 +88,10 @@ export function LiveHost({
   useEffect(() => {
     if (!served) return;
     return onTraceDrawerRequest(() => {
-      setOpen(true);
+      changeOpen(true);
       setFocusRequest((n) => n + 1);
     });
-  }, [served]);
+  }, [served, changeOpen]);
 
   // Like every atlas key, t needs focus in the atlas tree or toolbar (spec 6), or in
   // the drawer it opened, so that the same key closes it again.
@@ -65,7 +104,7 @@ export function LiveHost({
               active instanceof Element &&
               active.closest('[data-atlas-keys], [data-trace-drawer]')
             ) {
-              toggle();
+              changeOpen(!open);
             }
           },
         }
@@ -122,6 +161,12 @@ export function LiveHost({
     },
     [onSelect, onAtlas, isListening, focus, navigate],
   );
+  const { events, stopReplay } = trace;
+  useLayoutEffect(() => {
+    if (verifying || events.length === 0) pending.current = null;
+    if (verifying) stopReplay();
+  }, [verifying, events, stopReplay]);
+
   useEffect(() => {
     if (pendingAt === 0) return;
     if (!onAtlas) {
@@ -159,7 +204,9 @@ export function LiveHost({
     <TraceDrawer
       trace={trace}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={changeOpen}
+      verifying={verifying}
+      check={check}
       onSelect={select}
       focusRequest={focusRequest}
     />

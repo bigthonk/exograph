@@ -79,6 +79,46 @@ describe('the state of the trace', () => {
     stop();
   });
 
+  it('restarts an independent trace on a new viewer and ignores the old source', () => {
+    const streams: { handlers: StreamHandlers; signal: AbortSignal }[] = [];
+    const source: LiveSource = {
+      start(handlers, signal) {
+        streams.push({ handlers, signal });
+        handlers.onOpen();
+      },
+    };
+    const { result, rerender } = renderHook((actor: string) => useLiveTrace(source, [actor]), {
+      initialProps: 'person:alice',
+    });
+    const first = streams[0];
+    if (!first) throw new Error('No live stream');
+    act(() => {
+      for (const event of FIXTURE_EVENTS) first.handlers.onEvent(event);
+    });
+    act(() => {
+      result.current.setSession(FIXTURE_SESSION);
+      result.current.replay();
+    });
+    rerender('person:bob');
+    expect(first.signal.aborted).toBe(true);
+    expect(streams).toHaveLength(2);
+    act(() => {
+      first.handlers.onEvent(finishedCall({ seq: 81, tool: 'read' }));
+      vi.advanceTimersByTime(5000);
+    });
+    expect(result.current).toMatchObject({
+      events: [],
+      listed: [],
+      visible: [],
+      sessions: [],
+      latest: undefined,
+      announcement: '',
+      session: null,
+      sessionChosen: false,
+      replaying: false,
+    });
+  });
+
   it('says a stream was lost, or refused', () => {
     let handlers: StreamHandlers | undefined;
     const source: LiveSource = {

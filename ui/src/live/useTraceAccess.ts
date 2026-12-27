@@ -1,0 +1,77 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+
+import type { Session } from '../api/generated';
+import { readToken } from '../api/token';
+import { useSession } from '../app/session-context';
+
+/** A cut answer cannot confirm the complete chain and vault lists. */
+export function traceScope({ mode, caller, vaults, cut }: Session): string | null {
+  if (cut || caller.cut || vaults.cut) return null;
+  return JSON.stringify([
+    mode,
+    caller.actor,
+    caller.chain,
+    caller.identity_trust,
+    vaults.read,
+    vaults.write,
+  ]);
+}
+
+type Access = 'ready' | 'checking' | 'hidden' | 'unavailable';
+
+/** The host is keyed by the signed-in scope. Never apply a late check to a later visit. */
+export function useTraceAccess(scope: string | null) {
+  const { api } = useSession();
+  const [token] = useState(() => readToken());
+  const [access, setAccess] = useState<Access>(() =>
+    document.visibilityState === 'hidden' ? 'hidden' : scope ? 'ready' : 'unavailable',
+  );
+  const pending = useRef<AbortController | null>(null);
+
+  const hide = useCallback(() => {
+    pending.current?.abort();
+    setAccess('hidden');
+  }, []);
+
+  const check = useCallback(() => {
+    if (document.visibilityState === 'hidden') {
+      hide();
+      return;
+    }
+    pending.current?.abort();
+    pending.current = new AbortController();
+    const { signal } = pending.current;
+    // Do not remount a discarded stream until a retry has succeeded.
+    setAccess((was) => (was === 'ready' ? 'checking' : was));
+    void api
+      .session({ signal })
+      .then((current) => {
+        if (signal.aborted) return;
+        setAccess(
+          scope && token === readToken() && traceScope(current) === scope ? 'ready' : 'unavailable',
+        );
+      })
+      .catch(() => {
+        if (!signal.aborted) setAccess('unavailable');
+      });
+  }, [api, hide, scope, token]);
+
+  useLayoutEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) check();
+    };
+    window.addEventListener('focus', check);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', restore);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      pending.current?.abort();
+      window.removeEventListener('focus', check);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', restore);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [check, hide]);
+
+  return { access, check };
+}

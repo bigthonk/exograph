@@ -71,6 +71,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           if (options.getToken) traceOptions.getToken = options.getToken;
           if (options.baseUrl) traceOptions.baseUrl = options.baseUrl;
           const result = await fetchTracePage(traceOptions);
+          signal.throwIfAborted();
           if (result.kind === 'denied') {
             handlers.onDenied('unauthorized', result.token);
             return;
@@ -109,6 +110,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             if (options.getToken) moreOptions.getToken = options.getToken;
             if (options.baseUrl) moreOptions.baseUrl = options.baseUrl;
             const more = await fetchTracePage(moreOptions);
+            signal.throwIfAborted();
             if (more.kind === 'denied') {
               handlers.onDenied('unauthorized', more.token);
               return;

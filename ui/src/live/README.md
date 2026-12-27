@@ -42,6 +42,28 @@ Closing the drawer, starting **Replay**, changing **Show my own calls** or
 switching identity clears the comparison. A selected request that leaves
 the history also clears it. Finish replay before comparing sessions.
 
+## When access changes
+
+Open **Trace** as usual. The drawer checks the signed-in session again when
+you open it, change the session or own-call filter, inspect, compare, replay
+or retry. It also checks when the window regains focus. While **Checking
+trace access** is shown, the drawer hides the evidence and stops replay.
+Leaving the tab hidden clears the drawer. On return, the tab checks access
+before loading fresh history. Choose **Trace** again to inspect it.
+
+A changed identity or vault list, an incomplete session answer or a failed
+check clears the history and comparison. If access could not be confirmed,
+use **Try again** after a network interruption. Reload the page to pick up
+new permissions. Missing history cannot tell you that a search returned
+nothing or that no calls happened.
+
+The stream can filter future calls without telling the tab that permissions
+changed. Already delivered evidence can remain visible until the next check
+or refusal. A session check only detects changes reflected in the session,
+and access can change again after the check. Reload after a known change to
+get fresh, server-filtered history. Clearing the drawer affects this tab's
+in-memory trace. It cannot erase a server record or copies already seen.
+
 ## Limits of the evidence
 
 - **Observed scope** names the vaults and repositories visible on the target
@@ -58,12 +80,10 @@ the history also clears it. Finish replay before comparing sessions.
   observation. The stream supplies neither note checksums nor supersession
   links. Recording order can differ from completion time or index visibility.
 - Inspection reuses the drawer's filtered, in-memory history of up to 1,000
-  calls. It makes no requests. It lists up to 50 returned places, 50 IDs per
-  write and the first 20 later matches. The panel omits query summaries,
-  error messages and content. The existing step labels can include a query.
+  calls. The access check does not rerun the tool. The drawer lists up to
+  50 returned places, 50 IDs per write and the first 20 later matches. The
+  panel omits query summaries, error messages and content. The existing
+  step labels can include a query.
 - A gap or reconnect warns of possible missing history. Sequence numbers
   also skip calls outside your view. **Show my own calls** controls your UI
   requests. A reset or access refusal clears the previous evidence.
-  A change to individual vault permissions can affect future events without
-  a reset. Reload the page after an access change to discard calls that
-  were already delivered.

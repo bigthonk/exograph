@@ -1,0 +1,238 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { Session } from '../api/generated';
+import { SessionContext } from '../app/session-context';
+import { KeyboardContext } from '../keyboard/context';
+import { fakeClient, SESSION } from '../test/fixtures';
+import { ThemeProvider } from '../theme/theme';
+import { finishedCall } from './fixture';
+import { LiveHost } from './LiveHost';
+import { readLiveState } from './state';
+import type { LiveSource, StreamHandlers } from './types';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return {
+    promise,
+    settle: (value: T) =>
+      act(async () => {
+        resolve(value);
+        await promise;
+      }),
+  };
+}
+
+const narrow: Session = { ...SESSION, vaults: { read: ['shared'], write: [] } };
+const other: Session = { ...narrow, caller: { ...SESSION.caller, actor: 'person:bob' } };
+const first = finishedCall({
+  seq: 41,
+  session: 'private-session',
+  tool: 'search',
+  chain: ['agent:private-worker'],
+  args_summary: 'private timetable',
+  touched: [{ kind: 'note', vault: 'eng', note: 'timetable.md', line_id: 'deadbeef1234' }],
+});
+const second = { ...first, seq: 42, session: 'private-second' };
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const choose = (value: string) =>
+  fireEvent.change(screen.getByRole('combobox'), { target: { value } });
+
+function expectClear() {
+  expect(document.body.innerHTML).not.toMatch(/private-|timetable|deadbeef1234|request #4[12]/i);
+  expect(screen.queryByRole('region', { name: 'Request comparison' })).toBeNull();
+  expect(readLiveState().session).toBeNull();
+}
+
+function host(source?: LiveSource) {
+  const api = fakeClient();
+  const session = vi.spyOn(api, 'session');
+  const signOut = vi.fn();
+  const tree = (current: Session) => (
+    <ThemeProvider>
+      <SessionContext.Provider
+        value={{
+          api,
+          state: { status: 'ready', session: current },
+          signOut,
+          signIn: vi.fn(),
+          retry: vi.fn(),
+        }}
+      >
+        <MemoryRouter>
+          <KeyboardContext.Provider
+            value={{
+              characterKeys: true,
+              setCharacterKeys: vi.fn(),
+              overlayOpen: false,
+              openKeyboardMap: vi.fn(),
+            }}
+          >
+            <LiveHost {...(source ? { source } : {})} />
+          </KeyboardContext.Provider>
+        </MemoryRouter>
+      </SessionContext.Provider>
+    </ThemeProvider>
+  );
+  const view = render(tree(SESSION));
+  return { session, signOut, change: (next: Session) => view.rerender(tree(next)) };
+}
+
+async function comparing() {
+  const streams: { old: StreamHandlers; signal: AbortSignal }[] = [];
+  const view = host({
+    start(handlers, request) {
+      streams.push({ old: handlers, signal: request });
+      if (streams.length === 1) {
+        handlers.onOpen();
+        handlers.onEvent(first);
+        handlers.onEvent(second);
+      }
+    },
+  });
+  click(/Trace/);
+  await screen.findByRole('button', { name: 'Inspect request #42' });
+  choose(first.session);
+  const inspect = await screen.findByRole('button', { name: 'Inspect request #41' });
+  inspect.focus();
+  fireEvent.click(inspect);
+  const compare = await screen.findByText('Compare across sessions');
+  expect(screen.getByRole('button', { name: 'Inspect request #41' })).toHaveFocus();
+  fireEvent.click(compare);
+  await screen.findByText(/Selected #41/);
+  choose(second.session);
+  fireEvent.click(await screen.findByRole('button', { name: 'Inspect request #42' }));
+  fireEvent.click(await screen.findByText('Compare with #41'));
+  expect(await screen.findByRole('region', { name: 'Request comparison' })).toHaveTextContent(
+    'deadbeef1234',
+  );
+  const initial = streams[0];
+  if (!initial) throw new Error('No live stream');
+  return { ...view, ...initial };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('the trace access boundary', () => {
+  it.each([other, narrow])(
+    'discards an open comparison when the frame changes to $caller.actor with less access',
+    async (next) => {
+      const { change, signal, old, signOut } = await comparing();
+      change(next);
+      expectClear();
+      expect(signal.aborted).toBe(true);
+      act(() => {
+        old.onOpen();
+        old.onEvent({ ...first, seq: 43 });
+        old.onDenied('old refusal');
+      });
+      expectClear();
+      expect(signOut).not.toHaveBeenCalled();
+    },
+  );
+
+  it('hides the comparison on return and drops it if the same caller lost a vault', async () => {
+    const { session, signal } = await comparing();
+    const pending = deferred<Session>();
+    session.mockReturnValueOnce(pending.promise);
+    fireEvent(window, new Event('focus'));
+    expect(document.body.innerHTML).not.toMatch(/private-|timetable|deadbeef1234/);
+    await pending.settle(narrow);
+    expectClear();
+    expect(signal.aborted).toBe(true);
+    expect(screen.getByRole('alert')).toHaveTextContent(/access/i);
+  });
+
+  it('fails closed on an unverifiable disclosure and ignores an earlier successful check', async () => {
+    const { session } = await comparing();
+    click('Clear comparison');
+    const pending = deferred<Session>();
+    session.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error('private-error'));
+    click('Inspect request #42');
+    expect(document.body.innerHTML).not.toMatch(/private-|timetable|deadbeef1234/);
+    fireEvent(document, new Event('visibilitychange'));
+    await screen.findByRole('alert');
+    await pending.settle(SESSION);
+    expectClear();
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/No calls|0 hits/);
+  });
+
+  it('does not bring back a collapsed summary or paused replay during a reopen check', async () => {
+    const { session } = await comparing();
+    click('Clear comparison');
+    click('Pause the live trace');
+    click('Replay this session');
+    await screen.findByText('Replaying');
+    click('Close');
+    const pending = deferred<Session>();
+    session.mockReturnValueOnce(pending.promise);
+    click(/Trace/);
+    expect(document.body.innerHTML).not.toMatch(/private-|timetable|deadbeef1234/);
+    expect(readLiveState().replaying).toBe(false);
+    await pending.settle({ ...SESSION, cut: true });
+    expectClear();
+  });
+
+  it('discards the stream while hidden and waits for a fresh check before starting over', async () => {
+    const { session, signal } = await comparing();
+    const pending = deferred<Session>();
+    session.mockReturnValueOnce(pending.promise);
+    fireEvent(window, new Event('pagehide'));
+    expect(signal.aborted).toBe(true);
+    expectClear();
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+    expectClear();
+    expect(readLiveState().status).toBe('idle');
+    await pending.settle(SESSION);
+    expect(readLiveState().status).toBe('connecting');
+    expectClear();
+  });
+
+  it('allows a retry after an outage but never restores the discarded comparison', async () => {
+    const { session } = await comparing();
+    session.mockRejectedValueOnce(new Error('unavailable'));
+    fireEvent(window, new Event('focus'));
+    await screen.findByRole('alert');
+    expectClear();
+    click('Try again');
+    await screen.findByRole('button', { name: /Trace/ });
+    expectClear();
+  });
+
+  it('drops a late history response even when fetch ignores abort and the new file has the same cursor', async () => {
+    const late = deferred<Response>();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(
+        Response.json({
+          events: [
+            {
+              ...first,
+              args_summary: 'shared query',
+              chain: ['person:bob'],
+              touched: [],
+              session: 'shared',
+            },
+          ],
+          newest: 'ab-41',
+        }),
+      )
+      .mockReturnValue(new Promise(() => undefined));
+    vi.stubGlobal('fetch', fetch);
+    const { change } = host();
+    change(other);
+    await late.settle(Response.json({ events: [first], newest: 'ab-41', older: 'ab-41' }));
+    expectClear();
+    await screen.findByText(/shared query/);
+    expect(
+      fetch.mock.calls.some(([url]) => typeof url === 'string' && url.includes('before=')),
+    ).toBe(false);
+  });
+});
