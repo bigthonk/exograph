@@ -44,7 +44,7 @@ def validity(body):
 
 
 def outside_path(note, path):
-    return path and note != path and not note.startswith(path + "/")
+    return bool(path) and note != path and not note.startswith(path + "/")
 
 
 def capture(search, body, scan, salt=None):
@@ -77,6 +77,8 @@ def assess(old, current, changes, search, body, scan):
         return "revision_changed"
     if old["rank"] is None:
         return "no_baseline_hit"
+    if inputs == {"mode"}:
+        return "mode_changed"
     if current["result"] == "miss":
         loc = body["loc"]
         path = search.get("path")
@@ -110,7 +112,7 @@ def compare(before, search, body, scan):
     if old["partial_match"] != current["partial_match"]:
         changes.append("partial_match")
     assessment = assess(old, current, changes, search, body, scan)
-    if "revision" in changes:
+    if "revision" in changes and current["result"] != "unknown":
         # A hit at the same coordinates now belongs to a different citation.
         current = dict(current, result="different_revision", rank=None)
     return dict(before=old, now=current, changes=changes, assessment=assessment)

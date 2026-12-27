@@ -106,6 +106,21 @@ class Snapshots(unittest.TestCase):
         second = self.home / "limited.json"
         self.run_cli("--snapshot", "--limit", "1", path=second)
         self.assertEqual(self.run_cli("--compare", path=second)["assessment"], "incomplete")
+        source = self.org / "operations.md"
+        source.write_text(source.read_text().replace("Monday", "Thursday"))
+        self.sync()
+        changed = self.run_cli("--compare", "--limit", "1")
+        self.assertEqual(changed["assessment"], "incomplete")
+        self.assertEqual(changed["changes"], ["revision"])
+        self.assertEqual(changed["now"]["result"], "unknown")
+
+    def test_changed_mode_is_visible_on_a_complete_miss(self):
+        query = "pager engineer"
+        self.assertEqual(self.run_cli("--snapshot", query=query)["result"], "hit")
+        report = self.run_cli("--compare", "--mode", "literal", query=query)
+        self.assertEqual(report["changes"], ["mode"])
+        self.assertEqual(report["now"]["result"], "miss")
+        self.assertEqual(report["assessment"], "mode_changed")
 
     def test_changed_source_does_not_count_as_original_hit(self):
         self.run_cli("--snapshot")
@@ -175,6 +190,9 @@ class Snapshots(unittest.TestCase):
         original = self.baseline.read_text()
         for secret in ("pager", "engineer", "operations.md", "alex", "reader", str(self.home)):
             self.assertNotIn(secret, original + json.dumps(saved))
+        self.assertEqual(self.run_cli("--compare", "--path", "operations.md")["assessment"],
+                         "same_rank")
+        self.assertEqual(self.run_cli("--compare")["changes"], ["path"])
         error = self.run_cli("--snapshot", status=1)
         self.assertEqual(self.baseline.read_text(), original)
         self.assertEqual(self.run_cli("--snapshot", status=1, path=self.org / "copy.md"), error)

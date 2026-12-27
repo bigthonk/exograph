@@ -80,11 +80,11 @@ appear in local search activity**, even when filters exclude the reference.
 
 ## Compare two searches
 
-When a search finds the line, add `--snapshot FILE` to keep a baseline. Later,
-repeat the command with `--compare FILE`. The second snapshot lives only in
-memory. Each run reads the line twice and follows up to ten search pages,
-stopping on the target or the last page. Both options print JSON and run
-separately from `--refine`.
+Add `--snapshot FILE` to keep a baseline. It can record a hit, a miss or
+an unknown result. Later, repeat the command with `--compare FILE`.
+The second snapshot lives only in memory. Each run reads the line twice
+and follows up to ten search pages, stopping on the target or the last page.
+Both options print JSON and run separately from `--refine`.
 
 Try the [pager question](../../eval/current/) in a disposable copy. Keep the
 binary and `example` variables from above.
@@ -116,6 +116,7 @@ includes future replacements. A hit can have `more` results after it.
 | --- | --- |
 | `rank_changed`, `same_rank` | Both searches found the same citation with the same settings. Compare ranks and pages to see if it fell off page one. The server doesn't explain scores. |
 | `page_size_changed` | Only the limit changed and the rank held. |
+| `mode_changed` | Only the search mode changed. Retry the previous mode to check whether it still finds the line. |
 | `scope_excluded`, `day_excluded` | The current path, searched vaults or validity interval rules out the previous hit. |
 | `replacement` | The same line gained a replacement link and its validity now ends on or before the same requested day. A link alone is insufficient. |
 | `revision_changed` | The note checksum changed. Even an edit elsewhere in that note breaks an exact citation. A new hit at the same span gets no rank in the comparison. Omit the optional checksum pin to inspect revision changes. |
