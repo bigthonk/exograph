@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from graphlib import CycleError, TopologicalSorter
 import hashlib
 from io import StringIO
 import json
@@ -20,6 +21,7 @@ READ_LINES = 100
 LINK_LIMIT = 50
 MAX_ITEMS = 20
 MAX_DIFF_LINES = 20
+MAX_TRACE_CALLS = 512
 
 
 @contextmanager
@@ -35,6 +37,10 @@ def connect(binary, root, caller):
 
 class CannotInspect(Exception):
     """No unique, complete report can be made."""
+
+
+class BudgetSpent(Exception):
+    """The next call was never sent."""
 
 
 def was_cut(value):
@@ -58,6 +64,11 @@ def page(server, tool, args):
     if body[flag] != (token in body):
         raise CannotInspect(f"Incomplete. Inconsistent {tool} pagination.")
     return body
+
+
+def matches_line(quote, line_id):
+    raw = quote.lstrip().removeprefix("- ").rstrip()
+    return hashlib.sha256(raw.encode()).hexdigest()[:12] == line_id
 
 
 def observation(server, target, line_id):
@@ -92,8 +103,7 @@ def observation(server, target, line_id):
                        "line_id": line_id} or not 0 <= number - first < len(text)):
                 raise CannotInspect("Incomplete. Observation and note locations disagree.")
             quote = text[number - first].removesuffix("\r")
-            raw = quote.lstrip().removeprefix("- ").rstrip()
-            if hashlib.sha256(raw.encode()).hexdigest()[:12] != line_id:
+            if not matches_line(quote, line_id):
                 raise CannotInspect("Incomplete. Observation and note text disagree.")
             match = obs, quote
         if not body["truncated"]:
@@ -472,58 +482,80 @@ class Position:
         self.incomplete = True
 
 
-def collect_premises(server, position, obs, role):
-    """Keep each write's served versions with its own citations, including on reasons."""
-    pins = obs["anchors"][:position.remaining]
-    position.remaining -= len(pins)
-    citations = obs["sources"][:position.remaining]
-    position.remaining -= len(citations)
+def resolve_premises(server, obs, limit, gap, detailed):
+    """Resolve each citation against the writing observation, never by title alone."""
+    pins = obs["anchors"][:limit]
+    citations = obs["sources"][:limit - len(pins)]
     if len(pins) < len(obs["anchors"]) or len(citations) < len(obs["sources"]):
-        position.gap("Further citations unknown. Inspection limit reached.")
+        gap("Further citations unknown. Inspection limit reached.")
     for pin in pins:
         body = code_version(server, pin["anchor"])
         if not body:
-            position.gap("Pinned revision unknown  " + printable_anchor(pin["anchor"]))
+            gap("Pinned revision unknown  " + printable_anchor(pin["anchor"]))
             continue
-        loc = body["loc"]
-        key = ("code", code_target(loc))
-        position.premises.setdefault(key, {})[loc["commit"]] = body
-        position.rows.append("Cited  " + location(loc))
+        yield ("code", code_target(body["loc"])), body, []
     if not citations:
         return
     try:
         sources, served, _ = links(server, obs)
     except CannotInspect:
-        position.gap("Source links unknown.")
+        gap("Source links unknown.")
         return
     vault = obs["loc"]["vault"]
+    options = {"verbosity": "detailed"} if detailed else {}
     # src edges carry no title and need not follow citation order. Resolve each
     # title independently and insist on the same target from both tools.
     for source in citations:
-        body = version(server, vault=vault, note=source["target"]) if source["resolved"] else None
+        body = (version(server, vault=vault, note=source["target"], **options)
+                if source["resolved"] else None)
         if not body or body["loc"] not in sources or body["loc"]["vault"] != vault:
-            position.gap("Source target unknown  " + source["target"])
+            gap("Source target unknown  " + source["target"])
             continue
         note = body["loc"]["note"]
         key = ("note", vault, note, source.get("at", ""))
-        histories = position.premises.setdefault(key, {})
         seen = sorted({s["checksum"] for s in served
                        if (s.get("vault"), s.get("note")) == (vault, note)})
+        yield key, body, seen[:MAX_ITEMS]
+        if len(seen) > MAX_ITEMS:
+            gap("Further served revisions unknown. Inspection limit reached.")
+
+
+def collect_premises(server, position, obs, role, trace, path):
+    """Keep each write's served versions with its own citations, including on reasons."""
+    if trace:
+        trace.seed(path)
+    limit = position.remaining
+    position.remaining = max(0, limit - len(obs["anchors"]) - len(obs["sources"]))
+    for key, body, seen in resolve_premises(server, obs, limit, position.gap, trace is not None):
+        if trace:
+            trace.add(path, key, body, seen)
+        histories = position.premises.setdefault(key, {})
+        if key[0] == "code":
+            loc = body["loc"]
+            histories[loc["commit"]] = body
+            position.rows.append("Cited  " + location(loc))
+            continue
         position.rows.append("Cited  " + premise_name(key))
         if not seen:
             position.rows.append("Served revision unknown.")
             position.missing_versions.add(key)
         else:
-            histories.setdefault(role, set()).add(tuple(seen[:MAX_ITEMS]))
-        for checksum in seen[:MAX_ITEMS]:
+            histories.setdefault(role, set()).add(tuple(seen))
+        for checksum in seen:
             position.rows.append("Served  " + checksum)
-        if len(seen) > MAX_ITEMS:
-            position.gap("Further served revisions unknown. Inspection limit reached.")
 
 
-def position_at(server, ref):
-    vault, note, line_id = ref
+def position_at(server, ref, trace=None):
     position = Position()
+    try:
+        return read_position(server, ref, trace, position)
+    except BudgetSpent:
+        position.gap("Inspection stopped at the call budget.")
+        return position
+
+
+def read_position(server, ref, trace, position):
+    vault, note, line_id = ref
     try:
         obs, quote = observation(server, dict(vault=vault, note=note), line_id)
     except CannotInspect:
@@ -532,7 +564,8 @@ def position_at(server, ref):
     position.quote = quote
     position.rows.extend(observation_rows(obs, quote))
     position.rows.extend("Replaced by  " + location(s) for s in obs.get("superseded_by", []))
-    collect_premises(server, position, obs, "position")
+    path = (("", location(obs["loc"])),)
+    collect_premises(server, position, obs, "position", trace, path)
     try:
         incoming = [edge["from"] for edge in edges(server, obs, incoming=True)
                     if edge["name"] == "mentions" and "line_id" in edge["from"]]
@@ -562,7 +595,8 @@ def position_at(server, ref):
         position.rows.extend("Replaced by  " + location(s) for s in reason.get("superseded_by", []))
         if provenance == "stated":
             position.reasons.add(quote)
-            collect_premises(server, position, reason, "reason")
+            collect_premises(server, position, reason, "reason", trace,
+                             path + (("reason", location(loc)),))
     if not position.reasons:
         position.rows.append("No direct stated reason returned. Motive unknown.")
     return position
@@ -652,12 +686,188 @@ def align(a, b):
     return rows
 
 
-def compare(server, first, second, markdown=False):
+class CallBudget:
+    """One hard limit for both positions, pagination, pins and indirect paths."""
+
+    def __init__(self, server, limit):
+        if not 1 <= limit <= MAX_TRACE_CALLS:
+            raise CannotInspect(f"Choose a budget from 1 to {MAX_TRACE_CALLS}.")
+        self.server = server
+        self.limit = limit
+        self.calls = 0
+        self.exhausted = False
+
+    def call(self, tool, args):
+        if self.calls == self.limit:
+            self.exhausted = True
+            raise BudgetSpent
+        self.calls += 1
+        return self.server.call(tool, args)
+
+
+def path_order(path):
+    return len(path), path
+
+
+class Trace:
+    """Expand the nearest single-observation report first, once per side."""
+
+    def __init__(self):
+        self.pending = {}
+        self.expanded = set()
+        self.graph = TopologicalSorter()
+        self.paths = {}
+        self.quotes = {}
+        self.copies = {}
+        self.missing_versions = set()
+        self.gaps = set()
+
+    def seed(self, path):
+        # The incoming label belongs to the route, never to the node identity.
+        node = path[-1][1]
+        self.expanded.add(node)
+        self.pending.pop(node, None)
+        if len(path) > 1:
+            self.graph.add(node, path[-2][1])
+
+    def record(self, kind, key, revision, path):
+        revisions = self.paths.setdefault((kind, key), {})
+        if revision not in revisions or path_order(path) < path_order(revisions[revision]):
+            revisions[revision] = path
+
+    def add(self, path, key, body, seen):
+        loc = body["loc"]
+        if key[0] == "code":
+            self.record("code pin", key, loc["commit"], path + (("pin", location(loc)),))
+            return
+        if loc["checksum"] != "sha256:" + hashlib.sha256(body["text"].encode()).hexdigest():
+            self.gaps.add("changed note")
+            return
+        if loc["note"].startswith("sources/"):
+            target = premise_name(key) + "  "
+            route = path + (("src", target + loc["checksum"]),)
+            self.record("current source", key, loc["checksum"], route)
+            places = self.copies.setdefault(loc["checksum"], {})
+            place = loc["vault"], loc["note"]
+            if place not in places or path_order(route) < path_order(places[place]):
+                places[place] = route
+            if not seen:
+                self.missing_versions.add(key)
+            for revision in seen:
+                self.record("served revision", key, revision,
+                            path + (("served for src", target + revision),))
+            return
+
+        # A whole-note link cannot select among multiple observations or translate
+        # a page/message marker into a particular intermediate claim.
+        observations = body.get("lines", [])
+        if key[-1] or len(observations) != 1 or observations[0]["provenance"] != "stated":
+            self.gaps.add("ambiguous or unstated intermediate")
+            return
+        obs = observations[0]
+        at = obs["loc"]
+        number, last = at["lines"]
+        text = body["text"].removesuffix("\n").split("\n")
+        if (any(at[k] != v for k, v in loc.items()) or not 1 <= number == last <= len(text)
+                or not matches_line(text[number - 1], at["line_id"])):
+            self.gaps.add("changed observation")
+            return
+        step = location(at)
+        self.quotes[step] = text[number - 1].removesuffix("\r")
+        self.graph.add(step, path[-1][1])
+        route = path + (("src", step),)
+        if step in self.expanded:
+            return
+        if step not in self.pending or path_order(route) < path_order(self.pending[step][0]):
+            self.pending[step] = route, obs
+
+    def expand(self, server):
+        while self.pending and not server.exhausted:
+            step = min(self.pending, key=lambda k: path_order(self.pending[k][0]))
+            path, obs = self.pending.pop(step)
+            self.expanded.add(step)
+            if not obs["anchors"] and not obs["sources"]:
+                self.gaps.add("no recorded origin")
+            try:
+                for item in resolve_premises(server, obs, MAX_ITEMS, self.gaps.add, True):
+                    self.add(path, *item)
+            except BudgetSpent:
+                break
+        try:
+            self.graph.prepare()
+        except CycleError:
+            self.gaps.add("cycle")
+        if not self.paths and not self.gaps and not server.exhausted:
+            self.gaps.add("no recorded origin")
+
+    def describe(self, side, path):
+        yield side + "  " + path[0][1]
+        for label, step in path[1:]:
+            yield f"   -> {label}  {step}"
+            if label == "src" and step in self.quotes:
+                quote = self.quotes[step]
+                yield "      " + (quote if len(quote) <= 240 else quote[:240] + " [shortened]")
+
+
+def evidence_paths(server, left, right):
+    rows = [f"Tool calls  {server.calls}/{server.limit}",
+            "Current sources resolve today. Served revisions do not establish use."]
+    for side, trace in (("A", left), ("B", right)):
+        for reason in sorted(trace.gaps):
+            rows.append(f"Unresolved {side}  " + reason)
+    if server.exhausted:
+        rows.append("Call budget exhausted.")
+    shared = False
+    missing = left.missing_versions | right.missing_versions
+    for kind, key in sorted(left.paths.keys() | right.paths.keys()):
+        a, b = (trace.paths.get((kind, key), {}) for trace in (left, right))
+        if not (a and b):
+            # Include one-sided histories when both chains cite this source today.
+            current = "current source", key
+            if current not in left.paths or current not in right.paths:
+                continue
+        if kind == "current source" and key in missing:
+            rows.append("Served revision unknown on some paths  " + premise_name(key))
+        for revision in sorted(a.keys() | b.keys()):
+            common = revision in a and revision in b
+            shared |= common
+            label = "Shared" if common else "Other visible"
+            rows.append(f"{label} {kind}  {premise_name(key)}  {revision}")
+            for side, trace, paths in (("A", left, a), ("B", right, b)):
+                if revision in paths:
+                    rows.extend(trace.describe(side, paths[revision]))
+
+    # Matching bytes can travel between vaults. Never join these paths by title or hash.
+    for revision in sorted(left.copies.keys() & right.copies.keys()):
+        if len(left.copies[revision].keys() | right.copies[revision].keys()) > 1:
+            rows.append("Possible copy across locations  " + revision)
+            for side, trace in (("A", left), ("B", right)):
+                for path in sorted(trace.copies[revision].values()):
+                    rows.extend(trace.describe(side, path))
+    if left.gaps or right.gaps or server.exhausted:
+        rows.append("Unresolved paths. Other shared evidence remains unknown.")
+    elif not shared:
+        rows.append("No shared exact revision found among visible paths.")
+    return rows
+
+
+def compare(server, first, second, markdown=False, trace_calls=None):
     if first == second:
         raise CannotInspect("Choose two distinct observations.")
-    a, b = [position_at(server, ref) for ref in sorted([first, second])]
-    return render([("Position A", a.rows), ("Position B", b.rows),
-                   ("Recorded premises", align(a, b))], markdown)
+    traces = (None, None)
+    if trace_calls is not None:
+        server = CallBudget(server, trace_calls)
+        traces = Trace(), Trace()
+    a, b = [position_at(server, ref, trace)
+            for ref, trace in zip(sorted([first, second]), traces)]
+    parts = [("Position A", a.rows), ("Position B", b.rows), ("Recorded premises", align(a, b))]
+    if trace_calls is not None:
+        for position, trace in zip((a, b), traces):
+            if position.incomplete:
+                trace.gaps.add("incomplete direct inspection")
+            trace.expand(server)
+        parts.append(("Evidence paths", evidence_paths(server, *traces)))
+    return render(parts, markdown)
 
 
 def printable(row):
@@ -700,9 +910,14 @@ def main():
                       help="compare served source versions and cited code with current targets")
     mode.add_argument("--compare", nargs=3, metavar=("VAULT", "NOTE", "LINE_ID"),
                       help="compare with a second observation at recorded revisions")
+    parser.add_argument("--trace-calls", type=int, metavar="N",
+                        help=f"trace indirect evidence with --compare in 1–{MAX_TRACE_CALLS} calls")
     parser.add_argument("--revision", action="append", default=[], metavar="NOTE",
                         help="exact path of a saved source copy in this vault (repeatable)")
     args = parser.parse_args()
+    if args.trace_calls is not None and (
+            not args.compare or not 1 <= args.trace_calls <= MAX_TRACE_CALLS):
+        parser.error(f"use --trace-calls with --compare and a budget from 1 to {MAX_TRACE_CALLS}")
     if args.revision and (not args.then_and_now or len(args.revision) > MAX_ITEMS):
         parser.error(f"use up to {MAX_ITEMS} --revision paths with --then-and-now")
     caller = ["--as", args.actor] + [x for p in args.parents for x in ("--for", p)]
@@ -710,7 +925,7 @@ def main():
         with connect(args.binary, args.root, caller) as server:
             if args.compare:
                 print(compare(server, (args.vault, args.note, args.line_id), tuple(args.compare),
-                              args.markdown))
+                              args.markdown, args.trace_calls))
             else:
                 print(inspect(server, args.vault, args.note, args.line_id, args.markdown,
                               args.then_and_now, args.revision))
