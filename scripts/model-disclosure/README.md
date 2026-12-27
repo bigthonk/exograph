@@ -63,13 +63,15 @@ provider framing and transport.
   `"allow":[]`. Allow at most 16 distinct locations. Use 1–128 ASCII
   letters, digits, dots, underscores, hyphens or slashes for the label,
   starting with a letter or digit. The CLI label must match
-  exactly. Never use credentials. Both input files are limited to 64 KiB
-  of UTF-8 each. Reject any policy supplied by the model or a note.
+  exactly. Never use credentials. The reference array on stdin and the
+  policy file each have a 64 KiB UTF-8 limit. Reject any policy supplied
+  by the model or a note.
 - For each approved excerpt add one `{"loc": …, "quote": …}` as above.
   A quote must start immediately after `- [category] ` and end at a space
   or line end. It can contain Unicode letters and numbers, spaces and
-  `.,!?'"-`. This narrow format excludes link markup and paths. Lines
-  beginning with effective-date markup are unsupported. Check for secrets
+  `.,!?'"-`. Separate combining marks are unsupported. Copy the exact
+  spelling without normalizing it. This format excludes link markup and
+  paths. Lines beginning with effective-date markup are unsupported. Check for secrets
   and misleading partial sentences yourself. **Anything you put in an
   approved quote can appear verbatim.** There is no general secret detector.
 - Review the exact payload and retain its receipt separately if approved.

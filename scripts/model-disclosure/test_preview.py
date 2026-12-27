@@ -128,7 +128,9 @@ class Preview(unittest.TestCase):
         self.assertEqual(json.loads(one["payload"]), [NEXT])
         both = self.preview([self.loc, old], allowed)
         self.assertEqual(json.loads(both["payload"]), [NEXT, load_test])
-        self.preview([old, self.loc], allowed, check=both["receipt"], code=1)
+        self.assertEqual(both["payload"].encode(), f'["{NEXT}","{load_test}"]'.encode())
+        reordered = self.preview([old, self.loc], allowed, check=both["receipt"], code=1)
+        self.assertEqual(reordered["status"], "approval_mismatch")
         self.caller[-1] = "person:jonas"
         self.assertEqual(self.preview([self.loc], allowed, code=1)["status"], "unavailable")
 
@@ -137,21 +139,27 @@ class Preview(unittest.TestCase):
         redirected = json.dumps(dict(destination="other", allow=self.allow))
         raw = self.invoke([self.loc], redirected, "--destination", "other", "--check", digest, code=1)
         self.assertEqual(json.loads(raw), dict(status="approval_mismatch", bytes=0, payload=""))
-        for refs, allowed, dest in (
-            ([self.loc], self.allow, "other"),
-            ([self.loc, self.location(16)], self.allow, DEST),
-            ([self.loc], [dict(loc=self.loc, quote="Rehearse")], DEST),
+        wrong = self.preview([self.loc], self.allow, dest="other", check=digest, code=1)
+        self.assertEqual(wrong["status"], "wrong_destination")
+        self.assertNotIn("Rehearse", json.dumps(wrong))
+        for refs, allowed in (
+            ([self.loc, self.location(16)], self.allow),
+            ([self.loc], [dict(loc=self.loc, quote="Rehearse")]),
         ):
-            result = self.preview(refs, allowed, dest=dest, check=digest, code=1)
+            result = self.preview(refs, allowed, check=digest, code=1)
+            self.assertEqual(result["status"], "approval_mismatch")
             self.assertNotIn("Rehearse", json.dumps(result))
         self.caller[-1] = "person:jonas"
-        self.preview([self.loc], self.allow, check=digest, code=1)
+        other = self.preview([self.loc], self.allow, check=digest, code=1)
+        self.assertEqual(other["status"], "approval_mismatch")
         self.caller[-1] = "person:mira"
         with (self.team / "projects/tern.md").open("a") as note:
             note.write("\nChanged elsewhere\n")
         self.assertEqual(self.preview([self.loc], self.allow, code=1)["status"], "changed")
-        self.preview([self.loc], self.allow, check=digest, code=1)
-        self.preview([self.location(20)], self.allow, code=1)
+        stale = self.preview([self.loc], self.allow, check=digest, code=1)
+        self.assertEqual(stale["status"], "changed")
+        fresh = self.preview([self.location(20)], self.allow, code=1)
+        self.assertEqual(fresh["status"], "withheld")
 
     def test_only_one_scoped_read_and_no_fallback(self):
         policy = dict(destination=DEST, allow=self.allow)
