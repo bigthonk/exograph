@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import type { ReadResult, SearchResult } from '../api/generated';
+import type { Hit, ObsLine, ReadResult, SearchResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
 import { parseRelation } from '../provenance/model';
@@ -20,8 +20,7 @@ const access =
   'Check the exact path and your access. A missing or inaccessible note can look the same. Try again after indexing.';
 const incomplete =
   'The server returned an incomplete answer. Check the note in Inspector or try a more specific phrase.';
-const changed =
-  'The note and search results disagree. The index may be behind recent edits. Try again after indexing.';
+const checksumPattern = /^sha256:[0-9a-f]{64}$/;
 
 function numbers(lines: number[]) {
   if (lines.length === 1) return `line ${lines[0]}`;
@@ -32,17 +31,14 @@ function numbers(lines: number[]) {
   );
 }
 
-function explain(
-  { vault, note, phrase }: Check,
-  read: ReadResult,
-  checksum: string,
-  search: Partial<SearchResult>,
-) {
+function explain(check: Check, read: ReadResult, checksum: string, search: Partial<SearchResult>) {
+  const { vault, note, phrase } = check;
   if (!search.vaults?.includes(vault)) return uncertain(access);
   if (search.unindexed?.notes)
     return uncertain('Notes have not been indexed yet. Try again after indexing.');
+  const results: Partial<Hit>[] | undefined = search.hits;
   if (
-    !search.hits ||
+    !results ||
     search.more !== false ||
     search.partial?.length ||
     search.cut ||
@@ -53,19 +49,28 @@ function explain(
   }
   // A title has no span. A hit elsewhere in the same file says nothing about a paragraph.
   let title = false;
+  let otherVersion = false;
   const hits = new Set<number>();
-  for (const hit of search.hits) {
-    const { loc } = hit;
-    if (hit.cut || loc.cut) return uncertain(incomplete);
-    if (!('note' in loc) || loc.vault !== vault || loc.note !== note || loc.checksum !== checksum) {
-      return uncertain(changed);
+  for (const { loc, cut } of results) {
+    if (
+      cut ||
+      !loc ||
+      loc.cut ||
+      !('note' in loc) ||
+      loc.vault !== vault ||
+      loc.note !== note ||
+      !checksumPattern.test(loc.checksum)
+    ) {
+      return uncertain(incomplete);
     }
+    if (loc.checksum !== checksum) otherVersion = true;
     if (loc.lines) hits.add(loc.lines[0]);
     else title = true;
   }
 
   const text = textByLine(read);
-  if (title !== noteTitle(text, note).includes(phrase)) return uncertain(changed);
+  const mismatch = <Mismatch check={check} checksum={checksum} />;
+  if (otherVersion || title !== noteTitle(text, note).includes(phrase)) return mismatch;
 
   const source = isSource(note);
   const kinds = lineKinds([...text.values()]);
@@ -80,8 +85,7 @@ function explain(
       structure.push(n);
     else outside.push(n);
   }
-  if (hits.size !== indexed.length || indexed.some((line) => !hits.has(line)))
-    return uncertain(changed);
+  if (hits.size !== indexed.length || indexed.some((line) => !hits.has(line))) return mismatch;
 
   return (
     <>
@@ -131,10 +135,9 @@ function explain(
   );
 }
 
-function Result({ check }: { check: Check }) {
-  const { note, vault, phrase } = check;
+function useNoteRead({ note, vault }: Check) {
   const read = useToolQuery('read', { note, vault, verbosity: 'detailed', max_lines: 2000 });
-  const detail = read.data;
+  const detail: Partial<ReadResult> | undefined = read.data;
   const loc = detail?.loc;
   // A read can resolve a title to a different path. Only search a confirmed file.
   const exact =
@@ -147,16 +150,41 @@ function Result({ check }: { check: Check }) {
     exact &&
     (detail.cut ||
       detail.next ||
-      detail.truncated ||
+      detail.truncated !== false ||
       typeof detail.text !== 'string' ||
       loc.lines ||
       loc.cut ||
-      !loc.checksum ||
+      !checksumPattern.test(loc.checksum) ||
       (!isSource(note) && !detail.lines) ||
-      detail.lines?.some((line) => line.cut || line.loc.cut || !line.loc.lines));
+      detail.lines?.some(({ cut, loc }: Partial<ObsLine>) => cut || loc?.cut || !loc?.lines));
+  return { ...read, exact, checksum: exact && !short ? loc.checksum : undefined };
+}
+
+// Mount only after a complete search disagrees, so the reads bracket that search.
+function Mismatch({ check, checksum }: { check: Check; checksum: string }) {
+  const after = useNoteRead(check);
+  if (after.loading) return <p>Checking whether the note changed…</p>;
+  if (!after.checksum) {
+    return uncertain(
+      'We could not verify the note version after searching. Check the path and your access, then choose Check phrase again.',
+    );
+  }
+  if (after.checksum !== checksum) {
+    return uncertain(
+      'The note changed during the check. Choose Check phrase again for the new version.',
+    );
+  }
+  return uncertain(
+    'The note and search results disagree. The index may be behind recent edits. Try again after indexing.',
+  );
+}
+
+function Result({ check }: { check: Check }) {
+  const { note, vault, phrase } = check;
+  const read = useNoteRead(check);
   const search = useToolQuery(
     'search',
-    exact && !short
+    read.checksum
       ? {
           scope: ['notes'],
           vault: [vault],
@@ -176,10 +204,10 @@ function Result({ check }: { check: Check }) {
   if (read.error?.code === 'network' || read.error?.code === 'internal') {
     return uncertain('The server could not return the note. Check your connection and try again.');
   }
-  if (!detail || !exact) return uncertain(access);
-  if (short) return uncertain(incomplete);
+  if (!read.data || !read.exact) return uncertain(access);
+  if (!read.checksum) return uncertain(incomplete);
   if (!search.data) return uncertain('Search was unavailable. Check your access and try again.');
-  return explain(check, detail, loc.checksum, search.data);
+  return explain(check, read.data, read.checksum, search.data);
 }
 
 const field = 'mt-1 h-9 w-full rounded-md border border-line-control bg-bg px-2 text-md text-fg';

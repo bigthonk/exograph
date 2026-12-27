@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import stall from '../../../eval/manual_edits/fixture/stall.md?raw';
@@ -12,6 +12,7 @@ const note = 'stall.md';
 const source = 'sources/stall.md';
 const vault = 'shared'; // Readable, with no write access.
 const empty = { vaults: [vault], more: false, hits: [] };
+const otherChecksum = `sha256:${'1'.repeat(64)}`;
 
 function place(path: string, line?: number): NoteLoc {
   return { note: path, vault, checksum: CHECKSUM, ...(line ? { lines: [line, line] } : {}) };
@@ -35,10 +36,11 @@ function hits(path: string, ...numbers: number[]): SearchResult {
   };
 }
 
-function show(detail: unknown, search: unknown) {
+function show(detail: unknown, search: unknown, laterRead = detail) {
+  let reads = 0;
   const client = scriptedClient((tool) => {
     if (tool === 'status') return STATUS;
-    if (tool === 'read') return detail;
+    if (tool === 'read') return reads++ === 0 ? detail : laterRead;
     if (tool === 'search') return search;
     throw new Error(tool);
   });
@@ -131,11 +133,12 @@ describe('Status explains the manual_edits controls', () => {
   });
 
   it('limits a negative answer to the version served', async () => {
-    show(read(note), empty);
+    const calls = show(read(note), empty);
     enter(note, 'noon');
     fireEvent.click(button());
     expect(await screen.findByText(/No exact match.*version/)).toBeInTheDocument();
     expect(screen.getByText(/index.*behind/)).toBeInTheDocument();
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search']);
   });
 
   it('keeps spaces at both ends of a literal phrase', async () => {
@@ -176,7 +179,113 @@ describe('Status explains the manual_edits controls', () => {
     Object.assign(result, hits(source, 6, 10, 11));
     fireEvent.click(button());
     expect(await screen.findByText(/Source text hits.*6, 10, 11/)).toBeInTheDocument();
-    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read', 'search']);
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read', 'read', 'search']);
+  });
+
+  it('checks the revision after a delayed search returns stale hits, then offers a fresh check', async () => {
+    let finish!: (result: SearchResult) => void;
+    const pending = new Promise<SearchResult>((resolve) => {
+      finish = resolve;
+    });
+    const current = read(note);
+    const calls = show(read(note), pending, current);
+    enter(note, 'marigold');
+    fireEvent.click(button());
+    await waitFor(() => expect(calls().map((call) => call.tool)).toEqual(['read', 'search']));
+    Object.assign(current, {
+      loc: { ...place(note), checksum: otherChecksum },
+      text: 'New text',
+      lines: [],
+    });
+    const old = hits(note, 10);
+    finish(old);
+    expect(await screen.findByText(/note changed.*Check phrase/i)).toBeInTheDocument();
+    expect(screen.queryByText(/disagree|index may be behind|No exact match/)).toBeNull();
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+    expect(calls()[2]).toEqual(calls()[0]);
+
+    Object.assign(old, empty);
+    fireEvent.click(button());
+    expect(await screen.findByText(/No exact match.*version/)).toBeInTheDocument();
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read', 'read', 'search']);
+  });
+
+  it('keeps a different search checksum visible when both reads agree', async () => {
+    const result = hits(note, 10, 11);
+    for (const hit of result.hits ?? []) {
+      hit.loc = { ...hit.loc, checksum: otherChecksum };
+    }
+    const calls = show(read(note), result);
+    enter(note, 'marigold');
+    fireEvent.click(button());
+    expect(await screen.findByText(/disagree.*index may be behind/)).toBeInTheDocument();
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+  });
+
+  it.each([
+    new ApiError(403, 'refused', 'secret'),
+    new ApiError(404, 'not_found', 'secret'),
+    new ApiError(0, 'network', 'secret'),
+    { ...read(note), vaults: [] },
+    { ...read(note), loc: place('different.md') },
+    { ...read(note), loc: { ...place(note), vault: 'eng' } },
+    { ...read(note), loc: { ...place(note), checksum: undefined } },
+    { ...read(note), loc: { ...place(note), checksum: 'incomplete' } },
+    { ...read(note), truncated: undefined },
+    { ...read(note), truncated: true },
+  ])(
+    'withholds the index warning when the second read cannot verify the revision (%#)',
+    async (answer) => {
+      const calls = show(read(note), empty, answer);
+      enter(note, 'marigold');
+      fireEvent.click(button());
+      expect(await screen.findByText(/could not verify.*Check phrase/i)).toBeInTheDocument();
+      expect(screen.queryByText(/disagree|index may be behind|No exact match|secret/)).toBeNull();
+      expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read']);
+    },
+  );
+
+  it('drops a late search on a path change and a late verification on a vault change', async () => {
+    let finishSearch!: (result: SearchResult) => void;
+    let finishRead!: (result: ReturnType<typeof read>) => void;
+    const pendingSearch = new Promise<SearchResult>((resolve) => {
+      finishSearch = resolve;
+    });
+    const pendingRead = new Promise<ReturnType<typeof read>>((resolve) => {
+      finishRead = resolve;
+    });
+    let reads = 0;
+    const client = scriptedClient((tool) => {
+      if (tool === 'status') return STATUS;
+      if (tool === 'read') return [read(note), read(source), pendingRead][reads++];
+      if (tool === 'search') return reads === 1 ? pendingSearch : empty;
+      throw new Error(tool);
+    });
+    render(withSession(<StatusPage />, client));
+    enter(note, 'marigold');
+    fireEvent.click(button());
+    await waitFor(() => expect(client.calls.at(-1)?.tool).toBe('search'));
+    enter(source, 'marigold');
+    fireEvent.click(button());
+    await waitFor(() => expect(reads).toBe(3));
+    await act(async () => {
+      finishSearch(empty);
+      await pendingSearch;
+    });
+    expect(screen.queryByText(/disagree|index may be behind/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('Vault'), { target: { value: 'eng' } });
+    await act(async () => {
+      finishRead(read(source));
+      await pendingRead;
+    });
+    expect(screen.queryByText(/Could not confirm|No exact match|Checking/)).toBeNull();
+    expect(client.calls.filter((call) => call.tool !== 'status').map((call) => call.tool)).toEqual([
+      'read',
+      'search',
+      'read',
+      'search',
+      'read',
+    ]);
   });
 
   it.each([
@@ -191,15 +300,17 @@ describe('Status explains the manual_edits controls', () => {
     ['missing hits', { more: false, vaults: [vault] }],
     ['unknown completeness', { hits: [], vaults: [vault] }],
     ['lost access', { ...empty, vaults: [] }],
-    ['other version', { ...empty, hits: [{ loc: { ...place(note), checksum: 'older' } }] }],
+    ['invalid checksum', { ...empty, hits: [{ loc: { ...place(note), checksum: 'older' } }] }],
+    ['missing location', { ...empty, hits: [{}] }],
     ['other vault', { ...empty, hits: [{ loc: { ...place(note), vault: 'eng' } }] }],
     ['denied search', new ApiError(403, 'refused', 'secret')],
   ])('keeps %s distinct from a negative result', async (_, answer) => {
-    show(read(note), answer);
+    const calls = show(read(note), answer);
     enter(note, 'noon');
     fireEvent.click(button());
     expect(await screen.findByText(/Could not confirm/)).toBeInTheDocument();
     expect(screen.queryByText(/No exact match|secret/)).toBeNull();
+    expect(calls().map((call) => call.tool)).toEqual(['read', 'search']);
   });
 
   it.each([

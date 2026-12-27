@@ -8,6 +8,12 @@
    After a recent edit, wait for the index to catch up and choose **Check phrase**
    again. Refresh updates the Status counts only.
 
+If the hits disagree with the note, Status reads the same path once more.
+If the note changed during the check, choose **Check phrase** again after
+saving. If Status could not verify the version, check the path and your access
+before retrying. When both reads return the same checksum, Status keeps the
+warning that the index may be behind.
+
 Try the [manual edits example](../../../eval/manual_edits/README.md). With
 `marigold`, the source at `sources/stall.md` has text hits on lines 6, 10 and 11.
 In `stall.md`, search finds observations 10 and 11. The paragraph on line 6 is
@@ -29,12 +35,13 @@ Keep private notes and their evidence private.
   The form keeps the phrase in memory only. Editing a field clears the result.
 - Paths containing `*` would expand the search and cannot be checked. Use
   single-line paths and phrases, without spaces at either end of the path.
-  The check takes one read (up to 2,000 lines)
-  and one page (up to 200 hits). The server’s byte limits also apply.
+  Each check uses at most two reads (up to 2,000 lines each) and one search
+  page (up to 200 hits). The server’s byte limits also apply.
 - An incomplete answer, a different version, or missing access leaves the
   comparison unconfirmed. A missing note and one outside your access can look
   identical. Check the path, access and **Left out** counts. Those counts
   cover all readable vaults and cannot identify a particular file.
-- Even a complete negative result covers only what the server served. Both
-  tools can lag behind the file on disk. This check cannot inspect disk,
+- A match or a complete negative result covers only the version served, without
+  a second read. Both tools can lag behind the file on disk. Equal checksums
+  cannot reveal an edit undone between reads. This check cannot inspect disk,
   establish authorship, refresh the index or change a note.
