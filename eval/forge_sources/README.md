@@ -135,6 +135,51 @@ nothing about whether a decision was made. The `result.quote_only` control takes
 wait from Lee's copy. It must agree with Sam's historical answer and fail on the
 corrected wait itself, even before comparing citations.
 
+## Did the Dispatch release ship the 60-second wait?
+
+After the two builds above, run the release case from the repository root.
+
+```sh
+python3 eval/forge_sources/release_test.py  # no binaries needed
+python3 eval/forge_sources/release.py > release-report.json
+```
+
+[`release.py`](release.py) runs the same forge evaluation, including the index
+rebuild, in a temporary home. It accepts the same `--binary` and `--tools` paths
+as `run.py`. A mismatch exits nonzero. On success the JSON groups answers by
+reader and tag. For Sam, all four answers trace the 45-second quote back to
+Webhooks and cite the correction to 30 seconds.
+
+| Dispatch tag | Review cutoff (UTC) | Dispatch decision then | Override in history | Wait in tagged source |
+|---|---|---|---|---|
+| `dispatch-v1` | March 3 at 10:12 | Unrecorded | Absent | 20 s |
+| `dispatch-v2` | March 4 at noon | 60 s | Present | 60 s |
+| `dispatch-legacy` | March 4 at noon | 60 s | Absent | 15 s |
+| `dispatch-unverified` | March 4 at noon | 60 s | Unknown | Unknown |
+
+The cutoff selects an exact dated question about Dispatch PR 14, comment 3101.
+The 11:00 adoption comment cannot answer the first one. Each `review` keeps the
+original vault, revision path and checksum for each cited statement. Lee still
+gets only the Dispatch quote and `unavailable` for the chain. The synthetic Git
+repository and build records are public to both readers. The combined report
+contains both views and is for this invented case only.
+
+The build records in `BUILDS` supply a date and, when known, the full input
+commit. The matching lightweight tag in [`dispatch.fi`](fixture/dispatch.fi)
+must point to that commit. The script walks its history for the exact change
+and separately reads `retry.py` at the build commit. See `change_in_history`
+and the line pin in `code.anchor`. A missing build record, missing tag or
+disagreement with the tag leaves provenance unknown. Even though
+`dispatch-unverified` points at the same commit as v2, its build has no pin.
+An incomplete history can leave ancestry unknown even with readable code.
+
+The `review_only` control predicts 60 seconds for both v2 and the unrelated
+legacy branch from identical review evidence. It must fail on legacy.
+This checks a fixed, two-line function in a local Git fixture. It trusts the
+invented build records and dates, checks exact commit ancestry (a cherry-pick
+has a different ID), and cannot authenticate a binary or establish what ran
+in production.
+
 ## What an answer cites
 
 After the second reading, "Why was doubling the wait rejected in review?" has one answer:
