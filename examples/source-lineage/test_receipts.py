@@ -1,6 +1,8 @@
 """Which executions can a reader trace back from the adopted decision?"""
 
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import lineage
 
@@ -100,6 +103,30 @@ class Receipts(unittest.TestCase):
             view = result["receipts"]
             self.assertEqual([r["result"] for r in view["executions"]], ["fail"] if complete else [])
             self.assertEqual(view["inputs_complete"], marker in ("m7", "m5"))
+
+    def test_cli_dispute_is_complete_when_both_citations_resolve(self):
+        digest = next(body["lines"][0] for tool, args, body in self.server.rows
+                      if tool == "read" and args["note"] == "digest.md")
+        source, = digest["sources"]
+        digest["sources"] = [dict(source, at="m1"), dict(source, at="m7")]
+        argv = ["lineage.py", "--replay", "--vault", "org", "--note", "digest.md",
+                "--line-id", digest["loc"]["line_id"], "--json",
+                "--reports", "org", "sources/notice.md", "--runs", "org", "sources/runs.md"]
+        with patch.object(lineage, "Replay", return_value=self.server), patch.object(sys, "argv", argv):
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(lineage.main(), 0)
+        result = json.loads(output.getvalue())
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["receipts"]["comparisons"][0]["status"], "disputed")
+        self.assertIn("runner IDs", result["limits"])
+
+    def test_document_count_includes_ordinary_citations(self):
+        result = lineage.trace(self.server, "org", "claims.md", "41dd9bed37a1",
+                               reports=[("org", "sources/notice.md")],
+                               runs=[("org", "sources/runs.md")])
+        self.assertEqual(result["receipts"]["document_count"], 2)
+        self.assertEqual([g["source"]["note"] for g in result["origins"]],
+                         ["sources/notice.md", "sources/visit.md"])
 
     def test_unavailable_changed_and_conflicting_records(self):
         for source in (self.runs, self.reports):

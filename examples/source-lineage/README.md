@@ -168,16 +168,20 @@ marker with one of several titles. As with other citations, only explicit
 chain, but only a report reached from the decision starts one. An unrelated
 receipt in a selected file contributes nothing.
 
-Look at `receipts.document_count` for the number of cited source documents
-(excluding code), and `receipts.execution_count` for the minimum number of
-distinct visible executions identified by claim and run ID. Each document's
+Look at `receipts.document_count` for all cited source documents, including
+ordinary sources outside the report catalogs. Code anchors are excluded.
+`receipts.execution_count` gives the minimum number of distinct visible
+executions identified by claim and run ID. Each document's
 `shortest_path` and each execution's `path` show one shortest route found
 within the walk limits. Follow the observation IDs, report and copy lines,
 then the receipt line. Check the checksums before relying on them.
 `disagreements` lists cited reports that differ from the receipt and the
-result each reported. `comparisons` includes every matching receipt location. It holds test
-revision, fixtures, assumptions, units and conditions fixed. A disagreement
-stays `disputed` regardless of how many reports cite either run.
+result each reported.
+
+For every copy of a receipt, look under `comparisons` for its location.
+Comparisons hold test revision, fixtures, assumptions, units and conditions
+fixed. A disagreement stays `disputed` regardless of how many reports cite
+either run.
 
 The [seven-writer question](../../eval/writers/README.md#how-many-executions-do-seven-reports-establish)
 is exercised with real concurrent writes and a synthetic decision in

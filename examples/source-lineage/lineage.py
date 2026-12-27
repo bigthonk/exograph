@@ -298,6 +298,9 @@ def trace(server, vault, note, line_id, as_of=None, *, reports=(), runs=()):
     if reports:
         view = receipts.inspect(server, origins, markers, reports, runs)
         report["receipts"] = view
+        report["limits"] += (" Execution counts trust runner IDs and explicit report links."
+                             " They cannot authenticate jobs, detect unrecorded copies"
+                             " or decide which result to adopt.")
         report["complete"] &= view["inputs_complete"] and not view["unknown"]
     return report
 
@@ -329,7 +332,7 @@ def render(report):
     rows = [f'Visible cited origins ({state})  {report["origin_count"]}']
     if "receipts" in report:
         view = report["receipts"]
-        rows.append(f'Source documents {view["document_count"]}  '
+        rows.append(f'All cited source documents {view["document_count"]}  '
                     f'Visible executions (minimum) {view["execution_count"]}')
         if not view["inputs_complete"]:
             rows.append("Incomplete receipt inputs or no matching report citations.")
