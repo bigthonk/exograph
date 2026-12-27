@@ -48,9 +48,11 @@ class Assignment(WorkNote):
         self.add(who, "supersedes", "Withdrawn [[Work#^" + ident + "]]")
 
     def test_returning_assistant_after_overlap_replacement_and_withdrawal(self):
+        self.assertEqual(self.lookup(run.BOB, caller=run.BOB), dict(self.original, status="pending"))
         self.add(run.BOT_FOR_BOB, "assignment", "Take " + self.request)
         self.assertEqual(self.lookup(run.BOB), dict(self.original, status="pending"))
         first = self.add(run.BOB, "assignment", "Take " + self.request)
+        self.assertEqual(self.lookup(run.BOB, work=first, code=1), {"status": "missing"})
         consent = self.add(run.BOB, "approval", "Approve " + first)
         self.assertEqual(self.lookup(run.BOB), dict(self.original, status="accepted",
                          assignee=run.BOB, assignment=cite(first), approval=cite(consent)))
@@ -111,6 +113,28 @@ class Assignment(WorkNote):
         self.withdraw(run.BOB, latest)
         self.assertEqual(self.lookup(run.BOB), dict(self.original, status="revoked",
                          assignee=run.BOB, assignment=cite(take), revoked_approval=cite(latest)))
+
+    def test_withdrawal_before_the_explicit_end(self):
+        window = dict(unsourced="team review", effective_from="2001-01-01",
+                      effective_to="2099-01-01")
+        work = self.add(run.BOB, "approval-request", "Owner person:alice Next release", **window)
+        take = self.add(CARA, "assignment", "Take " + work, **window)
+        consent = self.add(CARA, "approval", "Approve " + take, **window)
+        self.add(CARA, "supersedes", "Scheduled [[Work#^" + consent + "]]",
+                 unsourced="team review", effective_from="2098-01-01")
+        original = dict(owner=run.ALICE, work=cite(work))
+        current = dict(original, assignee=CARA, assignment=cite(take))
+        self.assertEqual(self.lookup(CARA, work=work), dict(current, status="accepted",
+                         approval=cite(consent)))
+        self.withdraw(CARA, consent)
+        self.assertEqual(self.lookup(CARA, work=work), dict(current, status="revoked",
+                         revoked_approval=cite(consent)))
+        self.withdraw(CARA, take)
+        self.assertEqual(self.lookup(CARA, work=work), dict(original, status="revoked",
+                         revoked_assignment=cite(take)))
+        self.withdraw(run.BOB, work)
+        self.assertEqual(self.lookup(CARA, work=work), dict(original, status="revoked",
+                         revoked_work=cite(work)))
 
     def test_missing_work_or_policy_and_unauthorised_reader(self):
         self.assertEqual(self.lookup(code=1), {"status": "incomplete"})

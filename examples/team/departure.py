@@ -28,7 +28,7 @@ def cut(value):
     return False
 
 
-def checked_lines(body, args):
+def checked_lines(body, args, categories=CATEGORIES):
     """Pair each observation, including history, with its line in the complete read."""
     loc = body["loc"]
     if (mcp.check("read", args, True, body) or body["truncated"] or cut(body)
@@ -37,8 +37,8 @@ def checked_lines(body, args):
         raise ValueError
     lines = body["text"].replace("\r\n", "\n").split("\n")
     # A missing observation must not turn a partial response into an empty queue.
-    observations = [o for o in body["lines"] if o["category"] in CATEGORIES]
-    prefixes = tuple(f"- [{kind}]" for kind in CATEGORIES)
+    observations = [o for o in body["lines"] if o["category"] in categories]
+    prefixes = tuple(f"- [{kind}]" for kind in categories)
     positions = [i for i, line in enumerate(lines, 1) if line.startswith(prefixes)]
     if positions != [o["loc"]["lines"][0] for o in observations]:
         raise ValueError

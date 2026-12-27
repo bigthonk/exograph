@@ -232,8 +232,9 @@ beforehand. The example cannot check another person's current membership,
 authenticate a local caller or detect a stale grant. Withdraw an obsolete
 assignment with `supersedes` before relying on its replacement.
 
-Exit 0 gives the original `owner` and a `work` citation. Citations use
-`vault/note#^line_id`. Read the JSON `status` before acting.
+Exit 0 means the lookup completed. Only JSON `status` of `accepted` confirms
+the transfer and any required consent. The `work` citation identifies the
+line naming the original `owner`. Citations use `vault/note#^line_id`.
 
 | Status | What the assistant can say |
 | --- | --- |
@@ -245,17 +246,19 @@ Exit 0 gives the original `owner` and a `work` citation. Citations use
 Use the append order and exact statements above. Once conflicts are resolved,
 only the surviving assignment counts. The latest matching approval controls,
 including its withdrawal. The lookup also recognises full-day effective dates
-and intervals with an exclusive end, using the local day. Keep using default
+and intervals with an exclusive end, using the local day. A same-note
+withdrawal takes effect on its start day, even within an interval. Use default
 dates for compatibility with the departure preview. Keep the whole history
 in this one append-only note. A grant or a citation alone cannot approve a
 release.
 
 Exit 1 means abstain. `unavailable` covers refused sessions and absent or
 inaccessible notes alike. `missing` means a complete read had no work line
-with that id. `incomplete` includes a missing grant for a live claimant or
-the last withdrawn assignment when none survives, no grants, a partial
-read, ambiguous ids or unclear validity. Exit 2 means
-bad arguments, including a grant for a different work id.
+with that id, even if it identifies an assignment. `incomplete` includes
+no grants, a partial read, ambiguous ids or unclear validity. It also
+covers a missing grant for any live claimant or, if none survives, for
+the last withdrawn assignment. Exit 2 means bad arguments, including a
+grant for a different work id.
 
 ## Local identities assume a trusted machine
 

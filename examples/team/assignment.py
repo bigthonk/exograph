@@ -6,20 +6,18 @@ import json
 import re
 import sys
 
-from departure import ID, PERSON, WORK, checked_lines, statement, work_owner
+from departure import CATEGORIES, ID, PERSON, VERBS, WORK, checked_lines, statement, work_owner
 from run import Session
 
 IDENTITY = PERSON + r"|agent:[a-z0-9][a-z0-9-]*"
 
 
-def validity(obs, raw, replaced, today):
+def validity(line, by_id, today):
     """Check full-day bounds before matching the original departure convention."""
+    obs, raw, replaced = line
     valid = obs["valid"]
     start = date.fromisoformat(valid["from"])
     end = date.fromisoformat(valid["to"]) if "to" in valid else None
-    if replaced and (end is None or end > today):
-        # A future replacement or a conflicting explicit end needs review.
-        raise ValueError
     prefix = f"- [{obs['category']}] "
     text = raw.removeprefix(prefix)
     if text.startswith("@effective"):
@@ -32,18 +30,31 @@ def validity(obs, raw, replaced, today):
         raw = prefix + text
     elif valid["from"] != obs["date"] or (end and not replaced):
         raise ValueError
+    if replaced:
+        # An explicit interval keeps its original valid.to even after a
+        # withdrawal. Check when the same-note supersession takes effect.
+        if not end or not obs.get("superseded_by"):
+            raise ValueError
+        for loc in obs["superseded_by"]:
+            change = by_id[loc["line_id"]][0]
+            if (change["loc"] != loc or change["category"] != "supersedes"
+                    or not any(p["resolved"] and p["type"] == "supersedes"
+                               and p["line_id"] == obs["loc"]["line_id"]
+                               for p in change["pointers"])):
+                raise ValueError
+            end = min(end, date.fromisoformat(change["valid"]["from"]))
     if start > today:
         return raw, "future"
     return raw, "ended" if end and end <= today else "current"
 
 
 def resolve(body, args, work, allowed, today):
-    by_id = {obs["loc"]["line_id"]: (obs, raw, replaced)
-             for obs, raw, replaced in checked_lines(body, args)}
+    lines = checked_lines(body, args, (*CATEGORIES, "supersedes"))
+    by_id = {line[0]["loc"]["line_id"]: line for line in lines}
     if work not in by_id or by_id[work][0]["category"] not in WORK:
         return {"status": "missing"}
-    item, raw, replaced = by_id[work]
-    raw, state = validity(item, raw, replaced, today)
+    item = by_id[work][0]
+    raw, state = validity(by_id[work], by_id, today)
     owner = work_owner(item, raw)
     if not allowed or owner in allowed or state == "future":
         raise ValueError
@@ -60,11 +71,12 @@ def resolve(body, args, work, allowed, today):
     active = {}
     approvals = {}
     ended = None
-    for ident, (obs, raw, replaced) in by_id.items():
+    for ident, line in by_id.items():
+        obs = line[0]
         kind = obs["category"]
-        if kind in WORK or obs["loc"]["lines"][0] <= item["loc"]["lines"][0]:
+        if kind not in VERBS or obs["loc"]["lines"][0] <= item["loc"]["lines"][0]:
             continue
-        raw, state = validity(obs, raw, replaced, today)
+        raw, state = validity(line, by_id, today)
         if state == "future":
             continue
         author = obs["author"]
