@@ -134,18 +134,34 @@ append. Run all three with `--only disagreement` above or as part of the full ru
 |---|---|---|
 | After the race | Two hits, two attributed lines, disputed | Zero hits, `not_found`, unknown |
 | After assembly explicitly adopts release | Three hits, both originals still readable, hold replaced | Zero hits, `not_found`, unknown |
+| After assembly withdraws that adoption | Four hits, disputed again | Zero hits, `not_found`, unknown |
+| After a delayed duplicate of the adoption | Same four hits, still disputed | Zero hits, `not_found`, unknown |
+| After assembly explicitly adopts hold | Five hits, both originals still readable, hold adopted | Zero hits, `not_found`, unknown |
 
-Each reader searches notes for `Kilncheck` and reads the known handoff path in detail,
-even on a search miss. The check matches each hit to its line, words, author chain,
-credential trust and provenance. It requires a [resolved supersession](../../docs/CONTRACT.md#44-line-ids-and-pointers)
-from assembly to the hold line and the reverse references in both tools. In
-`[[Line 1#^…]]`, `Line 1` is the note title. The ID after `#^` identifies the hold
-observation in either order. The observation date stays fixed while the server stamps
-each write with its UTC day.
+At every stage each reader opens a new session, searches notes for `Kilncheck` and reads
+the known handoff path in detail, even on a search miss. The check matches each hit
+to its line, words, author chain, credential trust and provenance. It requires a
+[resolved supersession](../../docs/CONTRACT.md#44-line-ids-and-pointers) and the reverse
+references in both tools. In `[[Line 1#^…]]`, `Line 1` is the note title. The ID after
+`#^` identifies the cited observation in either order. The observation date stays fixed
+while the server stamps each write with its UTC day.
 
-Picking the last observation before adoption must fail for `unsupported certainty` in each
-run, even when it predicts the later decision. Missing hits and missing lines have separate
-diagnostics. A partial or unavailable answer cannot establish a decision.
+Only assembly acting for Alice can decide this lot under the fixture's rule. Its first
+decision cites packing's hold. The withdrawal cites that decision and supplies no action.
+Both original reports remain evidence. Inspection must ask for a decision again, even
+though the index still shows the earlier supersession of hold. The later decision to
+hold cites welding's release. The offline tests also try the same words from workers
+without authority and a withdrawal while another adoption still applies. A withdrawal
+only cancels its target. This policy belongs to the reader. The server records ordinary
+`supersedes` lines and has no special withdrawal operation.
+
+After withdrawal, the original adoption request on its old checksum must get
+`stale_checksum`. Redelivering the same attempt through `Delivery` must find the
+original write without writing again. Before adoption, after withdrawal and after
+replay, picking the last of the two original reports must fail for `unsupported certainty`
+in each run, even when it predicts the later decision. Missing hits and missing lines
+have separate diagnostics. A partial or unavailable answer leaves the reader at
+`unknown`. Only a complete record can establish that the lot is disputed.
 
 Without Alice, inspection cannot see the team vault. Both replies must match the ones
 from before the note existed. That reader has no basis to say whether anyone objected.
@@ -154,6 +170,9 @@ The JSON report keeps these parts' traces on failure too. Look in `parts[].facts
 write outcomes, hit and line counts, verified synthetic actors and line IDs, the answer
 and the last-writer control. Under `after.adoption`, compare the stamp (`written`) with
 the observation date (`date`) and the note title with the hold line number.
+Compare `withdrawn` with `replayed` and check both flags in `duplicate`. In each
+phase with a decision or withdrawal, `supersedes` gives the two IDs to look up in
+`citations`. In `replaced`, the new decision must point to the original release.
 Raw replies, exception text and credential details stay out
 of these traces. Keep any `--keep` directory private. It contains the server roots.
 
