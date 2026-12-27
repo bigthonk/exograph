@@ -1,6 +1,7 @@
 """Check a handoff from scratch over Exograph's local MCP interface."""
 
 import argparse
+from collections import defaultdict, deque
 from datetime import date, datetime, timezone
 import hashlib
 import json
@@ -264,6 +265,57 @@ def compare(previous, current, checks):
     return changes
 
 
+def obligations(data):
+    """Match the obligation independently of where its proof appears."""
+    rule = data["requirement"]
+    target = (rule["vault"], rule["note"], rule["line_id"])
+    yield "expires", ("expires", data["expires"]), None
+    yield "requirement", ("requirement", target), rule
+    for group, field in (("evidence", "name"), ("approvals", "person")):
+        for i, pin in enumerate(data[group]):
+            yield f"{group}[{i}]", (group, target, pin[field]), pin
+    for i, question in enumerate(data["questions"]):
+        yield f"questions[{i}]", ("questions", question), None
+
+
+def refusal(data, current, blocked):
+    return {"version": 1, "withheld_for": "sha256:" + fingerprint(data),
+            "caller": current["caller"], "scope": current["scope"], "blocked": blocked}
+
+
+def revision(receipt, original, data, current, checks):
+    # Rebuild the prior positions from the receiver's copy, never from receipt text.
+    before = {}
+    available = defaultdict(deque)
+    for key, identity, pin in obligations(original):
+        before[key] = pin
+        available[identity].append(key)
+    if (type(receipt["version"]) is not int or not isinstance(receipt["blocked"], list)
+            or original["action"] != data["action"]):
+        raise ValueError("wrong predecessor or receiver")
+    blocked = set(receipt["blocked"])
+    expected = [key for key in before if key in blocked or key.startswith("questions[")]
+    if not blocked or receipt != refusal(original, current, expected):
+        raise ValueError("invalid refusal")
+
+    result = dict(resolved={}, unchanged={}, regressed={}, introduced=[], repinned=[])
+    for key, identity, pin in obligations(data):
+        if not available[identity]:
+            result["introduced"].append(key)
+            continue
+        old = available[identity].popleft()
+        if before.pop(old) != pin:
+            result["repinned"].append(key)
+        state = "unchanged"
+        if old in blocked and checks[key] == "ok":
+            state = "resolved"
+        elif old not in blocked and checks[key] != "ok":
+            state = "regressed"
+        result[state][key] = old
+    result["removed"] = list(before)
+    return result
+
+
 def public_options(data):
     """Allow only positions in the sender's copy and fixed, public wording."""
     yield "expires", {"expired": "Review the deadline.", "changed": "Review the deadline."}
@@ -325,9 +377,10 @@ def receive(args, data):
         server.close()
         server.proc.stdout.close()
 
-    accepted = all(value == "ok" for value in checks.values())
+    blocked = [key for key, value in checks.items() if value != "ok"]
+    accepted = not blocked
     report = {"accepted": accepted, "checks": checks}
-    path = args.save_receipt or args.compare
+    path = args.save_receipt or args.compare or args.save_refusal or args.revision
     if path is None:
         return report
     if path.resolve().is_relative_to(root):
@@ -335,15 +388,22 @@ def receive(args, data):
     if cut(status):
         raise RuntimeError("unverified scope")
     current = terms(data, root, status["server"])
-    if args.compare:
+    if args.compare or args.revision:
         with path.open(encoding="utf-8") as file:
             previous = json.load(file, object_pairs_hook=unique_object)
-        report["changes"] = compare(previous, current, checks)
-        report["accepted"] = accepted and not report["changes"]
-    elif accepted:
+        if args.revision:
+            original = load_manifest(args.predecessor)
+            delta = revision(previous, original, data, current, checks)
+            report["revision"] = delta
+            report["accepted"] = accepted and not delta["removed"] and not delta["introduced"]
+        else:
+            report["changes"] = compare(previous, current, checks)
+            report["accepted"] = accepted and not report["changes"]
+    elif (args.save_receipt and accepted) or (args.save_refusal and not accepted):
+        record = refusal(data, current, blocked) if args.save_refusal else current
         with open(path, "x", encoding="utf-8",
                   opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
-            json.dump(current, file)
+            json.dump(record, file)
     return report
 
 
@@ -361,9 +421,17 @@ def main():
                          help="create a private receipt only on acceptance")
     receipt.add_argument("--compare", type=Path, metavar="FILE",
                          help="require both fresh acceptance and unchanged terms")
+    receipt.add_argument("--save-refusal", type=Path, metavar="FILE",
+                         help="create a private receipt only on refusal")
+    receipt.add_argument("--revision", type=Path, metavar="FILE",
+                         help="compare against a private refusal receipt")
+    parser.add_argument("--predecessor", type=Path, metavar="MANIFEST",
+                        help="original checklist required with --revision")
     args = parser.parse_args()
     if args.preview and args.save_receipt:
         parser.error("--preview cannot save a receipt")
+    if bool(args.revision) != bool(args.predecessor):
+        parser.error("--revision and --predecessor must be used together")
     try:
         data = load_manifest(args.manifest)
         report = receive(args, data)
@@ -376,7 +444,7 @@ def main():
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, RecursionError):
         # No raw server errors, manifest strings or note contents in the report.
         error = "invalid_manifest_or_session"
-        if args.compare or args.save_receipt:
+        if args.compare or args.save_receipt or args.save_refusal or args.revision:
             error = "invalid_manifest_session_or_receipt"
         print(json.dumps({"accepted": False, "error": error}))
         return 2

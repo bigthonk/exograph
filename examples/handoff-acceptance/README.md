@@ -194,9 +194,11 @@ sample checklist could not be verified, the sender might see
 ```
 
 Review that exact output. Share it manually only with the original sender
-if policy allows. Nothing is sent or saved for you. A fresh check can give
+if policy allows. Nothing is sent, and the preview alone saves nothing.
+A fresh check can give
 a different result. Exit 2 means there is no reply to share, including
-`no_rejection` when the handoff now passes. Preview cannot save a receipt.
+`no_rejection` when the handoff now passes. Preview cannot save an acceptance
+receipt.
 
 Positions refer to the supplied checklist. An unreadable, missing or
 inconclusive record gives `unverified`. Only an explicit negative test gives
@@ -221,6 +223,63 @@ the parties. It cannot authenticate the sender or receiver, detect a forged
 reply or distinguish two uses of an identical checklist. Neither command
 grants approval. Resolve the issues, send a revised checklist and have the
 receiver check it again.
+
+## Check a repair
+
+For a first refusal, keep the exact original checklist and save a private
+record of the same check that produced the reply. Choose a new file in your
+private directory.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --preview --save-refusal "$PRIVATE/refused.json" handoff.json
+```
+
+Only exit 1 saves the refusal. Share only the reviewed preview as above.
+The sender should check it with `review.py` and identify the original by
+its `withheld_for` fingerprint when sending the revision. Keep the revised
+checklist in the same format. Confirm which original the sender means, then
+name that file explicitly with `--predecessor`.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --revision "$PRIVATE/refused.json" --predecessor handoff.json revised.json
+```
+
+The checker verifies the original's full fingerprint against the receipt,
+including order and duplicates. A different action, caller, scope or original,
+or a missing receipt, stops comparison with exit 2. The public reply and
+an acceptance receipt cannot serve as a refusal receipt. The private file
+contains fingerprints and the positions that blocked acceptance. Like the
+acceptance receipt it is unsigned. The receiver selects the predecessor,
+so the check cannot establish the sender's intent or distinguish identical
+originals.
+
+Read `checks` for the fresh results, including every approval. In the private
+`revision` report, `resolved`, `unchanged` and `regressed` map revised positions
+to original positions. For example, `"resolved": {"evidence[0]": "evidence[1]"}`
+means a blocked check moved and now passes. A regressed check passed
+before and now blocks acceptance.
+Unchanged means the same pass or block outcome. A missing record and a
+negative result both block, so consult `checks` for the current reason.
+`repinned` lists revised positions whose references changed.
+
+- Checks match by name and approvals by person, both for the same requirement
+  (vault, note and line id). A new checksum alone can repair a pin. Replacing
+  the requirement replaces its checks and approvals too.
+- Deadlines and questions match exactly. Each copy of a repeated question
+  consumes one original occurrence in order.
+- `removed` lists unmatched original positions. `introduced` lists unmatched
+  revised positions. A different approver appears in both lists, even if the
+  new approval is valid.
+
+Only exit 0 passes. Every current check must pass and both unmatched lists
+must be empty. Even dropping an open question requires a separate policy
+review. After reviewing changed obligations, start a fresh checklist check
+and save a new acceptance receipt if appropriate. Continue using `--compare`
+to resume an accepted handoff. To preview a further refusal, add `--preview`
+to the revision command. That reply covers only the revised checklist and
+omits the comparison, even when that leaves `issues` empty.
 
 ## Limits
 
