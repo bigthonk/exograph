@@ -82,7 +82,8 @@ Reed, one of the agents whose claims are under review.
 
 | Check | Expected result |
 | --- | --- |
-| Dee's open session | Gains read access to Reed's vault. The current policy routes Reader to `ineligible / participant`. |
+| Dee's open session | `status` adds Reed's vault to the readable list. The current policy routes Reader to `ineligible / participant`. |
+| Stale directory control | Even a fresh verification returns `eligible` with the old directory and digest. Discard this result. |
 | Fresh review | Both Dee and Reader share control with a participant. The original request still credits Reed acting for Ana. |
 | Revocation | The old session and a reconnect are refused. A new credential for the same delegation still finds the conflict. |
 | Reassignment | After Dee withdraws, Eve takes the request. Only the newly pinned proposal passes for Eve. Approval remains required, including after deleting and rebuilding the index. |

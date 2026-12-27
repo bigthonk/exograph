@@ -179,8 +179,9 @@ class ReviewerTransfer(unittest.TestCase):
         dee = self.connect(self.direct("person:dee"))
         take = self.append(dee, "assignment", "Take " + request)
         self.assignment("person:dee", request, take)
-        # The verifier authenticates the reviewer. An operator must refresh
-        # the separate directory entry for the participant as well.
+        # Negative control only. The old directory and pin still agree with
+        # each other, even though the live delegation above proves them stale.
+        self.verify(self.reader, "eligible", "verified_delegation", first_pin)
         self.policy["principals"]["agent:reed"]["owner"] = "person:dee"
         self.open_route(old, True, ("ineligible", "participant"))
         self.verify(self.reader, "ineligible", "participant")
