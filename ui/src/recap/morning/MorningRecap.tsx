@@ -710,6 +710,7 @@ function Recap({
       !saved,
   );
   const furtherHelps = gaps.some(({ help }) => help === 'further');
+  const receiptsLimited = grouped && reading.reports.limited;
   // This button goes away once everything was read.
   const further = (
     <Button
@@ -885,19 +886,24 @@ function Recap({
           Group by receipt
         </Button>
       ) : null}
-      {grouped && reading.reports.limited ? (
-        <p>Some receipt sources were beyond the reading limit. {further}</p>
+      {receiptsLimited ? (
+        <p className="mt-2 text-sm text-fg-muted">
+          Some receipt sources were beyond the reading limit.
+        </p>
       ) : null}
       {!unresolved && queue.notices.size ? (
         <p role="status" className="mt-2 text-md text-fg">
           Deferred items need attention. Choose Unresolved only to review them.
         </p>
       ) : null}
-      {reading.evidence.limited && !furtherHelps && unchecked !== 'budget' ? (
-        <div className="mt-2 text-sm text-fg-muted">
-          The recap reached its limit on checking question links. {further}
-        </div>
+      {reading.evidence.limited ? (
+        <p className="mt-2 text-sm text-fg-muted">
+          The recap reached its limit on checking question links.
+        </p>
       ) : null}
+      {(receiptsLimited || reading.evidence.limited) && !furtherHelps && unchecked !== 'budget'
+        ? further
+        : null}
       {unresolved ? (
         <Questions
           reading={reading}

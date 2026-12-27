@@ -41,7 +41,7 @@ visible with unknown origin. Retry the reading before drawing conclusions.
 - Use the same vault for [reports](../../../../eval/writers/reports.md) at
   `sources/reports.md` and [receipts](../../../../eval/writers/runs.md) at
   `sources/runs.md`. Use the exact headings and compact JSON shown there.
-  Each agent quotes one report as a stated observation with a resolved
+  Each agent quotes one report as a stated fact (`- [fact] {…} #stated`) with a resolved
   `src:[[Reports]] @m1` citation for the first record, `@m2` for the second,
   and so on. Other prose stays in all changes.
 - Only an exact quote at that message can lead through `run` or a chain of

@@ -98,7 +98,8 @@ export function reportsIn(
     return row.lines.flatMap((line, index) => {
       // Keep a readable outcome even when the row cannot establish its origin.
       const cut = !!(row.cut || row.author.cut || line.cut);
-      const quote = /^(?:- \[[^\]]+\] )?(\{.*\})(?: #stated |$)/.exec(line.text)?.[1];
+      if (line.category !== 'fact' || line.provenance !== 'stated') return [];
+      const quote = /^- \[fact\] (\{.*\}) #stated /.exec(line.text)?.[1];
       const message = quote && report(quote);
       return message
         ? [
@@ -185,6 +186,8 @@ function resolve(messages: SourceRow<Report>[], receipts: SourceRow<Receipt>[], 
     if (
       !found ||
       found.raw !== line.text ||
+      found.line.category !== line.category ||
+      found.line.provenance !== line.provenance ||
       found.line.cut ||
       found.line.loc.cut ||
       found.line.sources.length !== 1

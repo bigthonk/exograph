@@ -321,6 +321,53 @@ async function factory(receipts = runs, messages = reports) {
 }
 
 describe('reports by receipt', () => {
+  it('requires stated facts in both the raw quote and the Activity record', async () => {
+    const memory = await factory();
+    const original = memory.writes[0]?.lines[0];
+    if (!original) throw new Error('Missing bench');
+    const extra = written('lookalike', '2026-12-25T03:00:00Z', SCOUT, 'berths.md', [
+      original.text.replace('[fact]', '[decision]'),
+      original.text,
+      original.text,
+    ]);
+    for (const [i, line] of extra.lines.entries()) {
+      if (i !== 1) line.category = 'fact';
+      if (i === 2) line.provenance = 'inferred';
+      memory.records[line.line_id] = { sources: [{ target: 'Reports', at: 'm1', resolved: true }] };
+    }
+    memory.writes.push(extra);
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(
+      screen.getByText('7 reports · 2 distinct visible runs · 2 with unknown origin'),
+    ).toBeVisible();
+  });
+
+  it('offers one Read further when both graph and receipt budgets run out', async () => {
+    const memory = await factory();
+    const original = memory.writes[0];
+    if (!original) throw new Error('Missing bench');
+    // The vault with the seven reports sorts last for source reads.
+    for (let i = 0; i < 30; ++i) {
+      const vault = 'team/a' + String(i);
+      memory.viewer.vaults.read.push(vault);
+      memory.vaults[vault] = { notes: { 'berths.md': 'Plan' }, edges: [] };
+      memory.writes.push({ ...original, vault });
+    }
+    visit(memory);
+    await userEvent.click(await find('Group by receipt'));
+    expect(screen.getByText(/Some receipt sources were beyond/)).toBeVisible();
+    expect(
+      screen.getByText('7 reports · 0 distinct visible runs · 7 with unknown origin'),
+    ).toBeVisible();
+    await userEvent.click(button('Read further'));
+    expect(
+      await screen.findByText('7 reports · 2 distinct visible runs · 2 with unknown origin'),
+    ).toBeVisible();
+    expect(screen.queryByText(/Some receipt sources were beyond/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Read further' })).toBeNull();
+  });
+
   it('counts the seven writers once per visible run, regardless of arrival order', async () => {
     const memory = await factory();
     visit(memory);
