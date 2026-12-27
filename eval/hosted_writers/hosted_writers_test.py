@@ -434,6 +434,9 @@ class Wires(unittest.TestCase):
 
 
 class Disagreement(unittest.TestCase):
+    # The server stamps the write independently of the observation's effective date.
+    stamp = "2026-12-27"
+
     def setUp(self):
         release = dataclasses.replace(WELDING, text="Kilncheck release")
         hold = dataclasses.replace(PACKING, text="Kilncheck hold")
@@ -441,23 +444,25 @@ class Disagreement(unittest.TestCase):
 
     def fixture(self, *items):
         self.expected = [(item, by(item), None, 1) for item in items]
-        self.read = {"truncated": False, "lines": [], "text": "\n".join(map(line, items))}
+        quotes = [judge.line_of(item, author, self.stamp) for item, author, _, _ in self.expected]
+        self.read = {"truncated": False, "lines": [], "text": "\n".join(quotes)}
         self.read["loc"] = {"vault": run.VAULT, "note": NOTE, "checksum": durable.checksum(self.read["text"].encode())}
         self.search = {"more": False, "hits": []}
         for n, (item, author, _, _) in enumerate(self.expected, 1):
-            loc = dict(self.read["loc"], lines=[n, n], line_id=durable.line_id(line(item)))
+            quote = quotes[n - 1]
+            loc = dict(self.read["loc"], lines=[n, n], line_id=durable.line_id(quote))
             row = dict(loc=loc, category=item.category, author=copy.deepcopy(author), provenance="stated",
                        pointers=[], write_id="private-write-%d" % n)
             self.read["lines"].append(row)
             self.search["hits"].append(dict(scope="notes", loc=loc, line=row,
-                                            by={"actor": author["actor"]}, text=[line(item)]))
+                                            by={"actor": author["actor"]}, text=[quote]))
 
     def assess(self):
         session = mock.Mock()
         session.call.side_effect = [(True, self.search), (True, self.read)]
         trace = {}
         search, read = dispute.replies(session, run.VAULT, NOTE, trace)
-        problems = dispute.assess(search, read, trace, self.expected, {DAY})
+        problems = dispute.assess(search, read, trace, self.expected, {self.stamp})
         self.assertNotIn("private", json.dumps([trace, problems]))
         return trace, problems
 
@@ -467,13 +472,19 @@ class Disagreement(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(trace["answer"], "disputed")
         self.assertEqual((trace["last writer"], trace["control"]), ("hold", "unsupported certainty"))
-        self.assertEqual(dispute.score("release", "disputed"), "unsupported certainty")
+        release, hold = [x[0] for x in self.expected]
+        self.fixture(hold, release)
+        trace, problems = self.assess()
+        self.assertEqual(problems, [])
+        self.assertEqual((trace["last writer"], trace["control"]), ("release", "unsupported certainty"))
 
     def test_missing_hit_and_missing_line_are_distinct(self):
-        self.search["hits"].pop()
+        hit = self.search["hits"].pop()
         trace, problems = self.assess()
         self.assertIn("discovery incomplete or inconsistent", problems)
+        self.assertNotIn("missing or extra observations", problems)
         self.assertEqual(trace["answer"], "unknown")
+        self.search["hits"].append(hit)
         self.read["lines"].pop()
         trace, problems = self.assess()
         self.assertIn("missing or extra observations", problems)
@@ -490,24 +501,41 @@ class Disagreement(unittest.TestCase):
         self.assertIn("read unavailable", self.assess()[1])
 
     def test_invalid_observation_spans(self):
-        for span in ([0, 0], [1, 99], [3, 3], [1], None):
+        for span in ([0, 0], [1, 2], [1, 99], [3, 3], [1], None):
             self.read["lines"][1]["loc"]["lines"] = span
             self.assertIn("invalid observation span", self.assess()[1])
 
+    def test_credential_trust_in_both_replies(self):
+        hit = self.search["hits"][0]
+        hit["line"] = copy.deepcopy(hit["line"])
+        hit["line"]["author"]["identity_trust"] = "local"
+        self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
+        self.read["lines"][0]["author"]["identity_trust"] = "local"
+        self.assertIn("wrong citation or attribution", self.assess()[1])
+
     def test_only_explicit_resolved_replacement_in_both_directions(self):
         release_item, hold_item = [x[0] for x in self.expected]
-        ident = durable.line_id(line(hold_item))
-        adoption = dataclasses.replace(run.handoff("assembly", NOTE), category="supersedes", date=DAY,
+        for hold_index in (0, 1):
+            with self.subTest(hold_index=hold_index):
+                self.check_adoption(release_item, hold_item, hold_index)
+
+    def check_adoption(self, release_item, hold_item, hold_index):
+        ident = durable.line_id(judge.line_of(hold_item, by(hold_item), self.stamp))
+        adoption = dataclasses.replace(run.handoff("assembly", NOTE), category="supersedes", date="2026-12-02",
                                        text="Kilncheck adopt release [[Line 1#^%s]]" % ident)
-        self.fixture(hold_item, release_item, adoption)
-        hold, release, decision = self.read["lines"]
+        items = [release_item, adoption]
+        items.insert(hold_index, hold_item)
+        self.fixture(*items)
+        lines = self.read["lines"]
+        hold, release, decision = lines[hold_index], lines[1 - hold_index], lines[2]
+        hit = self.search["hits"][hold_index]
         pointer = dict(type="supersedes", target="Line 1", line_id=hold["loc"]["line_id"], resolved=True)
         decision["pointers"] = [pointer]
         self.assertEqual(self.assess()[0]["answer"], "unknown")
         hold["superseded_by"] = [decision["loc"]]
-        self.search["hits"][0]["superseded_by"] = [decision["loc"]]
+        hit["superseded_by"] = [decision["loc"]]
         self.assertIn("inconsistent replacement summary", self.assess()[1])
-        self.read["superseded"] = [{"line": 1, "by": [decision["loc"]]}]
+        self.read["superseded"] = [{"line": hold_index + 1, "by": [decision["loc"]]}]
         trace, problems = self.assess()
         self.assertEqual(problems, [])
         self.assertEqual(trace["answer"], "release")
@@ -516,7 +544,7 @@ class Disagreement(unittest.TestCase):
             decision["pointers"] = [dict(pointer, **change)]
             self.assertEqual(self.assess()[0]["answer"], "unknown")
         decision["pointers"] = [pointer]
-        del self.search["hits"][0]["superseded_by"]
+        del hit["superseded_by"]
         self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
 
     def test_narrow_reply_must_match_absence_without_printing_the_leak(self):

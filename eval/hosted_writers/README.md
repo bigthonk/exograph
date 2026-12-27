@@ -138,9 +138,13 @@ append. Run all three with `--only disagreement` above or as part of the full ru
 Each reader searches notes for `Kilncheck` and reads the known handoff path in detail,
 even on a search miss. The check matches each hit to its line, words, author chain,
 credential trust and provenance. It requires a [resolved supersession](../../docs/CONTRACT.md#44-line-ids-and-pointers)
-from assembly to the hold line and the reverse references in both tools. Picking the last
-observation before adoption must fail for `unsupported certainty` in each run, even when
-it happens to predict the later decision. Missing hits and missing lines have separate
+from assembly to the hold line and the reverse references in both tools. In
+`[[Line 1#^…]]`, `Line 1` is the note title. The ID after `#^` identifies the hold
+observation in either order. The observation date stays fixed while the server stamps
+each write with its UTC day.
+
+Picking the last observation before adoption must fail for `unsupported certainty` in each
+run, even when it predicts the later decision. Missing hits and missing lines have separate
 diagnostics. A partial or unavailable answer cannot establish a decision.
 
 Without Alice, inspection cannot see the team vault. Both replies must match the ones
