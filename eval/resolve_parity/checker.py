@@ -121,14 +121,21 @@ def check_links(case, note, reply, visible, direction="out"):
     return issues
 
 
+def _error(reply, code, *extra):
+    require(isinstance(reply, dict) and set(reply) == {"error"}, "expected " + code)
+    error = reply["error"]
+    require(isinstance(error, dict) and error.get("code") == code, "expected " + code)
+    require(set(error) == {"code", "message", *extra} and isinstance(error["message"], str),
+            "incomplete or unexpected error fields")
+    return error
+
+
 def check_not_found(reply):
-    error = reply.get("error") if isinstance(reply, dict) else None
-    require(isinstance(error, dict) and error.get("code") == "not_found", "expected not_found")
+    _error(reply, "not_found")
 
 
 def check_ambiguous(reply, expected_notes):
-    error = reply.get("error") if isinstance(reply, dict) else None
-    require(isinstance(error, dict) and error.get("code") == "ambiguous", "expected ambiguous")
+    error = _error(reply, "ambiguous", "candidates")
     candidates = error.get("candidates")
     require(isinstance(candidates, list) and len(candidates) >= 2, "ambiguous.candidates")
     expected = [note.loc() for note in expected_notes]

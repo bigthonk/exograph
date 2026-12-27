@@ -2,11 +2,13 @@
 
 from dataclasses import replace
 import http.client
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -52,7 +54,8 @@ START_TIMEOUT = 15
 # exo_git::SETTLE_SECONDS is 3; wait past one full second margin so unmodified
 # notes satisfy the timestamp conditions eligible for settled-body reuse (#949).
 SETTLE_SECONDS = 4.2
-HTTP_ADDR = re.compile(rb"over HTTP at http://(127\.0\.0\.1:[0-9]{1,5})/mcp\s")
+LOOPBACK = str(IPv4Address(socket.INADDR_LOOPBACK))
+HTTP_ADDR = re.compile(rb"over HTTP at http://(" + re.escape(LOOPBACK.encode()) + rb":[0-9]{1,5})/mcp\s")
 ALLOWED_RESULT_KEYS = frozenset({"content", "structuredContent", "isError"})
 
 
@@ -94,6 +97,7 @@ def sync_root(binary, root, env):
 
 
 def clean_call(binary, root, env, reader, tool, args):
+    """Run a fresh one-shot `exograph call`, preserving raw stderr bytes for parity."""
     cmd = [
         str(binary),
         "call",
@@ -117,7 +121,7 @@ def clean_call(binary, root, env, reader, tool, args):
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise Missing(type(exc).__name__) from None
     require(proc.returncode in (0, 1) and isinstance(reply, dict), "call status")
-    return proc.returncode == 0, reply, proc.stderr.decode("utf-8", errors="replace")
+    return proc.returncode == 0, reply, proc.stderr
 
 
 def unpack_tool_result(result):
@@ -139,34 +143,57 @@ def unpack_tool_result(result):
     return not is_error, body
 
 
-def validate_session_id(headers):
-    require("mcp-session-id" in headers, "http session id")
-    sid = headers["mcp-session-id"]
-    require(
-        isinstance(sid, str) and bool(sid) and sid == sid.strip() and not any(ch.isspace() for ch in sid),
-        "http session id",
-    )
-    return sid
+def _session_id_values(header_pairs):
+    return [value for name, value in header_pairs if name.lower() == "mcp-session-id"]
 
 
-def read_response_bounded(resp, conn, deadline, chunk_size=8192):
-    """Read an HTTP response body under an overall wall-clock deadline."""
+def _visible_ascii(sid):
+    return isinstance(sid, str) and bool(sid) and all("!" <= ch <= "~" for ch in sid)
+
+
+def validate_session_id(header_pairs):
+    """Require exactly one non-empty visible ASCII Mcp-Session-Id header."""
+    sids = _session_id_values(header_pairs)
+    require(len(sids) == 1 and _visible_ascii(sids[0]), "http session id")
+    return sids[0]
+
+
+def verify_session_header(header_pairs, expected_sid):
+    """If the server echoes Mcp-Session-Id on a later response, reject any conflict."""
+    if _session_id_values(header_pairs):
+        require(validate_session_id(header_pairs) == expected_sid, "http session id mismatch")
+
+
+def _interrupt_socket(sock):
+    if sock is None:
+        return
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
+def read_response_bounded(resp, deadline, chunk_size=8192):
+    """Read an HTTP response body under an interruptible overall wall-clock deadline."""
     chunks = []
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise Missing("http timeout")
-        if conn.sock is not None:
-            conn.sock.settimeout(remaining)
         try:
-            chunk = resp.read(chunk_size)
+            chunk = resp.read1(chunk_size)
         except (OSError, http.client.HTTPException) as exc:
-            raise Missing(type(exc).__name__) from None
+            raise Missing("http timeout" if time.monotonic() >= deadline else type(exc).__name__) from None
+        if time.monotonic() > deadline:
+            raise Missing("http timeout")
         if not chunk:
+            require(not getattr(resp, "length", None), "incomplete http response")
             break
         chunks.append(chunk)
-    if time.monotonic() > deadline:
-        raise Missing("http timeout")
     return b"".join(chunks).decode("utf-8", errors="replace")
 
 
@@ -175,6 +202,7 @@ class StdioSession:
 
     def __init__(self, binary, root, env, reader):
         self._log = tempfile.TemporaryFile()
+        self._log_offset = 0
         self.proc = subprocess.Popen(
             [str(binary), "serve", "--root", str(root), "--as", "person:" + reader],
             cwd=root,
@@ -202,6 +230,7 @@ class StdioSession:
         ident = self._next_id
         self._next_id += 1
         timed_out = []
+        received = []
 
         def on_timeout():
             timed_out.append(True)
@@ -219,18 +248,21 @@ class StdioSession:
                 if not line:
                     raise Missing("timeout" if timed_out else "stdio closed")
                 raw = line.decode("utf-8", errors="replace")
+                received.append(raw)
                 try:
                     frame = json.loads(raw)
                 except ValueError as exc:
                     raise Missing(type(exc).__name__) from None
                 require(isinstance(frame, dict) and frame.get("jsonrpc") == "2.0", "jsonrpc")
-                if frame.get("id") == ident:
-                    return frame, raw
+                # Include decoded notifications so JSON escapes cannot hide a marker.
+                received.append(key(frame))
+                if key(frame.get("id")) == key(ident):
+                    return frame, "".join(received)
         finally:
             timer.cancel()
 
     def _handshake(self):
-        frame, _ = self._request(
+        frame, self._startup = self._request(
             "initialize",
             {
                 "protocolVersion": PROTOCOL,
@@ -238,17 +270,19 @@ class StdioSession:
                 "clientInfo": {"name": "resolve-parity", "version": "1"},
             },
         )
-        require("result" in frame, "protocol error")
+        require(isinstance(frame.get("result"), dict) and "error" not in frame, "protocol error")
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def call(self, tool, args):
-        frame, raw = self._request("tools/call", {"name": tool, "arguments": args})
-        return frame, raw
+        return self._request("tools/call", {"name": tool, "arguments": args})
 
-    def stderr_text(self):
-        self._log.flush()
-        self._log.seek(0)
-        return self._log.read().decode("utf-8", errors="replace")
+    def drain_log(self):
+        # pread leaves the subprocess's shared write offset alone.
+        startup, self._startup = self._startup, ""
+        size = os.fstat(self._log.fileno()).st_size - self._log_offset
+        data = os.pread(self._log.fileno(), size, self._log_offset)
+        self._log_offset += len(data)
+        return startup + data.decode("utf-8", errors="replace")
 
     def close(self, allow_error=False):
         if self._closed:
@@ -267,9 +301,11 @@ class StdioSession:
                 self.proc.wait(timeout=5)
                 if not allow_error:
                     raise Missing("stdio shutdown timeout") from None
-            if self.proc.stdout:
-                self.proc.stdout.close()
-            text = self.stderr_text()
+            tail = self.proc.stdout.read()
+            self.proc.stdout.close()
+            text = self.drain_log()
+            if not allow_error:
+                require(not tail.strip(), "unexpected stdio output at shutdown")
             if not allow_error:
                 require(self.proc.returncode == 0, "stdio nonzero exit")
             return text
@@ -298,14 +334,15 @@ def _parse_sse(text):
 
 
 class HttpServer:
-    """One `exograph serve --http` process shared by one or more HTTP MCP sessions."""
+    """One `exograph serve --http` process."""
 
-    def __init__(self, binary, root, env, reader):
-        self._log_path = root.parent / "http-server.log"
-        self.token = self._issue_token(binary, root, env, reader)
+    def __init__(self, binary, root, env, token, log_name="http-server.log"):
+        self._log_path = root.parent / log_name
+        self._log_offset = 0
+        self.token = token
         with self._log_path.open("wb") as log:
             self.proc = subprocess.Popen(
-                [str(binary), "serve", "--root", str(root), "--http", "127.0.0.1:0"],
+                [str(binary), "serve", "--root", str(root), "--http", LOOPBACK + ":0"],
                 cwd=root,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -321,7 +358,7 @@ class HttpServer:
             raise
 
     @staticmethod
-    def _issue_token(binary, root, env, reader):
+    def issue_token(binary, root, env, reader):
         try:
             proc = subprocess.run(
                 [str(binary), "credential", "issue", "--root", str(root), "--as", "person:" + reader],
@@ -336,7 +373,7 @@ class HttpServer:
             raise Missing(type(exc).__name__) from None
         require(proc.returncode == 0 and isinstance(payload, dict), "credential issue")
         token = payload.get("token")
-        require(isinstance(token, str) and len(token) > 16, "credential token")
+        require(_visible_ascii(token) and len(token) > 16, "credential token")
         return token
 
     def _wait_address(self):
@@ -351,10 +388,13 @@ class HttpServer:
             time.sleep(0.02)
         raise Missing("http server startup timeout")
 
-    def log_text(self):
-        if not self._log_path.is_file():
-            return ""
-        return self._log_path.read_text("utf-8", errors="replace")
+    def drain_log(self):
+        """Return only log text written since the previous drain."""
+        with self._log_path.open("rb") as log:
+            log.seek(self._log_offset)
+            data = log.read()
+        self._log_offset += len(data)
+        return data.decode("utf-8", errors="replace")
 
     def close(self, allow_error=False):
         if self._closed:
@@ -371,7 +411,7 @@ class HttpServer:
             self.proc.wait(timeout=5)
             if not allow_error:
                 raise Missing("http shutdown timeout") from None
-        text = self.log_text()
+        text = self.drain_log()
         if not allow_error:
             # Portable catches SIGTERM (exit 0); native currently uses default
             # SIGTERM disposition (-SIGTERM). Any other exit is unexpected.
@@ -388,7 +428,51 @@ class HttpSession:
         self.session_id = None
         self._next_id = 1
         self._closed = False
-        self._open_session()
+        self._startup = ""
+        try:
+            self._open_session()
+        except BaseException:
+            server.close(allow_error=True)
+            raise
+
+    def _exchange(self, method, headers, body_bytes=None, timeout=CALL_TIMEOUT):
+        deadline = time.monotonic() + timeout
+        conn = http.client.HTTPConnection(self.server.address, timeout=timeout)
+        active_sock = None
+        timed_out = []
+
+        def on_timeout():
+            timed_out.append(True)
+            _interrupt_socket(active_sock or conn.sock)
+
+        timer = threading.Timer(timeout, on_timeout)
+        timer.start()
+        try:
+            conn.request(method, "/mcp", body_bytes, headers)
+            # Keep the socket even if getresponse detaches it on Connection: close.
+            active_sock = conn.sock
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Missing("http timeout")
+            if conn.sock is not None:
+                conn.sock.settimeout(remaining)
+            resp = conn.getresponse()
+            with resp:
+                body = read_response_bounded(resp, deadline)
+            header_pairs = list(resp.getheaders())
+            require(self.server.token not in body, "token in response")
+            require(
+                all(self.server.token not in k and self.server.token not in v for k, v in header_pairs),
+                "token in header",
+            )
+            return resp.status, header_pairs, body
+        except Missing:
+            raise
+        except (OSError, http.client.HTTPException) as exc:
+            raise Missing("http timeout" if timed_out else type(exc).__name__) from None
+        finally:
+            timer.cancel()
+            conn.close()
 
     def _post(self, message, require_session=True):
         headers = {
@@ -400,44 +484,15 @@ class HttpSession:
             require(bool(self.session_id), "missing session id")
             headers["Mcp-Session-Id"] = self.session_id
             headers["MCP-Protocol-Version"] = PROTOCOL
-        deadline = time.monotonic() + CALL_TIMEOUT
-        conn = http.client.HTTPConnection(self.server.address, timeout=CALL_TIMEOUT)
-        timed_out = []
-
-        def on_timeout():
-            timed_out.append(True)
-            try:
-                conn.close()
-            except OSError:
-                pass
-
-        timer = threading.Timer(CALL_TIMEOUT, on_timeout)
-        timer.start()
-        try:
-            conn.request("POST", "/mcp", json.dumps(message).encode(), headers)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise Missing("http timeout")
-            if conn.sock is not None:
-                conn.sock.settimeout(remaining)
-            resp = conn.getresponse()
-            body = read_response_bounded(resp, conn, deadline)
-            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
-            require(self.server.token not in body, "token in response")
-            require(all(self.server.token not in v for v in resp_headers.values()), "token in header")
-            return resp.status, resp_headers, body
-        except Missing:
-            raise
-        except (OSError, http.client.HTTPException) as exc:
-            raise Missing("http timeout" if timed_out else type(exc).__name__) from None
-        finally:
-            timer.cancel()
-            conn.close()
+        status, header_pairs, body = self._exchange("POST", headers, json.dumps(message).encode())
+        if require_session:
+            verify_session_header(header_pairs, self.session_id)
+        return status, header_pairs, body
 
     def _open_session(self):
         ident = self._next_id
         self._next_id += 1
-        status, headers, body = self._post(
+        status, header_pairs, body = self._post(
             {
                 "jsonrpc": "2.0",
                 "id": ident,
@@ -451,9 +506,12 @@ class HttpSession:
             require_session=False,
         )
         require(status == 200, "http initialize")
-        self.session_id = validate_session_id(headers)
-        self._extract_frame(body, ident)
-        status, _, _ = self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.session_id = validate_session_id(header_pairs)
+        frame = self._extract_frame(body, ident)
+        require(isinstance(frame.get("result"), dict) and "error" not in frame, "http initialize result")
+        self._startup = key(header_pairs) + body + key(frame)
+        status, headers, body = self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self._startup += key(headers) + body
         require(status in (200, 202, 204), "http initialized")
 
     @staticmethod
@@ -467,7 +525,7 @@ class HttpSession:
         require(
             isinstance(frame, dict)
             and frame.get("jsonrpc") == "2.0"
-            and frame.get("id") == ident,
+            and key(frame.get("id")) == key(ident),
             "http jsonrpc",
         )
         return frame
@@ -475,43 +533,45 @@ class HttpSession:
     def call(self, tool, args):
         ident = self._next_id
         self._next_id += 1
-        status, resp_headers, body = self._post(
+        status, header_pairs, body = self._post(
             {"jsonrpc": "2.0", "id": ident, "method": "tools/call", "params": {"name": tool, "arguments": args}}
         )
         require(status == 200, f"http status {status}")
-        raw_wire = json.dumps(resp_headers, sort_keys=True) + "\n" + body
+        raw_wire = json.dumps(header_pairs) + "\n" + body
         frame = self._extract_frame(body, ident)
         return frame, raw_wire
 
-    def close(self):
+    def drain_log(self):
+        startup, self._startup = self._startup, ""
+        log = self.server.drain_log()
+        require(self.server.token not in log, "token in server log")
+        return startup + log
+
+    def close(self, allow_error=False):
         if self._closed:
-            return
+            return ""
         self._closed = True
-        if self.server.address and self.session_id:
-            try:
-                conn = http.client.HTTPConnection(self.server.address, timeout=5)
-                conn.request(
-                    "DELETE",
-                    "/mcp",
-                    headers={
-                        "Authorization": "Bearer " + self.server.token,
-                        "Mcp-Session-Id": self.session_id,
-                        "MCP-Protocol-Version": PROTOCOL,
-                    },
-                )
-                conn.getresponse().read()
-                conn.close()
-            except (OSError, http.client.HTTPException):
-                pass
+        try:
+            status, headers, body = self._exchange(
+                "DELETE",
+                {
+                    "Authorization": "Bearer " + self.server.token,
+                    "Mcp-Session-Id": self.session_id,
+                    "MCP-Protocol-Version": PROTOCOL,
+                },
+                timeout=5,
+            )
+            verify_session_header(headers, self.session_id)
+            require(status == 202, "http delete")
+        finally:
+            tail = self.server.close(allow_error=allow_error)
+        return self._startup + key(headers) + body + tail
 
 
 def forbidden_tokens(
     hidden_notes,
     visible_notes,
     request_args=None,
-    *,
-    include_paths=True,
-    include_vaults=True,
 ):
     """Build opaque-labeled forbidden tokens for a reply or log.
 
@@ -529,9 +589,9 @@ def forbidden_tokens(
     for idx, note in enumerate(hidden_notes):
         tag = f"note#{idx}"
         forbid[f"{tag}.checksum"] = note.loc()["checksum"]
-        if include_paths and note.path not in visible_paths and note.path != req_path:
+        if note.path not in visible_paths and note.path != req_path:
             forbid[f"{tag}.path"] = note.path
-        if include_vaults and note.vault not in visible_vaults and note.vault != req_vault:
+        if note.vault not in visible_vaults and note.vault != req_vault:
             forbid[f"{tag}.vault"] = note.vault
         for line_idx, line in enumerate(note.lines):
             if line.claim not in visible_claims:
@@ -541,21 +601,17 @@ def forbidden_tokens(
     return forbid
 
 
-def _check_visible_reply(case, note, tool, direction, reply, visible_vaults):
-    if tool == "read":
-        return check_read(case, note, reply)
-    return check_links(case, note, reply, visible_vaults, direction=direction)
-
-
-def _unpack_session_call(session, tool, args):
-    """Call `session` and return `(raw_wire, ok, body)` while scanning raw transport data."""
+def _checked_session_call(session, tool, args, forbid, issues, label):
+    """Scan even out-of-band frames before validating the MCP result."""
     result = session.call(tool, args)
     require(isinstance(result, tuple) and len(result) == 2, "session reply")
     frame, raw_wire = result
     require(isinstance(raw_wire, str), "raw wire")
+    issues.extend(f"{label} raw {leak}" for leak in check_no_leak(raw_wire, forbid))
     require(isinstance(frame, dict) and set(frame) == {"jsonrpc", "id", "result"}, "mcp frame")
     ok, body = unpack_tool_result(frame["result"])
-    return raw_wire, ok, body
+    issues.extend(f"{label} {leak}" for leak in check_no_leak(key(body), forbid))
+    return ok, body
 
 
 def _run_probe(
@@ -575,16 +631,12 @@ def _run_probe(
     clean_runner=clean_call,
 ):
     try:
-        frame, raw_wire = session.call(tool, args)
-        require(isinstance(raw_wire, str), "raw wire")
-        # Scan full raw MCP response (including any metadata/headers) before validating envelope.
-        for leak in check_no_leak(raw_wire, forbid):
-            issues.append(f"warm {label} raw {leak}")
-        require(isinstance(frame, dict) and set(frame) == {"jsonrpc", "id", "result"}, "mcp frame")
-        warm_ok, warm_reply = unpack_tool_result(frame["result"])
-        clean_ok, clean_reply, clean_err = clean_runner(binary, root, env, reader, tool, args)
+        warm_ok, warm_reply = _checked_session_call(session, tool, args, forbid, issues, "warm " + label)
+        clean_ok, clean_reply, clean_err_bytes = clean_runner(binary, root, env, reader, tool, args)
+        require(isinstance(clean_err_bytes, bytes), "clean stderr bytes")
+        clean_err_text = clean_err_bytes.decode("utf-8", errors="replace")
         answers["warm " + label] = (warm_ok, key(warm_reply))
-        answers["clean " + label] = (clean_ok, key(clean_reply), clean_err)
+        answers["clean " + label] = (clean_ok, key(clean_reply), clean_err_bytes)
         for side, ok, reply in (("warm", warm_ok, warm_reply), ("clean", clean_ok, clean_reply)):
             if expect_ok:
                 require(ok, f"{side} call failed")
@@ -592,9 +644,9 @@ def _run_probe(
                 require(not ok, f"{side} expected error")
             for problem in judge(reply):
                 issues.append(f"{side} {label} {problem}")
-            for leak in check_no_leak(key(reply), forbid):
-                issues.append(f"{side} {label} {leak}")
-        for leak in check_no_leak(clean_err, forbid):
+        for leak in check_no_leak(key(clean_reply), forbid):
+            issues.append(f"clean {label} {leak}")
+        for leak in check_no_leak(clean_err_text, forbid):
             issues.append(f"clean {label} stderr {leak}")
         if (warm_ok, key(warm_reply)) != (clean_ok, key(clean_reply)):
             issues.append(f"{label} warm reader differed from clean process")
@@ -614,9 +666,8 @@ def probe_step(
     title_probe=None,
     title_expected=(),
     clean_runner=clean_call,
-    include_paths=True,
-    include_vaults=True,
     denied_first=False,
+    only=None,
 ):
     """Run forward, reverse, denied and title probes on a warm session vs a clean process.
 
@@ -625,152 +676,51 @@ def probe_step(
     """
     issues = []
     answers = {}
-    vis_forbid = forbidden_tokens(
-        hidden_notes,
-        case.notes,
-        include_paths=include_paths,
-        include_vaults=include_vaults,
-    )
 
-    probes = []
-    denied_probes = []
-    for idx, note in enumerate(hidden_notes):
-        tag = f"hidden#{idx}"
-        read_args = {"note": note.path, "vault": note.vault, "verbosity": "detailed"}
-        denied_probes.append(
-            (
-                f"{tag} denied read",
-                "read",
-                read_args,
-                False,
-                lambda r: (check_not_found(r), [])[1],
-                forbidden_tokens(
-                    hidden_notes,
-                    case.notes,
-                    request_args=read_args,
-                    include_paths=include_paths,
-                    include_vaults=include_vaults,
-                ),
-            )
-        )
-        for direction in ("out", "in"):
-            link_args = {
-                "note": note.path,
-                "vault": note.vault,
-                "direction": direction,
-                "depth": 1,
-                "verbosity": "detailed",
-            }
-            denied_probes.append(
-                (
-                    f"{tag} denied links {direction}",
-                    "links",
-                    link_args,
-                    False,
-                    lambda r: (check_not_found(r), [])[1],
-                    forbidden_tokens(
-                        hidden_notes,
-                        case.notes,
-                        request_args=link_args,
-                        include_paths=include_paths,
-                        include_vaults=include_vaults,
-                    ),
-                )
-            )
+    def probe(note, direction, label, args, ok, judge):
+        if only is not None and only != (note, direction):
+            return
+        tool = "links" if direction else "read"
+        forbid = forbidden_tokens(hidden_notes, case.notes, request_args=args)
+        _run_probe(session, binary, root, env, reader, label, tool, args, ok, judge,
+                   forbid, issues, answers, clean_runner)
 
-    visible_probes = []
-    for note in case.notes:
-        read_args = {"note": note.path, "vault": note.vault, "verbosity": "detailed"}
-        visible_probes.append(
-            (
-                f"{note.vault}/{note.path} read",
-                "read",
-                read_args,
-                True,
-                lambda r, n=note: _check_visible_reply(case, n, "read", None, r, visible_vaults),
-                vis_forbid,
-            )
-        )
-        for direction in ("out", "in"):
-            link_args = {
-                "note": note.path,
-                "vault": note.vault,
-                "direction": direction,
-                "depth": 1,
-                "verbosity": "detailed",
-            }
-            visible_probes.append(
-                (
-                    f"{note.vault}/{note.path} links {direction}",
-                    "links",
-                    link_args,
-                    True,
-                    lambda r, n=note, d=direction: _check_visible_reply(case, n, "links", d, r, visible_vaults),
-                    vis_forbid,
-                )
-            )
+    def denied(reply):
+        check_not_found(reply)
+        return []
 
-    title_probes = []
-    if title_probe is not None:
-        title_vaults = [title_probe["vault"]] if "vault" in title_probe else visible_vaults
-        if len(title_expected) == 1:
-            target = title_expected[0]
-            title_probes.append(
-                (
-                    "title read",
-                    "read",
-                    title_probe,
-                    True,
-                    lambda r, n=target, v=title_vaults: check_read(case, n, r, expected_vaults=v),
-                    vis_forbid,
-                )
-            )
-        elif len(title_expected) >= 2:
-            title_probes.append(
-                (
-                    "title read",
-                    "read",
-                    title_probe,
-                    False,
-                    lambda r, expected=title_expected: check_ambiguous(r, expected),
-                    vis_forbid,
-                )
-            )
-        else:
-            title_probes.append(
-                (
-                    "title read",
-                    "read",
-                    title_probe,
-                    False,
-                    lambda r: (check_not_found(r), [])[1],
-                    vis_forbid,
-                )
-            )
+    def notes(group, visible):
+        for index, note in enumerate(group):
+            tag = f"{note.vault}/{note.path}" if visible else f"hidden#{index} denied"
+            args = dict(note=note.path, vault=note.vault, verbosity="detailed")
+            probe(note, None, tag + " read", args, visible,
+                  (lambda r: check_read(case, note, r)) if visible else denied)
+            for direction in ("out", "in"):
+                def links(reply):
+                    return check_links(case, note, reply, visible_vaults, direction=direction)
+
+                probe(note, direction, f"{tag} links {direction}",
+                      dict(args, direction=direction, depth=1), visible, links if visible else denied)
 
     if denied_first:
-        probes = denied_probes + title_probes + visible_probes
-    else:
-        probes = visible_probes + denied_probes + title_probes
+        notes(hidden_notes, False)
+    notes(case.notes, True)
+    if not denied_first:
+        notes(hidden_notes, False)
 
-    for label, tool, args, expect_ok, judge, forbid in probes:
-        _run_probe(
-            session,
-            binary,
-            root,
-            env,
-            reader,
-            label,
-            tool,
-            args,
-            expect_ok,
-            judge,
-            forbid,
-            issues,
-            answers,
-            clean_runner=clean_runner,
-        )
+    if title_probe is not None:
+        title_vaults = [title_probe["vault"]] if "vault" in title_probe else visible_vaults
 
+        def title(reply):
+            if len(title_expected) == 1:
+                return check_read(case, title_expected[0], reply, expected_vaults=title_vaults)
+            if title_expected:
+                return check_ambiguous(reply, title_expected)
+            return denied(reply)
+
+        probe(None, None, "title read", title_probe, len(title_expected) == 1, title)
+    if only is not None and not answers and not issues:
+        raise Missing("first request not exercised")
     return issues, answers
 
 
@@ -786,441 +736,123 @@ def _ensure_unreadable(path):
     raise Missing("filesystem did not enforce chmod 000")
 
 
-def _close_quietly(session, allow_error):
+def _sequence(binary, root, env, steps, title, extra_queries, open_reader):
+    """Replay the initial and revoked queries on independently warmed readers.
+
+    The primary stays connected for the whole sequence. Each extra reader runs
+    exactly the same query before and after revocation, then closes while the
+    corresponding access policy is still in effect.
+    """
+    readers = []
+    issues = []
+    forbidden = {}
+
+    def finish(index):
+        session = readers.pop()
+        try:
+            tail = session.close()
+            issues.extend(f"reader#{index} shutdown {p}" for p in check_no_leak(tail, forbidden))
+        except (Missing, OSError, subprocess.TimeoutExpired) as exc:
+            issues.append(f"reader#{index} shutdown no usable result ({_reason(exc)})")
+
     try:
-        return session.close(allow_error=allow_error), None
-    except Missing as exc:
-        return "", exc
+        for step, (case, change, hidden, teams, expected) in enumerate(steps):
+            issues, answers = [], {}
+            change()
+            forbidden = forbidden_tokens(hidden, case.notes)
+            if step == 0:
+                for index in range(len(extra_queries) + 1):
+                    readers.append(open_reader(index))
+            for index, session in enumerate(readers):
+                query = extra_queries[index - 1] if index else None
+                problems, replies = probe_step(
+                    session, binary, root, env, "ali", case, ["org", "person/ali", *teams],
+                    hidden_notes=hidden, title_probe=title, title_expected=expected,
+                    denied_first=step > 0, only=query,
+                )
+                prefix = f"reader#{index} "
+                issues.extend(prefix + problem for problem in problems)
+                answers.update((prefix + label, value) for label, value in replies.items())
+                issues.extend(prefix + problem for problem in check_no_leak(session.drain_log(), forbidden))
+
+            if step == 1:
+                while len(readers) > 1:
+                    finish(len(readers) - 1)
+            if step == len(steps) - 1:
+                finish(0)
+            yield case.name, (issues, answers)
+    finally:
+        while readers:
+            finish(len(readers) - 1)
+
+
+def _reason(exc):
+    # OS and subprocess errors may contain command arguments or local paths.
+    return str(exc) if isinstance(exc, Missing) else type(exc).__name__
 
 
 def warm_fs_samples(binary, stale=False, settle=SETTLE_SECONDS):
-    """Keep warm stdio readers connected across chmod hide, replacement and restore.
-
-    Four independent settled stdio sessions are warmed before revocation so that
-    each of (revoked note read, pointing note read, pointing note outgoing links,
-    title lookup) is exercised as the very first request after `a/hours.md`
-    disappears.
-    """
-    visible_vaults = ["org", "person/ali", TEAM]
-    title_probe = {"note": "Hours", "vault": "org", "verbosity": "detailed"}
+    """Keep stdio open while removing, replacing and restoring a readable target."""
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder).resolve()
-        root = base / "root"
-        home = base / "home"
+        root, home = base / "root", base / "home"
         root.mkdir()
         home.mkdir()
         env = isolated_env(home)
-        write_config(root, ali_teams=("shed",))
+        write_config(root)
         write_notes(root, (ALPHA, MID, OMEGA, WARM_EDIT))
-        alpha_path = root / "vaults/org" / ALPHA.path
-        omega_path = root / "vaults/org" / OMEGA.path
-        setup_error = None
-        shutdown_errors = []
-        stderrs = []
-        sessions = []
-        try:
-            try:
-                _ensure_unreadable(omega_path)
-                sync_root(binary, root, env)
-                if settle > 0:
-                    time.sleep(settle)
-                # Primary session plus three single-transition sessions for distinct first requests.
-                for _ in range(4):
-                    sessions.append(StdioSession(binary, root, env, "ali"))
-                # Warm the three extra sessions on the initial visible target too.
-                alpha_read = {"note": ALPHA.path, "vault": "org", "verbosity": "detailed"}
-                edit_out = {
-                    "note": WARM_EDIT.path,
-                    "vault": "org",
-                    "direction": "out",
-                    "depth": 1,
-                    "verbosity": "detailed",
-                }
-                for extra in sessions[1:]:
-                    _, ok_a, rep_a = _unpack_session_call(extra, "read", alpha_read)
-                    require(ok_a and not check_read(WARM_FS_INITIAL, ALPHA, rep_a), "warm extra alpha")
-                    _, ok_e, rep_e = _unpack_session_call(extra, "links", edit_out)
-                    require(
-                        ok_e and not check_links(WARM_FS_INITIAL, WARM_EDIT, rep_e, visible_vaults, direction="out"),
-                        "warm extra edit",
-                    )
-            except Missing as exc:
-                setup_error = exc
-            if setup_error is None:
-                primary = sessions[0]
-                vanished_case = (
-                    replace(WARM_FS_VANISHED, edges=(("edit", "alpha_old"),)) if stale else WARM_FS_VANISHED
-                )
-                unwinding = False
-                try:
-                    # Step 1: initial
-                    issues, answers = probe_step(
-                        primary,
-                        binary,
-                        root,
-                        env,
-                        "ali",
-                        WARM_FS_INITIAL,
-                        visible_vaults,
-                        hidden_notes=(OMEGA,),
-                        title_probe=title_probe,
-                        title_expected=(ALPHA, MID),
-                    )
-                    log_forbid = forbidden_tokens((OMEGA,), WARM_FS_INITIAL.notes)
-                    for leak in check_no_leak(primary.stderr_text(), log_forbid):
-                        issues.append(f"warm stderr {leak}")
-                    yield WARM_FS_INITIAL.name, (issues, answers)
-
-                    # Step 2: revoke a/hours.md — test four distinct first requests on four warm sessions.
-                    _ensure_unreadable(alpha_path)
-                    issues, answers = probe_step(
-                        primary,
-                        binary,
-                        root,
-                        env,
-                        "ali",
-                        vanished_case,
-                        visible_vaults,
-                        hidden_notes=(ALPHA, OMEGA),
-                        title_probe=title_probe,
-                        title_expected=(MID,),
-                        denied_first=True,
-                    )
-                    vis_forbid = forbidden_tokens((ALPHA, OMEGA), vanished_case.notes)
-                    first_checks = [
-                        (
-                            sessions[1],
-                            "first pointing read",
-                            "read",
-                            {"note": WARM_EDIT.path, "vault": "org", "verbosity": "detailed"},
-                            True,
-                            lambda r: check_read(vanished_case, WARM_EDIT, r),
-                        ),
-                        (
-                            sessions[2],
-                            "first pointing links out",
-                            "links",
-                            {
-                                "note": WARM_EDIT.path,
-                                "vault": "org",
-                                "direction": "out",
-                                "depth": 1,
-                                "verbosity": "detailed",
-                            },
-                            True,
-                            lambda r: check_links(vanished_case, WARM_EDIT, r, visible_vaults, direction="out"),
-                        ),
-                        (
-                            sessions[3],
-                            "first title read",
-                            "read",
-                            title_probe,
-                            True,
-                            lambda r: check_read(vanished_case, MID, r, expected_vaults=["org"]),
-                        ),
-                    ]
-                    for sess, label, tool, args, expect_ok, judge in first_checks:
-                        _run_probe(
-                            sess,
-                            binary,
-                            root,
-                            env,
-                            "ali",
-                            label,
-                            tool,
-                            args,
-                            expect_ok,
-                            judge,
-                            vis_forbid,
-                            issues,
-                            answers,
-                        )
-                    for idx, sess in enumerate(sessions):
-                        for leak in check_no_leak(sess.stderr_text(), vis_forbid):
-                            issues.append(f"warm#{idx} stderr {leak}")
-                    yield WARM_FS_VANISHED.name, (issues, answers)
-
-                    # Step 3: reveal z/hours.md replacement
-                    os.chmod(omega_path, 0o600)
-                    issues, answers = probe_step(
-                        primary,
-                        binary,
-                        root,
-                        env,
-                        "ali",
-                        WARM_FS_REPLACED,
-                        visible_vaults,
-                        hidden_notes=(ALPHA,),
-                        title_probe=title_probe,
-                        title_expected=(MID, OMEGA),
-                        denied_first=True,
-                    )
-                    log_forbid = forbidden_tokens((ALPHA,), WARM_FS_REPLACED.notes)
-                    for leak in check_no_leak(primary.stderr_text(), log_forbid):
-                        issues.append(f"warm stderr {leak}")
-                    yield WARM_FS_REPLACED.name, (issues, answers)
-
-                    # Step 4: restore a/hours.md
-                    os.chmod(alpha_path, 0o600)
-                    issues, answers = probe_step(
-                        primary,
-                        binary,
-                        root,
-                        env,
-                        "ali",
-                        WARM_FS_RESTORED,
-                        visible_vaults,
-                        hidden_notes=(),
-                        title_probe=title_probe,
-                        title_expected=(ALPHA, MID, OMEGA),
-                    )
-                    yield WARM_FS_RESTORED.name, (issues, answers)
-                except BaseException:
-                    unwinding = True
-                    raise
-                finally:
-                    for sess in sessions:
-                        text, err = _close_quietly(sess, allow_error=unwinding)
-                        stderrs.append(text)
-                        if err is not None:
-                            shutdown_errors.append(err)
-            else:
-                for sess in sessions:
-                    _close_quietly(sess, allow_error=True)
-        finally:
-            for path in (alpha_path, omega_path):
-                if path.exists():
-                    try:
-                        os.chmod(path, 0o600)
-                    except OSError:
-                        pass
-        if setup_error is not None:
-            yield "warm_fs", ([f"warm_fs no usable result ({setup_error})"], {})
-            return
-        if shutdown_errors:
-            yield "warm_fs_shutdown", (
-                [f"warm stdio shutdown no usable result ({err})" for err in shutdown_errors],
-                {},
-            )
-        else:
-            forbid = forbidden_tokens((ALPHA, OMEGA), ())
-            leaks = [
-                f"warm#{idx} stderr {leak}"
-                for idx, text in enumerate(stderrs)
-                for leak in check_no_leak(text, forbid)
-            ]
-            if leaks:
-                yield "warm_fs_shutdown", (leaks, {})
+        alpha = root / "vaults/org" / ALPHA.path
+        omega = root / "vaults/org" / OMEGA.path
+        vanished = WARM_FS_VANISHED
+        if stale:
+            vanished = replace(vanished, edges=(("edit", "alpha_old"),))
+        # Each row gives the expected graph, mutation, hidden files, reachable
+        # teams and the path-ordered title candidates.
+        steps = (
+            (WARM_FS_INITIAL, lambda: None, (OMEGA,), (TEAM,), (ALPHA, MID)),
+            (vanished, lambda: _ensure_unreadable(alpha), (ALPHA, OMEGA), (TEAM,), (MID,)),
+            (WARM_FS_REPLACED, lambda: omega.chmod(0o600), (ALPHA,), (TEAM,), (MID, OMEGA)),
+            (WARM_FS_RESTORED, lambda: alpha.chmod(0o600), (), (TEAM,), (ALPHA, MID, OMEGA)),
+        )
+        _ensure_unreadable(omega)
+        sync_root(binary, root, env)
+        time.sleep(settle)
+        yield from _sequence(
+            binary, root, env, steps, dict(note="Hours", vault="org", verbosity="detailed"),
+            ((WARM_EDIT, None), (WARM_EDIT, "out"), (None, None)),
+            lambda _: StdioSession(binary, root, env, "ali"),
+        )
 
 
 def warm_http_samples(binary, settle=SETTLE_SECONDS):
-    """Keep warm HTTP MCP sessions connected across exograph.toml team access changes.
-
-    Three independent `Mcp-Session-Id` sessions are warmed before `team/shed` is
-    revoked so that revoked note read, revoked incoming links, and cross-vault
-    title lookup are each exercised as the very first request after revocation.
-    """
-    title_probe = {"note": "Hours", "verbosity": "detailed"}
+    """Use a separate HTTP server for each ordering of the first revoked request."""
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder).resolve()
-        root = base / "root"
-        home = base / "home"
+        root, home = base / "root", base / "home"
         root.mkdir()
         home.mkdir()
         env = isolated_env(home)
-        write_config(root, ali_teams=("shed",))
-        write_notes(root, (ORG_HOURS, ORG_EDIT, SHED_HOURS, SHED_EDIT, BARN_HOURS, BARN_EDIT))
-        setup_error = None
-        shutdown_error = None
-        log_text = ""
-        server = None
-        sessions = []
-        try:
-            sync_root(binary, root, env)
-            if settle > 0:
-                time.sleep(settle)
-            server = HttpServer(binary, root, env, "ali")
-            for _ in range(3):
-                sessions.append(HttpSession(server))
-            require(len({s.session_id for s in sessions}) == 3, "distinct http session ids")
-            shed_read = {"note": SHED_HOURS.path, "vault": TEAM, "verbosity": "detailed"}
-            for extra in sessions[1:]:
-                _, ok_s, rep_s = _unpack_session_call(extra, "read", shed_read)
-                require(ok_s and not check_read(HTTP_INITIAL, SHED_HOURS, rep_s), "warm extra shed")
-        except Missing as exc:
-            setup_error = exc
-        if setup_error is None:
-            primary = sessions[0]
-            initial_sid = primary.session_id
-            unwinding = False
-            try:
-                # Step 1: shed visible, barn hidden
-                issues, answers = probe_step(
-                    primary,
-                    binary,
-                    root,
-                    env,
-                    "ali",
-                    HTTP_INITIAL,
-                    ["org", "person/ali", TEAM],
-                    hidden_notes=(BARN_HOURS, BARN_EDIT),
-                    title_probe=title_probe,
-                    title_expected=(ORG_HOURS, SHED_HOURS),
-                    include_paths=False,
-                    include_vaults=True,
-                )
-                log_forbid = forbidden_tokens(
-                    (BARN_HOURS, BARN_EDIT), HTTP_INITIAL.notes, include_paths=False, include_vaults=True
-                )
-                for leak in check_no_leak(server.log_text(), log_forbid):
-                    issues.append(f"http log {leak}")
-                yield HTTP_INITIAL.name, (issues, answers)
+        write_config(root)
+        shed = (SHED_HOURS, SHED_EDIT)
+        barn = (BARN_HOURS, BARN_EDIT)
+        write_notes(root, (ORG_HOURS, ORG_EDIT, *shed, *barn))
+        steps = (
+            (HTTP_INITIAL, lambda: None, barn, (TEAM,), (ORG_HOURS, SHED_HOURS)),
+            (HTTP_REVOKED, lambda: write_config(root, ()), shed + barn, (), (ORG_HOURS,)),
+            (HTTP_REPLACED, lambda: write_config(root, ("barn",)), shed, (BARN,), (ORG_HOURS, BARN_HOURS)),
+            (HTTP_RESTORED, lambda: write_config(root, ("shed",)), barn, (TEAM,), (ORG_HOURS, SHED_HOURS)),
+        )
+        sync_root(binary, root, env)
+        time.sleep(settle)
+        token = HttpServer.issue_token(binary, root, env, "ali")
 
-                # Step 2: revoke shed — three distinct first requests on three warm HTTP sessions.
-                write_config(root, ali_teams=())
-                hidden_revoked = (SHED_HOURS, SHED_EDIT, BARN_HOURS, BARN_EDIT)
-                issues, answers = probe_step(
-                    primary,
-                    binary,
-                    root,
-                    env,
-                    "ali",
-                    HTTP_REVOKED,
-                    ["org", "person/ali"],
-                    hidden_notes=hidden_revoked,
-                    title_probe=title_probe,
-                    title_expected=(ORG_HOURS,),
-                    include_paths=False,
-                    include_vaults=True,
-                    denied_first=True,
-                )
-                shed_in_args = {
-                    "note": SHED_HOURS.path,
-                    "vault": TEAM,
-                    "direction": "in",
-                    "depth": 1,
-                    "verbosity": "detailed",
-                }
-                _run_probe(
-                    sessions[1],
-                    binary,
-                    root,
-                    env,
-                    "ali",
-                    "first hidden#0 denied links in",
-                    "links",
-                    shed_in_args,
-                    False,
-                    lambda r: (check_not_found(r), [])[1],
-                    forbidden_tokens(
-                        hidden_revoked,
-                        HTTP_REVOKED.notes,
-                        request_args=shed_in_args,
-                        include_paths=False,
-                        include_vaults=True,
-                    ),
-                    issues,
-                    answers,
-                )
-                _run_probe(
-                    sessions[2],
-                    binary,
-                    root,
-                    env,
-                    "ali",
-                    "first title read",
-                    "read",
-                    title_probe,
-                    True,
-                    lambda r: check_read(HTTP_REVOKED, ORG_HOURS, r, expected_vaults=["org", "person/ali"]),
-                    forbidden_tokens(
-                        hidden_revoked, HTTP_REVOKED.notes, include_paths=False, include_vaults=True
-                    ),
-                    issues,
-                    answers,
-                )
-                log_forbid = forbidden_tokens(
-                    hidden_revoked, HTTP_REVOKED.notes, include_paths=False, include_vaults=True
-                )
-                for leak in check_no_leak(server.log_text(), log_forbid):
-                    issues.append(f"http log {leak}")
-                yield HTTP_REVOKED.name, (issues, answers)
+        def open_reader(index):
+            return HttpSession(HttpServer(binary, root, env, token, log_name=f"http-server-{index}.log"))
 
-                # Step 3: grant barn replacement on the same primary Mcp-Session-Id
-                write_config(root, ali_teams=("barn",))
-                issues, answers = probe_step(
-                    primary,
-                    binary,
-                    root,
-                    env,
-                    "ali",
-                    HTTP_REPLACED,
-                    ["org", "person/ali", BARN],
-                    hidden_notes=(SHED_HOURS, SHED_EDIT),
-                    title_probe=title_probe,
-                    title_expected=(ORG_HOURS, BARN_HOURS),
-                    include_paths=False,
-                    include_vaults=True,
-                    denied_first=True,
-                )
-                log_forbid = forbidden_tokens(
-                    (SHED_HOURS, SHED_EDIT), HTTP_REPLACED.notes, include_paths=False, include_vaults=True
-                )
-                for leak in check_no_leak(server.log_text(), log_forbid):
-                    issues.append(f"http log {leak}")
-                yield HTTP_REPLACED.name, (issues, answers)
-
-                # Step 4: restore shed, drop barn on the same primary Mcp-Session-Id
-                write_config(root, ali_teams=("shed",))
-                issues, answers = probe_step(
-                    primary,
-                    binary,
-                    root,
-                    env,
-                    "ali",
-                    HTTP_RESTORED,
-                    ["org", "person/ali", TEAM],
-                    hidden_notes=(BARN_HOURS, BARN_EDIT),
-                    title_probe=title_probe,
-                    title_expected=(ORG_HOURS, SHED_HOURS),
-                    include_paths=False,
-                    include_vaults=True,
-                    denied_first=True,
-                )
-                require(primary.session_id == initial_sid, "http session id changed")
-                log_forbid = forbidden_tokens(
-                    (BARN_HOURS, BARN_EDIT), HTTP_RESTORED.notes, include_paths=False, include_vaults=True
-                )
-                for leak in check_no_leak(server.log_text(), log_forbid):
-                    issues.append(f"http log {leak}")
-                yield HTTP_RESTORED.name, (issues, answers)
-            except BaseException:
-                unwinding = True
-                raise
-            finally:
-                for sess in sessions:
-                    sess.close()
-                log_text, shutdown_error = _close_quietly(server, allow_error=unwinding)
-        else:
-            for sess in sessions:
-                sess.close()
-            if server is not None:
-                _close_quietly(server, allow_error=True)
-        if setup_error is not None:
-            yield "warm_http", ([f"warm_http no usable result ({setup_error})"], {})
-            return
-        if shutdown_error is not None:
-            yield "warm_http_shutdown", ([f"warm http shutdown no usable result ({shutdown_error})"], {})
-        else:
-            forbid = forbidden_tokens(
-                (SHED_HOURS, SHED_EDIT, BARN_HOURS, BARN_EDIT),
-                (),
-                include_paths=False,
-                include_vaults=True,
-            )
-            leaks = check_no_leak(log_text, forbid)
-            if leaks:
-                yield "warm_http_shutdown", ([f"http log {leak}" for leak in leaks], {})
+        yield from _sequence(
+            binary, root, env, steps, dict(note="Hours", verbosity="detailed"),
+            ((SHED_HOURS, "in"), (None, None)), open_reader,
+        )
 
 
 def stdio_boundary_sample(binary):
@@ -1242,20 +874,29 @@ def stdio_boundary_sample(binary):
             failed = False
             try:
                 args = {"note": SHED_HOURS.path, "vault": TEAM, "verbosity": "detailed"}
-                _, ok, reply = _unpack_session_call(before, "read", args)
+                ok, reply = _checked_session_call(before, "read", args, {}, issues, "before")
                 require(ok, "initial stdio shed read failed")
                 issues.extend(f"before {p}" for p in check_read(HTTP_INITIAL, SHED_HOURS, reply))
                 answers["before hidden#0 read"] = (ok, key(reply))
 
                 # Revoke team/shed in exograph.toml while stdio remains connected.
                 write_config(root, ali_teams=())
-                # A fresh process sees the revocation immediately.
-                clean_ok, clean_reply, clean_err = clean_call(binary, root, env, "ali", "read", args)
+                # A fresh process sees the revocation immediately and must not leak hidden content.
+                clean_forbid = forbidden_tokens(
+                    (SHED_HOURS, SHED_EDIT),
+                    HTTP_REVOKED.notes,
+                    request_args=args,
+                )
+                clean_ok, clean_reply, clean_err_bytes = clean_call(binary, root, env, "ali", "read", args)
                 require(not clean_ok, "clean post-revoke read expected error")
                 check_not_found(clean_reply)
-                answers["clean post-revoke hidden#0 read"] = (clean_ok, key(clean_reply), clean_err)
+                for leak in check_no_leak(key(clean_reply), clean_forbid):
+                    issues.append(f"clean post-revoke hidden#0 read {leak}")
+                for leak in check_no_leak(clean_err_bytes.decode("utf-8", errors="replace"), clean_forbid):
+                    issues.append(f"clean post-revoke hidden#0 stderr {leak}")
+                answers["clean post-revoke hidden#0 read"] = (clean_ok, key(clean_reply), clean_err_bytes)
                 # Pre-reconnect stdio retains its opening org/people config.
-                _, stale_ok, stale_reply = _unpack_session_call(before, "read", args)
+                stale_ok, stale_reply = _checked_session_call(before, "read", args, {}, issues, "pre-reconnect")
                 answers["pre-reconnect hidden#0 read"] = (stale_ok, key(stale_reply))
                 if not stale_ok:
                     issues.append("pre-reconnect stdio unexpectedly dropped startup team reach")
@@ -1272,6 +913,9 @@ def stdio_boundary_sample(binary):
             # After reconnecting stdio, the new session must match a clean process.
             after = StdioSession(binary, root, env, "ali")
             failed = False
+            after_forbid = forbidden_tokens(
+                (SHED_HOURS, SHED_EDIT), HTTP_REVOKED.notes
+            )
             try:
                 step_issues, step_answers = probe_step(
                     after,
@@ -1284,21 +928,18 @@ def stdio_boundary_sample(binary):
                     hidden_notes=(SHED_HOURS, SHED_EDIT),
                     title_probe=title_probe,
                     title_expected=(ORG_HOURS,),
-                    include_paths=False,
-                    include_vaults=True,
                     denied_first=True,
                 )
                 issues.extend(step_issues)
                 answers.update(step_answers)
+                for leak in check_no_leak(after.drain_log(), after_forbid):
+                    issues.append(f"reconnected stderr {leak}")
             except BaseException:
                 failed = True
                 raise
             finally:
-                stderr = after.close(allow_error=failed)
-            forbid = forbidden_tokens(
-                (SHED_HOURS, SHED_EDIT), HTTP_REVOKED.notes, include_paths=False, include_vaults=True
-            )
-            for leak in check_no_leak(stderr, forbid):
+                tail = after.close(allow_error=failed)
+            for leak in check_no_leak(tail, after_forbid):
                 issues.append(f"reconnected stderr {leak}")
         except Missing as exc:
             issues.append(f"stdio_boundary no usable result ({exc})")
@@ -1306,6 +947,12 @@ def stdio_boundary_sample(binary):
 
 
 def warm_samples(binary, stale=False, settle=SETTLE_SECONDS):
-    yield from warm_fs_samples(binary, stale=stale, settle=settle)
-    yield from warm_http_samples(binary, settle=settle)
-    yield from stdio_boundary_sample(binary)
+    for name, samples in (
+        ("warm_fs", warm_fs_samples(binary, stale=stale, settle=settle)),
+        ("warm_http", warm_http_samples(binary, settle=settle)),
+        ("stdio_boundary", stdio_boundary_sample(binary)),
+    ):
+        try:
+            yield from samples
+        except (Missing, OSError, subprocess.TimeoutExpired) as exc:
+            yield name, ([f"{name} no usable result ({_reason(exc)})"], {})

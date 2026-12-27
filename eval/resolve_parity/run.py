@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import replace
 from hashlib import sha256
+from itertools import chain
 import json
 from pathlib import Path
 import subprocess
@@ -99,7 +100,7 @@ def run(label, binary, wrong, stale=False):
     observations = {}
     failures = 0
     resolved = binary.resolve()
-    all_samples = list(samples(resolved, wrong)) + list(warm_samples(resolved, stale=stale))
+    all_samples = chain(samples(resolved, wrong), warm_samples(resolved, stale=stale))
     for name, (issues, answers) in all_samples:
         observations[name] = answers
         failures += bool(issues)

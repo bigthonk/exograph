@@ -1,9 +1,14 @@
 """Offline counterexamples for the judge. No binary needed."""
 
 from dataclasses import replace
+import io
 import json
 from pathlib import Path
+import socket
 import subprocess
+import threading
+from types import SimpleNamespace
+import time
 import unittest
 from unittest.mock import patch
 
@@ -48,12 +53,15 @@ from checker import (
 )
 from run import READERS, call, samples
 from warm import (
+    HttpSession,
+    StdioSession,
     _ensure_unreadable,
     forbidden_tokens,
     probe_step,
     read_response_bounded,
     unpack_tool_result,
     validate_session_id,
+    verify_session_header,
 )
 
 
@@ -318,7 +326,13 @@ class Judge(unittest.TestCase):
                 {"error": {"code": "ambiguous", "candidates": [ORG_HOURS.loc()]}},
                 (ORG_HOURS, SHED_HOURS),
             )
-        check_not_found({"error": {"code": "not_found"}})
+        denial = {"code": "not_found", "message": "no such note"}
+        check_not_found({"error": denial})
+        for incomplete in ({"error": {"code": "not_found"}},
+                           {"error": denial, "edges": []},
+                           {"error": dict(denial, candidates=[SHED_HOURS.loc()])}):
+            with self.assertRaises(Missing):
+                check_not_found(incomplete)
         with self.assertRaises(Missing):
             check_not_found({"error": {"code": "ambiguous"}})
 
@@ -352,8 +366,6 @@ class Judge(unittest.TestCase):
             (SHED_HOURS, BARN_HOURS),
             HTTP_REVOKED.notes,
             request_args={"note": SHED_HOURS.path, "vault": TEAM},
-            include_paths=False,
-            include_vaults=True,
         )
         self.assertNotIn("note#0.vault", den_shed)
         self.assertIn("note#1.vault", den_shed)
@@ -467,7 +479,7 @@ class Judge(unittest.TestCase):
 
         def fake_clean(binary, root, env, reader, tool, args):
             ok, body = answer(False, tool, args)
-            return ok, body, ""
+            return ok, body, b""
 
         issues, answers = probe_step(
             FakeSession(),
@@ -518,8 +530,53 @@ class Judge(unittest.TestCase):
         self.assertIn("unexpected result keys", meta_joined)
         self.assertNotIn(ALPHA.lines[1].claim, meta_joined)
 
-        # Clean stderr is retained in differential observations so stderr drift is caught.
+        # Clean stderr is retained as raw bytes so non-UTF-8 byte drift (e.g. \xff vs \xfe) is caught.
         self.assertEqual(len(answers["clean org/changes.md read"]), 3)
+        self.assertIsInstance(answers["clean org/changes.md read"][2], bytes)
+        _, answers_ff = probe_step(
+            FakeSession(),
+            None,
+            Path("."),
+            {},
+            "ali",
+            WARM_FS_VANISHED,
+            READERS["ali"],
+            clean_runner=lambda *a: (*answer(False, a[4], a[5]), b"\xff"),
+        )
+        _, answers_fe = probe_step(
+            FakeSession(),
+            None,
+            Path("."),
+            {},
+            "ali",
+            WARM_FS_VANISHED,
+            READERS["ali"],
+            clean_runner=lambda *a: (*answer(False, a[4], a[5]), b"\xfe"),
+        )
+        self.assertNotEqual(answers_ff["clean org/changes.md read"], answers_fe["clean org/changes.md read"])
+
+    def test_stdio_notification_is_checked_before_matching_frame(self):
+        class DummyProc:
+            def __init__(self, lines):
+                self.stdin = io.BytesIO()
+                self.stdout = io.BytesIO(b"".join(lines))
+
+            def kill(self):
+                pass
+
+        notif = json.dumps({
+            "jsonrpc": "2.0", "method": "notifications/message",
+            "params": {"text": ALPHA.lines[1].claim},
+        }).encode().replace(b"Alpha", b"\\u0041lpha") + b"\n"
+        resp = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}).encode() + b"\n"
+        sess = object.__new__(StdioSession)
+        sess.proc = DummyProc([notif, resp])
+        sess._next_id = 1
+        frame, raw_wire = sess.call("read", {"note": MID.path, "vault": "org"})
+        self.assertEqual(frame["id"], 1)
+        self.assertIn(ALPHA.lines[1].claim, raw_wire)
+        forbid = forbidden_tokens((ALPHA,), WARM_FS_VANISHED.notes)
+        self.assertTrue(check_no_leak(raw_wire, forbid))
 
     def test_missing_data_vs_negative_result(self):
         with self.assertRaises(Missing):
@@ -546,23 +603,96 @@ class Judge(unittest.TestCase):
                     "_meta": {"x": 1},
                 }
             )
-        # Empty or whitespace HTTP session ids must be refused.
-        for bad_headers in ({}, {"mcp-session-id": ""}, {"mcp-session-id": "   "}, {"mcp-session-id": "a b"}):
+
+    def test_http_session_id_and_repeated_headers(self):
+        for bad_headers in (
+            [],
+            [("Mcp-Session-Id", "")],
+            [("Mcp-Session-Id", "   ")],
+            [("Mcp-Session-Id", "a b")],
+            [("Mcp-Session-Id", "\x00")],
+            [("Mcp-Session-Id", "abc"), ("Mcp-Session-Id", "def")],
+        ):
             with self.assertRaises(Missing):
                 validate_session_id(bad_headers)
-        self.assertEqual(validate_session_id({"mcp-session-id": "abc-123"}), "abc-123")
+        self.assertEqual(validate_session_id([("Mcp-Session-Id", "abc-123")]), "abc-123")
+        # Conflicting or empty echoed Mcp-Session-Id on subsequent calls must be refused.
+        verify_session_header([("Mcp-Session-Id", "abc-123")], "abc-123")
+        verify_session_header([], "abc-123")
+        for conflict in ([("Mcp-Session-Id", "other")], [("Mcp-Session-Id", "")]):
+            with self.assertRaises(Missing):
+                verify_session_header(conflict, "abc-123")
 
-        # Trickling HTTP response past overall deadline must raise Missing.
-        class SlowResp:
-            def read(self, _n):
+        # Repeated HTTP headers must all survive leak scanning.
+        repeated = [("X-Debug", SHED_HOURS.lines[1].claim), ("X-Debug", "safe")]
+        forbid_shed = forbidden_tokens((SHED_HOURS,), HTTP_REVOKED.notes)
+        self.assertTrue(check_no_leak(json.dumps(repeated), forbid_shed))
+
+
+    def test_http_deadline_survives_connection_close(self):
+        # Even after http.client detaches a socket, a response can keep it
+        # alive. Keep writing often enough to defeat an inactivity timeout.
+        client, peer = socket.socketpair()
+        session = object.__new__(HttpSession)
+        session.server = SimpleNamespace(address="localhost", token="disposable")
+
+        def trickle():
+            with peer:
+                try:
+                    peer.recv(8192)
+                    peer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                    for _ in range(100):
+                        peer.sendall(b": heartbeat\n\n")
+                        time.sleep(0.01)
+                except OSError:
+                    pass
+
+        worker = threading.Thread(target=trickle)
+        worker.start()
+        try:
+            with client, patch("http.client.HTTPConnection.connect", lambda conn: setattr(conn, "sock", client)):
+                with self.assertRaisesRegex(Missing, "http timeout"):
+                    session._exchange("POST", {}, timeout=0.1)
+        finally:
+            worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+
+    def test_trickling_deadline(self):
+        class TricklingResp:
+            def read1(self, _n):
+                time.sleep(0.025)
                 return b": heartbeat\n\n"
 
-        class DummyConn:
-            sock = None
-
         with self.assertRaises(Missing):
-            read_response_bounded(SlowResp(), DummyConn(), deadline=0.0)
+            read_response_bounded(TricklingResp(), deadline=time.monotonic() + 0.04)
 
+    def test_first_queries_are_primed_before_revocation(self):
+        for initial, revoked, before, after, query in (
+            (WARM_FS_INITIAL, WARM_FS_VANISHED, (OMEGA,), (ALPHA, OMEGA), (WARM_EDIT, None)),
+            (WARM_FS_INITIAL, WARM_FS_VANISHED, (OMEGA,), (ALPHA, OMEGA), (WARM_EDIT, "out")),
+            (WARM_FS_INITIAL, WARM_FS_VANISHED, (OMEGA,), (ALPHA, OMEGA), (None, None)),
+            (HTTP_INITIAL, HTTP_REVOKED, (BARN_HOURS,), (SHED_HOURS, BARN_HOURS), (SHED_HOURS, "in")),
+            (HTTP_INITIAL, HTTP_REVOKED, (BARN_HOURS,), (SHED_HOURS, BARN_HOURS), (None, None)),
+        ):
+            calls = []
+
+            class Reader:
+                def call(self, tool, args):
+                    calls.append((tool, args))
+                    raise Missing("recorded")
+
+            reader = Reader()
+            for case, hidden in ((initial, before), (revoked, after)):
+                probe_step(reader, None, None, {}, "ali", case, READERS["ali"],
+                           hidden_notes=hidden, title_probe={"note": "Hours"},
+                           denied_first=case == revoked, only=query)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0], calls[1])
+            note, direction = query
+            self.assertEqual(calls[0][1]["note"], note.path if note else "Hours")
+            self.assertEqual(calls[0][1].get("direction"), direction)
+
+    def test_missing_session_and_unenforced_permissions(self):
         class BrokenSession:
             def call(self, tool, args):
                 raise Missing("timeout")
@@ -576,7 +706,7 @@ class Judge(unittest.TestCase):
             WARM_FS_VANISHED,
             READERS["ali"],
             hidden_notes=(ALPHA,),
-            clean_runner=lambda *a: (True, {}, ""),
+            clean_runner=lambda *a: (True, {}, b""),
         )
         self.assertTrue(issues)
         self.assertTrue(all("no usable result (timeout)" in item for item in issues))
@@ -587,7 +717,7 @@ class Judge(unittest.TestCase):
                 _ensure_unreadable(Path("nonexistent"))
 
         # Vault name leakage must still be caught when hidden vault is out of reach.
-        vis_forbid = forbidden_tokens((BARN_HOURS,), HTTP_INITIAL.notes, include_paths=False, include_vaults=True)
+        vis_forbid = forbidden_tokens((BARN_HOURS,), HTTP_INITIAL.notes)
         self.assertIn("note#0.vault", vis_forbid)
         leaks = check_no_leak(f"seen {BARN}", vis_forbid)
         self.assertTrue(leaks)

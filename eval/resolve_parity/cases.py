@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
+
 def config_for(ali_teams=("shed",)):
     teams = ", ".join(f'"{team}"' for team in ali_teams)
     team_line = f"teams = [{teams}]\n" if ali_teams else ""
