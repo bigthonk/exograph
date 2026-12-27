@@ -150,6 +150,8 @@ class CheckTest(unittest.TestCase):
             review(second, "unknown")
         with self.assertRaises(ValueError):
             review(None)
+        with self.assertRaises(ValueError):
+            check.approval_review(self.root, read, receipt, alex, as_of="2026-12-03")
         log.unlink()
         for policy in ("fixed-at-adoption", "current-member"):
             self.assertEqual(review(first, policy), (("hold", 0, 0), "hold"))
@@ -168,7 +170,7 @@ class CheckTest(unittest.TestCase):
                 policy=policy, action_date=day, membership={(alex, day): "member"}),
                 (("hold", 0, 0), "hold"))
 
-    def test_only_visible_verified_approvals_consult_membership(self):
+    def test_unavailable_decisions_do_not_consult_membership(self):
         day, alex = date(2026, 12, 3), "person:alex"
         roles = mock.Mock()
         roles.get.side_effect = AssertionError
@@ -185,6 +187,9 @@ class CheckTest(unittest.TestCase):
             read["truncated"] = True
             self.assertEqual(review(read), (("hold", 0, 0), "hold"))
             read["truncated"] = False
+            read["loc"]["note"] = "other.md"
+            self.assertEqual(review(read), (("hold", 0, 0), "hold"))
+            read["loc"]["note"] = "plan.md"
             read["loc"]["vault"] = "person:sam"
             self.assertEqual(review(read), (("hold", 0, 0), "hold"))
         read, receipt, _ = self.approval(statement="Deny the plan.")
@@ -202,6 +207,25 @@ class CheckTest(unittest.TestCase):
 
         self.assertEqual(review("any"), (("approved", 1, 0), "hold"))
         self.assertEqual(review("all"), (("hold", 1, 0), "revoked"))
+        roles[sam, day] = "revoked"  # no receipt, but this path is now closed too
+        self.assertEqual(review("any"), (("approved", 1, 0), "revoked"))
+        roles[alex, day] = "member"
+        self.assertEqual(review("all"), (("hold", 1, 0), "revoked"))
+        self.assertEqual(review("any"), (("approved", 1, 0), "permitted"))
+
+    def test_revocation_and_refusal_only_close_their_own_paths(self):
+        read, receipt, _ = self.approval(statement="Deny the plan.")
+        day, alex, sam = date(2026, 12, 3), "person:alex", "person:sam"
+        roles = {(alex, day): "revoked"}
+
+        def review():
+            return check.authority_review(
+                self.root, read, "plan", "any", (alex, sam), {alex: receipt},
+                policy="current-member", action_date=day, membership=roles)
+
+        self.assertEqual(review(), (("hold", 0, 1), "hold"))
+        roles[sam, day] = "revoked"
+        self.assertEqual(review(), (("hold", 0, 1), "revoked"))
 
     def test_only_a_verified_refusal_can_rule_out_a_path(self):
         read, receipt, _ = self.approval(statement="Deny the plan.")

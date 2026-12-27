@@ -315,7 +315,7 @@ def authority(root, reads, receipts, day):
                 policy=policy, action_date=day, membership=roles)
             expect(history, ("approved", count, 0), f"{name} {policy} attribution")
             expect(permission, expected, f"{name} {policy} permission")
-            results.append(f"AUTHORITY  {day} {action} ({name}) {policy}: "
+            results.append(f"AUTHORITY  {day} {action} ({name}) {policy}, both readers: "
                            f"{history[1]} verified, {permission}")
     return results
 
@@ -345,8 +345,8 @@ def project(binary, snapshot, work, head, receipts):
             expect(results, expected, f"{root.name} for {person}")
             if check_authority:
                 rows = authority(root, reads, receipts, day)
-                if person == "alice":
-                    print(*rows, sep="\n")
+        if check_authority:
+            print(*rows, sep="\n")
         return results
 
     for name, lost, expected in (("complete", (), complete),

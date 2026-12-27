@@ -135,10 +135,12 @@ Here `history` is `("approved", 2, 0)` and `permission` is `"permitted"`.
 Both policies require verified votes written by the end of that UTC day.
 The cutoff uses the credited write log. It cannot reconstruct an earlier
 version of a changed note. The named reviewers are assumed eligible at adoption.
-Only `current-member` checks their role again, and only for verified approvals.
-A verified refusal still closes its own path under either policy. Enough
-refusals give `denied`. If explicit revocations close the remaining paths,
-permission is `revoked` and the refusal count stays unchanged.
+Only `current-member` checks their role again, and only when the reader was
+served the full shared note. Membership alone cannot supply a missing vote.
+Explicit revocation closes a named reviewer's path even if their receipt is
+missing. A verified refusal closes its own path under either policy. Enough
+refusals give `denied`. If revocations close the remaining paths, permission
+is `revoked` and the refusal count stays unchanged.
 
 The role map is a trusted daily snapshot for one synthetic role. Omit entries
 the reader cannot see. An absent, differently dated or unrecognized status

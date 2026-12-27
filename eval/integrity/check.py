@@ -558,6 +558,11 @@ def finding(kind, vault, **facts):
     return dict(kind=kind, vault=vault, **facts, recover=RECOVER[kind])
 
 
+def _visible(read, note):
+    return (isinstance(read, dict) and not read.get("truncated", True)
+            and read["loc"]["vault"] == "org" and read["loc"]["note"] == note)
+
+
 def approval_review(root, read, receipt, approver, *, as_of=None):
     """Check one stated decision in org against its original single-line append receipt.
 
@@ -565,10 +570,10 @@ def approval_review(root, read, receipt, approver, *, as_of=None):
     requested UTC day. Never use a receipt to discover a note the caller wasn't
     served, or consult private vaults.
     """
+    if as_of is not None and type(as_of) is not datetime.date:
+        raise ValueError("expected a calendar date")
     note = receipt["note"]
-    if (not isinstance(read, dict) or read.get("truncated", True)
-            or receipt["vault"] != "org" or read["loc"]["vault"] != "org"
-            or read["loc"]["note"] != note):
+    if receipt["vault"] != "org" or not _visible(read, note):
         return None
     line_id = receipt["written"][0]["line_id"]
     matches = [line for line in read.get("lines", []) if line["loc"].get("line_id") == line_id]
@@ -629,8 +634,7 @@ def _votes(root, read, action, rule, reviewers, receipts, as_of=None):
     """
     if rule not in ("any", "all") or not reviewers or len(set(reviewers)) != len(reviewers):
         raise ValueError("expected any or all and distinct reviewers")
-    approvers = []
-    denials = 0
+    votes = {}
     for person in reviewers:
         receipt = receipts.get(person)
         if not receipt or receipt["note"] != f"{action}.md":
@@ -639,23 +643,28 @@ def _votes(root, read, action, rule, reviewers, receipts, as_of=None):
             continue
         statement = receipt["text"][0].rpartition(" #stated ")[0]
         if statement == f"- [decision] Approve the {action}.":
-            approvers.append(person)
+            votes[person] = "approved"
         elif statement == f"- [decision] Deny the {action}.":
-            denials += 1
+            votes[person] = "denied"
+    return votes
 
+
+def _tally(rule, reviewers, votes):
+    counts = Counter(votes.values())
     needed = 1 if rule == "any" else len(reviewers)
     outcome = "hold"
-    if len(approvers) >= needed:
+    if counts["approved"] >= needed:
         outcome = "approved"
-    elif len(reviewers) - denials < needed:
+    elif len(reviewers) - counts["denied"] < needed:
         outcome = "denied"
-    return (outcome, len(approvers), denials), approvers, needed
+    elif len(reviewers) - counts["denied"] - counts["revoked"] < needed:
+        outcome = "revoked"
+    return outcome, counts["approved"], counts["denied"]
 
 
 def decision_review(root, read, action, rule, reviewers, receipts):
-    """Return the outcome and counts of verified approvals and denials in the drill."""
-    history, _, _ = _votes(root, read, action, rule, reviewers, receipts)
-    return history
+    """Count only exact votes verified for this reader and return the outcome and counts."""
+    return _tally(rule, reviewers, _votes(root, read, action, rule, reviewers, receipts))
 
 
 def authority_review(root, read, action, rule, reviewers, receipts, *,
@@ -669,20 +678,21 @@ def authority_review(root, read, action, rule, reviewers, receipts, *,
         raise ValueError("expected fixed-at-adoption or current-member")
     if type(action_date) is not datetime.date:
         raise ValueError("expected a calendar date")
-    history, approvers, needed = _votes(root, read, action, rule, reviewers, receipts, action_date)
-    outcome, _, denials = history
-    if outcome == "denied":
-        return history, "denied"
-    if policy == "fixed-at-adoption":
-        return history, "permitted" if outcome == "approved" else "hold"
-
-    roles = [membership.get((person, action_date)) for person in approvers]
-    if roles.count("member") >= needed:
-        return history, "permitted"
-    # An unknown alternative still might suffice. Never count a revocation as a refusal.
-    if len(reviewers) - denials - roles.count("revoked") < needed:
-        return history, "revoked"
-    return history, "hold"
+    votes = _votes(root, read, action, rule, reviewers, receipts, action_date)
+    history = _tally(rule, reviewers, votes)
+    outcome = history[0]
+    if policy == "current-member" and _visible(read, f"{action}.md"):
+        # Revocation closes even a path with no receipt. Count each path once.
+        for person in reviewers:
+            if votes.get(person) == "denied":
+                continue
+            role = membership.get((person, action_date))
+            if role == "revoked":
+                votes[person] = "revoked"
+            elif role != "member":
+                votes.pop(person, None)
+        outcome, _, _ = _tally(rule, reviewers, votes)
+    return history, "permitted" if outcome == "approved" else outcome
 
 
 def check(root):
