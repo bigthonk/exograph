@@ -39,6 +39,45 @@ to explore other explanations.
 | `--line 12 --path ochre refunds` | The search was limited to another project. |
 | `--line 12 --search-vault person/ira refunds` | The search excluded the readable organization vault. |
 
+## Test a refinement
+
+Add `--refine` to the original command to try new wording after a miss or a
+partial word match. For example, with the same disposable root, run
+
+```sh
+python3 "$example/explain.py" --binary "$EXOGRAPH" --root "$root" \
+  --as agent:quill --for person:ira --vault org --note cobalt/rules.md \
+  --line 12 --mode literal --limit 1 --refine "Photo-proof?"
+```
+
+The literal query misses. `Photo proof` finds the line at rank 2 on page 2
+among several hits. `Photo proof is mandatory` finds it alone at rank 1.
+Copy the `search` object from a `Tested` row into your client's search
+arguments under the same identity. Only the query changes. The script keeps
+the same server, delegation chain, mode, scope, page size, vault, path and
+date. It never writes a vocabulary entry.
+
+* `hit` requires the exact vault, note, checksum and line span. Titles and
+  similar lines occupy ranks. `ambiguous` means the search has multiple hits,
+  including any on later pages. It says nothing about which decision holds.
+  `partial_match` flags the server's fallback even if the target is present.
+* `miss` means search ended without that line. For example, try
+  `--line 14 --mode literal --as-of 2026-10-12 --refine "Dune-permits?"`.
+  Another project still has a match for `Dune permits`. Neither retry
+  recovers the expired line.
+* `unknown` means the retry reached its page limit with results still to
+  check. Both `miss` and `unknown` have a null rank. `page` is the last
+  page checked and `hits_seen` counts hits through that page.
+
+The script joins up to eight runs of letters, digits and underscores from
+the original query with spaces. It then tries up to four opening words from
+the readable line, skipping a simple category and effective date. It considers
+only the first 240 characters of each input and skips empty, identical and
+repeated queries. This can split names or miss useful wording. Each of the two
+retries gets at most two pages. Including ten original pages and two reads,
+the ceiling is 16 MCP tool calls. **Only opt in if the line's wording may
+appear in local search activity**, even when filters exclude the reference.
+
 ## Use an existing memory
 
 Skip the setup and sync. Use your own indexed local root, trusted local
@@ -49,7 +88,9 @@ by the root operator, with no hosted authentication.
 
 * From the expected hit's `loc`, copy `vault`, `note` and a one-based line number.
   Use the exact vault-relative path. Titles and line IDs alone won't work.
-  Verify the quoted text (first 240 characters) in case the line moved.
+  Pass `--checksum` with the original `loc.checksum` to reject a changed
+  note before searching. Otherwise the current line is the target. Verify
+  the quoted text (first 240 characters) in case the line moved.
 * Reproduce a notes-only search with `--mode words` (default) or `literal`.
   Match the original `--limit` (default 20), optional `--path` (plain file or
   directory), `--search-vault` (one vault or pattern) and `--as-of YYYY-MM-DD`.
@@ -72,8 +113,8 @@ hit got its rank. The comparison checks whitespace-separated terms or the
 literal phrase as case-folded substrings of the raw line, including metadata.
 Search can handle punctuation differently and match words across a note.
 Missing terms are clues. The example infers no synonyms, abbreviations or
-renames. For an undated search that missed or fell back, it may suggest the
-first two words from the line after a category marker. This narrows search
+renames. Without `--refine`, an undated miss or fallback may produce a manual
+suggestion using two words after a category marker. This narrows search
 to the referenced vault and path, even if the original scope excluded them.
 It never runs the suggestion or guarantees a hit.
 
@@ -83,7 +124,8 @@ the future. The example shows the server's replacement references without
 following them. Use [current answer](../current-answer/) for a dated review.
 
 Use a stable root. The script checks the target checksum on hits in the same
-note, checks the vault list across pages and repeats the read before printing.
+note, checks the vault list across pages and retries and repeats the read
+after all searches. A revision mismatch or changed read withholds the report.
 Separate calls have no common snapshot. It calls only `read` and `search`
 through [the stdio client](../../eval/mcp.py). It saves no evidence or report.
 Normal `serve` indexing and [activity recording](../../docs/decisions/2026-12-21-live-activity-events.md)
