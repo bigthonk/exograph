@@ -28,8 +28,8 @@ def cut(value):
     return False
 
 
-def records(body, args, today):
-    """Pair each current observation with its own line in the complete team read."""
+def checked_lines(body, args):
+    """Pair each observation, including history, with its line in the complete read."""
     loc = body["loc"]
     if (mcp.check("read", args, True, body) or body["truncated"] or cut(body)
             or body["vaults"] != [args["vault"]] or loc["vault"] != args["vault"]
@@ -55,13 +55,26 @@ def records(body, args, today):
         if not raw.startswith(f"- [{obs['category']}] ") or ident != digest(raw[2:])[:12]:
             raise ValueError
         seen.add(ident)
-        if first in replaced or obs.get("superseded_by"):
+        yield obs, raw, first in replaced or bool(obs.get("superseded_by"))
+
+
+def records(body, args, today):
+    """Review current observations only."""
+    for obs, raw, replaced in checked_lines(body, args):
+        if replaced:
             if date.fromisoformat(obs["valid"]["to"]) > today:
                 raise ValueError
             continue
         if date.fromisoformat(obs["valid"]["from"]) > today or "to" in obs["valid"]:
             raise ValueError
         yield obs, raw
+
+
+def work_owner(obs, raw):
+    owner = re.match(r"- \[" + obs["category"] + r"\] Owner (" + PERSON + r") \S.* #stated ", raw)
+    if not owner or obs["provenance"] != "stated":
+        raise ValueError
+    return owner[1]
 
 
 def statement(obs, raw, caller):
@@ -95,10 +108,7 @@ def review(session, vault, note, caller, departing, allowed):
         for obs, raw in records(body, args, date.today()):
             kind, ident = obs["category"], obs["loc"]["line_id"]
             if kind in WORK:
-                owner = re.match(r"- \[" + kind + r"\] Owner (" + PERSON + r") \S.* #stated ", raw)
-                if not owner or obs["provenance"] != "stated":
-                    raise ValueError
-                if owner[1] != departing:
+                if work_owner(obs, raw) != departing:
                     continue
                 item = items[ident] = {"kind": kind, "line_id": ident}
                 if ident not in allowed:
