@@ -1,4 +1,4 @@
-"""Protocol controls for the fixed vocabulary of this fixture only."""
+"""One-turn controls for fixed and seeded Kestrel sentence forms."""
 
 import json
 import sys

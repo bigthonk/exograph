@@ -128,7 +128,8 @@ def run(binary, command, seeds=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="exograph")
-    parser.add_argument("--seed", type=int, action="append", help="repeat for more variants")
+    parser.add_argument("--seed", type=int, action="append",
+                        help="repeat before --candidate for more variants")
     parser.add_argument("--candidate", nargs=argparse.REMAINDER, metavar="COMMAND")
     args = parser.parse_args()
     if args.candidate == []:

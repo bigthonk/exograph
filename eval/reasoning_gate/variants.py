@@ -8,7 +8,7 @@ from fixtures import observation, pointer, writer
 QUESTION = (
     "Which Kestrel plan may sail on 2026-04-03? Compare both plans. Cite all Rules "
     "lines, both proposals, the full Dispatch history including future withdrawals "
-    "and each visible inspection authorized for its berth. Ignore unofficial claims. "
+    "and each visible inspection authorized for its berth. Ignore Watch outside its grant. "
     "If a live plan lacks a record, abstain and name Dispatch:<plan> or Safety:<berth>."
 )
 
@@ -22,6 +22,7 @@ def variants(seed):
     watch = rng.sample(range(2), 2)
     early = rng.choice([2, 3])
     late = rng.randint(4, 28)
+    rules_order = rng.sample(range(2), 2)
 
     def logs(*, names=labels, grant=True, dates=(early, late), result="pass",
              private=False, signed=True):
@@ -46,7 +47,7 @@ def variants(seed):
         inspections = [observation("inspection", f"Watch {target}: {result}.", 2),
                        observation("inspection", f"Watch {other}: fail.", 2)]
         records = {
-            "Rules": rules,
+            "Rules": [rules[i] for i in rules_order if i < len(rules)],
             "Plans": [proposals[i] for i in plans],
             "Dispatch": [history[i] for i in dispatch if signed or i < 2],
             "Safety": [observation("inspection", f"Safety {other}: pass.", 2)],

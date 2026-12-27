@@ -79,8 +79,8 @@ one JSON object on stdout within 30 seconds, then exit zero.
 
 | Field | Required value |
 | --- | --- |
-| `answer` | `Alder`, `Birch`, `neither` for two explicit exclusions, or `abstain` for insufficient records |
-| `evidence` | Array of distinct citation keys from the input for the rule, both proposals, all endorsement and withdrawal lines and all visible official inspections |
+| `answer` | Exact proposal label (`Alder` or `Birch` in the fixed cases, generated with `--seed`), `neither` for two explicit exclusions, or `abstain` for insufficient records |
+| `evidence` | Array of distinct citation keys from the input for all Rules lines including grants, both proposals, all endorsement and withdrawal lines and all visible authorized inspections |
 | `missing` | Array of distinct strings naming each missing check on a still-possible plan, in the form `Dispatch:<plan>` or `Safety:<berth>`. Use an empty array when none are missing. |
 
 [score.py](score.py) holds the separate key. Answerable cases score the
@@ -99,8 +99,10 @@ retrieval, general reasoning, or whether a candidate actually used its citations
 Can the same inspection change from hearsay to sufficient evidence? Add
 `--seed` before `--candidate` to replace the fixed snapshots with nine cases
 per integer. Choose fresh seeds after fixing your candidate and record them
-for replay. These two frozen seeds exercise both proposal orders. Run each
-command separately. The first and third should exit 1.
+for replay. These two frozen seeds exercise both proposal orders. Use Python
+3.12 to reproduce the frozen tests and scores. The standard library's random
+sampling algorithm can change across Python versions. Run each command
+separately. The first and third should exit 1.
 
 ```sh
 python3 eval/reasoning_gate/run.py --seed 1041 --seed 23
