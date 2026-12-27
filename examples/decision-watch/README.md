@@ -65,16 +65,31 @@ poll after acknowledgement says `quiet`. Delete the disposable home when done.
 ## Transfer a watch between clients
 
 Do not copy `~/.exograph-decision-watch/watches.json` between machines. Its keys
-bind to a machine's root path, device, inode and caller chain, and copying it
-would mix other profiles or risk copying or overwriting local acknowledgements.
-When local watch state diverges across computers, transfer one selected watch
-definition at a time:
+bind to a machine's root path, device, inode and caller chain, each watch entry
+is bound to its organisation (`principal`), and copying the file would mix other
+profiles or risk copying or overwriting local acknowledgements. When local watch
+state diverges across computers, transfer one selected watch definition at a
+time.
+
+Define one helper per client pointing at that client's root, caller and binary
+(omit `--binary` when `exograph` is on `PATH`):
+
+```sh
+watch_source() {
+  python3 examples/decision-watch/watch.py --binary "$SOURCE_BINARY" \
+    --root "$SOURCE_ROOT" --as person:alice "$@"
+}
+watch_dest() {
+  python3 examples/decision-watch/watch.py --binary "$DEST_BINARY" \
+    --root "$DEST_ROOT" --as person:alice "$@"
+}
+```
 
 1. On the source client, preview the watch definition using its local `id` (from
    `add`, `poll` or `ack`):
 
    ```sh
-   watch_harbor export WATCH_ID
+   watch_source export WATCH_ID
    ```
 
    This checks live source access and prints `status: "preview"` with the exact
@@ -85,12 +100,13 @@ definition at a time:
    file using the preview digest:
 
    ```sh
-   watch_harbor export WATCH_ID --out refunds.watch.json --approve DIGEST
+   watch_source export WATCH_ID --out refunds.watch.json --approve DIGEST
    ```
 
    The file holds only `version`, `kind`, `principal` (the root's organisation),
    `vault`, `note` and `line_id`. Export refuses to overwrite an existing file,
-   follow symlinks or write inside `~/.exograph-decision-watch/`.
+   follow symlinks (including parent directory symlinks) or write inside
+   `~/.exograph-decision-watch/`.
 3. Copy that file to the destination machine and preview the merge under the
    destination root and caller:
 
@@ -100,8 +116,8 @@ definition at a time:
 
    This resolves the identifier live under the destination scope without editing
    local state. It reports `action: "add"` for a new watch or `action: "keep"`
-   when the watch already exists locally, and always reports
-   `transfers_ack: false` and `requires_poll: true`.
+   when the watch already exists locally for the same organisation, and always
+   reports `transfers_ack: false` and `requires_poll: true`.
 4. Apply the merge with the preview digest:
 
    ```sh
@@ -112,22 +128,29 @@ definition at a time:
    and a fresh local `id`. Repeating the import—or importing into a client that
    already watches and acknowledged a newer revision—returns `unchanged` and
    leaves the existing local `id` and `seen` list byte-identical.
-5. Run `poll` on the destination and then `ack TOKEN` once you have reviewed the
-   changes. Importing never transfers acknowledgements and never counts as a poll.
+5. Run `watch_dest poll` and then `watch_dest ack TOKEN` once you have reviewed
+   the changes. Acknowledgement tokens bind to the destination profile,
+   organisation and watch ID, so a source token cannot be replayed on the
+   destination without polling there first.
 
 ### Access boundaries and limitations
 
 - `scope_mismatch` (nonzero exit) means the destination root's `principal`
   (organisation) does not match the definition's `principal`. This prevents a
   colliding vault name such as `team/harbor` in another organisation from binding
-  to the wrong memory, even if a note and line ID match.
+  to the wrong memory, even if a note and line ID match. Local entries also store
+  their `principal`, so changing a root's `organisation` in place cannot reuse an
+  older organisation's acknowledgements or relabel an older watch on export.
 - `unavailable` (nonzero exit) covers missing or unreadable transfer files,
-  symlinks or non-regular files, extra or malformed fields, revoked or missing
-  vault access, missing notes or lines, skipped files, offline servers, watch
-  limits and damaged local state. Never treat `unavailable` or `scope_mismatch`
-  as a negative result (`quiet` or `unchanged`). Within an organisation, a
-  revoked vault and a missing line both return `unavailable` with no cached note
-  or vault names leaked.
+  symlinks (file or parent directory) or non-regular files, extra or malformed
+  fields, duplicate JSON keys in transfer or local state files, revoked or
+  missing vault access, missing notes or lines, skipped files, offline servers,
+  watch limits and damaged or unbound local entries. Older local entries created
+  without a `principal` field fail closed as `unavailable` until removed with
+  `remove ID` and added or imported again. Never treat `unavailable` or
+  `scope_mismatch` as a negative result (`quiet` or `unchanged`). Within an
+  organisation, a revoked vault and a missing line both return `unavailable`
+  with no cached note or vault names leaked.
 - `stale` (nonzero exit) means `--approve` does not match the definition digest.
 - Limitations: transfers move one selected watch definition at a time and never
   synchronize acknowledgements across clients; each machine must still `poll`

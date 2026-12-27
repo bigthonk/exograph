@@ -101,9 +101,65 @@ def make_definition(principal, key):
     })
 
 
+def split_transfer_path(path_arg):
+    require(isinstance(path_arg, str) and bool(path_arg)
+            and not path_arg.endswith("/") and "\x00" not in path_arg)
+    parent_str, sep, name = path_arg.rpartition("/")
+    require(name not in ("", ".", ".."))
+    if not sep:
+        parent = Path(".")
+    elif parent_str == "":
+        parent = Path("/")
+    else:
+        parent = Path(parent_str)
+    return parent, name
+
+
+def open_no_symlink_dir(path):
+    parts = path.parts
+    if path.is_absolute():
+        fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+        parts = parts[1:]
+    else:
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            if part == ".":
+                continue
+            require(part != "")
+            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def inside_dir(dir_fd, target_info):
+    cur = os.dup(dir_fd)
+    try:
+        while True:
+            info = os.fstat(cur)
+            if (info.st_dev, info.st_ino) == (target_info.st_dev, target_info.st_ino):
+                return True
+            nxt = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=cur)
+            nxt_info = os.fstat(nxt)
+            os.close(cur)
+            cur = nxt
+            if (nxt_info.st_dev, nxt_info.st_ino) == (info.st_dev, info.st_ino):
+                return False
+    finally:
+        os.close(cur)
+
+
 def read_transfer(path_arg):
-    require(isinstance(path_arg, str) and bool(path_arg))
-    fd = os.open(path_arg, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    parent, name = split_transfer_path(path_arg)
+    dir_fd = open_no_symlink_dir(parent)
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode))
@@ -118,25 +174,39 @@ def read_transfer(path_arg):
 
 
 def write_transfer(path_arg, definition, state_dir):
-    require(isinstance(path_arg, str) and bool(path_arg) and not path_arg.endswith("/"))
-    path = Path(path_arg)
-    parent = path.parent.resolve(strict=True)
-    resolved_state = state_dir.resolve(strict=True)
-    require(not os.path.samefile(parent, resolved_state) and resolved_state not in parent.parents)
+    parent, name = split_transfer_path(path_arg)
     payload = (json.dumps(definition, sort_keys=True, indent=2) + "\n").encode("utf-8")
     require(len(payload) <= MAX_TRANSFER)
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    state_fd = os.open(state_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with os.fdopen(fd, "wb") as f:
-            fd = None
-            f.write(payload)
-            f.flush()
-            os.fsync(f.fileno())
-    except BaseException:
-        if fd is not None:
-            os.close(fd)
-        path.unlink(missing_ok=True)
-        raise
+        state_info = os.fstat(state_fd)
+    finally:
+        os.close(state_fd)
+    dir_fd = open_no_symlink_dir(parent)
+    try:
+        require(not inside_dir(dir_fd, state_info))
+        fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
+        created = None
+        try:
+            created = os.fstat(fd)
+            with os.fdopen(fd, "wb") as f:
+                fd = None
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+        except BaseException:
+            if fd is not None:
+                os.close(fd)
+            if created is not None:
+                try:
+                    current = os.lstat(name, dir_fd=dir_fd)
+                    if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):
+                        os.unlink(name, dir_fd=dir_fd)
+                except OSError:
+                    pass
+            raise
+    finally:
+        os.close(dir_fd)
 
 
 def server_status(client):
@@ -162,12 +232,14 @@ def server_scope(client):
     return principal, vaults
 
 
-def find_watch(watches, ref_str):
+def find_watch(watches, principal, ref_str):
     require(isinstance(watches, dict))
     matches = []
     for ident, entry in watches.items():
-        require(isinstance(ident, str) and isinstance(entry, dict) and isinstance(entry.get("ref"), str))
-        if entry["ref"] == ref_str:
+        require(isinstance(ident, str) and isinstance(entry, dict)
+                and isinstance(entry.get("ref"), str)
+                and valid_text(entry.get("principal"), 256))
+        if entry["principal"] == principal and entry["ref"] == ref_str:
             matches.append((ident, entry))
     require(len(matches) <= 1)
     return matches[0] if matches else (None, None)
@@ -282,22 +354,27 @@ def describe(kind, key, target, lines):
             "excerpt": words[:157] + "..." if len(words) > 160 else words}
 
 
-def poll(client, watch_id, watch):
+def poll(client, watch_id, watch, profile=""):
+    require(isinstance(watch, dict) and isinstance(watch.get("ref"), str))
     key = parse(watch["ref"])
-    seen = watch["seen"]
-    require(isinstance(seen, list) and all(isinstance(value, str) for value in seen))
-    require(key[0] in readable_vaults(client))
+    expected_principal = watch.get("principal")
+    seen = watch.get("seen")
+    require(valid_text(expected_principal, 256)
+            and isinstance(seen, list) and all(isinstance(value, str) for value in seen))
+    principal, vaults = server_scope(client)
+    require(principal == expected_principal and key[0] in vaults)
     changes = snapshot(client, key)
     # MCP has no snapshot transaction. Check the graph again before showing or accepting it.
     require(snapshot(client, key) == changes)
-    require(key[0] in readable_vaults(client))
+    principal_after, vaults_after = server_scope(client)
+    require(principal_after == expected_principal and key[0] in vaults_after)
     current = {digest([item["kind"], item["ref"], item["target"]]): item for item in changes}
     # The workflow is append-only. A vanished link may be missing from the index.
     require(set(seen) <= current.keys())
     diff = [item for fingerprint, item in current.items() if fingerprint not in seen]
     result = {"id": watch_id, "ref": watch["ref"], "status": "quiet"}
     if diff:
-        token = watch_id + "." + digest([seen, changes])
+        token = watch_id + "." + digest([profile, expected_principal, watch_id, seen, changes])
         result.update(status="changed" if seen else "initial", changes=diff, ack=token)
     return result, sorted(current)
 
@@ -317,7 +394,7 @@ def local_state():
             with path.open("rb") as f:
                 data = f.read(MAX_STATE + 1)
             require(len(data) <= MAX_STATE)
-            state = json.loads(data)
+            state = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
         except FileNotFoundError:
             state = {}
         original = digest(state)
@@ -354,14 +431,12 @@ def run(args, state):
         require(isinstance(state, dict) and isinstance(watches, dict)
                 and (args.out is None) == (args.approve is None))
         entry = watches[args.id]
-        require(isinstance(entry, dict) and isinstance(entry.get("ref"), str))
+        require(isinstance(entry, dict) and isinstance(entry.get("ref"), str)
+                and valid_text(entry.get("principal"), 256))
         key = parse(entry["ref"])
+        principal = entry["principal"]
         with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
-            principal, vaults = server_scope(client)
-            require(key[0] in vaults)
-            poll(client, args.id, entry)
-            principal_after, vaults_after = server_scope(client)
-            require(principal == principal_after and key[0] in vaults_after)
+            poll(client, args.id, entry, profile=profile)
         definition = make_definition(principal, key)
         token = digest(definition)
         if args.out is None:
@@ -379,15 +454,16 @@ def run(args, state):
             return {"status": "stale"}
         key = (definition["vault"], definition["note"], definition["line_id"])
         ref_str = ref(key)
-        existing_id, existing_entry = find_watch(watches, ref_str)
+        existing_id, existing_entry = find_watch(watches, definition["principal"], ref_str)
         check_id = existing_id if existing_id is not None else "import"
-        check_entry = existing_entry if existing_entry is not None else {"ref": ref_str, "seen": []}
+        check_entry = (existing_entry if existing_entry is not None
+                       else {"principal": definition["principal"], "ref": ref_str, "seen": []})
         with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
             principal, vaults = server_scope(client)
             if principal != definition["principal"]:
                 return {"status": "scope_mismatch"}
             require(key[0] in vaults)
-            poll(client, check_id, check_entry)
+            poll(client, check_id, check_entry, profile=profile)
             principal_after, vaults_after = server_scope(client)
             if principal_after != definition["principal"]:
                 return {"status": "scope_mismatch"}
@@ -404,7 +480,9 @@ def run(args, state):
         ident = secrets.token_hex(8)
         while ident in watches:
             ident = secrets.token_hex(8)
-        state.setdefault(profile, {})[ident] = {"ref": ref_str, "seen": []}
+        state.setdefault(profile, {})[ident] = {
+            "principal": definition["principal"], "ref": ref_str, "seen": [],
+        }
         return {"status": "imported", "id": ident, "ref": ref_str,
                 "digest": token, "transfers_ack": False, "requires_poll": True}
     if args.command == "poll" and not watches:
@@ -412,10 +490,15 @@ def run(args, state):
 
     with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
         if args.command == "add":
+            require(isinstance(state, dict) and all(isinstance(v, dict) for v in state.values()))
+            principal, _ = server_scope(client)
             ident = secrets.token_hex(8)
-            entry = {"ref": args.ref, "seen": []}
-            poll(client, ident, entry)
-            if any(entry["ref"] == args.ref for entry in watches.values()):
+            while ident in watches:
+                ident = secrets.token_hex(8)
+            entry = {"principal": principal, "ref": args.ref, "seen": []}
+            poll(client, ident, entry, profile=profile)
+            existing_id, _ = find_watch(watches, principal, args.ref)
+            if existing_id is not None:
                 return {"status": "duplicate"}
             require(sum(map(len, state.values())) < MAX_WATCHES)
             state.setdefault(profile, {})[ident] = entry
@@ -423,7 +506,7 @@ def run(args, state):
         if args.command == "ack":
             ident = args.token.partition(".")[0]
             entry = watches[ident]
-            item, current = poll(client, ident, entry)
+            item, current = poll(client, ident, entry, profile=profile)
             if item.get("ack") != args.token:
                 return {"status": "stale"}
             entry["seen"] = current
@@ -432,15 +515,18 @@ def run(args, state):
         items = []
         for ident, entry in watches.items():
             try:
-                item, _ = poll(client, ident, entry)
+                item, _ = poll(client, ident, entry, profile=profile)
             except (record.Stop, LookupError, TypeError, ValueError, AttributeError):
                 item = {"id": ident, "status": "unavailable"}
             items.append(item)
         # Access can change while later watches are being checked.
-        available = readable_vaults(client)
+        principal_end, available = server_scope(client)
         for i, item in enumerate(items):
-            if "ref" in item and parse(item["ref"])[0] not in available:
-                items[i] = {"id": item["id"], "status": "unavailable"}
+            if "ref" in item:
+                entry = watches.get(item["id"])
+                if (not isinstance(entry, dict) or entry.get("principal") != principal_end
+                        or parse(item["ref"])[0] not in available):
+                    items[i] = {"id": item["id"], "status": "unavailable"}
         incomplete = any(item["status"] == "unavailable" for item in items)
         return {"status": "unavailable" if incomplete else "ok", "watches": items}
 

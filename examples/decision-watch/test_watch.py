@@ -361,7 +361,8 @@ class Replay(unittest.TestCase):
         self.assertEqual(state_b.stat().st_mode & 0o777, 0o600)
         saved_after_first = state_b.read_bytes()
         entries_b, = json.loads(saved_after_first).values()
-        self.assertEqual(entries_b[first["id"]], {"ref": REFUNDS, "seen": []})
+        self.assertEqual(entries_b[first["id"]],
+                         {"principal": "harbor-works", "ref": REFUNDS, "seen": []})
 
         second = self.run_cli("import", transfer, "--approve", imp_preview["digest"], root=root_b, env=env_b)
         self.assertEqual(second["status"], "unchanged")
@@ -443,11 +444,74 @@ class Replay(unittest.TestCase):
             self.assertFalse(other_state.exists())
 
         # Even if the colliding organisation already watches that ref locally, scope mismatch still wins.
-        self.run_cli("add", REFUNDS, root=other_root, env=other_env)
+        other_id = self.run_cli("add", REFUNDS, root=other_root, env=other_env)["id"]
         before = other_state.read_bytes()
         res = self.run_cli("import", transfer, "--approve", digest, root=other_root, env=other_env, code=1)
         self.assertEqual(res, {"status": "scope_mismatch"})
         self.assertEqual(other_state.read_bytes(), before)
+
+        # Export an other-works definition, then change self.root's organisation in place to other-works.
+        other_digest = self.run_cli("export", other_id, root=other_root, env=other_env)["digest"]
+        other_transfer = self.home / "other.watch.json"
+        self.run_cli("export", other_id, "--out", other_transfer, "--approve", other_digest,
+                     root=other_root, env=other_env)
+        config = self.root / "exograph.toml"
+        config.write_text(config.read_text().replace('organisation = "harbor-works"',
+                                                     'organisation = "other-works"'))
+        shutil.rmtree(self.root / "index", ignore_errors=True)
+        self.sync()
+
+        # The old harbor-works watch cannot be exported under other-works or polled as quiet.
+        self.assertEqual(self.run_cli("export", source_id, code=1), {"status": "unavailable"})
+        self.assertEqual(self.poll(code=1), {"id": source_id, "status": "unavailable"})
+
+        # Importing other-works adds a fresh unacked watch instead of reusing harbor-works's acks.
+        in_place = self.run_cli("import", other_transfer, "--approve", other_digest)
+        self.assertEqual(in_place["status"], "imported")
+        self.assertNotEqual(in_place["id"], source_id)
+        items = self.run_cli("poll", code=1)["watches"]
+        by_id = {item["id"]: item for item in items}
+        self.assertEqual(by_id[source_id], {"id": source_id, "status": "unavailable"})
+        self.assertEqual(by_id[in_place["id"]]["status"], "initial")
+
+        # An unbound legacy entry (missing principal) fails closed on poll, export and import until removed.
+        data = json.loads(self.state.read_bytes())
+        watches, = data.values()
+        watches[source_id].pop("principal")
+        self.state.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("export", source_id, code=1), {"status": "unavailable"})
+        self.assertEqual(self.run_cli("import", other_transfer, "--approve", other_digest, code=1),
+                         {"status": "unavailable"})
+        self.assertEqual(self.run_cli("remove", source_id), {"status": "removed"})
+        self.assertEqual(self.poll()["id"], in_place["id"])
+
+    def test_transfer_source_ack_token_cannot_bypass_destination_poll(self):
+        source_id = self.run_cli("add", REFUNDS)["id"]
+        source_poll = self.poll()
+        source_token = source_poll["ack"]
+        source_hash = source_token.partition(".")[2]
+        digest = self.run_cli("export", source_id)["digest"]
+        transfer = self.home / "refunds.watch.json"
+        self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
+
+        _, root_b, env_b, state_b = self.make_client()
+        dest_id = self.run_cli("import", transfer, "--approve", digest, root=root_b, env=env_b)["id"]
+        before = state_b.read_bytes()
+
+        # Replaying the source token verbatim or with the destination watch ID prefix must fail.
+        self.assertEqual(self.run_cli("ack", source_token, root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+        forged = f"{dest_id}.{source_hash}"
+        self.assertEqual(self.run_cli("ack", forged, root=root_b, env=env_b, code=1),
+                         {"status": "stale"})
+        self.assertEqual(state_b.read_bytes(), before)
+
+        # A fresh destination poll yields a destination-bound token that succeeds.
+        dest_poll = self.poll(root=root_b, env=env_b)
+        self.assertNotEqual(dest_poll["ack"], forged)
+        self.assertEqual(self.run_cli("ack", dest_poll["ack"], root=root_b, env=env_b)["status"],
+                         "acknowledged")
+        self.assertEqual(self.poll(root=root_b, env=env_b)["status"], "quiet")
 
     def test_transfer_inaccessible_source_and_destination_fail_closed(self):
         source_id = self.start(REFUNDS)
@@ -534,7 +598,7 @@ class Replay(unittest.TestCase):
                                   text=True, capture_output=True, env=self.env, timeout=30)
             self.assertEqual(proc.returncode, 2)
 
-        # Export refuses symlinks and writing inside ~/.exograph-decision-watch/.
+        # Export refuses file symlinks, parent symlinks and writing inside ~/.exograph-decision-watch/.
         link_out = self.home / "link.watch.json"
         link_out.symlink_to(self.home / "target.watch.json")
         self.assertEqual(
@@ -542,6 +606,15 @@ class Replay(unittest.TestCase):
             {"status": "unavailable"},
         )
         self.assertFalse((self.home / "target.watch.json").exists())
+        real_dir = self.home / "real-drop"
+        real_dir.mkdir()
+        dir_link = self.home / "link-drop"
+        dir_link.symlink_to(real_dir)
+        self.assertEqual(
+            self.run_cli("export", source_id, "--out", dir_link / "out.json", "--approve", digest, code=1),
+            {"status": "unavailable"},
+        )
+        self.assertFalse((real_dir / "out.json").exists())
         inside_state = self.state.parent / "export.json"
         self.assertEqual(
             self.run_cli("export", source_id, "--out", inside_state, "--approve", digest, code=1),
@@ -549,16 +622,34 @@ class Replay(unittest.TestCase):
         )
         self.assertFalse(inside_state.exists())
 
+        # Redirecting the export parent directory during an fsync failure cannot unlink watches.json.
+        swap_dir = self.home / "swap-drop"
+        swap_dir.mkdir()
+        swap_path = swap_dir / "watches.json"
+        saved_state = self.state.read_bytes()
+
+        def fail_fsync(_fd):
+            shutil.move(str(swap_dir), str(self.home / "swap-moved"))
+            swap_dir.symlink_to(self.state.parent)
+            raise OSError("disk full")
+
+        with patch.object(watch.os, "fsync", side_effect=fail_fsync):
+            with self.assertRaises(OSError):
+                watch.write_transfer(str(swap_path), valid, self.state.parent)
+        self.assertEqual(self.state.read_bytes(), saved_state)
+        self.assertFalse((self.home / "swap-moved" / "watches.json").exists())
+
         transfer = self.home / "valid.watch.json"
         self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
 
-        # Import rejects symlinks, directories, FIFOs, oversized and malformed definitions.
+        # Import rejects file/parent symlinks, directories, FIFOs, oversized and malformed definitions.
         _, root_b, env_b, state_b = self.make_client()
         link_in = self.home / "in-link.json"
         link_in.symlink_to(transfer)
+        shutil.copy2(transfer, real_dir / "inside.json")
         fifo = self.home / "pipe.json"
         os.mkfifo(fifo)
-        for bad_path in (link_in, self.home, fifo):
+        for bad_path in (link_in, dir_link / "inside.json", self.home, fifo):
             self.assertEqual(self.run_cli("import", bad_path, root=root_b, env=env_b, code=1),
                              {"status": "unavailable"})
 
@@ -605,6 +696,22 @@ class Replay(unittest.TestCase):
             with watch.local_state() as state:
                 res = watch.run(args_same, state)
             self.assertEqual(res["status"], "unchanged")
+
+        # Duplicate JSON keys in local watches.json fail closed without discarding newer state.
+        profile_b, = json.loads(before_b).keys()
+        dup_id = next(iter(json.loads(before_b)[profile_b]))
+        dup_raw = (
+            '{"' + profile_b + '":{"' + dup_id + '":{"principal":"harbor-works","ref":"'
+            + REFUNDS + '","seen":["newer"]},'
+            + '"' + dup_id + '":{"principal":"harbor-works","ref":"'
+            + REFUNDS + '","seen":[]}}}'
+        ).encode("utf-8")
+        state_b.write_bytes(dup_raw)
+        self.assertEqual(self.run_cli("import", courier_file, "--approve", courier_digest,
+                                      root=root_b, env=env_b, code=1),
+                         {"status": "unavailable"})
+        self.assertEqual(state_b.read_bytes(), dup_raw)
+        state_b.write_bytes(before_b)
 
         # Damaged local entry without ref blocks import so duplicates cannot slip in.
         data = json.loads(state_b.read_bytes())
