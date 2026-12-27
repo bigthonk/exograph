@@ -103,8 +103,10 @@ with tempfile.TemporaryDirectory() as tmp:
         print(client.remember(draft)["outcome"])  # proposed
 ```
 
-`connection-only` stops project capture. Both `ask` and `private` require the
-exact private target. The manual replay still requires `asked=True` for an
+`connection-only` skips automated project lookup and capture. An explicitly
+requested manual lookup remains available through the ordinary workflow.
+Both `ask` and `private` require an explicit vault and note on the draft.
+The manual replay still requires `asked=True` for an
 approved draft. It never infers approval from a policy name. Keep the normal
 approval and evidence checks. A `Stop` means skip the operation. Only an empty
 answer with `complete=True` supports saying nothing was found in that vault.

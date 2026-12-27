@@ -421,11 +421,21 @@ class Works(unittest.TestCase):
                 c.whole("person/bob", self.item["note"])
             self.assertEqual([x["tool"] for x in c.log], ["status"])
             self.assertEqual(c.answer("nonexistent term"), {"lines": [], "complete": True})
+            call = c.server.call
             for vaults in ([], ["team/juniper"]):
-                empty = {"hits": [], "more": False, "vaults": vaults}
-                with mock.patch.object(c.server, "call", return_value=(True, empty, 0)):
-                    with self.assertRaisesRegex(replay.Stop, "unverified"):
+                def empty(tool, args):
+                    if tool == "search":
+                        return True, {"hits": [], "more": False, "vaults": vaults}, 0
+                    return call(tool, args)
+                with mock.patch.object(c.server, "call", empty):
+                    with self.assertRaisesRegex(replay.Stop, "lookup unverified"):
                         c.answer("Juniper")
+            status = copy.deepcopy(c.log[0]["body"])
+            status["server"]["write_vaults"] = []
+            with mock.patch.object(c.server, "call", return_value=(True, status, 0)) as probe:
+                with self.assertRaisesRegex(replay.Stop, "grants"):
+                    c.answer("Juniper")
+                probe.assert_called_once_with("status", {})
             with mock.patch.object(c.server, "call", return_value=(True, {"cut": True}, 0)):
                 with self.assertRaisesRegex(replay.Stop, "unverified"):
                     c.remember(self.item)
@@ -472,15 +482,16 @@ class Works(unittest.TestCase):
             with self.assertRaisesRegex(replay.Stop, "policy root"):
                 c.remember(dict(self.item, asked=False))
             self.assertNotIn("note_append", [x["tool"] for x in c.log])
-        os.unlink(link)
-        os.symlink(self.root, link)
-        with self.project_client(self.policy, launch=link) as c:
-            c.identify(ALICE)
+        for role in ("launch", "intended"):
             os.unlink(link)
-            os.symlink(self.decoy, link)
-            with self.assertRaisesRegex(replay.Stop, "launch root"):
-                c.remember(self.item)
-            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+            os.symlink(self.root, link)
+            with self.project_client(self.policy, **{role: link}) as c:
+                c.identify(ALICE)
+                os.unlink(link)
+                os.symlink(self.decoy, link)
+                with self.assertRaisesRegex(replay.Stop, role + " root"):
+                    c.remember(self.item)
+                self.assertNotIn("note_append", [x["tool"] for x in c.log])
         with self.project_client(self.policy) as c:
             c.identify(ALICE)
             call = c.server.call

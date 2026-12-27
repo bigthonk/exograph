@@ -204,14 +204,14 @@ class Client:
 
     def call(self, tool, **args):
         if self.project is not None and tool == "note_append":
-            self.check_capture(args)
+            self.check_project(args)
         elif self.project is not None and tool != "status":
-            self.project.check(self, self.scope)
             expected = [self.project.vault] if tool == "search" else self.project.vault
             if tool == "search":
                 args.setdefault("vault", expected)
             if tool not in ("search", "read") or args.get("vault") != expected:
                 raise Stop("outside the private project vault")
+            self.check_project()
         if not self.local:
             try:
                 ok, body, _ = self.server.call(tool, args)
@@ -264,14 +264,20 @@ class Client:
             raise Stop("cannot verify local identity and vaults")
         return {key: me[key] for key in fields}
 
-    def status(self):
+    def project_status(self):
         ok, status = self.call("status")
         if not ok or mcp.check("status", {}, True, status) or status.get("cut"):
             raise Stop("active caller and grants unverified")
         return status["server"]
 
     def identify(self, expected):
-        me = self.status()
+        if self.project is not None:
+            me = self.project_status()
+        else:
+            status = self.must("status")
+            if status.get("cut") or mcp.check("status", {}, True, status):
+                raise Stop("cannot verify original status")
+            me = status["server"]
         if me.get("chain") != expected or expected != self.chain:
             if self.project is not None:
                 raise Stop("active caller differs from expected launch")
@@ -282,12 +288,12 @@ class Client:
         self.scope = scope
         self.write_vaults = list(me["write_vaults"])
 
-    def check_capture(self, item):
-        """Repeat the check before a proposal and again at the actual append."""
+    def check_project(self, item=None):
+        """Repeat the check before a lookup, proposal or append."""
         self.project.check(self, self.scope)
-        if item.get("vault") != self.project.vault or item.get("note") != self.project.note:
+        if item is not None and (item.get("vault") != self.project.vault or item.get("note") != self.project.note):
             raise Stop("draft conflicts with the intended private vault or note")
-        if self.access(self.status()) != self.scope:
+        if self.access(self.project_status()) != self.scope:
             raise Stop("active caller or grants changed or unverified")
 
     def search(self, query, cursor=None, vault=None):
@@ -398,7 +404,7 @@ class Client:
     def remember(self, item):
         """What became of one line the session might leave behind, and where it is."""
         if self.project is not None:
-            self.check_capture(item)
+            self.check_project(item)
             if not isinstance(item.get("asked"), bool):
                 raise Stop("capture consent unverified")
         self.reads = READS
@@ -416,7 +422,7 @@ class Client:
                 return {"outcome": "no evidence"}
             if not item["asked"]:
                 if self.project is not None and line.get("sources"):
-                    self.check_capture(item)
+                    self.check_project(item)
                 return {"outcome": "proposed", "for": vault}
             if vault != private and not item.get("share"):
                 return {"outcome": "nobody said to share it"}
