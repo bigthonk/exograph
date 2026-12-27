@@ -1,0 +1,99 @@
+"""Check eligibility for one pinned proposal over a fresh loopback MCP session."""
+
+import ipaddress
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+
+# Allow isolated execution (-I). Import only from this trusted checkout.
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "hosted-smoke")]
+from evaluate import Hold, check_choice, digest, evaluate, load, names, require, valid_name
+from mcp_http import Client, Endpoint, Failure, TOKEN
+from smoke import IDENTITY, Parser
+
+
+def caller(port, organisation, vault):
+    token = os.environ.get("EXOGRAPH_TOKEN", "")
+    require(TOKEN.fullmatch(token), "missing_credential")
+    require(0 < port <= 65535 and valid_name(organisation), "invalid_target")
+    host = str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK))
+    client = Client("decision-policy", Endpoint(host, port, "/mcp", None), token, 5)
+    try:
+        client.initialize()
+        status = client.tool("status", {"verbosity": "detailed"})
+    finally:
+        if client.session:
+            client.close()
+
+    server, author = status["server"], status["author"]
+    require(all("cut" not in part for part in (status, server, author))
+            and "config_error" not in server and server["principal"] == organisation
+            and names(server["vaults"]) and vault in server["vaults"], "unavailable")
+    chain = server["chain"]
+    require(server["identity_trust"] == author["identity_trust"] == "credential"
+            and names(chain) and chain and chain == author["chain"]
+            and all(IDENTITY.fullmatch(name) for name in chain)
+            and all(name.startswith("agent:") for name in chain[1:])
+            and author["actor"] == chain[-1]
+            and server["agent"] == chain[-1].split(":")[1], "unverified_caller")
+    return author
+
+
+def verify(policy, case, decision, expected, port, organisation):
+    # No proposal, evidence or policy data goes to the server. Check access
+    # before reporting even a negative result about the case.
+    author = caller(port, organisation, policy["vault"])
+    route = evaluate(policy, case, None)
+    require(all(IDENTITY.fullmatch(name) and IDENTITY.fullmatch(row["owner"])
+                for name, row in policy["principals"].items()), "invalid_identity")
+    actor = route["reviewer"]
+    if author["actor"] != actor:
+        return dict(status="ineligible", reason="different_caller")
+
+    owner = policy["principals"][actor]["owner"]
+    owners = {actor: owner} if route["kind"] == "ai" else {}
+    # Support a direct caller or one agent acting for its person owner.
+    # Team ownership and longer chains need more information about control.
+    require(author["kind"] == route["kind"] and author["owners"] == owners
+            and (author["chain"] == [actor] or
+                 (owners and author["chain"] == [owner, actor])), "unverified_owner")
+
+    if route["status"] != "eligible":
+        return dict(status=route["status"], reason=route["reason"])
+    check_choice(route, decision)
+    require(digest(policy, case, decision) == expected, "changed_proposal")
+    if route["human_only"]:
+        return dict(status="human_required", reason="independent_human_proof_required")
+    return dict(status="eligible", identity_trust="credential", proposal=expected,
+                reason="verified_delegation" if owners else "verified_caller")
+
+
+def main():
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--trusted-policy", type=Path, required=True)
+    parser.add_argument("--case", type=Path, required=True)
+    parser.add_argument("--decision", type=Path, required=True)
+    parser.add_argument("--expected", required=True, help="independently pinned proposal digest")
+    parser.add_argument("--organisation", required=True)
+    parser.add_argument("--port", type=int, required=True, help="trusted loopback service port")
+    try:
+        args = parser.parse_args()
+    except Failure:
+        parser.print_usage(sys.stderr)
+        return 2
+    try:
+        result = verify(load(args.trusted_policy, "policy"), load(args.case, "case"),
+                        load(args.decision, "decision"), args.expected, args.port, args.organisation)
+    except Hold as exc:
+        result = dict(status="hold", reason=str(exc))
+    except (Failure, OSError, ValueError, KeyError, TypeError, RecursionError):
+        result = dict(status="hold", reason="unavailable")
+    print(json.dumps(result, sort_keys=True))
+    return int(result["status"] != "eligible")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

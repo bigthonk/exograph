@@ -51,11 +51,15 @@ class PolicyTest(unittest.TestCase):
 
     def test_cedar(self):
         result = self.run_case()
+        self.assertEqual(result["identity_trust"], "self_report")
         self.assertEqual(result["reviewer"], "agent:reader")
         self.assertEqual(result["shared_sources"],
                          {"sources/radio.md@m5": ["c81d4842b021", "f7af39c184b7"]})
         self.assertNotIn("decision", result)
         record = self.run_case(fixture("choice.json"), status="adopted")
+        self.assertEqual(record["identity_trust"], "self_report")
+        other = self.run_case(dict(fixture("choice.json"), option="13:00"), status="adopted")
+        self.assertNotEqual(record["proposal"], other["proposal"])
         self.assertEqual(record["case"], self.case)
         self.assertEqual(record["policy_version"], "ferries-1")
         self.assertEqual(record["decision"]["option"], "14:00")
