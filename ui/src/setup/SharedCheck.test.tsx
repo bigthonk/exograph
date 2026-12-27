@@ -65,6 +65,9 @@ async function begin() {
   expect(screen.queryByLabelText('Shared marker prompt')).toBeNull();
   await user.click(button('Prepare shared marker'));
   const task = prompt('Shared marker prompt');
+  expect(task).toContain('server.chain is person:alice then agent:codex');
+  expect(task).toContain(`both server.vaults and server.write_vaults include ${vault}`);
+  expect(task).toContain('Stop on any error');
   await user.click(button('Copy shared marker prompt'));
   expect(await navigator.clipboard.readText()).toBe(task);
   const args = JSON.parse(
@@ -117,6 +120,11 @@ it('withholds the reader task until this exact shared marker is indexed', async 
   answers.read = { ...note, text: 'Another decision' };
   await user.click(check);
   expect(await screen.findByText(/No matching shared marker/)).toBeVisible();
+  answers.read = { ...note, text: note.text.replace(/^# .+/, '# Other title') };
+  await user.click(check);
+  expect(await screen.findByText(/title differs from this test/)).toBeVisible();
+  expect(screen.queryByLabelText('Read-only prompt')).toBeNull();
+  expect(screen.queryByLabelText('Correction prompt')).toBeNull();
   answers.read = note;
   line.write_id = '';
   await user.click(check);
