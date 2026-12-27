@@ -66,12 +66,16 @@ def current(report):
     return dict(sorted(questions.items()))
 
 
+def run_id(option):
+    return json.dumps([option[k] for k in IDENTITY], sort_keys=True)
+
+
 def measurements(options, eligible):
     """Charge one price for a replay. A question can only interpret it one way."""
     groups = {}
     prices = {}
     for key, option in options.items():
-        identity = json.dumps([option[k] for k in IDENTITY], sort_keys=True)
+        identity = run_id(option)
         require(prices.setdefault(identity, option["cost"]) == option["cost"])
         group = groups.setdefault(identity, {})
         alias = group.setdefault(key[0], key)
@@ -154,12 +158,75 @@ def compare(report, allowed, budget):
                 eligible[key] = option
 
     groups = measurements(options, eligible)
+    # Bind even details omitted from the plan, without including out-of-scope rows.
+    snapshot = {key: allowed[key] for key in questions.values() if key in allowed}
+    snapshot_id = hashlib.sha256(json.dumps([budget, snapshot], sort_keys=True).encode()).hexdigest()
     return dict(status="incomplete" if incomplete else "complete", budget=budget,
+                snapshot_id=snapshot_id,
                 interpretation="Proposals only. No result or decision is implied.",
                 questions=questions, excluded=excluded,
                 rejected_overlaps=rejected_overlaps(eligible),
                 portfolio=choose(questions, eligible, groups, budget),
                 per_question=choose(questions, eligible, [[key] for key in eligible], budget))
+
+
+def selected(plan, questions, permissions):
+    """Resolve a plan's local names against its own permission snapshot."""
+    for measurement in plan["measurements"]:
+        readings = [[r["test"], r["option"]] for r in measurement["readings"]]
+        test, name = readings[0]
+        identity = run_id(permissions[questions[test]][name])
+        yield identity, dict(operation=measurement["operation"], cost=measurement["cost"],
+                             readings=readings)
+
+
+def explain(before, after, original, allowed):
+    questions = after["questions"]
+    previous = dict(selected(before["portfolio"], questions, original))
+    retained = [run for identity, run in selected(after["portfolio"], questions, allowed)
+                if identity in previous]
+    lost = sorted(set(before["portfolio"]["covered"]) - set(after["portfolio"]["covered"]))
+    removed = []
+    affected = set(lost)
+    for identity, run in previous.items():
+        for test, name in run["readings"]:
+            request = questions[test]
+            # An alias still permits this reading. A grant to another test does not.
+            if not any(run_id(option) == identity for option in allowed[request].values()):
+                removed.append(dict(test=test, option=name,
+                                    authorization=original[request][name]["authorization"]))
+                affected.add(test)
+
+    independent = {}
+    for test in sorted(affected):
+        independent[test] = [
+            dict(option=name, authorization=option["authorization"], cost=option["cost"],
+                 fits_alone=option["cost"] <= after["budget"])
+            for name, option in sorted(allowed[questions[test]].items())
+            if validate(option, TESTS[test].hypotheses) is None]
+    return dict(saved_cost=before["portfolio"]["cost"], saved_covered=before["portfolio"]["covered"],
+                snapshot_checked="snapshot_id" in before,
+                retained=retained, removed_permissions=removed, lost=lost, independent=independent)
+
+
+def replan(report, allowed, saved, original):
+    """Only compare complete snapshots of the same current requests."""
+    if report["coverage"] == "incomplete" or saved["status"] == "incomplete":
+        return dict(status="incomplete", reason="incomplete proposals or saved plan")
+    require(report["coverage"] == "complete" and saved["status"] == "complete")
+    if current(report) != saved["questions"]:
+        return dict(status="incomplete", reason="different request sets")
+    budget = count(saved["budget"])
+    before = compare(report, original, budget)
+    if before["status"] == "incomplete":
+        return dict(status="incomplete", reason="incomplete original permissions or predictions")
+    if "snapshot_id" not in saved:  # Reports from before --saved only record the selection.
+        del before["snapshot_id"]
+    require(before == saved)
+    after = compare(report, allowed, budget)
+    if after["status"] == "complete":
+        after["comparison"] = explain(before, after, original, allowed)
+    return after
 
 
 def read(stream):
@@ -168,17 +235,28 @@ def read(stream):
     return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
 
 
+def load(path):
+    with path.open("rb") as stream:
+        return read(stream)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--budget", type=int, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--budget", type=int)
+    mode.add_argument("--saved", nargs=2, type=Path, metavar=("PLAN", "ORIGINAL_ALLOWED"),
+                      help="compare with a saved report under its original budget")
     parser.add_argument("allowed", type=Path, help="permitted options by current request ID")
     args = parser.parse_args()
     try:
         report = read(sys.stdin.buffer)
-        with args.allowed.open("rb") as stream:
-            answer = compare(report, read(stream), args.budget)
+        allowed = load(args.allowed)
+        if args.saved:
+            answer = replan(report, allowed, load(args.saved[0]), load(args.saved[1]))
+        else:
+            answer = compare(report, allowed, args.budget)
     except (OSError, IndexError, KeyError, TypeError, ValueError, RecursionError):
-        parser.error("invalid or unavailable proposals, permissions or budget")
+        parser.error("invalid or unavailable proposals, permissions, budget or saved plan")
     print(json.dumps(answer, indent=2, sort_keys=True))
     return int(answer["status"] == "incomplete")
 

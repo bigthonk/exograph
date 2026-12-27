@@ -51,6 +51,68 @@ reserved, executed, adopted or written to memory.
    Review cost, feasibility, registration and approvals separately before
    scheduling anything. A shared replay needs its own approved procedure.
 
+## Check a saved plan after a permission change
+
+Keep the output of `--budget` together with the exact permissions file
+that produced it. Pass both to `--saved` in place of `--budget`. Supply
+the **current** permissions as the last argument and a fresh proposal
+report on stdin. Only use this comparison if the same reader can still
+inspect both snapshots. Never supply a historical file to a new audience.
+
+This public example holds the requests fixed, withdraws restart's grant
+and then restores it.
+
+```sh
+demo=$(mktemp -d)
+p=examples/exploration_portfolio
+sed -e 's/"per_topic": 1/"per_topic": 2/' -e 's/"minutes": 10/"minutes": 17/' examples/exploration/sample.json |
+  python3 -IB examples/exploration/explore.py > "$demo/requests.json"
+python3 -IB "$p/portfolio.py" --budget 5 "$p/eval/allowed.json" \
+  < "$demo/requests.json" > "$demo/plan.json"
+python3 -I -c '
+import json, sys
+permissions = json.load(sys.stdin)
+restart = next(key for key, options in permissions.items() if "persist" in options)
+permissions[restart] = {}
+json.dump(permissions, sys.stdout)
+' < "$p/eval/allowed.json" > "$demo/without.json"
+for current in "$demo/without.json" "$p/eval/allowed.json"; do
+  python3 -IB "$p/portfolio.py" --saved "$demo/plan.json" "$p/eval/allowed.json" \
+    "$current" < "$demo/requests.json"
+done
+```
+
+The first comparison keeps the index replay for rename and the storage
+replay for retry. Those cost five together. Restart loses coverage.
+Restore its grant and the same two runs cover all three questions again.
+
+- `comparison.saved_covered` and `saved_cost` summarize the original
+  portfolio. Compare them with `portfolio.covered`, `cost` and `remaining`
+  for the new optimum. `lost` lists previously covered questions now
+  outside that plan. A budget trade-off can displace another question.
+- `removed_permissions` cites the saved test, local option and grant
+  when that exact replay is no longer listed for that request under
+  any name. Look up the test in `questions` and the option in the original
+  file. A change of procedure or premises can also remove that match.
+  `retained` lists runs selected in both plans, each once at its current
+  price with its current `[test, option]` readings.
+- `independent` lists current distinguishing options for each question
+  that lost coverage or a selected permission. `fits_alone` checks one
+  option against the original ceiling. Consult `per_question` for a
+  joint budget with separate runs. No saved grant carries forward.
+
+The comparison replays the old selection and rejects a report it cannot
+reproduce. New reports include a `snapshot_id` checksum of the budget
+and current requests' permissions. This helps catch mixed-up files.
+It cannot authenticate either input. With older reports,
+`comparison.snapshot_checked` is false. Check the original pair yourself,
+as different grants can yield identical selections.
+
+If the request IDs change, start a new plan.
+Incomplete reports, permissions or predictions suppress the comparison
+(exit 1). Use an explicit `{}` for a request with no permissions.
+Omitting the request means its permissions are unknown.
+
 ## Specify each option
 
 Like the [single replay comparison](../common-assumptions/README.md#which-test-would-tell-the-causes-apart),
@@ -93,5 +155,5 @@ and topic caps govern discovery separately from this replay budget.
   provisional. No missing record, exclusion or empty plan refutes a
   hypothesis.
 - Exit 2 indicates invalid input, including conflicting prices, duplicate
-  JSON keys, more than 32 options across current requests or either
-  UTF-8 JSON input over 256 KiB.
+  JSON keys, more than 32 options across current requests in a snapshot
+  or any UTF-8 JSON input over 256 KiB, including a saved report.
