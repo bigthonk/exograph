@@ -251,6 +251,30 @@ it('checks all spans of one revision and does not follow a replacement outside t
   expect(await navigator.clipboard.readText()).toBe('untouched');
 });
 
+it('flags changed anchor evidence separately from an existing unverified replacement', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const reading = (drift: 'none' | 'changed'): ReadResult => ({
+    ...NOTE_READ,
+    lines: (NOTE_READ.lines ?? []).map((line) =>
+      line.anchors.length
+        ? {
+            ...line,
+            anchors: line.anchors.map((pin) => ({ ...pin, drift })),
+            superseded_by: [noteLoc(1, 'x', VAULT, 'outside.md')],
+          }
+        : line,
+    ),
+  });
+  inspect(reading('none'), () => reading('changed'));
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.click(copy());
+  const warning = await screen.findByRole('alert');
+  expect(warning).toHaveTextContent(/L9 #\^7eb7bae91f7a.*Code anchor evidence changed/);
+  expect(warning).not.toHaveTextContent(/outside.md|Replacement evidence/);
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
 it.each(['switch', 'server access loss', 'reader revoked', 'edit', 'fold'])(
   'drops a late read after %s',
   async (change) => {
@@ -263,6 +287,8 @@ it.each(['switch', 'server access loss', 'reader revoked', 'edit', 'fold'])(
     const client = scriptedClient(() => pending);
     let session: typeof SESSION = { ...SESSION, vaults: { read: [VAULT], write: [] } };
     client.session = () => Promise.resolve(session);
+    const access = vi.spyOn(client, 'session');
+    const read = vi.spyOn(client, 'call');
     const view = (project = note, ready = true) =>
       withSession(
         <Resume note={project} day="2026-12-01" historical={false} ready={ready} />,
@@ -275,6 +301,10 @@ it.each(['switch', 'server access loss', 'reader revoked', 'edit', 'fold'])(
     await user.click(screen.getByRole('button', { name: 'Resume' }));
     await user.click(copy());
     await waitFor(() => expect(client.calls).toHaveLength(1));
+    expect(access).toHaveBeenCalledTimes(1);
+    expect(access).toHaveBeenCalledBefore(read);
+    const signal = read.mock.calls[0]?.[2]?.signal;
+    expect(signal?.aborted).toBe(false);
     if (change === 'switch') rerender(view({ ...note, path: 'other.md' }));
     if (change === 'server access loss') session = SESSION;
     if (change === 'reader revoked') {
@@ -288,6 +318,14 @@ it.each(['switch', 'server access loss', 'reader revoked', 'edit', 'fold'])(
       finish(NOTE_READ);
       await pending;
     });
+    if (change === 'server access loss') {
+      expect(await screen.findByText(/Could not verify/)).toBeVisible();
+      expect(access).toHaveBeenCalledTimes(2);
+    } else {
+      expect(signal?.aborted).toBe(true);
+      expect(screen.queryByText(/Checking this note/)).toBeNull();
+      expect(access).toHaveBeenCalledTimes(1);
+    }
     expect(await navigator.clipboard.readText()).toBe('untouched');
   },
 );

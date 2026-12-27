@@ -187,6 +187,7 @@ function Editor({
 
   async function copy() {
     if (!enabled || result?.checking || wait) return;
+    pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     const { signal } = controller;

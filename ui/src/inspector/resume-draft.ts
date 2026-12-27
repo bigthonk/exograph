@@ -382,12 +382,21 @@ export function review(
     const now = after[index];
     if (!old || (!now && note.checksum === fresh.checksum)) throw new Error('Missing citation');
     if (JSON.stringify(old) === JSON.stringify(now)) continue;
-    const reason = !now
-      ? 'No longer found in this note.'
-      : now.replacements?.length
-        ? `Replacement evidence — ${now.replacements.map((r) => r.label).join(' · ')}`
-        : 'Statement or evidence changed.';
-    changes.push(`${old.statement} — ${reason}`);
+    const reasons: string[] = [];
+    if (!now) reasons.push('No longer found in this note.');
+    else {
+      if (JSON.stringify(old.replacements) !== JSON.stringify(now.replacements)) {
+        reasons.push(
+          now.replacements?.length
+            ? `Replacement evidence — ${now.replacements.map((r) => r.label).join(' · ')}`
+            : 'Previous replacement no longer visible.',
+        );
+      }
+      if (JSON.stringify(old.record.anchors) !== JSON.stringify(now.record.anchors))
+        reasons.push('Code anchor evidence changed.');
+      if (!reasons.length) reasons.push('Statement or evidence changed.');
+    }
+    changes.push(`${old.statement} — ${reasons.join(' ')}`);
   }
   return { key: JSON.stringify([fresh.checksum, after]), changes };
 }
