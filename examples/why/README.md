@@ -1,4 +1,4 @@
-# Follow one decision back to its evidence
+# Follow decisions back to their evidence
 
 Who wrote “Water the beds before eight”? What did they cite, what else did
 the server show their session, and which line later replaced the decision?
@@ -50,6 +50,59 @@ readers who can see the same data.
 Paths containing nonprinting characters, double quotes or backslashes
 appear as JSON strings after the vault name. Decode those strings before
 passing the path to `--note`.
+
+## Compare two recorded positions
+
+Keep the first line's flags and add `--compare VAULT NOTE LINE_ID` for
+the second. For example, in the [Alder dispute](../../eval/disagreement/README.md),
+Reed says 09:00 and Wren says 10:00. Do they cite the same message?
+Run from the repository root with `EXOGRAPH` set as above.
+
+```sh
+work=$(mktemp -d)
+PYTHONPATH=eval/disagreement python3 -c 'from fixtures import seed
+from pathlib import Path
+import sys
+seed(Path(sys.argv[1]))' "$work"
+"$EXOGRAPH" sync --root "$work" --no-fetch
+python3 examples/why/why.py --binary "$EXOGRAPH" --root "$work" \
+  --as person:dee --vault org --note reed.md --line-id ef2f9be4a739 \
+  --compare org wren.md aba751323ff6
+```
+
+Both cite Radio. Only Reed cites `@m1`, and only Wren cites `@m2`.
+Neither line has a record of a served revision. Both claims stay visible.
+Swapping the two references gives the same report. A and B follow vault,
+path and line ID order, regardless of date or author.
+
+- The report quotes each original line and direct incoming `[reason]`
+  lines. It compares citations on the selected lines and on their
+  `stated` reasons. Those reasons remain unverified. Guesses appear
+  separately and contribute no premises. Inspect replacements separately.
+- A code target includes the repository, path and exact symbol or line
+  range, if any. The inspector opens each pin at its own commit. It shows
+  shared commits and differing sets of commits. With one pin on each side
+  of a changed file or span, it also shows the line diff. A whole commit
+  has no file diff. No head or successor is substituted.
+- A note target includes the vault, path and cited place. Titles resolve
+  today. Only checksums served to that particular write at the same vault
+  and path enter the comparison. These describe versions shown to the
+  session. They cannot establish which text the writer used.
+- **First visible divergence** follows sorted code targets, then note
+  targets. It can be a unique citation or a different set of revisions.
+  When the visible inputs match, compare the stated reason records and
+  then the position lines. This checks literal records, including stamps
+  and pointers. It cannot establish why people differ or whether they agree.
+- Both reads use one caller. An unavailable position looks the same
+  whether missing or restricted. A partial report can exit successfully.
+  Unknown means the comparison cannot establish an answer. Missing
+  citations, failed reads and exceeded limits leave gaps. A shared pin
+  can still be visible when uniqueness is unknown.
+
+Use `--markdown` for either mode. Run `--then-and-now` separately to
+inspect current targets or a saved copy. Each position allows 20 incoming
+line mentions, 20 citations across the position and stated reasons, and
+20 served versions per citation. The read and diff limits below apply.
 
 ## Compare the evidence before changing a decision
 
