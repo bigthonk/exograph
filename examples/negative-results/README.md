@@ -119,8 +119,12 @@ python3 "$example" lookup --root "$root" --as person:tomas --vault team/maps < "
 
 The original run remains visible with `assessment` set to `invalidated`.
 `corrections` gives the reason, evidence, author and line ID of each review.
-Retrying the same correction as the same writer with the same evidence
-reports the existing correction ID and writes nothing.
+Retrying a current correction as the same writer with the same evidence
+reports the existing correction ID and writes nothing. If a later note
+supersedes that correction, it stays in the history with `superseded` set
+to `true`. Only current reviews affect the assessment. To reissue a
+superseded correction, preview and confirm it again. The note checksum in
+the new review gives it a distinct line ID even on the same day.
 
 The helper appends a cited `[contradiction]` pointing at the measurement.
 To contest a withdrawal, follow the same steps with `"verdict": "uphold"`,
@@ -140,8 +144,8 @@ Check `assessment` before using the historical `outcome`.
 - `disputed` means the withdrawal lacks the original writer's authority,
   or both verdicts appear. Order and vote counts never break a tie. Review
   the evidence with the writers or record a fresh run.
-- `unknown` includes ambiguous review targets, superseded corrections and
-  unavailable evidence. A correction's `verified` flag checks the
+- `unknown` includes ambiguous review targets and unavailable evidence
+  for current reviews or the run. A current correction's `verified` flag checks the
   resolved pointer and current citations against the saved checksums.
   A changed or inaccessible report cannot restore a refutation.
 - With no withdrawal and available evidence, compare the premises and

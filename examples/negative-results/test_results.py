@@ -30,6 +30,7 @@ class Convention(unittest.TestCase):
     def test_authority_requires_a_recorded_person_acting_alone(self):
         actor = "person:jonas"
         author = dict(actor=actor, chain=[actor], origin="record", kind="human")
+        self.assertEqual(results.author_of_record(dict(author=author, write_id="recorded")), actor)
         self.assertIsNone(results.author_of_record(dict(author=author)))
         for edit in [dict(origin="implicit"), dict(kind="ai"), dict(chain=[actor, "agent:scout"]),
                      dict(actor="agent:scout", chain=["agent:scout"])]:
@@ -45,6 +46,11 @@ class Convention(unittest.TestCase):
         old = dict(category=results.CATEGORY, superseded_by=[{"line_id": "a" * 12}])
         answer = results.lookup(None, "org", {"lines": [old]}, PROPOSAL)
         self.assertEqual(answer["status"], "unknown")
+
+    def test_only_current_measurements_count_toward_target_uniqueness(self):
+        current = dict(category=results.CATEGORY, loc={"line_id": "a" * 12})
+        historical = dict(current, superseded_by=[{"line_id": "b" * 12}])
+        self.assertIs(results.target([historical, current], "a" * 12), current)
 
     def test_unavailable_evidence_cannot_be_saved(self):
         with self.assertRaises(results.Stop):
@@ -222,8 +228,20 @@ class Handoff(unittest.TestCase):
 
         supersede(review)
         row, = self.lookup()["runs"]
-        self.assertEqual(row["assessment"], "unknown")
+        self.assertEqual(row["assessment"], "previously refuted under these premises")
         self.assertFalse(row["corrections"][0]["verified"])
+        self.assertTrue(row["corrections"][0]["superseded"])
+        reissued = self.save(correction)
+        self.assertNotEqual(reissued["line_id"], review["line_id"])
+        row, = self.lookup()["runs"]
+        self.assertEqual(row["assessment"], "invalidated")
+        self.assertEqual([c["superseded"] for c in row["corrections"]], [True, False])
+        self.assertIn(reissued["line_id"], self.call("preview", correction, error=True))
+        supersede(reissued)
+        self.save(correction, person="tomas")
+        self.assertEqual(self.lookup()["runs"][0]["assessment"], "disputed")
+        self.save(dict(correction, reason="Clock still stopped on recheck"))
+        self.assertEqual(self.lookup()["runs"][0]["assessment"], "invalidated")
         supersede(run)
         self.assertEqual(self.lookup()["status"], "unknown")
         message = self.call("preview", dict(correction, reason="New evidence"), error=True)

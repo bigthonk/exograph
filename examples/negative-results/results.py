@@ -102,15 +102,21 @@ def draft(session, vault, note, data):
     pins = revisions(session, vault, data["sources"])
     if None in pins.values():
         raise Stop("A source is unavailable in this vault.")
-    text = encode(dict(data, revisions=pins))
+    record = dict(data, revisions=pins)
     category = CATEGORY
     if "verdict" in data:
         category = RELATIONS[data["verdict"]]
-        text = f"{REVIEW} {text} {pointer(data)}"
-        for line in note["lines"]:
-            if (recorded_actor(line) == session.chain[-1]
-                    and line["text"].strip().startswith(f"- [{category}] {text} #stated ")):
+        reviews = corrections_by_run(note["lines"])
+        for line, prior, versions in reviews[data["line_id"]]:
+            if (not line.get("superseded_by") and recorded_actor(line) == session.chain[-1]
+                    and prior == data and versions == pins):
                 raise Stop("Correction already recorded at " + line["loc"]["line_id"])
+        # Even a same-day reissue needs a distinct line ID. Otherwise the old
+        # supersession pointer would also resolve to the new correction (§4.4).
+        record["reviewed_checksum"] = note["checksum"]
+        text = f"{REVIEW} {encode(record)} {pointer(data)}"
+    else:
+        text = encode(record)
     if len(text) > 2000:
         raise Stop("This record exceeds the 2,000 character observation limit.")
     observation = dict(category=category, text=text, provenance="stated",
@@ -136,6 +142,10 @@ def decode(line, *, correction=False):
     pins = obj.pop("revisions")
     suffix = ""
     if correction:
+        if "reviewed_checksum" in obj:
+            checksum = obj.pop("reviewed_checksum")
+            if not isinstance(checksum, str) or not re.fullmatch("sha256:[0-9a-f]{64}", checksum):
+                raise Stop("Invalid reviewed note checksum.")
         validate_correction(obj)
         suffix = " " + pointer(obj)
         if line["category"] != RELATIONS[obj["verdict"]]:
@@ -166,10 +176,14 @@ def author_of_record(line):
     return None
 
 
+def current_run(line):
+    return line["category"] == CATEGORY and not line.get("superseded_by")
+
+
 def target(lines, line_id):
     # Identical lines in a note share an ID and a pointer would affect both (§4.4).
-    matches = [line for line in lines if line["loc"]["line_id"] == line_id]
-    if len(matches) != 1 or matches[0]["category"] != CATEGORY or matches[0].get("superseded_by"):
+    matches = [line for line in lines if current_run(line) and line["loc"]["line_id"] == line_id]
+    if len(matches) != 1:
         raise Stop("Expected one current measurement with that ID in this vault.")
     return matches[0]
 
@@ -186,16 +200,18 @@ def corrections_by_run(lines):
 
 def check_correction(session, vault, run, review, current):
     line, data, pins = review
-    current.update(revisions(session, vault, pins.keys() - current.keys()))
+    superseded = bool(line.get("superseded_by"))
+    if not superseded:
+        current.update(revisions(session, vault, pins.keys() - current.keys()))
     relation = "contradicts" if data["verdict"] == "withdraw" else "endorses"
     expected = dict(type=relation, target=NOTE, line_id=run["loc"]["line_id"], resolved=True)
-    verified = (line["pointers"] == [expected] and not line.get("superseded_by")
+    verified = (not superseded and line["pointers"] == [expected]
                 and all(s["resolved"] for s in line["sources"])
                 and all(current[path] == pin for path, pin in pins.items()))
     writer = author_of_record(run)
     return dict(line_id=line["loc"]["line_id"], actor=line["author"]["actor"],
                 reason=data["reason"], verdict=data["verdict"], sources=data["sources"],
-                written=line.get("written"), revisions=pins, verified=verified,
+                written=line.get("written"), revisions=pins, verified=verified, superseded=superseded,
                 by_original_writer=writer is not None and author_of_record(line) == writer)
 
 
@@ -212,10 +228,9 @@ def lookup(session, vault, note, proposal):
     current = {}
     lines = note["lines"] if note else []
     reviews = corrections_by_run(lines)
-    counts = Counter(line["loc"]["line_id"] for line in lines if line["category"] == CATEGORY
-                     and not line.get("superseded_by"))
+    counts = Counter(line["loc"]["line_id"] for line in lines if current_run(line))
     for line in lines:
-        if line["category"] != CATEGORY or line.get("superseded_by"):
+        if not current_run(line):
             continue
         run, pins = decode(line)
         if run["hypothesis"] != proposal["hypothesis"]:
@@ -232,13 +247,14 @@ def lookup(session, vault, note, proposal):
         line_id = line["loc"]["line_id"]
         corrections = [check_correction(session, vault, line, review, current)
                        for review in reviews[line_id]]
-        verdicts = {c["verdict"] for c in corrections}
+        active = [c for c in corrections if not c["superseded"]]
+        verdicts = {c["verdict"] for c in active}
         if (missing or any(not s["resolved"] for s in line["sources"])
-                or (corrections and counts[line_id] != 1)
-                or any(not c["verified"] for c in corrections)):
+                or (active and counts[line_id] != 1)
+                or any(not c["verified"] for c in active)):
             assessment = "unknown"
         elif "withdraw" in verdicts:
-            settled = "uphold" not in verdicts and any(c["by_original_writer"] for c in corrections)
+            settled = "uphold" not in verdicts and any(c["by_original_writer"] for c in active)
             assessment = "invalidated" if settled else "disputed"
         elif changed:
             assessment = "new question"
