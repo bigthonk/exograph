@@ -148,9 +148,16 @@ class Offline(unittest.TestCase):
 
     def test_compare_subcommand_empty_workspace_and_redacted_records(self):
         fixtures = Path(__file__).resolve().parent / "fixtures"
+        real_is_rel = Path.is_relative_to
+
+        def allow_tmp(self_path, other):
+            if other == Path("/tmp").resolve():
+                return False
+            return real_is_rel(self_path, other)
+
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "runs"
-            with patch.object(baseline.Path, "is_relative_to", return_value=False):
+            with patch.object(baseline.Path, "is_relative_to", allow_tmp):
                 empty = baseline.execute(SimpleNamespace(
                     work=work, study="explore", command="compare",
                     review=[], records=[], all_studies=False, out=None))
@@ -159,14 +166,30 @@ class Offline(unittest.TestCase):
                 self.assertIsNone(empty["overall"]["outcomes"]["correct"]["rate"])
                 self.assertTrue((work / "explore-comparison.json").exists())
 
+                custom_out = work / "reports" / "custom.json"
                 compared = baseline.execute(SimpleNamespace(
                     work=work, study="explore", command="compare",
                     review=[fixtures / "judge_a.json", fixtures / "judge_b.json"],
                     records=[fixtures / "redacted_trials.json"],
-                    all_studies=False, out=None))
+                    all_studies=False, out=custom_out))
                 self.assertEqual(compared["overall"]["outcomes"]["correct"]["count"], 4)
                 self.assertEqual(len(compared["judge_disagreements"]), 1)
-                self.assertTrue((work / "records-comparison.json").exists())
+                self.assertTrue(custom_out.exists())
+
+                # Output override cannot overwrite workspace state/pins or escape the workspace.
+                for bad_out in (
+                    work / "explore-pin.json",
+                    work / "explore.json",
+                    work / "lock",
+                    work / "explore" / "escaped.json",
+                    Path(tmp) / "outside.json",
+                    fixtures / "judge_a.json",
+                ):
+                    with self.assertRaises(checks.Refused):
+                        baseline.execute(SimpleNamespace(
+                            work=work, study="explore", command="compare",
+                            review=[], records=[fixtures / "redacted_trials.json"],
+                            all_studies=False, out=bad_out))
 
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run scripted sessions")

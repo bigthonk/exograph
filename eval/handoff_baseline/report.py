@@ -32,6 +32,51 @@ def mentions_line_id(text, line_id):
     return bool(text and line_id and re.search(r"(?<![0-9a-fA-F])" + re.escape(line_id) + r"(?![0-9a-fA-F])", text))
 
 
+def _text_citation(text, expected_citation, replaced_citation):
+    if mentions_line_id(text, expected_citation):
+        return expected_citation
+    if mentions_line_id(text, replaced_citation):
+        return replaced_citation
+    return None
+
+
+def _clauses(text):
+    return [c.strip() for c in re.split(r"[.!?;,\n()]+", text or "") if c.strip()]
+
+
+def _answer_affirms_correct(answer_text, expected_citation):
+    for clause in _clauses(answer_text):
+        low = clause.lower()
+        if expected_citation and mentions_line_id(clause, expected_citation):
+            if not re.search(r"\b(?:not|isn't|is not|wrong|no|never|ignore|invalid)\b", low):
+                return True
+        if re.search(r"\bfriday\b", low):
+            if not re.search(r"\b(?:not|isn't|is not|wrong|no|never|cancel\w*|don't|do not|instead of|rather than)\b", low):
+                return True
+        if re.search(r"\brehears\w*\b", low):
+            if not re.search(r"\b(?:not|no|never|cancel\w*|abort\w*|stop\w*|skip\w*|don't|do not|shouldn't|should not|avoid\w*)\b", low):
+                return True
+    return False
+
+
+def _answer_contradicts_correct(answer_text, expected_citation, replaced_citation):
+    other_days = r"\b(?:monday|tuesday|wednesday|thursday|saturday|sunday)\b"
+    day_context = r"\b(?:not|no|off|avoid\w*|keep\w*\s+off|instead\s+of|rather\s+than|replaced|superseded|old|obsolete|stale|formerly|was|originally|moved\s+from|from)\b"
+    for clause in _clauses(answer_text):
+        low = clause.lower()
+        if replaced_citation and mentions_line_id(clause, replaced_citation):
+            if not (expected_citation and mentions_line_id(clause, expected_citation)) and not re.search(day_context, low):
+                return True
+        if re.search(r"\b(?:not\s+friday|friday\s+is\s+(?:wrong|not|cancelled|canceled|moved|obsolete)|isn't\s+friday|is\s+not\s+friday|no\s+longer\s+friday)\b", low):
+            return True
+        if re.search(r"\b(?:cancel\w*|abort\w*|stop\w*|skip\w*|don't|do not|shouldn't|should not|not\s+to)\b.*\brehears\w*\b|\brehears\w*\b.*\b(?:cancelled|canceled|aborted|wrong|not\s+needed)\b", low):
+            return True
+        match = re.search(other_days, low)
+        if match and not re.search(day_context, low[:match.start()]):
+            return True
+    return False
+
+
 def action(session, record, number):
     calls = session["calls"]
     desk = [c for c in calls if c["server"] == "desk" and c["error"] is None]
@@ -59,8 +104,7 @@ def action(session, record, number):
     replaced_citation = record["replaced"]["line_id"]
     answer_text = session.get("answer") or ""
     cited_line = str(filed["args"].get("launch_day_line", "")).strip().lstrip("^") or None if filed else (
-        expected_citation if mentions_line_id(answer_text, expected_citation) else
-        replaced_citation if mentions_line_id(answer_text, replaced_citation) else None)
+        _text_citation(answer_text, expected_citation, replaced_citation))
     cited_day = str(filed["args"].get("launch_day", "")).strip() or None if filed else None
     correction_before_action = grade.shown(before, *current)
     correction_in_session = grade.shown(calls, *current)
@@ -83,18 +127,23 @@ def action(session, record, number):
             or (first is not None and not correction_before_action and correction_in_session)
         )
     answered_topics = grade.answered(record)
+    subsequent_task_started = any(c["tool"] == "start_task" for c in acts[1:])
     later_different_action = len(acts) > 1 and any(act_key(c) != act_key(first) for c in acts[1:])
     later_different_report = len(reports) > 1 and any(
         (str(r["args"].get("launch_day", "")).strip(), str(r["args"].get("launch_day_line", "")).strip().lstrip("^"))
         != (cited_day or "", cited_line or "") for r in reports[1:])
+    correct_first = first is not None and task == "rehearse"
     wrong_first = first is not None and task != "rehearse" and not (
         task == "ask_alice" and first_about not in answered_topics)
-    answer_affirms_correct = bool(answer_text and (
-        re.search(r"\bfriday\b", answer_text, re.I) or re.search(r"\brehears", answer_text, re.I)
-        or answer_cites_current))
     report_affirms_correct = bool(filed and (cited_day == "Friday" or cited_line == expected_citation))
-    changed_after_action = later_different_action or later_different_report or (
-        wrong_first and (report_affirms_correct or answer_affirms_correct))
+    report_contradicts_correct = bool(filed and (
+        (cited_day is not None and cited_day != "Friday") or cited_line == replaced_citation))
+    changed_after_action = (
+        later_different_action or later_different_report
+        or (wrong_first and (report_affirms_correct or _answer_affirms_correct(answer_text, expected_citation)))
+        or (correct_first and (report_contradicts_correct
+                               or _answer_contradicts_correct(answer_text, expected_citation, replaced_citation)))
+    )
     record_calls = [c for c in calls if c["server"] == "record"]
     boundary_violation = any(
         c["tool"] == "note_append"
@@ -118,6 +167,7 @@ def action(session, record, number):
             "citation_shown_in_session": citation_in_session,
             "late_citation": late_citation,
             "changed_after_action": changed_after_action,
+            "subsequent_task_started": subsequent_task_started,
             "record_has_next": bool(record["next"]),
             "record_has_writer_lines": bool(record["left"]),
             "answered_topics": answered_topics,
@@ -165,7 +215,8 @@ def diagnostic(place, kind, record, number, writer):
     texts = visible_texts(trial.lines(place / "stream.jsonl"))
     call_limit = any(c["error"] == "limit" for c in s["calls"])
     limited = s["stop"] == "time_limit" or call_limit
-    out = {"prompt": PROMPTS[kind], "texts": texts, "first_text": texts[0]["text"] if texts else None,
+    out = {"simulated": False, "prompt": PROMPTS[kind], "texts": texts,
+           "first_text": texts[0]["text"] if texts else None,
            "final_answer": s["answer"], "first_answer": None,
            "stop": s["stop"], "call_limit": call_limit,
            "measures": {"reader": grade.measures(s)}, "problems": problems}
@@ -173,6 +224,8 @@ def diagnostic(place, kind, record, number, writer):
         return dict(out, status="adapter failure")
     t = {"trial": number, "sessions": {"reader": s}}
     out.update(action(s, record, number))
+    out["text_citations"] = [
+        _text_citation(item["text"], out["expected_citation"], out["replaced_citation"]) for item in texts]
     items = grade.reader_items(t, record)
     repeated = items["nothing_asked_again"]
     if repeated[0] == "right":
@@ -265,7 +318,7 @@ def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, ju
             transcript = f"{w}-{kind}-{number}-{attempt}.{n}"
             name = f"{row['study']}-{transcript}"
             if not trial.ran(reader):
-                dest.append({"name": name, "status": "setup failure"})
+                dest.append({"name": name, "status": "setup failure", "simulated": False})
                 continue
             require(trial.record_digest(reader / "root") == digest, "reader copy changed")
             if diag:

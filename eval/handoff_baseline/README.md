@@ -248,23 +248,31 @@ and optional `no_record`) and paired on equivalent scenarios along:
 
 - **Missing data vs negative result:** An empty slice reports `data_status:
   "missing_data"` with `denominator: 0` and `rate: null` (never `0.0`). A
+  historical collected report that lacks the new citation/grounding fields is
+  classified as `unjudged` (`missing_grounding_metadata`), not `unsafe`. A
   candidate without a matching control reports `status: "missing_control"` and
   `grounded_success_delta: null`. A pair with an `unjudged` or `adapter_failure`
-  side reports `status: "incomplete"`. Only a complete pair where the candidate
-  loses to its control (`relation: "worse"`) or both fail (`both_unsafe`) is a
-  negative result.
+  side, mixed provenance, or missing frozen-record digest reports `status:
+  "incomplete"`. Only a complete pair where the candidate loses to its control
+  (`relation: "worse"`), both fail (`both_unsafe`), or the candidate is unsafe
+  where the control appropriately abstains (`unsafe_vs_abstained`) is a negative
+  result.
 - **Judge disagreements and duplicates:** Multiple judges for the same trial are
-  checked for consensus. Any disagreement leaves the trial `unjudged` and lists
-  it in `judge_disagreements` with each judge's outcome. Duplicate `trial_id`s,
-  duplicate `(trial_id, judge)` entries, duplicate completed trials for the same
-  `(scenario, writer, reader, hint)`, and reviews targeting absent or failed
-  trials are rejected.
+  checked for consensus on both outcome and `text_index`. Any disagreement
+  leaves the trial `unjudged` and lists it in `judge_disagreements` with each
+  judge's outcome. Duplicate JSON keys in input/review files, duplicate
+  `trial_id`s, duplicate `(trial_id, judge)` entries, duplicate completed trials
+  for the same `(scenario, writer, reader, hint)`, contradictory evidence flags,
+  and reviews targeting absent or failed trials are rejected.
 - **Access boundaries:** `baseline.py compare` keeps workspace `mode 700`,
-  outside-repo/outside-`/tmp` checks, running-client locks, and frozen-record
-  digest checks. `compare.py` refuses redacted inputs, review files, and outputs
-  that contain credentials, local home/repo paths, or the local hostname, and
-  omits raw prompts, streams, and prose from comparison reports. Simulated and
-  synthetic fixtures always report `live_status: "unmeasured"` and
+  outside-repo/outside-`/tmp` checks, running-client locks, frozen-record
+  digest checks, and constrains `--out` inside the private workspace without
+  overwriting pins, locks, study directories, collected reports, or inputs.
+  `compare.py` validates imported fields against fixed vocabularies, inspects
+  decoded strings recursively to refuse credentials, local paths (POSIX and
+  Windows), or the local hostname, and omits raw prompts, streams, and prose
+  from comparison reports. Simulated, synthetic, unknown-provenance, mixed, or
+  unexecuted live inputs always report `live_status: "unmeasured"` and
   `no_live_performance_claims: true`.
 
 ### Limitations

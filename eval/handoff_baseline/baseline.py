@@ -43,6 +43,34 @@ def collect(base, root, review):
             "diagnostics": {k: counts(rows) for k, rows in result["diagnostics"].items()}}
 
 
+RESERVED_WORKSPACE_FILES = (
+    {".handoff-baseline", "lock", "checked.json"}
+    | {f"{s}-pin.json" for s in study.STUDIES}
+    | {f"{s}.json" for s in study.STUDIES}
+)
+
+
+def _safe_workspace_output(base, out_path, protected_inputs):
+    raw = out_path if out_path.is_absolute() else base / out_path
+    require(not raw.is_symlink(), "comparison output cannot be a symlink")
+    target = raw.resolve()
+    require(target.is_relative_to(base) and target != base,
+            "comparison output must be a file inside the private workspace")
+    rel = target.relative_to(base)
+    probe_dir = base
+    for part in rel.parts[:-1]:
+        probe_dir = probe_dir / part
+        require(not probe_dir.is_symlink(), "comparison output path cannot traverse a symlink")
+    require(rel.parts[0] not in study.STUDIES, "comparison output cannot write inside study trial directories")
+    require(not (len(rel.parts) == 1 and rel.parts[0] in RESERVED_WORKSPACE_FILES),
+            "comparison output cannot overwrite workspace state or pin files")
+    require(target.suffix != ".part", "comparison output cannot use a temporary .part suffix")
+    require(not target.is_dir(), "comparison output must be a file, not a directory")
+    require(target not in protected_inputs, "comparison output cannot overwrite an input record or review file")
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return target
+
+
 def compare_workspace(base, studies, reviews, records_paths, out_path):
     scenario.case()
     if records_paths:
@@ -61,8 +89,10 @@ def compare_workspace(base, studies, reviews, records_paths, out_path):
             records.extend(compare_mod.records_from_baseline_report(report.collect(root, {})))
         label = "all" if len(studies) > 1 else studies[0]
     judged = compare_mod.load_reviews(reviews) if reviews else {}
+    protected = {Path(p).resolve() for p in (*reviews, *records_paths)}
+    dest = _safe_workspace_output(base, out_path, protected) if out_path is not None else base / (label + "-comparison.json")
     result = compare_mod.compare(records, judged)
-    study.save(out_path if out_path is not None else base / (label + "-comparison.json"), result)
+    study.save(dest, result)
     return result
 
 
