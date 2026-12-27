@@ -71,8 +71,9 @@ UTC to the second, with the start included and the end excluded.
   Missing and inaccessible sources look alike. A report that does not
   fit one complete `read` (at most 2,000 lines and the server byte limit)
   supplies no evidence, even for events in the returned prefix. Check
-  the JSON `status` even on exit 0. A bad invocation or failure to start a
-  verified session stops the command.
+  the JSON `status` even on exit 0. Invalid command syntax or failure to
+  start a verified session stops the command. A source read error within
+  a session counts as an unavailable report.
 
 The helper trusts the supplied source list and recorded inspection. It
 cannot detect an omitted source, prove a monitor worked or establish what

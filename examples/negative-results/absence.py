@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 
 from results import Session, SOURCE, Stop, unique
@@ -138,7 +139,10 @@ def main():
     if any(not SOURCE.fullmatch(note) for _, note in args.source):
         parser.error("Choose Markdown paths under sources/.")
     window = dict(scope=args.scope, finding=args.finding, start=args.start, end=args.end)
-    config = dict(root=str(args.root.resolve()), project=None, binary=os.environ.get("EXOGRAPH_BINARY"))
+    binary = shutil.which(os.environ.get("EXOGRAPH_BINARY", "exograph"))
+    if not binary:
+        raise Stop("Set EXOGRAPH_BINARY to the executable or put exograph on PATH.")
+    config = dict(root=str(args.root.resolve()), project=None, binary=binary)
     with Session(config, [args.actor]) as session:
         return explain(session, args.source, window)
 

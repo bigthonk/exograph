@@ -9,7 +9,7 @@ If the decision depends on something **not happening**, use the
 from a gap in the record.
 
 Use this example at the start and end of the [memory workflow](../memory-workflow/WORKFLOW.md).
-It uses the existing local stdio tools and a single derived note in an explicitly
+`results.py` uses the existing local stdio tools and a single derived note in an explicitly
 chosen vault. Each invocation starts a fresh session. There is no chat history,
 separate database or model call.
 

@@ -74,7 +74,7 @@ class Inspection(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("Traceback", result.stderr)
             self.assertFalse(result.stdout)
-            return
+            return result.stderr
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -153,6 +153,8 @@ class Inspection(unittest.TestCase):
         self.assertEqual(self.ask()["status"], "supported")
         self.report(dict(EVENT, at=WINDOW["start"]))
         self.assertEqual(self.ask()["status"], "contradicted")
+        self.report(COVERAGE, NEGATIVE, dict(EVENT, at=WINDOW["start"]))
+        self.assertEqual(self.ask()["status"], "contradicted")
 
     def test_each_required_source_needs_its_own_check(self):
         other = ("team/maps", "sources/second.md")
@@ -199,6 +201,12 @@ class Inspection(unittest.TestCase):
             loc=dict(vault=REPORT[0], note=REPORT[1], checksum="sha256:" + "0" * 64),
             text=text, truncated=False)
         self.assertEqual(absence.explain(session, [REPORT], WINDOW)["status"], "unknown")
+
+    def test_missing_binary(self):
+        self.env["EXOGRAPH_BINARY"] = str(self.root / "missing")
+        error = self.ask(invalid=True)
+        self.assertIn("EXOGRAPH_BINARY", error)
+        self.assertNotIn(".exograph-dev.json", error)
 
     def test_invalid_request(self):
         self.report(COVERAGE, NEGATIVE)
