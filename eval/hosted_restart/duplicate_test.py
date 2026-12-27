@@ -45,9 +45,15 @@ class Duplicate(unittest.TestCase):
 
     def test_one_client_call_and_two_ordered_deliveries(self):
         deliver, tool = duplicate.deliver, run.Client.tool
-        for case, order in (("before-ack", ["post", "post", "refusal"]),
-                            ("after-ack", ["post", "ack", "post"]),
-                            ("reconnect", ["post", "lost", "verified", "post"])):
+        order = {
+            "before-ack": ["post", "post", "refusal"],
+            "after-ack": ["post", "ack", "post"],
+            "reconnect": ["post", "lost", "verified", "post"],
+            "already-stale": ["post", "post", "refusal"],
+        }
+        scenarios = [(case, "existing") for case in order]
+        scenarios.extend((case, "new") for case in order if case != "already-stale")
+        for case, target in scenarios:
             events, requests = [], []
 
             def record(wire, request):
@@ -69,13 +75,16 @@ class Duplicate(unittest.TestCase):
                 events.append("ack")
                 return answer
 
-            with self.subTest(case=case), patch.object(duplicate, "deliver", record), \
+            with self.subTest(case=case, target=target), patch.object(duplicate, "deliver", record), \
                     patch.object(run.Client, "tool", observe), contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertTrue(run.check(BINARY, case + "/existing", duplicate.exercise), output.getvalue())
-                self.assertEqual(events, order)
+                self.assertTrue(run.check(BINARY, case + "/" + target, duplicate.exercise), output.getvalue())
+                self.assertEqual(events, order[case])
                 first, second = requests
                 args = json.loads(first.partition(b"\r\n\r\n")[2])["params"]["arguments"]
-                self.assertEqual(args["expected_checksum"], duplicate.checksum(duplicate.SEED))
+                if target == "existing":
+                    self.assertEqual(args["expected_checksum"], duplicate.checksum(duplicate.SEED))
+                else:
+                    self.assertEqual(args, run.APPEND)
                 if case == "reconnect":
                     def session(request):
                         header, = [h for h in request.split(b"\r\n") if h.startswith(b"Mcp-Session-Id:")]

@@ -11,6 +11,9 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 python3 examples/hosted-smoke/smoke.py
 python3 eval/hosted_restart/run.py
 python3 eval/hosted_restart/run_test.py
+# Optional relay check
+python3 eval/hosted_restart/duplicate.py
+python3 eval/hosted_restart/duplicate_test.py
 ```
 
 For another portable build, give the runner `--binary PATH` and set
@@ -52,15 +55,9 @@ get 401 before and after restart.
 
 ## When a relay forwards an approved append twice
 
-Run the optional duplicate-delivery check after the restart cases, using the
-same build and the same `--binary` and `EXOGRAPH_BINARY` overrides as above.
-
-```sh
-python3 eval/hosted_restart/duplicate.py
-python3 eval/hosted_restart/duplicate_test.py
-```
-
-Use `--case before-ack`, `--case after-ack` or `--case reconnect` to run a
+The optional `duplicate.py` and `duplicate_test.py` commands above use the
+same build and the same `--binary` and `EXOGRAPH_BINARY` overrides as the
+restart cases. Use `--case before-ack`, `--case after-ack` or `--case reconnect` to run a
 single timing with both targets. The writer makes one call. A relay on a
 private socket pair captures the HTTP POST and sends it over two successive
 loopback connections to the same hosted process. The first upstream reply
@@ -99,8 +96,9 @@ conflicting evidence fails the case. Only the known, fully readable changed
 fixture supports the zero result. A refusal alone cannot settle a lost reply.
 
 This tests sequential session-based MCP over HTTP with SSE responses.
-It does not cover overlapping requests, a server restart between deliveries,
-or a client that reads a fresh checksum and approves another append. The
+It does not cover TLS, deployed intermediaries, power loss, overlapping
+requests, a server restart between deliveries, or a client that reads a
+fresh checksum and approves another append. The
 [lost-reply investigation](../../examples/investigations/README.md) exercises
 client recovery. These observations give no general exactly-once guarantee.
 
