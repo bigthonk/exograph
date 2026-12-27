@@ -26,7 +26,7 @@ class Recovery(unittest.TestCase):
         self.reader = Vault(Path(home.name), self.projects)
 
     def transfer(self, *, counts=(1, 2, 2), error=None, outcome="supported",
-                 close=True, paraphrase=False, full_sample=False):
+                 close=True, paraphrase=False, full_sample=False, pin=False):
         # The public handoff uses short evidence aliases and an opaque result ID.
         # Retain its request ID when resolving aliases to the shared findings.
         with tempfile.TemporaryDirectory() as first:
@@ -59,8 +59,17 @@ class Recovery(unittest.TestCase):
             self.receipt_ref = writer.add("Atlas", "receipt", dict(
                 request_ref=self.request_ref, attempt=saved["attempt"]))
             if close:
+                closed = 11 if full_sample and pin else 9
                 self.closed_ref = writer.add("history", "closed", dict(
-                    closed_seq=9, result=saved["result"], receipt_ref=self.receipt_ref))
+                    closed_seq=closed, result=saved["result"], receipt_ref=self.receipt_ref))
+                if pin:
+                    seq = 9 if full_sample else 4
+                    self.policy_ref = writer.add("Quill", "premise", f"{seq} retry_policy refresh_once")
+                    self.point_ref = writer.add("Atlas", "premise",
+                                                f"{seq + 1} measurement_point after_rebuild")
+                    writer.add("history", "premises", dict(
+                        closed_ref=self.closed_ref, retry_policy=self.policy_ref,
+                        measurement_point=self.point_ref))
             shutil.copytree(writer.directory, self.reader.directory, dirs_exist_ok=True)
         self.assertFalse(state.exists())
         self.assertFalse(list(self.reader.root.rglob("trial.json")))
@@ -70,6 +79,178 @@ class Recovery(unittest.TestCase):
     def recover(self):
         self.reader.sync()
         return self.reader.cli(self.projects, "--allow-cross-project", actor="person:bob")
+
+    def replace(self, ref, data):
+        return self.reader.add("Loft", "supersedes", f"{data} [[{ref.removeprefix('org/')}]]",
+                               day="2026-03-21")
+
+    def test_review_only_a_changed_premise_after_transfer(self):
+        self.transfer(pin=True)
+        original = self.recover()
+        self.assertEqual(original["coverage"], "complete")
+        self.assertEqual(original["candidates"], [])
+        prior, = original["prior"]
+        conditions = prior["recovery"]["conditions"]
+        self.assertEqual([c["status"] for c in conditions.values()], ["holds", "holds"])
+        with (self.reader.directory / "Quill.md").open("a") as note:
+            note.write("\n")
+        self.assertEqual(self.recover(), original)
+        self.reader.repeat("Atlas", self.policy_ref)
+        self.reader.add("Atlas", "finding", "10 double_click duplicate_save")
+        self.reader.add("Atlas", "finding", "11 retry_after_ack_loss duplicate_save")
+        self.assertEqual(self.recover(), original)
+        copy = self.replace(self.policy_ref, "12 retry_policy refresh_once")
+        same = self.recover()
+        self.assertEqual(same["coverage"], "complete")
+        self.assertEqual(same["candidates"], [])
+        current = self.replace(copy, "13 retry_policy check_first")
+        changed = self.recover()
+        self.assertEqual(changed["coverage"], "complete")
+        proposal, = changed["candidates"]
+        self.assertNotIn("request", proposal)
+        self.assertEqual(proposal["review"]["closed_ref"], self.closed_ref)
+        self.assertEqual(proposal["review"]["evidence_refs"], [current])
+        updated, = changed["prior"]
+        observed = updated["recovery"]["conditions"]
+        self.assertEqual(observed["retry_policy"], dict(
+            original_ref=self.policy_ref, original="refresh_once", current_ref=current,
+            current="check_first", status="changed"))
+        self.assertEqual(observed["measurement_point"], conditions["measurement_point"])
+        self.assertEqual(updated, dict(prior, recovery=dict(prior["recovery"], conditions=observed)))
+        shutil.rmtree(self.reader.root / "index")
+        self.assertEqual(self.recover(), changed)
+        self.replace(current, "14 retry_policy refresh_once")
+        reverted = self.recover()
+        self.assertEqual(reverted["coverage"], "complete")
+        self.assertEqual(reverted["candidates"], [])
+
+    def test_revocation_withholds_review_even_when_policy_changed(self):
+        self.transfer(pin=True)
+        self.replace(self.policy_ref, "10 retry_policy check_first")
+        self.replace(self.point_ref, "11 measurement_point revoked")
+        report = self.recover()
+        self.assertEqual(report["coverage"], "incomplete")
+        self.assertEqual(report["candidates"], [])
+        prior, = report["prior"]
+        self.assertEqual(prior["outcome"], "supported")
+        checks = prior["recovery"]["conditions"]
+        self.assertEqual(checks["measurement_point"]["status"], "unverified")
+        self.assertEqual(checks["retry_policy"]["status"], "changed")
+
+    def test_unavailable_premise_does_not_disclose_a_reference(self):
+        self.transfer(pin=True)
+        self.replace(self.policy_ref, "10 retry_policy check_first")
+        path = self.reader.directory / "Atlas.md"
+        lines = path.read_text().splitlines(keepends=True)
+        private = self.reader.root / "vaults/person/alex/exploration/Atlas.md"
+        private.parent.mkdir(parents=True)
+        private.write_text("# Atlas\n\n" + lines[-1])
+        path.write_text("".join(lines[:-1]))
+        report = self.recover()
+        self.assertEqual(report["coverage"], "incomplete")
+        self.assertEqual(report["candidates"], [])
+        prior, = report["prior"]
+        self.assertEqual(prior["recovery"]["conditions"]["measurement_point"],
+                         {"status": "unverified"})
+        self.assertNotIn(self.point_ref, json.dumps(report))
+
+    def test_no_review_from_fork_or_unrelated_replacement(self):
+        self.transfer(pin=True)
+        path = self.reader.directory / "Loft.md"
+        original = path.read_text()
+        self.replace(self.policy_ref, "10 retry_policy check_first")
+        self.replace(self.policy_ref, "11 retry_policy refresh_once")
+        self.assertEqual(self.recover(), INCOMPLETE)
+        path.write_text(original)
+        self.replace(self.originals[0], "10 retry_policy check_first")
+        self.assertEqual(self.recover(), INCOMPLETE)
+
+    def test_unverified_pin_blocks_proposals_even_outside_selected_topics(self):
+        self.transfer(pin=True, full_sample=True)
+        self.assertEqual(self.policy_ref, "org/exploration/Quill.md#^13ba7e8c882d")
+
+        def search_only():
+            self.reader.sync()
+            return collect.collect(self.reader.call, "org", ["person:alex"],
+                                   dict(self.policy, topics=["search"]), allow_cross_project=True)
+
+        before = search_only()
+        self.assertEqual(before["prior"], [])
+        self.assertEqual([c["request"]["test_id"] for c in before["candidates"]], ["rename"])
+        self.replace(self.point_ref, "12 measurement_point revoked")
+        self.assertEqual(search_only(), INCOMPLETE)
+
+    def test_only_current_scoped_replacements_after_closure(self):
+        self.transfer(pin=True)
+        path = self.reader.directory / "Loft.md"
+        unchanged = path.read_text()
+        for invalid in ("9 retry_policy check_first", "10 measurement_point before_rebuild",
+                        "10 retry_policy unknown"):
+            with self.subTest(invalid=invalid):
+                self.replace(self.policy_ref, invalid)
+                self.assertEqual(self.recover(), INCOMPLETE)
+                path.write_text(unchanged)
+        self.reader.add("Other", "supersedes",
+                        f"10 retry_policy check_first [[{self.policy_ref[4:]}]]")
+        self.assertEqual(self.recover(), INCOMPLETE)
+
+    def test_budget_pending_request_and_later_closure(self):
+        self.transfer(pin=True)
+        current = self.replace(self.point_ref, "10 measurement_point before_rebuild")
+        candidate, = self.recover()["candidates"]
+        self.assertEqual(candidate["review"]["evidence_refs"], [current])
+        for args in [("--minutes", "5"), ("--limit", "0"), ("--per-topic", "0")]:
+            report = self.reader.cli(self.projects, "--allow-cross-project", *args)
+            self.assertEqual(report["coverage"], "complete")
+            self.assertEqual(report["candidates"], [])
+        request = explore.propose(sample())["candidates"][0]["request"]
+        request.update(id="later", evidence_refs=self.originals)
+        self.reader.add("history", "request", request)
+        pending = self.recover()
+        self.assertEqual(pending["coverage"], "complete")
+        self.assertEqual(pending["candidates"], [])
+        ref = self.reader.add("Atlas", "context", "One copy before rebuild")
+        result = dict(version=1, request_id="later", attempt_id="second", outcome="refuted",
+                      result_refs=[ref], limitations=["Before rebuild only"])
+        self.reader.add("history", "closed", dict(closed_seq=11, result=result))
+        later = self.recover()
+        self.assertEqual(later["coverage"], "complete")
+        self.assertEqual(later["candidates"], [])
+
+    def test_pins_must_identify_one_recovered_closure(self):
+        self.transfer(pin=True)
+        history = self.reader.directory / "history.md"
+        original = history.read_text()
+        history.write_text(original.replace(self.closed_ref, self.receipt_ref))
+        self.assertEqual(self.recover(), INCOMPLETE)
+        history.write_text(original + original.splitlines(keepends=True)[-1])
+        self.assertEqual(self.recover(), INCOMPLETE)
+
+    def test_replacement_must_match_both_tool_views(self):
+        self.transfer(pin=True)
+        self.replace(self.policy_ref, "10 retry_policy check_first")
+        self.reader.sync()
+
+        def collect_with(change):
+            def call(tool, args):
+                reply = self.reader.call(tool, args)
+                if tool == change and args.get("path", args.get("note")) == "exploration/Quill.md":
+                    if tool == "links":
+                        reply["edges"][0]["name"] = "endorses"
+                    elif tool == "read":
+                        reply["superseded"].clear()
+                    else:
+                        hit, = [hit for hit in reply["hits"] if hit.get("superseded_by")]
+                        hit["superseded_by"][0]["checksum"] = "other"
+                return reply
+
+            return collect.collect(call, "org", ["person:alex"], self.policy,
+                                   allow_cross_project=True)
+
+        self.assertEqual(len(collect_with(None)["candidates"]), 1)
+        for tool in ("links", "read", "search"):
+            with self.subTest(tool=tool):
+                self.assertEqual(collect_with(tool), INCOMPLETE)
 
     def test_only_scoped_reads_after_losing_state(self):
         result = self.transfer()
