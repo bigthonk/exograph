@@ -251,11 +251,44 @@ class Brief(unittest.TestCase):
         result = self.compare(prior)
         self.assertEqual(result["comparison"]["changed_evidence"][0]["fields"], ["loc", "via"])
         self.assertFalse(result["comparison"]["new_decisions"])
+        moved = self.invoke("--path", DEPENDENT)
+        single = note.read_bytes()
         note.write_text(note.read_text() + note.read_text().splitlines()[-1] + "\n")
         self.h.sync()
         repeated = self.invoke("--path", DEPENDENT)
         self.assertEqual(len(repeated["decisions"]), 2)
         self.assertFalse(any(self.compare(repeated)["comparison"].values()))
+        with self.subTest("added copy"):
+            delta = self.compare(moved)["comparison"]
+            self.assertEqual(delta["new_decisions"], [repeated["decisions"][1]["loc"]])
+            self.assertFalse(delta["changed_evidence"])
+        with self.subTest("added copy before the exact match"):
+            note.write_bytes(single[1:] + single.splitlines()[-1] + b"\n")
+            self.h.sync()
+            delta = self.compare(moved)["comparison"]
+            self.assertEqual([loc["lines"] for loc in delta["new_decisions"]], [[3, 3]])
+            self.assertFalse(delta["changed_evidence"])
+        with self.subTest("removed copy"):
+            note.write_bytes(single)
+            self.h.sync()
+            self.assertIn("Prior reference unavailable in current lookup", self.compare(repeated)["gaps"])
+
+    def test_compare_missing_reference_on_untouched_path(self):
+        prior = self.invoke("--path", FILE, "--path", "README.md", "--limit", "20")
+        self.addCleanup(self.h.sync)
+        path = self.repo / FILE
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.write_bytes(path.read_bytes() + b"# PATCH_BODY\n")
+        self.assertFalse(self.compare(prior)["gaps"])
+        note = self.h.root / "vaults" / TEAM / "unrelated.md"
+        self.addCleanup(note.write_bytes, note.read_bytes())
+        note.unlink()
+        self.h.sync()
+        result = self.compare(prior)
+        self.assertIn("Prior reference unavailable in current lookup", result["gaps"])
+        self.assertEqual(result["comparison"]["untouched_paths"], ["README.md"])
+        self.assertEqual(result["decisions"], self.invoke("--diff")["decisions"])
+        self.assertNotIn("unrelated.md", str(result))
 
     def test_first_five(self):
         # One path, same identity. Score unique relevant note names in the first five rows.

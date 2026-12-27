@@ -225,6 +225,15 @@ class Lookup:
             self.gaps.add("Index skipped some inputs")
         if git("rev-parse", "--is-shallow-repository").strip() == "true":
             self.gaps.add("Shallow Git history")
+        missing = self.visit(base, paths)
+        rows = sorted(self.matches.values())
+        decisions = [self.describe(line, via) for _, line, via in rows[:limit]]
+        return {"repo": repo, "base": base, "indexed": project["indexed"], "as_of": self.today,
+                "paths": paths, "decisions": decisions, "omitted": len(rows) - len(decisions),
+                "no_visible_pin": missing, "gaps": sorted(self.gaps)}
+
+    def visit(self, base, paths):
+        repo = self.memory.repo
         missing = []
         for path in paths:
             pinned = False
@@ -237,11 +246,7 @@ class Lookup:
                         self.consider(edge, path)
             if not pinned:
                 missing.append(path)
-        rows = sorted(self.matches.values())
-        decisions = [self.describe(line, via) for _, line, via in rows[:limit]]
-        return {"repo": repo, "base": base, "indexed": project["indexed"], "as_of": self.today,
-                "paths": paths, "decisions": decisions, "omitted": len(rows) - len(decisions),
-                "no_visible_pin": missing, "gaps": sorted(self.gaps)}
+        return missing
 
 
 def identity(loc):
@@ -278,12 +283,33 @@ def read_prior(path, repo, base):
         raise Stop("Prior brief unavailable or invalid. Supply the saved JSON (at most 64 KiB).") from None
 
 
+def pair_occurrences(rows, lookup):
+    """Reserve exact occurrences before pairing moved copies of the same line (§4.4)."""
+    available = {k: line for k, line in sorted(lookup.lines.items())
+                 if line and (k in lookup.matches or over(line, lookup.today))}
+    pairs, moved = {}, []
+    for row in rows:
+        k = key(row["loc"])
+        if k in available:
+            pairs[k] = row
+            del available[k]
+        else:
+            moved.append(row)
+    for row in moved:
+        ref = identity(row["loc"])
+        match = next((k for k, line in available.items() if identity(line["loc"]) == ref), None)
+        if match is None:
+            lookup.gaps.add("Prior reference unavailable in current lookup")
+        else:
+            pairs[match] = row
+            del available[match]
+    return pairs
+
+
 def compare(prior, result, lookup):
-    """Only emit citations from this lookup. Do not query the server with saved data."""
+    """Only emit citations from this lookup."""
     proposed, touched = set(prior["paths"]), set(result["paths"])
-    previous = {identity(row["loc"]): row for row in prior["decisions"]}
-    # Identical lines in a note share an ID (§4.4). Prefer the exact occurrence.
-    exact = {key(row["loc"]): row for row in prior["decisions"]}
+    previous = pair_occurrences(prior["decisions"], lookup)
     gaps = lookup.gaps
     if prior["omitted"] or prior["gaps"]:
         gaps.add("Prior brief incomplete")
@@ -292,22 +318,17 @@ def compare(prior, result, lookup):
     if any(row["sources"] and "source_versions" not in row for row in prior["decisions"]):
         gaps.add("Prior source versions unavailable")
 
-    live = {identity(line["loc"]) for _, line, _ in lookup.matches.values()}
     superseded = []
-    for line in lookup.lines.values():
-        if line and identity(line["loc"]) in previous and over(line, lookup.today):
+    for k in sorted(previous):
+        line = lookup.lines[k]
+        if over(line, lookup.today):
             superseded.append(citation(line["loc"]))
-            if any(not source["resolved"] for source in line["sources"]):
-                gaps.add("Unresolved source citation")
-    superseded.sort(key=key)
-    accounted = live.union(identity(loc) for loc in superseded)
-    for row in prior["decisions"]:
-        if row["via"]["path"] in touched and identity(row["loc"]) not in accounted:
-            gaps.add("Prior reference unavailable in current lookup")
+        if any(not source["resolved"] for source in line["sources"]):
+            gaps.add("Unresolved source citation")
 
     new, changed = [], []
     for row in result["decisions"]:
-        old = exact.get(key(row["loc"])) or previous.get(identity(row["loc"]))
+        old = previous.get(key(row["loc"]))
         if not old:
             new.append(row["loc"])
             continue
@@ -343,6 +364,10 @@ def main():
         with Session(config, [config["person"], config["agent"]]) as memory:
             lookup = Lookup(memory, datetime.date.today().isoformat())
             result = lookup.run(base, paths, args.limit)
+            if prior is not None:
+                # Check saved references on untouched paths only after ranking the diff.
+                cited = {row["via"]["path"] for row in prior["decisions"]}
+                lookup.visit(base, sorted(cited.difference(paths)))
         while True:
             if prior is not None:
                 compare(prior, result, lookup)

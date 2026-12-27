@@ -53,6 +53,8 @@ Read `comparison` alongside the current `decisions` and `gaps`.
   touches both names.
 - `new_decisions` cites current rows absent from the saved answer. This
   includes corrections and can reflect changes in visibility or ranking.
+  Repeated lines are paired one to one, matching exact locations first
+  and then moved copies with the same vault, note and line ID.
   `superseded` cites prior lines the current walk saw had expired or been
   replaced. Inspect the current rows to see what holds now.
 - `changed_evidence` names the fields that changed for the same vault, note
@@ -61,10 +63,12 @@ Read `comparison` alongside the current `decisions` and `gaps`.
   `vault`, note path (`note`) and `checksum`. A change can be anywhere in that
   note. The command does not verify the cited passage.
 - `gaps` flags incomplete briefs, missing source versions in older snapshots
-  and prior references on touched paths that the current walk couldn't see.
-  It does not revisit files outside the diff. The row and byte limits also
-  apply to comparisons. Raise `--limit` on both runs or narrow the change
-  if rows were omitted. An empty comparison never establishes compliance.
+  and prior references the current walk couldn't see. After ranking the
+  diff, the command also checks proposed paths with saved citations under
+  the same lookup budget. Untouched paths cannot add rows to `decisions`.
+  The row and byte limits also apply to comparisons. Raise `--limit` on
+  both runs or narrow the change if rows were omitted. An empty comparison
+  never establishes compliance.
 
 ## Read the JSON
 
