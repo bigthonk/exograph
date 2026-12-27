@@ -342,11 +342,8 @@ class Works(unittest.TestCase):
                 server.close()
                 server.proc.stdout.close()
 
-
-class Recovery(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
+    def recovery(self):
+        tmp = self.tmp
         self.root = os.path.join(tmp.name, "registered")
         self.decoy = os.path.join(tmp.name, "decoy")
         env = mock.patch.dict(os.environ, HOME=tmp.name, EXOGRAPH_ROOT=self.decoy)
@@ -377,7 +374,108 @@ class Recovery(unittest.TestCase):
             raise EOFError
         client.server.call = drop
 
-    def test_task_recovers_and_keeps_the_same_approval_rules(self):
+    def test_recovery_truncated_search_reply(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.disconnect(c)
+            c.server.call = mock.Mock(side_effect=json.JSONDecodeError("EOF", '{"result":', 10))
+            self.assertTrue(c.answer("Juniper launch budget")["lines"])
+
+    def test_recovery_no_switch_on_refusal_or_protocol_error(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            ok, _ = c.call("note_append", vault="person/bob", note=self.item["note"],
+                           title=self.item["title"], observations=[self.item["line"]])
+            self.assertFalse(ok)
+            self.assertFalse(c.local)
+            c.server.call = mock.Mock(side_effect=RuntimeError("protocol error"))
+            with self.assertRaisesRegex(RuntimeError, "protocol error"):
+                c.answer("Juniper launch budget")
+            self.assertFalse(c.local)
+
+    def test_recovery_read_only(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            call = c.server.call
+            cli = c.cli
+
+            def read_only(tool, args):
+                ok, body, elapsed = call(tool, args)
+                body["server"]["write_vaults"] = []
+                return ok, body, elapsed
+
+            def local(tool, args):
+                ok, body = cli(tool, args)
+                if tool == "status":
+                    body["server"]["write_vaults"] = []
+                return ok, body
+
+            c.server.call = read_only
+            c.identify(ALICE)
+            c.cli = local
+            c.server.call = call
+            self.disconnect(c)
+            self.assertTrue(c.answer("Juniper launch budget")["lines"])
+            self.assertEqual(c.remember(self.item)["outcome"], "cannot write to person/alice")
+
+    def test_recovery_append_reply_without_vault(self):
+        self.recovery()
+        run = subprocess.run
+
+        def omit_vault(command, **opts):
+            result = run(command, **opts)
+            if "note_append" in command:
+                body = json.loads(result.stdout)
+                body.pop("vault", None)
+                result.stdout = json.dumps(body).encode()
+            return result
+
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.disconnect(c)
+            with mock.patch.object(subprocess, "run", omit_vault):
+                told = c.remember(self.item)
+            self.assertEqual(told["outcome"], "written to person/alice")
+            self.assertEqual(told["loc"]["vault"], "person/alice")
+
+    def test_recovery_ambiguous_save(self):
+        self.recovery()
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            call = c.server.call
+
+            def duplicate(tool, args):
+                if tool != "note_append":
+                    return call(tool, args)
+                self.assertTrue(call(tool, args)[0])
+                with open(os.path.join(self.root, "vaults/person/alice", self.item["note"]), "r+") as note:
+                    last = note.readlines()[-1]
+                    note.write(last)
+                self.disconnect(c)
+                raise EOFError
+
+            c.server.call = duplicate
+            with self.assertRaisesRegex(replay.Stop, "save unverified.*unique"):
+                c.remember(self.item)
+
+    def test_recovery_existing_note(self):
+        self.recovery()
+        item = dict(self.item, note="projects/juniper-estimate.md")
+        with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
+            c.identify(ALICE)
+            self.lose_reply(c)
+            told = c.remember(item)
+            self.assertEqual(told["outcome"], "verified in person/alice")
+            self.assertEqual(told["loc"]["note"], item["note"])
+            self.assertNotIn("note_append", [x["tool"] for x in c.log])
+        target = replay.on_disk(self.root)["person/alice/" + item["note"]]
+        self.assertEqual(target.count(item["line"]["text"]), 1)
+        self.assertIn("sixty hours", target)
+
+    def test_recovery_keeps_the_same_approval_rules(self):
+        self.recovery()
         identify = replay.Client.identify
 
         def interrupt(client, expected):
@@ -390,13 +488,15 @@ class Recovery(unittest.TestCase):
         self.assertEqual(run["not_read_back"], [])
         self.assertEqual({k: v["outcome"] for k, v in run["remember"].items()}, FULL["expect"]["team"][0]["remember"])
 
-    def test_no_fallback_before_identification(self):
+    def test_recovery_no_fallback_before_identification(self):
+        self.recovery()
         with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
             self.disconnect(c)
             with self.assertRaises(replay.Stop), mock.patch.object(subprocess, "run", side_effect=AssertionError):
                 c.identify(ALICE)
 
-    def test_before_search(self):
+    def test_recovery_before_search(self):
+        self.recovery()
         with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
             c.identify(ALICE)
             self.disconnect(c)
@@ -411,7 +511,8 @@ class Recovery(unittest.TestCase):
             self.disconnect(c)
             self.assertEqual(c.answer("Juniper launch budget"), {"lines": [], "complete": True})
 
-    def test_after_append(self):
+    def test_recovery_after_append(self):
+        self.recovery()
         with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
             c.identify(ALICE)
             self.lose_reply(c)
@@ -423,7 +524,8 @@ class Recovery(unittest.TestCase):
             self.assertEqual(fresh.read_line(told["loc"])["loc"], told["loc"])
         self.assertEqual(sum(t.count(self.item["line"]["text"]) for t in replay.on_disk(self.root).values()), 1)
 
-    def test_missing_after_interruption_is_not_a_receipt_or_a_retry(self):
+    def test_recovery_missing_after_interruption_is_not_a_receipt_or_a_retry(self):
+        self.recovery()
         before = replay.on_disk(self.root)
         with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
             c.identify(ALICE)
@@ -433,7 +535,8 @@ class Recovery(unittest.TestCase):
             self.assertEqual(c.log[-1]["tool"], "read")
         self.assertEqual(replay.on_disk(self.root), before)
 
-    def test_no_equivalence_no_search_or_save(self):
+    def test_recovery_no_equivalence_no_search_or_save(self):
+        self.recovery()
         before = replay.on_disk(self.root)
         for fallback in (None, self.decoy):
             with self.subTest(fallback=fallback), replay.Client(BINARY, self.root, ALICE, fallback_root=fallback) as c:
@@ -443,7 +546,8 @@ class Recovery(unittest.TestCase):
                     c.answer("Juniper launch budget")
         self.assertEqual(replay.on_disk(self.root), before)
 
-    def test_changed_scope_stops_before_task_data(self):
+    def test_recovery_changed_scope_stops_before_task_data(self):
+        self.recovery()
         for change in ({"chain": BOB}, {"principal": "other"}, {"identity_trust": "credential"},
                        {"write_vaults": ["org"]}, {"vaults": ["org", "person/alice"]}):
             with self.subTest(change=change), replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
@@ -461,7 +565,8 @@ class Recovery(unittest.TestCase):
                 with self.assertRaises(replay.Stop):
                     c.remember(self.item)
 
-    def test_after_append_wrong_root_cannot_confirm_or_repeat(self):
+    def test_recovery_after_append_wrong_root_cannot_confirm_or_repeat(self):
+        self.recovery()
         with replay.Client(BINARY, self.root, ALICE, fallback_root=self.decoy) as c:
             c.identify(ALICE)
             self.lose_reply(c)
@@ -469,7 +574,8 @@ class Recovery(unittest.TestCase):
                 c.remember(self.item)
         self.assertEqual(sum(t.count(self.item["line"]["text"]) for t in replay.on_disk(self.root).values()), 1)
 
-    def test_root_link_retargeted(self):
+    def test_recovery_root_link_retargeted(self):
+        self.recovery()
         link = self.root + "-link"
         os.symlink(self.root, link)
         with replay.Client(BINARY, link, ALICE, fallback_root=link) as c:
@@ -480,14 +586,16 @@ class Recovery(unittest.TestCase):
             with self.assertRaisesRegex(replay.Stop, "root"):
                 c.remember(self.item)
 
-    def test_failed_local_search_is_not_a_negative(self):
+    def test_recovery_failed_local_search_is_not_a_negative(self):
+        self.recovery()
         with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
             c.identify(ALICE)
             self.disconnect(c)
             with mock.patch.object(subprocess, "run", side_effect=OSError), self.assertRaises(replay.Stop):
                 c.answer("Juniper launch budget")
 
-    def test_wrong_line_id_after_append(self):
+    def test_recovery_wrong_line_id_after_append(self):
+        self.recovery()
         with replay.Client(BINARY, self.root, ALICE, fallback_root=self.root) as c:
             c.identify(ALICE)
             self.lose_reply(c)
@@ -503,7 +611,8 @@ class Recovery(unittest.TestCase):
             with self.assertRaisesRegex(replay.Stop, "save unverified"):
                 c.remember(self.item)
 
-    def test_never_default_to_a_shared_vault(self):
+    def test_recovery_never_default_to_a_shared_vault(self):
+        self.recovery()
         with replay.Client(BINARY, self.root, ALICE) as c:
             c.identify(ALICE)
             c.write_vaults = ["team/juniper"]

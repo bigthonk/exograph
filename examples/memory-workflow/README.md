@@ -95,7 +95,7 @@ switch from hosted credentials to local access.
 Run the interruption tests alone with
 
 ```sh
-python3 examples/memory-workflow/replay_test.py Recovery
+python3 examples/memory-workflow/replay_test.py -k recovery
 ```
 
 They use disposable homes and two roots with identical grants, placing the decoy

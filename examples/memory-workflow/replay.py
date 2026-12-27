@@ -129,12 +129,14 @@ class Client:
             run = subprocess.run(command, capture_output=True, timeout=SESSION)
             body = json.loads(run.stdout)
             ok = run.returncode == 0
-            # The contract checker predates the vault field on append results.
+            # Some binaries add vault to the contract's append result. Check
+            # it if present. The read-back always verifies the actual vault.
             if not isinstance(body, dict):
                 raise ValueError
             checked = body.copy()
             if ok and tool == "note_append":
-                if checked.pop("vault", None) != args["vault"] or len(body["written"]) != 1:
+                if (checked.pop("vault", args["vault"]) != args["vault"] or body["note"] != args["note"]
+                        or len(body["written"]) != len(args["observations"])):
                     raise ValueError
             if run.returncode not in (0, 1) or mcp.check(tool, args, ok, checked):
                 raise ValueError
@@ -164,13 +166,18 @@ class Client:
         if not self.local:
             try:
                 ok, body, _ = self.server.call(tool, args)
-            except (EOFError, ConnectionError, RuntimeError, json.JSONDecodeError) as error:
+            except (EOFError, ConnectionError, RuntimeError, json.JSONDecodeError, UnicodeDecodeError) as error:
                 # eval/mcp.py reports EOF as RuntimeError. A truncated append
                 # reply is uncertain too. Never replay a refusal or protocol error.
                 if isinstance(error, RuntimeError) and str(error) != "the server closed its output":
                     raise
-                if isinstance(error, json.JSONDecodeError) and tool != "note_append":
-                    raise Stop("invalid MCP reply, lookup incomplete") from None
+                if isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+                    # A partial frame can end mid-character. Require a closed
+                    # server too, so an invalid live reply cannot trigger fallback.
+                    try:
+                        self.server.proc.wait(timeout=0.2)
+                    except subprocess.TimeoutExpired:
+                        raise Stop("invalid MCP reply, result unverified") from None
                 self.local = True
                 if tool == "note_append":
                     raise Uncertain from None
@@ -200,7 +207,8 @@ class Client:
     @staticmethod
     def access(me):
         fields = ("principal", "identity_trust", "chain", "vaults", "write_vaults")
-        if me.get("cut") or me.get("identity_trust") != "local" or any(not me.get(k) for k in fields):
+        if (me.get("cut") or me.get("identity_trust") != "local" or not me.get("principal")
+                or not me.get("chain") or any(k not in me for k in fields)):
             raise Stop("cannot verify local identity and vaults")
         return {key: me[key] for key in fields}
 
