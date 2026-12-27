@@ -64,10 +64,11 @@ waiting, `sync --no-fetch`, and MCP tool calls) and never parse private
   --no-fetch` before starting the readers. Connected readers therefore open
   settled note bodies against a settled index before the separate writer
   appends.
-- **immediate** runs `sync --no-fetch` and the first search right after seeding,
-  asserting via public file timestamps both before and after the readers'
-  initial searches that no vault file settled before both readers finished
-  `first`.
+- **immediate** runs `sync --no-fetch` and the trial right after seeding,
+  asserting via public file timestamps and monotonic elapsed time (both
+  `SETTLE_SECONDS` and `OWN_WAIT_SECONDS` = 3 s) before `first`, after `first`,
+  and after `changed` that neither wall-clock settlement nor the process-local
+  wait threshold was crossed before the measured post-append refresh completed.
 
 ## What a sample measures
 
@@ -109,16 +110,20 @@ launched from a barrier.
      `rejected_authors` (distinguishing missing or skipped data from a negative
      result), and comparing normalized status identically across both readers;
    - access boundary check using `person:bob` (not a member of `dispatch`),
-     confirming a complete negative search (`hits == []`, not partial/cut/
-     unindexed/skipped), no `team/dispatch` in `vaults` or `write_vaults`, and
-     `not_found`/`refused` on `links` and `read`.
+     confirming Bob's exact identity and vault reach (`["org", "person/bob"]`),
+     a complete negative search (`hits == []`, not partial/cut/unindexed/
+     skipped), no `team/dispatch` in `vaults` or `write_vaults`, and
+     `not_found`/`refused` on `links` and `read` without leaking protected
+     tokens or note content in the error message.
 6. **rebuild** closes all sessions, releases the lease, removes only the
-   temporary root's `index/` and times `sync --no-fetch`. Verifies exact note
-   and observation counts with no skips or defects, compares a public filesystem
-   snapshot of all other Markdown files under `vaults/` (paths, sizes, mtime,
-   ctime, device and inode, excluding `.exograph/`) to ensure no collateral edit
-   occurred, and compares **both readers'** answers for `search` (old and new),
-   `links` (references), `read` (checksums and text) and normalized `status`
+   temporary root's `index/` and times `sync --no-fetch`, measuring the rebuilt
+   `index/` size immediately after `sync` (before post-rebuild verification
+   calls can write runtime files). Verifies exact note and observation counts
+   with no skips or defects, compares a public filesystem snapshot of all other
+   Markdown files under `vaults/` (paths, sizes, mtime, ctime, device and
+   inode, excluding `.exograph/`) to ensure no collateral edit occurred, and
+   compares **both readers'** answers for `search` (old and new), `links`
+   (references), `read` (checksums and text) and normalized `status`
    identically against fresh calls on the clean rebuild.
 
 Each trial edits a distinct authored note; there must be at least twice as many
@@ -163,6 +168,11 @@ the same paths:
 4. On any v1 phase missing `read_calls` or `read_bytes` (all `fresh` phases and
    `persistent.rebuild`), set those keys to `null` and add
    `unsupported_counters` with the reason `"one-shot process exits before /proc/<pid>/io can be sampled"`.
+5. Note on `index_bytes`: v1 measured `index/` once before each trial and reused
+   that single value for all pre-rebuild phases, whereas v2 measures `index/`
+   after each phase (and immediately after initial and rebuild `sync`).
+   Historical per-phase `index_bytes` growth cannot be reconstructed from a v1
+   report.
 
 ## Limitations
 

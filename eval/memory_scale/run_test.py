@@ -177,8 +177,8 @@ class Scale(unittest.TestCase):
                 run.check_hit(body, *args)
 
     def test_negative_search_rejects_incomplete_responses(self):
-        good = dict(hits=[], more=False, vaults=["org", "person/bob"])
-        run.check_negative_search(good, "receipt000000", run.VAULT)
+        good = dict(hits=[], more=False, vaults=list(run.BOB_VAULTS))
+        run.check_negative_search(good, "receipt000000", run.VAULT, expected_vaults=run.BOB_VAULTS)
         for incomplete in (
             dict(match="partial"),
             dict(partial=[{"repo": "r"}]),
@@ -188,10 +188,26 @@ class Scale(unittest.TestCase):
             dict(skipped=[{"scope": "notes"}]),
         ):
             with self.assertRaisesRegex(ValueError, "incomplete search"):
-                run.check_negative_search(dict(good, **incomplete), "receipt000000", run.VAULT)
+                run.check_negative_search(dict(good, **incomplete), "receipt000000", run.VAULT,
+                                          expected_vaults=run.BOB_VAULTS)
         with self.assertRaisesRegex(ValueError, "leaked"):
             run.check_negative_search(dict(good, vaults=["org", run.VAULT]),
-                                      "receipt000000", run.VAULT)
+                                      "receipt000000", run.VAULT, expected_vaults=run.BOB_VAULTS)
+        with self.assertRaisesRegex(ValueError, "unexpected vault reach"):
+            run.check_negative_search(dict(good, vaults=[]),
+                                      "receipt000000", run.VAULT, expected_vaults=run.BOB_VAULTS)
+        with self.assertRaisesRegex(ValueError, "unexpected vault reach"):
+            run.check_negative_search(dict(good, vaults=["org", "person/alice", "person/bob"]),
+                                      "receipt000000", run.VAULT, expected_vaults=run.BOB_VAULTS)
+
+    def test_outsider_error_rejects_leaked_protected_content(self):
+        args = dict(vault=run.VAULT, note=run.note(0), verbosity="detailed")
+        clean = dict(error=dict(code="not_found", message="no such note"))
+        run.check_outsider_error("read", args, clean, ("receipt000000", "parcel000000", "issued"))
+        leaked = dict(error=dict(code="refused",
+                                 message="Access denied. Note contains receipt000000 issued."))
+        with self.assertRaisesRegex(ValueError, "leaked protected content"):
+            run.check_outsider_error("read", args, leaked, ("receipt000000", "parcel000000", "issued"))
 
     def test_original_observation_cannot_inherit_the_new_write(self):
         data = b"parcel000000 arrived\n"
@@ -428,8 +444,25 @@ class Scale(unittest.TestCase):
              self.assertRaisesRegex(ValueError, "disagreed with clean rebuild on status"):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
-    def test_phase_index_bytes_reflects_actual_index_growth(self):
+        # 6) Valid-shaped rebuild-only search discrepancy for both original and appended tokens.
+        for prefix, pattern in (("parcel", "disagreed with clean rebuild for parcel"),
+                                ("receipt", "disagreed with clean rebuild for receipt")):
+            def altered_rebuild_search(binary, root, client, token, _prefix=prefix, **kwargs):
+                body, sample = real_search(binary, root, client, token, **kwargs)
+                if client is None and token.startswith(_prefix):
+                    changed = copy.deepcopy(body)
+                    changed["hits"][0]["score"] = changed["hits"][0]["score"] + 0.5
+                    return changed, sample
+                return body, sample
+
+            with self.subTest(rebuild_search=prefix), \
+                 patch.object(run, "search", altered_rebuild_search), \
+                 self.assertRaisesRegex(ValueError, pattern):
+                run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+    def test_phase_index_bytes_reflects_actual_index_growth_and_sync_boundaries(self):
         real_call = run.call
+        real_sync = run.sync
         extra = 4096
 
         def grow_index(binary, root, client, tool, args, **kwargs):
@@ -443,6 +476,36 @@ class Scale(unittest.TestCase):
         self.assertGreaterEqual(
             case["persistent"]["append"]["index_bytes"] - case["persistent"]["repeat"]["index_bytes"],
             extra,
+        )
+
+        # Initial sync leaving an empty index must fail immediately, before readers start.
+        def empty_initial_sync(binary, root, count, lines, **kwargs):
+            sample = real_sync(binary, root, count, lines, **kwargs)
+            for p in (root / "index").rglob("*"):
+                if p.is_file():
+                    p.write_bytes(b"")
+            return sample
+
+        with patch.object(run, "sync", empty_initial_sync), \
+             self.assertRaisesRegex(ValueError, "empty index"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # Post-rebuild verification calls writing extra files under index/ must not pollute
+        # the rebuild phase's index_bytes measurement.
+        extra_post = 8192
+
+        def grow_after_rebuild_search(binary, root, client, tool, args, **kwargs):
+            result = real_call(binary, root, client, tool, args, **kwargs)
+            if client is None and tool == "search" and args.get("query", "").startswith("receipt"):
+                (root / "index/post-rebuild-extra").write_bytes(b"z" * extra_post)
+            return result
+
+        with patch.object(run, "call", grow_after_rebuild_search):
+            case_post = run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+        # Rebuild index size should stay near the initial index (~10-12 KiB), not +8 KiB larger.
+        self.assertLess(
+            case_post["persistent"]["rebuild"]["index_bytes"] - case_post["persistent"]["first"]["index_bytes"],
+            extra_post,
         )
 
     def test_collateral_edit_fails_and_no_private_stamp_is_parsed(self):
@@ -487,6 +550,25 @@ class Scale(unittest.TestCase):
                  self.assertRaisesRegex(ValueError, "incomplete search"):
                 run.check_access_boundary(BINARY.resolve(), root, run.note(0), "parcel000000")
 
+            # Injecting empty vaults or an unexpected personal vault into Bob's status must fail.
+            real_status = run.status
+            for bad_vaults, bad_writes in (
+                ([], []),
+                (["org", "person/alice", "person/bob"], ["org", "person/alice", "person/bob"]),
+            ):
+                def bad_bob_status(binary, root_arg, client, _v=bad_vaults, _w=bad_writes, **kwargs):
+                    body, sample = real_status(binary, root_arg, client, **kwargs)
+                    if kwargs.get("caller") == run.OUTSIDER:
+                        body = copy.deepcopy(body)
+                        body["server"]["vaults"] = list(_v)
+                        body["server"]["write_vaults"] = list(_w)
+                    return body, sample
+
+                with self.subTest(bob_vaults=bad_vaults), \
+                     patch.object(run, "status", bad_bob_status), \
+                     self.assertRaisesRegex(ValueError, "unexpected outsider vault reach"):
+                    run.check_access_boundary(BINARY.resolve(), root, run.note(0), "parcel000000")
+
             bob_vault = root / "vaults/person/bob"
             (bob_vault / "sources").mkdir(parents=True)
             (bob_vault / "notes").mkdir()
@@ -500,9 +582,10 @@ class Scale(unittest.TestCase):
                 "src:[[Bob Dispatch]] @m1 (2026-12-01)\n"
             )
             run.sync(BINARY.resolve(), root, 22, 17)
-            # Alice must receive a complete negative search for Bob's private vault token.
+            # Alice must receive a complete negative search with Alice's exact vault reach.
             alice_res, _ = run.search(BINARY.resolve(), root, None, "secretbobtoken999")
-            run.check_negative_search(alice_res, "secretbobtoken999", "person/bob")
+            run.check_negative_search(alice_res, "secretbobtoken999", "person/bob",
+                                      expected_vaults=run.ALICE_VAULTS)
             # Bob CAN see his own private note, proving the negative result for Alice is
             # an access boundary rather than missing data, while dispatch stays hidden.
             bob_res, _ = run.search(BINARY.resolve(), root, None, "secretbobtoken999",
@@ -512,7 +595,8 @@ class Scale(unittest.TestCase):
             self.assertEqual(bob_res["hits"][0]["loc"]["vault"], "person/bob")
             bob_dispatch, _ = run.search(BINARY.resolve(), root, None, "parcel000000",
                                          caller=run.OUTSIDER)
-            run.check_negative_search(bob_dispatch, "parcel000000", run.VAULT)
+            run.check_negative_search(bob_dispatch, "parcel000000", run.VAULT,
+                                      expected_vaults=run.BOB_VAULTS)
 
     def test_start_timing_checks_settled_and_immediate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -527,11 +611,31 @@ class Scale(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "already settled"):
                     run.check_start_timing(root, "immediate")
 
-    def test_immediate_fails_if_files_settle_during_first_search(self):
+    def test_immediate_fails_if_files_settle_during_first_or_changed_search(self):
         now = int(time.time())
-        bounds = iter([(now, now), (now - run.SETTLE_SECONDS - 1, now - run.SETTLE_SECONDS - 1)])
-        with patch.object(run, "vault_time_bounds", side_effect=lambda _root: next(bounds)):
+        # 1) Wall-clock settlement crossed during first search.
+        bounds_first = iter([(now, now), (now - run.SETTLE_SECONDS - 1, now - run.SETTLE_SECONDS - 1)])
+        with patch.object(run, "vault_time_bounds", side_effect=lambda _root: next(bounds_first)):
             with self.assertRaisesRegex(ValueError, "after first search"):
+                run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # 2) Wall-clock settlement crossed between first and changed search.
+        bounds_changed = iter([
+            (now, now),
+            (now, now),
+            (now - run.SETTLE_SECONDS - 1, now - run.SETTLE_SECONDS - 1),
+        ])
+        with patch.object(run, "vault_time_bounds", side_effect=lambda _root: next(bounds_changed)):
+            with self.assertRaisesRegex(ValueError, "after changed search"):
+                run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # 3) Process-local monotonic wait threshold crossed between first and changed search.
+        real_monotonic = time.monotonic
+        base = real_monotonic()
+        mono_values = iter([base, base + 0.1, base + run.OWN_WAIT_SECONDS + 0.1])
+        with patch.object(run, "vault_time_bounds", return_value=(now, now)), \
+             patch.object(run.time, "monotonic", side_effect=lambda: next(mono_values)):
+            with self.assertRaisesRegex(ValueError, "monotonic wait threshold after changed search"):
                 run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
     def test_isolated_home_restores_environment(self):

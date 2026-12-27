@@ -34,8 +34,11 @@ CALLER = ["--as", "person:alice"]
 OUTSIDER = ["--as", "person:bob"]
 ALICE_VAULTS = ["org", "person/alice", VAULT]
 ALICE_WRITE_VAULTS = {"org", "person/alice", VAULT}
+BOB_VAULTS = ["org", "person/bob"]
+BOB_WRITE_VAULTS = {"org", "person/bob"}
 STARTS = ("settled", "immediate")
 SETTLE_SECONDS = 3
+OWN_WAIT_SECONDS = 3
 GNU_TIME = Path("/usr/bin/time")
 TIMEOUT = 300
 FRESH_IO_UNSUPPORTED = "one-shot process exits before /proc/<pid>/io can be sampled"
@@ -396,8 +399,8 @@ def wait_until_settled(root):
     require(int(time.time()) > newest_after + SETTLE_SECONDS, "vault files did not settle")
 
 
-def check_start_timing(root, start, *, stage="before first search"):
-    """Verify public vault file timestamps match the requested settled or immediate regime."""
+def check_start_timing(root, start, *, stage="before first search", mono_start=None):
+    """Verify public vault file timestamps and monotonic wait match the requested regime."""
     oldest, newest = vault_time_bounds(root)
     now_sec = int(time.time())
     if start == "settled":
@@ -407,6 +410,11 @@ def check_start_timing(root, start, *, stage="before first search"):
         require(oldest + SETTLE_SECONDS >= now_sec,
                 f"vault files already settled {stage} in immediate refresh "
                 f"(oldest={oldest}, now={now_sec}, settle_seconds={SETTLE_SECONDS})")
+        if mono_start is not None:
+            elapsed = time.monotonic() - mono_start
+            require(elapsed < OWN_WAIT_SECONDS,
+                    f"immediate trial crossed process-local monotonic wait threshold {stage} "
+                    f"(elapsed={elapsed:.3f}s, limit={OWN_WAIT_SECONDS}s)")
     else:
         raise ValueError(f"unknown start mode: {start}")
 
@@ -486,11 +494,15 @@ def check_search_complete(body, label):
             f"incomplete search response for {label}: {body}")
 
 
-def check_negative_search(body, token, excluded_vault):
-    """Verify a negative search result is complete and excludes the protected vault."""
+def check_negative_search(body, token, excluded_vault, *, expected_vaults=None):
+    """Verify a negative search result is complete, excludes the protected vault, and searched expected reach."""
     check_search_complete(body, token)
-    require(not body["hits"] and excluded_vault not in body.get("vaults", []),
+    vaults = body.get("vaults", [])
+    require(not body["hits"] and excluded_vault not in vaults,
             f"negative search leaked {token} or vault {excluded_vault}: {body}")
+    if expected_vaults is not None:
+        require(vaults == list(expected_vaults),
+                f"negative search used unexpected vault reach {vaults!r}, expected {list(expected_vaults)!r}")
 
 
 def check_hit(body, path, token, data, source, at):
@@ -609,24 +621,45 @@ def check_status(body, count, expected_lines, expected_role="reader"):
             f"unexpected status vault counts: {vault}")
 
 
-def check_access_boundary(binary, root, path, token, *, expected_role=None, require_counters=True):
+def check_outsider_error(tool, args, err_body, forbidden_substrings):
+    """Verify a refused/not_found outsider error matches contract shape and leaks no protected content."""
+    problems = mcp.check(tool, args, False, err_body)
+    require(not problems, f"invalid outsider error response for {tool}: {problems}")
+    require(err_body["error"]["code"] in ("not_found", "refused"),
+            f"unexpected outsider error code for {tool}: {err_body}")
+    message = err_body["error"].get("message", "")
+    for secret in forbidden_substrings:
+        require(secret not in message,
+                f"outsider {tool} error message leaked protected content {secret!r}: {err_body}")
+
+
+def check_access_boundary(binary, root, path, token, *, expected_role=None,
+                          forbidden_substrings=(), require_counters=True):
     """Verify an outsider cannot see dispatch notes via search, links, read or status."""
+    secrets = tuple(dict.fromkeys([token, *forbidden_substrings]))
     with session(binary, root, caller=OUTSIDER) as outsider:
         st, _ = status(binary, root, outsider, caller=OUTSIDER, require_counters=require_counters)
+        server = st["server"]
         if expected_role is not None:
-            require(st["server"]["role"] == expected_role,
-                    f"unexpected outsider server role: {st['server']['role']!r}")
+            require(server["role"] == expected_role,
+                    f"unexpected outsider server role: {server['role']!r}")
         else:
-            require(st["server"]["role"] in ("reader", "indexer"),
-                    f"unexpected outsider server role: {st['server']['role']!r}")
-        require(VAULT not in st["server"]["vaults"] and VAULT not in st["server"]["write_vaults"],
-                f"outsider gained access to {VAULT}: {st['server']}")
+            require(server["role"] in ("reader", "indexer"),
+                    f"unexpected outsider server role: {server['role']!r}")
+        require(server.get("chain") == ["person:bob"],
+                f"unexpected outsider identity chain: {server}")
+        require(server["vaults"] == BOB_VAULTS
+                and set(server["write_vaults"]) == BOB_WRITE_VAULTS
+                and len(server["write_vaults"]) == len(BOB_WRITE_VAULTS),
+                f"unexpected outsider vault reach: {server}")
+        require(VAULT not in server["vaults"] and VAULT not in server["write_vaults"],
+                f"outsider gained access to {VAULT}: {server}")
         require(st["vault"]["notes"] == 0 and st["vault"]["lines"] == 0
                 and not any(st["vault"]["skipped"].values()),
                 f"outsider saw unexpected vault counts: {st['vault']}")
         res, _ = search(binary, root, outsider, token, caller=OUTSIDER,
                         require_counters=require_counters)
-        check_negative_search(res, token, VAULT)
+        check_negative_search(res, token, VAULT, expected_vaults=BOB_VAULTS)
         for tool, args in (
             ("links", dict(vault=VAULT, note=path, direction="out", kind=["relation"],
                            verbosity="detailed")),
@@ -635,10 +668,7 @@ def check_access_boundary(binary, root, path, token, *, expected_role=None, requ
             with deadline(outsider):
                 ok, err_body, _ = outsider.call(tool, args)
             require(not ok, f"outsider {tool} unexpectedly succeeded on {VAULT}/{path}: {err_body}")
-            problems = mcp.check(tool, args, False, err_body)
-            require(not problems, f"invalid outsider error response for {tool}: {problems}")
-            require(err_body["error"]["code"] in ("not_found", "refused"),
-                    f"unexpected outsider error code for {tool}: {err_body}")
+            check_outsider_error(tool, args, err_body, secrets)
 
 
 def check_append(body, path, before, after, token, source, dates):
@@ -705,10 +735,11 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
             readers = [stack.enter_context(session(binary, root)) for _ in range(2)]
             writer = stack.enter_context(session(binary, root))
         check_start_timing(root, start, stage="before first search")
+        mono_start = time.monotonic()
         first_answers = query("first", old, before)
         if start == "immediate":
             # Confirm every vault file stayed unsettled through both readers' initial searches.
-            check_start_timing(root, start, stage="after first search")
+            check_start_timing(root, start, stage="after first search", mono_start=mono_start)
         first = first_answers[0]
         repeat_answers = query("repeat", old, before)
         require(repeat_answers[0] == first, "repeat changed the answer")
@@ -733,6 +764,10 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         rows["append"].append(dict(sample, index_bytes=append_index_size))
 
         changed_answers = query("changed", new, after)
+        if start == "immediate":
+            # Ensure neither wall-clock timestamps nor process-local monotonic wait crossed the
+            # settlement threshold before the measured post-append refresh completed.
+            check_start_timing(root, start, stage="after changed search", mono_start=mono_start)
         changed = changed_answers[0]
         old_line_id = first["hits"][0]["loc"]["line_id"]
         new_line_id = changed["hits"][0]["loc"]["line_id"]
@@ -772,10 +807,15 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         require(reader_reads[0] == reader_reads[1], "readers disagree on note read")
         require(reader_statuses[0] == reader_statuses[1], "readers disagree on status")
         check_access_boundary(binary, root, path, new,
-                              expected_role="reader", require_counters=require_counters)
+                              expected_role="reader",
+                              forbidden_substrings=(old, new, source, "issued", "arrived"),
+                              require_counters=require_counters)
 
     shutil.rmtree(root / "index")
     sample = sync(binary, root, count, lines_after, require_counters=require_counters)
+    # Measure rebuilt index size right after sync, before post-rebuild verification calls
+    # can append runtime files such as events-v1.rattle.
+    rebuilt_index_size = index_bytes(root)
     require(other_notes(root, path, count) == unchanged, "another note changed")
     rebuilt_old, _ = search(binary, root, None, old, require_counters=require_counters)
     rebuilt_new, _ = search(binary, root, None, new, require_counters=require_counters)
@@ -795,7 +835,7 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
                 f"reader {idx + 1} disagreed with clean rebuild on note read/checksum")
         require(reader_statuses[idx] == rebuilt_status_norm,
                 f"reader {idx + 1} disagreed with clean rebuild on status")
-    rows["rebuild"].append(dict(sample, index_bytes=index_bytes(root)))
+    rows["rebuild"].append(dict(sample, index_bytes=rebuilt_index_size))
 
 
 def percentile(values, p):
@@ -864,6 +904,8 @@ def measure(binary, count, percent, samples, *, start="settled", require_counter
                         wait_until_settled(root)
                     sync(binary, root, count, count - sources,
                          require_counters=require_counters)
+                    # Verify initial sync itself wrote a non-empty index before opening readers.
+                    index_bytes(root)
                     trial(binary, root, pool, mode, 2 * pair + j, count, sources, rows[mode],
                           start=start, expected_lines=count - sources + 1,
                           require_counters=require_counters)
