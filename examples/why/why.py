@@ -39,6 +39,10 @@ class CannotInspect(Exception):
     """No unique, complete report can be made."""
 
 
+class BudgetSpent(Exception):
+    """The next call was never sent."""
+
+
 def was_cut(value):
     # Contract §3.2 allows a cut on a nested object, too.
     if isinstance(value, dict):
@@ -518,6 +522,8 @@ def resolve_premises(server, obs, limit, gap, detailed):
 
 def collect_premises(server, position, obs, role, trace, path):
     """Keep each write's served versions with its own citations, including on reasons."""
+    if trace:
+        trace.seed(path)
     limit = position.remaining
     position.remaining = max(0, limit - len(obs["anchors"]) - len(obs["sources"]))
     for key, body, seen in resolve_premises(server, obs, limit, position.gap, trace is not None):
@@ -540,8 +546,16 @@ def collect_premises(server, position, obs, role, trace, path):
 
 
 def position_at(server, ref, trace=None):
-    vault, note, line_id = ref
     position = Position()
+    try:
+        return read_position(server, ref, trace, position)
+    except BudgetSpent:
+        position.gap("Inspection stopped at the call budget.")
+        return position
+
+
+def read_position(server, ref, trace, position):
+    vault, note, line_id = ref
     try:
         obs, quote = observation(server, dict(vault=vault, note=note), line_id)
     except CannotInspect:
@@ -550,7 +564,7 @@ def position_at(server, ref, trace=None):
     position.quote = quote
     position.rows.extend(observation_rows(obs, quote))
     position.rows.extend("Replaced by  " + location(s) for s in obs.get("superseded_by", []))
-    path = (location(obs["loc"]),)
+    path = (("", location(obs["loc"])),)
     collect_premises(server, position, obs, "position", trace, path)
     try:
         incoming = [edge["from"] for edge in edges(server, obs, incoming=True)
@@ -582,7 +596,7 @@ def position_at(server, ref, trace=None):
         if provenance == "stated":
             position.reasons.add(quote)
             collect_premises(server, position, reason, "reason", trace,
-                             path + ("reason  " + location(loc),))
+                             path + (("reason", location(loc)),))
     if not position.reasons:
         position.rows.append("No direct stated reason returned. Motive unknown.")
     return position
@@ -686,7 +700,7 @@ class CallBudget:
     def call(self, tool, args):
         if self.calls == self.limit:
             self.exhausted = True
-            return False, {}, 0
+            raise BudgetSpent
         self.calls += 1
         return self.server.call(tool, args)
 
@@ -708,6 +722,14 @@ class Trace:
         self.missing_versions = set()
         self.gaps = set()
 
+    def seed(self, path):
+        # The incoming label belongs to the route, never to the node identity.
+        node = path[-1][1]
+        self.expanded.add(node)
+        self.pending.pop(node, None)
+        if len(path) > 1:
+            self.graph.add(node, path[-2][1])
+
     def record(self, kind, key, revision, path):
         revisions = self.paths.setdefault((kind, key), {})
         if revision not in revisions or path_order(path) < path_order(revisions[revision]):
@@ -716,14 +738,14 @@ class Trace:
     def add(self, path, key, body, seen):
         loc = body["loc"]
         if key[0] == "code":
-            self.record("code pin", key, loc["commit"], path + ("pin  " + location(loc),))
+            self.record("code pin", key, loc["commit"], path + (("pin", location(loc)),))
             return
         if loc["checksum"] != "sha256:" + hashlib.sha256(body["text"].encode()).hexdigest():
             self.gaps.add("changed note")
             return
         if loc["note"].startswith("sources/"):
             target = premise_name(key) + "  "
-            route = path + ("src  " + target + loc["checksum"],)
+            route = path + (("src", target + loc["checksum"]),)
             self.record("current source", key, loc["checksum"], route)
             places = self.copies.setdefault(loc["checksum"], {})
             place = loc["vault"], loc["note"]
@@ -733,7 +755,7 @@ class Trace:
                 self.missing_versions.add(key)
             for revision in seen:
                 self.record("served revision", key, revision,
-                            path + ("served for src  " + target + revision,))
+                            path + (("served for src", target + revision),))
             return
 
         # A whole-note link cannot select among multiple observations or translate
@@ -750,10 +772,10 @@ class Trace:
                 or not matches_line(text[number - 1], at["line_id"])):
             self.gaps.add("changed observation")
             return
-        step = "src  " + location(at)
+        step = location(at)
         self.quotes[step] = text[number - 1].removesuffix("\r")
-        self.graph.add(step, path[-1])
-        route = path + (step,)
+        self.graph.add(step, path[-1][1])
+        route = path + (("src", step),)
         if step in self.expanded:
             return
         if step not in self.pending or path_order(route) < path_order(self.pending[step][0]):
@@ -766,8 +788,11 @@ class Trace:
             self.expanded.add(step)
             if not obs["anchors"] and not obs["sources"]:
                 self.gaps.add("no recorded origin")
-            for key, body, seen in resolve_premises(server, obs, MAX_ITEMS, self.gaps.add, True):
-                self.add(path, key, body, seen)
+            try:
+                for item in resolve_premises(server, obs, MAX_ITEMS, self.gaps.add, True):
+                    self.add(path, *item)
+            except BudgetSpent:
+                break
         try:
             self.graph.prepare()
         except CycleError:
@@ -776,10 +801,10 @@ class Trace:
             self.gaps.add("no recorded origin")
 
     def describe(self, side, path):
-        yield side + "  " + path[0]
-        for step in path[1:]:
-            yield "   -> " + step
-            if step in self.quotes:
+        yield side + "  " + path[0][1]
+        for label, step in path[1:]:
+            yield f"   -> {label}  {step}"
+            if label == "src" and step in self.quotes:
                 quote = self.quotes[step]
                 yield "      " + (quote if len(quote) <= 240 else quote[:240] + " [shortened]")
 

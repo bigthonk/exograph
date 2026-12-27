@@ -82,6 +82,7 @@ class Paths(unittest.TestCase):
         report = self.compare(a, b, *flags)
         trace = report.split("## Evidence paths")[1]
         self.assertEqual(trace.count("Shared current source"), 1)
+        self.assertNotIn("Possible copy", trace)
         self.assertIn("org:sources/notice.md  " + checksum(self.notice), trace)
         self.assertIn(f"A  org:a.md#^{a[2]}", trace)
         self.assertIn(f"B  org:b.md#^{b[2]}", trace)
@@ -103,6 +104,8 @@ class Paths(unittest.TestCase):
                 self.assertIn("Call budget exhausted", short)
                 self.assertIn("Unresolved", short)
                 self.assertNotIn("No shared", short)
+                self.assertNotIn("Source target unknown", short)
+                self.assertNotIn("Position unknown", short)
         exact = self.compare(a, b, "--trace-calls", "15", "--markdown")
         self.assertEqual(report.replace("15/64", "15/15"), exact)
         with why.connect(self.binary, self.root, ["--as", "person:bob"]) as server:
@@ -214,6 +217,16 @@ class Paths(unittest.TestCase):
         private.unlink()
         self.sync()
         self.assertEqual(report, self.compare(a, b, *flags))
+
+    def test_cycle_back_to_position(self):
+        a = self.write("a", "Bus diversion", "[decision] Move it. #stated src:[[Loop]]")
+        self.write("loop", "Loop", "[premise] Closed. #stated src:[[Bus diversion]] src:[[Notice]]")
+        b = self.write("b", "Staffing", "[decision] Send help. #stated src:[[Notice]]")
+        self.sync()
+        report = self.compare(a, b, "--trace-calls", "11")
+        self.assertIn("Unresolved A  cycle", report)
+        self.assertIn("Shared current source", report)
+        self.assertNotIn("Call budget exhausted", report)
 
     def test_cycle_gap_and_reason(self):
         a = self.write("a", "Bus diversion", "[decision] Move it. #stated")
