@@ -158,10 +158,16 @@ class Scale(unittest.TestCase):
         source = dict(target="Dispatch 0", at="m2", resolved=True)
         hit = dict(loc=loc, text=data.decode().splitlines(), scope="notes",
                    line=dict(loc=loc, sources=[source], category="fact", provenance="stated",
-                             date="2026-12-01", author=dict(actor="person:alice")))
+                             date="2026-12-01", author=dict(actor="person:alice"),
+                             pointers=[], anchors=[]))
         body = dict(hits=[hit], more=False, vaults=list(run.ALICE_VAULTS))
         args = run.note(0), "receipt000000", data, "Dispatch 0", "m2"
         run.check_hit(body, *args)
+        with self.assertRaisesRegex(ValueError, "unexpected supersession"):
+            run.check_hit(dict(body, hits=[dict(hit, superseded_by=[loc])]), *args)
+        with self.assertRaisesRegex(ValueError, "unexpected pointers or anchors"):
+            bad_line = dict(hit["line"], pointers=[{"type": "supersedes"}])
+            run.check_hit(dict(body, hits=[dict(hit, line=bad_line)]), *args)
         with self.assertRaisesRegex(ValueError, "unexpected search vault reach"):
             run.check_hit(dict(body, vaults=["org", "person/alice", "person/bob", run.VAULT]), *args)
         for incomplete in (dict(match="partial"), dict(partial=[{"repo": "r"}]),
@@ -219,6 +225,12 @@ class Scale(unittest.TestCase):
                                       message="Access denied. Title: Parcel 0. Author: alice."))
         with self.assertRaisesRegex(ValueError, "differed from missing-note control"):
             run.check_outsider_error("read", args, leaked_meta, control_body=control, path=path)
+        # Identical real and control error messages that both disclose protected source text must fail.
+        leaked_both = dict(error=dict(code="refused",
+                                      message="Access denied. Last source message: The shift ended."))
+        with self.assertRaisesRegex(ValueError, "leaked protected content"):
+            run.check_outsider_error("read", args, leaked_both, control_body=leaked_both,
+                                     path=path, forbidden_substrings=("The shift ended",))
 
     def test_original_observation_cannot_inherit_the_new_write(self):
         data = b"parcel000000 arrived\n"
@@ -250,34 +262,62 @@ class Scale(unittest.TestCase):
         note_sum = run.checksum(note_bytes)
         src_sum = run.checksum(src_bytes)
 
-        def make_edge(lid, fsum=note_sum, tsum=src_sum):
+        def make_edge(lid, lines_span, text, kind="human", fsum=note_sum, tsum=src_sum):
             return {
                 "kind": "relation",
                 "name": "src",
                 "depth": 1,
-                "by": {"actor": "person:alice", "kind": "human"},
-                "from": {"vault": run.VAULT, "note": run.note(0), "checksum": fsum, "line_id": lid},
+                "by": {"actor": "person:alice", "kind": kind},
+                "text": text,
+                "from": {
+                    "vault": run.VAULT, "note": run.note(0), "checksum": fsum,
+                    "lines": list(lines_span), "line_id": lid,
+                },
                 "to": {"vault": run.VAULT, "note": run.source_note(0), "checksum": tsum},
             }
 
+        expected_hits = [
+            {
+                "loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum,
+                        "lines": [10, 10], "line_id": "aaaaaaaaaaaa"},
+                "by": {"actor": "person:alice", "kind": "unknown"},
+                "text": ["line1"],
+            },
+            {
+                "loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum,
+                        "lines": [11, 11], "line_id": "bbbbbbbbbbbb"},
+                "by": {"actor": "person:alice", "kind": "human"},
+                "text": ["line2"],
+            },
+        ]
         good_links = {
             "more": False,
             "vaults": list(run.ALICE_VAULTS),
-            "edges": [make_edge("aaaaaaaaaaaa"), make_edge("bbbbbbbbbbbb")],
+            "edges": [
+                make_edge("aaaaaaaaaaaa", [10, 10], "line1", kind="unknown"),
+                make_edge("bbbbbbbbbbbb", [11, 11], "line2", kind="human"),
+            ],
         }
         run.check_links(good_links, run.note(0), note_bytes, run.source_note(0), src_bytes,
-                        ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+                        ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], expected_hits=expected_hits)
+        with self.assertRaisesRegex(ValueError, "reference source location disagreed"):
+            bad_lines = copy.deepcopy(good_links)
+            bad_lines["edges"][1]["from"]["lines"] = [10, 10]
+            run.check_links(bad_lines, run.note(0), note_bytes, run.source_note(0), src_bytes,
+                            ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], expected_hits=expected_hits)
         with self.assertRaisesRegex(ValueError, "unexpected links vault reach"):
             run.check_links(dict(good_links, vaults=["org", "person/alice", "person/bob", run.VAULT]),
                             run.note(0), note_bytes, run.source_note(0), src_bytes,
                             ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
         with self.assertRaisesRegex(ValueError, "expected 2 outgoing references"):
-            run.check_links(dict(good_links, edges=[make_edge("aaaaaaaaaaaa")]),
+            run.check_links(dict(good_links, edges=[make_edge("aaaaaaaaaaaa", [10, 10], "line1", kind="unknown")]),
                             run.note(0), note_bytes, run.source_note(0), src_bytes,
                             ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
         with self.assertRaisesRegex(ValueError, "source location or checksum"):
-            run.check_links(dict(good_links, edges=[make_edge("aaaaaaaaaaaa", fsum="sha256:" + "0" * 64),
-                                                    make_edge("bbbbbbbbbbbb")]),
+            run.check_links(dict(good_links, edges=[
+                make_edge("aaaaaaaaaaaa", [10, 10], "line1", kind="unknown", fsum="sha256:" + "0" * 64),
+                make_edge("bbbbbbbbbbbb", [11, 11], "line2", kind="human"),
+            ]),
                             run.note(0), note_bytes, run.source_note(0), src_bytes,
                             ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
         with self.assertRaisesRegex(ValueError, "incomplete links"):
@@ -325,9 +365,13 @@ class Scale(unittest.TestCase):
         good = {
             "server": {
                 "role": "reader",
+                "principal": "example",
+                "agent": "alice",
+                "chain": ["person:alice"],
                 "vaults": list(run.ALICE_VAULTS),
                 "write_vaults": ["person/alice", "org", run.VAULT],
             },
+            "author": {"actor": "person:alice", "chain": ["person:alice"]},
             "vault": {
                 "notes": 20, "lines": 17, "defects": 0, "rejected_authors": 0,
                 "skipped": {"oversize": 0, "unreadable": 0},
@@ -343,6 +387,11 @@ class Scale(unittest.TestCase):
         bad_role["server"]["role"] = "indexer"
         with self.assertRaisesRegex(ValueError, "unexpected server role"):
             run.check_status(bad_role, 20, 17)
+        wrong_caller = copy.deepcopy(good)
+        wrong_caller["server"]["chain"] = ["person:bob"]
+        wrong_caller["server"]["principal"] = "bob"
+        with self.assertRaisesRegex(ValueError, "unexpected caller identity"):
+            run.check_status(wrong_caller, 20, 17)
         extra_vault = copy.deepcopy(good)
         extra_vault["server"]["vaults"].append("person/bob")
         with self.assertRaisesRegex(ValueError, "unexpected vault reach"):
@@ -380,10 +429,23 @@ class Scale(unittest.TestCase):
 
         check(line, 2)
         check(line.replace("2026-12-01", "2026-12-02", 1), 2)
+        check(line, 2, extra=dict(served=dict(code=[], commits=[], notes=[], tools={})))
         with self.assertRaisesRegex(ValueError, "cut append response"):
             check(line, 2, extra=dict(cut=True))
         with self.assertRaisesRegex(ValueError, "invalid note_append response"):
             check(line, 2, extra=dict(unexpected=True))
+        with self.assertRaisesRegex(ValueError, "unexpected prior reads in served"):
+            check(line, 2, extra=dict(served=dict(
+                code=[],
+                commits=[],
+                notes=[dict(vault="person/bob", path="notes/private.md",
+                            checksum="sha256:" + "0" * 64)],
+                tools=dict(read=1),
+            )))
+        with self.assertRaisesRegex(ValueError, "unexpected unresolved"):
+            check(line, 2, extra=dict(unresolved=[dict(
+                line=2, type="supersedes", elsewhere=[dict(vault="person/bob", note="notes/private.md")]
+            )]))
         with self.assertRaisesRegex(ValueError, "inactive writer"):
             run.check_append({}, run.note(0), before, before, "receipt000000", "Dispatch 0",
                              {"2026-12-01"})
@@ -557,6 +619,44 @@ class Scale(unittest.TestCase):
              self.assertRaisesRegex(ValueError, "disagree with verified search observations"):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
+        # 8) Consistent-across-rebuild fabricated supersession on original search hit must fail.
+        def fabricated_supersession(binary, root, client, token, **kwargs):
+            body, sample = real_search(binary, root, client, token, **kwargs)
+            if kwargs.get("caller", run.CALLER) == run.CALLER and token.startswith("parcel"):
+                body = copy.deepcopy(body)
+                body["hits"][0]["superseded_by"] = [copy.deepcopy(body["hits"][0]["loc"])]
+            return body, sample
+
+        with patch.object(run, "search", fabricated_supersession), \
+             self.assertRaisesRegex(ValueError, "unexpected supersession"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # 9) Bob seeing an existing indexed observation (parcel*) while receipt* stays hidden must fail.
+        def bob_sees_parcel(binary, root, client, token, **kwargs):
+            body, sample = real_search(binary, root, client, token, **kwargs)
+            if kwargs.get("caller") == run.OUTSIDER and token.startswith("parcel"):
+                body = copy.deepcopy(body)
+                body["hits"] = [{"fake": True}]
+            return body, sample
+
+        with patch.object(run, "search", bob_sees_parcel), \
+             self.assertRaisesRegex(ValueError, "negative search leaked"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+    def test_fallback_after_damaged_initial_index_or_rebuild_fails(self):
+        real_sync = run.sync
+
+        def damage(binary, root, count, lines, **kwargs):
+            sample = real_sync(binary, root, count, lines, **kwargs)
+            if lines == damage_at:
+                (root / "index/rattle-v1/vault/index").write_bytes(b"truncated")
+            return sample
+
+        for damage_at in (16, 17):
+            with self.subTest(lines=damage_at), patch.object(run, "sync", damage):
+                with self.assertRaisesRegex(ValueError, "stored index changed"):
+                    run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
     def test_phase_index_bytes_reflects_actual_index_growth_and_sync_boundaries(self):
         real_call = run.call
         real_sync = run.sync
@@ -575,24 +675,48 @@ class Scale(unittest.TestCase):
             extra,
         )
 
-        # Initial sync leaving an empty index must fail immediately, before trial() is entered.
+        # Initial sync deleting vault/index (leaving stamp intact) must fail before trial() is entered.
         sync_calls = 0
 
-        def empty_initial_sync_only(binary, root, count, lines, **kwargs):
+        def missing_initial_vault_index(binary, root, count, lines, **kwargs):
             nonlocal sync_calls
             sync_calls += 1
             sample = real_sync(binary, root, count, lines, **kwargs)
             if sync_calls == 1:
-                for p in (root / "index").rglob("*"):
-                    if p.is_file():
-                        p.write_bytes(b"")
+                (root / "index/rattle-v1/vault/index").unlink()
             return sample
 
-        with patch.object(run, "sync", empty_initial_sync_only), \
+        with patch.object(run, "sync", missing_initial_vault_index), \
              patch.object(run, "trial") as mock_trial, \
-             self.assertRaisesRegex(ValueError, "empty index"):
+             self.assertRaisesRegex(ValueError, "missing or empty stored vault index artifact"):
             run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
         mock_trial.assert_not_called()
+
+        # Rebuild sync deleting vault/index (leaving stamp intact) must also fail.
+        sync_calls_rebuild = 0
+
+        def missing_rebuild_vault_index(binary, root, count, lines, **kwargs):
+            nonlocal sync_calls_rebuild
+            sync_calls_rebuild += 1
+            sample = real_sync(binary, root, count, lines, **kwargs)
+            if sync_calls_rebuild == 2:
+                (root / "index/rattle-v1/vault/index").unlink()
+            return sample
+
+        with patch.object(run, "sync", missing_rebuild_vault_index), \
+             self.assertRaisesRegex(ValueError, "missing or empty stored vault index artifact"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # Initial sync corrupting the target note before trial must fail.
+        def corrupt_target_in_initial_sync(binary, root, count, lines, **kwargs):
+            sample = real_sync(binary, root, count, lines, **kwargs)
+            target = root / "vaults" / run.VAULT / run.note(0)
+            target.write_text(target.read_text().replace("arrived", "delayed"))
+            return sample
+
+        with patch.object(run, "sync", corrupt_target_in_initial_sync), \
+             self.assertRaisesRegex(ValueError, "did not match deterministic seeded bytes"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
         # Post-rebuild verification calls writing extra files under index/ must not pollute
         # the rebuild phase's index_bytes measurement.
@@ -671,6 +795,15 @@ class Scale(unittest.TestCase):
 
             # Injecting empty vaults or an unexpected personal vault into Bob's status must fail.
             real_status = run.status
+            for change in ({"cut": True}, {"author": {"actor": "person:alice"}}):
+                def damaged_status(*args, **kwargs):
+                    body, sample = real_status(*args, **kwargs)
+                    return dict(body, **change), sample
+
+                with self.subTest(change=change), patch.object(run, "status", damaged_status), \
+                     self.assertRaisesRegex(ValueError, "outsider status"):
+                    run.check_access_boundary(BINARY.resolve(), root, run.note(0), "parcel000000")
+
             for bad_vaults, bad_writes in (
                 ([], []),
                 (["org", "person/alice", "person/bob"], ["org", "person/alice", "person/bob"]),

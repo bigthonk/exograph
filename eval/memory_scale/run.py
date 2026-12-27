@@ -364,7 +364,22 @@ def sync(binary, root, count, lines, *, require_counters=True):
     require(report["ok"] and vault["notes"] == count and vault["lines"] == lines
             and vault["defects"] == 0 and not any(vault["skipped"].values()),
             f"unexpected sync: {report}")
+    # Snapshot the opaque artifact outside the timed sync. A later truncation
+    # can otherwise pass every query via the reader's in-memory fallback.
+    sample["index_checksum"] = stored_index_checksum(root)
     return sample
+
+
+def stored_index_checksum(root):
+    return checksum((root / "index/rattle-v1/vault/index").read_bytes())
+
+
+def check_stored_index_artifact(root):
+    """Verify the stored vault index artifact exists and is non-empty without parsing stamp bytes."""
+    index_file = root / "index/rattle-v1/vault/index"
+    require(index_file.is_file() and index_file.stat().st_size > 0,
+            f"missing or empty stored vault index artifact: {index_file}")
+    return index_bytes(root)
 
 
 def index_bytes(root):
@@ -584,13 +599,17 @@ def check_hit(body, path, token, data, source, at, *, expected_vaults=ALICE_VAUL
     require(line["category"] == "fact" and line["provenance"] == "stated"
             and line["date"] == "2026-12-01" and line["author"]["actor"] == "person:alice",
             f"wrong metadata for {token}")
+    require("superseded_by" not in hit and "superseded_by" not in line,
+            f"unexpected supersession metadata for {token}: {hit}")
+    require(line.get("pointers", []) == [] and line.get("anchors", []) == [],
+            f"unexpected pointers or anchors for {token}: {line}")
     if at == "m1":
         require("write_id" not in line and line["written"] == "2026-12-01",
                 "wrong attribution for original observation")
 
 
 def check_links(body, path, data, source_path, source_data, expected_line_ids, *,
-                expected_vaults=ALICE_VAULTS):
+                expected_hits=None, expected_vaults=ALICE_VAULTS):
     require(not body["more"] and not cut(body), f"incomplete links for {path}: {body}")
     require(body.get("vaults") == list(expected_vaults),
             f"unexpected links vault reach for {path}: {body.get('vaults')!r}")
@@ -600,7 +619,7 @@ def check_links(body, path, data, source_path, source_data, expected_line_ids, *
     note_sum = checksum(data)
     source_sum = checksum(source_data)
     actual_ids = []
-    for edge in edges:
+    for idx, edge in enumerate(edges):
         frm = edge["from"]
         to = edge["to"]
         require(edge["kind"] == "relation" and edge.get("name") == "src" and edge["depth"] == 1,
@@ -613,6 +632,14 @@ def check_links(body, path, data, source_path, source_data, expected_line_ids, *
                 f"wrong reference target location or checksum for {path}: {edge}")
         require(edge.get("by", {}).get("actor") == "person:alice",
                 f"wrong reference actor for {path}: {edge}")
+        if expected_hits is not None:
+            hit = expected_hits[idx]
+            require(frm == hit["loc"],
+                    f"reference source location disagreed with search hit for {path}: {frm} != {hit['loc']}")
+            require(edge.get("by") == hit.get("by"),
+                    f"reference attribution disagreed with search hit for {path}: {edge.get('by')} != {hit.get('by')}")
+            require(edge.get("text") == hit["text"][0],
+                    f"reference text disagreed with search hit for {path}: {edge.get('text')!r} != {hit['text'][0]!r}")
         actual_ids.append(frm.get("line_id"))
     require(actual_ids == list(expected_line_ids),
             f"wrong reference line IDs for {path}: {actual_ids} != {list(expected_line_ids)}")
@@ -623,6 +650,8 @@ def check_read(body, path, data, expected_line_ids, *, expected_lines=None,
     require(not body["truncated"] and not cut(body), f"incomplete read for {path}: {body}")
     require(body.get("vaults") == list(expected_vaults),
             f"unexpected read vault reach for {path}: {body.get('vaults')!r}")
+    require(not body.get("superseded") and not body.get("drift"),
+            f"unexpected read supersession or drift for {path}: {body}")
     loc = body["loc"]
     note_sum = checksum(data)
     require(loc.get("vault") == VAULT and loc.get("note") == path
@@ -672,10 +701,18 @@ def check_status(body, count, expected_lines, expected_role="reader"):
     server = body["server"]
     require(server["role"] == expected_role,
             f"unexpected server role {server['role']!r}, expected {expected_role!r}")
+    require(server.get("chain") == ["person:alice"]
+            and server.get("principal") == "example"
+            and server.get("agent") == "alice",
+            f"unexpected caller identity in status: {server}")
     require(server["vaults"] == ALICE_VAULTS
             and set(server["write_vaults"]) == ALICE_WRITE_VAULTS
             and len(server["write_vaults"]) == len(ALICE_WRITE_VAULTS),
             f"unexpected vault reach in status: {server}")
+    if "author" in body:
+        author = body["author"]
+        require(author.get("actor") == "person:alice" and author.get("chain") == ["person:alice"],
+                f"unexpected status author identity: {author}")
     vault = body["vault"]
     skipped = vault["skipped"]
     require(skipped["oversize"] == 0 and skipped["unreadable"] == 0,
@@ -690,40 +727,50 @@ CONTROL_MISSING_NOTE = "notes/nonexistent-control.md"
 
 def check_outsider_error(tool, args, err_body, *, control_body=None, path=None,
                          control_path=CONTROL_MISSING_NOTE, forbidden_substrings=()):
-    """Verify a refused/not_found outsider error matches contract shape and discloses nothing.
+    """Verify a refused/not_found outsider error matches contract shape and control parity.
 
-    When `control_body` is supplied (from querying a non-existent control note in the same
-    vault), the error code and path-normalized message must be indistinguishable from the
-    control, preventing existence, title, author or content disclosure.
+    Control parity verifies that querying the protected note yields the same error code and
+    path-normalized message as querying a non-existent control note in the same vault, while
+    `forbidden_substrings` checks that neither denial discloses representative fixture tokens,
+    metadata, write IDs or source content.
     """
     problems = mcp.check(tool, args, False, err_body)
     require(not problems, f"invalid outsider error response for {tool}: {problems}")
     require(err_body["error"]["code"] in ("not_found", "refused"),
             f"unexpected outsider error code for {tool}: {err_body}")
     message = err_body["error"].get("message", "")
+    lower_message = message.lower()
     for secret in forbidden_substrings:
-        require(secret not in message,
+        require(secret.lower() not in lower_message,
                 f"outsider {tool} error message leaked protected content {secret!r}: {err_body}")
     if control_body is not None:
         ctrl_args = dict(args, note=control_path)
         ctrl_problems = mcp.check(tool, ctrl_args, False, control_body)
         require(not ctrl_problems, f"invalid outsider control error for {tool}: {ctrl_problems}")
+        ctrl_message = control_body["error"].get("message", "")
+        lower_ctrl = ctrl_message.lower()
+        for secret in forbidden_substrings:
+            require(secret.lower() not in lower_ctrl,
+                    f"outsider {tool} control error leaked protected content {secret!r}: {control_body}")
         require(err_body["error"]["code"] == control_body["error"]["code"],
                 f"outsider {tool} error code differed from missing-note control: "
                 f"{err_body} vs {control_body}")
         norm_real = message.replace(path, "<NOTE>") if path else message
-        norm_ctrl = control_body["error"].get("message", "").replace(control_path, "<NOTE>")
+        norm_ctrl = ctrl_message.replace(control_path, "<NOTE>")
         require(norm_real == norm_ctrl,
                 f"outsider {tool} error message differed from missing-note control "
                 f"(possible metadata/content leak): {err_body} vs {control_body}")
 
 
-def check_access_boundary(binary, root, path, token, *, expected_role=None,
+def check_access_boundary(binary, root, path, tokens, *, expected_role=None,
                           forbidden_substrings=(), require_counters=True):
     """Verify an outsider cannot see dispatch notes via search, links, read or status."""
-    secrets = tuple(dict.fromkeys([token, *forbidden_substrings]))
+    query_tokens = (tokens,) if isinstance(tokens, str) else tuple(tokens)
+    require(bool(query_tokens), "check_access_boundary requires at least one token")
+    secrets = tuple(dict.fromkeys([*query_tokens, *forbidden_substrings]))
     with session(binary, root, caller=OUTSIDER) as outsider:
         st, _ = status(binary, root, outsider, caller=OUTSIDER, require_counters=require_counters)
+        require(not cut(st), "incomplete outsider status")
         server = st["server"]
         if expected_role is not None:
             require(server["role"] == expected_role,
@@ -731,8 +778,11 @@ def check_access_boundary(binary, root, path, token, *, expected_role=None,
         else:
             require(server["role"] in ("reader", "indexer"),
                     f"unexpected outsider server role: {server['role']!r}")
-        require(server.get("chain") == ["person:bob"],
-                f"unexpected outsider identity chain: {server}")
+        require(server.get("chain") == ["person:bob"] and server.get("principal") == "example"
+                and server.get("agent") == "bob"
+                and st.get("author", {}).get("actor") == "person:bob"
+                and st["author"].get("chain") == ["person:bob"],
+                f"unexpected identity in outsider status: {st}")
         require(server["vaults"] == BOB_VAULTS
                 and set(server["write_vaults"]) == BOB_WRITE_VAULTS
                 and len(server["write_vaults"]) == len(BOB_WRITE_VAULTS),
@@ -740,11 +790,13 @@ def check_access_boundary(binary, root, path, token, *, expected_role=None,
         require(VAULT not in server["vaults"] and VAULT not in server["write_vaults"],
                 f"outsider gained access to {VAULT}: {server}")
         require(st["vault"]["notes"] == 0 and st["vault"]["lines"] == 0
+                and st["vault"]["defects"] == 0 and st["vault"]["rejected_authors"] == 0
                 and not any(st["vault"]["skipped"].values()),
                 f"outsider saw unexpected vault counts: {st['vault']}")
-        res, _ = search(binary, root, outsider, token, caller=OUTSIDER,
-                        require_counters=require_counters)
-        check_negative_search(res, token, VAULT, expected_vaults=BOB_VAULTS)
+        for token in query_tokens:
+            res, _ = search(binary, root, outsider, token, caller=OUTSIDER,
+                            require_counters=require_counters)
+            check_negative_search(res, token, VAULT, expected_vaults=BOB_VAULTS)
         for tool, args in (
             ("links", dict(vault=VAULT, note=path, direction="out", kind=["relation"],
                            verbosity="detailed")),
@@ -768,6 +820,7 @@ def check_append(body, path, before, after, token, source, dates, *, args=None):
     require(checksum(after) != checksum(before),
             f"inactive writer: target note {path} checksum did not change")
     require(not cut(body), f"cut append response: {body}")
+    require(not body.get("unresolved"), f"unexpected unresolved pointers in append: {body}")
     if args is not None:
         # Contract v2 §7.6 adds `vault` to `note_append`, while eval/mcp.py's
         # Check.note_append validates the remaining fields strictly.
@@ -775,6 +828,10 @@ def check_append(body, path, before, after, token, source, dates, *, args=None):
         problems = mcp.check("note_append", args, True,
                              {k: v for k, v in body.items() if k != "vault"})
         require(not problems, f"invalid note_append response: {problems}")
+    if "served" in body:
+        # The separate writer session makes no tool calls prior to note_append.
+        require(body["served"] == dict(code=[], commits=[], notes=[], tools={}),
+                f"writer reported unexpected prior reads in served: {body['served']}")
     line = after[len(before):].decode()
     author = body["author"]
     require(author["actor"] == "person:alice" and re.fullmatch("[0-9a-f]{8}", author["id"]),
@@ -791,7 +848,7 @@ def check_append(body, path, before, after, token, source, dates, *, args=None):
     return expected[line]
 
 
-def trial(binary, root, pool, mode, i, count, sources, rows, *,
+def trial(binary, root, pool, mode, i, count, sources, rows, *, initial_checksum,
           start="settled", expected_lines=None, require_counters=True):
     path = note(i)
     src_path = source_note(i % sources)
@@ -799,6 +856,10 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
     src_file = root / "vaults" / VAULT / src_path
     before = file.read_bytes()
     src_bytes = src_file.read_bytes()
+    require(before == expected_note_bytes(i, sources),
+            f"target note {path} did not match deterministic seeded bytes before trial")
+    require(src_bytes == expected_source_bytes(i % sources),
+            f"source note {src_path} did not match deterministic seeded bytes before trial")
     old, new = f"parcel{i:06}", f"receipt{i:06}"
     source = f"Dispatch {i % sources}"
     unchanged = other_notes(root, path, count)
@@ -889,13 +950,20 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         # Compare references (links), full note reads (checksums/text/lines) and status
         # across both readers before closing sessions.
         expected_ids = [old_line_id, new_line_id]
-        expected_obs_lines = [original_answers[0]["hits"][0]["line"], changed["hits"][0]["line"]]
+        expected_hits = [original_answers[0]["hits"][0], changed["hits"][0]]
+        expected_obs_lines = [hit["line"] for hit in expected_hits]
+        forbidden_leaks = (
+            old, new, write_id, f"Parcel {i}", source,
+            f"Bay {i % sources} opened", "The shift ended",
+            "alice", "issued", "arrived",
+        )
         reader_links = []
         reader_reads = []
         reader_statuses = []
         for idx, client in enumerate(readers):
             lk, _ = links(binary, root, client, path, require_counters=require_counters)
-            check_links(lk, path, after, src_path, src_bytes, expected_ids)
+            check_links(lk, path, after, src_path, src_bytes, expected_ids,
+                        expected_hits=expected_hits)
             reader_links.append(lk)
             rd, _ = read_note(binary, root, client, path, require_counters=require_counters)
             check_read(rd, path, after, expected_ids, expected_lines=expected_obs_lines)
@@ -906,16 +974,18 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
         require(reader_links[0] == reader_links[1], "readers disagree on references")
         require(reader_reads[0] == reader_reads[1], "readers disagree on note read")
         require(reader_statuses[0] == reader_statuses[1], "readers disagree on status")
-        check_access_boundary(binary, root, path, new,
+        check_access_boundary(binary, root, path, (old, new),
                               expected_role="reader",
-                              forbidden_substrings=(old, new, f"Parcel {i}", source, "alice", "issued", "arrived"),
+                              forbidden_substrings=forbidden_leaks,
                               require_counters=require_counters)
 
+    require(stored_index_checksum(root) == initial_checksum, "stored index changed after initial sync")
     shutil.rmtree(root / "index")
     sample = sync(binary, root, count, lines_after, require_counters=require_counters)
-    # Measure rebuilt index size right after sync, before post-rebuild verification calls
-    # can append runtime files such as events-v1.rattle.
-    rebuilt_index_size = index_bytes(root)
+    # Verify the rebuilt vault index artifact exists and measure rebuilt index size
+    # right after sync, before post-rebuild verification calls can append runtime files.
+    rebuilt_index_size = check_stored_index_artifact(root)
+    require(file.read_bytes() == after, "target note changed during rebuild")
     require(other_notes(root, path, count) == unchanged, "another note changed")
     check_other_notes_bytes(root, path, count, sources)
     rebuilt_old, _ = search(binary, root, None, old, require_counters=require_counters)
@@ -936,6 +1006,10 @@ def trial(binary, root, pool, mode, i, count, sources, rows, *,
                 f"reader {idx + 1} disagreed with clean rebuild on note read/checksum")
         require(reader_statuses[idx] == rebuilt_status_norm,
                 f"reader {idx + 1} disagreed with clean rebuild on status")
+    require(stored_index_checksum(root) == sample["index_checksum"], "stored index changed after rebuild")
+    check_access_boundary(binary, root, path, (old, new),
+                          forbidden_substrings=forbidden_leaks,
+                          require_counters=require_counters)
     rows["rebuild"].append(dict(sample, index_bytes=rebuilt_index_size))
 
 
@@ -1003,11 +1077,13 @@ def measure(binary, count, percent, samples, *, start="settled", require_counter
                     seed(root, count, percent)
                     if start == "settled":
                         wait_until_settled(root)
-                    sync(binary, root, count, count - sources,
-                         require_counters=require_counters)
-                    # Verify initial sync itself wrote a non-empty index before opening readers.
-                    index_bytes(root)
+                    initial = sync(binary, root, count, count - sources,
+                                   require_counters=require_counters)
+                    # Verify initial sync itself wrote a non-empty stored vault index artifact
+                    # before opening readers (without parsing private stamp bytes).
+                    check_stored_index_artifact(root)
                     trial(binary, root, pool, mode, 2 * pair + j, count, sources, rows[mode],
+                          initial_checksum=initial["index_checksum"],
                           start=start, expected_lines=count - sources + 1,
                           require_counters=require_counters)
             modes.reverse()

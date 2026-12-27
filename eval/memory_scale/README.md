@@ -14,6 +14,18 @@ size.
 
 ## Run it
 
+Run this alongside the [session and rebuild checks](../../docs/EVAL.md#how-to-run).
+The runner supplies its own roots and uses the same MCP driver. It leaves the
+evaluation root and saved answers from that workflow untouched. For the
+existing [refresh regression check](../../rattle/rust/crates/exo_tools/NOTES.md),
+run these commands after building the same release binary. The first checks
+the settled read budget and the second starts immediately.
+
+```sh
+python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph
+python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph --young
+```
+
 Supported Linux needs readable `/proc/<pid>/io` and `/proc/<pid>/status`, GNU
 time at `/usr/bin/time`, Python 3.9+ and the repository's Rust toolchain. No
 model, network service or private data is needed. Each run uses public synthetic
@@ -81,58 +93,68 @@ through its JSON response; fresh calls include GNU time, process startup and
 exit. Each search phase contributes two observations per trial, one per reader
 launched from a barrier.
 
-1. **first** starts after `sync --no-fetch` produces a non-empty `index/`. Both
+1. **first** starts after `sync --no-fetch` writes a non-empty stored vault
+   index artifact (`index/rattle-v1/vault/index`) and after confirming the
+   target and cited source still match their deterministic seeded bytes. Both
    readers must find the one parcel token in the right note, with its on-disk
-   checksum, exact line, source and message number. Every response is checked
+   checksum, exact line, source, message number, exact vault reach and no
+   unexpected supersession, pointers or anchors. Every response is checked
    against the contract v2 shapes (`eval/mcp.py`), including locations,
    category, provenance, date, author and computed line ID. Partial, cut,
    unindexed and skipped results fail.
 2. **repeat** asks the identical question and requires identical answers.
 3. **append** calls `note_append` from the separate writer session (or fresh
    process) with the old checksum and one new receipt. Checks validate the
-   contract v2 response shape (rejecting unknown fields and `cut`), verify that
+   contract v2 response shape (rejecting unknown fields, `cut`, and any
+   unresolved pointers or non-empty `served` prior read set on the fresh writer session), verify that
    the note actually grew and changed checksum on disk (catching an accidentally
    inactive writer), that the old bytes survive, that the appended bytes match
    the returned line number, checksum, author ID, date (allowing midnight
    rollover) and citation, and that the write ID appears in the session log.
 4. **changed** searches for the new receipt from both readers. Both must return
-   the new line ID, write ID, author, date, new checksum, resolved source and
-   exact expected vault reach. **repeat_changed** must give identical answers
-   again. Logical `index/` size is measured after each phase outside timing (so
-   it reflects both the stored index and any runtime files written under
-   `index/`, such as event logs).
+   the new line ID, write ID, author, date, new checksum, resolved source, exact
+   expected vault reach and no unexpected supersession, pointers or anchors.
+   **repeat_changed** must give identical answers again. Logical `index/` size
+   is measured after each phase outside timing (excluding transient `.tmp`
+   files; includes runtime files such as `events-v1.rattle`).
 5. **Untimed reader verification (before rebuild)** checks both readers for:
    - original observation search (`parcel*`) with only its note checksum
      updated and exact expected vault reach;
    - outgoing references (`links` with `direction: "out"`,
      `kind: ["relation"]`), requiring exact vault reach and both the original
-     and appended citation edges with matching note and source checksums and
-     line IDs;
+     and appended citation edges with `from` location, `by` attribution and
+     `text` matching the independently verified search hits, plus exact target
+     source checksums;
    - full note `read`, requiring exact vault reach (`["team/dispatch"]`), exact
-     text, checksum, and structured `lines` matching the verified search
-     observations;
-   - `status`, confirming `server.role == "reader"`, exact expected vault and
+     text, checksum, no unexpected supersession or drift, and structured `lines`
+     matching the verified search observations;
+   - `status`, confirming `server.role == "reader"`, Alice's exact identity
+     (`chain`, `principal`, `agent` and `author`), exact expected vault and
      write-vault reach, and zero `vault.skipped` / `defects` /
      `rejected_authors` (distinguishing missing or skipped data from a negative
      result), and comparing normalized status identically across both readers;
    - access boundary check using `person:bob` (not a member of `dispatch`),
      confirming Bob's exact identity and vault reach (`["org", "person/bob"]`),
-     a complete negative search (`hits == []`, not partial/cut/unindexed/
-     skipped), no `team/dispatch` in `vaults` or `write_vaults`, and
-     `not_found`/`refused` errors on `links` and `read` whose code and
-     path-normalized message are indistinguishable from querying a non-existent
-     control note in the same vault.
+     complete negative searches for both the original (`parcel*`) and appended
+     (`receipt*`) tokens (`hits == []`, not partial/cut/unindexed/skipped), no
+     `team/dispatch` in `vaults` or `write_vaults`, and `not_found`/`refused`
+     errors on `links` and `read` whose code and path-normalized message match a
+     non-existent control note in the same vault and disclose no checked fixture
+     tokens, metadata, write IDs or source text.
 6. **rebuild** closes all sessions, releases the lease, removes only the
-   temporary root's `index/` and times `sync --no-fetch`, measuring the rebuilt
-   `index/` size immediately after `sync` (before post-rebuild verification
-   calls can write runtime files). Verifies exact note and observation counts
-   with no skips or defects, compares both a public filesystem metadata snapshot
-   and the exact deterministic bytes of every non-edited Markdown file under
-   `vaults/` (excluding `.exograph/`, catching even same-tick, same-length
-   collateral edits), and compares **both readers'** answers for `search` (old
-   and new), `links` (references), `read` (checksums, text and structured
-   observations) and normalized `status` identically against fresh calls on the
-   clean rebuild.
+   temporary root's `index/` and times `sync --no-fetch`, verifying the rebuilt
+   `index/rattle-v1/vault/index` artifact exists and measuring `index/` size
+   immediately after `sync` (before post-rebuild verification calls can write
+   runtime files). The runner compares the target to its post-append bytes and
+   verifies exact note and observation counts with no skips or
+   defects, compares both a public filesystem metadata snapshot and the exact
+   deterministic bytes of every non-edited Markdown file under `vaults/`
+   (excluding `.exograph/`, catching even same-tick, same-length collateral
+   edits), compares **both readers'** answers for `search` (old and new),
+   `links` (references), `read` (checksums, text and structured observations)
+   and normalized `status` identically against fresh calls on the clean
+   rebuild, and re-runs the `person:bob` access-boundary check for both tokens
+   after rebuild.
 
 Each trial edits a distinct authored note; there must be at least twice as many
 authored notes as trial pairs. Any failed check exits nonzero without emitting a
@@ -195,12 +217,13 @@ the same paths:
   measure physical disk I/O. One-shot commands (`fresh` and `rebuild`) exit
   before `/proc/<pid>/io` can be polled, so their I/O counters are always
   reported as unsupported (`null`).
-- **Stored-index usability is not directly observable via public MCP tools:**
-  Because the runner avoids parsing private `vault/stamp` bytes or spoofing
-  file metadata, and public MCP tools transparently rebuild in memory if a
-  stored index is corrupt or incompatible, a passing run verifies `sync
-  --no-fetch` succeeded and wrote a non-empty `index/` but does not prove
-  readers loaded `vault/index` rather than falling back to an in-memory build.
+- **Stored index**. After each sync the runner hashes the nonempty
+  `index/rattle-v1/vault/index` file as opaque bytes and checks that it stayed
+  unchanged through the reader comparisons. This catches truncation after
+  sync. A corrupt index produced by sync itself could still pass if the
+  readers silently rebuild in memory. Public MCP answers cannot establish
+  which path the readers took. An index layout change may require updating
+  the file and lease paths. The runner never reads `vault/stamp`.
 - **Indexer lease:** The runner holds `flock` on `index/rattle-v1/sync.lock`
   during each trial to prevent background sync from rewriting the index mid-trial
   and checks `status.server.role == "reader"` via MCP. It does not read or parse
