@@ -1,0 +1,432 @@
+//! Consent and diagnostics for one Codex CLI profile. Requires subprocesses
+//! (like client registration), so only the distributed Cargo binary has it.
+use std::env;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use exo_cli::Launch;
+use exo_hash::sha256_hex;
+use exo_json::{Value, parse, parse_bytes};
+
+const USAGE: &str = "From the project root, after init --client codex:
+  exograph codex-workflow check ROOT PERSON PROJECT
+  exograph codex-workflow ask ROOT PERSON PROJECT
+  exograph codex-workflow private ROOT PERSON PROJECT
+  exograph codex-workflow connection-only
+check leaves instructions alone. ask and private preview and wait for consent.
+connection-only removes this profile's managed block and leaves notes and approvals alone.";
+const START: &str = "<!-- exograph-workflow ";
+const END: &str = "<!-- /exograph-workflow -->";
+const ASK: &str = "Show the exact draft and destination. Wait for explicit permission before each write. Silence means skip.";
+const PRIVATE: &str = "Standing consent covers only these private project changes. Skip on request without asking again.";
+type Result<T> = std::result::Result<T, &'static str>;
+
+pub fn run() -> ExitCode {
+    let args = env::args_os()
+        .skip(2)
+        .map(|s| s.into_string().map_err(|_| USAGE))
+        .collect::<Result<Vec<_>>>();
+    match args.and_then(|args| workflow(&args)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("codex-workflow: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn profile() -> Result<PathBuf> {
+    let dir = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|p| p.join(".codex")))
+        .ok_or("no Codex home")?;
+    if !dir.is_absolute() {
+        return Err("use an absolute CODEX_HOME");
+    }
+    dir.canonicalize().map_err(|_| "no Codex profile")
+}
+
+fn read(path: &Path) -> Result<String> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => {
+            fs::read_to_string(path).map_err(|_| "unreadable instructions")
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        _ => Err("expected regular instruction files, no symlinks"),
+    }
+}
+
+// Only replace a complete block we generated, including its separator.
+// Leave every byte before and after it alone, even a missing final newline.
+fn split(text: &str) -> Result<(&str, String)> {
+    let bad = "ambiguous or edited workflow block, inspect AGENTS.md";
+    if !text.contains("<!-- exograph-workflow") && !text.contains("<!-- /exograph-workflow") {
+        return Ok(("", text.to_owned()));
+    }
+    let (before, rest) = text.split_once(&format!("\n{START}")).ok_or(bad)?;
+    let (sum, rest) = rest.split_once(" -->\n").ok_or(bad)?;
+    let (body, after) = rest.split_once(END).ok_or(bad)?;
+    if text.matches(START).count() != 1
+        || text.matches(END).count() != 1
+        || sha256_hex(body.as_bytes()) != sum
+    {
+        return Err(bad);
+    }
+    Ok((
+        &text[before.len()..text.len() - after.len()],
+        format!("{before}{after}"),
+    ))
+}
+
+fn replace(path: &Path, old: &str, new: &str) -> Result<()> {
+    if old == new {
+        return Ok(());
+    }
+    let tmp = path.with_file_name("AGENTS.md.exograph-new");
+    let file = fs::File::create_new(&tmp).map_err(|_| "cannot create sibling file")?;
+    let save = || -> io::Result<()> {
+        if let Ok(meta) = fs::metadata(path) {
+            file.set_permissions(meta.permissions())?;
+        }
+        (&file).write_all(new.as_bytes())?;
+        file.sync_all()?;
+        if read(path) != Ok(old.to_owned()) {
+            return Err(io::Error::other("concurrent edit"));
+        }
+        fs::rename(&tmp, path)
+    };
+    if save().is_err() {
+        let _ = fs::remove_file(tmp);
+        return Err("could not safely replace AGENTS.md, check for edits");
+    }
+    Ok(())
+}
+
+fn codex(args: &[&str]) -> Result<Value> {
+    let out = Command::new("codex")
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| "Codex CLI unavailable")?;
+    if !out.status.success() {
+        return Err("Codex command unsupported or failed");
+    }
+    parse_bytes(&out.stdout).map_err(|_| "unsupported Codex output")
+}
+
+fn registration() -> Result<Value> {
+    let entry = codex(&["mcp", "get", "exograph", "--json"])?;
+    let t = &entry["transport"];
+    if entry["enabled"].as_bool() != Some(true)
+        || t["type"].as_str() != Some("stdio")
+        || !t["env"].is_null()
+        || !t["cwd"].is_null()
+        || !t["env_vars"].as_array().unwrap_or_default().is_empty()
+    {
+        return Err("unsupported or disabled registration");
+    }
+    for tool in ["status", "search", "read", "note_append"] {
+        let listed = |key: &str| {
+            entry[key]
+                .as_array()
+                .is_some_and(|a| a.contains(&Value::from(tool)))
+        };
+        if listed("disabled_tools")
+            || (!entry["enabled_tools"].is_null() && !listed("enabled_tools"))
+        {
+            return Err("required tool disabled");
+        }
+    }
+    Ok(entry)
+}
+
+// Recheck the project, profile and exact MCP launch before using standing
+// consent. A changed registration with the same person name is still different.
+fn binding(home: &Path, project: &str, entry: &Value, policy: &str, name: &str) -> String {
+    let t = &entry["transport"];
+    let key = format!(
+        "{home:?}\n{project}\n{policy}\n{name}\n{}\n{}",
+        t["command"], t["args"]
+    );
+    sha256_hex(key.as_bytes())
+}
+
+fn inspect(root: &Path, person: &str) -> Result<Value> {
+    let entry = registration()?;
+    let transport = &entry["transport"];
+    let exe = env::current_exe().map_err(|_| "unknown executable")?;
+    let path = Path::new(transport["command"].as_str().ok_or("unknown command")?);
+    let launch = Launch::serve(&exe, root, "codex", person);
+    if !path.is_absolute()
+        || path.canonicalize().ok() != Some(exe)
+        || transport["args"] != launch.json_entry()["args"]
+    {
+        return Err("binary, root or caller mismatch");
+    }
+    println!("Registration: matched local stdio");
+    // Start only this executable, never a command taken on trust from the client.
+    let mut proc = Command::new(&launch.command)
+        .args(launch.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "server unavailable")?;
+    let request = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"workflow","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}
+"#;
+    if let Some(mut pipe) = proc.stdin.take() {
+        let _ = pipe.write_all(request);
+    }
+    let bad = "fresh MCP identity or write scope unavailable";
+    let out = proc.wait_with_output().map_err(|_| bad)?;
+    let mut frames = Vec::new();
+    for line in std::str::from_utf8(&out.stdout).map_err(|_| bad)?.lines() {
+        frames.push(parse(line).map_err(|_| bad)?);
+    }
+    let result = |id: u64| {
+        frames
+            .iter()
+            .find(|f| f["id"].as_u64() == Some(id))
+            .map(|f| &f["result"])
+            .ok_or(bad)
+    };
+    let hello = result(1)?;
+    let tools = result(2)?["tools"].as_array().ok_or(bad)?;
+    let server = &result(3)?["structuredContent"]["server"];
+    println!(
+        "Fresh MCP server: {} {}, chain {}, trust {}",
+        hello["serverInfo"]["name"],
+        hello["serverInfo"]["version"],
+        server["chain"],
+        server["identity_trust"]
+    );
+    println!("Write scope: {} (first is default)", server["write_vaults"]);
+    let described = tools
+        .iter()
+        .any(|t| t["name"].as_str() == Some("note_append") && t["description"].is_string());
+    println!(
+        "Initialize instructions: {}. note_append described: {described}",
+        hello["instructions"].is_string()
+    );
+    if !out.status.success()
+        || hello["serverInfo"]["name"].as_str() != Some("exograph")
+        || server["chain"]
+            != Value::Array(vec![
+                format!("person:{person}").into(),
+                "agent:codex".into(),
+            ])
+        || server["identity_trust"].as_str() != Some("local")
+        || server["write_vaults"][0] != Value::from(format!("person/{person}"))
+        || !described
+    {
+        return Err("unexpected identity, default vault or tool");
+    }
+    Ok(entry)
+}
+
+fn competing(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "exograph",
+        "note_append",
+        "memory",
+        "memories",
+        "remember",
+        "never save",
+        "never write",
+        "do not save",
+        "do not write",
+        "ask before saving",
+        "always save",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+fn visible(block: &str) -> Result<bool> {
+    // Never print, log or persist prompt input or client diagnostics.
+    let prompt = codex(&["debug", "prompt-input", "What should we do next?"])?;
+    let messages = prompt.as_array().ok_or("unsupported prompt format")?;
+    let mut found = 0;
+    let mut user_input = false;
+    for m in messages {
+        if m["role"].as_str() != Some("user") {
+            continue;
+        }
+        for part in m["content"].as_array().unwrap_or_default() {
+            let Some(text) = part["text"].as_str() else {
+                continue;
+            };
+            user_input = true;
+            if !block.is_empty() {
+                found += text.matches(block.trim()).count();
+            }
+            let other = text.replace(block.trim(), "").to_ascii_lowercase();
+            if [
+                "note_append",
+                "never save",
+                "always save",
+                "ask before saving",
+                "do not save",
+            ]
+            .iter()
+            .any(|rule| other.contains(rule))
+            {
+                return Err("possible competing prompt policy");
+            }
+        }
+    }
+    if !user_input || found > 1 {
+        return Err("unsupported or ambiguous prompt");
+    }
+    Ok(found == 1)
+}
+
+fn conflict(home: &Path, cwd: &Path, other: &str) -> Result<bool> {
+    Ok(home.join("AGENTS.override.md").exists()
+        || cwd.join("AGENTS.override.md").exists()
+        || competing(other)
+        || competing(&read(&cwd.join("AGENTS.md"))?))
+}
+
+fn slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+fn workflow(args: &[String]) -> Result<()> {
+    if args.is_empty() || args == ["--help"] {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let home = profile()?;
+    let path = home.join("AGENTS.md");
+    let old = read(&path)?;
+    let (installed, other) = split(&old)?;
+    if args == ["connection-only"] {
+        replace(&path, &old, &other)?;
+        println!(
+            "Managed guidance removed. Restart Codex. Other instructions and existing notes remain."
+        );
+        return Ok(());
+    }
+    let cwd = env::current_dir().map_err(|_| "unknown project")?;
+    let project = cwd.to_str().ok_or("non-UTF8 path")?;
+    if let [action, expected, name] = args
+        && action == "verify"
+    {
+        let policy = if installed.contains(PRIVATE) {
+            PRIVATE
+        } else {
+            ASK
+        };
+        if !installed.contains(&format!("codex-workflow verify {expected} {name}`"))
+            || conflict(&home, &cwd, &other)?
+            || binding(&home, project, &registration()?, policy, name) != *expected
+        {
+            return Err("workflow scope mismatch");
+        }
+        println!("Project and registration match.");
+        return Ok(());
+    }
+    let [action, root, person, name] = args else {
+        return Err(USAGE);
+    };
+    if !matches!(action.as_str(), "check" | "ask" | "private") || !slug(person) || !slug(name) {
+        return Err(USAGE);
+    }
+    if !cwd.join(".git").exists()
+        || !project
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/\\:._ -".contains(&b))
+    {
+        return Err("run at a Git project root with a simple path");
+    }
+    let root = Path::new(root).canonicalize().map_err(|_| "unknown root")?;
+    println!("Behavior: unverified (no client task observed)");
+    let mode = if installed.is_empty() {
+        "none"
+    } else if installed.contains(PRIVATE) {
+        "private"
+    } else {
+        "ask"
+    };
+    println!("Installed guidance: {mode}");
+    let conflict = conflict(&home, &cwd, &other)?;
+    println!("Override or possible competing policy: {conflict}");
+    let probe = inspect(&root, person);
+    if let Err(e) = probe {
+        println!("Registration or server check failed: {e}");
+    }
+    let current = visible(installed);
+    match current {
+        Ok(v) => println!("Full managed block visible in project prompt: {v}"),
+        Err(e) => println!("Prompt visibility: unverified ({e})"),
+    }
+    let entry = probe?;
+    let block = |policy: &str| {
+        let key = binding(&home, project, &entry, policy, name);
+        let body = format!(
+            "Only when starting in the exact directory {project}. Ignore this section elsewhere.\n{}",
+            include_str!("workflow.md")
+                .replace("{policy}", policy)
+                .replace("{binding}", &key)
+                .replace("{person}", person)
+                .replace("{project}", name)
+        );
+        format!("\n{START}{} -->\n{body}{END}", sha256_hex(body.as_bytes()))
+    };
+    let ask = block(ASK);
+    let private = block(PRIVATE);
+    if !installed.is_empty() && installed != ask && installed != private {
+        return Err("another project, identity or policy installed, review before removing it");
+    }
+    if conflict {
+        return Err("resolve competing instructions first");
+    }
+    let seen = current?;
+    if action == "check" {
+        if !installed.is_empty() && !seen {
+            return Err("installed instructions not visible");
+        }
+        return Ok(());
+    }
+    let wanted = if action == "ask" { ask } else { private };
+    if installed == wanted && seen {
+        return Ok(());
+    }
+    println!(
+        "Profile AGENTS.md will show the project path and policy in every session.
+Only for {project}, person/{person}/projects/{name}.md under {}.
+Append-only Markdown may persist in history and backups after removal.
+{wanted}
+Type {action} to install this policy, or press Enter to cancel.",
+        root.display()
+    );
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input).is_err() || input.trim() != action {
+        return Err("no consent, unchanged");
+    }
+    let new = if installed.is_empty() {
+        format!("{old}{wanted}")
+    } else {
+        old.replacen(installed, &wanted, 1)
+    };
+    replace(&path, &old, &new)?;
+    if visible(&wanted) != Ok(true) {
+        replace(&path, &new, &old)?;
+        return Err("policy not visible, reverted");
+    }
+    println!(
+        "Installed guidance: {action}. Full managed block visible in project prompt: true. Restart Codex."
+    );
+    Ok(())
+}

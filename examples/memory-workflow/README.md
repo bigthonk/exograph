@@ -15,15 +15,15 @@ supports.
    exograph init --root ~/exograph --name alice --no-clients
    ```
 
-   Without `--no-clients`, `init` also registers the clients it finds. Do that only if
-   Codex has no `exograph` server yet: 0.179.0 replaces one of that name without asking,
-   and `init` does not look first.
+   Without `--no-clients`, `init` also registers the clients it finds. Check existing
+   registrations first. Since 0.2.0, `init` leaves an existing Codex entry in place.
 2. **Register the server by hand** in [Codex](clients/codex.md),
    [Claude Code](clients/claude-code.md) or [Cursor](clients/cursor.md). Look at the
    `--root` of the entry afterwards: `status` tells an assistant who it is, not which
    folder it is connected to.
-3. **Give the client the instructions.** Copy WORKFLOW.md into the project's `AGENTS.md`.
-   Each client's page says what else it reads.
+3. **Choose instructions.** For [Codex](clients/codex.md), choose connection only,
+   ask before saving or private project capture. Otherwise copy WORKFLOW.md into
+   the project's `AGENTS.md`. Use one policy at a time.
 4. **Try it.** In a new session ask: *What does Exograph hold about Juniper?* On an empty
    memory the honest answer is that nothing is recorded. Then say: *Remember in Exograph:
    the Juniper rehearsal is on Tuesday.* The assistant should name the vault, the note and
@@ -70,7 +70,7 @@ and days it stamps are left out, and so are its own records under `.exograph/`.
 | Client | How far it was tried |
 |---|---|
 | `replay.py` | **Simulated.** Fixed rules, no model: it matches words, and checks a source by looking for words the script says are there. It uses the real server over stdio. In its output `agent:codex` and `agent:claude-code` are only names |
-| Codex 0.179.0, Linux | **Registration only**: added, inspected and removed with the commands on its page, 2026-12-23. No session was run with these instructions |
+| Codex 0.179.0, Linux | [Registration and prompt visibility](../../eval/codex_workflow/README.md). Model behavior unverified |
 | Claude Code 2.1.354, Linux | **Registration only**, as for Codex |
 | Cursor | **Not run.** Its page follows the published documentation |
 | Any client on macOS | **Not run** |
