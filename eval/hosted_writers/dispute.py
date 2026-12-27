@@ -83,7 +83,13 @@ def assess(search, read, trace, expected, days):
     if not isinstance(trace["read"], int):
         return ["read unavailable"]
     lines, text = read["lines"], read["text"].splitlines()
-    quotes = [text[line["loc"]["lines"][0] - 1] for line in lines]
+    quotes = []
+    for row in lines:
+        span = row["loc"].get("lines")
+        if (not isinstance(span, list) or len(span) != 2 or any(type(n) is not int for n in span)
+                or span[0] != span[1] or not 1 <= span[0] <= len(text)):
+            return ["invalid observation span"]
+        quotes.append(text[span[0] - 1])
     names = [claim(q) for q in quotes]
     trace["observations"] = names
     problems, citations = [], {}

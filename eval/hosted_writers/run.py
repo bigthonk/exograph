@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -156,7 +157,8 @@ class Host:
         return self.connect(name, Policy(call=seconds))(None)
 
     def acting_alone(self, token):
-        reader = client.Session("worker", Endpoint("localhost", self.port, "/mcp", None), token, 30)
+        loopback = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4, "big"))
+        reader = client.Session("worker", Endpoint(loopback, self.port, "/mcp", None), token, 30)
         reader.initialize()
         return reader
 
@@ -362,13 +364,16 @@ def ordered_creates(part, items):
     second.wait_for = threading.Event()
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         later = pool.submit(part.deliver, items[1], Policy(), second)
+        # If the other delivery ends before it can send a write, unblock the first
+        # relay too. The missing attempt still fails the race below.
+        later.add_done_callback(lambda _: first.wait_for.set())
         try:
             earlier = part.deliver(items[0], Policy(), first)
         finally:
             second.wait_for.set()
         outcomes = [earlier, later.result()]
-    part.check("both creates in flight", max(o.tries[0]["sent"] for o in outcomes)
-               < min(o.tries[0]["answered"] for o in outcomes), True)
+    part.check("both creates in flight", all(o.tries for o in outcomes) and
+               max(o.tries[0]["sent"] for o in outcomes) < min(o.tries[0]["answered"] for o in outcomes), True)
     return outcomes
 
 
@@ -1035,6 +1040,7 @@ def run_part(binary, work, name):
     """Runs one part. What stops it is a problem like any other."""
     act, options = PARTS[name]
     redact = act in (disagreement, ordered_disagreement)
+    before_checks = None
     began, part = time.monotonic(), None
     try:
         part = Part(binary, work, name, **options)
@@ -1049,7 +1055,8 @@ def run_part(binary, work, name):
         problems, facts = part.problems, part.facts
     except Exception as e:
         if redact:
-            problems = ["disagreement stopped before all checks finished"]
+            problems = part.problems[:before_checks] if part else []
+            problems.append("disagreement stopped before all checks finished")
         else:
             problems = (part.problems if part else []) + ["it stopped: %s: %s" % (type(e).__name__, e)]
         facts = part.facts if part else {}

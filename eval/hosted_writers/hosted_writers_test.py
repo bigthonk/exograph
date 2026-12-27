@@ -358,6 +358,32 @@ class Wires(unittest.TestCase):
             self.assertEqual(len(self.got), 1 + lands, fault)
             self.assertEqual(self.ask("note_append"), self.answer)
 
+    def test_ordered_writes_wait_at_the_relay(self):
+        self.relay.wait_for = threading.Event()
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.ask, "note_append")
+            try:
+                self.assertTrue(self.relay.received.wait(5))
+                self.assertFalse(self.relay.forwarded.is_set())
+            finally:
+                self.relay.wait_for.set()
+            self.assertEqual(job.result(), self.answer)
+
+    def test_second_worker_stops_before_sending(self):
+        part = run.Part.__new__(run.Part)
+        part.problems = []
+        part.host = mock.Mock()
+        part.host.relay.side_effect = [self.relay, SimpleNamespace(received=threading.Event())]
+
+        def deliver(item, policy, relay):
+            if item == WELDING:
+                self.assertTrue(relay.wait_for.wait(5))
+            return client.Outcome("unknown")
+
+        part.deliver = deliver
+        run.ordered_creates(part, [WELDING, PACKING])
+        self.assertTrue(part.problems)
+
     def test_reads_without_an_answer(self):
         self.relay.arm("answer lost", then=1)
         self.assertEqual((self.ask("read"), self.ask("note_append")), (self.answer, b""))
@@ -411,13 +437,16 @@ class Disagreement(unittest.TestCase):
     def setUp(self):
         release = dataclasses.replace(WELDING, text="Kilncheck release")
         hold = dataclasses.replace(PACKING, text="Kilncheck hold")
-        self.expected = [(item, by(item), None, 1) for item in (release, hold)]
-        self.read = {"truncated": False, "lines": [], "text": line(release) + "\n" + line(hold)}
+        self.fixture(release, hold)
+
+    def fixture(self, *items):
+        self.expected = [(item, by(item), None, 1) for item in items]
+        self.read = {"truncated": False, "lines": [], "text": "\n".join(map(line, items))}
         self.read["loc"] = {"vault": run.VAULT, "note": NOTE, "checksum": durable.checksum(self.read["text"].encode())}
         self.search = {"more": False, "hits": []}
         for n, (item, author, _, _) in enumerate(self.expected, 1):
             loc = dict(self.read["loc"], lines=[n, n], line_id=durable.line_id(line(item)))
-            row = dict(loc=loc, category="fact", author=copy.deepcopy(author), provenance="stated",
+            row = dict(loc=loc, category=item.category, author=copy.deepcopy(author), provenance="stated",
                        pointers=[], write_id="private-write-%d" % n)
             self.read["lines"].append(row)
             self.search["hits"].append(dict(scope="notes", loc=loc, line=row,
@@ -460,20 +489,35 @@ class Disagreement(unittest.TestCase):
         self.read["truncated"] = True
         self.assertIn("read unavailable", self.assess()[1])
 
+    def test_invalid_observation_spans(self):
+        for span in ([0, 0], [1, 99], [3, 3], [1], None):
+            self.read["lines"][1]["loc"]["lines"] = span
+            self.assertIn("invalid observation span", self.assess()[1])
+
     def test_only_explicit_resolved_replacement_in_both_directions(self):
-        release, hold = self.read["lines"]
+        release_item, hold_item = [x[0] for x in self.expected]
+        ident = durable.line_id(line(hold_item))
+        adoption = dataclasses.replace(run.handoff("assembly", NOTE), category="supersedes", date=DAY,
+                                       text="Kilncheck adopt release [[Line 1#^%s]]" % ident)
+        self.fixture(hold_item, release_item, adoption)
+        hold, release, decision = self.read["lines"]
         pointer = dict(type="supersedes", target="Line 1", line_id=hold["loc"]["line_id"], resolved=True)
-        decision = dict(category="supersedes", loc={"line_id": "new"}, pointers=[pointer])
-
-        def answer():
-            return dispute.conclude([hold, release, decision], ["hold", "release", "adoption"])
-
-        self.assertEqual(answer(), "unknown")
+        decision["pointers"] = [pointer]
+        self.assertEqual(self.assess()[0]["answer"], "unknown")
         hold["superseded_by"] = [decision["loc"]]
-        self.assertEqual(answer(), "release")
+        self.search["hits"][0]["superseded_by"] = [decision["loc"]]
+        self.assertIn("inconsistent replacement summary", self.assess()[1])
+        self.read["superseded"] = [{"line": 1, "by": [decision["loc"]]}]
+        trace, problems = self.assess()
+        self.assertEqual(problems, [])
+        self.assertEqual(trace["answer"], "release")
+        self.assertEqual(trace["supersedes"], {"from": decision["loc"]["line_id"], "to": ident})
         for change in (dict(type="endorses"), dict(resolved=False), dict(line_id=release["loc"]["line_id"])):
             decision["pointers"] = [dict(pointer, **change)]
-            self.assertEqual(answer(), "unknown")
+            self.assertEqual(self.assess()[0]["answer"], "unknown")
+        decision["pointers"] = [pointer]
+        del self.search["hits"][0]["superseded_by"]
+        self.assertIn("discovery incomplete or inconsistent", self.assess()[1])
 
     def test_narrow_reply_must_match_absence_without_printing_the_leak(self):
         session = mock.Mock()
@@ -499,6 +543,20 @@ class Disagreement(unittest.TestCase):
                 result = run.run_part("unused", work, "disagreement: welding first")
         self.assertTrue(result["problems"])
         self.assertEqual(result["facts"]["absent narrow"]["read"], "no answer")
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_failure_during_restart_retains_only_earlier_diagnostics(self):
+        def finish(part):
+            part.problems.append("private record")
+            raise RuntimeError("private exception")
+
+        with mock.patch.object(run, "Host") as host, mock.patch.object(run.Part, "finish", finish):
+            host.return_value.agents = ["welding", "packing"]
+            reader = host.return_value.acting_alone.return_value
+            reader.call.side_effect = [(True, self.search), (True, self.read)]
+            with mock.patch.object(run, "ordered_creates", return_value=[]), tempfile.TemporaryDirectory() as work:
+                result = run.run_part("unused", work, "disagreement: welding first")
+        self.assertIn("absent: narrow reader saw a different reply", result["problems"])
         self.assertNotIn("private", json.dumps(result))
 
 
