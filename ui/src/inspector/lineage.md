@@ -24,9 +24,11 @@ which correction to use. One chain may have several roots. If several shared
 lines are independent, the comparison lists them all. If one correction replaces
 the other, they are on the same chain.
 
-**No shared observation** means both traces finished without meeting.
+**No shared observation in these chains.** Both traces finished without meeting.
 An unresolved pointer, an unreadable or changed note, a cycle or a limit leaves
 the question open. Finding choices and tracing a pair each follow at most 32
 replacement links and make at most 32 reads, including pages. When some choices
 are missing, you can still compare two available lines. Close and reopen to
-retry. The comparison cannot account for unlinked edits or changes after a read.
+retry. A network failure leaves the last complete reading on screen with a
+warning. A fresh reading checks the choices and traces the pair again. The
+comparison cannot account for unlinked edits or changes after a read.

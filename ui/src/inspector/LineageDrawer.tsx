@@ -25,6 +25,7 @@ import {
   compare,
   correction,
   identity,
+  visibleCorrections,
   type Comparison,
   type Observation,
 } from './lineage';
@@ -129,7 +130,7 @@ interface Selection {
 }
 
 // Keep the ordinary Why panel mounted. No reads until the person asks.
-export function CorrectionComparison(selection: Selection) {
+export function CorrectionComparison({ stale, ...selection }: Selection & { stale?: boolean }) {
   const { selected } = selection;
   const key = identity(selected);
   const id = useId();
@@ -149,6 +150,11 @@ export function CorrectionComparison(selection: Selection) {
         Compare corrections
       </Button>
       <div id={id}>
+        {expanded && stale ? (
+          <p role="status" className="text-sm text-fg-muted">
+            The note could not refresh. The last complete reading may be out of date.
+          </p>
+        ) : null}
         {expanded ? (
           <Picker
             key={selection.asOf}
@@ -199,20 +205,22 @@ function Picker({ selected, visible, asOf, ready, follow }: Selection & { follow
     return <p role="status">The note is incomplete. Finish reading it to compare corrections.</p>;
   if (!options) return <p role="status">Reading corrections…</p>;
   const current = options.visible === visible ? options.result : undefined;
-  const found = current?.found;
-  const first = found?.get(a);
-  const second = found?.get(b);
+  // The current note can supply labels immediately. Wait for the new
+  // discovery before showing other notes or tracing the pair.
+  const found = current?.found ?? visibleCorrections(visible);
+  const first = current?.found.get(a);
+  const second = current?.found.get(b);
   function picker(title: string, value: string, change: (key: string) => void) {
     return (
       <label className="flex flex-col gap-1">
         {title}
         <select
-          value={found?.has(value) ? value : ''}
+          value={found.has(value) ? value : ''}
           onChange={(event) => change(event.target.value)}
           className="min-w-0 rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg"
         >
-          <option value="">{found ? 'Choose a correction' : 'Reading corrections…'}</option>
-          {[...(found ?? [])].map(([key, row]) => (
+          <option value="">{current ? 'Choose a correction' : 'Reading corrections…'}</option>
+          {[...found].map(([key, row]) => (
             <option key={key} value={key}>
               {label(row)}
             </option>
@@ -231,7 +239,7 @@ function Picker({ selected, visible, asOf, ready, follow }: Selection & { follow
             : 'A replacement could not be read.'}
         </p>
       ) : null}
-      {found && found.size < 2 ? (
+      {current && found.size < 2 ? (
         <p>Choose a note or a day with two visible corrections.</p>
       ) : (
         <>

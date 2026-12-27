@@ -96,6 +96,14 @@ export function correction({ line }: Observation) {
   return line.category === 'supersedes' || line.pointers.some((p) => p.type === 'supersedes');
 }
 
+export function visibleCorrections(visible: Observation[]) {
+  const found = new Map<string, Observation>();
+  for (const row of visible) {
+    if (correction(row) && row.line.loc.line_id) found.set(identity(row), row);
+  }
+  return found;
+}
+
 // Include a fork whose replacements are in other notes. Do not offer a
 // superseded_by location until the caller has read the observation itself.
 export async function choices(
@@ -106,10 +114,7 @@ export async function choices(
   signal: AbortSignal,
 ) {
   const load = reader(api, selected, signal);
-  const found = new Map<string, Observation>();
-  for (const row of visible) {
-    if (correction(row) && row.line.loc.line_id) found.set(identity(row), row);
-  }
+  const found = visibleCorrections(visible);
   const queue = new Map([[identity(selected), selected]]);
   let stopped: Stop | undefined;
   for (const { line } of queue.values()) {

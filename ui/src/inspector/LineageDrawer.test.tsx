@@ -8,6 +8,7 @@ import { ApiError } from '../api/client';
 import type { ReadResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
+import { publishMemoryChange } from '../live/changes';
 import { noteLoc, obsLine, scriptedClient, withSession } from '../provenance/testing';
 import { buildNote } from '../provenance';
 import { SESSION } from '../test/fixtures';
@@ -24,8 +25,10 @@ const day = '&as_of=2026-04-20';
 it('competing-replacements: traces Birch and Cedar back to Alder from the keyboard', async () => {
   setViewportWidth(900);
   const user = userEvent.setup();
+  let networkDown = false;
   const client = scriptedClient((tool, args) => {
     if (tool !== 'read') return { edges: [], more: false };
+    if (networkDown) return new ApiError(0, 'network', 'Offline');
     if (!args['lines']) return supplies;
     return paint.responses.find(
       (r) => 'lines' in r.args && JSON.stringify(r.args.lines) === JSON.stringify(args['lines']),
@@ -69,6 +72,12 @@ it('competing-replacements: traces Birch and Cedar back to Alder from the keyboa
   const cedar = result.getByRole('link', { name: /Cedar/ });
   expect(cedar).toHaveAttribute('href', href + '9d3e148a117a' + day);
   expect(second).toHaveFocus();
+  networkDown = true;
+  publishMemoryChange('look');
+  await drawer.findByText(/last complete reading/i, {}, { timeout: 3000 });
+  expect(second).toHaveFocus();
+  expect(result.getByText('Last shared observation')).toBeInTheDocument();
+  networkDown = false;
   cedar.focus();
   await user.keyboard('{Enter}');
   expect(router.state.location.search).toContain('line=9d3e148a117a');
@@ -136,6 +145,7 @@ it('keeps the pair across fresh reads of the selected line and retraces the curr
   const count = client.calls.length;
   rerender(panel());
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(second).toHaveDisplayValue(/Cedar/);
   expect(screen.queryByText('Last shared observation')).not.toBeInTheDocument();
   await screen.findByText('Last shared observation');
   expect(client.calls.length).toBeGreaterThan(count);

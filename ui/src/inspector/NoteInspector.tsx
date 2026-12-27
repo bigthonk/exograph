@@ -657,6 +657,14 @@ export function NoteInspector({
   };
 
   const whole = !query.busy && !query.paused && !query.error;
+  // A failed background read leaves the complete note on screen. A network
+  // failure can use that snapshot. A refusal or missing note cannot.
+  const refreshFailed = query.refreshError;
+  const canCompare =
+    !refreshFailed ||
+    refreshFailed.code === 'network' ||
+    refreshFailed.status === 429 ||
+    refreshFailed.status >= 500;
   const lineage = (
     <>
       {current ? (
@@ -695,12 +703,13 @@ export function NoteInspector({
                   <GateReason gate={gate} id={`${reasonId}-line`} />
                 </div>
               ) : null}
-              {note.vault && session.vaults.read.includes(note.vault) ? (
+              {canCompare && note.vault && session.vaults.read.includes(note.vault) ? (
                 <CorrectionComparison
                   selected={current}
                   visible={observations}
                   asOf={asOf}
-                  ready={whole && !query.refreshError && complete(note, query.reads)}
+                  ready={whole && complete(note, query.reads)}
+                  stale={!!refreshFailed}
                 />
               ) : null}
             </>
