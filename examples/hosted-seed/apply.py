@@ -197,14 +197,20 @@ def check_source(args, found):
         raise Refused("this private record is not the one approved")
     try:
         old = json.loads(private)
-        if old["manifest"] != found:
-            raise Refused("the approved record names a different manifest")
+    except (ValueError, RecursionError) as error:
+        raise Refused("the private record is not JSON") from error
+    if not isinstance(old, dict) or old.get("manifest") != found:
+        raise Refused("the private record does not name this manifest")
+    try:
         args.binary = args.binary or plan.BINARY
         _, fresh = plan.prepare(args)
         if private != manifest.spell(fresh):
             raise Refused(difference(old, fresh))
+    except Refused as why:
+        raise Stopped("%s. Restore access or plan again and obtain new approval. Earlier writes remain." % why) from why
     except (plan.ExportError, RuntimeError, OSError, KeyError, TypeError, ValueError, AttributeError) as error:
-        raise Refused("local evidence is missing, inaccessible or incomplete") from error
+        raise Stopped("Local evidence is missing, inaccessible or incomplete. Restore access or plan again "
+                      "and obtain new approval. Earlier writes remain.") from error
     return digest
 
 
@@ -234,10 +240,7 @@ def main(argv=None):
             data = f.read()
         value, found = manifest.load(data), manifest.digest(data)
         if any(arg is not None for arg in (args.bind, args.selection, args.root, args.who, args.principal, args.binary)):
-            try:
-                found = check_source(args, found)
-            except (Refused, OSError) as why:
-                raise Stopped("%s. Restore access or plan again and obtain new approval. Earlier writes remain." % why) from why
+            found = check_source(args, found)
             say("The local plan still matches the private record.")
         elif args.approve is not None and args.approve != found:
             raise Refused("this manifest is not the one that was approved. Its digest is %s" % found)

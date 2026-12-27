@@ -842,6 +842,38 @@ class Bound(Private):
         self.assertIsNone(self.shared.text("decisions/storage.md"))
         self.assertIsNone(self.shared.text("decisions/queue.md"))
 
+    def test_large_headers_are_read_in_parts_and_still_screened(self):
+        header = "---\n" + ("# " + "x" * 2000 + "\n") * 300 + "type: %s\n---\n"
+        path = "projects/own.md"
+        self.selection = os.path.join(self.folder, "large.toml")
+        with open(self.selection, "w", encoding="utf-8") as f:
+            f.write(HEAD % ("[]", "", path))
+        for kind in ("note", "chat"):
+            self.put(path, header % kind + "# Own\n\n- [fact] Fine %s %s\n" % (STAMP, SAID))
+            if kind == "note":
+                self.approve()
+            else:
+                self.stopped("a chat")
+
+    def test_both_plans_only_screen_names_the_caller_can_read(self):
+        self.put("personal/hidden.md", "# Project Cedar\n")
+        self.put("notes.md", "# Notes\n\n- [fact] Project Cedar starts Monday %s %s\n" % (STAMP, SAID), "agent/helper")
+        selection = (HEAD % ("[]", "", "notes.md")).replace("person/alex", "agent/helper")
+        for options in ((), ("--bind", os.path.join(self.folder, "private.json"))):
+            code, said, _ = self.plan(selection, *options, who=("--as", "agent:helper"))
+            self.assertEqual(code, 0, said)
+
+    def test_failed_binding_does_not_leave_an_unbound_manifest(self):
+        for record in ("manifest-1.json", "existing.json"):
+            path = os.path.join(self.folder, record)
+            if record == "existing.json":
+                with open(path, "wb") as f:
+                    f.write(b"mine")
+            code, _, data = self.plan(self.selection, "--bind", path)
+            self.assertEqual((code, data), (2, None))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"mine")
+
     def test_same_export_needs_fresh_approval_when_a_review_changes(self):
         self.correction("contradiction")
         with open(self.selection, encoding="utf-8") as f:
@@ -857,7 +889,8 @@ class Bound(Private):
         self.assertNotEqual(self.digest, old)
         for wrong in (old, manifest.digest(data)):
             code, said = self.send(wrong)
-            self.assertNotEqual(code, 0, said)
+            self.assertEqual(code, 2, said)
+            self.assertNotIn("Earlier writes", said)
         code, said = self.send()
         self.assertEqual(code, 0, said)
         self.assertNotIn("A private correction", self.shared.text("decisions/queue.md"))

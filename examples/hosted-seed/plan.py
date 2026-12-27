@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path[:0] = [os.path.join(REPO, "eval"), os.path.join(REPO, "examples", "context-export")]
 import mcp  # noqa: E402
-from context_export import ExportError, is_cut, read_note, unseen, visible, write  # noqa: E402
+from context_export import MAX_READS, ExportError, is_cut, read_note, unseen, visible, write  # noqa: E402
 
 BINARY = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
 
@@ -194,15 +194,13 @@ def front(text):
     return {key: value.strip(" [],>|-\"'") for key, value in values.items()}, "\n".join(lines[end + 1:])
 
 
-def names_on_disk(root, readable=None):
+def names_on_disk(root, readable):
     """What each note of the root may be called: its title, first heading and file name. Used to
     notice a name in a chosen line, and never shown."""
     names = {}
     vaults = os.path.join(root, "vaults")
 
     def allowed(path):
-        if readable is None:
-            return True
         relative = os.path.relpath(path, vaults).replace(os.sep, "/") + "/"
         return any(relative.startswith(v + "/") or (v + "/").startswith(relative) for v in readable)
 
@@ -217,9 +215,7 @@ def names_on_disk(root, readable=None):
                 with open(path, "rb") as f:
                     head = f.read(65536).decode("utf-8", "replace")
             except OSError:
-                if readable is not None:
-                    raise Refused("could not check local note names") from None
-                head = ""
+                raise Refused("could not check local note names") from None
             values, body = front(head)
             heading = re.search(r"^#{1,6}[ \t]+(.+?)[ \t#]*\r?$", body, re.M)
             found |= {values.get("title", ""), heading.group(1) if heading else ""}
@@ -241,12 +237,12 @@ def naming(names):
 
 
 class Planner:
-    def __init__(self, memory, root, selection, readable=None):
+    def __init__(self, memory, root, selection, readable, bound):
         self.memory, self.selection = memory, selection
         self.found = {}         # the target of a link -> the path of the note it leads to, or None
         self.names = names_on_disk(root, readable)
         self.reviews = {}
-        self.bound = readable is not None
+        self.bound = bound
         self.revisions = {}
         for source in selection.sources:
             self.meet(source, "a source")
@@ -257,7 +253,8 @@ class Planner:
             note = read_note(memory, path, selection.vault)
             if (note.vault, note.path) != (selection.vault, path):
                 raise Refused("the memory returned a different note")
-            self.revisions[path] = note.checksum
+            if self.revisions[path] != note.checksum:
+                raise Refused("%s changed while checking its type" % path)
             missing = set(wanted["lines"]) - set(note.by_id)
             if missing:
                 raise Refused("%s has no line %s; an edited line has a new id" % (path, ", ".join(sorted(missing))))
@@ -295,12 +292,32 @@ class Planner:
 
     def meet(self, path, what):
         """Refuses a chosen file that is not there, and one that is a chat."""
-        body = self.ask("read", note=path, max_lines=200)
-        if not body or (body["loc"]["vault"], body["loc"]["note"]) != (self.selection.vault, path):
-            raise Refused("%s holds no note %s visible to this caller (missing or inaccessible)" % (self.selection.vault, path))
-        if self.bound and is_cut(body):
-            raise Refused("the local answer about %s was cut short" % path)
-        kinds = re.findall(r"[a-z]+", front(body["text"])[0].get("type", "").casefold())
+        args, parts = {"note": path, "max_lines": 200}, []
+        for _ in range(MAX_READS):
+            body = self.ask("read", **args)
+            if not body or (body["loc"]["vault"], body["loc"]["note"]) != (self.selection.vault, path):
+                raise Refused("%s holds no note %s visible to this caller (missing or inaccessible)" % (self.selection.vault, path))
+            checksum = body["loc"]["checksum"]
+            if self.revisions.setdefault(path, checksum) != checksum:
+                raise Refused("%s changed while checking its type" % path)
+            if is_cut(body):
+                if args["max_lines"] == 1:
+                    raise Refused("the local answer about %s was cut short" % path)
+                args["max_lines"] = max(1, args["max_lines"] // 4)
+                continue
+            text = body["text"]
+            if not parts and text.removeprefix("\ufeff").split("\n", 1)[0].rstrip() != "---":
+                break
+            lines = text.split("\n")
+            if not parts:
+                lines = lines[1:]
+            parts.append(text)
+            if not body["truncated"] or any(line.rstrip() == "---" for line in lines):
+                break
+            args["lines"] = body["next"]
+        else:
+            raise Refused("could not finish checking the type of %s" % path)
+        kinds = re.findall(r"[a-z]+", front("".join(parts))[0].get("type", "").casefold())
         if {part.casefold() for part in path.split("/")[:-1]} & CHATS or CHATS & set(kinds):
             raise Refused("%s is a chat or a transcript, which is never %s of an import" % (path, what))
 
@@ -502,7 +519,7 @@ class Planner:
         return sum(bool(held) for judged in self.judged.values() for _, _, held, _ in judged)
 
 
-def access(memory, vault):
+def access(memory, vault, bound=True):
     """A skipped note could hold a correction. Status counts only vaults this caller reads."""
     ok, body = memory.call("status", {})
     if not ok or is_cut(body) or "config_error" in body["server"]:
@@ -510,7 +527,7 @@ def access(memory, vault):
     server = body["server"]
     if server["chain"] != memory.chain or vault not in server["vaults"]:
         raise Refused("the selected vault is missing or inaccessible")
-    if body["vault"]["skipped"] != {"oversize": 0, "unreadable": 0}:
+    if bound and body["vault"]["skipped"] != {"oversize": 0, "unreadable": 0}:
         raise Refused("the local server skipped files, so a correction could be missing")
     return server["chain"], sorted(server["vaults"])
 
@@ -544,10 +561,10 @@ def prepare(args):
         data = f.read()
     selection = Selection(data)
     with Memory(args.binary, args.root, args.who, args.principal) as memory:
+        caller = access(memory, selection.vault, bool(args.bind))
+        planner = Planner(memory, args.root, selection, caller[1], bool(args.bind))
         if not args.bind:
-            return Planner(memory, args.root, selection), None
-        caller = access(memory, selection.vault)
-        planner = Planner(memory, args.root, selection, caller[1])
+            return planner, None
         reviews = review_digests(planner)
         if caller != access(memory, selection.vault):
             raise Refused("local access changed during planning")
@@ -632,13 +649,16 @@ def main(argv=None):
         say("", "%d line%s can go, %d held back." % (lines, "" if lines == 1 else "s", held))
         if lines and (args.skip_held or not held):
             data = manifest.spell(manifest.check(made))
+            if record:
+                if os.path.realpath(args.bind) == os.path.realpath(args.out) or os.path.lexists(args.out):
+                    raise Refused("--bind and --out need two different new files")
+                private = manifest.spell(record)
+                write(args.bind, private.decode())
             if args.out:
                 write(args.out, data.decode())
                 say("Wrote %s. It holds what is under GOES, and nothing of the rest." % args.out)
             say("Digest of the manifest: %s" % manifest.digest(data))
             if record:
-                private = manifest.spell(record)
-                write(args.bind, private.decode())
                 say("Keep %s private. For source-bound apply approve this digest: %s" % (args.bind, manifest.digest(private)))
         elif args.out:
             say("No manifest was written." + (" Settle what is held back, or add --skip-held to leave it out." if lines else ""))

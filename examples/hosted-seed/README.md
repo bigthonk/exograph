@@ -104,6 +104,9 @@ exception: that rest can hold back a line you chose, by objecting to it, by repl
 having a name that the line uses.
 
 What `plan.py` prints is for you alone. It quotes your lines, and names what held one back.
+In both modes the planner uses local `status` to limit its check for private names to the
+caller's readable vaults. That check reads file names and the first 64 KiB of Markdown files
+on disk. The selected observations and their review links come from `read` and `links`.
 
 ## 3. Approve and apply with a fresh local check
 
