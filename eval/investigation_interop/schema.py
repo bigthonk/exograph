@@ -1,0 +1,377 @@
+"""Strict JSON parsing and schema validation for the v1 investigation exchange.
+
+Reads local JSON files strictly without executing any test or command named in input.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+from typing import Any
+
+MAX_ENVELOPE_BYTES = 64 * 1024
+MAX_RECEIPT_BYTES = 1024 * 1024
+MAX_ATTEMPTS = 100
+MAX_REFS = 32
+MAX_TEXT_LEN = 1000
+MAX_REF_LEN = 256
+
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")
+SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+SHA256_REF_RE = re.compile(r"sha256:([0-9a-f]{64})")
+ATTEMPT_NUM_RE = re.compile(r"[1-9][0-9]*")
+
+RULE_OUTCOMES = ("supported", "refuted", "inconclusive")
+RESULT_OUTCOMES = ("supported", "refuted", "inconclusive", "failed")
+EXECUTIONS = ("completed", "timeout", "error", "interrupted", "not_started")
+
+# Known observation vocabularies for documented v1 tests.
+# This table is static data; no test is ever executed from it.
+KNOWN_TEST_OBSERVATIONS: dict[str, tuple[str, ...]] = {
+    "retry_after_ack_loss": ("duplicate_save", "single_save"),
+}
+
+REQUEST_FIELDS = frozenset({
+    "version",
+    "id",
+    "question",
+    "decision_refs",
+    "evidence_refs",
+    "hypotheses",
+    "test_id",
+    "outcome_rules",
+    "max_attempts",
+})
+
+RESULT_FIELDS = frozenset({
+    "version",
+    "request_id",
+    "attempt_id",
+    "outcome",
+    "result_refs",
+    "limitations",
+})
+
+
+def canonical_json(value: Any) -> str:
+    """Deterministic ASCII JSON representation."""
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def sha256_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def sha256_canonical(value: Any) -> str:
+    return sha256_bytes(canonical_json(value).encode("ascii"))
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON object key")
+        obj[key] = val
+    return obj
+
+
+def _reject_constant(literal: str) -> Any:
+    raise ValueError(f"non-standard JSON constant {literal!r}")
+
+
+def parse_json_bytes(raw: bytes) -> Any:
+    """Parse UTF-8 JSON strictly, rejecting duplicate keys and NaN/Infinity."""
+    try:
+        text = raw.decode("utf-8")
+        return json.loads(
+            text,
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+        raise ValueError(f"invalid JSON: {exc}") from None
+
+
+def read_safe_file(
+    path: Path,
+    limit: int = MAX_ENVELOPE_BYTES,
+    base_dir: Path | None = None,
+) -> bytes:
+    """Read a regular local file within size and directory bounds, refusing symlinks."""
+    path = Path(path)
+    if base_dir is not None:
+        base_path = Path(base_dir)
+        if base_path.is_symlink():
+            raise ValueError("base directory must not be a symlink")
+        base_resolved = base_path.resolve()
+        try:
+            rel = path.relative_to(base_path)
+        except ValueError:
+            raise ValueError(f"path escapes boundary: {path.name}") from None
+        current = base_path
+        for part in rel.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(f"refusing symlink: {path.name}")
+        target_resolved = path.resolve()
+        if not target_resolved.is_relative_to(base_resolved):
+            raise ValueError(f"path escapes boundary: {path.name}")
+    elif path.is_symlink():
+        raise ValueError(f"refusing symlink: {path.name}")
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        raise ValueError(f"cannot open file: {path.name}") from None
+
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"not a regular file: {path.name}")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            data = handle.read(limit + 1)
+    except OSError:
+        raise ValueError(f"cannot read file: {path.name}") from None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    if len(data) > limit:
+        raise ValueError(f"file exceeds {limit} byte limit: {path.name}")
+    return data
+
+
+def load_json_file(
+    path: Path,
+    limit: int = MAX_ENVELOPE_BYTES,
+    base_dir: Path | None = None,
+) -> tuple[Any, bytes]:
+    """Read and strictly parse one local JSON file, returning (parsed, raw_bytes)."""
+    raw = read_safe_file(path, limit=limit, base_dir=base_dir)
+    return parse_json_bytes(raw), raw
+
+
+def is_id(value: Any) -> bool:
+    return type(value) is str and ID_RE.fullmatch(value) is not None
+
+
+def is_sha256_hex(value: Any) -> bool:
+    return type(value) is str and SHA256_HEX_RE.fullmatch(value) is not None
+
+
+def extract_sha256_ref(value: Any) -> str | None:
+    if type(value) is not str:
+        return None
+    match = SHA256_REF_RE.fullmatch(value)
+    return match.group(1) if match else None
+
+
+def is_text(value: Any, max_len: int = MAX_TEXT_LEN) -> bool:
+    return (
+        type(value) is str
+        and bool(value.strip())
+        and len(value) <= max_len
+        and "\x00" not in value
+    )
+
+
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def is_opaque_ref(value: Any, max_len: int = MAX_REF_LEN) -> bool:
+    """Opaque reference string: non-empty, bounded, no control chars or path traversal."""
+    if type(value) is not str or not value or len(value) > max_len:
+        return False
+    if value != value.strip() or _has_control_chars(value):
+        return False
+    if "\\" in value or value.startswith("/"):
+        return False
+    segments = value.split("/")
+    if any(seg in ("", ".", "..") for seg in segments):
+        return False
+    return True
+
+
+def is_result_ref(value: Any, max_len: int = MAX_REF_LEN) -> bool:
+    """Opaque result receipt handle: must never contain path separators."""
+    return is_opaque_ref(value, max_len=max_len) and "/" not in value
+
+
+def parse_attempt_number(request_id: str, attempt_id: Any) -> int | None:
+    """Parse canonical `<request_id>:<positive_int>` without splitting on colons inside request_id."""
+    if type(attempt_id) is not str or type(request_id) is not str:
+        return None
+    prefix = f"{request_id}:"
+    if not attempt_id.startswith(prefix):
+        return None
+    suffix = attempt_id[len(prefix):]
+    if ATTEMPT_NUM_RE.fullmatch(suffix) is None:
+        return None
+    return int(suffix)
+
+
+def _finding(code: str, field: str, message: str) -> dict[str, str]:
+    return {"code": code, "field": field, "message": message}
+
+
+def validate_request(value: Any) -> list[dict[str, str]]:
+    """Validate a documented JSON v1 investigation request."""
+    findings: list[dict[str, str]] = []
+    if type(value) is not dict:
+        return [_finding("invalid_request", "$", "Request must be a JSON object.")]
+
+    keys = set(value)
+    missing = sorted(REQUEST_FIELDS - keys)
+    extra = sorted(keys - REQUEST_FIELDS)
+    if missing:
+        findings.append(_finding("invalid_request", "$", f"Missing required request fields: {', '.join(missing)}."))
+    if extra:
+        findings.append(_finding("invalid_request", "$", f"Unknown request fields: {', '.join(extra)}."))
+
+    if "version" in value and not (type(value["version"]) is int and value["version"] == 1):
+        findings.append(_finding("invalid_request", "version", "Request version must be integer 1."))
+
+    if "id" in value and not is_id(value["id"]):
+        findings.append(_finding("invalid_request", "id", "Request id must match opaque identifier syntax."))
+
+    if "question" in value and not is_text(value["question"]):
+        findings.append(_finding("invalid_request", "question", "Request question must be a non-empty string."))
+
+    for field in ("decision_refs", "evidence_refs"):
+        if field not in value:
+            continue
+        refs = value[field]
+        if type(refs) is not list or len(refs) > MAX_REFS:
+            findings.append(_finding("invalid_request", field, f"{field} must be an array of at most {MAX_REFS} strings."))
+            continue
+        seen: set[str] = set()
+        for item in refs:
+            if not is_opaque_ref(item):
+                findings.append(_finding("invalid_request", field, f"{field} contains an invalid or path-like reference."))
+                break
+            if item in seen:
+                findings.append(_finding("invalid_request", field, f"{field} contains duplicate references."))
+                break
+            seen.add(item)
+
+    if "hypotheses" in value:
+        hyps = value["hypotheses"]
+        if type(hyps) is not list or not (1 <= len(hyps) <= MAX_REFS):
+            findings.append(_finding("invalid_request", "hypotheses", "hypotheses must be a non-empty array of strings."))
+        else:
+            seen_hyps: set[str] = set()
+            for hyp in hyps:
+                if not is_text(hyp):
+                    findings.append(_finding("invalid_request", "hypotheses", "Each hypothesis must be a non-empty string."))
+                    break
+                norm = hyp.strip()
+                if norm in seen_hyps:
+                    findings.append(_finding("invalid_request", "hypotheses", "hypotheses contains duplicate entries."))
+                    break
+                seen_hyps.add(norm)
+
+    test_id = value.get("test_id")
+    if "test_id" in value and not is_id(test_id):
+        findings.append(_finding("invalid_request", "test_id", "test_id must be a safe opaque identifier."))
+
+    if "outcome_rules" in value:
+        rules = value["outcome_rules"]
+        if type(rules) is not dict or not (1 <= len(rules) <= MAX_REFS):
+            findings.append(_finding("invalid_request", "outcome_rules", "outcome_rules must be a non-empty object."))
+        else:
+            known_obs = KNOWN_TEST_OBSERVATIONS.get(test_id) if is_id(test_id) else None
+            for obs_key, mapped in rules.items():
+                if not is_id(obs_key):
+                    findings.append(_finding("invalid_request", "outcome_rules", "outcome_rules contains an invalid observation key."))
+                    break
+                if type(mapped) is not str or mapped not in RULE_OUTCOMES:
+                    findings.append(
+                        _finding(
+                            "invalid_outcome_rule",
+                            f"outcome_rules.{obs_key}",
+                            f"outcome_rules values must be one of {', '.join(RULE_OUTCOMES)}.",
+                        )
+                    )
+                elif known_obs is not None and obs_key not in known_obs:
+                    findings.append(
+                        _finding(
+                            "unknown_rule_observation",
+                            f"outcome_rules.{obs_key}",
+                            f"Observation {obs_key!r} is not produced by documented test {test_id!r}.",
+                        )
+                    )
+
+    if "max_attempts" in value:
+        ma = value["max_attempts"]
+        if not (type(ma) is int and 1 <= ma <= MAX_ATTEMPTS):
+            findings.append(
+                _finding("invalid_request", "max_attempts", f"max_attempts must be an integer between 1 and {MAX_ATTEMPTS}.")
+            )
+
+    return findings
+
+
+def validate_result(value: Any) -> list[dict[str, str]]:
+    """Validate a documented JSON v1 investigation result envelope."""
+    findings: list[dict[str, str]] = []
+    if type(value) is not dict:
+        return [_finding("invalid_result", "$", "Result must be a JSON object.")]
+
+    keys = set(value)
+    missing = sorted(RESULT_FIELDS - keys)
+    extra = sorted(keys - RESULT_FIELDS)
+    if missing:
+        findings.append(_finding("invalid_result", "$", f"Missing required result fields: {', '.join(missing)}."))
+    if extra:
+        findings.append(_finding("invalid_result", "$", f"Unknown result fields: {', '.join(extra)}."))
+
+    if "version" in value and not (type(value["version"]) is int and value["version"] == 1):
+        findings.append(_finding("invalid_result", "version", "Result version must be integer 1."))
+
+    if "request_id" in value and not is_id(value["request_id"]):
+        findings.append(_finding("invalid_result", "request_id", "Result request_id must match opaque identifier syntax."))
+
+    if "attempt_id" in value and not is_id(value["attempt_id"]):
+        findings.append(_finding("invalid_result", "attempt_id", "Result attempt_id must match opaque identifier syntax."))
+
+    if "outcome" in value:
+        outcome = value["outcome"]
+        if type(outcome) is not str or outcome not in RESULT_OUTCOMES:
+            findings.append(
+                _finding("invalid_result", "outcome", f"Result outcome must be one of {', '.join(RESULT_OUTCOMES)}.")
+            )
+
+    if "result_refs" in value:
+        refs = value["result_refs"]
+        if type(refs) is not list:
+            findings.append(_finding("invalid_result", "result_refs", "result_refs must be an array of opaque receipt handles."))
+        elif len(refs) == 0:
+            findings.append(_finding("missing_receipt", "result_refs", "Result has no supporting receipt reference."))
+        elif len(refs) > MAX_REFS:
+            findings.append(_finding("invalid_result", "result_refs", f"result_refs exceeds limit of {MAX_REFS}."))
+        else:
+            seen: set[str] = set()
+            for ref in refs:
+                if not is_result_ref(ref):
+                    findings.append(
+                        _finding("invalid_result", "result_refs", "result_refs contains an invalid or path-like reference.")
+                    )
+                    break
+                if ref in seen:
+                    findings.append(_finding("invalid_result", "result_refs", "result_refs contains duplicate references."))
+                    break
+                seen.add(ref)
+
+    if "limitations" in value:
+        lims = value["limitations"]
+        if type(lims) is not list or len(lims) > MAX_REFS or not all(is_text(item) for item in lims):
+            findings.append(_finding("invalid_result", "limitations", "limitations must be an array of non-empty strings."))
+
+    return findings
