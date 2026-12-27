@@ -232,6 +232,51 @@ def save(path, ledger):
     os.replace(temp.name, path)
 
 
+class Blocked(ValueError):
+    """A public preflight diagnostic, never an executor result."""
+
+
+def scoped_import(args, view, ledger, issued, path):
+    """Bind the extra gate to the same request ledger, including across restarts."""
+    import current
+
+    def invalidate():
+        # A known withdrawal must not revive if the old bytes reappear.
+        if issued and "grant" in ledger:
+            del ledger["grant"]
+            ledger["generation"] += 1
+            save(path, ledger)
+
+    try:
+        reader = current.scope(args)
+        scope = digest(reader)
+        if issued and ledger.get("scope") != scope:
+            raise current.Unavailable
+        ledger["scope"] = scope
+        if ledger["attempts"]:
+            current.read(args.binary, reader, None)
+            return dict(view, proposal=ledger["grant"])
+
+        pins = current.read(args.binary, reader, view)
+        # Tool calls take time. Recheck the request and build as well.
+        if current_proposal(args) != (view, view["request"]):
+            raise current.Stale
+        current.check_expiry(pins)
+        if issued and ledger["pins"] != pins:
+            invalidate()
+        generation = ledger.setdefault("generation", 0)
+        token = digest([view["proposal"], scope, pins, generation])
+        preview = dict(view, current=pins, chain=reader["chain"], proposal=token)
+        if issued and ledger.get("grant") != token:
+            preview["status"] = "stale approval"
+        return preview
+    except current.Stale:
+        invalidate()
+        raise Blocked("stale approval") from None
+    except (current.Unavailable, OSError, ValueError):
+        raise Blocked("current evidence unavailable") from None
+
+
 def cycle(args, data, executor=measure):
     """The caller serializes access to this private local ledger."""
     view, request = current_proposal(args)
@@ -254,13 +299,32 @@ def cycle(args, data, executor=measure):
         if imported and ledger["approval"] != view["proposal"]:
             if args.command == "read":
                 return {"status": "stale approval"}
-            raise ValueError("stale approval")
+            raise Blocked("stale approval")
+        if args.command == "run" and canonical(data) != canonical(request):
+            raise ValueError("request mismatch")
     history = ledger["attempts"]
+    original = view
+    scoped = getattr(args, "current_root", None) is not None
+    if scoped:
+        try:
+            view = scoped_import(args, view, ledger, issued, path)
+        except Blocked as error:
+            if args.command == "read":
+                return {"status": str(error)}
+            raise
+    elif "scope" in ledger:
+        raise Blocked("current evidence unavailable")
     if args.command == "approve" and args.token == view["proposal"]:
-        if issued:
+        if issued and (history or not scoped or "grant" in ledger):
             return {"status": "already issued"}
+        if scoped:
+            ledger.update(grant=view["proposal"], pins=view["current"])
         save(path, ledger)
         return request
+    if view["status"] == "stale approval":
+        if args.command == "read":
+            return view
+        raise Blocked("stale approval")
     if args.command == "read":
         return report(view, request, history) if issued else view
     if not issued:
@@ -276,8 +340,6 @@ def cycle(args, data, executor=measure):
         return report(view, request, history)
 
     if args.command == "run":
-        if canonical(data) != canonical(request):
-            raise ValueError("request mismatch")
         if history:
             return result(request, history[0])
     elif args.command == "retry":
@@ -298,7 +360,7 @@ def cycle(args, data, executor=measure):
         attempt.update(counts=counts, error=None)
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
         attempt["error"] = "Local test failed or timed out."
-    if current_proposal(args) != (view, request):
+    if current_proposal(args) != (original, request):
         raise ValueError("inputs changed during execution")
     save(path, ledger)
     return result(request, attempt)
@@ -312,19 +374,30 @@ def main():
                         help="use the exploration sample's v1 retry request instead of local records")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--current-root", type=Path, help="recheck imported evidence in this local root")
+    parser.add_argument("--vault")
+    parser.add_argument("--as", dest="actor")
+    parser.add_argument("--for", dest="principals", action="append", default=[])
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("read", "run", "accept"):
         commands.add_parser(name)
     for name in ("approve", "retry"):
         commands.add_parser(name).add_argument("token")
     args = parser.parse_args()
+    if args.current_root is not None:
+        if not (args.import_request and args.vault and args.actor):
+            parser.error("--current-root requires --import-request, --vault and --as")
+    elif args.vault or args.actor or args.principals:
+        parser.error("reader options require --current-root")
     try:
         data = json.load(sys.stdin, object_pairs_hook=unique) if args.command in ("run", "accept") else None
         args.state.mkdir(mode=0o700, exist_ok=True)
         with (args.state / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             print(canonical(cycle(args, data)))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except Blocked as error:
+        parser.exit(1, f"{error}. No experiment started. Read again.\n")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, ImportError):
         parser.exit(1, "Unavailable, stale or invalid input. Check the scoped records and read again.\n")
 
 
