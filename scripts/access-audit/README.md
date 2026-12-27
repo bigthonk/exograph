@@ -71,6 +71,66 @@ away from the worker and review the vault boundary with the owner. An absent
 read says nothing about whether that vault exists. This check covers vault
 access only, not indexed code or repository isolation.
 
+## Compare two reviews
+
+For periodic checks, add `--save-observation` to each live audit. Set `REVIEWS`
+to a private directory you control outside the checkout (mode 700). Use a
+fresh filename each time. These commands assume a POSIX filesystem with
+hard links and owner permissions.
+
+```sh
+python3 -B scripts/access-audit/audit.py --policy "$POLICY" --adapter read-only \
+  --url https://memory.example.org/mcp --token env:WORKER_TOKEN \
+  --save-observation "$REVIEWS/before.json"
+```
+
+Check the exit code and require `observation_saved: true`. Even a policy
+mismatch can provide evidence when the identity matches and both reach
+lists are complete. Wrong identity, failed status or unsuccessful session
+cleanup cannot. An existing file is never replaced. If a check fails, stop
+and investigate. Never substitute a stale file for a failed review.
+
+At the next review repeat the command with the then-approved policy and
+adapter intent, saving to `"$REVIEWS/after.json"`. Compare in time order.
+This step takes no live options, uses no credential and makes no requests.
+
+```sh
+python3 -B scripts/access-audit/audit.py \
+  --compare "$REVIEWS/before.json" "$REVIEWS/after.json"
+```
+
+The usual report describes **after**. The additional `drift` object separates
+what the service reported from what the policies permit. Positions start at 1.
+
+| Field in `drift` | Meaning |
+| --- | --- |
+| `new_writes`, `removed_writes` | Counts of vaults gained and lost across the full write lists, even if the total stayed the same. |
+| `new_allowed_writes`, `new_writes_outside_policy` | Positions of gains in the new allowlist and count of gains outside it. |
+| `new_writable_reads` | Positions of gains in write access among the new required reads. |
+| `lost_required_reads`, `lost_current_reads` | Reads actually lost, by position in the old and new required lists respectively. A new requirement that was always missing counts as missing, never as a loss. |
+| `added_reads`, `removed_reads` | Counts across the full read lists. |
+| `policy_changes` | Only changed fields. For each list, `added` gives new positions and `removed` gives old positions. A change of declared adapter sets `adapter_intent` to true. |
+
+For example, widening the allowlist alone changes `policy_changes` and leaves
+`new_writes` at zero. A new grant there still increments `new_writes`.
+Exit 1 means **any** reach or policy change, or a continuing mismatch.
+Exit 0 requires unchanged reach and policy and a match. Check warnings as
+usual. Exit 3 with `drift: null` means no comparison. Check both files, the
+exact HTTPS URL, organisation and ordered chain. Two copies of one capture
+are refused. Keep shared entries in each policy list in their original
+relative order, even when adding or removing entries. The comparison uses
+sets of vault IDs for server reach and ignores server list order and default
+write selection.
+
+**Keep the observations private.** They contain the URL, identity, policy
+and exact vault names in clear text. They omit tokens, sessions and raw
+responses. Only compare your own trusted, unedited captures. The command
+checks file ownership, private permissions and evidence shape, and rejects
+a symlink as the observation file. It cannot detect forgery by the owner, establish time
+order, detect a service replaced behind the same URL, or say why a subject's
+reach changed. A replacement credential for the same chain can be compared.
+Keep files within the original review audience and delete them when done.
+
 ## Reproduce offline
 
 With Git and OpenSSL installed, run these commands from the repository root.
@@ -83,3 +143,5 @@ python3 -B scripts/access-audit/test_audit.py -v
 Set `EXOGRAPH_BINARY` for another build. The tests use isolated homes, the
 disposable hosted smoke service and its loopback TLS proxy. They also pass
 a real local status through the proxy and simulate incomplete replies.
+They change the delegated agent's ceiling and the person's team between
+reviews, edit policy alone and check that failed reviews withhold drift.
