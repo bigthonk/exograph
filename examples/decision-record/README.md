@@ -16,6 +16,7 @@ writing, and plays one through two assistants and a correction.
 cargo build --release
 python3 examples/decision-record/run.py         # a few seconds; ends in PASS
 python3 examples/decision-record/run_test.py    # checks the run, and breaks its rules one by one
+python3 examples/decision-record/preflight_test.py -v  # checks the reader during joint updates
 ```
 
 Python 3.9 and Git 2.29 or later (run so far on Python 3.12). No model, no network, no account. The roots are
@@ -42,13 +43,14 @@ now, including future changes and explicit periods (start inclusive, end
 exclusive). It cannot reconstruct what a reader saw on a past date.
 
 The JSON answer gives `on`, `status` and `usable`. Only exit 0 passes.
+A malformed reference or date is a usage error (exit 2, no JSON).
 
 | Status | Exit | What the reader established |
 |---|---|---|
 | `usable` | 0 | Both lines hold on that day and the stated endorsement points to this exact decision revision. |
 | `orphaned_endorsement` | 1 | The endorsement is active but names another revision, or the supplied decision is outside its period or superseded. |
 | `pending_reapproval` | 1 | The submitted endorsement was superseded or is outside its period. Supply a new endorsement explicitly, even if another one is visible. |
-| `missing_evidence` | 2 | The pair could not be checked. This includes unreadable, missing, incomplete, ambiguous or changing evidence. It says nothing about whether anyone refused approval. |
+| `missing_evidence` | 3 | The pair could not be checked. This includes unreadable, missing, incomplete, ambiguous or changing evidence. It says nothing about whether anyone refused approval. |
 
 The check follows one resolved pointer per endorsement or correction, matching
 the directed relation at both ends by vault, path, line ID, position and note
@@ -63,7 +65,7 @@ snapshot or lock. Check again after a write. The result covers the submitted
 pair only. It cannot establish who may approve, settle objections, or verify
 the truth of the decision.
 
-Run `python3 examples/decision-record/preflight_test.py -v` to replay both
+The preflight tests replay both
 [Alder update orders](../../eval/freshness/README.md#can-a-worker-act-between-two-writes)
 with temporary homes. Only the initial pair and the explicitly re-endorsed
 replacement pass at the four steps of each order.
@@ -344,7 +346,7 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   rest.
 - **What a reader is shown as session context is what the server serves that reader**
   (contract 7.5): a note of a vault the reader does not reach is not listed.
-- **CI does not run this.** Run the two commands above.
+- **CI does not run this.** Follow [Run it](#run-it) to check the examples locally.
 
 ## Files
 
@@ -354,5 +356,6 @@ reason needs another home: the user's words filed under `sources/`, and cited.
 | [record.py](record.py) | Reads the records of a note with `read` and `links`; prints one; hands one back as a draft |
 | [draft.py](draft.py) | Checks a draft, plans and previews its lines, and writes them when asked |
 | [decision_record.py](decision_record.py) | The command line: `show` and `draft` |
+| [preflight.py](preflight.py), [preflight_test.py](preflight_test.py) | Check a submitted pair and replay both update orders |
 | [scenario.json](scenario.json), [expected.json](expected.json) | The story, and its answer key |
 | [run.py](run.py), [run_test.py](run_test.py) | The run, and the checks on the run |

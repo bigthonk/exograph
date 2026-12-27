@@ -170,7 +170,7 @@ def main():
         # Do not expose server diagnostics or distinguish hidden from absent notes.
         status = "missing_evidence"
     print(json.dumps(dict(status=status, usable=status == "usable", on=args.on.isoformat())))
-    return {"usable": 0, "missing_evidence": 2}.get(status, 1)
+    return {"usable": 0, "missing_evidence": 3}.get(status, 1)
 
 
 if __name__ == "__main__":

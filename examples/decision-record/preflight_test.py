@@ -39,6 +39,11 @@ class Preflight(unittest.TestCase):
         interleave.seed(self.root)
         self.notes = {}
 
+    def index_copies(self):
+        # A file copy, unlike note_append, has no acknowledgement from the indexer.
+        subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"], check=True,
+                       capture_output=True, timeout=30)
+
     def write(self, step):
         title = interleave.WRITES[step][0]
         args = interleave.prepare(step, self.notes)
@@ -50,10 +55,10 @@ class Preflight(unittest.TestCase):
         self.notes[title] = note
         return args["note"] + "#^" + note.locations[-1]["line_id"]
 
-    def add(self, title, category, text, **fields):
+    def add(self, title, category, text, date="2026-12-01", **fields):
         note = title.lower() + ".md"
         obs = dict(category=category, text=text, provenance="stated", unsourced="dispatch",
-                   date="2026-12-01", **fields)
+                   date=date, **fields)
         with record.Client(BINARY, self.root, ["person:ana"], may_write=True) as client:
             ack = client.must("note_append", vault="org", note=note, title=title, type="project",
                               observations=[obs])
@@ -69,7 +74,7 @@ class Preflight(unittest.TestCase):
                "--decision", decision, "--endorsement", endorsement]
         result = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
         self.assertEqual(before, vault_files())
-        self.assertEqual(result.returncode, {USABLE: 0, MISSING: 2}.get(expected, 1), result)
+        self.assertEqual(result.returncode, {USABLE: 0, MISSING: 3}.get(expected, 1), result)
         reply = json.loads(result.stdout)
         self.assertEqual(reply["status"], expected, reply)
         self.assertEqual(reply["usable"], expected == USABLE)
@@ -105,6 +110,7 @@ class Preflight(unittest.TestCase):
         # A file copy preserves the title and every line ID. The pointer names rule.md.
         vault = self.root / "vaults/org"
         shutil.copy(vault / "rule.md", vault / "copy.md")
+        self.index_copies()
         copy = first.replace("rule.md", "copy.md")
         self.check(first, approval, USABLE)
         self.check(copy, approval, ORPHAN)
@@ -115,6 +121,36 @@ class Preflight(unittest.TestCase):
         unresolved = self.add("Dangling", "endorsed", "Alder approved. [[Rule#^000000000000]]")
         self.check(rule, mention, MISSING)
         self.check(rule, unresolved, MISSING)
+
+    def test_bad_reference_is_a_usage_error(self):
+        result = subprocess.run([sys.executable, str(HERE / "preflight.py"), "--root", str(self.root),
+                                 "--as", "person:pat", "--vault", "org", "--decision", "rule.md#^bad",
+                                 "--endorsement", "review.md#^000000000000"], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("--decision", result.stderr)
+
+    def test_inferred_approval(self):
+        rule = self.write("original")
+        obs = dict(category="endorsed", text=f"Alder approved. [[{rule}]]", provenance="inferred",
+                   date="2026-12-01", sources=[dict(title="Dispatch", at="m1")])
+        with record.Client(BINARY, self.root, ["person:ben"], may_write=True) as client:
+            ack = client.must("note_append", vault="org", note="review.md", title="Review",
+                              type="project", observations=[obs])
+        self.check(rule, "review.md#^" + ack["written"][0]["line_id"], MISSING)
+
+    def test_year_and_month_boundaries_in_a_chain(self):
+        first = self.add("Rule", "decision", "Alder uses gate one.", date="2026")
+        second = self.add("Next", "supersedes", f"Alder uses gate two. [[{first}]]", date="2026-11")
+        third = self.add("Last", "supersedes", f"Alder uses gate three. [[{second}]]", date="2026-12")
+        old = self.add("Review", "endorsed", f"Alder approved. [[{first}]]", date="2026")
+        new = self.add("Approval", "endorsed", f"Alder approved. [[{third}]]",
+                       effective_from="2026-12", effective_to="2027")
+        self.check(first, old, USABLE, "2026-10-31")
+        self.check(first, old, ORPHAN, "2026-11-01")
+        self.check(third, new, PENDING, "2026-11-30")
+        self.check(third, new, USABLE, "2026-12-01")
+        self.check(third, new, PENDING, "2027-01-01")
 
     def test_periods_include_the_start_and_exclude_the_end(self):
         rule = self.add("Rule", "decision", "Alder uses gate one.",
@@ -144,6 +180,7 @@ class Preflight(unittest.TestCase):
         private.mkdir(parents=True, exist_ok=True)
         for note in ("rule.md", "review.md"):
             shutil.copy(self.root / "vaults/org" / note, private)
+        self.index_copies()
         self.check(first, old, USABLE, vault="person/ana", actor="person:ana")
         hidden = self.check(first, old, MISSING, vault="person/ana")
         absent = self.check(first, "missing.md#^000000000000", MISSING)
