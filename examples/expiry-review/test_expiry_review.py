@@ -1228,6 +1228,30 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
         report = self.run_cli("--vault", "org", "--as-of", "2026-03-25")
         self.assertEqual({e["line_id"] for e in report["approaching_review"]}, set(map(lid, lines)))
 
+    def test_review_discovery_finds_mixed_case_fact_deadlines(self):
+        lines = [
+            f"- [fact] Temporary cap; {marker} 2026-04-01 #stated (2026-01-01)"
+            for marker in ("Review-by:", "review-By:", "REVIEW_BY:", "ReViEw\u00a0BY")
+        ]
+        self.write_note("org", "caps.md", "# Caps\n" + "\n".join(lines) + "\n")
+        self.sync()
+        report = self.run_cli("--vault", "org", "--as-of", "2026-03-25")
+        self.assertTrue(report["complete"])
+        self.assertEqual(
+            {(e["line_id"], e["trigger_date"]) for e in report["approaching_review"]},
+            {(lid(line), "2026-04-01") for line in lines},
+        )
+        # Also exercise the discovery regex without relying on the server's default case folding.
+        query = {"scope": ["notes"], "vault": ["org"], "mode": "regex",
+                 "query": expiry_review.REVIEW_SEARCH_RE, "case_sensitive": True}
+        search = subprocess.run(
+            [str(BINARY), "call", "--root", str(self.root), "--as", "person:alice",
+             "search", json.dumps(query)],
+            env=self.env, check=True, text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual({hit["loc"]["line_id"] for hit in json.loads(search.stdout)["hits"]},
+                         set(map(lid, lines)))
+
     def test_conjectural_start_cycle_and_shortest_hop_order(self):
         decision = "- [decision] Ship by van; review-by: 2026-04-01 #stated (2026-01-01)"
         base = "- [assumption] Temporary rate; review-by: 2026-04-01 #stated (2026-01-01)"

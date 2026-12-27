@@ -67,7 +67,8 @@ EFFECTIVE_MALFORMED_COLON_SEARCH_RE = (
 )
 # The parser removes metadata and normalizes Unicode whitespace before matching.
 # Search the raw line broadly, then apply the same parser before charging a candidate.
-REVIEW_SEARCH_RE = r"rev[iİı]ew.*by"
+# Match the parser's IGNORECASE independently of the server's case_sensitive default.
+REVIEW_SEARCH_RE = r"(?i)rev[iİı]ew.*by"
 REVIEW_COLON_RE = re.compile(
     r"\breview(?:[-_]|[ \t]+)by:(?:[ \t]*([^\s,;)\]]+))?", re.IGNORECASE
 )
