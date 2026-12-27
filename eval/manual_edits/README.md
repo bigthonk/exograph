@@ -54,13 +54,81 @@ python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph 
 
 The draft quotes the passage, marks the original author `unknown` and locates
 the paste by vault, path, inclusive lines and whole-note checksum. The token
-binds that location to the caller. Both runs check access and search again.
+binds that location to the caller and resolved root path. Both runs check access and search again.
 A changed note or a newly captured passage invalidates the selection. Discard
 old output and rerun before acting, since separate calls cannot lock a snapshot.
 The tool never syncs or appends. **Do not submit the draft to note_append.**
 The locator tells you where to check the paste. For evidence, verify an immutable
 copy under `sources/` and follow the workflow below. A new stamp identifies the
 reviewer who writes the observation. The original paste remains unattributed.
+
+### Export one cited proposal
+
+**Can a fresh session find the missing marigold paragraph after a separate,
+approved capture?** A plain preview lacks a citation the
+[memory workflow](../../examples/memory-workflow/README.md) can check.
+For export, supply the exact path of an immutable source in the same vault
+and a unique message number. For example, the recovery test supplies
+`sources/excerpts.md` containing this line among other messages.
+
+```text
+m2 The marigold stall opens at dawn.
+```
+
+Use an existing message or preserve an excerpt separately under an unused
+source path and sync as below. A copy only establishes what the paste said.
+The fixture's plain `sources/stall.md` has no message numbers. Never pass a
+line number off as a message number. If you cannot provide a stable citation,
+stop at the plain preview.
+
+Repeat the preview with the scan token and the citation. Check the proposed
+wording, the paste and the source. Both locations include the vault, path,
+inclusive line numbers and checksum. Use the resulting `export` value in the
+second command. Keep both outputs private.
+
+```sh
+python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+  --root myroot --as person:alex --vault org --note stall.md \
+  --preview TOKEN --source sources/excerpts.md --at m2
+python3 eval/manual_edits/recover.py --binary rattle/rust/target/debug/exograph \
+  --root myroot --as person:alex --vault org --note stall.md \
+  --export EXPORT_TOKEN --source sources/excerpts.md --at m2
+```
+
+Export checks access, both versions, the exact message and duplicate coverage
+again. Pass the returned `draft` to the identified workflow client's
+[`remember`](../../examples/memory-workflow/replay.py) in the same memory.
+It proposes a `stated` fact in the original note. Both `asked` and `share`
+are false. Show the writer, destination, exact line and citation and ask for
+fresh consent to save and, for a shared vault, to share. Only that separate
+client may apply those choices and append. The saved line cites the path and
+message and carries the new writer's stamp. The paste locator and
+`original_author: unknown` stay in the draft. The date defaults to today.
+
+The tokens check for changes and convey no permission. The workflow client
+checks the quote and destination itself but does not enforce the draft's
+checksums. Re-export immediately before capture and discard the draft and
+any consent if anything changed. A concurrent edit can still race the handoff.
+After a write, sync and scan again. A captured match withholds a new export.
+
+For manual capture, the same fields work with the
+[terminal client](../../examples/capture/README.md). Here is the public
+example. Check the shared destination and message before typing `yes`.
+Keep private text out of shell history and process listings. Never evaluate
+draft text as shell commands or replay an old command to retry a write.
+
+```sh
+python3 examples/capture/capture.py --binary rattle/rust/target/debug/exograph \
+  --root myroot --as person:alex --vault org --note stall.md --category fact \
+  --source sources/excerpts.md --at m2 -- 'The marigold stall opens at dawn.'
+```
+
+Export requires a writable vault and plain text of at most 2,000 characters.
+It trims outer spaces on each line and joins wrapped lines with one space.
+The source message must equal that text after its `m<number>` and one space.
+Missing or ambiguous markers and mismatches return `invalid_source`.
+Controls, wiki links and observation metadata such as stamps or citations
+can give `unsupported_text`. The server checks the actual append.
 
 ### What the check can establish
 
@@ -142,6 +210,9 @@ python3 eval/manual_edits/recover_test.py --binary rattle/rust/target/debug/exog
 The check uses MCP over stdio and offline sync. It verifies file bytes, exact
 hits, attribution, counts and pointers, then deletes the temporary index and
 checks the answers again in a fresh session. No model or API key is needed.
-The recovery tests use isolated temporary homes, compare every file in the root
-before and after each invocation, and exercise a later-page citation, changed
-text, denied reads, skipped files and incomplete responses.
+The recovery tests use isolated temporary homes and compare every file in the root
+before and after each recovery invocation. They exercise a later-page citation,
+changed text, denied reads, skipped files and incomplete responses. The export
+test simulates consent in a separate workflow client, then opens a fresh session,
+searches for the passage, verifies the exact line ID, writer and cited message
+and checks that a repeat adds nothing.
