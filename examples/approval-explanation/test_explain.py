@@ -25,6 +25,14 @@ class Explanation(unittest.TestCase):
     def setUp(self):
         home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, HOME=home, XDG_CONFIG_HOME=home))
+        # Fix the observation day in both our calls and the original drill's sign_offs.
+        decision = kitchen.decision
+
+        def dated(text):
+            observation, = decision(text)
+            return [dict(observation, date="2026-12-02")]
+
+        self.enterContext(patch.object(kitchen, "decision", dated))
         self.root = Path(home) / "root"
         self.root.mkdir()
         (self.root / "exograph.toml").write_text(
@@ -88,6 +96,10 @@ class Explanation(unittest.TestCase):
         self.assertEqual(report["reason"], "missing_second_vote")
         self.assertEqual(report["checks"][1]["reason"], "missing_write")
         self.assertEqual(report["checks"][1]["line"], receipt["written"][0]["line"])
+        examples = (HERE / "README.md").read_text().split("```json\n")[1:]
+        record, sample = [json.loads(block.split("```")[0]) for block in examples]
+        self.assertEqual([slot["proposal"] for slot in record["slots"]], [PIN, PIN])
+        self.assertEqual(report, sample)
         self.record["rule"] = "any"
         self.assertEqual(self.explain()["reason"], "valid_alternative")
         log.write_bytes(saved)
@@ -147,6 +159,18 @@ class Explanation(unittest.TestCase):
         self.assertEqual(self.explain()["reason"], "shared_owner")
         self.record["rule"] = "any"
         self.assertEqual(self.explain()["reason"], "supported")
+        kitchen.restore.log_file(self.root, "org", self.first["receipt"]["write_id"]).unlink()
+        report = self.explain()
+        self.assertEqual(report["reason"], "hold")
+        self.assertEqual([item["reason"] for item in report["checks"]], ["missing_write"] * 2)
+        self.assertEqual(report["next"], report["checks"][0]["next"])
+
+    def test_missing_arguments_print_only_usage(self):
+        result = subprocess.run([sys.executable, "-I", "-B", HERE / "explain.py"],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(result.stderr.startswith("usage:"))
 
     def test_agent_roles_do_not_establish_direct_votes(self):
         self.sign(self.first)
@@ -159,6 +183,7 @@ class Explanation(unittest.TestCase):
         report = self.explain()
         self.assertEqual(report["reason"], "shared_owner")
         self.assertEqual([item["reason"] for item in report["checks"]], ["indirect"] * 2)
+        self.assertIn("direct votes", report["next"])
 
     def test_proposal_changed_and_vote_for_another_action(self):
         self.sign(self.first)

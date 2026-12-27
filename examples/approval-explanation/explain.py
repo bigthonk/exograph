@@ -130,6 +130,9 @@ def summarize(rule, checks, owners):
     yes = sum(item["reason"] == "approval" for item in checks)
     no = sum(item["reason"] == "denial" for item in checks)
     if len(owners) != len(set(owners)):
+        if rule == "all" and any(item["reason"] == "indirect" for item in checks):
+            return finding("shared_owner", "The roles share an owner and include an agent.",
+                           "Check for direct votes from two independent people.")
         if rule == "any" and yes:
             return finding("supported", "The roles share an owner. One approval suffices.", CONFIRM)
         return finding("shared_owner", "Two roles resolve to the same owner.",
@@ -145,6 +148,8 @@ def summarize(rule, checks, owners):
     if yes:
         return finding("missing_second_vote", "Both votes are required. Only one can be verified.",
                        "Follow the check for the other vote.")
+    if all(item["reason"] == "missing_write" for item in checks):
+        return dict(INTEGRITY["write_entry"], reason="hold")
     return finding("hold", "The visible votes do not settle this decision.",
                    "Check the unresolved evidence below.")
 
@@ -216,7 +221,10 @@ def explain(args):
         except (ValueError, LookupError, TypeError, AttributeError):
             # A damaged receipt cannot disqualify an independent alternative.
             result = BAD_RECEIPT
-        if "line" in result and principal:
+        # Compare owners of actual votes. Under "all", a known agent assignment
+        # also needs a separate person, even before that person can vote.
+        if result["reason"] in ("approval", "denial") or (
+                record["rule"] == "all" and result["reason"] == "indirect"):
             owners.append(principal["owner"])
         checks.append(result)
     if all(item == UNAVAILABLE for item in checks):
