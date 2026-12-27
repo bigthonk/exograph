@@ -150,14 +150,82 @@ import. A registration cannot tell you which client made it, and a client
 may have kept its former target after a settings change. Review both roots
 with their owner before any recovery. The script copies no notes.
 
+## Preview one write with the vault owner
+
+To check an attempt from `old.new_only`, take the **after** snapshot above
+with `--with-notes` and run the comparison again. Keep the same baseline.
+Use fresh private files outside all roots. For example, if the comparison
+now reports attempt 3 for old root 1 and the intended destination is root 2,
+run the following with both roots still offline.
+
+```sh
+umask 077
+python3 -IB scripts/root-inventory/inventory.py --snapshot --with-notes --vault org \
+  --root "$OLD" --root "$ROOT" --root "$ALIAS" > "$BACKUP/review.json"
+python3 -IB scripts/root-inventory/inventory.py --vault org \
+  --compare "$BACKUP/before.json" "$BACKUP/review.json" --old 1 --current 2
+python3 -IB scripts/root-inventory/inventory.py --vault org \
+  --preview "$BACKUP/review.json" --old 1 --current 2 --attempt 3 \
+  --root "$OLD" --root "$ROOT" --plan "$BACKUP/plan-3.json"
+```
+
+Only opt in if you may read **all derived notes and author records** in
+the selected vault in each supplied root. The new snapshot (version 2)
+adds a digest of these files and logged lines and order. Preview takes
+exactly two live paths, old then current. It matches their directory
+identities to two distinct groups in that snapshot and checks both
+histories and digests again. It can check any one attempt by position,
+even a shared one. It cannot establish when a client switched.
+
+| `state` | What was observed |
+|---|---|
+| `missing` | The old note holds the verified observations and the destination has no match. Only this result creates a plan. |
+| `interrupted` | The old note still has the before checksum and none of the logged lines. A later rollback can look the same. |
+| `present`, `partial` | All or some exact observation lines already appear in destination notes, even without copied logs. |
+| `different_attribution` | A claim matches but the complete line differs, for example by author, date, provenance or citation. |
+| `contradicted` | A supersession or contradiction in either vault points at a selected line ID. This takes precedence even over a copy. |
+| `possible_conflict` | The same destination path holds a different decision absent from the old note. |
+| `incomplete_provenance` | The author, stamp, provenance or evidence is missing or unsupported. |
+| `unknown`, `drift` | A check was inconclusive or the capture no longer matches. Check the media, aliases and histories before taking a fresh snapshot. |
+
+The last two rows return exit 1. Other rows return 0. Invalid arguments,
+a metadata-only snapshot or failure to create a plan return 2. Check for
+`"plan": true` on stdout before looking at a file. Use a new absolute
+filename each time. The script creates it exclusively with mode 0600.
+The plan contains **private note text**, including the original stamps,
+source references and line IDs, write metadata, destination path and its
+observed checksum (`null` for an absent file). Keep it with the private
+snapshot. Review each citation and the destination with the owner. Discard
+the plan and repeat the check if anything changes. There is no apply step.
+This tool never merges roots, writes to a vault or calls a server.
+
+The preview is deliberately narrow.
+
+- It requires the old note's checksum to trace back to the write through
+  unambiguous logged checksums and every line to survive outside frontmatter
+  and code fences. An absent source file, ambiguous retry, mixed relation
+  write or missing destination file with logged history can withhold a plan.
+- It supports canonical observation lines and simple server-written version
+  2 author records. It checks the author ID against the record, a matching
+  stamp and provenance, and a source citation, full code pin or explicit
+  owner-fiat explanation. It neither opens nor verifies citation targets.
+  It omits read sets, credentials and client settings from the plan.
+- It compares literal claims before their attribution. It checks explicit
+  correction pointers by ID across derived notes regardless of title or
+  clock order. An unrelated decision can block review. Paraphrases and
+  unlinked corrections elsewhere can escape detection. A match does not
+  identify a writer or prove that two decisions mean the same thing.
+- The file and link restrictions below apply. Each note or author file is
+  limited to 16 MiB. Memory grows with the selected vault contents.
+
 ## Limits
 
-Only the schema-2 [write log](../../docs/CONTRACT.md#52-write-log) under
+By default only the schema-2 [write log](../../docs/CONTRACT.md#52-write-log) under
 `vaults/<vault>/.exograph/writes/YYYY-MM/<session>.jsonl` is used. Directory
-listings check exact spelling. Note files, indexes, credentials and other
-vaults are never opened for content. Export and log JSON may itself contain
-secrets and note lines. The parser decodes records in memory and uses only
-launch and write metadata. It skips cross-vault read records. It does not
+listings check exact spelling. Only `--with-notes` and `--preview` read
+derived notes and authors. No mode reads indexes, credentials or other
+vaults. Export and log JSON may itself contain secrets and note lines.
+The parser skips cross-vault read records. It does not
 validate the full command, config, log payload or note contents. A session
 ID inconsistent with the log filename makes the history unknown. A log entry can
 precede an interrupted write. Manual edits, lost logs, reads and clock skew
@@ -166,8 +234,8 @@ the notes match or that a store is unused.
 
 Use trusted, stationary local trees and trusted parent directories. Verify
 each chosen root link's destination yourself. Below the root, directory
-and log opens refuse symlinks and device changes. Exports and logs must be
-regular, singly linked files. No nested mounts, bind mounts, concurrent
+and file opens refuse symlinks and device changes. Input files must be
+regular and singly linked. No nested mounts, bind mounts, concurrent
 changes or hostile filesystems. An export or individual log line is limited
 to 16 MiB. Memory grows with distinct attempts and comparisons grow with the
 square of the number of groups.
@@ -184,4 +252,7 @@ use disposable homes. `Inventory.test_upgrade_clients` exercises the
 [upgrade client question](../../eval/launch_upgrade/README.md#what-it-checks)
 with preserved settings that still point at different roots.
 `Inventory.test_stranded_after_switch` checks the same question after new
-writes on both sides with unchanged registrations.
+writes on both sides with unchanged registrations. `Inventory.test_preview_stranded_write`
+checks the upgrade question about losing or doubling a note with an alias,
+an interrupted append, a copy, changed attribution and a later correction.
+It checks both directory trees for changes.
