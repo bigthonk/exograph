@@ -1,10 +1,13 @@
-"""Checks for the memory scale evaluation, including a real two-reader smoke run."""
+"""Checks for the memory scale evaluation, including real two-reader smoke runs."""
 
+import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +25,9 @@ class Scale(unittest.TestCase):
             self.assertEqual(len(list(vault.rglob("*.md"))), 20)
             self.assertEqual(len(list((vault / "sources").glob("*.md"))), 16)
             self.assertIn("parcel000003", (vault / run.note(3)).read_text())
+            toml = (root / "exograph.toml").read_text()
+            self.assertIn("[people.alice]", toml)
+            self.assertIn("[people.bob]", toml)
 
     def test_nearest_rank(self):
         self.assertEqual(run.percentile(list(range(20, 0, -1)), 95), 19)
@@ -29,11 +35,88 @@ class Scale(unittest.TestCase):
         self.assertEqual(run.percentile([1], 95), 1)
 
     def test_summary_preserves_the_slowest_reader_and_largest_peak(self):
-        samples = [dict(ms=ms, rss=rss, read_calls=calls, index_bytes=size)
-                   for ms, rss, calls, size in [(1, 9, 11, 20), (2, 7, 12, 22)]]
+        samples = [dict(ms=ms, rss=rss, read_calls=calls, read_bytes=rbytes, index_bytes=size)
+                   for ms, rss, calls, rbytes, size in [(1, 9, 11, 100, 20), (2, 7, 12, 250, 22)]]
         self.assertEqual(run.summary(samples), dict(
             n=2, p50_ms=1, p95_ms=2, peak_rss_kib=9, index_bytes=22,
-            read_calls=dict(min=11, p50=11, max=12)))
+            read_calls=dict(min=11, p50=11, max=12),
+            read_bytes=dict(min=100, p50=100, max=250)))
+
+    def test_summary_reports_unsupported_counters_as_null_not_zero(self):
+        samples = [
+            dict(ms=1.5, rss=None, read_calls=None, read_bytes=None, index_bytes=20,
+                 unsupported=dict(
+                     peak_rss_kib="/usr/bin/time unavailable",
+                     read_calls="/proc/1/io unavailable",
+                     read_bytes="/proc/1/io unavailable",
+                 )),
+            dict(ms=2.5, rss=100, read_calls=5, read_bytes=50, index_bytes=22),
+        ]
+        row = run.summary(samples)
+        self.assertIsNone(row["peak_rss_kib"])
+        self.assertIsNone(row["read_calls"])
+        self.assertIsNone(row["read_bytes"])
+        self.assertEqual(row["unsupported_counters"], dict(
+            peak_rss_kib="/usr/bin/time unavailable",
+            read_calls="/proc/1/io unavailable",
+            read_bytes="/proc/1/io unavailable",
+        ))
+        self.assertEqual(row["p50_ms"], 1.5)
+        self.assertEqual(row["p95_ms"], 2.5)
+
+    def test_missing_counter_fails_when_required_and_reports_null_when_allowed(self):
+        class FakeClient:
+            def __init__(self):
+                self.proc = type("Proc", (), {"pid": os.getpid(), "kill": lambda self: None})()
+
+            def call(self, tool, args):
+                return True, {"ok": True}, 0.005
+
+        client = FakeClient()
+        missing_bytes = (dict(read_calls=10, read_bytes=None),
+                         dict(read_bytes="rchar missing from /proc/test/io"))
+        with patch.object(run, "probe_proc_io", return_value=missing_bytes), \
+             patch.object(run, "probe_proc_hwm", return_value=(4096, None)):
+            with self.assertRaisesRegex(ValueError, "missing counter read_bytes"):
+                run.call(BINARY, Path("."), client, "search", {}, require_counters=True)
+            _, sample = run.call(BINARY, Path("."), client, "search", {}, require_counters=False)
+            self.assertEqual(sample["read_calls"], 0)
+            self.assertIsNone(sample["read_bytes"])
+            self.assertEqual(sample["rss"], 4096)
+            self.assertEqual(sample["unsupported"], dict(read_bytes="rchar missing from /proc/test/io"))
+
+        with patch.object(run, "probe_proc_io", return_value=(dict(read_calls=10, read_bytes=20), {})), \
+             patch.object(run, "probe_proc_hwm", return_value=(None, "VmHWM missing")):
+            with self.assertRaisesRegex(ValueError, "missing counter peak_rss_kib"):
+                run.call(BINARY, Path("."), client, "search", {}, require_counters=True)
+            _, sample = run.call(BINARY, Path("."), client, "search", {}, require_counters=False)
+            self.assertIsNone(sample["rss"])
+            self.assertEqual(sample["unsupported"], dict(peak_rss_kib="VmHWM missing"))
+
+        with patch.object(run, "probe_gnu_time", return_value=(False, "/usr/bin/time unavailable")):
+            with self.assertRaisesRegex(ValueError, "missing counter peak_rss_kib"):
+                run.one_shot([sys.executable, "-c", "print('{}')"], require_counters=True)
+            body, sample = run.one_shot([sys.executable, "-c", "print('{}')"], require_counters=False)
+            self.assertEqual(body, {})
+            self.assertIsNone(sample["rss"])
+            self.assertIsNone(sample["read_calls"])
+            self.assertIsNone(sample["read_bytes"])
+            self.assertEqual(sample["unsupported"]["peak_rss_kib"], "/usr/bin/time unavailable")
+
+    def test_missing_counter_fails_during_measure(self):
+        missing = (dict(read_calls=None, read_bytes=None),
+                   dict(read_calls="syscr missing", read_bytes="rchar missing"))
+        with patch.object(run, "probe_proc_io", return_value=missing):
+            with self.assertRaisesRegex(ValueError, "missing counter"):
+                run.measure(BINARY.resolve(), 20, 20, 1, start="immediate", require_counters=True)
+            case = run.measure(BINARY.resolve(), 20, 20, 1, start="immediate", require_counters=False)
+            for phase in ("first", "repeat", "append", "changed", "repeat_changed"):
+                row = case["persistent"][phase]
+                self.assertIsNone(row["read_calls"])
+                self.assertIsNone(row["read_bytes"])
+                self.assertEqual(row["unsupported_counters"]["read_calls"], "syscr missing")
+                self.assertEqual(row["unsupported_counters"]["read_bytes"], "rchar missing")
+                self.assertGreater(row["peak_rss_kib"], 0)
 
     def test_stale_search_fails(self):
         loc = dict(vault=run.VAULT, note=run.note(0), checksum="old")
@@ -90,6 +173,80 @@ class Scale(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "metadata|attribution"):
                 run.check_hit(body, *args)
 
+    def test_links_and_read_fail_on_stale_checksum_or_missing_reference(self):
+        note_bytes = b"line1\nline2\n"
+        src_bytes = b"source\n"
+        note_sum = run.checksum(note_bytes)
+        src_sum = run.checksum(src_bytes)
+
+        def make_edge(lid, fsum=note_sum, tsum=src_sum):
+            return {
+                "kind": "relation",
+                "name": "src",
+                "depth": 1,
+                "by": {"actor": "person:alice", "kind": "human"},
+                "from": {"vault": run.VAULT, "note": run.note(0), "checksum": fsum, "line_id": lid},
+                "to": {"vault": run.VAULT, "note": run.source_note(0), "checksum": tsum},
+            }
+
+        good_links = {
+            "more": False,
+            "vaults": [run.VAULT],
+            "edges": [make_edge("aaaaaaaaaaaa"), make_edge("bbbbbbbbbbbb")],
+        }
+        run.check_links(good_links, run.note(0), note_bytes, run.source_note(0), src_bytes,
+                        ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        with self.assertRaisesRegex(ValueError, "expected 2 outgoing references"):
+            run.check_links(dict(good_links, edges=[make_edge("aaaaaaaaaaaa")]),
+                            run.note(0), note_bytes, run.source_note(0), src_bytes,
+                            ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        with self.assertRaisesRegex(ValueError, "source location or checksum"):
+            run.check_links(dict(good_links, edges=[make_edge("aaaaaaaaaaaa", fsum="sha256:" + "0" * 64),
+                                                    make_edge("bbbbbbbbbbbb")]),
+                            run.note(0), note_bytes, run.source_note(0), src_bytes,
+                            ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        with self.assertRaisesRegex(ValueError, "incomplete links"):
+            run.check_links(dict(good_links, more=True),
+                            run.note(0), note_bytes, run.source_note(0), src_bytes,
+                            ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+
+        good_read = {
+            "truncated": False,
+            "loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum},
+            "text": note_bytes.decode(),
+            "lines": [
+                {"loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum, "line_id": "aaaaaaaaaaaa"}},
+                {"loc": {"vault": run.VAULT, "note": run.note(0), "checksum": note_sum, "line_id": "bbbbbbbbbbbb"}},
+            ],
+        }
+        run.check_read(good_read, run.note(0), note_bytes, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        with self.assertRaisesRegex(ValueError, "wrong read location or checksum"):
+            bad = copy.deepcopy(good_read)
+            bad["loc"]["checksum"] = "sha256:" + "0" * 64
+            run.check_read(bad, run.note(0), note_bytes, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        with self.assertRaisesRegex(ValueError, "incomplete read"):
+            run.check_read(dict(good_read, truncated=True), run.note(0), note_bytes,
+                           ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+
+    def test_status_distinguishes_missing_data_from_negative_result(self):
+        good = {
+            "server": {"role": "reader", "vaults": [run.VAULT], "write_vaults": [run.VAULT]},
+            "vault": {
+                "notes": 20, "lines": 17, "defects": 0, "rejected_authors": 0,
+                "skipped": {"oversize": 0, "unreadable": 0},
+            },
+        }
+        run.check_status(good, 20, 17)
+        for field in ("unreadable", "oversize"):
+            bad = copy.deepcopy(good)
+            bad["vault"]["skipped"][field] = 1
+            with self.assertRaisesRegex(ValueError, "missing/skipped data"):
+                run.check_status(bad, 20, 17)
+        bad_role = copy.deepcopy(good)
+        bad_role["server"]["role"] = "indexer"
+        with self.assertRaisesRegex(ValueError, "unexpected server role"):
+            run.check_status(bad_role, 20, 17)
+
     def test_writer_cannot_confirm_its_own_wrong_line(self):
         line = ("- [fact] receipt000000 issued #stated (by:alice@12345678 2026-12-01) "
                 "src:[[Dispatch 0]] @m2 (2026-12-01)")
@@ -105,6 +262,9 @@ class Scale(unittest.TestCase):
 
         check(line, 2)
         check(line.replace("2026-12-01", "2026-12-02", 1), 2)
+        with self.assertRaisesRegex(ValueError, "inactive writer"):
+            run.check_append({}, run.note(0), before, before, "receipt000000", "Dispatch 0",
+                             {"2026-12-01"})
         with self.assertRaisesRegex(ValueError, "wrong append author"):
             check(line, 2, "person:bob")
         for wrong, number in [(line, 1), (line.replace("issued", "cancelled"), 2),
@@ -115,49 +275,211 @@ class Scale(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "wrong append"):
                 check(wrong, number)
 
-    def test_fallback_after_damaged_initial_index_or_rebuild_fails(self):
-        sync = run.sync
+    def test_inactive_writer_fails(self):
+        real_call = run.call
 
-        def damage(binary, root, count, lines):
-            sample = sync(binary, root, count, lines)
-            if lines == damage_at:
-                (root / "index/rattle-v1/vault/index").write_bytes(b"truncated")
-            return sample
+        def noop_append(binary, root, client, tool, args, **kwargs):
+            if tool == "note_append":
+                return dict(
+                    vault=args["vault"],
+                    note=args["note"],
+                    checksum=args["expected_checksum"],
+                    write_id="123456789abc.1",
+                    author=dict(actor="person:alice", id="12345678"),
+                    written=[dict(line=11, line_id="aaaaaaaaaaaa")],
+                    text=[],
+                ), dict(ms=1.0, rss=4096, read_calls=1, read_bytes=1)
+            return real_call(binary, root, client, tool, args, **kwargs)
 
-        for damage_at in (16, 17):  # Initial sync, then the first rebuild.
-            with self.subTest(lines=damage_at), patch.object(run, "sync", damage):
-                with self.assertRaisesRegex(ValueError, "stored index"):
-                    run.measure(BINARY.resolve(), 20, 20, 1)
+        with patch.object(run, "call", noop_append), \
+             self.assertRaisesRegex(ValueError, "inactive writer"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
-    def test_collateral_edit_fails(self):
-        call = run.call
+    def test_stale_reader_fails_on_search_links_or_rebuild_mismatch(self):
+        real_search = run.search
+        real_links = run.links
 
-        def edit(binary, root, client, tool, args):
-            result = call(binary, root, client, tool, args)
+        # 1) One reader returns stale search hits after append.
+        seen_changed = 0
+
+        def stale_search(binary, root, client, token, **kwargs):
+            nonlocal seen_changed
+            body, sample = real_search(binary, root, client, token, **kwargs)
+            if token.startswith("receipt") and client is not None:
+                seen_changed += 1
+                if seen_changed == 2:
+                    stale = copy.deepcopy(body)
+                    stale["hits"][0]["loc"]["checksum"] = "sha256:" + "0" * 64
+                    return stale, sample
+            return body, sample
+
+        with patch.object(run, "search", stale_search), \
+             self.assertRaisesRegex(ValueError, "checksum"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # 2) One reader returns stale links (missing the appended reference).
+        seen_links = 0
+
+        def stale_links(binary, root, client, path, **kwargs):
+            nonlocal seen_links
+            body, sample = real_links(binary, root, client, path, **kwargs)
+            if client is not None:
+                seen_links += 1
+                if seen_links == 2:
+                    stale = copy.deepcopy(body)
+                    stale["edges"] = stale["edges"][:1]
+                    return stale, sample
+            return body, sample
+
+        with patch.object(run, "links", stale_links), \
+             self.assertRaisesRegex(ValueError, "expected 2 outgoing references"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # 3) Both readers agree with each other on links, but disagree with clean rebuild.
+        def altered_rebuild_links(binary, root, client, path, **kwargs):
+            body, sample = real_links(binary, root, client, path, **kwargs)
+            if client is None:
+                changed = copy.deepcopy(body)
+                changed["edges"][1]["text"] = changed["edges"][1]["text"] + " "
+                return changed, sample
+            return body, sample
+
+        with patch.object(run, "links", altered_rebuild_links), \
+             self.assertRaisesRegex(ValueError, "disagreed with clean rebuild on references"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+        # 4) Both readers agree with each other on read, but disagree with clean rebuild.
+        real_read = run.read_note
+
+        def altered_rebuild_read(binary, root, client, path, **kwargs):
+            body, sample = real_read(binary, root, client, path, **kwargs)
+            if client is None:
+                changed = copy.deepcopy(body)
+                changed["loc"]["checksum"] = "sha256:" + "0" * 64
+                return changed, sample
+            return body, sample
+
+        with patch.object(run, "read_note", altered_rebuild_read), \
+             self.assertRaisesRegex(ValueError, "disagreed with clean rebuild on note read/checksum"):
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
+
+    def test_collateral_edit_fails_and_no_private_stamp_is_parsed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run.seed(root, 20, 20)
+            # No index/ directory exists at all; other_notes must not touch private stamp files.
+            self.assertFalse((root / "index").exists())
+            before = run.other_notes(root, run.note(0), 20)
+            self.assertEqual(len(before), 19)
+
+        real_call = run.call
+
+        def edit(binary, root, client, tool, args, **kwargs):
+            result = real_call(binary, root, client, tool, args, **kwargs)
             if tool == "note_append":
                 other = root / "vaults" / run.VAULT / run.note(15)
                 other.write_text(other.read_text().replace("arrived", "cancelled"))
             return result
 
         with patch.object(run, "call", edit), self.assertRaisesRegex(ValueError, "another note"):
-            run.measure(BINARY.resolve(), 20, 20, 1)
+            run.measure(BINARY.resolve(), 20, 20, 1, start="immediate")
 
-    def test_smoke(self):
+    def test_access_boundaries_isolate_private_vault_and_outsider(self):
+        with run.isolated_home(), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run.seed(root, 20, 20)
+            run.sync(BINARY.resolve(), root, 20, 16)
+            run.check_access_boundary(BINARY.resolve(), root, run.note(0), "parcel000000")
+
+            bob_vault = root / "vaults/person/bob"
+            (bob_vault / "sources").mkdir(parents=True)
+            (bob_vault / "notes").mkdir()
+            (bob_vault / "sources/log.md").write_text(
+                "---\ntitle: Bob Dispatch\ntype: source\n---\n# Bob Dispatch\n\n"
+                "m1 Bob: Private note opened.\n"
+            )
+            (bob_vault / "notes/private.md").write_text(
+                "---\ntitle: Bob Private\ntype: log\nauthor: bob\n---\n# Bob Private\n\n"
+                "## Observations\n\n- [fact] secretbobtoken999 #stated (by:bob 2026-12-01) "
+                "src:[[Bob Dispatch]] @m1 (2026-12-01)\n"
+            )
+            run.sync(BINARY.resolve(), root, 22, 17)
+            # Alice must never see Bob's private vault token.
+            alice_res, _ = run.search(BINARY.resolve(), root, None, "secretbobtoken999")
+            self.assertEqual(alice_res["hits"], [])
+            self.assertNotIn("person/bob", alice_res["vaults"])
+            # Bob CAN see his own private note, proving the negative result for Alice is
+            # an access boundary rather than missing data, while dispatch stays hidden.
+            bob_res, _ = run.search(BINARY.resolve(), root, None, "secretbobtoken999",
+                                    caller=run.OUTSIDER)
+            self.assertEqual(len(bob_res["hits"]), 1)
+            self.assertEqual(bob_res["hits"][0]["loc"]["vault"], "person/bob")
+            bob_dispatch, _ = run.search(BINARY.resolve(), root, None, "parcel000000",
+                                         caller=run.OUTSIDER)
+            self.assertEqual(bob_dispatch["hits"], [])
+            self.assertNotIn(run.VAULT, bob_dispatch["vaults"])
+
+    def test_start_timing_checks_settled_and_immediate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run.seed(root, 20, 20)
+            run.check_start_timing(root, "immediate")
+            with self.assertRaisesRegex(ValueError, "expected settled vault files"):
+                run.check_start_timing(root, "settled")
+            now = int(time.time())
+            with patch.object(run, "vault_time_bounds", return_value=(now - 10, now - 10)):
+                run.check_start_timing(root, "settled")
+                with self.assertRaisesRegex(ValueError, "already settled before immediate"):
+                    run.check_start_timing(root, "immediate")
+
+    def test_isolated_home_restores_environment(self):
+        orig_home = os.environ.get("HOME")
+        os.environ["EXOGRAPH_ROOT"] = "/should/not/leak"
+        try:
+            with run.isolated_home() as temp_home:
+                self.assertEqual(os.environ.get("HOME"), str(temp_home))
+                self.assertNotIn("EXOGRAPH_ROOT", os.environ)
+                self.assertTrue(temp_home.is_dir())
+            self.assertEqual(os.environ.get("HOME"), orig_home)
+            self.assertEqual(os.environ.get("EXOGRAPH_ROOT"), "/should/not/leak")
+        finally:
+            os.environ.pop("EXOGRAPH_ROOT", None)
+
+    def test_smoke_settled_and_immediate(self):
         result = subprocess.check_output([sys.executable, str(Path(run.__file__)),
                                           "--binary", str(BINARY), "--revision", "smoke"])
-        case, = json.loads(result)["cases"]
-        self.assertEqual(case["notes"], 20)
-        for mode in ("persistent", "fresh"):
-            for phase in ("first", "repeat", "changed", "repeat_changed", "append", "rebuild"):
-                row = case[mode][phase]
-                self.assertEqual(row["n"], 1 if phase in ("append", "rebuild") else 2)
-                self.assertGreater(row["peak_rss_kib"], 0)
-                self.assertGreater(row["index_bytes"], 0)
-                self.assertGreaterEqual(row["p95_ms"], row["p50_ms"])
-        self.assertIn("read_calls", case["persistent"]["changed"])
+        report = json.loads(result)
+        self.assertEqual(report["schema_version"], run.SCHEMA_VERSION)
+        self.assertEqual(report["starts"], ["settled", "immediate"])
+        self.assertTrue(report["counter_support"]["proc_io"]["supported"])
+        self.assertEqual([c["start"] for c in report["cases"]], ["settled", "immediate"])
+        by_start = {c["start"]: c for c in report["cases"]}
+        for start_name, case in by_start.items():
+            self.assertEqual(case["notes"], 20)
+            for mode in ("persistent", "fresh"):
+                for phase in ("first", "repeat", "changed", "repeat_changed", "append", "rebuild"):
+                    row = case[mode][phase]
+                    self.assertEqual(row["n"], 1 if phase in ("append", "rebuild") else 2)
+                    self.assertGreater(row["peak_rss_kib"], 0)
+                    self.assertGreater(row["index_bytes"], 0)
+                    self.assertGreaterEqual(row["p95_ms"], row["p50_ms"])
+                    if mode == "persistent" and phase != "rebuild":
+                        self.assertIsInstance(row["read_calls"], dict)
+                        self.assertIsInstance(row["read_bytes"], dict)
+                        self.assertNotIn("unsupported_counters", row)
+                    else:
+                        self.assertIsNone(row["read_calls"])
+                        self.assertIsNone(row["read_bytes"])
+                        self.assertIn("read_calls", row["unsupported_counters"])
+                        self.assertIn("read_bytes", row["unsupported_counters"])
+        # Settled persistent refresh after append should issue fewer read calls than immediate.
+        self.assertLess(
+            by_start["settled"]["persistent"]["changed"]["read_calls"]["max"],
+            by_start["immediate"]["persistent"]["changed"]["read_calls"]["min"],
+        )
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
+    if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
         BINARY = Path(sys.argv.pop(1))
     unittest.main()
