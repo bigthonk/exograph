@@ -73,11 +73,14 @@ def inspect(client, key, today):
     obs, _ = watch.read_line(client, key, notes)
     require(sum(row["loc"]["line_id"] == ident for row in notes[path]["lines"]) == 1)
     sources, replacements = [], []
+    disputed = False
     for edge in watch.relations(client, key):
         if edge["name"] == "src" and edge["from"] == obs["loc"]:
             sources.append(edge["to"])
         if "line_id" in edge["to"] and key_of(edge["to"]) == key:
-            require(edge["to"] == obs["loc"] and edge["name"] != "contradicts")
+            require(edge["to"] == obs["loc"])
+            if edge["name"] == "contradicts":
+                disputed = True
             if edge["name"] == "supersedes":
                 replacements.append(edge["from"])
     require(sorted(replacements, key=key_of)
@@ -95,7 +98,7 @@ def inspect(client, key, today):
         return obs, sources, "expired"
     require(all(x["resolved"] for x in obs["sources"] + obs["pointers"]))
     require(all(x["drift"] == "none" for x in obs["anchors"]))
-    return obs, sources, None
+    return obs, sources, "disputed" if disputed else None
 
 
 def check_leaf(client, leaf, vaults, today):
@@ -106,7 +109,7 @@ def check_leaf(client, leaf, vaults, today):
     if key[0] not in vaults:
         return unknown
     try:
-        obs, sources, inactive = inspect(client, key, today)
+        obs, sources, issue = inspect(client, key, today)
         require(len(obs["sources"]) == len(sources) == 1)
         source = sources[0]
         require(source["vault"] == key[0] and source["note"].startswith("sources/"))
@@ -115,9 +118,9 @@ def check_leaf(client, leaf, vaults, today):
         require(not was_cut(body) and body["loc"] == dict(source, lines=[1, 1]))
     except (Stop, KeyError, TypeError, ValueError, IndexError):
         return unknown
-    reason = inactive or leaf["result"]
-    return dict(leaf, source=source, provenance=obs["provenance"],
-                status="qualifies" if reason == "met" else "fails", reason=reason)
+    reason = issue or leaf["result"]
+    status = {"met": "qualifies", "disputed": "unknown"}.get(reason, "fails")
+    return dict(leaf, source=source, provenance=obs["provenance"], status=status, reason=reason)
 
 
 def check_group(client, group, vaults, today):
@@ -143,8 +146,8 @@ def evaluate(client, key, groups, extra_vaults):
     visible = set(watch.readable_vaults(client))
     require(key[0] in visible)
     vaults = visible.intersection({key[0], *extra_vaults})
-    obs, _, inactive = inspect(client, key, today)
-    require(obs["category"] == "decision" and not inactive)
+    obs, _, issue = inspect(client, key, today)
+    require(obs["category"] == "decision" and not issue)
     results = [check_group(client, group, vaults, today) for group in groups]
     require(visible == set(watch.readable_vaults(client)))
     qualifying = [group["id"] for group in results if group["status"] == "qualifies"]

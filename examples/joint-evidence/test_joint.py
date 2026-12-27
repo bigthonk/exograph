@@ -1,5 +1,7 @@
-"""Replay the release question and synthetic variants with real, fresh readers."""
+"""Replay the release question and synthetic variants with fresh readers."""
+from datetime import date
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import joint
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -110,6 +115,19 @@ class JointEvidence(Reader):
         example = (HERE / "README.md").read_text().split("```json\n")[1].split("```")[0]
         self.assertEqual(self.read(raw=example)["qualifying"], ["normal"])
 
+    def test_each_prerequisite_can_block_the_route_alone(self):
+        self.sync()
+        for index, leaf in enumerate(self.primary["all_of"]):
+            for change, expected in ((dict(leaf, result="unmet"), "fails"),
+                                     (dict(role=leaf["role"], ref=None), "unknown")):
+                with self.subTest(role=leaf["role"], expected=expected):
+                    leaves = self.primary["all_of"].copy()
+                    leaves[index] = change
+                    report = self.read(group("normal", *leaves))
+                    self.assertEqual(report["qualifying"], [])
+                    self.assertEqual(report["status"], expected)
+                    self.assertEqual(report["groups"][0]["requirements"][index]["status"], expected)
+
     def test_three_required_retraction_alternative_and_rebuild(self):
         backup = group("separate review",
                        self.evidence("retest", "Run", "New rc3 test passed."),
@@ -191,17 +209,29 @@ class JointEvidence(Reader):
         self.line("issue", "Review", "contradiction",
                   "Capacity disputed [[Lab report#^" + self.capacity["ref"][-12:] + "]]")
         self.sync()
-        self.assertEqual(self.read(self.primary)["status"], "unknown")
+        report = self.read(self.primary)
+        self.assertEqual(report["status"], "unknown")
+        disputed = report["groups"][0]["requirements"][1]
+        self.assertEqual(disputed["status"], "unknown")
+        self.assertEqual(disputed["reason"], "disputed")
+        self.assertEqual(disputed["ref"], self.capacity["ref"])
+        self.assertEqual(disputed["source_id"], self.capacity["source_id"])
+        self.write("org", "sources/lab.md", "# Lab\n\nm1 Changed.\n")
+        self.sync()
+        self.assertEqual(self.read(self.primary)["groups"][0]["requirements"][1],
+                         {"role": "capacity", "status": "unknown", "reason": "unavailable"})
         self.line("cancel", "Cancel", "supersedes",
                   "No more rc3 [[Release#^" + self.decision[-12:] + "]]")
         self.sync()
         self.assertEqual(self.read(group("other", self.tests))["groups"], [])
 
     def test_effective_dates_and_future_replacement(self):
-        past = self.line("past", "Old", "status", "@effective[2025,2026) Pass src:[[CI]]")
-        future = self.line("future", "Plan", "status", "@effective:2099 Pass src:[[CI]]")
+        year = date.today().year
+        past = self.line("past", "Old", "status",
+                         f"@effective[{year - 2},{year - 1}) Pass src:[[CI]]")
+        future = self.line("future", "Plan", "status", f"@effective:{year + 2} Pass src:[[CI]]")
         self.line("plan", "Plan change", "supersedes",
-                  "@effective:2099 New plan [[Lab report#^" + self.capacity["ref"][-12:] + "]]")
+                  f"@effective:{year + 2} New plan [[Lab report#^{self.capacity['ref'][-12:]}]]")
         self.sync()
         report = self.read(group("old", dict(self.tests, ref=past)),
                            group("planned", dict(self.tests, ref=future)),
@@ -210,10 +240,21 @@ class JointEvidence(Reader):
                          ["expired", "not_yet_valid", "unavailable"])
         self.assertEqual(report["status"], "unknown")
 
+    def test_invalid_decision_never_starts_a_reader(self):
+        data = json.dumps({"decision": "not-a-ref", "any_of": [self.primary]}).encode()
+        args = ["joint.py", "--root", str(self.root), "--as", "person:tomas",
+                "--decision", "not-a-ref"]
+        stdin = io.TextIOWrapper(io.BytesIO(data))
+        with (patch.object(sys, "argv", args), patch.object(sys, "stdin", stdin),
+              patch.object(sys, "stdout", io.StringIO()), patch.object(joint, "Client") as client):
+            self.assertEqual(joint.main(), 2)
+            client.assert_not_called()
+
     def test_malformed_empty_duplicate_nested_and_wrong_scope(self):
         self.sync()
         for groups in ([], [group("none")], [self.primary, self.primary],
                        [group("nested", self.primary)], [group("large", *([self.tests] * 65))],
+                       [group("bad", dict(self.tests, role=" tests"))],
                        [group("bad", dict(self.tests, result="maybe"))]):
             self.assertEqual(self.read(*groups), {"status": "unknown", "groups": [], "qualifying": []})
         duplicate = '{"any_of":[],"decision":"%s","any_of":[%s]}' % (

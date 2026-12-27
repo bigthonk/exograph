@@ -106,16 +106,19 @@ reference gives `unknown` with reason `unrecorded`.
 
 A visible unmet, expired, future or superseded observation fails its slot.
 Repeating an origin label, source checksum or source document within a
-group of positive results fails that group with `shared_origin`. An incoming
-contradiction or pending replacement needs review. Inspect replacements
-and renew the record explicitly. A missing or inactive decision, malformed
-record or failed session yields no groups.
+group of positive results fails that group with `shared_origin`. An otherwise
+current observation with an incoming contradiction is `unknown` with reason
+`disputed`. Its reference and source ID remain visible only after the source
+check passes. A pending replacement gives `unavailable`. Review changes and
+renew the record explicitly. A missing, disputed or inactive decision, a
+malformed record or a failed session yields no groups.
 
 ## Limits
 
 - The [watch](../decision-watch/) and [decision record](../decision-record/)
   clients use only `status`, detailed `read` and `links` here. Sync after edits.
-  Checks use today's local date and the indexed links. There is no atomic
+  Checks use today's local date and the indexed links. A line without a
+  server-reported validity interval cannot qualify. There is no atomic
   snapshot. Recheck on a stable root after changes. The reader checks the
   source revision using its first line's location and full file checksum.
 - A person chooses the roles, origins and results. This cannot authenticate
@@ -124,7 +127,8 @@ record or failed session yields no groups.
   even if it records multiple events. Follow normal approval procedures.
 - Input is limited to 64 KiB, 16 unique groups and 64 total conditions.
   Only these two levels of grouping are supported. No empty groups,
-  recursive rules or duplicate keys. Labels are 1–128 printable characters.
+  recursive rules or duplicate keys. Labels are 1–128 printable characters
+  with no leading or trailing whitespace.
   The client allows 2,000 lines per observation note, eight pages of 100
   relations per line and 120 seconds per session. Incomplete reads, skipped
   files, ambiguous lines and budget limits can prevent an answer.
