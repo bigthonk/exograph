@@ -107,7 +107,11 @@ def consumers(files):
                 continue
             if name in sources:
                 raise ValueError(f"source shared across packages: {ascii(name)}")
-            sources[name] = manifests[manifest], package, name == script
+            relative = posixpath.relpath(name, package or ".")
+            entry = name in explicit or re.fullmatch(
+                r"src/(?:lib|main)\.rs|(?:src/bin|tests|examples|benches)/[^/]+(?:/main)?\.rs",
+                relative)
+            sources[name] = manifests[manifest], package, name == script, bool(entry)
     return sources
 
 
@@ -125,7 +129,7 @@ TOKEN = re.compile(
     r"""'(?:\\.|[^'\\\n])'|"""
     r'(?P<embed>\binclude(?:_str|_bytes)?)\s*!\s*[\[({]|'
     rf'(?:#\s*\[\s*path\s*=\s*(?P<attr>{string_pattern("attr_hash")})\s*\]'
-    r'\s*(?:pub(?:\([^)]*\))?\s+)?)?\bmod\s+(?:r#)?(?P<module>\w+)\s*;|'
+    r'\s*(?:pub(?:\([^)]*\))?\s+)?)?\bmod\s+(?:r#)?(?P<module>\w+)\s*[;{]|[{}]|'
     rf'\bPath::new\s*\(\s*(?P<directory>{string_pattern("dir_hash")})'
     r'\s*\)\s*\.\s*read_dir\s*\(\s*\)|'
     r'(?:\.|\bRead::)\s*read(?:_to_string)?\s*\(|'  # Buffer methods.
@@ -146,13 +150,16 @@ def literal(token):
 
 
 def argument(code, start):
-    expr = re.sub(rf'^(?:\s|{COMMENT})*', '', code[start:], count=1, flags=re.S)
+    def skip(text):
+        return re.sub(rf'^(?:\s|{COMMENT})*', '', text, count=1, flags=re.S)
+
+    expr = skip(code[start:])
     prefix = MANIFEST.match(expr)
     path = LITERAL.match(expr, prefix.end() if prefix else 0)
     if not path:
         raise ValueError("computed path")
     value = literal(path[0])
-    tail = expr[path.end():]
+    tail = skip(expr[path.end():])
     if prefix:
         if not value.startswith("/") or not re.match(r"\s*,?\s*\)", tail):
             raise ValueError("unsupported concat!")
@@ -163,16 +170,11 @@ def argument(code, start):
     return value, bool(prefix)
 
 
-def dependencies(token, source, package, build, module_dir):
+def dependencies(token, source, package, build):
     if token["embed"]:
         path, manifest = argument(token.string, token.end())
         kind = "code" if token["embed"] == "include" else "file"
         yield package if manifest else posixpath.dirname(source), path, kind
-    elif build and token["module"]:
-        if token["attr"]:
-            yield posixpath.dirname(source), literal(token["attr"]), "code"
-        else:
-            yield module_dir, token["module"], "module"
     elif build and token["directory"]:
         yield package, literal(token["directory"]), "tree"
     elif build and token["call"]:
@@ -233,9 +235,27 @@ def expand(files, source, base, path, kind):
 
 def scan(text, context, errors):
     source, _, package, build, module_dir = context
+    # In foo.rs, plain submodules live under foo/ but #[path] starts beside
+    # foo.rs. Inside an inline module both start in the module's directory.
+    scopes = [(module_dir, posixpath.dirname(source))]
     for token in TOKEN.finditer(text):
         try:
-            yield from dependencies(token, source, package, build, module_dir)
+            if token["module"] and module_dir is not None:
+                base, attr_base = scopes[-1]
+                path, kind = token["module"], "module"
+                if token["attr"]:
+                    base, path, kind = attr_base, literal(token["attr"]), "code"
+                if token[0].endswith("{"):
+                    directory = local(base, path)
+                    scopes.append((directory, directory))
+                else:
+                    yield base, path, kind
+            else:
+                if token[0] == "{" or (token["embed"] and token[0].endswith("{")):
+                    scopes.append(scopes[-1])
+                elif token[0] == "}" and len(scopes) > 1:
+                    scopes.pop()
+                yield from dependencies(token, source, package, build)
         except ValueError as error:
             errors.append(f"{ascii(source)}: {error}")
 
@@ -255,19 +275,28 @@ def audit(files):
 
     code = dict(read_blobs(files, sources))
     pending = deque()
-    for source, (job, package, build) in sources.items():
+    for source, (job, package, build, entry) in sources.items():
         check(source, job, posixpath.join(package, "Cargo.toml"))
-        pending.append((source, job, package, build, posixpath.dirname(source)))
+        if entry:
+            pending.append((source, job, package, build, posixpath.dirname(source)))
 
     # One file can be both a library module and part of a build script. Keep
     # its package and role when following source edges, even across crates.
     seen = set()
-    while pending:
-        context = pending.popleft()
+    while pending or sources:
+        if pending:
+            context = pending.popleft()
+        else:
+            # Keep checking embeds in unlinked files, but don't invent a
+            # module directory for a data fixture such as sample.rs.
+            source, (job, package, build, _) = sources.popitem()
+            context = source, job, package, build, None
         if context in seen:
             continue
         seen.add(context)
         source, job, package, build, _ = context
+        if source in sources and sources[source][:2] == (job, package):
+            del sources[source]
         if source not in code:
             code.update(read_blobs(files, [source]))
         for base, path, kind in scan(code[source], context, errors):
@@ -280,6 +309,8 @@ def audit(files):
             for name in names:
                 check(name, job, source)
                 if kind in ("code", "module"):
+                    # rustc looks for mod declarations next to an include!
+                    # fragment or #[path] file, even when its caller is elsewhere.
                     child = local(base, path) if kind == "module" else posixpath.dirname(name)
                     pending.append((name, job, package, build, child))
     for name, route, job, source in sorted(gaps):

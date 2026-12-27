@@ -224,6 +224,58 @@ cargo::rerun-if-changed=README.md");
         self.commit()
         self.audit(0)
 
+    def test_library_path_module_and_its_children(self):
+        self.write("src/lib.rs", '#[path = "../share/blob.rs"] mod blob;')
+        self.write("share/blob.rs", '''
+            mod inner;
+            const COPY: &str = include_str!("../README.md" /* copy */);
+        ''')
+        self.write("share/inner.rs", 'const MORE: &[u8] = include_bytes!("../site/input");')
+        self.write("site/input", "example")
+        self.commit()
+        report = self.audit(1)
+        for name in ("README.md", "share/blob.rs", "share/inner.rs", "site/input"):
+            self.assertIn(name, report)
+        self.git("rm", "-q", "share/inner.rs")
+        self.commit()
+        self.assertIn("inner", self.audit(2))
+
+    def test_library_module_on_reduced_route(self):
+        self.write("src/lib.rs", "mod parent;")
+        self.write("src/parent.rs", '#[path = "../site/example.rs"] pub mod example;')
+        self.write("site/example.rs", "")
+        self.commit()
+        report = self.audit(1)
+        self.assertIn("site/example.rs", report)
+        self.assertIn("src/parent.rs", report)
+
+    def test_included_fragment_resolves_modules_next_to_fragment(self):
+        self.write("build.rs", 'include!("tools/paste.rs"); fn main() { helper::watch(); }')
+        self.write("tools/paste.rs", "mod helper;")
+        self.write("helper.rs", 'pub fn watch() { println!("cargo:rerun-if-changed=README.md"); }')
+        self.write("tools/helper.rs", "pub fn watch() {}")
+        self.commit()
+        self.audit(0)
+        self.write("tools/helper.rs", 'pub fn watch() { let _ = std::fs::read("README.md"); }')
+        self.commit()
+        self.assertIn("tools/helper.rs", self.audit(1))
+
+    def test_inline_module_changes_helper_directory(self):
+        self.write("build.rs", "mod outer { mod inner; }\nmod sibling;\nfn main() {}")
+        self.write("inner.rs", "")
+        self.write("sibling.rs", "")
+        self.write("outer/inner.rs", 'fn watch() { let _ = std::fs::read("README.md"); }')
+        self.commit()
+        self.assertIn("outer/inner.rs", self.audit(1))
+
+    def test_directory_variable_needs_manual_inspection(self):
+        self.write("build.rs", '''fn main() {
+            let p = std::path::Path::new("site");
+            let _ = p.read_dir();
+        }''')
+        self.commit()
+        self.assertIn("computed path", self.audit(2))
+
     def test_custom_script_uses_package_not_script_directory(self):
         package = "docs/audits/harness/2026-12-p1-props"
         self.write(f"{package}/Cargo.toml", '[package]\nname = "props"\nbuild = "tools/gen.rs"')
