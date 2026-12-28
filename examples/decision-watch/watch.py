@@ -2,7 +2,7 @@
 """Watch a few decision lines with local, one-shot MCP reads. See README.md."""
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import hashlib
 import json
@@ -26,7 +26,7 @@ TRANSFER_KIND = "exograph-decision-watch-definition"
 TRANSFER_KEYS = frozenset({"version", "kind", "principal", "vault", "note", "line_id"})
 EXCLUDED_FIELDS = ("acknowledgements", "local_id", "machine_paths", "note_bodies", "secrets")
 OK_STATUSES = frozenset({"added", "removed", "ok", "empty", "acknowledged",
-                         "preview", "exported", "imported", "unchanged"})
+                         "preview", "bound", "exported", "imported", "unchanged"})
 WATCH_ID = re.compile(r"[0-9a-f]{16}")
 REFERENCE = re.compile(r"(org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*):(.+\.md)#\^([a-f0-9]{12})")
 POINTER = re.compile(r"\[\[([^\[\]|]+?)#\^([a-f0-9]{12})\s*(?:\|[^\[\]]*)?\]\]")
@@ -48,7 +48,12 @@ def unique_object(pairs):
 
 
 def valid_principal(value):
-    return (isinstance(value, str) and 0 < len(value.encode()) <= 256
+    # Match the local server's non-empty, single-line organisation.
+    return isinstance(value, str) and bool(value.strip()) and "\n" not in value
+
+
+def portable_principal(value):
+    return (valid_principal(value) and len(value.encode()) <= 256
             and "\ufffd" not in value and value == value.strip()
             and not any(ch in value for ch in ("/", "\\", ":"))
             and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in value))
@@ -81,7 +86,7 @@ def validate_definition(data):
     require(type(data["version"]) is int and data["version"] == TRANSFER_VERSION)
     require(data["kind"] == TRANSFER_KIND)
     principal, vault, note, ident = data["principal"], data["vault"], data["note"], data["line_id"]
-    require(valid_principal(principal)
+    require(portable_principal(principal)
             and isinstance(vault, str) and isinstance(note, str) and isinstance(ident, str)
             and valid_note_path(note))
     require(parse(ref((vault, note, ident))) == (vault, note, ident))
@@ -191,46 +196,20 @@ def write_transfer(path_arg, definition, state_dir):
     dir_fd = open_no_symlink_dir(parent)
     try:
         require(not inside_dir(dir_fd, state_info))
-        stage = f".watch-export-{secrets.token_hex(8)}"
-        os.mkdir(stage, 0o700, dir_fd=dir_fd)
-        stage_fd = None
-        stage_info = None
-        stage_validated = False
-        created_def = False
-        fd = None
+        # Linux keeps the inode anonymous until linkat publishes it. There is
+        # no temporary name to replace or clean up, even on a failed write.
+        fd = os.open(".", os.O_TMPFILE | os.O_WRONLY, 0o600, dir_fd=dir_fd)
         try:
-            stage_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
-            stage_info = os.fstat(stage_fd)
-            require(stage_info.st_uid == os.getuid() and not stage_info.st_mode & 0o077)
-            stage_validated = True
-            fd = os.open("def", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
-                         0o600, dir_fd=stage_fd)
-            created_def = True
-            with os.fdopen(fd, "wb") as f:
-                fd = None
-                f.write(payload)
-                f.flush()
-                os.fsync(f.fileno())
-            os.link("def", name, src_dir_fd=stage_fd, dst_dir_fd=dir_fd)
+            require(os.write(fd, payload) == len(payload))
+            os.fsync(fd)
+            os.link(f"/proc/self/fd/{fd}", name, dst_dir_fd=dir_fd, follow_symlinks=True)
         finally:
-            if fd is not None:
+            # Once link succeeds the caller owns a complete, synced file.
+            with suppress(OSError):
                 os.close(fd)
-            if stage_fd is not None:
-                if created_def:
-                    try:
-                        os.unlink("def", dir_fd=stage_fd)
-                    except FileNotFoundError:
-                        pass
-                os.close(stage_fd)
-            if stage_validated:
-                try:
-                    cur = os.lstat(stage, dir_fd=dir_fd)
-                    if (cur.st_dev, cur.st_ino) == (stage_info.st_dev, stage_info.st_ino):
-                        os.rmdir(stage, dir_fd=dir_fd)
-                except OSError:
-                    pass
     finally:
-        os.close(dir_fd)
+        with suppress(OSError):
+            os.close(dir_fd)
 
 
 def server_status(client):
@@ -543,6 +522,23 @@ def run(args, state):
         return {"status": "empty", "watches": []}
 
     with record.Client(args.binary, str(root), chain, name="decision-watch") as client:
+        if args.command == "bind":
+            entry = watches[args.id]
+            require(isinstance(entry, dict) and entry.keys() == {"ref", "seen"})
+            principal, _ = server_scope(client)
+            candidate = dict(entry, principal=principal)
+            poll(client, args.id, candidate, profile=profile)
+            others = {i: w for i, w in watches.items() if i != args.id}
+            existing_id, _ = find_watch(others, principal, entry["ref"])
+            require(existing_id is None)
+            token = digest(["bind", profile, args.id, candidate])
+            if args.approve is None:
+                return {"status": "preview", "id": args.id, "ref": entry["ref"],
+                        "principal": principal, "digest": token}
+            if args.approve != token:
+                return {"status": "stale"}
+            entry["principal"] = principal
+            return {"status": "bound", "id": args.id}
         if args.command == "add":
             require(all(isinstance(v, dict) for v in state.values()))
             principal, _ = server_scope(client)
@@ -597,6 +593,9 @@ def main():
     sub.add_parser("remove").add_argument("id")
     sub.add_parser("poll")
     sub.add_parser("ack").add_argument("token")
+    bind = sub.add_parser("bind")
+    bind.add_argument("id")
+    bind.add_argument("--approve")
     exp = sub.add_parser("export")
     exp.add_argument("id")
     exp.add_argument("--out")

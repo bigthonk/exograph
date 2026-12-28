@@ -85,6 +85,31 @@ watch_dest() {
 }
 ```
 
+### Keep acknowledgements from an older client
+
+Older watches saved only the reference and the list of changes you had seen.
+They have no record of the organisation. On **each** client with an older
+watch, use its local ID from `poll` (which reports `unavailable` until binding).
+For example, on the source run the first command, review its output, then
+substitute the returned digest in the second command.
+
+```sh
+watch_source bind WATCH_ID
+watch_source bind WATCH_ID --approve DIGEST
+watch_source poll
+```
+
+Use `watch_dest` with its own ID and digest on the other computer. Check that
+the preview's `principal` and `ref` match the original organisation and decision.
+If you cannot confirm that, stop. A matching line in a different organisation
+cannot establish where the old watch came from. Both commands check live access
+and that the recorded changes are still present. Approval binds this profile,
+ID, reference, saved acknowledgements and organisation. It adds only the
+organisation, preserving the ID and all prior acknowledgements. It cannot
+rebind an existing organisation or acknowledge a pending change.
+
+### Preview and transfer one definition
+
 1. On the source client, preview the watch definition using its local `id` (from
    `add`, `poll` or `ack`):
 
@@ -106,7 +131,10 @@ watch_dest() {
    The file holds only `version`, `kind`, `principal` (the root's organisation),
    `vault`, `note` and `line_id`. Export refuses to overwrite an existing file,
    follow symlinks (including parent directory symlinks) or write inside
-   `~/.exograph-decision-watch/`.
+   `~/.exograph-decision-watch/`. Export writes and syncs an unnamed file
+   before linking it to the chosen name. This needs Linux with `/proc/self/fd`
+   and a destination filesystem that supports `O_TMPFILE` and hard links.
+   If unavailable, choose a local filesystem that supports them.
 3. Copy that file to the destination machine and preview the merge under the
    destination root and caller:
 
@@ -153,13 +181,13 @@ watch_dest() {
   missing vault access, missing notes or lines, skipped files, offline servers,
   watch limits and damaged or unbound local entries. Older local entries created
   without a `principal` field fail closed as `unavailable` on `poll`, `ack`,
-  `export` and matching `add`/`import` until removed with `remove ID` (an
-  unrelated legacy watch for a different reference does not block recovering a
-  removed watch). Never treat `unavailable` or `scope_mismatch` as a negative
+  `export` and matching `add`/`import` until you bind them as described above.
+  Never treat `unavailable` or `scope_mismatch` as a negative
   result (`quiet` or `unchanged`). Within an organisation, a revoked vault and a
   missing line both return `unavailable` with no cached note or vault names
   leaked (malformed watch IDs in local state are omitted from `poll` errors).
-- `stale` (nonzero exit) means `--approve` does not match the definition digest.
+- `stale` (nonzero exit) on approval means the definition or proposed binding
+  differs from what you approved.
   On `import`, `--approve` pins the canonical definition (not whether the watch
   is currently present locally) so repeating the same command stays idempotent;
   if another process removes an existing watch after a `keep` preview, applying
@@ -173,9 +201,13 @@ watch_dest() {
   rather than a persisted one-time nonce: source tokens from another client are
   rejected, and `ack` always re-reads the live graph twice, but a process with
   direct access to the destination root and `watches.json` could recompute the
-  token locally (the same OS-user trust boundary as `--as`). Transfer validation
-  rejects path separators and `:` in `principal` and `note` so machine paths
-  cannot be packaged as portable identifiers. Scope matching relies on
+  token locally (the same OS-user trust boundary as `--as`). An unchanged
+  import leaves an earlier destination token valid for the same live snapshot
+  and acknowledgement state. Poll again to review what is current.
+- Transfers reject `/`, `\` and `:` in `principal`. You can still watch locally
+  in an organisation such as `Harbor: Europe`. A portable note path uses `/`
+  between components. It cannot begin with `/`, contain `\` or `:`, or include
+  an empty, `.` or `..` component. Scope matching relies on
   `status.server.principal` plus vault, note path and line ID, so two unrelated
   roots configured with the exact same organisation, vault name, note path and
   identical line text cannot be told apart by the definition alone. Although
@@ -219,7 +251,7 @@ prose, or alert just because a date has arrived.
   response cap. Exceeding a budget, a cut answer, skipped files reported by
   status (even unrelated ones), or a missing dependency can prevent an answer.
 - State is local to the OS user in `~/.exograph-decision-watch/watches.json`.
-  The locked file holds watch IDs, references and fingerprints of acknowledged
+  The locked file holds watch IDs, organisations, references and fingerprints of acknowledged
   links, with no excerpts, credentials or poll history. It is limited to 32
   watches and 512 KiB across all roots and identities. The key includes the
   canonical root path, device, inode and complete caller chain. Moving a root

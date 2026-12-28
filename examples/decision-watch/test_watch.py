@@ -298,6 +298,138 @@ class Replay(unittest.TestCase):
         self.run_cli("add", "team/harbor:lost.md#^" + line_id(row), code=1)
         self.assertEqual(before, self.state.read_bytes())
 
+    def test_bind_legacy_watches_preserves_divergent_acknowledgements(self):
+        self.append(self.note, "- [supersedes]" + self.late.rstrip())
+        _, root_b, env_b, state_b = self.make_client()
+        dest = dict(root=root_b, env=env_b)
+        source_id, dest_id = "0123456789abcdef", "abcdef0123456789"
+        # Write the original two-field entries directly, including the fingerprints
+        # a returning reader saved before and after the late correction.
+        initial = watch.digest(["watch", REFUNDS, None])
+        replacement = REFUNDS.split("#")[0] + "#^" + line_id("- [supersedes]" + self.late.rstrip())
+        corrected = watch.digest(["replacement", replacement, REFUNDS])
+
+        def legacy(root, state, ident, seen):
+            info = root.stat()
+            profile = watch.digest([str(root.resolve()), info.st_dev, info.st_ino, ["person:alice"]])
+            state.parent.mkdir(mode=0o700)
+            entry = {"ref": REFUNDS, "seen": sorted(seen)}
+            state.write_text(json.dumps({profile: {ident: entry}}))
+            return entry
+
+        old = legacy(self.root, self.state, source_id, [initial])
+        new = legacy(root_b, state_b, dest_id, [initial, corrected])
+        for ident, state, entry, kwargs in ((source_id, self.state, old, {}),
+                                            (dest_id, state_b, new, dest)):
+            before = state.read_bytes()
+            self.assertEqual(self.poll(code=1, **kwargs), {"id": ident, "status": "unavailable"})
+            preview = self.run_cli("bind", ident, **kwargs)
+            self.assertEqual(preview, {"status": "preview", "id": ident, "ref": REFUNDS,
+                                       "principal": "harbor-works", "digest": preview["digest"]})
+            self.assertEqual(self.run_cli("bind", ident, "--approve", "bad", code=1, **kwargs),
+                             {"status": "stale"})
+            self.assertEqual(state.read_bytes(), before)
+            result = self.run_cli("bind", ident, "--approve", preview["digest"], **kwargs)
+            self.assertEqual(result["status"], "bound")
+            self.assertNotIn("ack", result)
+            watches, = json.loads(state.read_bytes()).values()
+            self.assertEqual(watches, {ident: dict(entry, principal="harbor-works")})
+            self.assertEqual(self.run_cli("bind", ident, code=1, **kwargs), {"status": "unavailable"})
+
+        self.assertEqual(self.poll()["status"], "changed")
+        transfer = self.home / "refunds.json"
+        token = self.run_cli("export", source_id)["digest"]
+        self.run_cli("export", source_id, "--out", transfer, "--approve", token)
+        before = state_b.read_bytes()
+        for _ in range(2):
+            result = self.run_cli("import", transfer, "--approve", token, **dest)
+            self.assertEqual((result["status"], result["id"]), ("unchanged", dest_id))
+            self.assertEqual(state_b.read_bytes(), before)
+        self.assertEqual(self.poll(**dest)["status"], "quiet")
+
+    def test_bind_requires_live_scope_and_review_of_the_exact_entry(self):
+        ident = self.run_cli("add", REFUNDS)["id"]
+        data = json.loads(self.state.read_bytes())
+        watches, = data.values()
+        del watches[ident]["principal"]
+        self.state.write_text(json.dumps(data))
+        token = self.run_cli("bind", ident)["digest"]
+        before = self.state.read_bytes()
+        config = self.root / "exograph.toml"
+        original = config.read_text()
+        config.write_text(original.replace('["harbor"]', '[]'))
+        for extra in ((), ("--approve", token)):
+            self.assertEqual(self.run_cli("bind", ident, *extra, code=1), {"status": "unavailable"})
+        config.write_text(original.replace('"harbor-works"', '"other-works"'))
+        self.assertEqual(self.run_cli("bind", ident, "--approve", token, code=1), {"status": "stale"})
+        self.assertEqual(self.state.read_bytes(), before)
+        config.write_text(original)
+        watches[ident]["seen"] = [watch.digest(["watch", REFUNDS, None])]
+        self.state.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("bind", ident, "--approve", token, code=1), {"status": "stale"})
+        other = "0123456789abcdef"
+        watches[other] = dict(watches[ident], principal="harbor-works")
+        self.state.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("bind", ident, code=1), {"status": "unavailable"})
+        self.assertEqual(json.loads(self.state.read_bytes()), data)
+        del watches[other]
+        watches[ident]["seen"] = ["missing"]
+        self.state.write_text(json.dumps(data))
+        self.assertEqual(self.run_cli("bind", ident, code=1), {"status": "unavailable"})
+        self.assertEqual(json.loads(self.state.read_bytes()), data)
+
+    def test_local_organisation_is_not_a_transfer_identifier(self):
+        _, root, env, _ = self.make_client(organisation="Harbor: Europe")
+        dest = dict(root=root, env=env)
+        ident = self.run_cli("add", REFUNDS, **dest)["id"]
+        item = self.poll(**dest)
+        self.assertEqual(self.run_cli("ack", item["ack"], **dest)["status"], "acknowledged")
+        self.assertEqual(self.poll(**dest)["status"], "quiet")
+        self.assertEqual(self.run_cli("export", ident, code=1, **dest), {"status": "unavailable"})
+
+    def test_export_preserves_empty_directory(self):
+        ident = self.start(REFUNDS)
+        preview = self.run_cli("export", ident)
+        dest = self.home / "out"
+        dest.mkdir()
+        output = dest / "refunds.json"
+        victim = self.home / "empty"
+        victim.mkdir(mode=0o700)
+        inode = victim.stat().st_ino
+        real_mkdir = os.mkdir
+
+        def replace_stage(name, mode=0o777, *, dir_fd=None):
+            real_mkdir(name, mode, dir_fd=dir_fd)
+            os.rmdir(name, dir_fd=dir_fd)
+            victim.rename(dest / name)
+
+        with patch.object(watch.os, "mkdir", side_effect=replace_stage):
+            watch.write_transfer(str(output), preview["definition"], self.state.parent)
+        self.assertEqual(victim.stat().st_ino, inode)
+        self.assertEqual(list(victim.iterdir()), [])
+        self.assertEqual(json.loads(output.read_text()), preview["definition"])
+
+    def test_export_reports_success_even_if_unlink_is_forbidden(self):
+        ident = self.start(REFUNDS)
+        preview = self.run_cli("export", ident)
+        dest = self.home / "out"
+        dest.mkdir()
+        output = dest / "refunds.json"
+        args = Mock(root=self.root, actor="person:alice", owners=[], binary=BINARY,
+                    command="export", id=ident, out=str(output), approve=preview["digest"])
+        with patch.dict(os.environ, self.env), watch.local_state() as state:
+            with patch.object(watch.os, "unlink", side_effect=PermissionError):
+                result = watch.run(args, state)
+        self.assertEqual(result["status"], "exported")
+        self.assertEqual(list(dest.iterdir()), [output])
+        self.assertEqual(json.loads(output.read_text()), preview["definition"])
+
+        # An unsupported filesystem cannot leave a partial export.
+        with patch.object(watch.os, "link", side_effect=OSError):
+            with self.assertRaises(OSError):
+                watch.write_transfer(str(dest / "other.json"), preview["definition"], self.state.parent)
+        self.assertEqual(list(dest.iterdir()), [output])
+
     def test_transfer_export_import_twice_and_poll_after_correction(self):
         source_id = self.start(REFUNDS)
         source_state = self.state.read_bytes()
@@ -724,54 +856,35 @@ class Replay(unittest.TestCase):
         self.assertEqual(race_path2.read_text(), "concurrently created")
         self.assertEqual([p.name for p in race_dir2.iterdir()], ["refunds.watch.json"])
 
-        # Replacing the staging directory name during fsync cannot publish an unrelated file
-        # or delete that replacement during cleanup (publication uses the pinned 0700 stage_fd).
+        # Only the final name may appear. Unrelated files and directories
+        # created during the sync must survive publication unchanged.
         stage_dir = self.home / "stage-drop"
         stage_dir.mkdir()
         stage_out = stage_dir / "refunds.watch.json"
+        sibling = stage_dir / ".watch-export-sibling"
+        directories = [stage_dir / f".watch-export-{mode}" for mode in (0o700, 0o755)]
 
-        def swap_stage_name(fd):
+        def add_siblings(fd):
             real_fsync(fd)
-            entries = [p for p in stage_dir.iterdir() if p.name.startswith(".watch-export-")]
-            self.assertEqual(len(entries), 1)
-            original_stage = entries[0]
-            shutil.move(str(original_stage), str(self.home / "moved-stage"))
-            original_stage.write_text("unrelated file at stage name")
+            self.assertEqual(os.fstat(fd).st_nlink, 0)
+            self.assertEqual(list(stage_dir.iterdir()), [])
+            sibling.write_text("unrelated file")
+            for folder, mode in zip(directories, (0o700, 0o755)):
+                folder.mkdir(mode=mode)
+                (folder / "def").write_text("unrelated def")
 
-        with patch.object(watch.os, "fsync", side_effect=swap_stage_name):
+        with patch.object(watch.os, "fsync", side_effect=add_siblings):
             watch.write_transfer(str(stage_out), valid, self.state.parent)
         self.assertEqual(json.loads(stage_out.read_text()), valid)
-        unrelated = [p for p in stage_dir.iterdir() if p.name.startswith(".watch-export-")]
-        self.assertEqual(len(unrelated), 1)
-        self.assertEqual(unrelated[0].read_text(), "unrelated file at stage name")
-        self.assertEqual(list((self.home / "moved-stage").iterdir()), [])
+        self.assertCountEqual(stage_dir.iterdir(), [stage_out, sibling, *directories])
+        self.assertEqual(sibling.read_text(), "unrelated file")
+        for folder in directories:
+            self.assertEqual((folder / "def").read_text(), "unrelated def")
 
-        # Replacing the staging dir between mkdir and open with a pre-existing 0700 dir holding
-        # an unrelated `def` file or a 0755 dir failing validation never unlinks `def` or its dir.
-        real_mkdir = os.mkdir
-        for idx, (mode, exc_type) in enumerate(((0o700, FileExistsError), (0o755, watch.record.Stop))):
-            pre_dir = self.home / f"pre-stage-{idx}"
-            pre_dir.mkdir()
-            pre_out = pre_dir / "refunds.watch.json"
-            holder = self.home / f"victim-{idx}"
-            holder.mkdir(mode=mode)
-            victim_def = holder / "def"
-            victim_def.write_text("unrelated def")
-            os.chmod(holder, mode)
-            created_names = []
-
-            def intercept_mkdir(name, m=0o777, *, dir_fd=None):
-                real_mkdir(name, m, dir_fd=dir_fd)
-                created_names.append(name)
-                os.rmdir(pre_dir / name)
-                shutil.move(str(holder), str(pre_dir / name))
-
-            with self.subTest(mode=oct(mode)), patch.object(watch.os, "mkdir", side_effect=intercept_mkdir):
-                with self.assertRaises(exc_type):
-                    watch.write_transfer(str(pre_out), valid, self.state.parent)
-            self.assertFalse(pre_out.exists())
-            restored = pre_dir / created_names[0] / "def"
-            self.assertEqual(restored.read_text(), "unrelated def")
+        with patch.object(watch.os, "write", return_value=1):
+            with self.assertRaises(watch.record.Stop):
+                watch.write_transfer(str(stage_dir / "short"), valid, self.state.parent)
+        self.assertCountEqual(stage_dir.iterdir(), [stage_out, sibling, *directories])
 
         transfer = self.home / "valid.watch.json"
         self.run_cli("export", source_id, "--out", transfer, "--approve", digest)
@@ -795,6 +908,15 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.run_cli("import", exact_file, root=root_b, env=env_b)["status"], "preview")
         over_valid = base_valid + " " * (watch.MAX_TRANSFER + 1 - len(base_valid.encode()))
         self.assertEqual(len(over_valid.encode()), watch.MAX_TRANSFER + 1)
+
+        self.assertEqual(watch.validate_definition(valid), valid)
+        for note in ("../outside.md", "/outside.md", "a//b.md", "a/./b.md",
+                     "a/../b.md", "a\\b.md", "C:/example/private.md"):
+            with self.subTest(note=note), self.assertRaises(watch.record.Stop):
+                watch.validate_definition(dict(valid, note=note))
+        for principal in ("a/b", "a\\b", "Harbor: Europe"):
+            with self.subTest(principal=principal), self.assertRaises(watch.record.Stop):
+                watch.validate_definition(dict(valid, principal=principal))
 
         bad_payloads = [
             json.dumps({**valid, "seen": []}),
