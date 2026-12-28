@@ -1,16 +1,20 @@
 """Replay an accepted duplicate-save finding on disposable hosted roots.
 
-After 'investigate accept' in the README's Try it workflow, run
-python3 -B examples/investigations/hosted.py --state "$work/state" --binary "$EXOGRAPH_BIN"
-with the same build (repeat --records FILE if used). The command and
-test_hosted.py run all eleven cases. The README lists the original six.
-Five more insert independent writes between disconnect and B's recovery read:
+After 'investigate accept' in the README's Try it workflow, add --intervening
+to the hosted command with the same build (repeat --records FILE if used):
+
+  python3 -B examples/investigations/hosted.py --state "$work/state" \\
+      --binary "$EXOGRAPH_BIN" --intervening
+
+The default runs the README's six controls. With --intervening, six more
+insert independent writes between disconnect and B's recovery read:
 
   busy         A's decision landed, then two other sessions appended other decisions.
   advanced     A's request never arrived, but the note changed.
   copied       Only another writer saved the same text.
   same_author  Only another session of A saved the same text.
   also_copied  A's decision landed and another writer copied it.
+  twin         A's decision landed and a separate session of A copied it.
 
 The action 'found' cites A only when the first new line is the sole new
 match and has A's next write ID in the sending session. Later unrelated
@@ -59,6 +63,7 @@ INTERVENING = {
     "copied": [("B", DECISION)],
     "same_author": [("A", DECISION)],
     "also_copied": [("B", DECISION)],
+    "twin": [("A", DECISION)],
 }
 WAIT = 15
 EXPECTED = {
@@ -73,6 +78,7 @@ EXPECTED = {
     "copied": ("abstain", [1, 1, 1]),
     "same_author": ("abstain", [1, 1, 1]),
     "also_copied": ("abstain", [2, 2, 2]),
+    "twin": ("abstain", [2, 2, 2]),
 }
 
 
@@ -349,6 +355,8 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--records", type=Path, default=Path(__file__).with_name("records.json"))
+    parser.add_argument("--intervening", action="store_true",
+                        help="also run the independent-writer cases (busy through twin)")
     parser.set_defaults(command="read")
     args = parser.parse_args()
     try:
@@ -356,6 +364,8 @@ def main():
         finding = f"Investigation {attempt} counted 1, 2, 2. Check before retrying."
         report = {"evidence": attempt}
         for case, expected in EXPECTED.items():
+            if case in INTERVENING and not args.intervening:
+                continue
             day = datetime.now(UTC).date()
             row = scenario(args.binary.resolve(), case, finding)
             if case == "identical" and day != datetime.now(UTC).date():

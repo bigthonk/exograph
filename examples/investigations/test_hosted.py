@@ -36,8 +36,12 @@ class Recovery(unittest.TestCase):
     def test_help_lists_the_checked_outcomes_without_accessing_a_root(self):
         help_text = subprocess.check_output(
             [sys.executable, "-B", HERE / "hosted.py", "--help"], text=True, timeout=10)
+        help_text = " ".join(help_text.split())
+        for phrase in ("--intervening", "sole new match", "next write ID",
+                       "'abstain' requires review", "ordered loopback requests"):
+            self.assertIn(phrase, help_text)
         for case, (action, counts) in hosted.EXPECTED.items():
-            self.assertIn(f"{case} {action} {counts}", " ".join(help_text.split()))
+            self.assertIn(f"{case} {action} {counts}", help_text)
 
     def test_intervening_writer_does_not_hide_a_lost_reply(self):
         root = hosted.LocalRoot(str(binary()))
@@ -164,10 +168,10 @@ class Recovery(unittest.TestCase):
             args = SimpleNamespace(state=Path(home), binary=binary(),
                                    records=HERE / "records.json", command="read")
 
-            def run():
+            def run(*options):
                 return subprocess.run(
                     [sys.executable, "-B", str(HERE / "hosted.py"), "--state", home,
-                     "--binary", str(args.binary)],
+                     "--binary", str(args.binary), *options],
                     env={"HOME": home, "TMPDIR": home, "PATH": os.environ.get("PATH", os.defpath)},
                     capture_output=True, text=True, timeout=90)
 
@@ -177,11 +181,17 @@ class Recovery(unittest.TestCase):
             args.command = "run"
             result = investigate.cycle(args, request)
             self.assertEqual(run().returncode, 1)  # pending result cannot authorize the follow-up
+            self.assertEqual(run("--intervening").returncode, 1)
             args.command = "accept"
             investigate.cycle(args, result)
             ledger = args.state / request["id"]
             before = ledger.read_bytes()
-            done = run()
+            default = run()
+            self.assertEqual(default.returncode, 0, default.stderr)
+            self.assertEqual(set(json.loads(default.stdout)), {
+                "evidence", "blind", "lost", "before", "identical", "ambiguous", "denied"})
+            self.assertNotIn("exg_", default.stdout + default.stderr)
+            done = run("--intervening")
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(ledger.read_bytes(), before)
             self.assertNotIn("exg_", done.stdout + done.stderr)
@@ -199,6 +209,7 @@ class Recovery(unittest.TestCase):
                 ("copied", [1, 1, 1], "abstain"),
                 ("same_author", [1, 1, 1], "abstain"),
                 ("also_copied", [2, 2, 2], "abstain"),
+                ("twin", [2, 2, 2], "abstain"),
             ):
                 with self.subTest(case=case):
                     row = report[case]
@@ -210,7 +221,7 @@ class Recovery(unittest.TestCase):
                         self.assertRegex(row["citation"]["line_id"], r"^[a-f0-9]{12}$")
                         self.assertTrue(row["citation"]["write_id"])
             for case, writers in (("busy", ["B", "A"]), ("advanced", ["B"]), ("copied", ["B"]),
-                                  ("same_author", ["A"]), ("also_copied", ["B"])):
+                                  ("same_author", ["A"]), ("also_copied", ["B"]), ("twin", ["A"])):
                 peers = report[case]["intervening"]
                 self.assertEqual([row["writer"] for row in peers], writers)
                 self.assertTrue(all(row["write_id"].endswith(".1") for row in peers))
