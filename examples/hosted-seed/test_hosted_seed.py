@@ -17,12 +17,14 @@ import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 import apply
 import demo
 import manifest
 import plan
 import run
+import verify
 from demo import FIXTURE, REVIEW, TEAM, VARIABLE, call
 
 BINARY = plan.BINARY
@@ -795,6 +797,359 @@ class Applying(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertNotIn("wrote", said)
 
+    def verify(self, receiver="agent:builder-one", token=None, data=None, digest=None, importer="person:dana"):
+        path = os.path.join(self.folder, "approved.json")
+        with open(path, "wb") as f:
+            f.write(data or self.data)
+        return call(verify.main, path, "--digest", digest or manifest.digest(data or self.data),
+                    "--url", self.shared.url, "--token", "env:" + VARIABLE, "--receiver", receiver,
+                    "--importer", importer, token=token or self.shared.reader)
+
+    def test_receiver_after_import_and_correction(self):
+        self.shared.stop()
+        with open(os.path.join(self.shared.root, "exograph.toml"), "a") as f:
+            f.write('\n[people.lee]\nteams = []\n')
+        restricted = self.shared.issue("person:lee")
+        self.shared.start()
+        self.assertEqual(self.apply()[0], 0)
+        before = self.truth()
+        code, said = self.verify()
+        self.assertEqual(code, 0, said)
+        self.assertIn("6 retained, 0 changed, 0 unverified", said)
+        hidden = self.verify("person:lee", restricted)
+        self.assertEqual(hidden[0], 1)
+        self.assertIn("0 retained, 0 changed, 6 unverified", hidden[1])
+        self.assertEqual(before, self.truth())
+
+        session = self.shared.session()
+        ok, body = session.ask("read", vault=TEAM, note="decisions/queue.md", verbosity="detailed")
+        self.assertTrue(ok)
+        ident = body["lines"][0]["loc"]["line_id"]
+        ok, answer = session.ask("note_append", vault=TEAM, note="reviews/change.md", title="Correction", observations=[
+            {"category": "supersedes", "text": "Tamarind [[Release queue#^%s]]" % ident,
+             "provenance": "stated", "unsourced": "a test"}])
+        self.assertTrue(ok and "unresolved" not in answer, answer)
+        before = self.truth()
+        code, changed = self.verify()
+        self.assertEqual(code, 1, changed)
+        self.assertIn("2.1 changed", changed)
+        self.assertIn("5 retained, 1 changed, 0 unverified", changed)
+        self.assertEqual(hidden, self.verify("person:lee", restricted))
+        self.assertEqual(before, self.truth())
+        self.shared.stop()
+        shutil.rmtree(os.path.join(self.shared.root, "index"))
+        self.shared.start()
+        self.assertEqual((code, changed), self.verify())
+        for secret in (*CANARIES, self.shared.reader, restricted, self.shared.token, ident, "change.md",
+                       "decisions/", "sources/", "Two workers", "de7cc313f939"):
+            self.assertNotIn(secret, said + hidden[1] + changed)
+
+    def test_receiver_needs_approval_and_distinct_authenticated_identities(self):
+        self.assertEqual(self.apply()[0], 0)
+        with patch.object(verify.Client, "initialize", side_effect=AssertionError):
+            self.assertEqual(self.verify(digest=manifest.digest(b"another approval"))[0], 2)
+            self.assertEqual(self.verify(receiver="person:dana")[0], 2)
+        for options in ({"token": self.shared.token}, {"importer": "agent:reviewer"}):
+            code, said = self.verify(**options)
+            self.assertEqual(code, 1)
+            self.assertIn("6 unverified", said)
+
+    def test_objection_through_links_and_repeated_mentions(self):
+        value = self.value(text="From [[decisions/region.md]] to [[decisions/region.md]]")
+        data = manifest.spell(value)
+        self.assertEqual(self.apply(value)[0], 0)
+        self.assertEqual(self.verify(data=data)[0], 0)
+        session = self.shared.session()
+        note = value["notes"][0]["note"]
+        ok, body = session.ask("read", vault=TEAM, note=note, verbosity="detailed")
+        self.assertTrue(ok)
+        ident = body["lines"][0]["loc"]["line_id"]
+        ok, answer = session.ask("note_append", vault=TEAM, note="reviews/objection.md", title="Objection", observations=[
+            {"category": "contradiction", "text": "Disagree [[%s#^%s]]" % (note, ident),
+             "provenance": "stated", "unsourced": "a test"}])
+        self.assertTrue(ok and "unresolved" not in answer, answer)
+        code, said = self.verify(data=data)
+        self.assertEqual(code, 1)
+        self.assertIn("1.1 changed (review)", said)
+        self.assertNotIn("Disagree", said)
+
+    def test_missing_dependencies_and_changed_words(self):
+        self.assertEqual(self.apply()[0], 0)
+        note = "decisions/queue.md"
+        text = self.shared.text(note)
+        self.shared.put(note, text.replace("Two workers", "Three workers"))
+        code, said = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("2.1 changed", said)
+        self.assertIn("5 retained, 1 changed, 0 unverified", said)
+        os.remove(os.path.join(self.shared.vault, note))
+        code, said = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("1.2 unverified", said)  # the link to the missing queue note
+        self.assertIn("1 retained, 0 changed, 5 unverified", said)
+        self.shared.put(note, text)
+        os.remove(os.path.join(self.shared.vault, REVIEW))
+        code, said = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("2.3 retained", said)    # the one line without a citation
+        self.assertIn("1 retained, 0 changed, 5 unverified", said)
+        self.assertNotIn(REVIEW, said)
+
+    def test_incomplete_read_back_only_uses_the_receiver_and_never_resends(self):
+        self.assertEqual(self.apply()[0], 0)
+        before = self.truth()
+        real = verify.Client.tool
+
+        def faulty(client, tool, args):
+            self.assertTrue(client.token == self.shared.reader)
+            self.assertIn(tool, ("status", "read", "links"))
+            if tool == "status":
+                body = real(client, tool, args)
+                body["server"]["write_vaults"] = []
+                if fault == "skipped":
+                    body["vault"]["skipped"]["oversize"] = 1
+                return body
+            self.assertEqual(args["vault"], TEAM)
+            if tool == "links" and fault == "links":
+                if "cursor" in args:
+                    raise verify.Failure("transport", "timeout", "Tamarind")
+                return {"edges": [], "more": True, "cursor": "next"}
+            if tool == "read" and "verbosity" in args:
+                args = dict(args, max_lines=12)
+                if "lines" in args and fault == "page":
+                    return {"cut": True}
+            body = real(client, tool, args)
+            if tool == "links" and fault == "duplicate":
+                body["edges"] *= 2
+            if tool == "read" and args["note"] == REVIEW and fault == "source":
+                body["loc"]["vault"] = "person/dana"
+            return body
+
+        with patch.object(verify.Client, "tool", faulty):
+            for fault, unknown in (("none", 0), ("duplicate", 0), ("page", 6), ("links", 6), ("skipped", 6), ("source", 5)):
+                code, said = self.verify()
+                self.assertEqual(code, int(unknown > 0), said)
+                self.assertIn("%s unverified" % unknown, said)
+                self.assertNotIn("Tamarind", said)
+        self.assertEqual(before, self.truth())
+
+    def test_receiver_checks_code_at_the_approved_commit(self):
+        self.shared.stop()
+        repo = os.path.join(self.folder, "code")
+        os.mkdir(repo)
+        env = {"HOME": self.folder, "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", repo, *args],
+                                  env=env, check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q", "-b", "main")
+        for name in ("kept", "moved"):
+            with open(os.path.join(repo, name), "w") as f:
+                f.write("one\n")
+        git("add", "-A")
+        git("commit", "-qm", "first")
+        commit = git("rev-parse", "HEAD")
+        with open(os.path.join(repo, "moved"), "w") as f:
+            f.write("two\n")
+        git("commit", "-qam", "second")
+        with open(os.path.join(self.shared.root, "exograph.toml"), "a") as f:
+            f.write('\n[[repo]]\nurl = "file://%s"\nid = "example.test/acme/queue"\n' % repo)
+        subprocess.run([BINARY, "sync", "--root", self.shared.root], env=env, check=True, capture_output=True)
+        self.shared.start()
+        value = self.value(3)
+        note = value["notes"][0]
+        for line, path in zip(note["lines"], ("queue/kept", "queue/moved", "other/kept")):
+            line["text"] = "See code://example.test/acme/%s@%s" % (path, commit)
+            line["key"] = manifest.key(value["to"], note["note"], line)
+        self.assertEqual(self.apply(value)[0], 0)
+        code, said = self.verify(data=manifest.spell(value))
+        self.assertEqual(code, 1)
+        self.assertIn("1.1 retained", said)
+        self.assertIn("1.2 changed (code)", said)
+        self.assertIn("1.3 unverified (code)", said)
+        self.assertNotIn(commit, said)
+
+
+class Bound(Private):
+    def setUp(self):
+        super().setUp()
+        self.shared = demo.Shared(BINARY, self.folder)
+        self.addCleanup(self.shared.stop)
+        self.selection = os.path.join(FIXTURE, "settled.toml")
+        self.read = ("--root", self.home, "--as", "person:alex", "--binary", BINARY)
+
+    def approve(self):
+        self.record = os.path.join(self.folder, "private-%d.json" % self.count)
+        code, said, data = self.plan(self.selection, "--bind", self.record)
+        self.assertEqual(code, 0, said)
+        self.out = os.path.join(self.folder, "manifest-%d.json" % self.count)
+        self.assertEqual(os.stat(self.record).st_mode & 0o777, 0o600)
+        with open(self.record, "rb") as f:
+            self.digest = manifest.digest(f.read())
+        self.assertIn(self.digest, said)
+        return data
+
+    def send(self, approval=None, url=None):
+        return call(apply.main, self.out, "--bind", self.record, "--selection", self.selection, *self.read,
+                    "--url", url or self.shared.url, "--token", "env:" + VARIABLE, "--approve", approval or self.digest,
+                    token=self.shared.token)
+
+    def correction(self, category="supersedes", words="A private correction"):
+        self.put("personal/review.md", "# Review\n\n- [%s] %s [[Queue notes#^86e6638ededa]] %s %s\n"
+                 % (category, words, STAMP, SAID))
+
+    def stopped(self, reason, expected=1):
+        with patch.object(apply, "Client", side_effect=AssertionError("contacted the destination")):
+            code, said = self.send()
+        self.assertEqual(code, expected, said)
+        self.assertIn(reason, said)
+        self.assertIn("approv", said)
+        self.assertNotIn("A private correction", said)
+        self.assertNotIn("personal/review", said)
+
+    def test_cross_note_correction_before_any_hosted_write(self):
+        with open(os.path.join(FIXTURE, "manifest.json"), "rb") as f:
+            self.assertEqual(self.approve(), f.read())
+        self.correction()
+        self.stopped("86e6638ededa")
+        self.assertIsNone(self.shared.text("decisions/storage.md"))
+        self.assertIsNone(self.shared.text("decisions/queue.md"))
+
+    def test_large_headers_are_read_in_parts_and_still_screened(self):
+        header = "---\n" + ("# " + "x" * 2000 + "\n") * 300 + "type: %s\n---\n"
+        path = "projects/own.md"
+        self.selection = os.path.join(self.folder, "large.toml")
+        with open(self.selection, "w", encoding="utf-8") as f:
+            f.write(HEAD % ("[]", "", path))
+        for kind in ("note", "chat"):
+            self.put(path, header % kind + "# Own\n\n- [fact] Fine %s %s\n" % (STAMP, SAID))
+            if kind == "note":
+                self.approve()
+            else:
+                self.stopped("a chat")
+
+    def test_both_plans_only_screen_names_the_caller_can_read(self):
+        self.put("personal/hidden.md", "# Project Cedar\n")
+        self.put("notes.md", "# Notes\n\n- [fact] Project Cedar starts Monday %s %s\n" % (STAMP, SAID), "agent/helper")
+        selection = (HEAD % ("[]", "", "notes.md")).replace("person/alex", "agent/helper")
+        for options in ((), ("--bind", os.path.join(self.folder, "private.json"))):
+            code, said, _ = self.plan(selection, *options, who=("--as", "agent:helper"))
+            self.assertEqual(code, 0, said)
+
+    def test_failed_binding_does_not_leave_an_unbound_manifest(self):
+        for record in ("manifest-1.json", "existing.json"):
+            path = os.path.join(self.folder, record)
+            if record == "existing.json":
+                with open(path, "wb") as f:
+                    f.write(b"mine")
+            code, _, data = self.plan(self.selection, "--bind", path)
+            self.assertEqual((code, data), (2, None))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"mine")
+
+    def test_same_export_needs_fresh_approval_when_a_review_changes(self):
+        self.correction("contradiction")
+        with open(self.selection, encoding="utf-8") as f:
+            choice = f.read().replace('id = "86e6638ededa"', 'id = "86e6638ededa"\naccept = ["disputed"]')
+        self.selection = os.path.join(self.folder, "disputed.toml")
+        with open(self.selection, "w", encoding="utf-8") as f:
+            f.write(choice)
+        data = self.approve()
+        old = self.digest
+        self.correction("contradiction", "A private correction with a new reason")
+        self.stopped("linked reviews changed")
+        self.assertEqual(self.approve(), data)
+        self.assertNotEqual(self.digest, old)
+        for wrong in (old, manifest.digest(data)):
+            code, said = self.send(wrong)
+            self.assertEqual(code, 2, said)
+            self.assertNotIn("Earlier writes", said)
+        code, said = self.send()
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("A private correction", self.shared.text("decisions/queue.md"))
+
+    def test_review_of_a_review_and_whole_note_changes(self):
+        self.approve()
+        self.put("personal/second.md", "# Second\n\n- [supersedes] A second replacement [[Queue notes#^40d02c5c4c82]] %s %s\n"
+                 % (STAMP, SAID))
+        self.stopped("646977ca402b")
+        self.put("personal/second.md", "# Second\n")
+        self.put("projects/storage.md", "# Storage notes\n\n- [fact] A new fact %s %s\n" % (STAMP, SAID))
+        self.stopped("projects/storage.md")
+
+    def test_missing_access_and_skipped_files_are_not_negative_answers(self):
+        self.approve()
+        with patch.object(self, "read", ("--root", self.home, "--as", "agent:helper", "--binary", BINARY)):
+            self.stopped("missing or inaccessible")
+        with patch.object(self, "read", ("--root", self.home, "--as", "agent:helper", "--for", "person:alex", "--binary", BINARY)):
+            self.stopped("caller")
+        with patch.object(plan.Memory, "call", autospec=True, side_effect=self.failed_links(plan.Memory.call)):
+            self.stopped("incomplete")
+        link = os.path.join(self.home, "vaults/person/alex/skip.md")
+        os.symlink("personal/health.md", link)
+        self.stopped("skipped")
+        os.unlink(link)
+        self.put("projects/queue.md", "# Queue notes\n")
+        self.stopped("has no line")
+        os.unlink(os.path.join(self.home, "vaults/person/alex/projects/queue.md"))
+        self.stopped("missing or inaccessible")
+
+    def test_skipped_files_in_another_readable_vault_stop_apply(self):
+        self.put("notes.md", "# Helper notes\n", "agent/helper")
+        self.approve()
+        os.symlink("notes.md", os.path.join(self.home, "vaults/agent/helper/skip.md"))
+        self.stopped("skipped")
+
+    def test_the_record_cannot_be_substituted_or_left_out(self):
+        self.approve()
+        with open(self.record, "ab") as f:
+            f.write(b" ")
+        self.stopped("not the one approved", expected=2)
+        with patch.object(apply, "Client", side_effect=AssertionError("contacted the destination")):
+            code, said = call(apply.main, self.out, "--url", self.shared.url, "--token", "env:" + VARIABLE,
+                              "--approve", self.digest, token=self.shared.token)
+        self.assertEqual(code, 2, said)
+        self.assertIn("not the one that was approved", said)
+
+    @staticmethod
+    def failed_links(real):
+        def interrupted(memory, tool, args):
+            if tool == "links":
+                if "cursor" in args:
+                    return False, {"error": {"code": "not_found"}}
+                return True, {"edges": [], "more": True, "cursor": "next"}
+            return real(memory, tool, args)
+        return interrupted
+
+    def test_unchanged_approval_resumes_a_partial_batch_exactly_once(self):
+        self.chosen(*("[fact] Fact %d %s %s" % (n, STAMP, SAID) for n in range(51)))
+        self.selection = os.path.join(self.folder, "many.toml")
+        with open(self.selection, "w", encoding="utf-8") as f:
+            f.write(HEAD % ("[]", "", "projects/own.md"))
+        data = self.approve()
+        proxy = ThreadingHTTPServer(("localhost", 0), Faulty)
+        self.addCleanup(proxy.server_close)
+        proxy.to, proxy.faults, proxy.writes, proxy.lock = self.shared.server.address, {2: "before"}, 0, threading.Lock()
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        self.addCleanup(proxy.shutdown)
+        code, said = self.send(url="http://localhost:%d/mcp" % proxy.server_port)
+        self.assertEqual(code, 1, said)
+        self.assertIn("Stopped part way", said)
+        before = self.shared.text("decisions/chosen.md")
+        self.assertEqual(before.count("(imported "), 50)
+        # The approval is checked even for the part that already landed.
+        self.put("personal/review.md", "# Review\n\n- [supersedes] Stop [[Own#^%s]] %s %s\n"
+                 % (lid("[fact] Fact 0 %s %s" % (STAMP, SAID)), STAMP, SAID))
+        self.stopped("Earlier writes remain")
+        self.assertEqual(self.shared.text("decisions/chosen.md"), before)
+        self.put("personal/review.md", "# Unrelated\n")
+        code, said = self.send()
+        self.assertEqual(code, 0, said)
+        self.assertIn("1 to write, 50 there already", said)
+        after = self.shared.text("decisions/chosen.md")
+        for line in manifest.load(data)["notes"][0]["lines"]:
+            self.assertEqual(after.count(manifest.mark(line)), 1)
+
 
 class Readme(unittest.TestCase):
     def test_it_names_every_finding_and_option(self):
@@ -802,7 +1157,7 @@ class Readme(unittest.TestCase):
             text = f.read()
         for name in plan.NEVER + plan.ACCEPTABLE:
             self.assertRegex(text, r"\| `%s` \|" % name)
-        for script in (plan, apply):
+        for script in (plan, apply, verify):
             with open(script.__file__, encoding="utf-8") as f:
                 code = f.read()
             for option in re.findall(r'add_argument\("(--[a-z-]+)"', code):
@@ -811,6 +1166,7 @@ class Readme(unittest.TestCase):
     def test_the_demo(self):
         done = subprocess.run([sys.executable, os.path.join(demo.HERE, "demo.py"), "--binary", BINARY], capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr)
+        self.assertIn("6 retained, 0 changed, 0 unverified", done.stdout)
         self.assertTrue(done.stdout.endswith("\nPASS\n"))
 
 

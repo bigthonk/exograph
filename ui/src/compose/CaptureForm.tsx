@@ -271,6 +271,7 @@ export function CaptureForm({
   const reading = readingText(note) ?? (looking ? 'Looking the topic up…' : undefined);
   const unread = 'Nothing can be saved until the whole note was read.';
   const waiting =
+    composer.decision.blocked ??
     closed ??
     reading ??
     (phase === 'opening'
@@ -326,7 +327,14 @@ export function CaptureForm({
     setDraft((d) => ({ ...d, text: draftText(next, target) }));
   };
   const submit = async () => {
-    if (phase !== 'ready' || sending.current || closed !== undefined || gone) return;
+    if (
+      composer.decision.blocked ||
+      phase !== 'ready' ||
+      sending.current ||
+      closed !== undefined ||
+      gone
+    )
+      return;
     if (reading !== undefined) return;
     setAttempted(true);
     if (openProblem || problems.length > 0) {
@@ -359,6 +367,8 @@ export function CaptureForm({
           opened: isNew
             ? 'The note holds these words already, so nothing was sent yet. Your draft is kept: compare, then save again.'
             : 'This memory was replaced already. Compare before you save.',
+          returned:
+            'The destination changed while you compared decisions. Review the changes below.',
           stale:
             'The note changed since you opened it, so this was not saved. Your draft is kept: compare, then save again.',
           lost: 'Your earlier try got no answer, and the note has changed since. Nothing more was sent. Your draft is kept: compare before you save again.',
@@ -398,6 +408,7 @@ export function CaptureForm({
 
   return (
     <form
+      inert={composer.decision.comparing}
       noValidate
       aria-label={isNew ? 'Add a memory' : 'Correct a memory'}
       className="flex min-h-0 flex-1 flex-col"
@@ -476,6 +487,14 @@ export function CaptureForm({
         ) : null}
         {change ? (
           <StaleComparison
+            confirm={
+              composer.decision.confirm
+                ? () => {
+                    first.current?.focus();
+                    composer.decision.confirm?.();
+                  }
+                : undefined
+            }
             change={change}
             category={draft.category}
             text={draft.text}
@@ -577,6 +596,9 @@ export function CaptureForm({
             />
             {active && gate.open ? (
               <DecisionCheck
+                decision={composer.decision}
+                field={first}
+                busy={phase !== 'ready' || reading !== undefined}
                 draft={draft}
                 words={words}
                 destination={[topic, picked?.note ?? '']}
@@ -780,7 +802,7 @@ export function CaptureForm({
           <Kbd>Enter</Kbd>
           <span className="ml-1">to save</span>
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           <p
             id={id('waiting')}
             aria-live="polite"

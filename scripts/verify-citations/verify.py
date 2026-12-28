@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a JSON list of observation locations from detailed Exograph reads."""
+"""Verify observation locations or check explicit predicates at pinned code anchors."""
 
 import argparse
 from datetime import date, datetime, timezone
@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 MAX_BYTES = 65536
 MAX_CITATIONS = 16
@@ -197,6 +198,254 @@ def verify(command, citations, on):
     return results
 
 
+# Split at the first # and final @ before decoding any escapes (§4.3).
+PIN = re.compile(r"code://([^#\s]+)(?:#(\S+))?@([0-9a-f]{40}|[0-9a-f]{64})")
+SPAN = re.compile(r"L([0-9]+)(?:-L([0-9]+))?")
+
+
+def predicate(entry):
+    """The --support fields shared by both code checks."""
+    return (isinstance(entry, dict) and entry.keys() == {"anchor", "symbol", "quote"}
+            and isinstance(entry["symbol"], str) and entry["symbol"].strip() != ""
+            and entry["symbol"].isprintable() and literal(entry["quote"])
+            and pinned(entry["anchor"]))
+
+
+def literal(text):
+    if not isinstance(text, str) or not text.strip() or "\0" in text:
+        return False
+    text.encode("utf-8")  # Reject lone surrogates even in escaped JSON.
+    return True
+
+
+def pinned(anchor):
+    if not isinstance(anchor, str) or len(anchor) > 4096 or not anchor.isprintable():
+        return False
+    pin = PIN.fullmatch(anchor)
+    if not pin:
+        return False
+    place = unquote(pin[1], errors="strict")
+    if "/" not in place or any(p in ("", ".", "..") for p in place.split("/")):
+        return False
+    unquote(pin[2] or "", errors="strict")  # Validate escaped UTF-8 before any reads.
+    span = SPAN.fullmatch(pin[2] or "")
+    return not span or 1 <= int(span[1]) <= int(span[2] or span[1]) <= 2**32 - 1
+
+
+def bounds(lines):
+    if (not isinstance(lines, list) or len(lines) != 2 or not all(type(n) is int for n in lines)
+            or not 1 <= lines[0] <= lines[1] <= 2**32 - 1):
+        raise Incomplete
+    return lines
+
+
+def code_lines(text):
+    # Exograph counts LF, including a final LF as part of the last line.
+    return text.removesuffix("\n").split("\n") if text else []
+
+
+def code_span(body, anchor):
+    """Check what read actually served, including a line pin clipped at EOF."""
+    place, fragment, commit = PIN.fullmatch(anchor).groups()
+    loc = body["loc"]
+    text = body["text"]
+    if (body["truncated"] is not False or not isinstance(text, str)
+            or loc["commit"] != commit
+            or loc["repo"] + "/" + loc["path"] != unquote(place, errors="strict")):
+        raise Incomplete
+    lines = code_lines(text)
+    if fragment is None:
+        if "lines" in loc or "symbol" in loc:
+            raise Incomplete
+        return 1, lines
+    first, last = bounds(loc["lines"])
+    span = SPAN.fullmatch(fragment)
+    if span:
+        if "symbol" in loc or [first, last] != [int(span[1]), int(span[2] or span[1])]:
+            raise Incomplete
+    elif loc["symbol"] != unquote(fragment, errors="strict"):
+        raise Incomplete
+    if last - first + 1 != len(lines):
+        raise Incomplete
+    return first, lines
+
+
+def symbol_spans(body, name, first, last):
+    """Only the detailed outline at this pin supplies symbol context."""
+    loc = body["loc"]
+    if not isinstance(body["outline"], list) or not body["outline"]:
+        raise Incomplete
+    symbols = []
+    found_anchor = "symbol" not in loc
+    for item in body["outline"]:
+        target = item["loc"]
+        if (any(target[k] != loc[k] for k in ("repo", "path", "commit"))
+                or not isinstance(target["symbol"], str) or not target["symbol"]):
+            raise Incomplete
+        start, end = bounds(target["lines"])
+        if end < first or start > last or ("lines" not in loc and end > last):
+            raise Incomplete
+        if target == loc:
+            found_anchor = True
+        if target["symbol"] == name:
+            symbols.append((start, end))
+    if not found_anchor:
+        raise Incomplete
+    return symbols
+
+
+def occurrences(text, first, lines):
+    quote = code_lines(text)
+    size = len(quote)
+    return [(first + i, first + i + size - 1)
+            for i in range(len(lines) - size + 1) if lines[i:i + size] == quote]
+
+
+def evidence(body, entry, first, lines):
+    """Only complete, verbatim lines inside the requested symbol can match."""
+    symbols = symbol_spans(body, entry["symbol"], first, first + len(lines) - 1)
+    if not symbols or body["loc"].get("symbol", entry["symbol"]) != entry["symbol"]:
+        return dict(support="mismatch", reason="symbol")
+    if len(symbols) > 1:
+        return dict(support="ambiguous", reason="symbol")
+    start, end = symbols[0]
+    hits = occurrences(entry["quote"], first, lines)
+    if not hits:
+        return dict(support="mismatch", reason="quote")
+    if len(hits) > 1:
+        return dict(support="ambiguous", reason="quote")
+    left, right = hits[0]
+    if left < start or right > end:
+        return dict(support="mismatch", reason="outside_symbol")
+    return dict(support="matched", lines=[left, right])
+
+
+def check_code(command, entry):
+    address = "incomplete"
+    try:
+        body = call(command, "read", dict(anchor=entry["anchor"], verbosity="detailed"))
+        first, lines = code_span(body, entry["anchor"])
+        address = "verified"
+        return dict(address=address, **evidence(body, entry, first, lines))
+    except (Invalid, *UNAVAILABLE):
+        return dict(address=address, support="incomplete")
+
+
+def comparison(entry, candidate):
+    """Apply one original predicate to both pins."""
+    return (pinned(candidate) and isinstance(entry, dict) and literal(entry.get("condition"))
+            and predicate({k: v for k, v in entry.items() if k != "condition"}))
+
+
+def manifest(entries):
+    """Validate the entire batch before issuing reads. One reviewed revision per repo."""
+    revisions = {}
+    for item in entries:
+        if not isinstance(item, dict) or item.keys() != {"repo", "original", "reviewed_candidate"}:
+            return False
+        repo, original, candidate = item["repo"], item["original"], item["reviewed_candidate"]
+        if not isinstance(repo, str) or not repo or not comparison(original, candidate):
+            return False
+        for anchor in (original["anchor"], candidate):
+            place = unquote(PIN.fullmatch(anchor)[1], errors="strict")
+            if not place.startswith(repo + "/"):
+                return False
+        commit = PIN.fullmatch(candidate)[3]
+        if revisions.setdefault(repo, commit) != commit:
+            return False
+    return True
+
+
+def was_cut(value):
+    if isinstance(value, dict):
+        return value.get("cut") is True or any(map(was_cut, value.values()))
+    return isinstance(value, list) and any(map(was_cut, value))
+
+
+def context(command, anchor, repo=None):
+    """Check the exact pin first. A symbol pin alone can hide a second definition."""
+    def fetch(pin):
+        body = call(command, "read", dict(anchor=pin, verbosity="detailed", max_lines=2000))
+        if was_cut(body):
+            raise Incomplete
+        first, lines = code_span(body, pin)
+        # Only Exograph can resolve overlapping configured repository IDs.
+        if repo is not None and body["loc"]["repo"] != repo:
+            raise Incomplete
+        return body, first, lines
+
+    body, first, lines = fetch(anchor)
+    place, fragment, commit = PIN.fullmatch(anchor).groups()
+    if fragment is None:
+        return body, lines, body["loc"], lines
+    file, _, whole = fetch(f"code://{place}@{commit}")
+    loc = body["loc"]
+    if (any(file["loc"][key] != loc[key] for key in ("repo", "path", "commit"))
+            or whole[first - 1:first - 1 + len(lines)] != lines):
+        raise Incomplete
+    if "symbol" in loc:
+        for reply in (body, file):
+            if not any(item["loc"] == loc for item in reply["outline"]):
+                raise Incomplete
+    return file, whole, loc, lines
+
+
+def unique_span(spans):
+    if not spans:
+        return dict(status="mismatch")
+    if len(spans) > 1:
+        return dict(status="ambiguous")
+    return dict(status="matched", lines=list(spans[0]))
+
+
+def compare_at(command, anchor, entry, repo=None):
+    unknown = dict(status="incomplete")
+    try:
+        file, whole, loc, lines = context(command, anchor, repo)
+    except (Invalid, *UNAVAILABLE):
+        return dict(address="incomplete", support="incomplete", symbol=unknown,
+                    quote=unknown, condition=unknown)
+
+    first, last = loc.get("lines", [1, len(lines)])
+    quote = unique_span(occurrences(entry["quote"], first, lines))
+    condition = unique_span(occurrences(entry["condition"], 1, whole))
+    try:
+        spans = symbol_spans(file, entry["symbol"], 1, len(whole))
+        if (loc.get("symbol", entry["symbol"]) != entry["symbol"]
+                or not any(start <= last and end >= first for start, end in spans)):
+            spans = []
+        symbol = unique_span(spans)
+    except UNAVAILABLE:
+        symbol = unknown
+    result = dict(anchor=anchor, address="verified", symbol=symbol, quote=quote, condition=condition)
+    statuses = {item["status"] for item in (symbol, quote, condition)}
+    for status in ("incomplete", "ambiguous", "mismatch"):
+        if status in statuses:
+            return dict(result, support=status)
+    start, end = quote["lines"]
+    if start < symbol["lines"][0] or end > symbol["lines"][1]:
+        return dict(result, support="mismatch", reason="outside_symbol")
+    if condition["lines"][1] + 1 != start:
+        return dict(result, support="mismatch", reason="not_adjacent")
+    return dict(result, support="matched")
+
+
+def compare(command, entry, candidate, repo=None):
+    before = compare_at(command, entry["anchor"], entry, repo)
+    after = compare_at(command, candidate, entry, repo)
+    return dict(ok=before["support"] == after["support"] == "matched", before=before, after=after)
+
+
+def compare_batch(command, entries):
+    results = []
+    for number, item in enumerate(entries, 1):
+        result = compare(command, item["original"], item["reviewed_candidate"], item["repo"])
+        results.append(dict(premise=number, **result))
+    matched = sum(result["ok"] for result in results)
+    return dict(ok=matched == len(results), matched=matched, partial=0 < matched < len(results),
+                results=results)
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError
@@ -208,8 +457,20 @@ def main():
     parser.add_argument("--root", required=True)
     parser.add_argument("--as", dest="actor", required=True)
     parser.add_argument("--for", dest="owners", action="append", default=[])
-    parser.add_argument("--on", default=datetime.now(timezone.utc).date().isoformat(),
-                        help="effective day YYYY-MM-DD (default today UTC)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--support", action="store_true",
+                      help="check exact symbol and quoted lines at each code anchor")
+    mode.add_argument("--reviewed-candidate", action="append", metavar="PIN",
+                      help="compare one original predicate with a manually reviewed code pin")
+    mode.add_argument("--reviewed-batch", action="store_true",
+                      help="compare every original and reviewed pin in a trusted local manifest")
+    mode.add_argument("--on", default=datetime.now(timezone.utc).date().isoformat(),
+                      help="effective day YYYY-MM-DD (default today UTC)")
+    check = "predicates" if "--support" in sys.argv[1:] else "structure"
+    if any(arg.split("=", 1)[0] == "--reviewed-candidate" for arg in sys.argv[1:]):
+        check = "comparison"
+    if "--reviewed-batch" in sys.argv[1:]:
+        check = "reviewed_batch"
     try:
         args = parser.parse_args()
         on = day(args.on)
@@ -219,16 +480,37 @@ def main():
         if len(raw) > MAX_BYTES:
             raise ValueError
         citations = decode(raw)
-        if (not isinstance(citations, list) or not 1 <= len(citations) <= MAX_CITATIONS
-                or not all(map(location, citations))):
+        if not isinstance(citations, list) or not 1 <= len(citations) <= MAX_CITATIONS:
+            raise ValueError
+        if args.reviewed_batch:
+            if not manifest(citations):
+                raise ValueError
+        elif args.reviewed_candidate:
+            if (len(citations) != 1 or len(args.reviewed_candidate) != 1
+                    or not comparison(citations[0], args.reviewed_candidate[0])):
+                raise ValueError
+        elif not all(map(predicate if args.support else location, citations)):
             raise ValueError
     except (OSError, ValueError, RecursionError):
-        print(json.dumps({"ok": False, "check": "structure", "error": "invalid_input"}))
+        print(json.dumps({"ok": False, "check": check, "error": "invalid_input"}))
         return 2
 
     command = [args.binary, "call", "--root", args.root, "--as", args.actor]
     for owner in args.owners:
         command.extend(["--for", owner])
+    if args.reviewed_batch or args.reviewed_candidate:
+        if args.reviewed_batch:
+            report = compare_batch(command, citations)
+        else:
+            report = compare(command, citations[0], args.reviewed_candidate[0])
+        ok = report.pop("ok")
+        print(json.dumps(dict(ok=ok, check=check, semantic_support="not_checked", **report)))
+        return 0 if ok else 1
+    if args.support:
+        results = [check_code(command, entry) for entry in citations]
+        ok = all(result["support"] == "matched" for result in results)
+        print(json.dumps(dict(ok=ok, check=check, semantic_support="not_checked", results=results)))
+        return 0 if ok else 1
     results = verify(command, citations, on)
     ok = all(result["status"] == "verified" for result in results)
     print(json.dumps({"ok": ok, "check": "structure", "on": args.on, "results": results}))

@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -221,6 +222,74 @@ class Endings(unittest.TestCase):
                         (no, no, client.Answer(429, {"retry-after": "9"}, json.dumps(many)[:-2], 0, 0.1, 0.1)),
                         (no, no, answer(429, 0, 0.1, many, {"retry-after": "9"}, took=0.01))):
             self.assertEqual(len(check(*answers)), 1, answers)
+
+
+class Pagination(unittest.TestCase):
+    hit = {"loc": {"vault": "org", "note": "shared.md"}}
+    expired = {"error": {"code": "cursor_expired", "message": "start again"}}
+
+    def problems(self, body, want, ok=True, more=False):
+        return judge.page_problems("walk", "hits", ok, body, want, more, {"org"},
+                                   {"team/platform": ["aabbccddeeff", "sha256:restricted"]})
+
+    def test_expired_empty_and_missing_are_distinct(self):
+        empty = {"hits": [], "more": False}
+        self.assertEqual(self.problems(empty, []), [])
+        self.assertEqual(self.problems(self.expired, None, ok=False), [])
+        self.assertTrue(self.problems(self.expired, [], ok=False))
+        self.assertTrue(self.problems(empty, None))
+        self.assertTrue(self.problems(empty, [self.hit]))
+        self.assertTrue(self.problems({"more": False}, []))
+        self.assertTrue(self.problems({"hits": []}, []))
+        self.assertTrue(self.problems({"error": {"code": "internal"}}, None, ok=False))
+        self.assertTrue(self.problems(dict(self.expired, hits=[]), None, ok=False))
+
+    def test_the_cursor_has_to_lead_to_the_next_expected_item(self):
+        page = {"hits": [self.hit], "more": True, "cursor": "next"}
+        self.assertEqual(self.problems(page, [self.hit], more=True), [])
+        self.assertTrue(self.problems(page, [self.hit]))
+        self.assertTrue(self.problems(page, [{"other": 1}], more=True))
+        for cursor in ("", None, 1):
+            self.assertTrue(self.problems(dict(page, cursor=cursor), [self.hit], more=True))
+        self.assertTrue(self.problems(dict(page, more=False), [self.hit]))
+
+    def test_restricted_text_anywhere_in_an_otherwise_valid_answer_fails(self):
+        for leak in ("cobaltheron2", "TEAM/PLATFORM", "canary/jadeplover0.md", "aabbccddeeff", "sha256:restricted"):
+            self.assertTrue(self.problems({"hits": [], "more": False, "extra": [leak]}, []))
+            error = dict(self.expired["error"], message="retry " + leak)
+            self.assertTrue(self.problems({"error": error}, None, ok=False))
+
+    def test_missing_fixture_cannot_pass_as_no_leak(self):
+        run = evaluation.Run(None, 1)
+        session = run.sessions["reader"] = Mock()
+        session.token.reach = {"org", "team/platform"}
+        session.call.return_value = True, {"hits": [self.hit], "more": False}
+        with self.assertRaisesRegex(RuntimeError, "incomplete list"):
+            evaluation.first_pages(run, "reader", [("org", "shared.md"), ("team/platform", "private.md")])
+
+    def test_checks_even_the_last_page_for_restricted_content(self):
+        run, session = evaluation.Run(None, 1), Mock()
+        session.token.reach = {"org", "person/alice"}
+        second = {"loc": {"vault": "person/alice", "note": "second.md"}}
+        third = {"loc": {"vault": "person/alice", "note": "third.md"}}
+        private = {"loc": {"vault": "team/platform", "note": "private.md"}}
+        pages = {"search": ("saved", [self.hit, second, third, private])}
+        session.call.side_effect = [
+            (True, {"hits": [second], "more": True, "cursor": "next"}),
+            (True, {"hits": [third], "more": False, "extra": "cobaltheron1"}),
+        ]
+        with self.assertRaisesRegex(RuntimeError, "could not verify page"):
+            evaluation.continue_pages(run, "removed", session, pages, True)
+        self.assertEqual([args[1]["cursor"] for args, _ in session.call.call_args_list], ["saved", "next"])
+        self.assertIn("word of team/platform", run.problems[0])
+
+    def test_a_revoked_session_returning_an_empty_page_or_opening_again_fails(self):
+        run, session = evaluation.Run(None, 1), Mock()
+        session.raw.return_value = answer(200, 0, 1, {"hits": [], "more": False})
+        run.open = Mock()
+        evaluation.revoked_pages(run, "revoked", None, session, {"search": ("saved", [])})
+        self.assertEqual(session.raw.call_args.args[1]["cursor"], "saved")
+        self.assertEqual(len(run.problems), 2)
 
 
 class LeavingATeam(unittest.TestCase):

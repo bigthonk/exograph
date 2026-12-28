@@ -116,6 +116,171 @@ notes as data. The checker never executes the proposed action.
 | `failed`, `rejected` | A current, explicit negative result or human rejection. |
 | `unresolved` | An open question in the manifest. |
 
+## Resume after a pause
+
+After reviewing the checklist, choose a new file in a private directory
+outside the Exograph root and your checkout. Keep the original checklist
+for your own review. To accept it and save a local receipt, run
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --save-receipt "$PRIVATE/booking.json" handoff.json
+```
+
+Only exit 0 creates a usable receipt. The checker requests owner-only file
+permissions and refuses to overwrite a file. If saving fails, stop. An
+existing receipt may be from a different review.
+
+When you resume, get the sender's latest checklist and check it immediately
+before acting. Use your own receipt and the same root and identity.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --compare "$PRIVATE/booking.json" handoff.json
+```
+
+This starts a new server, verifies the caller and reads every current pin
+again. Only exit 0 with `"changes": {}` passes. For example, if the rehearsal
+still passes and approval expired while you were away, the result is
+
+```json
+{"accepted":false,"checks":{"expires":"ok","requirement":"ok","evidence[0]":"ok","approvals[0]":"expired"},"changes":{"approvals[0]":{"now":"expired"}}}
+```
+
+Each earlier check was `ok`. The `changes` object lists only differences.
+`now` gives the fresh result. A newly open question has `"term":"added"`
+and `"now":"unresolved"`. Evidence that cannot be read gives `unavailable`,
+which says nothing about whether the test failed. A withdrawal recorded in
+another note with `supersedes` gives `superseded` on the original approval.
+
+`term` marks an `added`, `removed` or `changed` entry by position, including
+a replacement that passes. Reordering entries counts as changing positions.
+JSON key order and indentation do not matter. Changes to `action`, `expires`,
+`requirement`, `caller` or `scope` also block acceptance. Caller covers the
+verified chain and trust mode. Scope covers the resolved root path,
+organisation and the read and write vault lists reported by `status`.
+Exit 1 means stop and review the differences, even if every check is green.
+Resolve blockers with the sender and save a new receipt only after a new
+review. Exit 2 also stops work, including for missing or invalid receipts.
+Comparison leaves the receipt untouched.
+
+The receipt contains a version and SHA-256 fingerprints of these terms.
+An accepted checklist always has an empty question list. The file reveals
+counts and allows guesses about its inputs, so keep it private. It is
+unsigned. Anyone who can replace it can change the comparison baseline.
+It cannot grant access or substitute for the fresh checks.
+
+## Tell the sender what needs revision
+
+Keep the report and receipt private. To preview a reply, check the sender's
+original, unedited checklist again with the same caller. Include the same
+`--compare` option if you were resuming. Omit it for a first check.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --preview --compare "$PRIVATE/booking.json" handoff.json
+```
+
+Exit 1 prints only the proposed reply. For example, if the rehearsal in the
+sample checklist could not be verified, the sender might see
+
+```json
+{
+  "withheld_for": "sha256:7512ffbc863680c6a0c1a2872ec01d801b64ed9a7c2291f3ab07778b1b9ada10",
+  "issues": {
+    "evidence[0]": {"reason": "unverified", "repair": "Check the evidence pin."}
+  }
+}
+```
+
+Review that exact output. Share it manually only with the original sender
+if policy allows. Nothing is sent, and the preview alone saves nothing.
+A fresh check can give
+a different result. Exit 2 means there is no reply to share, including
+`no_rejection` when the handoff now passes. Preview cannot save an acceptance
+receipt.
+
+Positions refer to the supplied checklist. An unreadable, missing or
+inconclusive record gives `unverified`. Only an explicit negative test gives
+`failed`. A changed pin or a newly added or changed term that passes on
+recheck can give `changed`. The deadline can be `expired` and questions
+`unresolved`. Repairs are fixed suggestions. Approval details, receiver
+identity and scope, and positions found only in a private receipt stay out.
+An empty `issues` still means stop. There may be no public repair to suggest.
+
+As the sender, save the reply as `response.json` and check it offline
+against your own copy of the checklist you sent.
+
+```sh
+python3 examples/handoff-acceptance/review.py handoff.json response.json
+```
+
+Exit 1 displays a matching refusal. Exit 2 rejects a different manifest,
+unexpected fields, positions or wording. The fingerprint covers the entire
+manifest, including questions and approvals. Key order and indentation do
+not matter. It allows guesses about the checklist, so keep the reply between
+the parties. It cannot authenticate the sender or receiver, detect a forged
+reply or distinguish two uses of an identical checklist. Neither command
+grants approval. Resolve the issues, send a revised checklist and have the
+receiver check it again.
+
+## Check a repair
+
+For a first refusal, keep the exact original checklist and save a private
+record of the same check that produced the reply. Choose a new file in your
+private directory.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --preview --save-refusal "$PRIVATE/refused.json" handoff.json
+```
+
+Only exit 1 saves the refusal. Share only the reviewed preview as above.
+The sender should check it with `review.py` and identify the original by
+its `withheld_for` fingerprint when sending the revision. Keep the revised
+checklist in the same format. Confirm which original the sender means, then
+name that file explicitly with `--predecessor`.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar \
+  --revision "$PRIVATE/refused.json" --predecessor handoff.json revised.json
+```
+
+The checker verifies the original's full fingerprint against the receipt,
+including order and duplicates. A different action, caller, scope or original,
+or a missing receipt, stops comparison with exit 2. The public reply and
+an acceptance receipt cannot serve as a refusal receipt. The private file
+contains fingerprints and the positions that blocked acceptance. Like the
+acceptance receipt it is unsigned. The receiver selects the predecessor,
+so the check cannot establish the sender's intent or distinguish identical
+originals.
+
+Read `checks` for the fresh results, including every approval. In the private
+`revision` report, `resolved`, `unchanged` and `regressed` map revised positions
+to original positions. For example, `"resolved": {"evidence[0]": "evidence[1]"}`
+means a blocked check moved and now passes. A regressed check passed
+before and now blocks acceptance.
+Unchanged means the same pass or block outcome. A missing record and a
+negative result both block, so consult `checks` for the current reason.
+`repinned` lists revised positions whose references changed.
+
+- Checks match by name and approvals by person, both for the same requirement
+  (vault, note and line id). A new checksum alone can repair a pin. Replacing
+  the requirement replaces its checks and approvals too.
+- Deadlines and questions match exactly. Each copy of a repeated question
+  consumes one original occurrence in order.
+- `removed` lists unmatched original positions. `introduced` lists unmatched
+  revised positions. A different approver appears in both lists, even if the
+  new approval is valid.
+
+Only exit 0 passes. Every current check must pass and both unmatched lists
+must be empty. Even dropping an open question requires a separate policy
+review. After reviewing changed obligations, start a fresh checklist check
+and save a new acceptance receipt if appropriate. Continue using `--compare`
+to resume an accepted handoff. To preview a further refusal, add `--preview`
+to the revision command. That reply covers only the revised checklist and
+omits the comparison, even when that leaves `issues` empty.
+
 ## Limits
 
 - The manifest is unsigned. The sender defines the checklist and can omit

@@ -141,6 +141,117 @@ contents, paths, tokens or raw server errors. On a real root a hidden and a miss
 give the same answer. An absent link cannot establish that no other evidence exists.
 This rehearsal covers only the invented fixtures. It cannot assess a deployment.
 
+## Before removing a person
+
+Can Omar finish Dana's work if he can read the evidence? Try the disposable test
+after the release build. It runs the [departure preview](departure_preview.py)
+against a temporary hosted team.
+
+```sh
+python3 examples/hosted-team/test_departure_preview.py -v
+```
+
+Omar reads the builder's test note but cannot write there. Like Lee, he can
+write to the team vault. The team's private plan lists only Lee in `finishers`
+for the two open items. One also needs an independent review. Jo can cover it until Jo
+becomes a participant. The test compares the config, credentials and vault
+files before and after each preview. The server can still maintain its index,
+event log and Git history.
+
+### Check one work note
+
+Run this **before** any account change. Use a trusted checkout and a local
+hosted server whose loopback listener you control. Only an operator authorized
+for the plan and each session should run the check or see the report.
+
+1. Use a dedicated team note following the [work convention](../team/README.md#who-takes-the-next-decision).
+   A current `stated` question or approval request begins with an explicit
+   owner, for example `Owner person:dana Which day?`. A mention or author
+   stamp gives nobody a duty. Supersede a line to close or withdraw it.
+   Assignments and approvals alone leave it open.
+2. Use detailed `read` in an authorized session to get the work note location,
+   checksum and line IDs. In `duties`, use **only the departing person's
+   current open question and approval-request IDs**. Any other key, including
+   a closed line or another person's open line, makes the plan unavailable.
+   You can start with `"duties": {}` to list the matching lines. Omitted
+   duties still appear with unknown checks. Check the evidence and roles with
+   the team. Prepare a private JSON plan outside the checkout. Replace the
+   example IDs and checksums below. Pin each required evidence note to its own exact
+   location and checksum. Use only references approved for this check.
+   The visible evidence links in the incoming teammate preview can omit
+   private sources. Never assume they list everything required. The example
+   below is for an `approval-request`. For a `question`, include only
+   `finishers` and `evidence` under the line ID.
+
+```json
+{
+  "organisation": "acme",
+  "vault": "team/engineering",
+  "note": "notes/work.md",
+  "checksum": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "duties": {
+    "0123456789ab": {
+      "finishers": ["person:lee"],
+      "evidence": [{
+        "vault": "agent/builder-one", "note": "notes/test.md",
+        "checksum": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }],
+      "participants": [],
+      "reviewers": ["person:dana", "person:lee", "person:jo"]
+    }
+  }
+}
+```
+
+3. List the people authorized to finish each item. For an `approval-request`
+   also list all participants and authorized reviewers. Include anyone who
+   influenced the choice, including people responsible for agents. Use
+   lowercase canonical person IDs. An empty list of people explicitly means
+   nobody. Omit a list if you cannot confirm its membership. Keep the
+   plan under the team's control. The server cannot attest to these roles.
+4. Supply the candidate's credential in `EXOGRAPH_TOKEN`. For each available
+   reviewer, repeat `--reviewer` with their ID and the **name** of a different
+   environment variable holding their credential. Use separately authorized
+   short-lived credentials from a secret manager. Keep tokens out of arguments,
+   the plan and logs. Never take the port or plan from a submission.
+
+```sh
+python3 -I -B examples/hosted-team/departure_preview.py \
+  --port "$PORT" --plan "$PLAN" --departing person:dana --candidate person:lee \
+  --reviewer person:jo EDITOR_TOKEN
+```
+
+The preview opens and closes MCP sessions and calls only the `status` and
+`read` tools. Each person needs a direct credential for the expected
+organization. The JSON `items` cover only this departing
+person's current work in this one note, identified by line ID.
+
+| Check | What qualifies |
+| --- | --- |
+| `evidence` | The candidate can read every required note at the pinned version. An out-of-scope vault gives `no`. A missing note within reach, a changed checksum or an omitted or empty evidence list gives `unknown`. |
+| `authority` | The candidate is in `finishers` and can write the team vault. This grants no rights. |
+| `independent_review` | An eligible reviewer other than the departing person, candidate, author or a participant can write the team vault and independently read the work and evidence. Questions say `not_required`. |
+
+**Check the JSON even on exit 0.** Only `status: "reviewed"` with an empty
+`checklist` indicates no known gap within this scope.
+For each line in `checklist`, find cover for `uncovered` checks and investigate
+`verify` checks with the relevant people. A missing grant list, uncertain
+authorship or an unverified remaining reviewer can leave checks unknown.
+Exit 0 means `reviewed`, **including known gaps**. Exit 1 means `incomplete`
+with unknown checks, or `unavailable` without an inventory, for example after
+a changed or partial work read, an inaccessible work note or an invalid plan
+(including a malformed evidence reference or `null` in place of an array).
+An out-of-range port also returns `unavailable`. Exit 2 means the argument
+parser rejected the command, for example because a required flag was missing.
+
+An empty checklist says nothing about other notes, hidden work or duties
+where the person only reviewed. Use small notes, full dates without effective
+intervals and direct human authors for approval requests. The preview checks
+current sessions in sequence. It cannot predict future permissions, prove
+consent, validate the plan's completeness or decide whether a source supports
+the work. Recheck after changes. Arrange any handoff and credential changes
+separately.
+
 ## Make your own root
 
 Copy [exograph.toml](exograph.toml), put your names in it, and give it to the script. Run it on
@@ -252,6 +363,7 @@ must answer as if it did not exist.
 ```sh
 python3 examples/hosted-team/test_hosted_team.py
 python3 examples/hosted-team/test_preview.py
+python3 examples/hosted-team/test_departure_preview.py -v
 ```
 
 The tests break one thing at a time, such as an agent without its ceiling or two agents with one
