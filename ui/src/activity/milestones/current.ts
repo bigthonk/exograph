@@ -175,14 +175,15 @@ function follow(
   }
 
   const ordered = [...changes.values()].sort(byDay);
-  const state = uncertain ? 'unknown' : open ? 'open' : 'settled';
-  // Topic depth counts each fresh objection itself, once.
+  // The objection belongs to its original topic, even when a different
+  // topic contains the new challenge that reopened it.
+  const state = uncertain ? 'unknown' : open || disputed ? 'open' : 'settled';
   return {
     ...history,
     state,
     current: {
       asOf: index.today,
-      state: !uncertain && disputed ? 'open' : state,
+      state,
       evidence: ordered.map(({ line, day, kind }) => ({
         ...line.ref,
         role: day ? `${roles[kind]} on ${day}` : `${roles[kind]}, day unknown`,

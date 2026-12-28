@@ -108,7 +108,7 @@ function questions(lines: Line[], found: readonly Dispute[], part: string): Meas
   return {
     value: count === 0 && unchecked.length > 0 ? null : count,
     summary: unchecked.length > 0 ? `${known}, ${String(unchecked.length)} not checked` : known,
-    explanation: `${plural(asked.length, 'question')} that nothing has replaced, and ${plural(open.size, 'objection')} not settled by a stated line that replaced both sides.${doubt} Only what somebody wrote down as a question or an objection is counted.`,
+    explanation: `${plural(asked.length, 'question')} that nothing has replaced, and ${plural(open.size, 'objection')} still open or reopened after a settlement.${doubt} Only what somebody wrote down as a question or an objection is counted.`,
     evidence: [...asked, ...open, ...unchecked].map((line) => line.ref),
   };
 }

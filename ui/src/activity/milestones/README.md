@@ -114,8 +114,9 @@ Three measures side by side, each with its explanation and its lines, and no tot
 - **What it rests on.** Different sources and code files cited by the lines that still hold.
 - **Over how long.** Months in which the server recorded a line that is still here. Not known,
   rather than zero, when no record says.
-- **Still open.** Questions nothing has replaced, and objections not settled. An objection that was
-  replaced while the line it objects to was not read is listed as not checked.
+- **Still open.** Questions nothing has replaced and objections still open or reopened after
+  settlement. A fresh challenge can reopen the original objection in its topic and count in its
+  own topic too. An objection whose settlement cannot be checked is listed as not checked.
 
 ## Once for each viewer and scope
 

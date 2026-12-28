@@ -48,6 +48,7 @@ it('keeps the first settlement while following withdrawals, fresh objections and
   expect(conflict(full, '2026-01-02')).toBeUndefined();
   for (const [day, state, evidence, open] of [
     ['2026-01-03', 'settled', [], 0],
+    ['2026-01-04', 'settled', [], 0],
     ['2026-01-05', 'settled', [], 0],
     ['2026-01-06', 'open', ['withdraw'], 1],
     ['2026-01-09', 'open', ['withdraw', 'fresh'], 2],
@@ -104,6 +105,11 @@ it('shows the exact reopening line, drops it on access loss and ignores hidden e
     links: all(against('objection', 'claim'), { ...edge, from: { ...edge.from, vault } }),
   };
   expect(milestonesOf(more, OPTIONS)).toEqual(milestonesOf(base, OPTIONS));
+  const topic = { id: 'p', label: 'Policy', vault: VAULT, notes: [path] };
+  const depth = (readable: string[]) =>
+    topicDepth([topic], more, { ...OPTIONS, readable })[0]?.questions;
+  expect(depth([VAULT, vault])).toMatchObject({ value: 1, evidence: [{ line: 'objection' }] });
+  expect(depth([VAULT])?.value).toBe(0);
   const view = (read: string[]) => (
     <MemoryRouter>
       <Milestones
@@ -217,4 +223,21 @@ it('keeps a recorded first even when a step on its path has no server stamp', ()
     ),
   };
   expect(conflict(partial)).toMatchObject({ day: '2026-01-04', current: { state: 'unknown' } });
+});
+
+it('uses the text to distinguish an explicit end from a backdated replacement', () => {
+  const withText = (text: string): History => {
+    const record = note(path, [
+      ...sides,
+      { ...choice, loc: { ...choice.loc, lines: [5, 5] } },
+      withdrawal,
+      adoption,
+    ]);
+    return { ...history(), notes: all({ ...record, text: new Map([[5, text]]) }) };
+  };
+  const own = withText('- [supersedes] @effective[2026-01-03,2026-01-04) Adopted #stated');
+  const derived = withText('- [supersedes] Adopted #stated');
+  expect(conflict(own, '2026-01-04')?.current?.state).toBe('open');
+  expect(conflict(derived, '2026-01-04')?.current?.state).toBe('settled');
+  expect(conflict(derived, '2026-01-06')?.current?.state).toBe('open');
 });
