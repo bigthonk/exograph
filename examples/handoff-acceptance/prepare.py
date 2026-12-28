@@ -43,7 +43,8 @@ def packet(data, checks, copies, extras, limit):
             if cost <= left:
                 keep.add(pin["name"])
                 left -= cost
-    return render()
+    result = render()
+    return result if len(result) <= limit else minimum
 
 
 def main():

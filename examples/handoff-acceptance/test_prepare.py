@@ -79,11 +79,13 @@ class Packet(unittest.TestCase):
         # Replay the actual verdicts in every input order without starting 5,040 servers.
         checks = self.case.run_cli(compact(self.data).decode(), fixture.RECEIVER, 1)["checks"]
         rows = [(pin, checks[f"evidence[{i}]"]) for i, pin in enumerate(pins)]
+        required = {"bench", "rumour", "outside", "rerun"}
         for order in permutations(rows):
             data = dict(self.data, evidence=[pin for pin, _ in order])
             states = {f"evidence[{i}]": state for i, (_, state) in enumerate(order)}
             packet = prepare.packet(data, states, copies, [], len(expected))
-            self.assertCountEqual(json.loads(packet)["evidence"], [pins[0], *pins[4:]])
+            kept = [pin for pin, _ in order if pin["name"] in required]
+            self.assertEqual(packet, compact(dict(data, evidence=kept)))
 
     def test_only_the_independent_failure_blocks(self):
         failed = self.evidence("backup", "Fail", at="m2")
@@ -147,8 +149,11 @@ class Packet(unittest.TestCase):
 
     def test_invalid_inputs(self):
         self.data["evidence"].append(self.evidence("copy"))
+        self.data["evidence"].append(self.evidence("again"))
         for links in (("--copy", "missing", "copy"), ("--extra", "copy", "missing"),
                       ("--copy", "copy", "rehearsal", "--copy", "rehearsal", "copy"),
+                      ("--copy", "copy", "rehearsal", "--extra", "again", "copy"),
+                      ("--extra", "copy", "rehearsal", "--extra", "again", "copy"),
                       ("--copy", "copy", "rehearsal", "--extra", "copy", "rehearsal")):
             self.prepare(5000, *links, code=2)
         self.prepare(-1, code=2)
