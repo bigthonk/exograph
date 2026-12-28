@@ -1,11 +1,13 @@
 """Review a proposed retest against the same reader's discovery."""
 
 from copy import deepcopy
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -22,7 +24,9 @@ class Retest(unittest.TestCase):
     def setUp(self):
         self.runs = rows("runs.md") + rows("bridge.md")
         self.spec = proposal("swap.json")
-        self.runs[0]["loc"] = deepcopy(self.spec["premise"]["citation"])
+        source = (HERE / "eval/runs.md").read_bytes()
+        self.runs[0]["loc"].update(vault="org", note="sources/runs.md",
+                                   checksum="sha256:" + hashlib.sha256(source).hexdigest())
 
     def review(self, limit=32, spec=None):
         result = discover.discover(self.runs, [], FAILED, CONTROLS, limit)
@@ -84,6 +88,7 @@ class Retest(unittest.TestCase):
             self.assertIsNone(answer["distinguish_on"])
             self.assertIn("unknown dependency coverage", answer["gaps"])
         self.assertEqual(self.review(26)["support_edges"], 3)
+        # Keep support independent so that only the moving control disqualifies the swap.
         self.spec["support"] = "garden-ok"
         self.runs[3]["record"]["fixtures"].append("day-v1")
         answer = self.review()
@@ -138,6 +143,22 @@ class Retest(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to test the portable binary")
 class PortableRetest(unittest.TestCase):
+    def test_demo_reads_proposal_from_stdin(self):
+        binary = Path(os.environ["EXOGRAPH"]).resolve()
+        cmd = [sys.executable, "-B", HERE / "demo.py", "--binary", binary, "--review-retest"]
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"HOME": directory, "PATH": os.environ["PATH"]}
+            for name, expected in (("worker.json", []), ("swap.json", FAILED)):
+                data = (HERE / "eval" / name).read_bytes()
+                process = subprocess.run(cmd, input=data, capture_output=True, env=env)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertEqual(json.loads(process.stdout)["retest"]["distinguish_on"], expected)
+            oversized = data.ljust(64 * 1024 + 1)
+            process = subprocess.run(cmd, input=oversized, capture_output=True, env=env)
+            self.assertEqual(process.returncode, 2)
+            self.assertIn(b"64 KiB", process.stderr)
+            self.assertNotIn(b"nonnegative budget", process.stderr)
+
     def test_review_rebuild_and_hidden_bridge(self):
         binary = Path(os.environ["EXOGRAPH"]).resolve()
         with tempfile.TemporaryDirectory() as directory:

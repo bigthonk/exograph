@@ -19,7 +19,7 @@ def seed(binary, root, env):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes((HERE / "eval" / name).read_bytes())
     subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True,
-                   env=env, stdout=subprocess.DEVNULL)
+                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 
 def command(binary, root, actor):

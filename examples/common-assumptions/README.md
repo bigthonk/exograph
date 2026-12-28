@@ -144,10 +144,11 @@ python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --review-ret
 python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --review-retest < examples/common-assumptions/eval/swap.json
 ```
 
-| Change | Cost | Bad day predicts | Clock fault predicts | Distinguishing failures |
+| Change | Cost | Bad day predicts | Clock fault predicts | `distinguish_on` |
 | --- | ---: | --- | --- | --- |
-| New worker, same day | 2 | Both fail | Both fail | None |
-| Substitute `day-v2` only | 2 | Both pass | Both fail | `garden`, `pay` |
+| New worker, same day | 2 | Both fail | Both fail | `[]` |
+| Substitute `day-v2` only | 2 | Both pass | Both fail | `["garden", "pay"]` |
+| Same substitution without the citation | 2 | Both pass | Both fail | `null` |
 
 Repeat step 3 with `--review-retest < proposal.json` to review one
 proposal alongside the original ranking. Keep the same identity, acting

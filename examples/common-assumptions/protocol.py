@@ -6,7 +6,7 @@ MAX_OPTIONS = 32
 
 def require(condition):
     if not condition:
-        raise ValueError("invalid replay specification")
+        raise ValueError("invalid replay or retest specification")
 
 
 def label(value):

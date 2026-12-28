@@ -171,7 +171,7 @@ def review_support(result, runs, item, support, replacement):
     """Trace the offered receipt within discovery's remaining edge limit."""
     ledger = receipts(runs)
     if support not in ledger:
-        return dict(gaps=["missing support receipt", "unknown dependency coverage"])
+        return dict(gaps=["missing support receipt"])
     remaining = result["edge_limit"] - result["visited_edges"]
     paths, count, missing = walk(support, ledger, remaining)
     gaps = sorted(missing)
@@ -331,8 +331,10 @@ def main():
     try:
         if args.budget is not None or args.review_retest:
             data = sys.stdin.buffer.read(protocol.MAX_BYTES + 1)
-            if len(data) > protocol.MAX_BYTES or (args.budget is not None and args.budget < 0):
-                parser.error("choose a nonnegative budget and at most 64 KiB of JSON")
+            if len(data) > protocol.MAX_BYTES:
+                parser.error("provide at most 64 KiB of JSON")
+            if args.budget is not None and args.budget < 0:
+                parser.error("choose a nonnegative budget")
             spec = json.loads(data, object_pairs_hook=check.unique_object)
         with check.why.connect(args.binary, args.root, caller) as server:
             runs, runs_ok = check.collect(server, args.runs, True)
