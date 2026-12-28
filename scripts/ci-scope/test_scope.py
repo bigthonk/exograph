@@ -13,6 +13,17 @@ from unittest.mock import patch
 import scope
 
 
+def workflow_jobs(workflow):
+    jobs = workflow.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def range_step(job):
+    # The range step ends the scope job. Preserve blank lines in its shell.
+    return job.split("      - id: range\n", 1)[1].rstrip()
+
+
 class Routing(unittest.TestCase):
     def test_paths(self):
         for path in ("site/index.html", "README.md", "CONTRIBUTING.md", "demo/README.md",
@@ -99,12 +110,12 @@ class Required(unittest.TestCase):
         if os.environ.get("GITHUB_ACTIONS") == "true":
             self.assertTrue(os.environ.get("CI_WORKFLOW"), "missing inspected workflow")
         self.workflow = Path(os.environ.get("CI_WORKFLOW", self.trusted)).read_text()
-        jobs = self.workflow.split("\njobs:\n", 1)[1]
-        parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)
-        self.jobs = dict(zip(parts[1::2], parts[2::2]))
+        self.jobs = workflow_jobs(self.workflow)
 
     def test_scope_keeps_the_inspected_tree_separate(self):
         job = self.jobs["scope"]
+        self.assertIn("    outputs:\n      route: ${{ steps.range.outputs.route }}\n"
+                      "    steps:\n", job)
         self.assertEqual(job.count("persist-credentials: false"), 2)
         self.assertIn("ref: ${{ github.event.pull_request.base.sha || 'main' }}\n"
                       "          path: trusted\n", job)
@@ -117,9 +128,8 @@ class Required(unittest.TestCase):
 
         # test_audit replays only the trusted shell. Check that the proposed
         # step still has the same fallback without executing proposed commands.
-        marker = "      - id: range\n"
-        expected = self.trusted.read_text().split(marker, 1)[1].split("\n\n", 1)[0]
-        self.assertEqual(job.split(marker, 1)[1].rstrip(), expected)
+        trusted_job = workflow_jobs(self.trusted.read_text())["scope"]
+        self.assertEqual(range_step(job), range_step(trusted_job))
 
     def test_workflow_selects_the_required_jobs(self):
         # Workflow edits always take the full route. Pin the other routes too.

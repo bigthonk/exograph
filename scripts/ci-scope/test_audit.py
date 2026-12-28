@@ -9,6 +9,7 @@ import textwrap
 import unittest
 
 import scope
+from test_scope import range_step, workflow_jobs
 
 
 AUDIT = Path(__file__).with_name("audit.py").resolve()
@@ -54,7 +55,7 @@ class Audit(unittest.TestCase):
         # objects in the temporary repository supply the candidate inputs.
         root = AUDIT.parents[2]
         workflow = (root / ".github/workflows/ci.yml").read_text()
-        step = workflow.split("      - id: range\n", 1)[1].split("\n\n", 1)[0]
+        step = range_step(workflow_jobs(workflow)["scope"])
         self.assertIn("working-directory: inspected", step)
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
         home = self.repo.parent
