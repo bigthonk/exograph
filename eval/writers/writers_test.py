@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import checks  # noqa: E402
 import origins  # noqa: E402
+import recovery  # noqa: E402
 import run  # noqa: E402
 import writer  # noqa: E402
 
@@ -635,6 +636,100 @@ class Origins(unittest.TestCase):
                 for job, [loc] in jobs.items():
                     receipt = json.loads(cited(loc))
                     self.assertEqual((receipt["run"], receipt["result"]), (job, outcome))
+
+            saved = [p["recovery"] for p in parts if "recovery" in p]
+            self.assertEqual(len(saved), 2)
+            self.assertEqual(saved[0], saved[1])
+            normal = saved[0]["normal"]
+            self.assertEqual(normal["executions"], ["repeat-count.md", "uncertain-count.md"])
+            rows = {r["record"]["report"]: r for r in normal["reports"]}
+            for name in ("original", "recovered", "again"):
+                self.assertEqual(rows[name]["execution"], "uncertain-count.md")
+                self.assertEqual(rows[name]["loc"], rows["original"]["loc"])
+                self.assertEqual(rows[name]["write_id"], rows["original"]["write_id"])
+            self.assertNotEqual(rows["repeat"]["write_id"], rows["original"]["write_id"])
+            for row in rows.values():
+                self.assertIn("(by:welding@", cited(row["loc"]))
+            conflict = saved[0]["conflict"]
+            self.assertEqual(conflict["executions"], ["repeat-count.md"])
+            claims = conflict["receipts"]["uncertain-count.md"]
+            self.assertEqual({r["record"]["result"] for r in claims}, {"1", "2"})
+            for row in claims:
+                if row["record"]["result"] == "2":
+                    self.assertEqual(json.loads(cited(row["loc"])), row["record"])
+
+
+class Recovery(unittest.TestCase):
+    def reading(self, note, count=1):
+        station = run.workers("Count")[2]
+        raw = checks.lines(station, [DAY])[0]
+        text = (raw + "\n") * count
+        loc = dict(vault=run.VAULT, note=note, checksum=checks.checksum(text.encode()))
+        lines = [dict(author=checks.author(station), write_id=note + str(n),
+                      loc=dict(loc, lines=[n, n], line_id=checks.line_id(raw)))
+                 for n in range(1, count + 1)]
+        return True, dict(text=text, truncated=False, loc=loc, lines=lines)
+
+    def setUp(self):
+        self.task = dict(caller=["--as", "person:bob"])
+        self.bodies = {note: self.reading(note) for note in (origins.NOTE, recovery.REPEAT)}
+        self.reads = [self.bodies[origins.NOTE]] * 2
+
+    def close(self):
+        pass
+
+    def call(self, tool, args):
+        self.assertEqual((tool, args["vault"]), ("read", run.VAULT))
+        if args["note"] == origins.NOTE:
+            return self.reads.pop(0)
+        self.assertEqual(args["note"], "sources/reused.md")
+        text = (origins.HERE / "reused.md").read_text()
+        loc = dict(vault=run.VAULT, note=args["note"], checksum=checks.checksum(text.encode()))
+        return True, dict(text=text, truncated=False, loc=loc)
+
+    def observe(self):
+        return recovery.observe(self, run.VAULT, self.bodies)
+
+    def test_one_write_recovered_twice_and_an_independent_repeat(self):
+        cases = self.observe()
+        self.assertEqual(recovery.grade(cases), [])
+        self.assertEqual(self.reads, [])
+        for name, count in (("normal", 2), ("missing", 1), ("conflict", 1)):
+            case = cases[name]
+            self.assertEqual(len(case["executions"]), count)
+            self.assertEqual([r["record"]["report"] for r in case["reports"] if not r["execution"]],
+                             [] if name == "normal" else ["again", "original", "recovered"])
+        cases["normal"]["executions"].append("recovered")
+        self.assertTrue(recovery.grade(cases))
+        cases["normal"]["executions"].pop()
+        cases["normal"]["reports"][0]["write_id"] = "another write"
+        self.assertTrue(recovery.grade(cases))
+
+    def test_recovery_cannot_supply_a_missing_original(self):
+        self.bodies[origins.NOTE] = False, {"error": {"code": "not_found"}}
+        cases = self.observe()
+        self.assertTrue(recovery.grade(cases))
+        for case in cases.values():
+            self.assertEqual(case["executions"], ["repeat-count.md"])
+            self.assertEqual([r.get("reason") for r in case["reports"] if not r["execution"]],
+                             ["unknown source report"] * 2)
+
+    def test_incomplete_reads_are_not_zero_or_a_failure(self):
+        for change in (dict(cut=True), dict(truncated=True), dict(lines=[]), dict(text="")):
+            ok, body = self.reading(origins.NOTE)
+            self.assertIsNone(recovery.measure(run.VAULT, origins.NOTE, (ok, dict(body, **change))))
+        self.assertIsNone(recovery.measure(run.VAULT, origins.NOTE, self.reading(origins.NOTE, 0)))
+
+    def test_changed_observation_on_the_second_recovery(self):
+        self.reads[1] = self.reading(origins.NOTE, 2)
+        cases = self.observe()
+        self.assertTrue(recovery.grade(cases))
+        result = cases["normal"]
+        self.assertEqual(result["executions"], ["repeat-count.md"])
+        self.assertEqual(result["conflicting_runs"], ["uncertain-count.md"])
+        self.assertEqual(sorted(r["record"]["result"] for r in result["receipts"][origins.NOTE]), ["1", "2"])
+        self.assertEqual([r.get("reason") for r in result["reports"] if not r["execution"]],
+                         ["conflicting receipts"] * 3)
 
 
 class Judgements(unittest.TestCase):
