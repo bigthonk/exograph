@@ -140,6 +140,18 @@ class Evidence(unittest.TestCase):
         suite["checks"]["wide"] = "failed"
         self.assertEqual(self.inspect(aliases=["Wide"])["status"], "conflict")
 
+    def test_mapped_names_across_receipts_retain_both_spellings(self):
+        for name, status in [("exact", "supported"), ("green", "not run")]:
+            original, renamed = fixture(name), fixture(name)
+            checks = renamed["suites"]["grid:layout"]["checks"]
+            checks["Wide"] = checks.pop("wide")
+            self.reader.runs = [original, renamed]
+            result = self.inspect(aliases=["Wide"])
+            self.assertEqual(result["status"], status)
+            self.assertEqual([r["case"] for r in result["receipts"]], ["wide", "Wide"])
+            checks["Wide"] = "failed"
+            self.assertEqual(self.inspect(aliases=["Wide"])["status"], "conflict")
+
     def test_no_pass_from_a_non_pass_reference_or_stale_review(self):
         self.reader.review["test_refs"][0]["outcome"] = "failed"
         mismatch = self.inspect()
@@ -157,10 +169,10 @@ class Evidence(unittest.TestCase):
     def test_no_pass_from_excluded_case_or_unfinished_suite(self):
         suite = self.reader.runs[0]["suites"]["grid:layout"]
         suite["selection"] = ["empty"]
-        self.assertNotEqual(self.inspect()["status"], "supported")
+        self.assertEqual(self.inspect()["status"], "conflict")
         suite["selection"] = "all"
         suite["state"] = "cancelled"
-        self.assertNotEqual(self.inspect()["status"], "supported")
+        self.assertEqual(self.inspect()["status"], "unknown")
         suite["state"] = "finished"
         suite["checks"]["wide"] = "absent"
         self.assertEqual(self.inspect()["status"], "unknown")

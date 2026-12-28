@@ -106,7 +106,8 @@ def summarize(claim, rows, head):
         return "conflict", "current runs disagree"
     if not exact:
         return "unknown", "no receipt for the cited run, revision and platform"
-    if len({(r["case"], r.get("state"), r["outcome"]) for r in exact}) > 1:
+    # Each matched name already resolves to the cited case. Keep its spelling for display.
+    if len({(r.get("state"), r["outcome"]) for r in exact}) > 1:
         return "conflict", "receipts disagree for the cited run"
 
     row = exact[0]

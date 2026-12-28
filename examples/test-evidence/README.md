@@ -38,7 +38,7 @@ export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
   then exit 1
   else test "$?" = 1
   fi
-  python3 -B -m unittest discover -s "$example" -v
+  python3 -IB -m unittest discover -s "$example" -v
 )
 ```
 
