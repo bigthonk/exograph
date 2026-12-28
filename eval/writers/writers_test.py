@@ -661,26 +661,30 @@ class Origins(unittest.TestCase):
 
 class Recovery(unittest.TestCase):
     def reading(self, note, count=1):
-        station = run.workers("Count")[2]
-        raw = checks.lines(station, [DAY])[0]
-        text = (raw + "\n") * count
+        cutting, _, welding = run.workers("Count")[:3]
+        writers = [cutting] + [welding] * count
+        raw = [checks.lines(w, [DAY])[0] for w in writers]
+        text = "".join(line + "\n" for line in raw)
         loc = dict(vault=run.VAULT, note=note, checksum=checks.checksum(text.encode()))
-        lines = [dict(author=checks.author(station), write_id=note + str(n),
-                      loc=dict(loc, lines=[n, n], line_id=checks.line_id(raw)))
-                 for n in range(1, count + 1)]
+        lines = [dict(author=checks.author(w), write_id=note + str(n),
+                      loc=dict(loc, lines=[n, n], line_id=checks.line_id(line)))
+                 for n, (w, line) in enumerate(zip(writers, raw), 1)]
         return True, dict(text=text, truncated=False, loc=loc, lines=lines)
 
     def setUp(self):
         self.task = dict(caller=["--as", "person:bob"])
+        self.closed = False
         self.bodies = {note: self.reading(note) for note in (origins.NOTE, recovery.REPEAT)}
         self.reads = [self.bodies[origins.NOTE]] * 2
 
     def close(self):
-        pass
+        self.closed = True
 
     def call(self, tool, args):
         self.assertEqual((tool, args["vault"]), ("read", run.VAULT))
         if args["note"] == origins.NOTE:
+            self.assertTrue(self.closed, "recovery reused a server")
+            self.closed = False
             return self.reads.pop(0)
         self.assertEqual(args["note"], "sources/reused.md")
         text = (origins.HERE / "reused.md").read_text()
@@ -702,8 +706,14 @@ class Recovery(unittest.TestCase):
         cases["normal"]["executions"].append("recovered")
         self.assertTrue(recovery.grade(cases))
         cases["normal"]["executions"].pop()
-        cases["normal"]["reports"][0]["write_id"] = "another write"
-        self.assertTrue(recovery.grade(cases))
+        for row in cases["normal"]["reports"]:
+            name = row["record"]["report"]
+            note = recovery.REPEAT if name == "repeat" else origins.NOTE
+            with self.subTest(report=name):
+                self.assertEqual(row["loc"], self.bodies[note][1]["lines"][1]["loc"])
+                self.assertEqual(row["write_id"], note + "2")
+                with mock.patch.dict(row, write_id=origins.NOTE + "2" if name == "repeat" else "another write"):
+                    self.assertTrue(recovery.grade(cases))
 
     def test_recovery_cannot_supply_a_missing_original(self):
         self.bodies[origins.NOTE] = False, {"error": {"code": "not_found"}}

@@ -29,7 +29,8 @@ the same commands, such as the Rust rewrite (`cargo build --release -p exograph`
 3. **Seven notes, one writer each**, at once. All land on the first try.
 4. **Restart and rebuild.** Bob, another member of the floor team, reads every note above.
    Then `index/` is deleted and rebuilt, and he reads them again through a new server.
-   Both the notes and the evidence below must give the same answers.
+   Both the guard comparisons and the [recovery checks](#did-recovering-the-lost-reply-add-another-measurement)
+   run each time. The notes and both sets of evidence must give the same answers.
 5. **The control.** The writer whose answer was lost rereads for the new checksum, but
    sends again without looking whether its line is already there. The server accepts the
    line a second time, and the checks must report that and nothing else. (A repeat on the
