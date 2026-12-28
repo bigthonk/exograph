@@ -268,7 +268,7 @@ export function fakeMemory(
         // As the server matches a title: whole, in any case.
         (key.startsWith(`${vault}\n`) && note.title.toLowerCase() === named.toLowerCase()),
     );
-  const obs = (key: string, index: number): ObsLine => {
+  const obs = (key: string, index: number, revision = checksum(key)): ObsLine => {
     const [vault = '', path = ''] = key.split('\n');
     const note = notes.get(key);
     const head = note?.head.length ?? 0;
@@ -277,12 +277,12 @@ export function fakeMemory(
     const loc = (at: number) => ({
       vault,
       note: path,
-      checksum: checksum(key),
+      checksum: revision,
       lines: [head + 1 + at, head + 1 + at] as [number, number],
       line_id: note?.lines[at]?.id ?? '',
     });
     const by = (note?.lines ?? []).flatMap((l, at) =>
-      parseLine(l.raw).category === 'supersedes' && l.raw.includes(`#^${id}]]`) ? [loc(at)] : [],
+      l.raw.includes(`#^${id}]]`) && parseLine(l.raw).category === 'supersedes' ? [loc(at)] : [],
     );
     const actor = `person:${parsed.stamp?.name ?? 'alice'}`;
     return {
@@ -307,11 +307,12 @@ export function fakeMemory(
     const [from, to] = args.lines ?? [1, all.length];
     const end = Math.min(to, all.length, from + (args.max_lines ?? 400) - 1);
     const truncated = end < Math.min(to, all.length);
+    const revision = checksum(key);
     return {
       loc: {
         vault,
         note: path,
-        checksum: checksum(key),
+        checksum: revision,
         // Named whole only when it is, as the server does.
         ...(args.lines || truncated ? { lines: [from, end] as [number, number] } : {}),
       },
@@ -321,7 +322,7 @@ export function fakeMemory(
       ...(args.verbosity === 'detailed'
         ? {
             lines: note.lines
-              .map((_, i) => obs(key, i))
+              .map((_, i) => obs(key, i, revision))
               .filter((l) => {
                 const at = l.loc.lines?.[0] ?? 0;
                 return at >= from && at <= end;
