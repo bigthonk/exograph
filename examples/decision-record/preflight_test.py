@@ -79,10 +79,21 @@ class Preflight(unittest.TestCase):
         result = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
         self.assertEqual(before, vault_files())
         self.assertEqual(result.returncode, {USABLE: 0, MISSING: 3}.get(expected, 1), result)
+        self.assertEqual(result.stderr, "")
         reply = json.loads(result.stdout)
         self.assertEqual(reply["status"], expected, reply)
         self.assertEqual(reply["usable"], expected == USABLE)
         return reply
+
+    def check_injected(self, client, rule, review, day, expected):
+        """Run the real argument parser and renderer with a controlled session."""
+        argv = ["preflight.py", "--root", str(self.root), "--binary", BINARY, "--as", "person:pat",
+                "--vault", "org", "--on", day, "--decision", rule, "--endorsement", review]
+        with patch.object(record, "Client", return_value=nullcontext(client)), patch.object(sys, "argv", argv):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(preflight.main(), {USABLE: 0, MISSING: 3}.get(expected, 1))
+            self.assertEqual(json.loads(output.getvalue()),
+                             dict(status=expected, usable=expected == USABLE, on=day))
 
     def test_withdraw_first(self):
         first, old = self.write("original"), self.write("approve")
@@ -127,14 +138,20 @@ class Preflight(unittest.TestCase):
         self.check(rule, unresolved, MISSING)
 
     def test_usage_errors(self):
-        cmd = [sys.executable, str(HERE / "preflight.py"), "--root", str(self.root),
-               "--as", "person:pat", "--vault", "org", "--decision", "rule.md#^000000000000",
-               "--endorsement", "review.md#^000000000000"]
+        rule, review = self.write("original"), self.write("approve")
+        cmd = [sys.executable, str(HERE / "preflight.py"), "--root", self.root.name, "--binary", BINARY,
+               "--as", "person:pat", "--vault", "org", "--on", "2026-12-02",
+               "--decision", rule, "--endorsement", review]
+        # Prove this exact executable, relative root and identity work before varying one argument.
+        options = dict(cwd=self.root.parent, text=True, capture_output=True, timeout=30)
+        self.assertEqual(subprocess.run(cmd, **options).returncode, 0)
         for option, value in [("--decision", "rule.md#^bad"), ("--on", "2026-12-1"),
                               ("--on", "2026-02-30"), ("--binary", str(self.root / "missing")),
                               ("--as", "person:unknown")]:
             with self.subTest(value=value):
-                result = subprocess.run(cmd + [option, value], text=True, capture_output=True, timeout=30)
+                changed = cmd.copy()
+                changed[cmd.index(option) + 1] = value
+                result = subprocess.run(changed, **options)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
                 self.assertIn(option, result.stderr)
@@ -172,6 +189,7 @@ class Preflight(unittest.TestCase):
             for day, expected in [("2026-12-02", USABLE), ("2027-01-01", PENDING)]:
                 reader = preflight.Reader(client, "org", preflight.day(day))
                 self.assertEqual(reader.check(preflight.reference(rule), preflight.reference(review)), expected)
+                self.check_injected(client, rule, review, day, expected)
 
     def test_inferred_approval(self):
         rule = self.write("original")
@@ -274,12 +292,7 @@ class Preflight(unittest.TestCase):
                 with self.assertRaises(record.Stop):
                     reader.check(preflight.reference(rule), preflight.reference(review))
                 reads = 0
-                argv = ["preflight.py", "--root", str(self.root), "--binary", BINARY, "--as", "person:pat",
-                        "--vault", "org", "--on", "2026-12-02", "--decision", rule, "--endorsement", review]
-                with patch.object(record, "Client", return_value=nullcontext(client)), patch.object(sys, "argv", argv):
-                    with redirect_stdout(io.StringIO()) as output:
-                        self.assertEqual(preflight.main(), 3)
-                    self.assertEqual(json.loads(output.getvalue())["status"], MISSING)
+                self.check_injected(client, rule, review, "2026-12-02", MISSING)
                 self.assertEqual({call["tool"] for call in client.log}, {"read", "links"})
 
 

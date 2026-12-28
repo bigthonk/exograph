@@ -4,6 +4,7 @@
 import argparse
 import datetime
 import json
+import os
 import re
 import sys
 
@@ -166,7 +167,7 @@ def main():
     args = parser.parse_args()
     try:
         binary = record.find_binary(args.binary)
-        with record.Client(binary, args.root, args.chain + [args.actor]) as client:
+        with record.Client(binary, os.path.abspath(args.root), args.chain + [args.actor]) as client:
             try:
                 status = Reader(client, args.vault, args.on).check(args.decision, args.endorsement)
             except (record.Stop, RuntimeError, OSError, KeyError, ValueError, TypeError, IndexError):

@@ -27,8 +27,8 @@ temporary, and the people, the company and the sources are invented. `--binary P
 
 After `decision_record.py show`, look at the current decision and the submitted
 `[endorsed]` line. An approval under “Also tied” can belong to an **earlier**
-revision. Copy each vault-relative note path and twelve-digit hexadecimal line
-ID from the text view or a detailed `read`. Set `ROOT` to your Exograph root.
+revision. Copy each vault-relative note path and line ID (12 lowercase hex
+digits) from the text view or a detailed `read`. Set `ROOT` to your Exograph root.
 In this Alder example replace both placeholders with the IDs from your run.
 The writer's stamp affects the ID.
 
