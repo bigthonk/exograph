@@ -23,6 +23,55 @@ reported as a deletion and addition. Supply untracked paths explicitly with
 `--path`. The script requests names and revision metadata from Git. It sends
 no patch to the server and returns no patch or code excerpts.
 
+## Recheck the patch before review
+
+Save the proposed brief privately outside the checkout. Keep the resolved base
+so a moving branch or a new commit doesn't change the comparison.
+
+```sh
+before=$(mktemp)
+base=$(git rev-parse HEAD)
+python3 scripts/change-brief/brief.py --repo github.com/bigthonk/exograph \
+  --base "$base" --path examples/dev-memory/check.py --limit 20 > "$before"
+# Edit, stage any new files, then recheck the net tracked changes.
+python3 scripts/change-brief/brief.py --repo github.com/bigthonk/exograph \
+  --base "$base" --diff --compare "$before" --limit 20
+rm "$before"
+```
+
+The command builds a fresh brief for the diff under the current opt-in.
+It never replays saved calls or copies old statements into the answer. Use
+your own original JSON. The file supplies proposed paths and comparison
+data and isn't authenticated. Keep the same checkout and memory for both
+runs. A different repository ID or resolved base, an unreadable brief or
+an unavailable diff stops comparison with a nonzero exit.
+
+Read `comparison` alongside the current `decisions` and `gaps`.
+
+- `new_paths` and `untouched_paths` compare exact names. Reverted edits,
+  untracked files and edits outside this diff are invisible. A rename
+  touches both names.
+- `decisions` still ranks the Git diff alone. The command then checks every
+  untouched proposal under the same lookup budget, including paths with no
+  previous pin. `comparison.untouched_decisions` shows new or changed rows
+  found only on those paths, even when the diff is empty. Both lists supply
+  the citations in `new_decisions` and `changed_evidence`.
+- `new_decisions` cites current rows absent from the saved answer. This
+  includes corrections and can reflect changes in visibility or ranking.
+  Repeated lines are paired one to one, matching exact locations first
+  and then moved copies with the same vault, note and line ID.
+  `superseded` cites prior lines the current walk saw had expired or been
+  replaced. Inspect the current rows to see what holds now.
+- `changed_evidence` names the fields that changed for the same vault, note
+  and line ID. Check for moved lines, different routes or pin drift, conflicts
+  and citation changes. Editing a statement normally changes its line ID,
+  so expect a new row and a gap if the old reference disappeared.
+- `gaps` flags incomplete briefs, missing source versions in older snapshots
+  and prior references the current walk couldn't see. Each list of decisions
+  gets up to `--limit` rows. The shared byte cap drops untouched rows first.
+  Raise `--limit` on both runs or narrow the change if rows were omitted.
+  An empty comparison never establishes compliance.
+
 ## Read the JSON
 
 - `base` is the resolved local commit. Decisions are current on the local day
@@ -30,6 +79,9 @@ no patch to the server and returns no patch or code excerpts.
   and rules, including the development memory `replaces … as rule` and
   `as decision` forms. A null `reason` means no inline reason was recorded.
   Check the cited note and its sources before relying on it.
+- `source_versions` records each resolved source's `vault`, note path
+  (`note`) and `checksum`. A change can be anywhere in that note. The
+  command does not verify the cited passage.
 - `via` shows the best route to each line. A direct pin belongs to that line.
   A replacement inherits a link from an older line. An indirect route follows
   one explicit note link, including a reviewed code link. Incoming mentions can
@@ -91,3 +143,7 @@ the first five rows and prints compact JSON bytes for each answer, excluding
 the newline, transport and intermediate calls. The baseline is one detailed
 incoming anchor lookup at the exact repository and path. The brief also
 checks the result after deleting and rebuilding the index.
+The comparison case edits a dependent file, stages a rename, changes an
+unrelated binary, corrects a rule and edits a cited source. It checks the
+current rows against a fresh diff brief and repeats after a rebuild. Separate
+cases drop a source and a prior note and switch to a less privileged reader.

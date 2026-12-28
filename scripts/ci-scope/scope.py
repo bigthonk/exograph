@@ -33,22 +33,22 @@ def route(paths):
 
 
 def classify(event, ref, base, head, cwd="."):
-    if not ((event == "push" and ref == "refs/heads/main") or
-            (event == "pull_request" and re.fullmatch(r"refs/pull/\d+/merge", ref))):
+    # A newer push to main cancels the older main runs, which may have chosen the
+    # full route. The push's own range can be editorial or UI only, so every push
+    # to main runs everything.
+    if event == "push" and ref == "refs/heads/main":
+        return "full"
+    if not (event == "pull_request" and re.fullmatch(r"refs/pull/\d+/merge", ref)):
         return "full"
     if not all(re.fullmatch("[0-9a-f]{40}", sha) and sha != "0" * 40 for sha in (base, head)):
         return "full"
     try:
-        if event == "pull_request":
-            # An older ancestor could hide a path restored to its old contents.
-            parents = subprocess.check_output(
-                ["git", "show", "-s", "--format=%P", head, "--"],
-                cwd=cwd, stderr=subprocess.PIPE, text=True).split()
-            if len(parents) != 2 or parents[0] != base:
-                return "full"
-        else:
-            subprocess.run(["git", "merge-base", "--is-ancestor", base, head],
-                           cwd=cwd, check=True, stderr=subprocess.PIPE)
+        # An older ancestor could hide a path restored to its old contents.
+        parents = subprocess.check_output(
+            ["git", "show", "-s", "--format=%P", head, "--"],
+            cwd=cwd, stderr=subprocess.PIPE, text=True).split()
+        if len(parents) != 2 or parents[0] != base:
+            return "full"
         # A rename must include the old name. NUL is the only safe path separator.
         diff = subprocess.check_output(
             ["git", "diff", "--no-renames", "--ignore-submodules=none", "--name-only",

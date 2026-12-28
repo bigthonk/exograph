@@ -4,9 +4,11 @@ To force full coverage on any branch, select **Actions → CI → Run workflow**
 choose the branch, or run `gh workflow run ci.yml --ref BRANCH`. Dispatching
 **Web** by itself still runs the entire Web matrix.
 
-[CI](../../.github/workflows/ci.yml) starts on every PR and push to main. The
+[CI](../../.github/workflows/ci.yml) starts on every PR and push to main. A push
+to main always runs everything, because a newer push to main cancels the older
+main runs, which may have needed the full route. For a PR, the
 scope job gets full history and compares the PR base with the tested merge
-commit, or the push's previous tip with its new tip. If the PR base differs
+commit. If the PR base differs
 from the merge's first parent, it runs everything. Git lists every changed
 path between those trees, including deletions and both names of a move. No
 event file list, path filter or last-commit shortcut is involved.
@@ -31,8 +33,8 @@ from the checkout in that checkout's portable Rust build.
 Unknown paths, workflows, shared build inputs, contracts, audit harnesses,
 `docs/ASSUMPTIONS.md`, `docs/ui/DESIGN.md` and the demo's scorecard sources
 (`docs/EVAL.md` and `docs/landscape/matrix.md`) take the full route. So do
-empty ranges, missing or unrelated history and events other than PR merges
-and pushes to main. Release and Pages workflows remain independent.
+empty ranges, missing or unrelated history and events other than PR merges.
+Release and Pages workflows remain independent.
 
 **Required checks** runs even after a failed dependency. It checks the scope
 result and every selected job, including the entire reusable Web workflow
@@ -40,6 +42,85 @@ when selected. A missing, skipped, cancelled or failed required job fails
 the aggregate. GitHub displays called Web jobs under the caller's prefix.
 Use **Required checks** for branch protection. Individual jobs can be
 skipped, including **web (editorial checks)** on UI and full runs.
+
+## Audit build inputs locally
+
+When a Cargo target starts embedding a file, check the *next* edit to that
+file. The change to the Rust code itself usually selects full CI, which can
+hide a gap. From a trusted checkout with Git and Python 3.11+ run
+
+```sh
+python3 scripts/ci-scope/test_audit.py
+python3 scripts/ci-scope/audit.py origin/main
+python3 scripts/ci-scope/audit.py                  # HEAD
+python3 scripts/ci-scope/audit.py "$(git write-tree)"  # staged snapshot
+```
+
+The audit reads one complete local Git tree, including renamed files under
+their current names. It ignores unstaged and untracked files. It never runs
+a build, fetches missing objects, follows symlinks or starts Actions.
+It tests each input alone with the checkout's [route function](scope.py).
+For example, a new `include_str!("../README.md")` in `src/lib.rs` gives
+
+```text
+'README.md' selects editorial, consumer rust ('src/lib.rs') requires full
+```
+
+Exit 0 means no gaps in the inputs examined. Exit 1 lists gaps. Exit 2
+means incomplete evidence, even if some gaps were also reported. Check for
+missing files or blobs, unmatched globs, computed paths, symlinks or submodules.
+Resolve unknowns before relying on a reduced route. Move an affected path
+to full coverage or cover the consumer on the reduced route and update its
+tests. Use the manual full run above for an immediate check.
+
+The existing **CI scope** job has the tested tree checked out. To replay the
+audit there, the command alongside `test_scope.py` would be
+`python3 scripts/ci-scope/audit.py "$GITHUB_SHA"`. The checkout must have
+the relevant blobs locally. This is a local check today. It does not change
+the workflow, its outputs or the required checks.
+
+### What the scan covers
+
+- The root package, the rewrite's `crates/*`, `platform` and `compat`,
+  and the P1 property harness map to the `rust`, `rewrite` and `props` jobs.
+  It checks explicit Cargo target paths and Rust files under each package's
+  `src`, `examples`, `benches` and `tests`. It also scans Rust files below
+  explicit targets' directories such as `cargo/`, except for targets at
+  the package or repository root. The three integration tests
+  selected by **content** are already covered. Compiling a library during
+  those tests still skips its unit tests and other full-suite consumers.
+- From conventional and explicit Cargo entry points the scan follows
+  `mod helper;` (`helper.rs` or `helper/mod.rs`), inline modules and
+  `#[path = "tools/helper.rs"] mod helper;`. A module declaration inside
+  an `include!` fragment looks for files beside the fragment. Unlinked
+  files still get checked for embeds without assuming a module directory.
+- It recognizes `include!`, `include_str!` and `include_bytes!` with
+  source-relative literal or raw strings, and
+  `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`. The scan follows nested
+  `include!` code even outside those directories. The other two macros
+  embed data, so their inputs are checked without parsing them as Rust.
+  The two UI asset modules
+  include a generated `ui/dist/embed.rs` supplied by both Web paths.
+- In `build.rs` or a script named by `package.build`, it checks literal
+  `cargo:rerun-if-changed=` and `cargo::rerun-if-changed=` strings,
+  `read`, `read_to_string`, `File::open`, `read_dir` and `glob` calls.
+  This includes code brought into the script by `include!` and helper
+  modules. Cargo directives can be
+  separated by newlines or by `\n` in a regular string.
+  Paths start at the package directory. Directories include all tracked
+  descendants. Globs match tracked files component by component using
+  case-sensitive Python `fnmatch` rules, including dotfiles. A whole
+  `**` matches zero or more components.
+
+This is a static scan. It can count disabled code or unused files. It does
+not resolve the full module graph (including conditional path attributes),
+nested comments, macro expansion, arbitrary Rust expressions, build
+dependencies in other crates, runtime reads, Cargo packaging patterns,
+Bazel or Web dependencies. Recognized calls with computed or escaped paths
+give incomplete results. For example, `Path::new("site").read_dir()`
+has a literal directory, but `p.read_dir()` needs manual inspection.
+Other spellings can go undetected. Review new
+build mechanisms and changes to package or job layout separately.
 
 ## Runner time
 
@@ -64,12 +145,12 @@ journeys. Actual savings need comparable post-change runs.
 
 From the repository root, run `python3 scripts/ci-scope/test_scope.py` and
 `actionlint .github/workflows/ci.yml .github/workflows/web.yml`. To replay a
-push, substitute commit IDs for the two arguments (the parent and commit
-below are a website change).
+pull request merge, substitute commit IDs for the two arguments (the first parent and the merge
+commit below, a website change).
 
 ```sh
 PYTHONPATH=scripts/ci-scope python3 -c '
 import sys, scope
-print(scope.classify("push", "refs/heads/main", *sys.argv[1:]))
+print(scope.classify("pull_request", "refs/pull/1/merge", *sys.argv[1:]))
 ' $(git rev-parse ce997f4be^ ce997f4be)
 ```

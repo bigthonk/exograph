@@ -81,6 +81,44 @@ and 200 characters per line and flag any shortening.
 Run `python3 examples/drift-review/test_moves.py` for the offline
 comparison with the ordinary review, including copies and a depth-one clone.
 
+## Recheck a proposed move
+
+With `--find-moves --json`, a single exact match can include a
+`moves.proposal` object. It records the decision location and checksum,
+original anchor and resolved pin, tracked ref, observed indexed head and
+candidate location. Save just that object for the move you inspected.
+For example, the `shifted` sample above has one changed pin.
+
+```sh
+python3 examples/drift-review/review.py --root "$work/shift" --as person:ines \
+  --find-moves --json | python3 -c '
+import json, sys
+row, = json.load(sys.stdin)["groups"]["changed"]
+json.dump(row["moves"]["proposal"], sys.stdout)' > "$work/move.json"
+python3 examples/drift-review/review.py --root "$work/shift" --as person:ines \
+  --recheck "$work/move.json" --json
+```
+
+Keep proposals as private as the notes. Recheck after the next sync and
+before citing the move. The command reads the decision and pin again as
+the caller, checks the first indexed ref with `status`, and repeats the
+bounded scan from the pin to the current indexed head. When the head
+advances, the observed commit must still be on that first-parent chain
+and the proposal must also match a fresh scan at the observed commit.
+
+| Result | Meaning |
+| --- | --- |
+| `confirmed` | The same path, span and symbol (where applicable) still give the only exact match in the scanned changes. Use the returned candidate at `head`. |
+| `review` | Start a new review. The old target stopped drifting, the match moved again, changed or disappeared, or there may be copies. |
+| `unavailable` | The comparison could not be verified. Check access, the note checksum, branch, history and scan limits before retrying. |
+
+Only `confirmed` returns a candidate. Check the JSON status even when
+the command succeeds. A missing branch or failed sync can prevent a
+proposal or confirmation. Tool calls are separate snapshots. The client
+checks the branch again before confirming, but cannot lock the index
+or detect remote changes that have yet to reach it. The same scan limits
+and blind spots apply as above. Neither command edits the old evidence.
+
 ## Record a correction separately
 
 If you agree with Theo after inspecting the change at `doubled`, read

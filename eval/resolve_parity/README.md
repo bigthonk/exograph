@@ -4,7 +4,9 @@ Run this offline beside the [tier 1 oracle](../../docs/EVAL.md) or after the
 [rewrite checks](../../CONTRIBUTING.md). [resolution_cases](../resolution_cases/)
 judges a client's answer. Here the questions go directly to the binary's
 `read` and `links` tools, including when a pointer should find **no line**.
-No server, model, credential, existing vault or index is needed.
+The runner creates temporary roots, homes and a disposable local credential.
+It starts `exograph serve` over stdio and loopback HTTP. It needs no external
+server, model, existing credential, vault or index.
 
 From the repository root with Python 3.9 or later, using the same Cargo binary
 as the rewrite tests (adjust the path if you set `CARGO_TARGET_DIR`):
@@ -15,6 +17,7 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 binary=rattle/rust/target/debug/exograph
 python3 eval/resolve_parity/run.py --binary "$binary"
 python3 eval/resolve_parity/run.py --binary "$binary" --wrong-edge  # expect exit 1
+python3 eval/resolve_parity/run.py --binary "$binary" --stale-edge  # expect exit 1
 ```
 
 On x86-64 Linux with AVX2 and the [Rattle toolchain](../../rattle/TOOLCHAIN.md),
@@ -27,9 +30,11 @@ python3 eval/resolve_parity/run.py --binary "$binary" \
 ```
 
 With no `--native`, the report says that comparison was skipped. With it, each
-binary must pass independently and give equal JSON replies and stderr on the same
-calls. Use trusted binaries. The runner cannot establish their build provenance.
-This check runs manually, outside CI.
+binary must pass independently and give equal JSON replies on the same calls
+(plus equal `stderr` on one-shot and clean `exograph call` probes; `serve` logs
+carry ephemeral root paths and ports and are checked separately for leaks and
+exit status). Use trusted binaries. The runner cannot establish their build
+provenance. This check runs manually, outside CI.
 
 ## Where the expectations come from
 
@@ -66,8 +71,84 @@ labels and replace unknown locations with `?`.
 
 To replay a counterexample, rerun the same command and look up the named case.
 `--wrong-edge` changes just the expectation for `holder` to `edit supersedes copy`.
-The real edge should read `edit supersedes old`. [parity_test.py](parity_test.py)
-also supplies reversed, duplicated, omitted and cross-vault edges to the judge.
+The real edge should read `edit supersedes old`. `--stale-edge` keeps the obsolete
+`edit supersedes alpha_old` expectation on `warm_fs_vanished` after `a/hours.md`
+disappears, proving detection on both `read` pointers and `links` edges.
+[parity_test.py](parity_test.py) also supplies reversed, duplicated, omitted,
+stale-reverse, ambiguous-title, leaking and cross-vault replies to the judge.
+
+## Warm readers and access changes
+
+[warm.py](warm.py) keeps a primary reader connected through each four-step
+sequence. It runs `exograph sync` and waits 4.2 seconds before opening the
+readers, past the [three-second threshold](../../rattle/rust/crates/exo_git/src/stamp.rs)
+for reusing unchanged note bodies (#949). At every step a fresh `exograph call`
+process must agree with each MCP tool reply. The primary reader checks the
+whole graph. Each extra reader checks one query against that same graph.
+Both the warm and fresh answers must meet the following expectations.
+
+- `read` returns the exact note, pointer flags, `superseded_by`, `superseded`
+  and validity dates. Title lookup returns the unique note or the exact
+  ordered list of ambiguous candidates.
+- `links` in both directions returns the complete depth-one edge set and
+  the reader's current vaults.
+- Hidden notes must give an explicit `not_found` on all three calls. Missing
+  data, incomplete pages and errors such as a timeout fail the check.
+
+The runner checks for hidden claims (including unique sentinel text), line
+ids, checksums, paths and vault names in replies, MCP frames, HTTP headers
+and new server log output. It allows values shared with visible notes and
+identifiers supplied by the request. Failures on denied calls use labels like
+`hidden#0`. These are checks for specific fixture strings, so they cannot rule
+out arbitrary encodings or partial disclosures.
+
+### File permissions over stdio
+
+The primary `exograph serve --as person:ali` reader starts each view by
+reading `a/hours.md`. Seven other processes each repeat one query as their
+first and only request in every view. They read the pointing note, follow
+its outgoing links, look up `Hours`, query incoming links on each of the
+three candidates, or read the replacement. This exposes stale answers that
+a preceding request could otherwise refresh.
+
+| Step | Change in the org vault | Expected result |
+|---|---|---|
+| `warm_fs_initial` | `a/hours.md` holds the old line. `m/hours.md` lacks it. `z/hours.md` also holds it but starts unreadable. | Both the correction and the citation in `changes.md` target `a/hours.md`. |
+| `warm_fs_vanished` | `chmod 000 a/hours.md` | The correction has `resolved: false` and no edge. The citation and unique title lookup move to `m/hours.md`. |
+| `warm_fs_replaced` | `chmod 600 z/hours.md` | The correction targets `z/hours.md`. The citation stays on `m/hours.md`. Only these two title candidates appear. |
+| `warm_fs_restored` | `chmod 600 a/hours.md` | Both edges return to `a/hours.md` by path order. The other two notes lose their reverse edges and the replacement loses its closing date. |
+
+### Team access over HTTP
+
+The primary and nine extra loopback servers share one disposable credential
+from `exograph credential issue`. Each opens a session with MCP protocol
+`2025-06-18`. One extra reader repeats the unscoped title lookup. For each
+team, four others independently repeat a target read, an incoming link query,
+a correction read and an outgoing link query. Each runs just that query in
+every view, including replacement and restoration. Separate servers prevent
+one request from refreshing another reader's in-memory cache.
+
+The runner atomically replaces `exograph.toml` to move Ali from `shed` to no
+team, then to `barn`, then back to `shed`. The four examples are
+`warm_http_initial`, `warm_http_revoked`, `warm_http_replaced` and
+`warm_http_restored`. The org and both team vaults contain `Hours` with
+distinct claims. Each correction resolves within its vault. Only accessible
+vaults may contribute title candidates.
+
+### When to reconnect
+
+Stdio keeps its startup identity and team configuration. Restart the process
+after a membership change. The separate `stdio_boundary` example opens a
+reader without sync or a settle wait. Removing Ali from `shed` changes the
+fresh process's answer immediately. The old stdio reader still sees the team
+note until reconnect, when the new reader must match the fresh process.
+File permission changes within a reachable vault take effect without restart.
+
+HTTP [refreshes access](../../rattle/rust/crates/exo_cli/src/tools.rs) for
+each tool call. Keep the same session for team changes. A revoked or expired
+credential requires a new credential and session. Removing the caller can
+also prevent authentication. These credential changes and invalid config
+files are outside this sequence.
 
 ## Limits
 
@@ -78,9 +159,21 @@ the id. Real vaults cannot supply duplicate identical paths in one vault.
 The [parser](../../rattle/rust/crates/exo_vault/src/parse.rs) trims the target
 before resolution, so the padded example cannot isolate `strip_lead`'s trim.
 These calls cannot establish the trim laws, arbitrary byte handling, or behavior
-on invalid UTF-8. The examples omit live refresh in a running server, write
-warnings, multi-hop traversal and deciding which claim to believe. The access
-checks cover these calls and readers only.
+on invalid UTF-8. The examples omit write warnings, multi-hop traversal,
+network filesystems, concurrent write races and deciding which claim to believe.
+The access checks cover these calls, transports and readers only.
+
+`warm_fs_*` requires a non-root POSIX user on a filesystem enforcing
+`chmod 000`. Running as root fails with `no usable result`. Waiting makes
+unchanged files eligible for reuse under local timestamp assumptions.
+The public calls cannot show whether the reader actually reused cached data.
+
+`warm_http_*` requires permission to bind ephemeral loopback ports. The
+client sends the same validated `Mcp-Session-Id` on subsequent requests
+and rejects conflicting echoes. It cannot inspect server-side session reuse.
+The portable server exits 0 on `SIGTERM`. Native `exograph_rt` currently
+uses the default signal disposition. The runner accepts either shutdown
+status and rejects any other.
 
 The runner pins the bytes of `Resolve.antt` to catch drift. If they change,
 review the table and fixtures against the new clauses before updating `DIGEST`

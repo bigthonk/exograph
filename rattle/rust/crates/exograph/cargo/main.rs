@@ -29,10 +29,19 @@ const _: () = {
     }
 };
 
+mod reconcile;
+mod workflow;
+
 fn main() -> std::process::ExitCode {
     // Used, so that the linker keeps it.
     #[cfg(feature = "revision")]
     std::hint::black_box((REVISION, LIBC));
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("reconcile-append")) {
+        return reconcile::run();
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("codex-workflow")) {
+        return workflow::run();
+    }
     exo_cli::run_process_with(exo_cli::Platform {
         tools: exo_tools::Source::new()
             .with_git(&exo_platform::SystemGit)

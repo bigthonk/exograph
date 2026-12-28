@@ -23,6 +23,8 @@ import { parseArgs } from 'node:util';
 import { playwrightEnv, revisionsOf, tripleOf } from '../../ui/scripts/parity/judge.mjs';
 import { expectBuiltUi } from '../../ui/e2e/support/assets.ts';
 
+import { correctionJourney } from './correction.mjs';
+
 const repo = resolve(import.meta.dirname, '../..');
 const targets = [
   'x86_64-unknown-linux-musl',
@@ -102,7 +104,7 @@ function install({ archive, manifest, target }, home, env, report, step) {
   assert.equal(exec(bin, ['--version']).toString().trim(), 'exograph ' + version);
   step('init');
   exec(bin, ['init', '--name', 'alice', '--no-clients']);
-  return bin;
+  return { bin, exec: (args) => exec(bin, args) };
 }
 
 async function write(page, home) {
@@ -140,7 +142,7 @@ async function inspect(page) {
     .waitFor();
 }
 
-async function visit(bin, env, dist, step, previous) {
+async function visit(bin, env, dist, step, journey, previous) {
   const restart = Boolean(previous);
   step(restart ? 'restart' : 'first_start');
   const child = spawn(bin, ['ui', '--as', 'person:alice'], {
@@ -185,11 +187,11 @@ async function visit(bin, env, dist, step, previous) {
       signal: AbortSignal.timeout(5000),
     });
     assert.equal(refused.status, 401);
-    if (!restart) {
-      step('embedded_ui');
+    if (!restart || journey) {
+      step(restart ? 'restarted_ui' : 'embedded_ui');
       await expectBuiltUi(link.origin, dist);
     }
-    step(restart ? 'reopen_atlas' : 'welcome');
+    step(restart ? 'reopen_atlas' : journey ? 'open_atlas' : 'welcome');
     const { chromium } = createRequire(join(repo, 'ui/package.json'))('playwright');
     browser = await chromium.launch({ env });
     const page = await browser.newPage({
@@ -215,7 +217,7 @@ async function visit(bin, env, dist, step, previous) {
     assert.equal(answer.status(), 200);
     assert.equal((await answer.json()).caller.actor, 'person:alice');
     const canvas = page.getByTestId('atlas-canvas');
-    if (!restart) {
+    if (!restart && !journey) {
       await page.getByRole('heading', { name: 'Welcome to Exograph' }).waitFor();
       await page.getByRole('button', { name: 'Open Atlas' }).click();
       await page.getByRole('treeitem', { name: vault + ', 0 notes' }).waitFor();
@@ -248,11 +250,16 @@ async function visit(bin, env, dist, step, previous) {
     }
     await canvas.waitFor();
     assert.equal(new URL(page.url()).hash, '');
-    step(restart ? 'persisted_source' : 'source');
-    await inspect(page);
+    let targets;
+    if (journey) {
+      targets = await journey.visit(page, link.origin);
+    } else {
+      step(restart ? 'persisted_source' : 'source');
+      await inspect(page);
+    }
     assert.equal(external, 0);
     step(restart ? 'restart_stop' : 'first_stop');
-    return { token, host: link.hostname, defaultPort: !fallback };
+    return { token, targets, host: link.hostname, defaultPort: !fallback };
   } finally {
     try {
       await browser?.close();
@@ -294,8 +301,10 @@ export async function run(args, dist = join(repo, 'ui/dist'), removeHome = rmSyn
       GIT_CONFIG_NOSYSTEM: '1',
     };
     mkdirSync(env.TMPDIR);
-    const bin = install(args, home, env, report, step);
-    const first = await visit(bin, env, dist, step);
+    const { bin, exec } = install(args, home, env, report, step);
+    const journey = args.correction ? correctionJourney(exec, home, step) : undefined;
+    const first = await visit(bin, env, dist, step, journey);
+    journey?.replace();
     report.default_port = first.defaultPort;
     step('occupied_port');
     try {
@@ -303,7 +312,8 @@ export async function run(args, dist = join(repo, 'ui/dist'), removeHome = rmSyn
     } catch (error) {
       if (error.code !== 'EADDRINUSE') throw error;
     }
-    await visit(bin, env, dist, step, first);
+    const second = await visit(bin, env, dist, step, journey, first);
+    if (journey) report.correction = second.targets;
     report.result = 'PASS';
   } catch {
     report.failed = phase;
@@ -329,7 +339,14 @@ export async function run(args, dist = join(repo, 'ui/dist'), removeHome = rmSyn
 export function inputs() {
   const string = { type: 'string' };
   try {
-    return parseArgs({ options: { archive: string, manifest: string, target: string } }).values;
+    return parseArgs({
+      options: {
+        archive: string,
+        manifest: string,
+        target: string,
+        correction: { type: 'boolean' },
+      },
+    }).values;
   } catch {
     return {};
   }

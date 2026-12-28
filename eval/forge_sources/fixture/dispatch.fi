@@ -1,0 +1,63 @@
+# Synthetic Dispatch builds. The legacy scheduler has an independent history.
+commit refs/heads/main
+mark :1
+committer Sam <sam@example.test> 1772532000 +0000
+data <<END
+Set the original Dispatch interval
+END
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 20
+END
+
+reset refs/tags/dispatch-v1
+from :1
+
+commit refs/heads/main
+mark :2
+committer Sam <sam@example.test> 1772539200 +0000
+data <<END
+Apply the Dispatch decision from pull/14#issuecomment-2103
+END
+from :1
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 60
+END
+
+commit refs/heads/main
+mark :3
+committer Sam <sam@example.test> 1772618400 +0000
+data <<END
+Add release notes
+END
+from :2
+M 100644 inline NEWS
+data <<END
+Dispatch now waits a minute between attempts.
+END
+
+reset refs/tags/dispatch-v2
+from :3
+
+reset refs/tags/dispatch-unverified
+from :3
+
+commit refs/heads/legacy
+mark :4
+committer Sam <sam@example.test> 1772618400 +0000
+data <<END
+Package the legacy scheduler
+END
+M 100644 inline retry.py
+data <<END
+def retry_delay(attempt):
+    return 15
+END
+
+reset refs/tags/dispatch-legacy
+from :4
+
+done
