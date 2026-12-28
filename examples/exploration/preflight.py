@@ -69,7 +69,8 @@ def snapshot(call, vault, chain, projects, reservation_vault):
     for loc, kind, body, line in lines:
         require(kind == "reservation" and line["pointers"] == [])
         item = parse(body)
-        require(item.keys() == {"scope_ref", "request_ref", "project", "attempt_id", "result_ref"})
+        require(item.keys() == {"scope_ref", "request_id", "request_ref", "project",
+                                "attempt_id", "result_ref"})
         for value in item.values():
             explore.text(value)
         for key in ("attempt_id", "result_ref"):
@@ -89,7 +90,9 @@ def compare(view, request_id, proposal):
     entry, = [row for row in view["history"] if row["request"]["id"] == request_id]
     request = entry["request"]
     reservations = view["reservations"]
-    matching = [ref for ref, item in reservations.items() if item["request_ref"] == request_ref]
+    # Either pin identifies a relevant line. Both must agree before use.
+    matching = [ref for ref, item in reservations.items()
+                if item["request_id"] == request_id or item["request_ref"] == request_ref]
     require(matching)
     reserved = reservations[matching[0]]
     citations = [view["scope"], request_ref, *matching, *request["evidence_refs"]]
@@ -100,10 +103,13 @@ def compare(view, request_id, proposal):
         visible = list(dict.fromkeys([*citations, *refs]))
         return dict(status=status, reason=reason, citations=visible)
 
-    keys = ("request_ref", "attempt_id", "result_ref")
+    if len(matching) > 1:
+        return answer("conflict", "Multiple reservations identify this request.")
+    if reserved["request_id"] != request_id or reserved["request_ref"] != request_ref:
+        return answer("conflict", "The reservation and scheduled request disagree on ID or line.")
     for ref, other in reservations.items():
-        if ref != matching[0] and any(other[k] == reserved[k] for k in keys):
-            return answer("conflict", "Another reservation uses this request, attempt or result.", ref)
+        if ref != matching[0] and any(other[k] == reserved[k] for k in ("attempt_id", "result_ref")):
+            return answer("conflict", "Another reservation uses this attempt or result.", ref)
 
     recorded = None
     for ref, closed in view["closures"].items():
@@ -195,8 +201,12 @@ def main():
         command.extend(["--for", identity])
 
     def call(tool, params):
-        run = subprocess.run([*command, tool, json.dumps(params)], stdin=subprocess.DEVNULL,
-                             capture_output=True, timeout=10, check=True)
+        try:
+            run = subprocess.run([*command, tool, json.dumps(params)], stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=10, check=True)
+        except OSError:
+            print("Cannot start Exograph. Check --binary.", file=sys.stderr)
+            raise
         return parse(run.stdout)
 
     try:

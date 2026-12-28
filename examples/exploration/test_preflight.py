@@ -33,7 +33,8 @@ class Preflight(unittest.TestCase):
             self.vault.add(row["project"], "finding", "{seq} {trigger} {symptom}".format(**row))
             for row in data["records"][:3]]
         self.request_ref = self.vault.add("history", "request", self.request)
-        self.reservation = dict(scope_ref=self.scope, request_ref=self.request_ref,
+        self.reservation = dict(scope_ref=self.scope, request_id=self.request["id"],
+                                request_ref=self.request_ref,
                                 project="Atlas", attempt_id="a" * 32, result_ref="b" * 32)
         self.reserved = self.reserve()
         self.proposal = self.prepare()
@@ -96,6 +97,8 @@ class Preflight(unittest.TestCase):
         return self.vault.add("history", "closed", p["closed"])
 
     def test_public_retry_before_and_after_copy_and_rebuild(self):
+        guide = (HERE / "PREFLIGHT.md").read_text()
+        self.assertIn(f"- [reservation] {json.dumps(self.reservation)} #stated (2026-03-20)", guide)
         before = self.check("ready")
         self.assertNotIn(self.proposal["closed"]["receipt_ref"], before["citations"])
         line = self.record()
@@ -128,6 +131,21 @@ class Preflight(unittest.TestCase):
         (self.notes / "_reservations.md").unlink()
         self.reserved = self.reserve(project="Quill")
         self.check("ready", quill)
+
+    def test_stale_reservation_link_and_unrelated_request(self):
+        path = self.notes / "_reservations.md"
+        path.unlink()
+        stale = self.request_ref[:-1] + "1"
+        self.reserved = self.reserve(request_ref=stale)
+        report = self.check("conflict")
+        self.assertIn("request", report["reason"])
+        self.assertNotIn(stale, json.dumps(report))
+        path.unlink()
+        self.reserved = self.reserve(request_id="other")
+        self.check("conflict")
+        path.unlink()
+        self.reserve(request_id="other", request_ref=stale, attempt_id="e" * 32, result_ref="f" * 32)
+        self.check("insufficient visibility")
 
     def test_reuse_with_different_result_or_sequence(self):
         line = self.record()
@@ -208,6 +226,7 @@ class Preflight(unittest.TestCase):
 
     def test_missing_request_disputed_reservation_and_duplicate_keys(self):
         self.check("conflict", raw='{"project":"Atlas","project":"Quill"}')
+        self.check("conflict", raw=json.dumps(self.proposal).ljust(65537))
         self.vault.add("review", "contradiction",
                        f"Disputed [[{self.reserved.removeprefix('org/')}]]")
         self.check("insufficient visibility")
@@ -215,6 +234,17 @@ class Preflight(unittest.TestCase):
         path = self.notes / "history.md"
         path.write_text("\n".join(path.read_text().splitlines()[:-1]) + "\n")
         self.check("insufficient visibility")
+
+    def test_missing_binary_has_safe_diagnostic(self):
+        run = subprocess.run([sys.executable, "-IB", str(HERE / "preflight.py"),
+                              "--binary", str(self.vault.root / "missing"),
+                              "--root", str(self.vault.root), "--as", "person:bob",
+                              "--vault", "org", "--request-id", self.request["id"],
+                              "--project", "Atlas"], input=json.dumps(self.proposal),
+                             env=self.vault.env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(json.loads(run.stdout), preflight.UNAVAILABLE)
+        self.assertEqual(run.stderr, "Cannot start Exograph. Check --binary.\n")
 
     def test_unreadable_copy_and_stale_event(self):
         pointer = "[[exploration/Quill.md]]"
