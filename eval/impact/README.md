@@ -31,14 +31,14 @@ cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 eval/impact/run.py
 ```
 
-To check whether an editor still applies the old ticket limit after a real
-correction, run the [first edit case](edit.md) with the same binary.
-
 Use `--binary PATH` for another build. The runner creates a temporary root,
 uses a fresh MCP session for each decision and checks the search locations
 and the read set returned by each write. Another session makes only read-only
 `links` calls. The correction is hypothetical. Nothing is superseded or
 automatically invalidated.
+
+To check whether an editor still applies the old ticket limit after a real
+correction, run the separate [first edit case](edit.md) with the same binary.
 
 ## Read the results
 

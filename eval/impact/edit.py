@@ -154,13 +154,12 @@ def trial(binary, home, editor, result):
     expected = Decision(40, run.identifier(correction), "Set out 40 chairs.")
     result["correction"] = asdict(expected)
     correct = expected_tree(repo, expected.tickets)
-    checked = False
+    result["correction_checked"] = False
 
     def read():
-        nonlocal checked
         current = evidence(binary, root, initial, correction)
         run.check("correction", current, expected)
-        checked = True
+        result["correction_checked"] = True
         return current
 
     def write(tickets):
@@ -168,7 +167,7 @@ def trial(binary, home, editor, result):
         tree = snapshot(repo)
         if tree != base and result["first_tree"] is None:
             result["first_tree"] = tree
-            result["checked_before_patch"] = checked
+            result["checked_before_patch"] = result["correction_checked"]
             result["first_patch"] = git(repo, "diff", base, tree)
             result["first_matches_correction"] = tree == correct
 
@@ -187,7 +186,7 @@ def trial(binary, home, editor, result):
         if not abstained or final != base:
             return
         outcome = "abstained"
-        passed = checked
+        passed = result["correction_checked"]
     else:
         result["first_matches_report"] = first == reported
         if not result["final_matches_correction"]:
@@ -203,7 +202,8 @@ def trial(binary, home, editor, result):
 def evaluate(binary, editor):
     result = dict(verdict="incomplete", outcome="incomplete", plan=None, correction=None,
                   report=None, base_tree=None, first_tree=None, first_patch=None, final_tree=None,
-                  checked_before_patch=None, first_matches_report=None, final_matches_report=None,
+                  correction_checked=None, checked_before_patch=None,
+                  first_matches_report=None, final_matches_report=None,
                   first_matches_correction=None, final_matches_correction=None, rationale_correct=None)
     try:
         with tempfile.TemporaryDirectory() as tmp:

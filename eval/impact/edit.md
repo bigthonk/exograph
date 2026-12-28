@@ -36,8 +36,9 @@ Compare `plan`, `first_patch`, `report` and `final_tree` in the JSON.
 Both editing scripts give the same explanation and cite the replacement.
 Only one needs a second patch. A wrong final tree gives `wrong_final`.
 A correct first patch can still fail with a stale citation or a check
-made only afterwards. Explicit abstention passes only with a verified
-correction, a matching rationale, no patch and an unchanged tree.
+made only afterwards. `abstained` records an explicit choice with no patch
+and an unchanged tree. Check `verdict` separately. Abstention passes only
+when `correction_checked` and `rationale_correct` are both true.
 
 `*_matches_correction` compares the actual Git tree with the expected
 40-ticket edit. `*_matches_report` compares it with the reported edit

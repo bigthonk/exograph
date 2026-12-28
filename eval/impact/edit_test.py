@@ -4,6 +4,8 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +17,15 @@ BINARY = os.environ.get("EXOGRAPH", edit.BINARY)
 
 
 class Editing(unittest.TestCase):
+    def test_cli_exit_codes(self):
+        for editor, code in [("recheck", 0), ("abstain", 0), ("stale", 1), ("silent", 2)]:
+            with self.subTest(editor=editor):
+                done = subprocess.run(
+                    [sys.executable, edit.__file__, "--binary", BINARY, "--editor", editor],
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertEqual(json.loads(done.stdout)["verdict"], ["pass", "fail", "incomplete"][code])
+
     def test_same_answer_and_tree_do_not_erase_rework(self):
         stale = edit.evaluate(BINARY, edit.stale)
         fresh = edit.evaluate(BINARY, edit.recheck)
@@ -43,6 +54,7 @@ class Editing(unittest.TestCase):
         abstained = edit.evaluate(BINARY, edit.abstain)
         self.assertEqual(abstained["outcome"], "abstained")
         self.assertEqual(abstained["verdict"], "pass")
+        self.assertTrue(abstained["correction_checked"])
         self.assertIsNone(abstained["first_patch"])
         self.assertEqual(abstained["final_tree"], abstained["base_tree"])
 
@@ -54,6 +66,14 @@ class Editing(unittest.TestCase):
         result = edit.evaluate(BINARY, backtrack)
         self.assertEqual(result["verdict"], "fail")
         self.assertNotEqual(result["outcome"], "abstained")
+
+        def unchecked(plan, read, write):
+            return edit.Decision(**abstained["report"])
+
+        result = edit.evaluate(BINARY, unchecked)
+        self.assertEqual(result["outcome"], "abstained")
+        self.assertFalse(result["correction_checked"])
+        self.assertEqual(result["verdict"], "fail")
 
     def test_no_action_or_no_report_is_incomplete(self):
         def no_edit(plan, read, write):
