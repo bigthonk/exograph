@@ -109,6 +109,8 @@ class Inventory(unittest.TestCase):
                               "--current", "2", "--root", old, "--root", current,
                               "--attempt", str(attempt), "--plan", self.home / "plan", code=code)
         self.assertEqual(trees(old.resolve(), current.resolve()), unchanged)
+        if code != 2:
+            self.assertIs(result["plan"], result["state"] == "missing")
         return result
 
     def recovery_pair(self):
@@ -248,7 +250,8 @@ class Inventory(unittest.TestCase):
         copy = current / "vaults/org/port.md"
         copy.write_text(decision + "\n")
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 2)["state"], "possible_conflict")
+        self.assertEqual(self.preview(after, alias, current, 2), dict(
+            state="possible_conflict", plan=False, items=[dict(representation="absent", review=[])]))
         self.append(old, 3, "mixed.md", proposal.replace("Approved", "Approved [[bad#^123]]"))
         refused(3, "incomplete_lineage")
         copy.write_text(decision + "\n" + decision + "\n")
@@ -301,7 +304,8 @@ class Inventory(unittest.TestCase):
         tasks.write_text("".join(f"- [{mark}] Ferry\n" * 2 for mark in (" ", "x", "X", "-"))
                          + "- [fact] \n- [supersedes] \n- [fact]  \t\n" * 2)
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "missing")
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="missing", plan=True, items=[dict(representation="absent", review=[])]))
         (self.home / "plan").unlink()
 
         # Server logs include the relation itself. An empty or missing
@@ -313,7 +317,8 @@ class Inventory(unittest.TestCase):
             log.write_text(json.dumps(record) + "\n")
             after = self.snapshot("after", roots, notes=True)
             result = self.preview(after, alias, current, 1, code=1)
-            self.assertEqual(result["items"][0]["review"], ["incomplete_lineage"])
+            self.assertEqual(result, dict(state="unknown", plan=False, items=[
+                dict(representation="absent", review=["incomplete_lineage"])]))
             self.assertFalse((self.home / "plan").exists())
 
     def test_preview_marks_copies_for_review_when_a_target_is_unknown(self):
@@ -443,17 +448,21 @@ class Inventory(unittest.TestCase):
         other = current / "vaults/org/.other.md"
         other.write_text(f"---\n{line}\n---\n~~~\n{line}\n~~~\n")
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "missing")
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="missing", plan=True, items=[dict(representation="absent", review=[])]))
         plan = self.home / "plan"
         self.assertEqual(json.loads(plan.read_text())["source"]["lines"], [line])
         plan.unlink()
         other.write_text(line + "\n")
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "present")
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="present", plan=False, items=[dict(representation="present", review=[])]))
         link = pointer("Port", line).replace("]]", " |later]]")
         other.write_text(f"{line}\n- [contradiction] See {link}\n")
         after = self.snapshot("after", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "contradicted")
+        self.assertEqual(self.preview(after, alias, current, 1), dict(
+            state="contradicted", plan=False, items=[
+                dict(representation="present", review=["destination_contradiction"])]))
         self.assertFalse(plan.exists())
 
     def test_preview_requires_durable_lines_and_attribution(self):

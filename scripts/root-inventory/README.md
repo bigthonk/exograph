@@ -210,17 +210,25 @@ the decision. Keep the originals and follow the pointers privately.
 
 | `state` | What was observed |
 |---|---|
-| `missing` | The old note holds the verified observations and the destination has no match. Only this result creates a plan. |
+| `missing` | All verified observations are absent, none is a review line and all recovery checks passed. Only this result creates a plan. |
 | `interrupted` | The old note still has the before checksum and none of the logged lines. A later rollback can look the same. |
 | `present`, `partial` | All or some exact observation lines already appear in destination notes, even without copied logs. |
 | `different_attribution` | A claim matches but the complete line differs, for example by author, date, provenance or citation. |
 | `contradicted` | A supersession or contradiction in either root touches the selected branch. This takes precedence even over a copy. |
-| `possible_conflict` | A new decision appears at the same destination path, or a missing review pointer needs its target checked manually. |
+| `possible_conflict` | The destination has a different decision at the same path, or the whole write is absent and includes a review line. Check the review target manually even when the pointer is intact and the predecessor is present. |
 | `incomplete_provenance` | The author, stamp, provenance or evidence is missing or unsupported. |
 | `unknown`, `drift` | A check was inconclusive or the capture no longer matches. Check the media, aliases and histories before taking a fresh snapshot. |
 
-`incomplete_provenance`, `unknown` and `drift` return exit 1. Other rows return 0. Invalid arguments,
-a metadata-only snapshot or failure to create a plan return 2. Check for
+Review lines are `endorsed`, `supersedes` (also spelled `superseded`) and
+`contradiction`. For example, a missing endorsement of a copied decision
+can yield `possible_conflict` with an empty `review` list. The ID matches,
+but the preview cannot tell whether the title still resolves to that note.
+A missing predecessor instead gives `unknown`. Incomplete or ambiguous
+lineage takes precedence over a reversal, which takes precedence over a copy.
+
+`incomplete_provenance`, `unknown` and `drift` return exit 1. Other rows
+return 0. Invalid arguments, a metadata-only snapshot or failure to create
+a plan return 2. Check for
 `"plan": true` on stdout before looking at a file. Use a new absolute
 filename each time. The script creates it exclusively with mode 0600.
 The plan contains **private note text**, including the original stamps,
