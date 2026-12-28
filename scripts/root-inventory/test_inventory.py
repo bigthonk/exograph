@@ -154,8 +154,7 @@ class Inventory(unittest.TestCase):
         self.append(current, 5, "other.md", "- [fact] same" + stamp.replace("@m2", "@m3"))
         decided = "- [decision] Monday" + stamp
         self.append(old, 6, "date.md", decided)
-        pointer = hashlib.sha256(decided[2:].encode()).hexdigest()[:12]
-        self.append(current, 7, "review.md", f"- [supersedes] Tuesday [[Date#^{pointer}]]" + stamp)
+        self.append(current, 7, "review.md", "- [supersedes] Tuesday " + pointer("Date", decided) + stamp)
 
         unchanged = trees(old, current)
         after = self.snapshot("after", roots, notes=True)
@@ -294,6 +293,28 @@ class Inventory(unittest.TestCase):
                 state="unknown", plan=False, items=[dict(representation="absent", review=[reason])]))
             self.assertFalse((self.home / "plan").exists())
 
+    def test_preview_ignores_checkboxes_and_supports_relation_only_history(self):
+        old, current, alias = roots = self.recovery_pair()
+        self.append(old, 1, "port.md", "- [fact] Ferry" + STAMP)
+        self.append(current, 2, "links.md", "- depends_on [[Port]]")
+        tasks = current / "vaults/org/tasks.md"
+        tasks.write_text("".join(f"- [{mark}] Ferry\n" * 2 for mark in (" ", "x", "X", "-")))
+        after = self.snapshot("after", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1)["state"], "missing")
+        (self.home / "plan").unlink()
+
+        # Server logs include the relation itself. An empty or missing
+        # payload could have been a correction whose evidence was lost.
+        log = current / LOGS / (SESSION + ".jsonl")
+        entry = json.loads(log.read_text())
+        self.assertEqual(entry.pop("lines"), ["- depends_on [[Port]]"])
+        for record in (entry, dict(entry, lines=[])):
+            log.write_text(json.dumps(record) + "\n")
+            after = self.snapshot("after", roots, notes=True)
+            result = self.preview(after, alias, current, 1, code=1)
+            self.assertEqual(result["items"][0]["review"], ["incomplete_lineage"])
+            self.assertFalse((self.home / "plan").exists())
+
     def test_preview_marks_copies_for_review_when_a_target_is_unknown(self):
         old, current, alias = roots = self.recovery_pair()
         decision = "- [decision] Sail" + STAMP
@@ -426,8 +447,8 @@ class Inventory(unittest.TestCase):
         other.write_text(line + "\n")
         after = self.snapshot("after", roots, notes=True)
         self.assertEqual(self.preview(after, alias, current, 1)["state"], "present")
-        pointer = hashlib.sha256(line[2:].encode()).hexdigest()[:12]
-        other.write_text(f"{line}\n- [contradiction] See [[Port#^{pointer} |later]]\n")
+        link = pointer("Port", line).replace("]]", " |later]]")
+        other.write_text(f"{line}\n- [contradiction] See {link}\n")
         after = self.snapshot("after", roots, notes=True)
         self.assertEqual(self.preview(after, alias, current, 1)["state"], "contradicted")
         self.assertFalse(plan.exists())
@@ -462,8 +483,14 @@ class Inventory(unittest.TestCase):
         self.append(current, 4, "pair.md", lines[0])
         partial = self.snapshot("partial", roots, notes=True)
         self.assertEqual(self.preview(partial, alias, current, 1)["state"], "partial")
-        self.append(old, 2, "retry.md", lines[1], interrupted=True)
-        self.append(old, 3, "retry.md", lines[1])
+        retry = "- [fact] Retry only" + STAMP
+        self.append(old, 2, "retry.md", retry, interrupted=True)
+        self.append(old, 3, "retry.md", retry)
+        after = self.snapshot("retry", roots, notes=True)
+        self.assertEqual(self.preview(after, alias, current, 1)["state"], "partial")
+        for attempt in (2, 3):
+            self.assertEqual(self.preview(after, old, current, attempt, code=1)["state"], "unknown")
+        self.append(old, 5, "duplicate.md", lines[1])
         after = self.snapshot("after", roots, notes=True)
         for attempt in (1, 2, 3):
             self.assertEqual(self.preview(after, old, current, attempt, code=1)["state"], "unknown")

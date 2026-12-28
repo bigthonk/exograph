@@ -74,8 +74,10 @@ def observations(text):
         elif marker:
             if line[0] == "~" or "\x60" not in line[marker.end():]:
                 fence = marker.group()
-        elif line.startswith("- [") and "] " in line:
-            yield line
+        elif line.startswith("- ["):
+            kind, _, body = line[3:].partition("]")
+            if kind.strip() and kind not in ("x", "X", "-") and body.startswith(" "):
+                yield line
 
 
 STAMP = re.compile(r" #(stated|inferred|hunch) \(by:([a-z0-9][a-zA-Z0-9-]*)@"

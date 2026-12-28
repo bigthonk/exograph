@@ -179,15 +179,17 @@ even a shared one. It cannot establish when a client switched.
 
 Repeat `--preview` for each selected attempt with a fresh plan filename.
 Once the old write and its provenance check out, `items` reports one result
-per logged observation, in write order. For example, a copied report and
-an approval reversed in another destination note can give this result.
+per logged observation, in write order. Here the destination contains
+the first two lines, but another note reverses the first. The third
+line has no literal match.
 
 ```json
 {
   "state": "contradicted",
   "items": [
+    {"representation": "present", "review": ["destination_supersedes"]},
     {"representation": "present", "review": []},
-    {"representation": "absent", "review": ["destination_supersedes"]}
+    {"representation": "absent", "review": []}
   ],
   "plan": false
 }
@@ -256,6 +258,9 @@ The preview is deliberately narrow.
   establish a reversal. Duplicate IDs anywhere in the selected vault pair,
   unreadable log payloads or a correction without a target identifiable in
   either root flag every item for review, even an exact copy.
+  A relation-only append includes its relation text in the log. Empty or
+  missing `lines` leave the history incomplete. Markdown checkboxes in a
+  note are outside the observation grammar and do not count as duplicates.
   Missing review lines never get a plan, even with matching predecessor IDs.
 - The file and link restrictions below apply. Each note or author file is
   limited to 16 MiB. Memory grows with the selected vault contents.
