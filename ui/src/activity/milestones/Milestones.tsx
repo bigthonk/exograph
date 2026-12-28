@@ -45,6 +45,8 @@ const visitTo = (key: string): Visit => ({
 
 const cardOf = ({ id, evidence }: Milestone) => ({ id, evidence: JSON.stringify(evidence) });
 
+const uncertain = 'The records are incomplete or the order of changes is unclear.';
+
 function statusText({ state, asOf }: ConflictStatus) {
   const label = { open: 'Open again', settled: 'Settled', unknown: 'Status uncertain' }[state];
   return `${label} as of ${asOf}`;
@@ -169,9 +171,7 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
             <>
               <p className="mt-3 font-medium text-fg">{statusText(card.current)}</p>
               {card.current.state === 'unknown' && (
-                <p className="text-sm text-fg-muted">
-                  The records are incomplete or the order of changes is unclear.
-                </p>
+                <p className="text-sm text-fg-muted">{uncertain}</p>
               )}
               {card.current.evidence.length > 0 && (
                 <EvidenceList evidence={card.current.evidence} />
@@ -213,6 +213,7 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
                     {milestone.current && (
                       <span className="block text-sm text-fg-muted">
                         {statusText(milestone.current)}
+                        {milestone.current.state === 'unknown' && `. ${uncertain}`}
                       </span>
                     )}
                   </span>

@@ -66,8 +66,10 @@ not fetch them or add a route to Activity.
    and a fresh objection can leave two open.
 4. Recompute with `now` on an earlier UTC day to compare. For example, in
    [the regression](reopening.test.tsx), a January 3 settlement reopens on January 6 when a
-   backdated correction is written. A January 7 objection is settled on January 10 when the
-   new joint correction takes effect. The milestone stays on January 3 throughout.
+   backdated correction is written. Its January 4 effective date supplies the previous line’s
+   `valid.to`, so that derived end does not reopen the disagreement on January 4. An explicit
+   January 4 end in the line’s own text would. A January 7 objection is settled on January 10
+   when the new joint correction takes effect. The milestone stays on January 3 throughout.
    `milestonesOf` returns the cutoff, state and later evidence in `current` on the conflict.
 
 **Status uncertain** means the records cannot establish the answer. Check for incomplete
@@ -142,7 +144,10 @@ is off until the viewer asks, and is shown to that viewer alone.
 
 - A line edited or removed is gone from the record. A milestone can move or go when that happens.
 - A stamp is a day in the server's time zone, and an instant is shown as its UTC day. The two can
-  differ by one day. The viewer's own time zone changes nothing.
+  differ by one day. Other landmarks such as note counts allow a next-day stamp to account
+  for that difference. Disagreements use a strict UTC day cutoff for both the recorded write
+  and the start of validity. A correction stamped tomorrow or an objection taking effect
+  tomorrow waits until tomorrow, even if the server is ahead. The viewer’s time zone changes nothing.
 - A line under `## Relations` has no stamp, so a link from one cannot be placed in time.
 - An import that gives its lines no older observation date looks like new work.
 - Two things on one day are told apart by the hour only for handoffs. Stamps are days.

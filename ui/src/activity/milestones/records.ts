@@ -10,7 +10,8 @@
 //
 // Stamps are days in the server's own time zone (contract 4.2), and "today" here is a UTC
 // day, so the two can differ by one. A stamp of tomorrow is therefore taken, one further
-// ahead is not, and nothing depends on the viewer's time zone.
+// ahead is not. Disputes additionally check the exact cutoff in writtenLater below.
+// Nothing depends on the viewer's time zone.
 
 import type { Link, NoteLoc, ObsLine } from '../../api/generated';
 import { addDays, daysOf, isDay } from '../../briefing/time';

@@ -241,3 +241,46 @@ it('uses the text to distinguish an explicit end from a backdated replacement', 
   expect(conflict(derived, '2026-01-04')?.current?.state).toBe('settled');
   expect(conflict(derived, '2026-01-06')?.current?.state).toBe('open');
 });
+
+it('reopens on a fresh objection to the original claim once it takes effect', () => {
+  const scope = { id: 'p', label: 'Policy', vault: VAULT, notes: [path] };
+  const h = {
+    ...history(
+      line('choice', '2026-01-03'),
+      line('challenge', '2026-01-05', {
+        category: 'contradiction',
+        valid: { from: '2026-01-07' },
+      }),
+    ),
+    links: all(against('objection', 'claim'), against('challenge', 'claim')),
+  };
+  expect(conflict(h, '2026-01-06')?.current?.state).toBe('settled');
+  expect(topicDepth([scope], h, at('2026-01-06'))[0]?.questions.value).toBe(0);
+  expect(conflict(h, '2026-01-07')?.current).toMatchObject({
+    state: 'open',
+    evidence: [{ line: 'challenge' }],
+  });
+  expect(topicDepth([scope], h, at('2026-01-07'))[0]?.questions.value).toBe(2);
+});
+
+it('checks the renewed settlement against withdrawals of its own source', () => {
+  const sources = [{ target: 'New receipt', resolved: true }];
+  const cited = (id: string) => link([path, id], ['sources/new.md'], { name: 'src' });
+  const h = {
+    ...history(
+      choice,
+      withdrawal,
+      fresh,
+      { ...adoption, sources },
+      line('notice', '2026-01-11', { category: 'withdrawal', sources }),
+    ),
+    links: all(...full.links.records, cited('adopt'), cited('notice')),
+  };
+  expect(conflict(h)?.current?.state).toBe('settled');
+  const after = conflict(h, '2026-01-11');
+  expect(after).toMatchObject({ day: '2026-01-03', current: { state: 'open' } });
+  expect(after?.current?.evidence.at(-1)).toMatchObject({
+    line: 'notice',
+    role: 'Source withdrawn on 2026-01-11',
+  });
+});
