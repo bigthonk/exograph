@@ -99,7 +99,13 @@ export function reconcile({ before, args }: LostSave, after: WholeNote, author: 
     !old.every(({ id, number, raw, write }, i) => {
       const row = now[i];
       return (
-        row && row.id === id && row.number === number && row.raw === raw && row.write === write
+        row &&
+        row.id === id &&
+        row.number === number &&
+        row.raw === raw &&
+        // The index can fill a previously missing record. Never accept a
+        // changed or missing ID for a record that was already known.
+        (write === undefined || row.write === write)
       );
     })
   )

@@ -27,6 +27,12 @@ replaced the line. A new submission replaces the previous check. Closing
 the form, reloading or switching identities discards it. New notes have
 no original revision to check.
 
+When a detailed page is too large, the check requests smaller pages.
+If even one observation exceeds the limit, the ordinary text comparison
+can still work. Missing details in the original read cannot be recovered
+by checking again. A previously unindexed line can gain a write ID without
+counting as a new observation.
+
 To exercise lost replies with disposable test homes after
 `ui/scripts/check-web.sh checks`, run from the repository root.
 

@@ -8,7 +8,7 @@ import { call, removeRoot, run, setMode, startUi, tempRoot } from '../../e2e/sup
 const browser = await chromium.launch();
 setMode(process.argv[2] ?? 'local');
 try {
-  for (const scenario of ['committed', 'withheld', 'competing', 'race']) {
+  for (const scenario of ['committed', 'withheld', 'competing', 'race', 'paged']) {
     const root = tempRoot('lost-reply');
     process.env.HOME = dirname(root);
     const page = await browser.newPage();
@@ -28,7 +28,21 @@ try {
         assert.equal(result.status, 200);
         return result.body;
       };
-      const earlier = await write({ title: 'Spending' });
+      const paged = scenario === 'paged';
+      let revision = { title: 'Spending' };
+      if (paged) {
+        // Stay within each append's limits while forcing a cut detailed read.
+        for (let batch = 0; batch < 2; batch++) {
+          const filler = Array.from({ length: 20 }, (_, i) => ({
+            ...observations[0],
+            text: `Item ${batch * 20 + i} ${'🌿'.repeat(1980)}`,
+          }));
+          const saved = await write({ ...revision, observations: filler });
+          revision = { expected_checksum: saved.checksum };
+        }
+        assert.equal((await ui.api('read', { ...target, verbosity: 'detailed' })).body.cut, true);
+      }
+      const earlier = await write(revision);
       let attempts = 0;
       let receipt;
       await page.route('**/api/note_append', async (route) => {
@@ -74,21 +88,31 @@ try {
       const check = button('Check last save');
       await expect(check).toBeVisible({ timeout: 5000 });
       const read = () =>
-        call(root, ['--as', 'person:alice'], 'read', { ...target, verbosity: 'detailed' });
+        (paged ? [{ max_lines: 25 }, { lines: [26, 100] }] : [{}]).map((range) =>
+          call(root, ['--as', 'person:alice'], 'read', {
+            ...target,
+            verbosity: 'detailed',
+            ...range,
+          }),
+        );
       const before = read();
-      const count = { committed: 2, withheld: 1, competing: 3, race: 2 }[scenario];
-      assert.equal(before.lines.length, count);
-      assert.equal(before.lines[0].write_id, earlier.write_id);
+      const count = { committed: 2, withheld: 1, competing: 3, race: 2, paged: 42 }[scenario];
+      const lines = before.flatMap((part) => part.lines);
+      assert.equal(lines.length, count);
+      assert.equal(lines[paged ? 40 : 0].write_id, earlier.write_id);
       await check.click();
       const result = page.getByRole('region', { name: 'Last save' });
-      if (scenario === 'committed' || (scenario === 'race' && receipt)) {
+      if (scenario === 'committed' || paged || (scenario === 'race' && receipt)) {
         const added = receipt.written[0];
         assert.equal(added.line_id, earlier.written[0].line_id);
         assert.notEqual(receipt.write_id, earlier.write_id);
         await expect(result).toContainText(receipt.write_id);
         await expect(result).toContainText(added.line_id);
         await expect(result).toContainText(`Line ${added.line}`);
-        await expect(result.getByRole('link')).toBeVisible();
+        const link = result.getByRole('link', {
+          name: `Open the note and look for line ${added.line}`,
+        });
+        await expect(link).toHaveAttribute('href', `/inspect?${new URLSearchParams(target)}`);
       } else {
         await expect(result).toContainText(
           { withheld: 'unchanged', competing: 'Multiple new', race: 'No new observation matched' }[

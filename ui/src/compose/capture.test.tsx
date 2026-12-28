@@ -397,7 +397,8 @@ describe('a stale edit', () => {
   });
 
   it('says so when an answer was lost and the line is already there', async () => {
-    const memory = fakeMemory(SEED);
+    // The full detailed answer is too large, both before and after the write.
+    const memory = fakeMemory(SEED, 6);
     const write = memory.transport.append.bind(memory.transport);
     let lost = false;
     memory.transport.append = async (args, session) => {
@@ -413,6 +414,12 @@ describe('a stale edit', () => {
     const comparison = await screen.findByRole('region', { name: 'What changed' });
     expect(comparison).toHaveTextContent('your earlier try may have gone through');
     expect(screen.getByRole('alert')).toHaveTextContent('Your earlier try got no answer');
+    await user.click(screen.getByRole('button', { name: 'Check last save' }));
+    expect(await screen.findByRole('link', { name: 'Open this observation' })).toHaveAttribute(
+      'href',
+      expect.stringContaining(memory.idOf('Friday')),
+    );
+    expect(memory.transport.appends()).toHaveLength(1);
     expect(memory.lines(VAULT, NOTE)).toHaveLength(2);
   });
 

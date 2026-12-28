@@ -6,7 +6,7 @@ import { Button } from '../components/Button';
 import { inspectHref } from '../provenance';
 import { destinationVisible, draftOwner } from './access';
 import { INCOMPLETE, reconcile, UNAVAILABLE, type Finding, type LostSave } from './recovery';
-import { wholeNote } from './useComposer';
+import { detailedPages, wholeNote } from './useComposer';
 
 export function SaveCheck({ save }: { save: LostSave }) {
   const current = useReadySession();
@@ -73,14 +73,12 @@ function Check({ save }: { save: LostSave }) {
         setFinding(UNAVAILABLE);
         return;
       }
-      const after = await wholeNote((lines) => {
-        signal.throwIfAborted();
-        return api.call(
-          'read',
-          { vault, note, verbosity: 'detailed', ...(lines ? { lines } : {}) },
-          { signal },
-        );
-      });
+      const after = await wholeNote(
+        detailedPages((page) => {
+          signal.throwIfAborted();
+          return api.call('read', { vault, note, ...page }, { signal });
+        }),
+      );
       if (!signal.aborted) setFinding(reconcile(save, after, author));
     } catch (error) {
       if (signal.aborted) return;

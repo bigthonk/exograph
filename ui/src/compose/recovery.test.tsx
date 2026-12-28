@@ -108,6 +108,18 @@ it('allows a later unrelated append, but refuses competing, shared, or reused wr
     shared: true,
     write: other.write_id,
   });
+  // Indexing can attach a record to an older occurrence after the original read.
+  const { write_id: recorded, ...unindexed } = row;
+  const lagged = { ...prior, before: { ...after, observations: [unindexed] } };
+  expect(reconcile(lagged, after, author)).toMatch(/unchanged/);
+  expect(reconcile(lagged, { ...current, observations: [row, same] }, author)).toMatchObject({
+    number: 6,
+    write: other.write_id,
+  });
+  expect(reconcile(prior, { ...after, observations: [unindexed] }, author)).toMatch(
+    /Earlier observations/,
+  );
+  expect(recorded).toBe('123456789abc.1');
   expect(
     reconcile(
       prior,

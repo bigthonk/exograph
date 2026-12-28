@@ -230,6 +230,41 @@ function details(read: ReadResult): ObsLine[] | undefined {
 const ENDED = 'The session ended before the note was read.';
 const CUT = 'The server left out a part of the note, or did not say where it goes on.';
 
+/** Keep the server's next range, shrinking the page size when the byte cap
+ * cut details. Never join a shortened page to an uncut one. A destination
+ * comparison can still use complete text if even one record is too large. */
+export function detailedPages(
+  read: (page: {
+    lines?: Lines;
+    verbosity: 'detailed' | 'concise';
+    max_lines?: number;
+  }) => Promise<ReadResult>,
+  textFallback = false,
+) {
+  return async (lines?: Lines) => {
+    const range = lines ? { lines } : {};
+    // Start each new span at the usual size. A single very long row
+    // shouldn't force a request per line for the rest of the note.
+    for (const limit of [undefined, 100, 25, 6, 1]) {
+      const page = await read({
+        ...range,
+        verbosity: 'detailed',
+        ...(limit ? { max_lines: limit } : {}),
+      });
+      if (
+        !page.cut &&
+        !page.loc.cut &&
+        !page.lines?.some((line) => line.cut || line.loc.cut || line.author.cut)
+      )
+        return page;
+    }
+    if (!textFallback) throw new Error(CUT);
+    const text = await read({ ...range, verbosity: 'concise' });
+    if (text.cut || text.loc.cut) throw new Error(CUT);
+    return text;
+  };
+}
+
 /** The place and the text of one part, when the answer has both; else it is no part at all. */
 function partOf(read: ReadResult): { loc: NoteLoc; text: string } {
   const { loc, text, truncated, next }: { [K in keyof ReadResult]?: unknown } = read;
@@ -606,22 +641,16 @@ export function useComposer(
       }
       tell({ state: 'checking' });
       let id = open;
-      const readPart = async (lines?: Lines) => {
+      const readPart = detailedPages(async (page) => {
         if (stale()) throw CLOSED;
         const sentAt = Date.now();
-        const args = { vault: d.vault, note: path, ...(lines ? { lines } : {}) };
-        let part = await transport.read({ ...args, verbosity: 'detailed' }, id, signal);
-        // The details may exhaust the response budget. Keep the ordinary
-        // comparison available even when attribution cannot be captured.
-        if (part.cut && !compared && !stale()) {
-          part = await transport.read({ ...args, verbosity: 'concise' }, id, signal);
-        }
-        if (compared && (part.cut || part.loc.cut || !('note' in part.loc) || !part.loc.checksum)) {
+        const part = await transport.read({ vault: d.vault, note: path, ...page }, id, signal);
+        if (compared && (part.loc.cut || !('note' in part.loc) || !part.loc.checksum)) {
           throw new Error(CUT);
         }
         if (session.current?.id === id) session.current.used = sentAt;
         return part;
-      };
+      }, true);
       const readWhole = () =>
         wholeNote(readPart, (lines, of) => {
           if (!stale()) tell({ state: 'checking', read: lines, of });

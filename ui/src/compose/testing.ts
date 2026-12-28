@@ -21,7 +21,7 @@ import { SessionContext } from '../app/session-context';
 import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
 import { parseLine } from '../provenance';
 import { ADA, CHECKSUM, NOTE, VAULT } from '../provenance/testing';
-import { SESSION } from '../test/fixtures';
+import { SESSION, STATUS } from '../test/fixtures';
 import { WriteTransportContext, type WriteTransport } from './transport';
 
 /** A session that writes the provenance fixtures' vault, as person:ada. */
@@ -231,8 +231,16 @@ interface MemoryNote {
  */
 export function fakeMemory(
   seed: Record<string, { title: string; lines: string[]; head?: string[] }> = {},
+  detailLimit = Infinity,
 ) {
   const notes = new Map<string, MemoryNote>();
+  const writes = new Map<string, string>();
+  const author = {
+    ...ADA,
+    ...ALICE.caller,
+    harness: `exograph-ui ${ALICE.server.version}`,
+    harness_trust: 'client-reported' as const,
+  };
   let ids = 0;
   const add = (vault: string, path: string, title: string, raw: string, head?: string[]) => {
     const key = `${vault}\n${path}`;
@@ -285,11 +293,13 @@ export function fakeMemory(
       l.raw.includes(`#^${id}]]`) && parseLine(l.raw).category === 'supersedes' ? [loc(at)] : [],
     );
     const actor = `person:${parsed.stamp?.name ?? 'alice'}`;
+    const write = writes.get(id);
     return {
       loc: loc(index),
       category: parsed.category ?? '',
       provenance: parsed.provenance ?? null,
-      author: { ...ADA, actor, chain: [actor] },
+      author: write ? author : { ...ADA, actor, chain: [actor] },
+      ...(write ? { write_id: write, written: '2026-12-18' } : {}),
       sources: parsed.sources.map((s) => ({ ...s, resolved: true })),
       ...(parsed.unsourced === undefined ? {} : { unsourced: parsed.unsourced }),
       pointers: [],
@@ -318,6 +328,7 @@ export function fakeMemory(
       },
       text: `${all.slice(from - 1, end).join('\n')}\n`,
       truncated,
+      ...(args.verbosity === 'detailed' && end - from + 1 > detailLimit ? { cut: true } : {}),
       ...(truncated ? { next: [end + 1, to] as [number, number] } : {}),
       ...(args.verbosity === 'detailed'
         ? {
@@ -355,12 +366,14 @@ export function fakeMemory(
       const raw = `- [${o.category}] ${o.text} #${o.provenance} (by:alice@1a2b3c4d 2026-12-18)${cited.join('')}${unsourced} (2026-12-18)`;
       return { line: 0, line_id: add(vault, args.note, args.title ?? '', raw), raw };
     });
+    const write = `aaaaaaaaaaaa.${String(writes.size + 1)}`;
+    for (const line of written) writes.set(line.line_id, write);
     return {
       vault,
       note: args.note,
       checksum: checksum(key),
-      write_id: 'w-1',
-      author: { ...ADA, actor: 'person:alice', chain: ['person:alice'] },
+      write_id: write,
+      author,
       written: written.map(({ line, line_id }) => ({ line, line_id })),
       text: written.map((w) => w.raw),
     };
@@ -392,6 +405,12 @@ export function fakeMemory(
   };
   const transport = fakeTransport({ read, append });
   const api = fakeApi((route, args) => {
+    if (route === 'status')
+      return {
+        ...STATUS,
+        server: { ...STATUS.server, vaults: ALICE.vaults.read, write_vaults: ALICE.vaults.write },
+        author,
+      };
     if (route === 'read') return read(args as ReadArgs);
     if (route === 'search') return search(args as SearchArgs);
     if (route === 'graph') {
@@ -416,6 +435,7 @@ export function fakeMemory(
     }
     return new Error(`unexpected ${route}`);
   });
+  api.session = () => Promise.resolve(ALICE);
   return {
     api,
     transport,
