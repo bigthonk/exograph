@@ -406,6 +406,8 @@ exograph call --root myroot --as person:alice note_append \
 
 To add to a note that exists, leave out `title` and give the note's checksum as
 `expected_checksum`: `read` returns it, and it is `sha256:` and the SHA-256 of the file.
+If the reply disappears, [check whether the append landed](guides/append-recovery.md)
+before trying again. The local check needs a baseline from **before** the write.
 
 **Editing a note by hand is not supported.** The server cannot tell who typed a line.
 A line with no stamp is given to the author in the note's frontmatter: in a note an
