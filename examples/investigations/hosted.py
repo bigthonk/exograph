@@ -349,7 +349,8 @@ def scenario(binary, case, finding):
 def main():
     outcomes = ["Case           Action      Copies (before, after, rebuilt)"]
     for case, (action, counts) in EXPECTED.items():
-        outcomes.append(f"{case:14} {action:11} {counts}")
+        option = "  --intervening" if case in INTERVENING else ""
+        outcomes.append(f"{case:14} {action:11} {counts}{option}")
     parser = argparse.ArgumentParser(description=__doc__, epilog="\n".join(outcomes),
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--binary", type=Path, required=True)

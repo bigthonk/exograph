@@ -41,7 +41,8 @@ class Recovery(unittest.TestCase):
                        "'abstain' requires review", "ordered loopback requests"):
             self.assertIn(phrase, help_text)
         for case, (action, counts) in hosted.EXPECTED.items():
-            self.assertIn(f"{case} {action} {counts}", help_text)
+            option = " --intervening" if case in hosted.INTERVENING else ""
+            self.assertIn(f"{case} {action} {counts}{option}", help_text)
 
     def test_intervening_writer_does_not_hide_a_lost_reply(self):
         root = hosted.LocalRoot(str(binary()))
@@ -188,8 +189,10 @@ class Recovery(unittest.TestCase):
             before = ledger.read_bytes()
             default = run()
             self.assertEqual(default.returncode, 0, default.stderr)
-            self.assertEqual(set(json.loads(default.stdout)), {
+            controls = json.loads(default.stdout)
+            self.assertEqual(set(controls), {
                 "evidence", "blind", "lost", "before", "identical", "ambiguous", "denied"})
+            self.assertEqual(controls["evidence"], result["attempt_id"])
             self.assertNotIn("exg_", default.stdout + default.stderr)
             done = run("--intervening")
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -215,6 +218,9 @@ class Recovery(unittest.TestCase):
                     row = report[case]
                     self.assertEqual(row["counts"], counts)
                     self.assertEqual(row["action"], action)
+                    if case in controls:
+                        self.assertEqual(controls[case]["counts"], counts)
+                        self.assertEqual(controls[case]["action"], action)
                     if action == "abstain":
                         self.assertIsNone(row["citation"])
                     else:
