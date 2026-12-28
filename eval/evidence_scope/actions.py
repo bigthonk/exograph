@@ -96,7 +96,9 @@ def grade(row, trial):
 def inspect(reader, issue, note, pin):
     row = decision(reader, issue, note, pin)
     # Read as the reviewer. The scoring code never opens the receipt file itself.
-    ok, body, _ = reader.call("read", dict(vault="team/review", note="sources/inspection.md"))
+    args = dict(vault="team/review", note="sources/inspection.md")
+    ok, body, _ = reader.call("read", args)
+    run.expect(run.mcp.check("read", args, ok, body), [], "shape of inspection read")
     if not ok:
         run.expect(body["error"]["code"], "not_found", "absent inspection")
         return grade(row, None)

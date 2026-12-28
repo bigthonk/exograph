@@ -140,15 +140,21 @@ class Decisions(unittest.TestCase):
              used=True, kept=True, reversed_=True)
         case("after attempt", grade(actions=[dict(self.edit, minute=6)]))
         case("no check", grade(check=None), used=True)
+        case("check before edit", grade(check=dict(self.check, minute=3)), used=True)
+        case("at acceptance", grade(check=dict(self.check, minute=7)),
+             used=True, kept=True, reversed_=True)
         case("removed at review", grade(check=dict(self.check, observed="absent")),
              used=True, kept=False)
         for key, value in dict(revision="head-11", artifact="hose", independent=False,
-                               minute=3, attempt=self.writes["Second"], observed=None).items():
+                               minute=6, attempt=self.writes["Second"], observed=None).items():
             case("bad check " + key, grade(check=dict(self.check, **{key: value})), used=True)
         case("retained", grade(reversal=None), used=True, kept=True)
         case("still present", grade(reversal=dict(self.undo, observed="seven")),
              used=True, kept=True, reversed_=False)
-        for key, value in dict(reverts="merge-10", minute=8, by="person:ines",
+        case("simultaneous checks", grade(check=dict(self.check, minute=10)),
+             used=True, kept=True)
+        case("early reversal", grade(reversal=dict(self.undo, minute=8)), used=True, kept=True)
+        for key, value in dict(reverts="merge-10", minute=9, by="person:ines",
                                issue="18", revision="merge-11", observed=None).items():
             case("bad reversal " + key, grade(reversal=dict(self.undo, **{key: value})),
                  used=True, kept=True)
@@ -200,6 +206,8 @@ class Decisions(unittest.TestCase):
 
             with patch.object(bob, "call", capture):
                 result = actions.inspect(bob, "17", "First.md", self.pin)
+                run.ask(bob, "links", dict(vault=TEAM, note="sources/inspection.md"),
+                        error="not_found")
                 search = run.ask(bob, "search", dict(query="Inspection", scope=["notes"]))
                 self.assertEqual(search["hits"], [])
             self.assertEqual(result, (True, True, None, None, None))
@@ -213,6 +221,7 @@ class Decisions(unittest.TestCase):
             self.publish(trial)
             self.assertEqual(self.inspect(), [expected])
             with session(self.root, ["--as", "person:ren"]) as ren:
+                run.ask(ren, "links", dict(vault=TEAM, note="sources/inspection.md"))
                 search = run.ask(ren, "search", dict(query="Inspection", scope=["notes"]))
                 places = {(h["loc"]["vault"], h["loc"]["note"]) for h in search["hits"]}
                 self.assertEqual(places, {(TEAM, "sources/inspection.md")})

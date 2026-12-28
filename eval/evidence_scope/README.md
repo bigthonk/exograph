@@ -141,7 +141,8 @@ The fixture supplies trusted identities, attribution, timings and accepted
 revisions. It does not authenticate receipts, resolve aliases, import live
 data or test concurrent changes.
 Keep real inventories and results private and recheck access on both sides.
-Bob can see the decisions. His scores and the complete replies to the
-inspection's `read` and `links` calls and a search for the inspection must
-stay identical with no inspection, a hidden reversal or hidden non-use, also
-after rebuilding the index. This checks reply contents only, excluding timing.
+Bob can see the decisions. The test compares his scores and the full replies
+to reads, links from the decision, a direct links query on the inspection
+and a search for it. They must stay identical with no inspection, a hidden
+reversal or hidden non-use, also after rebuilding the index. This checks
+reply contents only, excluding timing.
