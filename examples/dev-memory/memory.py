@@ -71,13 +71,12 @@ def same_dir(path, directory):
 
 @contextmanager
 def pinned(config):
-    """The opt-in with a root that leads to the directory opened here and to no other, and
-    which directory that is.
+    """Route the session through a temporary marker and record the opened directory's identity.
 
     The server makes its root absolute when it starts and opens every file by path, so a
     working directory would not hold it. Its root is a link of our own instead, by way of an
     empty directory with a random name, made inside the open one: <memory>/<random>/..
-    Another directory put at <memory> has no such name in it. The link then leads nowhere, and
+    If another directory put at <memory> lacks that marker, the link leads nowhere, and
     the server can neither open nor create anything through it.
 
     One gap is left, some milliseconds long, plus a local-filesystem copy race: the server opens

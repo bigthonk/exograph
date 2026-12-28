@@ -15,8 +15,9 @@ import os
 import shlex
 import sys
 
-from check import (BUNDLE_VERSION, already_saved, already_saved_proposal, as_approved, check, dir_identity,
-                   format_findings, load_bundle, opened, token, verify_revisions, write_json_file)
+from check import (BUNDLE_VERSION, AlreadySuperseded, already_saved, already_saved_proposal, as_approved, check,
+                   check_failure, dir_identity, format_findings, load_bundle, opened, token, verify_revisions,
+                   write_json_file)
 from memory import REPO, Session, Stop, pinned, place, same_dir, shown
 
 
@@ -42,40 +43,32 @@ def approved(memory, config, vault, proposal, code, directory, bound=None):
         findings = verify_revisions(memory, vault, bound["revisions"])
         problems = [f for f in findings if f[0] != "unchanged"]
         if problems and all(kind in ("destination", "supersedes") for _, kind, _, _ in problems):
-            matched = already_saved(memory, vault, bound, config["agent"])
+            matched = already_saved(memory, vault, bound)
             if matched is not None:
                 raise Stop("\n".join(["There is nothing new to save."]
                                      + ["  Already recorded at %s" % place(l["loc"]) for l in matched]))
-            if all(kind == "destination" for _, kind, _, _ in problems):
-                try:
-                    args, lines, _, _ = check(memory, proposal, vault)
-                except Stop:
-                    args, lines = None, []
-                else:
-                    if args is None:
-                        raise Stop("\n".join(["There is nothing new to save."] + lines))
         if problems:
             raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(problems)))
     try:
-        args, lines, _, revisions = check(memory, proposal, vault)
+        args, _, _, revisions = check(memory, proposal, vault)
     except Stop as why:
         if bound is not None:
             refreshed = [f for f in verify_revisions(memory, vault, bound["revisions"]) if f[0] != "unchanged"]
             if refreshed:
                 raise Stop("\n".join(["Renewed review required before saving:"] + format_findings(refreshed))) from None
-            h_status, h_val = memory.head_lookup()
-            if h_status != "ok":
-                raise Stop("\n".join(["Renewed review required before saving:"] + format_findings([
-                    ("missing", "code_head", "project %s" % memory.repo,
-                     "cannot verify repository (%s)" % h_val)]))) from None
-        elif "was superseded already" in str(why):
-            matched = already_saved_proposal(memory, vault, proposal, config["agent"])
-            if matched is not None:
-                raise Stop("\n".join(["There is nothing new to save."]
-                                     + ["  Already recorded at %s" % place(l["loc"]) for l in matched])) from None
-        raise
+            raise Stop("\n".join(["Renewed review required before saving:"]
+                                 + format_findings([check_failure(memory, why)]))) from None
+        if not isinstance(why, AlreadySuperseded):
+            raise
+        args = None
     if args is None:
-        raise Stop("\n".join(["There is nothing new to save."] + lines))
+        if bound is None:
+            matched = already_saved_proposal(memory, vault, proposal, config, directory, code)
+            if matched:
+                raise Stop("\n".join(["There is nothing new to save."]
+                                     + ["  Already recorded at %s" % place(l["loc"]) for l in matched]))
+        raise Stop("Renewed review required before saving:\n  mismatch  proposal: "
+                   "the recorded lines do not establish the approved write.")
     if token(config, proposal, args, revisions, directory) != code:
         if bound is not None:
             refreshed = [f for f in verify_revisions(memory, vault, bound["revisions"]) if f[0] != "unchanged"]

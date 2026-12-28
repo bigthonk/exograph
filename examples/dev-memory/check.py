@@ -130,15 +130,19 @@ def evidence(memory, cited, head, what):
             "lines": code["loc"].get("lines"), "commit": commit, "cited_by": code["cited_by"], "sha256": digest(code["text"])}
 
 
-def replaced(memory, vault, pointer, what):
+class AlreadySuperseded(Stop):
+    """A replacement may be an unchanged retry of a previous save."""
+
+
+def replaced(memory, vault, pointer, what, retry):
     take(pointer, {"note", "line_id"}, what + ": supersedes")
     ref = words(pointer, "note", what)
     note = memory.note(vault, ref)
     old = [line for line in note["lines"] if line["loc"]["line_id"] == pointer.get("line_id")] if note else []
     if not old:
         raise Stop("%s: the line to supersede is not in %s" % (what, vault))
-    if not standing(old[0]):
-        raise Stop("%s: that line was superseded already, by %s" % (what, place(old[0]["superseded_by"][0])))
+    if not retry and not standing(old[0]):
+        raise AlreadySuperseded("%s: that line was superseded already, by %s" % (what, place(old[0]["superseded_by"][0])))
     return ref, note, old[0]
 
 
@@ -187,9 +191,10 @@ def missing(sort, label, because, sources, code):
         yield "the code revision this is the result for"
 
 
-def check(memory, proposal, vault):
+def check(memory, proposal, vault, *, retry=False):
     """The note_append arguments, the preview and the supporting revisions reviewed, or a Stop that
-    names what does not hold."""
+    names what does not hold. Only for recognizing retries, reconstruct every observation,
+    including duplicates and replacements whose targets no longer stand. Never send that result."""
     take(proposal, FIELDS, "A proposal")
     path = destination(words(proposal, "note", "A proposal"))
     claims = listed(proposal, "claims", "A proposal")
@@ -233,12 +238,13 @@ def check(memory, proposal, vault):
         if not all(isinstance(r, str) and re.fullmatch(RELATED, r) for r in related):
             raise Stop("%s: related takes the full URL of a GitHub issue, pull request or commit" % what)
         cited_paths |= {c["path"] for c in code} | {n for c, _, _, s in sources for n in (s["path"], c["title"])}
-        sup_ref, sup_note, old = replaced(memory, vault, item["supersedes"], what) if "supersedes" in item else (None, None, None)
+        sup_ref, sup_note, old = (replaced(memory, vault, item["supersedes"], what, retry)
+                                  if "supersedes" in item else (None, None, None))
         if claim(text) in said or (old and old["loc"]["line_id"] in gone):
             raise Stop("%s says or replaces the same as an earlier claim of this proposal" % what)
         said.add(claim(text))
         gone |= {old["loc"]["line_id"]} if old else set()
-        same, near = recorded(memory, vault, note, text)
+        same, near = ([], []) if retry else recorded(memory, vault, note, text)
         others = [s for s in same if old and s["loc"]["line_id"] != old["loc"]["line_id"]]
         if others:
             raise Stop("%s is recorded already at %s. Say instead why the older line no longer holds"
@@ -357,122 +363,87 @@ def as_approved(line, sent, agent):
     return stamp is not None and line == stored(sent, stamp.group(0), stamp.group(1))
 
 
-def already_saved(memory, vault, bundle, agent):
-    """When every approved observation in `bundle` is already recorded and standing word-for-word
-    in its destination note (including replacements that superseded their targets), returns the
-    matching recorded lines; otherwise None."""
-    dest_path = bundle["args"]["note"]
-    status, note = memory.note_lookup(vault, dest_path)
-    if status != "ok" or note["path"] != dest_path:
-        return None
-    matched, used = [], set()
-    for obs in bundle["args"].get("observations", ()):
-        found = next((l for l in note["lines"]
-                      if standing(l) and (l["loc"]["lines"][0], l["loc"]["line_id"]) not in used
-                      and as_approved(l["text"], obs, agent)), None)
+def prior_checksums(note, matched):
+    """Undo only the contiguous observation lines of one append. Verify that the read
+    reproduced the note bytes before inferring anything about the reviewed checksum."""
+    first = matched[0]["loc"]["lines"][0] - 1
+    if any(line["loc"]["lines"][0] != first + i + 1 for i, line in enumerate(matched)):
+        return
+    lines = note["text"]
+    before = lines[:first] + lines[first + len(matched):]
+    for eol in ("\n", "\r\n"):
+        for end in (eol, ""):
+            if digest(eol.join(lines) + end) == note["checksum"]:
+                yield digest(eol.join(before) + end)
+                return
+
+
+def recorded_write(memory, vault, args, revisions, author):
+    """Find exact, standing observations in their destination, including the replacement edges."""
+    status, note = memory.note_lookup(vault, args["note"])
+    if status != "ok" or note["path"] != args["note"]:
+        return None, None
+    matched = []
+    for obs in args["observations"]:
+        found = next((line for line in note["lines"]
+                      if standing(line) and line not in matched
+                      and (line.get("author") or {}).get("chain") == author
+                      and as_approved(line["text"], obs, author[-1])), None)
         if found is None:
-            return None
-        used.add((found["loc"]["lines"][0], found["loc"]["line_id"]))
+            return None, None
         matched.append(found)
     if not matched:
-        return None
+        return None, None
     matched_locs = {(l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) for l in matched}
-    for sup in bundle["revisions"].get("supersedes", ()):
-        s_status, s_note = memory.note_lookup(vault, sup["ref"])
-        if s_status != "ok" or s_note["path"] != sup["path"]:
-            return None
-        if sup["path"] != dest_path and s_note["checksum"] != sup["checksum"]:
-            return None
-        old = [l for l in s_note["lines"] if l["loc"]["line_id"] == sup["line_id"]]
-        if not old:
-            return None
-        by = {(b["vault"], b["note"], b["line_id"]) for b in old[0].get("superseded_by") or []}
+    for sup in revisions["supersedes"]:
+        status, old_note = memory.note_lookup(vault, sup["ref"])
+        if status != "ok" or old_note["path"] != sup["path"]:
+            return None, None
+        expected = note["checksum"] if sup["path"] == args["note"] else sup["checksum"]
+        if old_note["checksum"] != expected:
+            return None, None
+        old = next((l for l in old_note["lines"] if l["loc"]["line_id"] == sup["line_id"]), None)
+        if not old or digest(old["text"]) != sup["text_sha256"]:
+            return None, None
+        by = {(b["vault"], b["note"], b["line_id"]) for b in old.get("superseded_by") or []}
         if not (by & matched_locs):
+            return None, None
+    return note, matched
+
+
+def already_saved(memory, vault, bundle):
+    args, revisions = bundle["args"], bundle["revisions"]
+    note, matched = recorded_write(memory, vault, args, revisions, bundle["author"])
+    if matched and any(s["path"] == args["note"] for s in revisions["supersedes"]):
+        expected = revisions["destination"]["checksum"]
+        if (expected not in prior_checksums(note, matched)
+                or any(s["checksum"] != expected for s in revisions["supersedes"] if s["path"] == args["note"])):
             return None
     return matched
 
 
-def _exact_claim_matches(memory, line, item, because, head, agent):
-    """Exact match for a standing recorded line against an already-applied claim (including code
-    anchors, related links, exact source set, and agent)."""
-    if not standing(line) or not repeats(line, item, because):
-        return False
-    expected_sources = {(s["title"].strip(), s.get("at", "").strip() or None) for s in item.get("sources", ())}
-    actual_sources = {(s["target"], s.get("at")) for s in line["sources"]}
-    if expected_sources != actual_sources:
-        return False
-    expected_related = list(item.get("related", ()))
-    if linked(line["text"]) != expected_related:
-        return False
-    expected_anchors = []
-    for c in item.get("code", ()):
-        if not isinstance(c, dict) or not isinstance(c.get("target"), str):
-            return False
-        commit = c.get("commit", head)
-        if not isinstance(commit, str) or not WHOLE_COMMIT.fullmatch(commit):
-            return False
-        expected_anchors.append(memory.anchor(c["target"].strip(), commit))
-    if [a["anchor"] for a in line["anchors"]] != expected_anchors:
-        return False
-    return "(by:%s@" % agent.split(":")[1] in line["text"]
-
-
-def already_saved_proposal(memory, vault, proposal, agent):
-    """For stdin replacement retries: returns matching standing lines when every claim of
-    `proposal` matches an exact standing line in `vault` (same words, kind, reason, sources,
-    code anchors, related links, and agent) and every `supersedes` pointer was replaced by that
-    standing line in `proposal['note']`."""
-    try:
-        take(proposal, FIELDS, "A proposal")
-        dest_path = destination(words(proposal, "note", "A proposal"))
-        claims = listed(proposal, "claims", "A proposal")
-        head = memory.head()
-    except Stop:
+def already_saved_proposal(memory, vault, proposal, config, directory, code):
+    """Recover the reviewed stdin write without keeping a receipt in the vault. The approval
+    code binds even the quote and passage that a stored observation cannot reproduce."""
+    args, _, _, revisions = check(memory, proposal, vault, retry=True)
+    note, matched = recorded_write(memory, vault, args, revisions, [config["person"], config["agent"]])
+    if not matched:
         return None
-    if not claims or not any(isinstance(c, dict) and "supersedes" in c for c in claims):
-        return None
-    status, dest_note = memory.note_lookup(vault, dest_path)
-    if status != "ok" or dest_note["path"] != dest_path:
-        return None
-    matched = []
-    for item in claims:
-        if not isinstance(item, dict):
-            return None
-        try:
-            text, sort, label = (words(item, k, "Claim") for k in ("text", "category", "provenance"))
-            because = words(item, "because", "Claim") if "because" in item else None
-        except Stop:
-            return None
-        if "supersedes" in item:
-            pointer = item["supersedes"]
-            if not isinstance(pointer, dict) or set(pointer) != {"note", "line_id"}:
-                return None
-            try:
-                sup_ref = words(pointer, "note", "Claim")
-            except Stop:
-                return None
-            line_id = pointer.get("line_id")
-            s_status, s_note = memory.note_lookup(vault, sup_ref)
-            if s_status != "ok":
-                return None
-            old = [l for l in s_note["lines"] if l["loc"]["line_id"] == line_id]
-            if not old or standing(old[0]):
-                return None
-            by_locs = {(b["vault"], b["note"], b["line_id"]) for b in old[0].get("superseded_by") or []}
-            found = next((l for l in dest_note["lines"]
-                          if (l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) in by_locs
-                          and parted(claim(l["text"]))[0] == claim(text)
-                          and _exact_claim_matches(memory, l, item, because, head, agent)), None)
-            if found is None:
-                return None
-            matched.append(found)
-        else:
-            same, _ = recorded(memory, vault, dest_note, text)
-            alike = [s for s in same if _exact_claim_matches(memory, s, item, because, head, agent)]
-            if not alike:
-                return None
-            matched.append(alike[0])
-    return matched
+    same_note = [s for s in revisions["supersedes"] if s["path"] == args["note"]]
+    for checksum in prior_checksums(note, matched):
+        args["expected_checksum"] = revisions["destination"]["checksum"] = checksum
+        for sup in same_note:
+            sup["checksum"] = checksum
+        if token(config, proposal, args, revisions, directory) == code:
+            return matched
+    if not same_note and "title" in proposal:
+        # The reviewed destination may have been a new note.
+        args.pop("expected_checksum", None)
+        args["title"] = words(proposal, "title", "A new note")
+        revisions["destination"]["checksum"] = None
+        if token(config, proposal, args, revisions, directory) == code:
+            return matched
+    return None
 
 
 def token_for(directory, project, person, agent, proposal, args, revisions):
@@ -614,6 +585,14 @@ def verify_revisions(memory, vault, revisions, include=("sources", "code", "supe
     return results
 
 
+def check_failure(memory, why):
+    """Classify a failed check when every bound revision still matches."""
+    status, value = memory.head_lookup()
+    if status != "ok":
+        return "missing", "code_head", "project %s" % memory.repo, "cannot verify repository (%s)" % value
+    return "mismatch", "proposal", "proposal", str(why)
+
+
 def format_findings(findings, only_problems=True):
     rows = [f for f in findings if not only_problems or f[0] != "unchanged"]
     return ["  %-9s %s: %s" % (status, label, detail) for status, _, label, detail in rows]
@@ -721,6 +700,14 @@ def write_json_file(target, payload, forbidden_roots, overwrite=True):
                 raise Stop("Refusing to overwrite existing proposal file %s." % target)
             if not stat.S_ISREG(existing.st_mode):
                 raise Stop("Refusing to write proposal file %s: symlink or directory." % target)
+            try:
+                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+                with os.fdopen(fd, "r", encoding="utf-8") as current:
+                    if not os.path.samestat(existing, os.fstat(fd)):
+                        raise Stop("Proposal file changed during validation.")
+                    validate_proposal_file(json.load(current), target)
+            except (OSError, ValueError, Stop) as why:
+                raise Stop("Refusing to overwrite %s: %s" % (target, why)) from None
         tmp_name = ".exograph-proposal-" + secrets.token_hex(12)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         try:
@@ -734,7 +721,10 @@ def write_json_file(target, payload, forbidden_roots, overwrite=True):
                 json.dump(payload, tmp, indent=2, sort_keys=True, ensure_ascii=False)
                 tmp.write("\n")
             _check_ancestry(dir_fd, forbidden_inodes, target)
-            if overwrite:
+            if existing is not None:
+                now = os.lstat(path.name, dir_fd=dir_fd)
+                if not os.path.samestat(existing, now) or now.st_ctime_ns != existing.st_ctime_ns:
+                    raise Stop("Refusing to overwrite %s: file changed during validation." % target)
                 os.replace(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
             else:
                 os.link(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -805,6 +795,10 @@ def load_bundle(path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as why:
         raise Stop("Could not read bound proposal %s: %s" % (path, why)) from None
+    return validate_bundle(data, path)
+
+
+def validate_bundle(data, path):
     if not isinstance(data, dict) or set(data) != BUNDLE_KEYS or data.get("version") != BUNDLE_VERSION:
         raise Stop("%s is not a valid bound proposal file." % path)
     if (not isinstance(data["code"], str) or not CODE_HEX.fullmatch(data["code"])
@@ -832,10 +826,14 @@ def load_proposal_file(path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as why:
         raise Stop("Could not read proposal file %s: %s" % (path, why)) from None
+    return validate_proposal_file(data, path)
+
+
+def validate_proposal_file(data, path):
     if not isinstance(data, dict) or data.get("version") != BUNDLE_VERSION:
         raise Stop("%s is not a valid bound or unsaved proposal file." % path)
     if set(data) == BUNDLE_KEYS:
-        return load_bundle(path)
+        return validate_bundle(data, path)
     if (set(data) == UNSAVED_KEYS
             and isinstance(data["vault"], str) and data["vault"]
             and isinstance(data["project"], str) and data["project"]
@@ -922,15 +920,13 @@ def compare_bundle(memory, config, vault, bundle, path, options="", directory=No
     problems = [f for f in findings if f[0] != "unchanged"]
     only_write_effects = all(kind in ("destination", "supersedes") for _, kind, _, _ in problems)
     if not context_issues and problems and only_write_effects:
-        if already_saved(memory, vault, bundle, config["agent"]) is not None:
+        if already_saved(memory, vault, bundle) is not None:
             nothing_new = True
     if not context_issues and not nothing_new:
         try:
             args, _, _, current_revisions = check(memory, bundle["proposal"], vault)
-            if args is None and only_write_effects:
-                nothing_new = True
-            elif args is not None and (args != bundle["args"] or current_revisions != bundle["revisions"]
-                                       or token(config, bundle["proposal"], args, current_revisions, current_dir) != bundle["code"]):
+            if (args != bundle["args"] or current_revisions != bundle["revisions"]
+                    or token(config, bundle["proposal"], args, current_revisions, current_dir) != bundle["code"]):
                 refreshed = verify_revisions(memory, vault, bundle["revisions"])
                 if any(s != "unchanged" for s, *_ in refreshed):
                     findings = context_issues + refreshed
@@ -942,10 +938,7 @@ def compare_bundle(memory, config, vault, bundle, path, options="", directory=No
             if any(s != "unchanged" for s, *_ in refreshed):
                 findings = context_issues + refreshed
             else:
-                h_status, h_val = memory.head_lookup()
-                if h_status != "ok":
-                    findings.append(("missing", "code_head", "project %s" % memory.repo,
-                                     "cannot verify repository (%s)" % h_val))
+                findings.append(check_failure(memory, why))
             check_error = str(why)
     mismatches = sum(1 for s, *_ in findings if s == "mismatch")
     missing_count = sum(1 for s, *_ in findings if s == "missing")

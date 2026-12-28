@@ -1207,6 +1207,108 @@ class DevMemory(unittest.TestCase):
         self.assertIsNotNone(match, result.stdout)
         return match.group(1), result.stdout
 
+    def test_weak_duplicate_does_not_discard_reviewed_evidence(self):
+        sync(self.root)
+        cfg, calls = self.counting_relay()
+        bundle, kept = self.base / "exact.json", self.base / "weak.json"
+        proposal = self.proposal(self.finding())
+        code, _ = self.bind(proposal, bundle)
+        different = self.finding(related=[], code=[{"target": "src/overview.py#load_rows", "shows": "return open(path)"}])
+        self.send(self.run_check(self.proposal(different))[0])
+        self.assertIn("which does not cite", self.run_check(proposal)[1])
+        before = self.files()
+        bound = self.cli("save.py", code, "--bound", str(bundle), config=cfg)
+        comparison = self.cli("check.py", "--compare", str(bundle), config=cfg)
+        stdin = self.cli("save.py", code, "--keep-unsaved", str(kept), stdin=json.dumps(proposal), config=cfg)
+        self.assertIn("Renewed review required", bound.stderr)
+        self.assertIn("renewed review required", comparison.stdout)
+        self.assertIn("Unsaved proposal kept", stdin.stderr)
+        self.assertEqual(json.loads(kept.read_text())["proposal"], proposal)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(calls("note_append"), 0)
+
+    def test_replacement_retry_checks_approval_and_all_claims(self):
+        sync(self.root)
+        cfg, calls = self.counting_relay()
+        old = self.send(self.run_check(self.proposal(self.decision(text="First decision")))[0])["written"][0]
+        pointer = {"note": "decisions/overview.md", "line_id": old["line_id"]}
+        proposal = self.proposal(self.decision(supersedes=pointer), self.finding())
+        code, saved = self.save(proposal, config=cfg)
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        before = self.files()
+        retry = self.cli("save.py", code, stdin=json.dumps(proposal), config=cfg)
+        self.assertIn("nothing new to save", retry.stderr)
+        for field in ("quote", "shows", "approval", "sources", "code"):
+            with self.subTest(field=field):
+                changed = json.loads(json.dumps(proposal))
+                first, second = changed["claims"]
+                if field == "quote":
+                    first["sources"][0]["quote"] = "every indexed repository"
+                elif field == "shows":
+                    second["code"][0]["shows"] = "for a in anchors"
+                elif field != "approval":
+                    second[field] = None
+                kept = self.base / ("refused-" + field + ".json")
+                result = self.cli("save.py", "wrong" if field == "approval" else code, "--keep-unsaved", str(kept),
+                                  stdin=json.dumps(changed), config=cfg)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn("Unsaved proposal kept", result.stderr)
+                self.assertEqual(json.loads(kept.read_text())["proposal"], changed)
+        self.assertEqual(calls("note_append"), 1)
+        self.assertEqual(self.append_count(VAULT, proposal["note"]), 2)
+        self.assertEqual(self.files(), before)
+
+    def test_same_note_retry_detects_changes_beyond_the_approved_append(self):
+        cfg, calls = self.counting_relay()
+        old = self.send(self.run_check(self.proposal(self.decision(text="First decision")))[0])["written"][0]
+        pointer = {"note": "decisions/overview.md", "line_id": old["line_id"]}
+        proposal = self.proposal(self.decision(supersedes=pointer))
+        bundle = self.base / "same-note.json"
+        code, _ = self.bind(proposal, bundle)
+        self.assertEqual(self.cli("save.py", code, "--bound", str(bundle), config=cfg).returncode, 0)
+        path = self.root / NOTE
+        original = path.read_text()
+        self.send(self.run_check(self.proposal(self.finding(text="Some repositories are hidden")))[0])
+        for contents in (path.read_text(), original.replace("# Overview", "# Changed heading")):
+            path.write_text(contents)
+            refused = self.cli("save.py", code, "--bound", str(bundle), config=cfg)
+            comparison = self.cli("check.py", "--compare", str(bundle), config=cfg)
+            self.assertIn("Renewed review required", refused.stderr)
+            self.assertIn("renewed review required", comparison.stdout)
+            self.assertEqual(path.read_text(), contents)
+        self.assertEqual(calls("note_append"), 1)
+
+    def test_bind_preserves_unrelated_files_and_invalid_bundles(self):
+        opt = self.base / "external-config.json"
+        opt.write_text(json.dumps(self.cfg))
+        unrelated = self.base / "unrelated.json"
+        unrelated.write_text('{"draft": true}')
+        invalid = self.base / "invalid.json"
+        self.bind(self.proposal(), invalid)
+        data = json.loads(invalid.read_text())
+        data["proposal"]["title"] = "Edited"
+        invalid.write_text(json.dumps(data))
+        for path in (unrelated, invalid, opt):
+            with self.subTest(path=path.name):
+                before = path.read_bytes()
+                result = self.cli("check.py", "--config", str(opt), "--bind", str(path), stdin=json.dumps(self.proposal()))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_conflicting_duplicate_counts_as_proposal_mismatch(self):
+        cfg, calls = self.counting_relay()
+        bundle = self.base / "conflict.json"
+        code, _ = self.bind(self.proposal(self.decision()), bundle)
+        self.send(self.run_check(self.proposal(self.decision(because="still worth opening"), note="other.md"))[0])
+        comparison = self.cli("check.py", "--compare", str(bundle), config=cfg)
+        refused = self.cli("save.py", code, "--bound", str(bundle), config=cfg)
+        self.assertIn("1 mismatch, 0 missing/unreadable", comparison.stdout)
+        for message in (comparison.stdout, refused.stderr):
+            self.assertIn("mismatch  proposal", message)
+            self.assertIn("recorded already", message)
+        self.assertEqual(calls("note_append"), 0)
+        self.assertFalse((self.root / NOTE).exists())
+
     def test_bound_proposal_rejects_changed_source_keeps_unsaved_for_comparison_and_retries_unchanged(self):
         bundle_path = self.base / ("pending-" + self.root.name + ".json")
         self.addCleanup(lambda: bundle_path.exists() and bundle_path.unlink())

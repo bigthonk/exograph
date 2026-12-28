@@ -95,9 +95,15 @@ and how their titles resolve, cited code targets and the repository's indexed co
 cited, superseded notes and standing target lines, and the destination note), the author and that
 one memory. Immediately before `note_append`, `save.py` re-reads those supporting revisions under
 the saving identity. If any of them is no longer what the preview showed or can no longer be read,
-it refuses without writing, and you need a new preview. So a save does not land in another
-memory, even a copy, whatever your client's own connection is set to. The author is the assistant
-acting for you. A save sent twice adds nothing the second time and says where the lines are.
+it refuses without writing, and you need a new preview. The save uses your opt-in independently
+of your client's connection. The author is the assistant acting for you.
+
+A retry adds nothing if the approved lines already stand in the destination. The command checks
+the author and exact text, including anchors and related links. For stdin retries it reconstructs
+the approved write and checks the code again, including the quotes and passages omitted from
+the note. For a replacement within the same note, removing just the approved lines must restore
+the reviewed checksum. If the original write cannot be established (for example, if an earlier
+preview skipped duplicates or the file has mixed line endings), get a new preview.
 
 It also holds on to that directory. A link switched during the save changes nothing, and if
 another directory takes its place before the pre-append identity check (or without the temporary
@@ -144,10 +150,10 @@ For a shared vault, pass `--share team/<name>` to every command. Both `check.py 
 `save.py --keep-unsaved` write atomically with mode `0600` using descriptor-relative operations
 on a parent directory whose ancestors are checked before creation and again before placement, fail
 closed if ancestry cannot be verified, and refuse symlinks and paths inside any memory root,
-vault, or git repository (including bare git repositories; `--keep-unsaved` also refuses to
-overwrite existing files). This is a client-side guard against misconfiguration, not a kernel
-rename lock against a concurrent local process moving the external output directory into a vault
-mid-write. Note the difference between
+vault, or git repository (including bare git repositories). `--keep-unsaved` requires a new
+file. `--bind` can replace an existing file only if it validates as a bound or kept proposal.
+Use a directory you control. Another process could still move the directory or swap the file
+between the last check and placement. Note the difference between
 what the server keeps and what the local proposal file keeps: the memory and write log never keep
 quotes, passages, or `read_not_cited`, whereas a local `--bind` or `--keep-unsaved` JSON file
 retains the full proposal (including quotes, passages, and `read_not_cited`) so you can compare
