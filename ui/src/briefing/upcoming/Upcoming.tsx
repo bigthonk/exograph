@@ -31,12 +31,18 @@ function Approval({ check, vault, day }: { check: Check; vault: string; day: str
       <p>
         Approval coverage unknown.{' '}
         {check.approval ? <>Check {source(check.approval)}.</> : 'Check the records.'}
+        {check.withdrawal ? <> Check the withdrawal in {source(check.withdrawal)}.</> : null}
       </p>
     );
   const link = source(check.approval);
   switch (check.status) {
     case 'confirm':
-      return <p>Confirmation needed. Check the approval in {link}.</p>;
+      return (
+        <p>
+          Confirmation needed. Check the approval in {link}.
+          {check.withdrawal ? <> Check the withdrawal in {source(check.withdrawal)}.</> : null}
+        </p>
+      );
     case 'covered':
       return (
         <p>
@@ -47,8 +53,8 @@ function Approval({ check, vault, day }: { check: Check; vault: string; day: str
       const days = daysBetween(day, check.from);
       return (
         <p>
-          <strong>Approval gap.</strong> {link} starts on {check.from}, {String(days)}{' '}
-          {days === 1 ? 'day' : 'days'} after the start.
+          <strong>Approval gap.</strong> The recorded period in {link} starts on {check.from},{' '}
+          {String(days)} {days === 1 ? 'day' : 'days'} after the start.
         </p>
       );
     }

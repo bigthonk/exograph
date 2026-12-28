@@ -218,6 +218,47 @@ it('shows when the only approval starts too late', async () => {
   expect(await preview()).toHaveTextContent('starts on 2026-04-02, 1 day after the start');
 });
 
+it('still shows the late start when a withdrawal cancels it after activation', async () => {
+  const { approval, append, open } = fixture();
+  approval.valid = { from: '2026-04-10', to: '2026-04-05' };
+  append('bbbbbbbbbbbb', { from: '2026-04-05' }, approval);
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Approval gap');
+  expect(panel).toHaveTextContent('2026-04-10, 9 days after the start');
+});
+
+it('links an unconfirmed withdrawal only when it could affect activation', async () => {
+  const { approval, append, api, open } = fixture();
+  approval.valid = { from: TODAY };
+  const withdrawal = append('bbbbbbbbbbbb', { from: '2026-04-02' }, approval);
+  withdrawal.author.kind = 'ai';
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
+    { status: 'covered' },
+  ]);
+  withdrawal.valid = { from: start };
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Confirmation needed');
+  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
+});
+
+it('selects the same covering link when the reading order changes', async () => {
+  const { api, append, approval } = fixture();
+  approval.valid = { from: TODAY };
+  append('bbbbbbbbbbbb', { from: start });
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  const selected = () =>
+    [...approvalChecks(project, upcoming, TODAY).values()].map((c) => c.approval?.line);
+  const before = selected();
+  expect(before).toHaveLength(1);
+  project.notes.find((n) => n.path === REFUNDS)?.lines.reverse();
+  expect(selected()).toEqual(before);
+});
+
 it('does not rely on a future stamp or an unresolved citation', async () => {
   const { approval, append, open } = fixture();
   approval.written = start;

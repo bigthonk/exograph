@@ -11,8 +11,8 @@ interface Source {
 }
 
 export type Check =
-  | { status: 'unknown'; approval?: Source }
-  | { status: 'confirm'; approval: Source }
+  | { status: 'unknown'; approval?: Source; withdrawal?: Source }
+  | { status: 'confirm'; approval: Source; withdrawal?: Source }
   | { status: 'covered'; approval: Source }
   | { status: 'late'; approval: Source; from: string }
   | { status: 'gap'; approval: Source; end: string; withdrawal?: Source };
@@ -25,14 +25,12 @@ const key = (note: string, line: string) => JSON.stringify([note, line]);
 
 function dated({ record }: Entry) {
   const { valid } = record;
-  return valid &&
-    !valid.cut &&
-    isDay(valid.from) &&
-    (valid.to === undefined || isDay(valid.to)) &&
-    record.sources.every((s) => s.resolved && !s.cut)
+  return valid && !valid.cut && isDay(valid.from) && (valid.to === undefined || isDay(valid.to))
     ? valid
     : undefined;
 }
+
+const missingSource = ({ record }: Entry) => record.sources.some((s) => !s.resolved || s.cut);
 
 function confirmed({ record }: Entry, today: string) {
   return (
@@ -53,8 +51,11 @@ function checkPeriod(
   day: string,
 ): Check {
   const valid = dated(approval);
-  if (!valid) return { status: 'unknown', approval };
+  if (!valid || missingSource(approval)) return { status: 'unknown', approval };
   if (!confirmed(approval, today)) return { status: 'confirm', approval };
+  // A withdrawal can shorten or cancel a period, never bring its start forward.
+  // Report the recorded start without promising the approval will take effect.
+  if (valid.from > day) return { status: 'late', approval, from: valid.from };
   let end = valid.to;
   let withdrawal: Entry | undefined;
   // valid.to may retain the approval's own end even when withdrawn earlier.
@@ -71,27 +72,34 @@ function checkPeriod(
       return { status: 'unknown', approval };
     }
     const period = dated(other);
-    if (!period || (period.to && period.to <= period.from)) return { status: 'unknown', approval };
-    if (end && end < period.from) continue;
-    if (!confirmed(other, today)) return { status: 'confirm', approval };
+    if (!period) return { status: 'unknown', approval, withdrawal: other };
+    if (period.from > day || (end && end < period.from)) continue;
+    if (period.to && period.to <= period.from)
+      return { status: 'unknown', approval, withdrawal: other };
     end = period.from;
     withdrawal = other;
   }
+  if (withdrawal && missingSource(withdrawal)) return { status: 'unknown', approval, withdrawal };
+  if (withdrawal && !confirmed(withdrawal, today))
+    return { status: 'confirm', approval, withdrawal };
   // A dated withdrawal can cancel the approval before it ever takes effect.
   // Without that evidence, an empty or reversed period is not usable.
-  if (end && end <= valid.from && (!withdrawal || end > day)) {
+  if (end && end <= valid.from && !withdrawal) {
     return { status: 'unknown', approval };
   }
   if (end && end <= day)
     return { status: 'gap', approval, end, ...(withdrawal ? { withdrawal } : {}) };
-  if (valid.from > day) return { status: 'late', approval, from: valid.from };
   return { status: 'covered', approval };
 }
 
 // Only a recorded endorsement of this exact start can cover it. If none
 // covers it, missing evidence takes precedence over a conclusive gap.
 function combine(a: Check | undefined, b: Check): Check {
-  if (!a || b.status === 'covered') return b;
+  if (!a) return b;
+  if (a.status === 'covered' && b.status === 'covered') {
+    return key(a.approval.note, a.approval.line) < key(b.approval.note, b.approval.line) ? a : b;
+  }
+  if (b.status === 'covered') return b;
   if (a.status === 'covered') return a;
   if (a.status === 'unknown') return a;
   if (b.status === 'unknown') return b;
@@ -178,7 +186,11 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
       const result = checks.get(change);
       if (!result) checks.set(change, { status: 'unknown' });
       else if (result.status !== 'covered' && result.status !== 'unknown') {
-        checks.set(change, { status: 'unknown', approval: result.approval });
+        checks.set(change, {
+          status: 'unknown',
+          approval: result.approval,
+          ...('withdrawal' in result ? { withdrawal: result.withdrawal } : {}),
+        });
       }
     }
   }

@@ -51,8 +51,9 @@ example uses the [Harbor fixture](../../../../eval/briefing/README.md).
   evidence are incomplete. A skipped note can hold the only review or a
   renewal. Use **Read every note** under **Coverage** for skipped notes.
   For missing dates or broken citations, check the record with its author.
-  An empty or reversed approval period also needs checking unless a visible
-  withdrawal explains the cancellation by the start day.
+  For a period that starts on or before activation, an empty or reversed
+  range needs checking unless a visible withdrawal explains the cancellation.
+  A later start already misses activation, even if that approval is cancelled.
 - **Confirmation needed** means the record needs a person to check it.
   Examples include an inference, a future write stamp or changed code.
 
