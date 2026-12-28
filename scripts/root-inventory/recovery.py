@@ -159,10 +159,9 @@ def targets(line):
 class Lineage:
     """Index only the observations captured in one selected vault."""
 
-    def __init__(self, data, conflicting_writes):
+    def __init__(self, data):
         self.lines = {}
-        self.duplicates = set()
-        self.ambiguous = set()
+        self.duplicate = False
         self.claims = defaultdict(set)
         self.parents = {}
         self.reviews = defaultdict(set)
@@ -173,7 +172,7 @@ class Lineage:
             for line in observations(note):
                 ident = line_id(line)
                 if ident in self.lines:
-                    self.duplicates.add(ident)
+                    self.duplicate = True
                 self.lines[ident] = (path, line)
                 self.claims[claim(line)].add(ident)
                 kind = category(line)
@@ -202,8 +201,6 @@ class Lineage:
                 if not line.startswith("- ["):
                     continue
                 ident = line_id(line)
-                if entry.id in conflicting_writes:
-                    self.ambiguous.add(ident)
                 if self.lines.get(ident) != (entry.note, line):
                     self.gaps.add(ident)
                     if category(line) in REVIEWS:
@@ -213,7 +210,26 @@ class Lineage:
                             self.unlinked = True
 
 
-def assess(line, source, destination, unlinked):
+def uncertainties(old, current, prior, live):
+    """These gaps in the selected pair apply even to an exact copy."""
+    reasons = set()
+    writes = old.writes.keys() | current.writes.keys()
+    if len({w.id for w in writes}) != len(writes) or any(
+            old.writes[w] != current.writes[w] for w in old.writes.keys() & current.writes.keys()):
+        reasons.add("duplicate_write_id")
+    if prior.duplicate or live.duplicate or any(
+            prior.lines[key][1] != live.lines[key][1] for key in prior.lines.keys() & live.lines.keys()):
+        reasons.add("duplicate_line_id")
+    # A correction with no identifiable target could touch any item.
+    # An ID held only on the other side still identifies a branch.
+    if prior.unlinked or live.unlinked or any(
+            parent not in prior.lines and parent not in live.lines
+            for parent in prior.reversed_ids | live.reversed_ids):
+        reasons.add("incomplete_lineage")
+    return reasons
+
+
+def assess(line, source, destination, shared_reasons):
     """A fork can replace a predecessor, without pointing at the selected tip."""
     selected = line_id(line)
     matches = destination.claims.get(claim(line), set())
@@ -224,7 +240,7 @@ def assess(line, source, destination, unlinked):
     else:
         representation = "absent"
 
-    reasons = set()
+    reasons = shared_reasons.copy()
     lineage = set()
     pending = [selected]
     while pending:
@@ -248,22 +264,13 @@ def assess(line, source, destination, unlinked):
         if ident in visited:
             continue
         visited.add(ident)
-        if (ident in source.lines and ident in destination.lines
-                and source.lines[ident][1] != destination.lines[ident][1]):
-            reasons.add("duplicate_line_id")
         for side, index in (("source", source), ("destination", destination)):
-            if ident in index.duplicates:
-                reasons.add("duplicate_line_id")
-            if ident in index.ambiguous:
-                reasons.add("duplicate_write_id")
             if ident in index.gaps:
                 reasons.add("incomplete_lineage")
             for kind, reviewer in index.reviews.get(ident, ()):
                 if kind != "endorsed" and reviewer not in lineage:
                     reasons.add(f"{side}_{kind}")
                 pending.append(reviewer)
-    if unlinked and representation == "absent" and not reasons:
-        reasons.add("incomplete_lineage")
     return dict(representation=representation, review=sorted(reasons))
 
 
@@ -308,17 +315,9 @@ def compare(old, current, attempt):
     if not name or not all(complete(line, name, write.author) for line in lines):
         return dict(state="incomplete_provenance"), None
 
-    counts = Counter(w.id for w in old.writes.keys() | current.writes.keys())
-    conflicts = {key for key, n in counts.items() if n > 1}
-    conflicts.update(w.id for w in old.writes.keys() & current.writes.keys()
-                     if old.writes[w] != current.writes[w])
-    prior, live = Lineage(old, conflicts), Lineage(current, conflicts)
-    # A correction with no identifiable target could close any missing line.
-    # An ID held only on the other side is useful evidence in a divergent pair.
-    unlinked = prior.unlinked or live.unlinked or any(
-        parent not in prior.lines and parent not in live.lines
-        for parent in prior.reversed_ids | live.reversed_ids)
-    items = [assess(line, prior, live, unlinked) for line in lines]
+    prior, live = Lineage(old), Lineage(current)
+    shared_reasons = uncertainties(old, current, prior, live)
+    items = [assess(line, prior, live, shared_reasons) for line in lines]
     reasons = {reason for item in items for reason in item["review"]}
     matches = {item["representation"] for item in items}
     destination = current.notes.get(write.note)

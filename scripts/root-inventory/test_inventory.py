@@ -24,12 +24,12 @@ STAMP = " #stated (by:alice@8f5c015b 2026-12-11) src:[[Meeting]] @m2 (2026-12-10
 
 
 def pointer(title, line):
-    identifier = hashlib.sha256(line[2:].encode()).hexdigest()[:12]
+    identifier = hashlib.sha256(line[2:].strip().encode()).hexdigest()[:12]
     return f"[[{title}#^{identifier}]]"
 
 
 def trees(*roots):
-    return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+    return {p: (p.lstat().st_mtime_ns, p.read_bytes() if not p.is_symlink() and p.is_file() else None)
             for root in roots for p in [root, *root.rglob("*")]}
 
 
@@ -104,9 +104,12 @@ class Inventory(unittest.TestCase):
                             "--old", "1", "--current", "2", code=code)
 
     def preview(self, after, old, current, attempt, code=0):
-        return self.run_cli("--preview", after, "--vault", "org", "--old", "1",
-                            "--current", "2", "--root", old, "--root", current,
-                            "--attempt", str(attempt), "--plan", self.home / "plan", code=code)
+        unchanged = trees(old.resolve(), current.resolve())
+        result = self.run_cli("--preview", after, "--vault", "org", "--old", "1",
+                              "--current", "2", "--root", old, "--root", current,
+                              "--attempt", str(attempt), "--plan", self.home / "plan", code=code)
+        self.assertEqual(trees(old.resolve(), current.resolve()), unchanged)
+        return result
 
     def recovery_pair(self):
         old = self.home / "old"
@@ -272,6 +275,39 @@ class Inventory(unittest.TestCase):
         result = self.preview(after, alias, current, 1, code=1)
         self.assertEqual(result, dict(state="unknown", plan=False, items=[
             dict(representation="absent", review=["incomplete_lineage"])]))
+        self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_refuses_duplicates_elsewhere_in_the_selected_pair(self):
+        old, current, alias = roots = self.recovery_pair()
+        self.append(old, 1, "port.md", "- [decision] Sail" + STAMP)
+        self.append(old, 2, "other.md", "- [fact] Trial" + STAMP)
+        report = "- [fact] Report" + STAMP
+        self.append(current, 3, "report.md", report)
+        copy = current / "vaults/org/copy.md"
+        copy.write_text(report + "\n")
+        for reason in ("duplicate_line_id", "duplicate_write_id"):
+            if reason == "duplicate_write_id":
+                copy.unlink()
+                self.append(current, 2, "different.md", "- [fact] Cancel" + STAMP)
+            after = self.snapshot("after", roots, notes=True)
+            self.assertEqual(self.preview(after, alias, current, 1, code=1), dict(
+                state="unknown", plan=False, items=[dict(representation="absent", review=[reason])]))
+            self.assertFalse((self.home / "plan").exists())
+
+    def test_preview_marks_copies_for_review_when_a_target_is_unknown(self):
+        old, current, alias = roots = self.recovery_pair()
+        decision = "- [decision] Sail" + STAMP
+        report = "- [fact] Report" + STAMP
+        self.append(old, 1, "port.md", [decision, report])
+        self.append(current, 2, "copy.md", [decision, report.replace("@m2", "@m3")])
+        for target in ("[[gone#^123456abcdef]]", pointer("", decision)):
+            (current / "vaults/org/review.md").write_text(
+                "- [supersedes] Withdraw " + target + STAMP + "\n")
+            after = self.snapshot("after", roots, notes=True)
+            self.assertEqual(self.preview(after, alias, current, 1, code=1), dict(
+                state="unknown", plan=False, items=[
+                    dict(representation="present", review=["incomplete_lineage"]),
+                    dict(representation="different_attribution", review=["incomplete_lineage"])]))
         self.assertFalse((self.home / "plan").exists())
 
     def test_preview_withdrawn_endorsement_and_unlinked_correction(self):

@@ -185,11 +185,11 @@ an approval reversed in another destination note can give this result.
 ```json
 {
   "state": "contradicted",
-  "plan": false,
   "items": [
     {"representation": "present", "review": []},
     {"representation": "absent", "review": ["destination_supersedes"]}
-  ]
+  ],
+  "plan": false
 }
 ```
 
@@ -217,7 +217,7 @@ the decision. Keep the originals and follow the pointers privately.
 | `incomplete_provenance` | The author, stamp, provenance or evidence is missing or unsupported. |
 | `unknown`, `drift` | A check was inconclusive or the capture no longer matches. Check the media, aliases and histories before taking a fresh snapshot. |
 
-The last two rows return exit 1. Other rows return 0. Invalid arguments,
+`incomplete_provenance`, `unknown` and `drift` return exit 1. Other rows return 0. Invalid arguments,
 a metadata-only snapshot or failure to create a plan return 2. Check for
 `"plan": true` on stdout before looking at a file. Use a new absolute
 filename each time. The script creates it exclusively with mode 0600.
@@ -253,8 +253,9 @@ The preview is deliberately narrow.
   logged writes sharing an ID. `incomplete_lineage` includes missing
   predecessors, missing pointers and relevant logged lines no longer in
   the expected file. These yield `unknown`. A logged correction alone cannot
-  establish a reversal. Unreadable log payloads or a correction without a
-  target identifiable in either root can block even unrelated missing items.
+  establish a reversal. Duplicate IDs anywhere in the selected vault pair,
+  unreadable log payloads or a correction without a target identifiable in
+  either root flag every item for review, even an exact copy.
   Missing review lines never get a plan, even with matching predecessor IDs.
 - The file and link restrictions below apply. Each note or author file is
   limited to 16 MiB. Memory grows with the selected vault contents.
