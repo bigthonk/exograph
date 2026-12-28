@@ -26,8 +26,9 @@ approval. Save these records privately before sending.
 With permission for local recovery, verify the
 [original launch and access](../../examples/memory-workflow/WORKFLOW.md#if-the-connection-closes-mid-task)
 before capture and again after interruption. Stop on any doubt. Use the
-original absolute paths (`writer` and `root`) and exact `--as` and `--for`
-flags. Here Alice uses `exograph call`.
+original absolute paths (`writer` and `root`). Here Alice uses `exograph call`.
+For an agent, replace **every** `--as person:alice` with its original flags,
+for example `--as agent:codex --for person:alice`. Keep the approved target.
 
 ```sh
 "$writer" reconcile-append --help
@@ -56,11 +57,11 @@ Use the same detailed read before sending and to verify a match.
 ```
 
 [Interpret the result](#what-the-evidence-supports) and remove private
-files when finished. The [CLI](../../rattle/rust/crates/exograph/cargo/reconcile.md)
-needs an uncut read within 2,000 lines and the tool size limit. It supports
-1–50 observations without relations or a per-call model. For a batch, verify
-all `written` entries in order under one new `write_id` immediately after the
-original revision. Never replay part of a batch.
+files when finished. The workflow example handles **one observation**.
+The [CLI](../../rattle/rust/crates/exograph/cargo/reconcile.md) accepts
+1–50 without relations or a per-call model. It needs an uncut read within
+2,000 lines and the tool size limit. A batch must follow the original
+revision immediately, in order under one new `write_id`. Never replay part.
 
 <details>
 <summary>Prepare a future save before sending it</summary>
@@ -94,41 +95,48 @@ If help fails or lacks the command, stop the prepared local save. Upgrading
 or capturing now cannot recover a missing baseline.
 
 If the write might already have landed, verify access and repeat the
-detailed read above in the original scope. On `not_indexed`, wait for
-indexing and try the read again. A text-only read lacks the write IDs.
-Compare with any saved history. Without prior IDs you can describe a
-visible line but cannot tell whether it is new. Ask the user to review it.
+detailed read above in the original scope. On `not_indexed`, a one-shot
+read cannot build the missing index. If the server stopped, restart the
+verified server with permission. Try the read again after indexing.
+If still unavailable, stop with delivery unknown. A text-only read lacks
+write IDs. Without prior IDs you can describe a visible line but cannot
+tell whether it is new. Ask the user to review it.
 
 ## Hosted session
 
-Reconnect to the same service with your own credential. Before accepting
-a handoff, check `status` for `server.identity_trust: credential`, the expected
-chain and the vault in `server.vaults` and `server.write_vaults`. Never
-switch to local flags, another identity or a broader scope after an error or denial.
-Use hosted `read` with the original vault and note and `verbosity: "detailed"`.
+Reconnect to the same service with your own credential. Before reading or
+accepting a handoff, check `status` for `server.identity_trust: credential`,
+the expected chain and the vault in `server.vaults` and `server.write_vaults`.
+Never switch to local flags, another identity or a broader scope.
+
+Use hosted `read` with the original vault and note, `verbosity: "detailed"`
+and `max_lines: 2000`. Require the correct target, `truncated: false` and
+no `cut` or `next`. Compare with the [saved revision and IDs](#what-to-keep)
+using the table below. **Pause even if unchanged** because a write can
+still be in flight. Verify one new match and stop on duplicates.
 
 The [hosted example](../../examples/investigations/README.md#lose-a-real-http-reply)
 also checks the sender's last acknowledged write ID. With no intervening
 writes in that session, expect the same prefix and the next number
 (`8c41d2e09a7b.3` then `8c41d2e09a7b.4`). Without that evidence, leave
-delivery unverified. In the example's unchanged case, the sender has
-stopped and the relay dropped the request before forwarding it. The
-receiver saves once on the original checksum under its own identity.
+delivery unverified. The example's controlled retry on the original checksum
+tests a request dropped before forwarding. A lost reply cannot establish that.
 
 ## What the evidence supports
 
-Compare the saved history with the start of the complete detailed read.
-The statuses below are from local `check`.
+For all three paths, compare the saved history with the start of the
+complete detailed read. Only local `check` returns the statuses in parentheses.
 
 | Result | What to do |
 | --- | --- |
 | Original checksum and ordered IDs unchanged (`unchanged`, exit 0) | No new write is visible yet. One may still be in flight. Keep the original revision and pause. |
-| One matching new write (`matched`, exit 0) | Read back the exact line. Verify text, category, evidence, dates, provenance, full author and both IDs. Report it as present. Do not repeat it. |
+| One matching new write (`matched`, exit 0) | Read back every line of the write in detail. Verify text, category, evidence, dates, provenance, full author and both IDs for each. Report it as present. Do not repeat it. |
 | Two new matches, altered prior history or no clear match on a changed revision (`unresolved`, exit 1) | Stop for review. Never pick the newest duplicate or assume failure. |
 
-Record the verified vault, note, current checksum, line number, `line_id`
-and `write_id`. Another session with the same author could have sent an
-identical request. Check for corrections before acting on the decision.
+Record the verified vault, note, current checksum and `write_id`, plus
+each line number and `line_id` (every `written` entry for a batch).
+Another session with the same author could have sent an identical request.
+Check for corrections before acting on the decision.
 
 Failed checks, missing IDs, `not_found`, lost access, partial reads or
 hand edits leave delivery **unknown**. Resolve uncertainty with the user
@@ -137,15 +145,23 @@ before any later save and repeat the search, read and approval steps.
 <details>
 <summary>Test the three paths with synthetic notes</summary>
 
-From the repository root, set `writer` to the absolute path of the current
-portable Cargo binary. These tests use temporary roots. Expect all three
-local results above, zero sends by the unsupported writer, and abstention
-on lost access or ambiguous duplicates in the hosted example.
+From the repository root with Cargo's default target directory, run the
+temporary-root tests. Expect all three local results, zero sends by the
+simulated unsupported writer, and abstention on lost access or ambiguous
+duplicates in the hosted example.
 
 ```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+writer="$PWD/rattle/rust/target/debug/exograph"
 cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test reconcile_append
 EXOGRAPH_BINARY="$writer" python3 -B examples/memory-workflow/recovery_test.py
 EXOGRAPH_BIN="$writer" python3 -B examples/investigations/test_hosted.py
 ```
+
+To check the manual path, use an older executable with its own disposable
+home and the [sample rota note](../GUIDE.md#writing-as-a-person).
+Confirm help rejects `reconcile-append`, then check `status` and read the
+indexed note as Alice. Compare its checksum and write ID to the creation
+receipt without sending another append.
 
 </details>
