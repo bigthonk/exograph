@@ -125,8 +125,9 @@ python3 examples/capture/capture.py --binary rattle/rust/target/debug/exograph \
   --source sources/excerpts.md --at m2 -- 'The marigold stall opens at dawn.'
 ```
 
-Export requires a writable vault and plain text of at most 2,000 characters.
-It trims outer spaces on each line and joins wrapped lines with one space.
+Both cited preview and export require a writable vault and plain text of
+at most 2,000 characters. Plain preview only needs read access. Recovery
+trims outer ASCII spaces on each line and joins wrapped lines with one space.
 The source message must equal that text after its `m<number>` and one space.
 Missing or ambiguous markers and mismatches return `invalid_source`.
 Controls, wiki links, code anchors and observation metadata such as stamps

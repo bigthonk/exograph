@@ -151,6 +151,9 @@ class Recovery(unittest.TestCase):
             self.assertEqual(self.invoke("--preview", selection, error=True), {"status": "stale"})
             self.assertEqual(self.invoke(*args, error=True), {"status": "stale"})
         self.assertEqual(self.invoke(*CITE, error=True), {"status": "invalid_source"})
+        for option in (CITE[:2], CITE[2:]):
+            self.assertEqual(self.invoke("--preview", selection, *option, error=True),
+                             {"status": "invalid_source"})
         self.assertEqual(self.invoke("--export", selection, *CITE, error=True), {"status": "stale"})
         self.assertEqual(self.invoke("--export", token, error=True), {"status": "invalid_source"})
         self.assertEqual(self.invoke(*args, actor="person:bob", error=True), {"status": "stale"})
@@ -158,8 +161,11 @@ class Recovery(unittest.TestCase):
             [BINARY, "call", "--root", self.root, "--as", "person:alex", "status",
              '{"verbosity":"detailed"}'], env=self.env))
         status["server"]["write_vaults"].remove("org")
-        self.assertEqual(self.invoke(*args, binary=self.stub("status", status), error=True),
+        reader = self.stub("status", status)
+        self.assertEqual(self.invoke("--preview", selection, binary=reader)["status"], "review")
+        self.assertEqual(self.invoke("--preview", selection, *CITE, binary=reader, error=True),
                          {"status": "unavailable"})
+        self.assertEqual(self.invoke(*args, binary=reader, error=True), {"status": "unavailable"})
         self.assertEqual(self.invoke(*args, binary=self.stub("search", {"cut": True}), error=True),
                          {"status": "incomplete_search"})
         self.note.write_bytes(run.EDITED)
