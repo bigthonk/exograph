@@ -36,6 +36,8 @@ export interface Index {
   notes: ReadonlySet<string>;
   /** By a line's key: the lines it objects to, and the paths of the sources it cites. */
   objects: ReadonlyMap<string, readonly LineRef[]>;
+  /** Exact reverse edges. A visible edge with a missing endpoint leaves a gap. */
+  challenges: ReadonlyMap<string, readonly (Line | undefined)[]>;
   cites: ReadonlyMap<string, readonly string[]>;
   /** The vaults the viewer reads. */
   readable: readonly string[];
@@ -103,20 +105,27 @@ export function indexOf(history: History, { readable, now }: Options): Index {
     else within.set(key, [line]);
   }
   const objects = new Map<string, LineRef[]>();
+  const challenges = new Map<string, (Line | undefined)[]>();
   const cites = new Map<string, string[]>();
-  for (const { name, from, to } of history.links?.records ?? []) {
+  let linked = history.links?.complete === true;
+  for (const { kind, name, from, to, cut } of history.links?.records ?? []) {
+    if (kind !== 'relation') continue;
     if (!isNote(from) || !isNote(to)) continue;
     const near = refOf(from);
     const far = refOf(to);
-    if (!near) continue;
+    if (!near || !readable.includes(from.vault)) continue;
     const key = refKey(near);
     if (name === 'contradicts' && far) objects.set(key, [...(objects.get(key) ?? []), far]);
-    if (name === 'src' && readable.includes(to.vault))
-      cites.set(key, [...(cites.get(key) ?? []), to.note]);
+    if (!readable.includes(to.vault)) continue;
+    if (cut || from.cut || to.cut) linked = false;
+    if (name === 'contradicts' && far) {
+      const target = refKey(far);
+      challenges.set(target, [...(challenges.get(target) ?? []), lines.get(key)]);
+    }
+    if (name === 'src') cites.set(key, [...(cites.get(key) ?? []), noteKey(to)]);
   }
   const complete = history.notes.complete && whole;
-  const linked = history.links?.complete === true;
-  return { lines, notes, within, objects, cites, readable, linked, today, complete };
+  return { lines, notes, within, objects, challenges, cites, readable, linked, today, complete };
 }
 
 export const isNote = (end: Link['to']): end is NoteLoc => 'note' in end;
@@ -164,8 +173,10 @@ export interface Settlement {
 export interface Dispute {
   objection: Line;
   state: 'open' | 'settled' | 'unknown';
-  /** Each on its own. What later replaced a settlement settles nothing anew. */
+  /** First joins of the two paths. Following only their shared tail proves no new agreement. */
   settlements: Settlement[];
+  /** A step on a replacement path has no reliable day. */
+  undated?: boolean;
   /** A line that was not given could add a settlement. */
   unread: boolean;
 }
@@ -176,10 +187,15 @@ export interface Dispute {
  * nothing either, but what replaced it can. `unread` when a step was not given, or was cut
  * short.
  */
-function replacements(index: Index, line: Line): { found: Set<string>; unread: boolean } {
+function replacements(
+  index: Index,
+  line: Line,
+  stop?: Set<string>,
+): { found: Set<string>; unread: boolean; undated: boolean } {
   const found = new Set<string>();
   const never = new Set<string>();
   let unread = false;
+  let undated = false;
   const startOf = (loc: NoteLoc) => {
     const ref = refOf(loc);
     const at = ref && index.lines.get(refKey(ref));
@@ -187,28 +203,44 @@ function replacements(index: Index, line: Line): { found: Set<string>; unread: b
   };
   const queue = [line];
   for (let next = queue.shift(); next; next = queue.shift()) {
-    if (next.record.cut) unread = true;
+    if (next.record.cut || next.record.loc.cut || next.record.valid?.cut) unread = true;
+    if (stop?.has(next.key)) continue;
     for (const loc of next.record.superseded_by ?? []) {
       const ref = refOf(loc);
       const by = ref && index.lines.get(refKey(ref));
       // One out of reach is not mentioned, and not waited for either.
-      if (!by && index.readable.includes(loc.vault)) unread = true;
+      if (!index.readable.includes(loc.vault)) continue;
+      if (!by || loc.cut || loc.checksum !== by.record.loc.checksum) unread = true;
       if (!by || by.key === line.key || by.record.provenance !== 'stated') continue;
-      if (found.has(by.key)) continue;
+      if (found.has(by.key) || writtenLater(index, by)) continue;
       if (neverApplied({ ...by.record, raw: by.raw, startOf })) never.add(by.key);
-      else if ((by.record.valid?.from ?? '') > index.today) continue;
+      else if (later(index, by)) continue;
+      if (!dayOf(by)) undated = true;
       found.add(by.key);
       queue.push(by);
     }
   }
   for (const key of never) found.delete(key);
-  return { found, unread };
+  return { found, unread, undated };
 }
 
 /** From when a line replaced others: the day it was written, or took effect if later. */
-function dayOf({ day, record }: Line): string | undefined {
-  const from = record.valid?.from ?? '';
+export function dayOf({ day, record }: Line): string | undefined {
+  const from = record.valid?.from;
+  if (from === undefined) return day;
+  if (!isDay(from)) return undefined;
   return day !== undefined && from > day ? from : day;
+}
+
+/** A backdated change was not yet on record before the day it was written. */
+function writtenLater(index: Index, line: Line): boolean {
+  const { written, write_id } = line.record;
+  return write_id !== undefined && written !== undefined && isDay(written) && written > index.today;
+}
+
+export function later(index: Index, line: Line): boolean {
+  const from = line.record.valid?.from;
+  return writtenLater(index, line) || (from !== undefined && isDay(from) && from > index.today);
 }
 
 /**
@@ -216,10 +248,10 @@ function dayOf({ day, record }: Line): string | undefined {
  * context export (examples/context-export), a dispute is settled by one stated line that
  * replaced both sides. A line that replaced only one of them leaves it open.
  */
-export function disputes(index: Index): Dispute[] {
+export function settlementHistory(index: Index): Dispute[] {
   return [...index.lines.values()].flatMap((objection): Dispute[] => {
     const { category, pointers } = objection.record;
-    if (category !== 'contradiction') return [];
+    if (category !== 'contradiction' || later(index, objection)) return [];
     const mine = replacements(index, objection);
     // Nothing replaced the objection, so nothing replaced both sides.
     if (mine.found.size === 0 && !mine.unread) {
@@ -236,19 +268,26 @@ export function disputes(index: Index): Dispute[] {
       .filter((ref) => refKey(ref) !== objection.key && index.readable.includes(ref.vault))
       .map((ref): Dispute => {
         const claim = index.lines.get(refKey(ref));
-        if (!claim) return unknown;
+        if (!claim || writtenLater(index, claim)) return unknown;
         const theirs = replacements(index, claim);
-        const both = [...mine.found].flatMap((key): Settlement[] => {
+        const common = new Set([...mine.found].filter((key) => theirs.found.has(key)));
+        // Stop each path at its first join. A later adoption must independently
+        // replace both sides again, or settle a fresh objection to the outcome.
+        const left = common.size > 1 ? replacements(index, objection, common).found : mine.found;
+        const right = common.size > 1 ? replacements(index, claim, common).found : theirs.found;
+        const both = [...common].flatMap((key): Settlement[] => {
           const by = index.lines.get(key);
-          return by && theirs.found.has(key) ? [{ claim, by, day: dayOf(by) }] : [];
+          return by && left.has(key) && right.has(key) && by.record.category !== 'withdrawal'
+            ? [{ claim, by, day: dayOf(by) }]
+            : [];
         });
-        const followed = new Set(both.flatMap(({ by }) => [...replacements(index, by).found]));
         // Something not read on one side can lead to what is known, or not, on the other.
         const unread = theirs.unread || (mine.unread && theirs.found.size > 0);
         return {
           objection,
           state: both.length > 0 ? 'settled' : unread ? 'unknown' : 'open',
-          settlements: both.filter(({ by }) => !followed.has(by.key)),
+          settlements: both,
+          undated: mine.undated || theirs.undated,
           unread,
         };
       });

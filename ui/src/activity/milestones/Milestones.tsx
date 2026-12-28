@@ -12,7 +12,7 @@ import { EvidenceList } from './EvidenceList';
 import { isNew, updateMemory, useMilestoneMemory, viewerKey, withShown } from './memory';
 import { milestonesOf, SIZES } from './compute';
 import { TopicDepthList } from './TopicDepthList';
-import { KINDS, type History, type Milestone, type Topic } from './types';
+import { KINDS, type ConflictStatus, type History, type Milestone, type Topic } from './types';
 
 export interface MilestonesProps {
   session: Pick<Session, 'mode' | 'caller' | 'vaults'>;
@@ -44,6 +44,11 @@ const visitTo = (key: string): Visit => ({
 });
 
 const cardOf = ({ id, evidence }: Milestone) => ({ id, evidence: JSON.stringify(evidence) });
+
+function statusText({ state, asOf }: ConflictStatus) {
+  const label = { open: 'Open again', settled: 'Settled', unknown: 'Status uncertain' }[state];
+  return `${label} as of ${asOf}`;
+}
 
 const NO_TOPICS: readonly Topic[] = [];
 
@@ -160,6 +165,19 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
           <p className="mt-2 text-md text-fg">{card.explanation}</p>
           <p className="mt-1 text-sm text-fg-muted">{card.bounds}</p>
           <EvidenceList evidence={card.evidence} />
+          {card.current && (
+            <>
+              <p className="mt-3 font-medium text-fg">{statusText(card.current)}</p>
+              {card.current.state === 'unknown' && (
+                <p className="text-sm text-fg-muted">
+                  The records are incomplete or the order of changes is unclear.
+                </p>
+              )}
+              {card.current.evidence.length > 0 && (
+                <EvidenceList evidence={card.current.evidence} />
+              )}
+            </>
+          )}
           <div className="mt-4 flex flex-wrap gap-2">
             <Button onClick={() => close()}>Dismiss</Button>
             {memory.off ? null : (
@@ -190,7 +208,14 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
                   <time dateTime={milestone.day} className="text-fg-muted tabular-nums">
                     {milestone.day}
                   </time>
-                  <span className="min-w-0 flex-1 text-fg">{milestone.title}</span>
+                  <span className="min-w-0 flex-1 text-fg">
+                    {milestone.title}
+                    {milestone.current && (
+                      <span className="block text-sm text-fg-muted">
+                        {statusText(milestone.current)}
+                      </span>
+                    )}
+                  </span>
                   <Button
                     variant="ghost"
                     onClick={(event) => {
