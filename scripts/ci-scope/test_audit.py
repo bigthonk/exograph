@@ -87,6 +87,7 @@ class Audit(unittest.TestCase):
         self.write("src/lib.rs", 'include_str!("../README.md");')
         report = self.select(base, "full")
         self.assertIn("'README.md' selects editorial, consumer rust ('src/lib.rs')", report)
+        self.assertIn("::warning::Build-input audit failed", report)
         base = self.git("rev-parse", "HEAD").decode().strip()
         self.write("README.md", "now embedded")
         self.assertIn("requires full", self.select(base, "full"))

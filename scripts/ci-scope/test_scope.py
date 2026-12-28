@@ -106,10 +106,15 @@ class Routing(unittest.TestCase):
 
 class Required(unittest.TestCase):
     def setUp(self):
-        self.trusted = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        root = Path(__file__).resolve().parents[2]
+        path = ".github/workflows/ci.yml"
+        self.trusted = (root / path).read_text()
+        self.workflow = self.trusted
         if os.environ.get("GITHUB_ACTIONS") == "true":
-            self.assertTrue(os.environ.get("CI_WORKFLOW"), "missing inspected workflow")
-        self.workflow = Path(os.environ.get("CI_WORKFLOW", self.trusted)).read_text()
+            # Read the tested blob directly, never a supplied copy or symlink.
+            self.workflow = subprocess.check_output(
+                ["git", "cat-file", "blob", os.environ["GITHUB_SHA"] + ":" + path],
+                cwd=root.parent / "inspected", text=True)
         self.jobs = workflow_jobs(self.workflow)
 
     def test_scope_keeps_the_inspected_tree_separate(self):
@@ -123,13 +128,11 @@ class Required(unittest.TestCase):
         self.assertIn('python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"', job)
         self.assertIn("python3 -Es ../trusted/scripts/ci-scope/scope.py", job)
         self.assertIn("python3 -Es trusted/scripts/ci-scope/test_audit.py", job)
-        self.assertIn('CI_WORKFLOW="$RUNNER_TEMP/ci.yml" '
-                      'python3 -Es trusted/scripts/ci-scope/test_scope.py', job)
+        self.assertIn("python3 -Es trusted/scripts/ci-scope/test_scope.py", job)
 
-        # test_audit replays only the trusted shell. Check that the proposed
-        # step still has the same fallback without executing proposed commands.
-        trusted_job = workflow_jobs(self.trusted.read_text())["scope"]
-        self.assertEqual(range_step(job), range_step(trusted_job))
+        # Pin the job around the trusted replay too. A new step or an
+        # ignored failure can bypass an otherwise unchanged range step.
+        self.assertEqual(job, workflow_jobs(self.trusted)["scope"])
 
     def test_workflow_selects_the_required_jobs(self):
         # Workflow edits always take the full route. Pin the other routes too.

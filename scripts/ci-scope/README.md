@@ -64,15 +64,16 @@ The job checks out the PR base (main for pushes and manual runs) under
 `trusted/` and the tested commit under `inspected/`. From `inspected/`
 it runs `python3 -Es ../trusted/scripts/ci-scope/audit.py "$GITHUB_SHA"`.
 Both the audit and the range comparison use the trusted route function.
-The scope tests read the proposed workflow as data. The job never imports
+The scope tests read the proposed workflow blob directly from the tested
+commit as data. The job never imports
 Python or runs a build script from the inspected tree. A PR changing
 routing itself selects full. Its new Python rules are first exercised in
 CI once trusted on main, so also run the checks below locally after
 reviewing those changes. As with any PR workflow, review changes to the
-workflow instructions themselves. The scope tests require the proposed
-`range` step to match the trusted shell block replayed by the audit tests.
-To change that block, first land a test that accepts and checks the new
-form alongside the old one.
+workflow instructions themselves. The scope tests compare the proposed
+scope job with the trusted one, including the shell block replayed by the
+audit tests. To change this job, first land a test that accepts and checks
+the new form alongside the old one.
 
 ## Audit build inputs locally
 

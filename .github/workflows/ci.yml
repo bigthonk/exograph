@@ -48,8 +48,7 @@ jobs:
           filter: blob:none
       - run: |
           python3 -Es trusted/scripts/ci-scope/test_audit.py
-          git -C inspected cat-file blob "$GITHUB_SHA:.github/workflows/ci.yml" > "$RUNNER_TEMP/ci.yml"
-          CI_WORKFLOW="$RUNNER_TEMP/ci.yml" python3 -Es trusted/scripts/ci-scope/test_scope.py
+          python3 -Es trusted/scripts/ci-scope/test_scope.py
       - id: range
         working-directory: inspected
         env:
@@ -59,7 +58,7 @@ jobs:
             python3 -Es ../trusted/scripts/ci-scope/scope.py
           else
             case $? in
-              1) echo "::warning::Build input would skip its consumer. Running everything." ;;
+              1) echo "::warning::Build-input audit failed. Check the log for omitted consumers. Running everything." ;;
               2) echo "::warning::Incomplete build-input audit. Running everything." ;;
               *) exit 1 ;;
             esac
