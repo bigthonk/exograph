@@ -133,6 +133,61 @@ route each and can miss other uses. This comparison considers one replay
 at a time and deterministic predictions only. It never schedules or
 performs a replay.
 
+## Does a proposed retest change the shared input?
+
+Someone offers to rerun payroll and watering with a different worker.
+Would that tell a bad day fixture from a clock fault? Compare these two
+proposals at the same cost.
+
+```sh
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --review-retest < examples/common-assumptions/eval/worker.json
+python3 -B examples/common-assumptions/demo.py --binary "$EXOGRAPH" --review-retest < examples/common-assumptions/eval/swap.json
+```
+
+| Change | Cost | Bad day predicts | Clock fault predicts | Distinguishing failures |
+| --- | ---: | --- | --- | --- |
+| New worker, same day | 2 | Both fail | Both fail | None |
+| Substitute `day-v2` only | 2 | Both pass | Both fail | `garden`, `pay` |
+
+Repeat step 3 with `--review-retest < proposal.json` to review one
+proposal alongside the original ranking. Keep the same identity, acting
+chain, notes and run selection. Use [swap.json](eval/swap.json) as a
+template for the local JSON object (up to 64 KiB).
+
+1. Copy the candidate's `kind` and `name` into `premise`. For `citation`
+   copy the last step's entire `loc` from one affected failure's path.
+   The reviewer matches it against fresh discovery. It never opens a
+   location from the proposal.
+2. Give a positive integer `cost`. Select one `change`, either a new
+   `worker` label or a `replace` label of the same input kind. A worker
+   change leaves every recorded input fixed. A substitution must replace
+   every use of that input and rebuild dependent outputs. Check
+   `unchanged_controls` against the original successful runs. A control
+   using the replaced input would move too and invalidates the comparison.
+3. For a substitution, give the run ID of a passing use of the new input
+   as `support`. Here `pay-ok` used `day-v2` without relying on `day-v1`.
+   The review walks that receipt with the edges left after discovery.
+   A report or copy cannot stand in for a receipt. Reusing a failed
+   execution, relying on the old input even indirectly, or following
+   a cycle makes the support circular.
+4. Under `predict`, give `pass` or `fail` for every selected run under
+   both the `premise` and an `alternative` explanation. Keep both sets of
+   control predictions passing. Only contrasts on affected failures
+   count, and only when the implicated input changes.
+
+Check `retest.status`, `flags` and `gaps`. Exit 0 means a complete
+review. An empty `distinguish_on` list means the proposal does not
+distinguish the explanations. Remove the citation and the list becomes
+`null` with status `incomplete` and exit 1. Stale citations, missing
+predictions, circular support and unknown dependency coverage also
+leave the question open. Exit 2 indicates invalid input or a server error.
+
+Keep the proposal and output within the reader's audience. The review
+uses only recorded dependencies. A separate passing use cannot verify
+that the replacement is correct or rule out hidden dependencies. Check
+the predictions and feasibility with a person. No retest is scheduled,
+run or saved, and the cost is never charged.
+
 ## Who may publish the corrected calendar?
 
 Wren says the builder can publish after a passing replay. A separate
@@ -211,7 +266,7 @@ unresolved links, repeats from different roots and edges closing a cycle.
 It covers the upstream search. Reading and indexing notes and resolving
 report copies happen separately. Use small ledgers.
 
-Without `--budget`, discovery uses these exit codes.
+With neither `--budget` nor `--review-retest`, discovery uses these exit codes.
 
 - Exit 0 means `shared inputs` or `none recorded` in this selection.
 - Exit 1 means `partial`. Inspect `gaps` even if there are candidates.

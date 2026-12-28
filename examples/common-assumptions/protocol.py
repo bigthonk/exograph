@@ -13,6 +13,28 @@ def label(value):
     return isinstance(value, str) and value and value == value.strip()
 
 
+def validate_retest(spec, runs):
+    """Missing fields leave a question open. Reject ambiguous instructions."""
+    require(isinstance(spec, dict)
+            and spec.keys() <= {"cost", "premise", "change", "support", "predict"})
+    if "cost" in spec:
+        require(type(spec["cost"]) is int and spec["cost"] > 0)
+    if "support" in spec:
+        require(label(spec["support"]))
+    premise = spec.get("premise", {})
+    require(isinstance(premise, dict) and premise.keys() <= {"kind", "name", "citation"})
+    change = spec.get("change", {})
+    require(isinstance(change, dict) and change.keys() <= {"worker", "replace"}
+            and len(change) <= 1 and all(map(label, change.values())))
+    if premise.get("kind") == "fixture":
+        require(not change.get("replace", "").startswith("output:"))
+    predictions = spec.get("predict", {})
+    require(isinstance(predictions, dict) and predictions.keys() <= {"premise", "alternative"})
+    for outcomes in predictions.values():
+        require(isinstance(outcomes, dict) and outcomes.keys() <= runs)
+        require(all(value in ("pass", "fail") for value in outcomes.values()))
+
+
 def validate(spec, runs):
     require(isinstance(spec, dict) and spec.keys() == {"causes", "allowed"})
     causes, allowed = spec["causes"], spec["allowed"]
