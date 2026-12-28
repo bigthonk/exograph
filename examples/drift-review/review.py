@@ -36,7 +36,9 @@ def compare_move(args, invoke, proposal, confirmed):
         raise ValueError("support manifest exceeds 64 KiB")
     entries = json.loads(raw.decode("utf-8"))
     if (not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict)
+            or not isinstance(entries[0].get("repo"), str) or not entries[0]["repo"]
             or not isinstance(entries[0].get("original"), dict)
+            or not isinstance(entries[0]["original"].get("anchor"), str)
             or not isinstance(entries[0].get("reviewed_candidate"), str)):
         raise ValueError("expected one reviewed verifier entry")
     entry, = entries
@@ -55,20 +57,39 @@ def compare_move(args, invoke, proposal, confirmed):
     if read.get("loc") != target:
         return {"status": "review", "reason": "different reviewed location"}
 
-    # Forward the original bytes so the verifier can reject duplicate keys too.
+    comparison = run_verifier(args, raw)
+    if comparison is None:
+        return {"status": "unavailable", "reason": "verifier unavailable"}
+    # A sync or access change during verification invalidates this selection.
+    if moves.recheck(invoke, proposal) != confirmed:
+        return {"status": "unavailable", "reason": "move changed or unavailable during verification"}
+    return dict(confirmed, comparison=comparison, semantic_support="not_checked")
+
+
+def run_verifier(args, raw):
+    """Forward the original bytes so the verifier can reject duplicate keys too."""
     run = subprocess.run(
         [sys.executable, VERIFIER, "--binary", args.binary, "--root", args.root,
          "--as", args.identity, "--reviewed-batch"], input=raw, capture_output=True)
     if run.returncode == 2 and run.stdout:
         raise ValueError("invalid reviewed verifier manifest")
-    if run.returncode not in (0, 1) or not run.stdout:
-        return {"status": "unavailable", "reason": "verifier unavailable"}
-    verdict = json.loads(run.stdout)
-    comparison, = verdict["results"]
-    # A sync or access change during verification invalidates this selection.
-    if moves.recheck(invoke, proposal) != confirmed:
-        return {"status": "unavailable", "reason": "move changed or unavailable during verification"}
-    return dict(confirmed, comparison=comparison, semantic_support=verdict["semantic_support"])
+    if run.returncode not in (0, 1):
+        return None
+    try:
+        verdict = json.loads(run.stdout)
+        comparison, = verdict["results"]
+        if (verdict["check"] != "reviewed_batch" or verdict["semantic_support"] != "not_checked"
+                or comparison["ok"] is not (run.returncode == 0)):
+            return None
+        for side in ("before", "after"):
+            result = comparison[side]
+            if not result["address"] or not result["support"]:
+                return None
+            if not all(result[key]["status"] for key in ("symbol", "quote", "condition")):
+                return None
+        return comparison
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def review(args):

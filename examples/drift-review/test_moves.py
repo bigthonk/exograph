@@ -92,8 +92,10 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(report["status"], "confirmed")
         comparison = report["comparison"]
         self.assertTrue(comparison["ok"])
-        self.assertEqual(comparison["before"]["quote"]["lines"], [7, 7])
-        self.assertEqual(comparison["after"]["quote"]["lines"], [13, 13])
+        for side, start in (("before", 6), ("after", 12)):
+            self.assertEqual(comparison[side]["symbol"]["lines"], [start, start + 1])
+            self.assertEqual(comparison[side]["condition"]["lines"], [start, start])
+            self.assertEqual(comparison[side]["quote"]["lines"], [start + 1, start + 1])
         shutil.rmtree(self.root.path / "index")
         self.root.index({"commit": proposal["head"]})
         self.assertEqual(json.loads(self.check_support(proposal, manifest, "--json")), report)
@@ -143,6 +145,7 @@ class MoveTest(unittest.TestCase):
         for other in ("client.py#deliver@", "client.py#L6-L7@", "client.py@"):
             wrong = self.wait_check(proposal, other + head)
             result = json.loads(self.check_support(proposal, wrong, "--json"))
+            self.assertEqual(result["status"], "review")
             self.assertNotIn("comparison", result)
             self.assertNotIn("candidate", result)
         # An unchanged file at a newer head is eligible for a fresh selection only.
@@ -174,6 +177,8 @@ class MoveTest(unittest.TestCase):
         proposal = row["moves"]["proposal"]
         manifest = self.wait_check(proposal, "short.py#retry_delay@" + head)
         report = json.loads(self.check_support(proposal, manifest, "--json"))
+        self.assertEqual(report["status"], "confirmed")
+        self.assertFalse(report["comparison"]["ok"])
         before = report["comparison"]["before"]
         self.assertEqual(before["support"], "incomplete")
         self.assertNotIn("anchor", before)
@@ -189,10 +194,13 @@ class MoveTest(unittest.TestCase):
         check = self.root.path.parent / "check.json"
         missing = dict(manifest[0]["original"])
         del missing["condition"]
+        no_repo = dict(manifest[0])
+        del no_repo["repo"]
         for flags, data in [
             ([], manifest),
             (["--find-moves"], manifest),
             (["--recheck", move], manifest * 2),
+            (["--recheck", move], [no_repo]),
             (["--recheck", move], [dict(manifest[0], original=missing)]),
             (["--recheck", move], ["x" * 65536]),
         ]:
@@ -202,6 +210,13 @@ class MoveTest(unittest.TestCase):
                                      "--check-support", check], capture_output=True)
             self.assertEqual(result.returncode, 2)
             self.assertFalse(result.stdout)
+
+    def test_support_missing_verifier_result(self):
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines")
+        for stdout in (b"", b'{"ok": false}', b'{"results": null}'):
+            broken = subprocess.CompletedProcess([], 1, stdout=stdout)
+            with patch.object(subprocess, "run", return_value=broken):
+                self.assertIsNone(review.run_verifier(args, b"[]"))
 
     def test_support_sync_during_verification(self):
         head = self.change("client.py")
