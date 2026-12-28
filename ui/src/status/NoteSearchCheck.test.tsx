@@ -354,8 +354,7 @@ describe('Status explains the manual_edits controls', () => {
       finishSearch(empty);
       await pendingSearch;
     });
-    expect(phraseStatus()).toHaveTextContent('Checking whether the note changed…');
-    expect(phraseStatus()).not.toHaveTextContent(/disagree|index may be behind/);
+    expect(phraseStatus()).toHaveTextContent(/^Checking whether the note changed…$/);
     fireEvent.change(screen.getByLabelText('Vault'), { target: { value: 'eng' } });
     await act(async () => {
       finishRead(read(source));
