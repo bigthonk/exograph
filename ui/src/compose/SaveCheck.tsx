@@ -77,7 +77,7 @@ function Check({ save }: { save: LostSave }) {
         detailedPages((page) => {
           signal.throwIfAborted();
           return api.call('read', { vault, note, ...page }, { signal });
-        }),
+        }, !save.before.observations),
       );
       if (!signal.aborted) setFinding(reconcile(save, after, author));
     } catch (error) {
@@ -107,7 +107,11 @@ function Check({ save }: { save: LostSave }) {
         {busy ? (
           'Checking the original request…'
         ) : !finding ? (
-          'This only reads the note and write details. It sends nothing again.'
+          save.before.observations ? (
+            'This only reads the note and write details. It sends nothing again.'
+          ) : (
+            'The original read lacked write details. This can only check whether the revision is unchanged.'
+          )
         ) : typeof finding === 'string' ? (
           finding
         ) : (

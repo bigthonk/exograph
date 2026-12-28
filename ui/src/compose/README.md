@@ -29,9 +29,11 @@ no original revision to check.
 
 When a detailed page is too large, the check requests smaller pages.
 If even one observation exceeds the limit, the ordinary text comparison
-can still work. Missing details in the original read cannot be recovered
-by checking again. A previously unindexed line can gain a write ID without
-counting as a new observation.
+can still work. Without the original write details, the check can only
+tell you whether the revision is unchanged. A previously unindexed line
+can gain a write ID without counting as a new observation. After a match,
+a later unrelated line can still be awaiting indexing. A possible
+duplicate with missing details leaves the save unresolved.
 
 To exercise lost replies with disposable test homes after
 `ui/scripts/check-web.sh checks`, run from the repository root.

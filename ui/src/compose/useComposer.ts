@@ -254,7 +254,7 @@ export function detailedPages(
       if (
         !page.cut &&
         !page.loc.cut &&
-        !page.lines?.some((line) => line.cut || line.loc.cut || line.author.cut)
+        !page.lines?.some((line) => line.cut || line.loc.cut || (line.author.cut && limit !== 1))
       )
         return page;
     }

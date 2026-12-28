@@ -424,7 +424,8 @@ describe('a stale edit', () => {
   });
 
   it('can be sent again when an answer was lost and the line is not there', async () => {
-    const memory = fakeMemory(SEED);
+    // Only complete text fits, even at one line per detailed page.
+    const memory = fakeMemory(SEED, 0);
     const write = memory.transport.append.bind(memory.transport);
     let down = true;
     memory.transport.append = (args, session) =>
@@ -441,6 +442,11 @@ describe('a stale edit', () => {
     await ready();
     expect(screen.getByRole('alert')).toHaveTextContent('as it was before it');
     expect(screen.queryByRole('region', { name: 'What changed' })).not.toBeInTheDocument();
+    const recovery = screen.getByRole('region', { name: 'Last save' });
+    expect(recovery).toHaveTextContent(/only check whether the revision is unchanged/);
+    await user.click(screen.getByRole('button', { name: 'Check last save' }));
+    expect(recovery).toHaveTextContent(/original revision is unchanged/);
+    expect(memory.lines(VAULT, NOTE)).toEqual([THURSDAY]);
     down = false;
     await user.click(save());
     await screen.findByRole('dialog', { name: 'Memory saved' });

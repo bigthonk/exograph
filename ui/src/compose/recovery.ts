@@ -11,6 +11,8 @@ export interface LostSave {
 
 export const INCOMPLETE = 'The note or its write details are incomplete. Check again later.';
 export const UNAVAILABLE = 'The note is missing or access has changed. The save is unresolved.';
+const UNCHANGED =
+  'The original revision is unchanged. No new observation was visible at this check. A save may still be in flight.';
 
 export type Finding =
   | string
@@ -92,8 +94,13 @@ export function reconcile({ before, args }: LostSave, after: WholeNote, author: 
     return UNAVAILABLE;
   const sent = args.observations?.[0];
   const old = rows(before);
+  if (!old) {
+    if (after.checksum === before.checksum)
+      return before.text === after.text ? UNCHANGED : INCOMPLETE;
+    return 'The revision changed. Without the original write details this check cannot identify the save. Review the note before saving again.';
+  }
   const now = rows(after);
-  if (!sent || !old || !now) return INCOMPLETE;
+  if (!sent || !now) return INCOMPLETE;
   // Keep occurrences in order. Identical lines have the same line ID.
   if (
     !old.every(({ id, number, raw, write }, i) => {
@@ -111,9 +118,7 @@ export function reconcile({ before, args }: LostSave, after: WholeNote, author: 
   )
     return 'Earlier observations or their write records changed. Review the note.';
   if (after.checksum === before.checksum)
-    return before.text === after.text && old.length === now.length
-      ? 'The original revision is unchanged. No new observation was visible at this check. A save may still be in flight.'
-      : INCOMPLETE;
+    return before.text === after.text && old.length === now.length ? UNCHANGED : INCOMPLETE;
 
   const added = now.slice(old.length);
   const first = added[0];
@@ -127,6 +132,9 @@ export function reconcile({ before, args }: LostSave, after: WholeNote, author: 
   const category = sent.category === 'superseded' ? 'supersedes' : sent.category;
   let match: Exclude<Finding, string> | undefined;
   for (const { number, raw, id, write, line } of added) {
+    // Once a write is attributable, a later unrelated line need not have
+    // finished indexing. A possible duplicate still needs its full record.
+    if (match && !raw.includes(` ${sent.text} #${sent.provenance} `)) continue;
     const day = line.written;
     if (
       !write ||

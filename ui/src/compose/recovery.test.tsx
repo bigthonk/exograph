@@ -74,6 +74,8 @@ it('matches the sent evidence, observation date, effective dates and human autho
   expect(check({ ...row, author: { ...author, origin: 'implicit' } })).toBe(INCOMPLETE);
   expect(check({ ...row, write_id: '' })).toBe(INCOMPLETE);
   expect(check(row, after.text.replace('Spending', 'Other'))).toMatch(/original revision/);
+  const textOnly = { ...save, before: { ...target, checksum: CHECKSUM, text: before.text } };
+  expect(reconcile(textOnly, after, author)).toMatch(/Without the original write details/);
 });
 
 it('allows a later unrelated append, but refuses competing, shared, or reused write IDs', () => {
@@ -94,6 +96,14 @@ it('allows a later unrelated append, but refuses competing, shared, or reused wr
       author,
     );
   expect(check(other, extra)).toMatchObject({ number: 5 });
+  const pending = { ...other };
+  delete pending.write_id;
+  delete pending.written;
+  expect(check(pending, extra)).toMatchObject({ number: 5 });
+  expect(check({ ...pending, author: { ...author, cut: true } }, extra)).toMatchObject({
+    number: 5,
+  });
+  expect(check(pending, raw)).toBe(INCOMPLETE);
   expect(check({ ...other, write_id: '123456789abc.1' }, extra)).toMatch(/shared write/);
   const same = { ...other, loc: { ...row.loc, lines: [6, 6] as [number, number] } };
   expect(check(same, raw)).toMatch(/Multiple new/);
@@ -140,6 +150,16 @@ it('allows a later unrelated append, but refuses competing, shared, or reused wr
       author,
     ),
   ).toMatch(/shared write/);
+});
+
+it('preserves the leading empty CRLF line when a save creates the observations section', () => {
+  const original = { ...before, text: '\r\n# Spending' };
+  const current = {
+    ...after,
+    text: `\r\n# Spending\r\n\r\n## Observations\r\n\r\n${raw}\r\n`,
+    observations: [{ ...row, loc: { ...row.loc, lines: [6, 6] as [number, number] } }],
+  };
+  expect(reconcile({ ...save, before: original }, current, author)).toMatchObject({ number: 6 });
 });
 
 it('checks the original append after edits, discards stale results and never writes on check', async () => {
@@ -189,6 +209,10 @@ it('checks the original append after edits, discards stale results and never wri
     { tool: 'read', args: { ...target, verbosity: 'detailed' } },
   ]);
   for (const [answer, message] of [
+    [
+      { loc: { ...target, checksum: CHECKSUM }, text: before.text, lines: [], truncated: false },
+      /original revision is unchanged/,
+    ],
     [new ApiError(0, 'network', 'private'), /online/],
     [new ApiError(404, 'not_found', 'private'), /missing or access/],
     [{ ...result, cut: true }, /incomplete/],
