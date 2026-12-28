@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import check
 
 SCRIPT = Path(__file__).with_name("clients.py").resolve()
 
@@ -40,8 +43,13 @@ if sys.argv[1:] == ['--version']:
 
     def compare(self, *entries, code=1):
         args = [arg for entry in entries for arg in ("--client", *entry)]
+        # Version, three help calls, all six drivers (including recovery)
+        # and room for checkout identification, copying and hashing.
+        budget = 4 * check.PROBE_SECONDS + sum(case.seconds for case in check.CASES)
+        budget += check.CODEX.seconds + 60 + 30
         result = subprocess.run(
-            [sys.executable, "-B", SCRIPT, *args], text=True, capture_output=True, timeout=420,
+            [sys.executable, "-B", SCRIPT, *args], text=True, capture_output=True,
+            timeout=budget * len(entries),
             env=dict(os.environ, HOME=str(self.profile), CODEX_HOME=str(self.profile),
                      CLAUDE_CONFIG_DIR=str(self.profile), TMPDIR=str(self.base),
                      TOKEN="private canary", EXOGRAPH_ROOT=str(self.profile)),
@@ -147,6 +155,19 @@ sys.exit(f'exograph: unknown command "{sys.argv[1]}"')
                          ["incompatible_response", "incompatible_response", "unavailable_command"])
         self.assertEqual(self.calls.read_text().splitlines(),
                          ["--version", "--help", "codex-workflow --help"])
+
+    def test_harness_allows_each_launch_the_full_six_workflows(self):
+        done = subprocess.CompletedProcess([], 0, '{"clients":[]}', "")
+        entry = ("one", SCRIPT, "verify-citations")
+        with patch.object(subprocess, "run", return_value=done) as run:
+            self.compare(entry, ("two", *entry[1:]), code=0)
+        self.assertGreater(run.call_args.kwargs["timeout"], 2 * (4 * 5 + 120 + 5 * 60))
+
+    def test_advertised_call_must_still_pass_the_citation_smoke_test(self):
+        row, = self.compare(("partial", SCRIPT.with_name("incomplete.py"), "verify-citations"))
+        result, = row["results"]
+        self.assertEqual(result["status"], "incompatible_response")
+        self.assertEqual(result["step"], "Citations.test_pager_two_hops")
 
     def test_recovery_does_not_require_version(self):
         binary = self.binary("bad-version", """sys.exit('exograph: unknown command "reconcile-append"')""",

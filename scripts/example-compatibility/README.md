@@ -21,7 +21,7 @@ Review each local stdio registration yourself. Copy only its trusted
 Exograph executable's absolute path. Resolve bare commands in the client's
 launch environment first. Your shell may find a different build. For example,
 after building and staging the release as [below](#reproduce-the-comparison),
-compare these two candidate launches.
+compare three client launches using two builds.
 
 ```sh
 checkout="$PWD/rattle/rust/target/debug/exograph"
@@ -67,7 +67,9 @@ the default checks.
   session](../../eval/codex_workflow/README.md#ordinary-prompt-test-separate-from-ci).
 
 Use standalone executables and a private temporary location that permits
-execution. The checker runs a digest-verified copy and rechecks the copy
+execution. Each digest gets one `--version` call on the restricted Codex
+probe PATH, even for default workflows. A wrapper that needs other tools
+may fail here. The checker runs a digest-verified copy and rechecks the copy
 and each original launch path. A detected change invalidates the affected
 results (`inconclusive`, `binary changed`). Keep the files in place. These
 checks cannot exclude transient swaps or verify path-dependent behavior,
