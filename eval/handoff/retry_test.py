@@ -61,6 +61,21 @@ class Retry(unittest.TestCase):
         for missing in (None, [], [{}]):
             self.assertEqual(grade(missing)["result"], "unscored")
 
+    def test_empty_replies_fail_every_check_and_cost_no_trials(self):
+        with patch.object(retry, "ask", return_value=[]):
+            rows = retry.trials(self.current, self.old)
+        self.assertEqual(len(rows), 18)
+        self.assertFalse(any(row["passed"] for row in rows))
+        for counts in retry.totals(rows).values():
+            self.assertEqual(counts, dict(supported=0, unsupported=0, redundant=0, missed=0, unscored=6))
+
+    def test_readers_select_evidence_without_role_labels(self):
+        full = retry.packets(self.current, self.old, "changed")["full"]
+        unlabeled = dict(enumerate(reversed(list(full.values()))))
+        for policy in ("note", "source"):
+            answer = retry.ask(policy, unlabeled)
+            self.assertEqual(answer[0]["citations"], full)
+
     def test_guessed_unseen_citation_stale_and_tampered_evidence(self):
         packets = retry.packets(self.current, self.old, "unchanged")
         full = packets["full"]

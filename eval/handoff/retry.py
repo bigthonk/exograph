@@ -32,7 +32,7 @@ def collect(binary, root, case, days):
 
 def packets(current, old, world):
     common = {"decision": current["decision"], "state": current[world]}
-    return {"full": dict(common, reason=current["reason"]), "decision-only": common,
+    return {"full": dict(common, reason=current["reason"]), "decision-only": dict(common),
             "stale": dict(common, reason=old["reason"])}
 
 
@@ -41,10 +41,12 @@ def environment(home):
 
 
 def ask(policy, packet):
+    # Withhold the scoring roles and their insertion order.
+    evidence = sorted(packet.values(), key=lambda line: line["line_id"])
     with tempfile.TemporaryDirectory() as home:
         return json.loads(subprocess.check_output(
             [sys.executable, "-I", "-B", os.path.join(HERE, "retry_reader.py"), policy],
-            cwd=home, env=environment(home), input=json.dumps(packet), text=True, timeout=10))
+            cwd=home, env=environment(home), input=json.dumps(evidence), text=True, timeout=10))
 
 
 def same(a, b):

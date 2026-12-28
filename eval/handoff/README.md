@@ -6,9 +6,10 @@ what comes next, and what nobody wrote down? This evaluation asks that of the re
 binary and scores the answers. No model, no network, no key; about ten seconds.
 
 ```sh
-cargo build --release
-python3 eval/handoff/run.py                   # the committed case and one drawn at random
-python3 eval/handoff/run.py --seed 1 --out report.json
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+BIN=rattle/rust/target/release/exograph
+python3 eval/handoff/run.py --binary "$BIN"   # the committed case and one drawn at random
+python3 eval/handoff/run.py --binary "$BIN" --seed 1 --out rattle/rust/target/report.json
 python3 eval/handoff/handoff_test.py          # checks the evaluation itself, no binary needed
 ```
 
@@ -82,10 +83,7 @@ To check what a reader does with it, run the Maple companion from the repository
 root with the same portable binary. Each command creates its own temporary root.
 
 ```sh
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-BIN=rattle/rust/target/debug/exograph
-python3 eval/handoff/run.py --binary "$BIN" --seed 1
-python3 eval/handoff/retry.py --binary "$BIN" --out maple.json
+python3 eval/handoff/retry.py --binary "$BIN" --out rattle/rust/target/maple.json
 python3 eval/handoff/retry_test.py  # no binary needed
 ```
 
@@ -102,9 +100,10 @@ Only Lee's retrieved citations go into packets. For each rig the decision and
 inventory stay fixed. Full adds the current reason, decision-only leaves it
 out, and stale adds the reason read from the pre-correction copy. Each
 [scripted reader](retry_reader.py) gets one packet via stdin in a fresh
-process with an empty working directory and home. The note reader compares
-counts in the observations and defaults to keeping single recording. The
-source reader parses the cited messages and defaults to trying again.
+process with an empty working directory and home. Each assigns roles to
+the citations it receives in line ID order. The note reader uses the
+observation categories and counts and defaults to keeping single recording.
+The source reader parses the cited messages and defaults to trying again.
 
 Only the first proposed action counts. Support requires the right action,
 the limiting resource and its required, earlier and current counts, and all
