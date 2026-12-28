@@ -59,7 +59,7 @@ def load(path):
         require(row["check"] in checks and row["result"] in ("yes", "no"))
         label(row["revision"])
         label(row["cite"])
-        require(REFERENCE.fullmatch(row["cite"]))
+        require("\ufffd" not in row["cite"] and REFERENCE.fullmatch(row["cite"]))
         valid = row["valid"]
         require(isinstance(valid, dict) and set(valid) in ({"from"}, {"from", "to"}))
         day(valid["from"])

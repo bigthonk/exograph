@@ -87,8 +87,9 @@ Question, revision, check and citation labels must each have 1 to 256
 printable characters without surrounding whitespace. Use a short agreed
 question in place of a whole prompt. Citations use the
 [decision watch](../decision-watch/) form, such as
-`team/harbor:decisions/refund limit.md#^0ca6a6b41913`. The last 12 digits
-are lowercase hexadecimal. The command checks the form only.
+`team/harbor:decisions/refund limit.md#^0ca6a6b41913`. The line ID is 12
+lowercase hexadecimal characters. The command rejects the replacement
+character U+FFFD in citations and checks the form only.
 
 This is a replay of human classifications. It cannot authenticate consent,
 check snapshot completeness, verify a citation, recover permissions, or
@@ -101,7 +102,7 @@ Run from the repository root with Git, Python and the portable binary.
 
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
-EXOGRAPH=rattle/rust/target/debug/exograph python3 -B examples/answer-difference/test_compare.py -v
+EXOGRAPH="${CARGO_TARGET_DIR:-rattle/rust/target}/debug/exograph" python3 -B examples/answer-difference/test_compare.py -v
 ```
 
 With Exograph 0.2.0 on PATH, run `python3 -B examples/answer-difference/test_compare.py -v`

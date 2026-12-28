@@ -49,6 +49,20 @@ FAILED = dict(check="Safety", result="no", revision="initial",
 
 
 class Comparison(unittest.TestCase):
+    def test_sample_revision_and_effective_day_offline(self):
+        left, right = (json.loads((HERE / name).read_bytes())
+                       for name in ("left.json", "right.json"))
+        result = report(left, right)
+        self.assertEqual(result["status"], "explained")
+        self.assertEqual(result["differences"], ["revision"])
+        # Apply the same correction prospectively within one snapshot.
+        correction, = (row for row in result["right"]["evidence"] if row["check"] == "Safety")
+        rows = [DISPATCH, dict(FAILED, valid={"from": "2026-04-02", "to": "2026-04-03"}),
+                dict(correction, revision="initial")]
+        result = report(receipt("no", rows, effective="2026-04-02"), receipt("yes", rows))
+        self.assertEqual(result["status"], "explained")
+        self.assertEqual(result["differences"], ["effective"])
+
     def test_rule_changes_the_result(self):
         left = receipt("no", [DISPATCH, FAILED])
         right = receipt("yes", [FAILED, DISPATCH], rule="any")
@@ -115,6 +129,7 @@ class Comparison(unittest.TestCase):
                     dict(good, question="other"), dict(good, checks=["Safety"]),
                     dict(good, effective="2026-04-31"), dict(good, secret="otter"),
                     dict(good, permit=[dict(FAILED, extra="otter")]),
+                    dict(good, permit=[dict(FAILED, cite="org:safe\ufffdty.md#^c279630962ce")]),
                     dict(good, permit=[dict(FAILED, valid={"from": "2026-04-01",
                                                           "to": "2026-04-01"})]),
                     duplicate.encode(), b"{otter", b" " * 65537, b"[" * 5000]:
@@ -190,8 +205,9 @@ class Kestrel(unittest.TestCase):
             previous = receipt("no", left, revision="failed")
             current = receipt("yes", right, revision="corrected")
             withheld = [r for r in left if r["cite"] != "org:safety.md#^ee4a3f8f6639"]
-            self.assertEqual(report(dict(previous, permit=withheld), current)["status"],
-                             "unexplained")
+            partial = run(dict(previous, permit=withheld), current)
+            self.assertEqual(json.loads(partial[1])["status"], "unexplained")
+            self.assertEqual(json.loads(partial[1])["right"]["replay"], "unknown")
             revised = run(previous, current)
             self.assertEqual(revised, run((HERE / "left.json").read_bytes(),
                                           (HERE / "right.json").read_bytes()))
@@ -204,7 +220,7 @@ class Kestrel(unittest.TestCase):
             dated = run(earlier, current)
             self.assertEqual(json.loads(dated[1])["differences"], ["effective"])
             self.assertEqual(json.loads(dated[1])["status"], "explained")
-            return initial, revised, dated
+            return initial, partial, revised, dated
 
     def test_private_and_absent_are_byte_identical_then_correction_is_cited(self):
         self.assertEqual(self.replay("restricted"), self.replay("absent"))
