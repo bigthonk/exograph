@@ -298,7 +298,8 @@ class Inventory(unittest.TestCase):
         self.append(old, 1, "port.md", "- [fact] Ferry" + STAMP)
         self.append(current, 2, "links.md", "- depends_on [[Port]]")
         tasks = current / "vaults/org/tasks.md"
-        tasks.write_text("".join(f"- [{mark}] Ferry\n" * 2 for mark in (" ", "x", "X", "-")))
+        tasks.write_text("".join(f"- [{mark}] Ferry\n" * 2 for mark in (" ", "x", "X", "-"))
+                         + "- [fact] \n- [supersedes] \n- [fact]  \t\n" * 2)
         after = self.snapshot("after", roots, notes=True)
         self.assertEqual(self.preview(after, alias, current, 1)["state"], "missing")
         (self.home / "plan").unlink()
@@ -396,10 +397,11 @@ class Inventory(unittest.TestCase):
             self.append(old, n, f"trip{n}.md", line, author="015ee0e9")
             after = self.snapshot("after", roots, notes=True)
             if n == 4:
-                self.assertEqual(self.preview(after, alias, current, n, code=1)["state"],
-                                 "incomplete_provenance")
+                self.assertEqual(self.preview(after, alias, current, n, code=1),
+                                 dict(state="incomplete_provenance", plan=False))
             else:
-                self.assertEqual(self.preview(after, alias, current, n)["state"], "missing")
+                self.assertEqual(self.preview(after, alias, current, n), dict(
+                    state="missing", plan=True, items=[dict(representation="absent", review=[])]))
                 plan = self.home / "plan"
                 self.assertEqual(json.loads(plan.read_text())["source"]["lines"], [line])
                 plan.unlink()
@@ -418,12 +420,13 @@ class Inventory(unittest.TestCase):
         self.preview(after, old, alias, 1, code=1)
         note = current / "vaults/org/free.md"
         note.write_text(SECRET)
-        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "drift")
+        self.assertEqual(self.preview(after, old, current, 1, code=1), dict(state="drift", plan=False))
         note.unlink()
         self.append(current, 2, "fact.md", "- [decision] Sunday" + STAMP)
-        self.assertEqual(self.preview(after, old, current, 1, code=1)["state"], "drift")
+        self.assertEqual(self.preview(after, old, current, 1, code=1), dict(state="drift", plan=False))
         updated = self.snapshot("updated", roots, notes=True)
-        self.assertEqual(self.preview(updated, old, current, 1)["state"], "possible_conflict")
+        self.assertEqual(self.preview(updated, old, current, 1), dict(
+            state="possible_conflict", plan=False, items=[dict(representation="absent", review=[])]))
         (current / "vaults/org/fact.md").unlink()
         missing = self.snapshot("missing", roots, notes=True)
         self.assertEqual(self.preview(missing, old, current, 1, code=1)["state"], "unknown")
@@ -482,12 +485,14 @@ class Inventory(unittest.TestCase):
         self.append(old, 1, "pair.md", lines)
         self.append(current, 4, "pair.md", lines[0])
         partial = self.snapshot("partial", roots, notes=True)
-        self.assertEqual(self.preview(partial, alias, current, 1)["state"], "partial")
+        expected = dict(state="partial", plan=False, items=[
+            dict(representation="present", review=[]), dict(representation="absent", review=[])])
+        self.assertEqual(self.preview(partial, alias, current, 1), expected)
         retry = "- [fact] Retry only" + STAMP
         self.append(old, 2, "retry.md", retry, interrupted=True)
         self.append(old, 3, "retry.md", retry)
         after = self.snapshot("retry", roots, notes=True)
-        self.assertEqual(self.preview(after, alias, current, 1)["state"], "partial")
+        self.assertEqual(self.preview(after, alias, current, 1), expected)
         for attempt in (2, 3):
             self.assertEqual(self.preview(after, old, current, attempt, code=1)["state"], "unknown")
         self.append(old, 5, "duplicate.md", lines[1])
