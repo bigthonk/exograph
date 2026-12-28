@@ -90,11 +90,14 @@ refusal, including `stale_checksum`.
 
 ## Older binary or no baseline
 
-If help fails or lacks the command, stop the prepared local save. Upgrading or
-capturing now cannot recover a missing baseline. For an uncertain save,
-verify access and repeat the detailed read in the original scope. Compare
-with any saved history. Without prior IDs you can describe a visible line
-but cannot tell whether it is new. Ask the user to review the attempt.
+If help fails or lacks the command, stop the prepared local save. Upgrading
+or capturing now cannot recover a missing baseline.
+
+If the write might already have landed, verify access and repeat the
+detailed read above in the original scope. On `not_indexed`, wait for
+indexing and try the read again. A text-only read lacks the write IDs.
+Compare with any saved history. Without prior IDs you can describe a
+visible line but cannot tell whether it is new. Ask the user to review it.
 
 ## Hosted session
 
