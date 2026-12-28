@@ -70,6 +70,165 @@ class MoveTest(unittest.TestCase):
             self.assertNotIn("candidate", result)
         return result
 
+    def check_support(self, proposal, manifest, *args, **kwargs):
+        directory = self.root.path.parent
+        move, check = directory / "move.json", directory / "check.json"
+        move.write_text(json.dumps(proposal), encoding="utf-8")
+        check.write_text(json.dumps(manifest), encoding="utf-8")
+        return self.cli("--recheck", move, "--check-support", check, *args, **kwargs)
+
+    def wait_check(self, proposal, candidate):
+        repo = proposal["pinned"]["repo"]
+        return [{"repo": repo, "reviewed_candidate": f'code://{repo}/{candidate}',
+                 "original": {"anchor": proposal["anchor"], "symbol": "retry_delay",
+                              "quote": "    return 30", "condition": "def retry_delay(attempt):"}}]
+
+    def test_support_shift(self):
+        self.root.move_to(sample.REVISIONS["shifted"])
+        row, = [r for r in self.rows("--find-moves") if r["pin"]["drift"] == "changed"]
+        proposal = row["moves"]["proposal"]
+        manifest = self.wait_check(proposal, "retry.py#L12-L13@" + proposal["head"])
+        report = json.loads(self.check_support(proposal, manifest, "--json"))
+        self.assertEqual(report["status"], "confirmed")
+        comparison = report["comparison"]
+        self.assertTrue(comparison["ok"])
+        self.assertEqual(comparison["before"]["quote"]["lines"], [7, 7])
+        self.assertEqual(comparison["after"]["quote"]["lines"], [13, 13])
+        shutil.rmtree(self.root.path / "index")
+        self.root.index({"commit": proposal["head"]})
+        self.assertEqual(json.loads(self.check_support(proposal, manifest, "--json")), report)
+
+    def test_support_changed_outer_guard(self):
+        quote = "    def run():\n        return 1"
+        original = self.change("before.py", body=f"if ready:\n{quote}\n".encode())
+        repo = "example.test/juniper/webhooks"
+        pin = f"code://{repo}/before.py#run@{original}"
+        self.root.call("mara", "note_append", vault="org", note="guard.md", title="Guard",
+                       observations=[dict(category="decision", provenance="stated",
+                                          text=f"Only run when ready {pin}")])
+        note = self.root.path / "vaults/org/guard.md"
+        saved = note.read_bytes()
+        head = self.change("after.py", remove="before.py", body=f"if busy:\n{quote}\n".encode())
+        row, = self.rows("--find-moves", "--path", "guard.md")
+        proposal = row["moves"]["proposal"]
+        manifest = [{"repo": repo, "reviewed_candidate": f"code://{repo}/after.py#run@{head}",
+                     "original": dict(anchor=pin, symbol="run", quote=quote, condition="if ready:")}]
+        report = json.loads(self.check_support(proposal, manifest, "--json"))
+        self.assertEqual(report["status"], "confirmed")
+        comparison = report["comparison"]
+        self.assertFalse(comparison["ok"])
+        self.assertEqual(comparison["before"]["support"], "matched")
+        after = comparison["after"]
+        self.assertEqual(after["address"], "verified")
+        self.assertEqual(after["support"], "mismatch")
+        self.assertEqual(after["condition"], {"status": "mismatch"})
+        for key in ("symbol", "quote"):
+            self.assertEqual(after[key], dict(status="matched", lines=[2, 3]))
+        output = self.check_support(proposal, manifest)
+        for text in ("before", "after", "address verified", "symbol matched", "quote matched",
+                     "condition mismatch", "support mismatch"):
+            self.assertIn(text, output)
+        self.assertEqual(note.read_bytes(), saved)
+
+    def test_support_requires_the_selected_move(self):
+        head = self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        manifest = self.wait_check(proposal, "client.py#retry_delay@" + head)
+        report = json.loads(self.check_support(proposal, manifest, "--json"))
+        self.assertTrue(report["comparison"]["ok"])
+        wrong_pin = self.wait_check(proposal, "client.py#retry_delay@" + head)
+        wrong_pin[0]["original"]["anchor"] = manifest[0]["reviewed_candidate"]
+        self.assertEqual(json.loads(self.check_support(proposal, wrong_pin, "--json"))["status"],
+                         "review")
+        for other in ("client.py#deliver@", "client.py#L6-L7@", "client.py@"):
+            wrong = self.wait_check(proposal, other + head)
+            result = json.loads(self.check_support(proposal, wrong, "--json"))
+            self.assertNotIn("comparison", result)
+            self.assertNotIn("candidate", result)
+        # An unchanged file at a newer head is eligible for a fresh selection only.
+        advanced = self.change(remove=None)
+        self.assertEqual(self.recheck(proposal)["status"], "confirmed")
+        result = json.loads(self.check_support(proposal, manifest, "--json"))
+        self.assertEqual(result["status"], "review")
+        self.assertNotIn("comparison", result)
+        selected = self.wait_check(proposal, "client.py#retry_delay@" + advanced)
+        report = json.loads(self.check_support(proposal, selected, "--json"))
+        self.assertTrue(report["comparison"]["ok"])
+        copied = self.change("copy.py", remove=None)
+        selected = self.wait_check(proposal, "client.py#retry_delay@" + copied)
+        result = json.loads(self.check_support(proposal, selected, "--json"))
+        self.assertIn("multiple", result["reason"])
+        self.assertNotIn("comparison", result)
+        self.assertNotIn("candidate", result)
+
+    def test_support_incomplete_context(self):
+        # The old symbol fits, but its containing file exceeds the verifier's budget.
+        body = self.git("show", "pinned:retry.py") + b"# filler\n" * moves.MAX_LINES
+        first = self.change("long.py", body=body)
+        anchor = f"code://example.test/juniper/webhooks/long.py#retry_delay@{first}"
+        self.root.call("mara", "note_append", vault="org", note="long.md", title="Long",
+                       observations=[dict(category="decision", provenance="stated",
+                                          text=f"Keep this delay {anchor}")])
+        head = self.change("short.py", remove="long.py")
+        row, = self.rows("--find-moves", "--path", "long.md")
+        proposal = row["moves"]["proposal"]
+        manifest = self.wait_check(proposal, "short.py#retry_delay@" + head)
+        report = json.loads(self.check_support(proposal, manifest, "--json"))
+        before = report["comparison"]["before"]
+        self.assertEqual(before["support"], "incomplete")
+        self.assertNotIn("anchor", before)
+        self.assertEqual(report["comparison"]["after"]["support"], "matched")
+
+    def test_support_one_explicit_predicate(self):
+        head = self.change("a #1%.py")
+        proposal = self.symbol()["proposal"]
+        manifest = self.wait_check(proposal, "a%20%231%25.py#retry_delay@" + head)
+        report = json.loads(self.check_support(proposal, manifest, "--json"))
+        self.assertTrue(report["comparison"]["ok"])
+        move = self.root.path.parent / "move.json"
+        check = self.root.path.parent / "check.json"
+        missing = dict(manifest[0]["original"])
+        del missing["condition"]
+        for flags, data in [
+            ([], manifest),
+            (["--find-moves"], manifest),
+            (["--recheck", move], manifest * 2),
+            (["--recheck", move], [dict(manifest[0], original=missing)]),
+            (["--recheck", move], ["x" * 65536]),
+        ]:
+            check.write_text(json.dumps(data), encoding="utf-8")
+            result = subprocess.run([sys.executable, HERE / "review.py", "--root", self.root.path,
+                                     "--as", "person:ines", "--binary", BINARY, *flags,
+                                     "--check-support", check], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+
+    def test_support_sync_during_verification(self):
+        head = self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        path = self.root.path.parent / "check.json"
+        path.write_text(json.dumps(self.wait_check(proposal, "client.py#retry_delay@" + head)))
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines",
+                                  check_support=path)
+
+        def invoke(tool, **params):
+            return review.call(args, tool, **params)
+
+        confirmed = moves.recheck(invoke, proposal)
+        run = subprocess.run
+
+        def advance(command, **kwargs):
+            result = run(command, **kwargs)
+            if "--reviewed-batch" in command:
+                self.change(remove=None)
+            return result
+
+        with patch.object(subprocess, "run", advance):
+            result = review.compare_move(args, invoke, proposal, confirmed)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertNotIn("comparison", result)
+        self.assertNotIn("candidate", result)
+
     def test_recheck_copy_after_rename(self):
         head = self.change("client.py")
         row, = self.rows("--find-moves", "--path", "retries.md")
@@ -214,6 +373,8 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(self.recheck(private_move, identity="person:mara")["status"], "confirmed")
         denied = self.recheck(private_move)
         self.assertEqual(denied, {"status": "unavailable", "reason": "decision unavailable"})
+        manifest = self.wait_check(private_move, "client.py#retry_delay@" + proposal["head"])
+        self.assertEqual(json.loads(self.check_support(private_move, manifest, "--json")), denied)
 
         note = self.root.path / "vaults/org/retries.md"
         note.write_text(note.read_text(encoding="utf-8") + "\nNew paragraph.\n", encoding="utf-8")
