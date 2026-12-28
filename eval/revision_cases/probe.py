@@ -2,14 +2,16 @@
 """Try today's v2 reads against a correction and a backdated later edit."""
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+
+from run import load_case
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -30,7 +32,8 @@ def client(binary, root, person):
 
 def call(server, tool, **args):
     ok, body, _ = server.call(tool, dict(args, verbosity="detailed"))
-    if not ok or body.get("cut") or body.get("truncated") or body.get("more"):
+    incomplete = ("cut", "truncated", "more", "partial", "skipped", "unindexed")
+    if not ok or any(body.get(key) for key in incomplete):
         raise RuntimeError(f"incomplete {tool}")
     return body
 
@@ -76,24 +79,60 @@ def append(server, vault, row, revisions):
     revisions[row["id"]] = (written["line_id"], result["checksum"])
 
 
-def check_paths(reader, vault, revisions):
-    for kind, expected in [
-        ("relation", [("seats-1", "hall-1"), ("tickets-1", "seats-1")]),
-        ("evidence", [("lunch-1", "hall-1")]),
-    ]:
+def check_twin(binary, root, case):
+    target = dict(vault="team/garage", note="capacity.md")
+    query = dict(query="Parking capacity", mode="literal", scope=["notes"])
+    # The same not_found would result if the twin were missing.
+    with client(binary, root, "cora") as owner:
+        note = call(owner, "read", **target)
+        hit, = call(owner, "search", vault=[target["vault"]], **query)["hits"]
+        if ("title: Capacity" not in note["text"].splitlines()
+                or hit["loc"] != note["lines"][0]["loc"]
+                or any(hit["loc"][k] != v for k, v in target.items())):
+            raise RuntimeError("missing indexed garage twin")
+    for person in (case["writer"], case["reader"]):
+        with client(binary, root, person) as server:
+            ok, denial, _ = server.call("read", target)
+            if ok or denial["error"]["code"] != "not_found":
+                raise RuntimeError("expected denied twin to be absent")
+            result = call(server, "search", **query)
+            if result["hits"] or "team/garage" in result["vaults"]:
+                raise RuntimeError("denied twin visible")
+
+
+def check_paths(reader, vault, revisions, rebuilt=False):
+    # Mentions remain on the old lines but resolve against the current notes.
+    # Served evidence keeps its original checksum.
+    hall, seats = ("hall-2", "seats-2") if rebuilt else ("hall-1", "seats-1")
+    expected = [
+        ("seats-1", seats, "mentions", hall, 1),
+        ("tickets-1", "tickets-1", "mentions", seats, 2),
+    ]
+    if rebuilt:
+        expected.extend([(hall, hall, "supersedes", hall, 1),
+                         (seats, seats, "supersedes", seats, 2)])
+    evidence = [("lunch-1", "lunch-1", None, "hall-1", 1)]
+    for kind, paths in [("relation", expected), ("evidence", evidence)]:
         result = call(reader, "links", vault=vault, note="capacity.md", direction="in",
                       kind=[kind], depth=2)
-        edges = [(edge["kind"], edge["from"]["vault"], edge["from"]["line_id"], edge["from"]["checksum"],
-                  edge.get("name"), edge["to"]["vault"], edge["to"]["checksum"], edge["depth"])
-                 for edge in result["edges"]]
-        name = "mentions" if kind == "relation" else None
-        if edges != [(kind, vault, *revisions[src], name, vault, revisions[dst][1], depth)
-                     for depth, (src, dst) in enumerate(expected, 1)]:
-            raise RuntimeError("unexpected pre-change " + kind)
+        edges = []
+        for edge in result["edges"]:
+            src, dst = edge["from"], edge["to"]
+            edges.append((edge["kind"], src["vault"], src["line_id"], src["checksum"],
+                          edge.get("name"), dst["vault"], dst["checksum"],
+                          dst.get("line_id"), edge["depth"]))
+        wanted = []
+        for line, note, name, dest, depth in paths:
+            target = {"hall-2": "hall-1", "seats-2": "seats-1"}.get(dest)
+            pointer = revisions[target][0] if name == "supersedes" else None
+            wanted.append((kind, vault, revisions[line][0], revisions[note][1], name,
+                           vault, revisions[dest][1], pointer, depth))
+        if Counter(edges) != Counter(wanted):
+            raise RuntimeError("unexpected " + kind)
 
 
 def probe(binary, root):
-    case = json.loads((HERE / "hall.json").read_text(encoding="utf-8"))
+    case = load_case()
     vault = case["scope"]
     seed(root, case)
     sync(binary, root)
@@ -102,24 +141,22 @@ def probe(binary, root):
     for row in case["before"]:
         with client(binary, root, case["writer"]) as writer:
             append(writer, vault, row, revisions)
-    with client(binary, root, case["writer"]) as writer:
+    check_twin(binary, root, case)
+    with client(binary, root, case["reader"]) as reader:
         for row in case["before"]:
-            note = call(writer, "read", vault=vault, note=row["note"])
+            note = call(reader, "read", vault=vault, note=row["note"])
             line, = note["lines"]
             if (line["loc"]["line_id"], note["loc"]["checksum"]) != revisions[row["id"]]:
                 raise RuntimeError("unexpected pre-change revision")
             if line["category"] != row["category"] or line["valid"] != {"from": "2026-06-01"}:
                 raise RuntimeError("unexpected category or validity")
-        check_paths(writer, vault, revisions)
+        check_paths(reader, vault, revisions)
     with client(binary, root, case["writer"]) as writer:
         append(writer, vault, case["correction"], revisions)
 
     with client(binary, root, case["reader"]) as reader:
         if mcp.tools_problems(reader.tools()):
             raise RuntimeError("unexpected v2 tool list")
-        ok, denial, _ = reader.call("read", dict(vault="team/garage", note="capacity.md"))
-        if ok or denial["error"]["code"] != "not_found":
-            raise RuntimeError("denied twin")
         ticket = next(r for r in case["before"] if r["id"] == case["inspect"])
         call(reader, "read", vault=vault, note=ticket["note"])
         print("Opened Tickets. No v2 operation records the two explicit verdicts.")
@@ -128,8 +165,10 @@ def probe(binary, root):
         append(writer, vault, case["later"], revisions)
     shutil.rmtree(root / "index")
     sync(binary, root)
+    check_twin(binary, root, case)
 
     with client(binary, root, case["reader"]) as reader:
+        check_paths(reader, vault, revisions, rebuilt=True)
         for row in (case["correction"], case["later"]):
             result = call(reader, "read", vault=vault, note=row["note"])
             prior, checksum = revisions[row["replaces"]]

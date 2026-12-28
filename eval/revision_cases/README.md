@@ -47,9 +47,13 @@ python3 eval/revision_cases/probe.py --binary rattle/rust/target/debug/exograph
 Expected **exit 1** ending in `FAIL Seating checksum after rebuild matches seats-2,
 expected seats-1`. A setup error or traceback does not count. This explicit
 probe is outside default CI. It starts fresh stdio sessions in a temporary
-home and root, verifies the incoming paths before the correction, checks
-the denied twin, opens Tickets, makes the later edit, rebuilds the index and
-checks both resolved supersessions. The old line is still there. Its note
+home and root. Bea verifies the pre-change paths, opens Tickets after the
+correction and checks both resolved supersessions after the later edit and
+index rebuild. At both boundaries a separate fixture check confirms Cora
+can read and find the garage twin, while neither case participant can.
+The mentions still exist after rebuild, now with the newer note checksums.
+Lunch's served evidence keeps the original checksum. The old Seating line
+is still there. Its note
 revision and validity have changed. A v2 note read rejects `as_of` and a
 current read gives the newer checksum. [Effective dates](../time_axes/README.md)
 cannot select a commit boundary. The eight tools expose no durable case
@@ -93,9 +97,10 @@ Bind aliases once from the fixture writes, including the exact vault, note
 checksum and occurrence. Map `id` to the written line, `capacity-note-1` and
 `seating-note-1` to the containing pre-write note versions and `plan-1` to
 the seeded source. Bind `e1` to the correction and number commits from the
-first append. Use the `recorded_at` UTC instants in `passing.json` for the
-correction and reviews or
-translate verified server timestamps to those instants preserving event
+first append. The integers 5 and 6 are local aliases for verified scoped
+order handles. Never export global sequence numbers. Use the `recorded_at`
+UTC instants in `passing.json` for the correction and reviews or translate
+verified server timestamps to those instants preserving event
 order. Map review IDs and cursors one-to-one in issuance order. Verify scope,
 reader, event and boundary on every page before factoring them out. Keep
 candidate order by original append, path order from decision to source,

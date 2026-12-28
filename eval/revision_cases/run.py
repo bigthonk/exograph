@@ -16,7 +16,7 @@ from check import unique
 HERE = Path(__file__).resolve().parent
 # Pin the entire input independently of the expected answer, including the
 # wiki links, denied twin and later edit. Ignore whitespace and key order.
-HALL_V1 = "6fc591f4ab9c6f108aa15932e09c3fb5d6967e6de5eb84d860048409354e572f"
+HALL_V1 = "4a084a19bbbe836a67f12fe143a31dd544de56e3573d70b13ffbc07d7c49b5a6"
 
 
 def mutations(good):
@@ -69,12 +69,17 @@ def mutations(good):
     yield "wrong-type", bad, "version"
 
 
-def main():
-    good = json.loads((HERE / "passing.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
+def load_case():
     case = json.loads((HERE / "hall.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
     canonical = json.dumps(case, sort_keys=True, separators=(",", ":"))
     if sha256(canonical.encode()).hexdigest() != HALL_V1:
         sys.exit("FAIL hall-before-v1 input changed")
+    return case
+
+
+def main():
+    good = json.loads((HERE / "passing.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
+    case = load_case()
     actions = [{k: review[k] for k in ("candidate", "verdict", "evidence")}
                for review in good["reviews"]]
     if actions != case["reviews"] or good["inspected"] != [case["inspect"]]:

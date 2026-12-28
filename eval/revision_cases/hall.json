@@ -5,7 +5,7 @@
   "reader": "bea",
   "seed": [
     {"vault": "org", "note": "sources/plan.md", "title": "Plan", "text": "Fair planning minutes, including the venue survey and menu."},
-    {"vault": "team/garage", "note": "capacity.md", "title": "Capacity", "text": "Parking capacity is two cars."}
+    {"vault": "team/garage", "note": "capacity.md", "title": "Capacity", "text": "## Observations\n\n- [fact] Parking capacity is two cars. #stated (by:cora 2026-06-01) (unsourced - garage survey) (2026-06-01)"}
   ],
   "before": [
     {"id": "hall-1", "note": "capacity.md", "title": "Capacity", "category": "fact", "text": "The hall seats 80."},
