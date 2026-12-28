@@ -13,6 +13,7 @@ python3 eval/handoff/run.py --binary "$BIN" --seed 1 --out rattle/rust/target/re
 python3 eval/handoff/handoff_test.py          # checks the evaluation itself, no binary needed
 ```
 
+Without `--binary`, `run.py` still looks for the original `target/release/exograph`.
 A scored run ends with the line `PASS` or `FAIL`, and anything but `PASS` exits 1. Without a
 binary, or with a case file that is not JSON, nothing is scored and Python's error is shown.
 
@@ -80,10 +81,10 @@ answers are not asked for.
 
 The rejection question above checks whether the reader can cite the decision.
 To check what a reader does with it, run the Maple companion from the repository
-root with the same portable binary. Each command creates its own temporary root.
+root with the portable release built above. Each run creates its own temporary root.
 
 ```sh
-python3 eval/handoff/retry.py --binary "$BIN" --out rattle/rust/target/maple.json
+python3 eval/handoff/retry.py --binary rattle/rust/target/release/exograph --out rattle/rust/target/maple.json
 python3 eval/handoff/retry_test.py  # no binary needed
 ```
 
@@ -122,6 +123,9 @@ These are scripted proposals across three rigs and two readers per row.
 `PASS` checks both the supported answers and the expected failures of the
 controls, including an identical replay after rebuilding the current index.
 The optional JSON report includes the replies and individual scores.
+Every reader must cite exactly the records it received (`cited_packet`).
+Only the full packet can supply all current evidence (`exact_current`).
+An invented or omitted citation fails the check even on a control.
 Missing retrievals or a failed reader stop the run without a score. A reply
 without a valid first action is unscored and fails the check. Neither counts
 as a decision to keep single recording.

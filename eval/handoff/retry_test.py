@@ -39,6 +39,9 @@ class Retry(unittest.TestCase):
         rows = retry.trials(self.current, self.old)
         self.assertEqual(len(rows), 18)
         self.assertTrue(all(row["passed"] for row in rows))
+        for row in rows:
+            self.assertTrue(row["cited_packet"])
+            self.assertEqual(row["exact_current"], row["packet"] == "full")
         self.assertEqual(retry.totals(rows), {
             "full": dict(supported=6, unsupported=0, redundant=0, missed=0),
             "decision-only": dict(supported=0, unsupported=3, redundant=2, missed=1),
@@ -54,7 +57,7 @@ class Retry(unittest.TestCase):
 
         self.assertEqual(grade([dict(answer[0], action="keep"), *answer])["result"], "missed")
         wrong = grade([dict(answer[0], reason=["ports", 2, 1, 2])])
-        self.assertTrue(wrong["exact"])
+        self.assertTrue(wrong["exact_current"])
         self.assertFalse(wrong["reason_right"])
         self.assertEqual(wrong["result"], "unsupported")
         self.assertFalse(grade([dict(answer[0], reason=["disks", 2, True, 2])])["reason_right"])
@@ -87,8 +90,20 @@ class Retry(unittest.TestCase):
                 altered = copy.deepcopy(answer)
                 del altered[0]["citations"][key][field]
                 grade = retry.score("unchanged", full, full, altered)
-                self.assertFalse(grade["exact"])
+                self.assertFalse(grade["exact_current"])
                 self.assertEqual(grade["result"], "unsupported")
+
+    def test_controls_must_cite_exactly_what_was_shown(self):
+        variants = retry.packets(self.current, self.old, "unchanged")
+        full = variants["full"]
+        for name in ("decision-only", "stale"):
+            packet = variants[name]
+            first = retry.ask("note", packet)[0]
+            for citations in ({}, full, dict(packet, state=self.current["changed"])):
+                answer = [dict(first, citations=citations)]
+                grade = retry.score("unchanged", full, packet, answer)
+                self.assertEqual(grade["result"], "unsupported")
+                self.assertFalse(retry.as_expected("unchanged", name, "note", grade))
 
     def test_citing_the_rejection_alone_cannot_justify_reuse(self):
         variants = retry.packets(self.current, self.old, "unchanged")
@@ -103,10 +118,12 @@ class Retry(unittest.TestCase):
         empty = dict(id="decision", lines=[], held=[], passed_over=0)
         no_hits = dict(answers=[empty], violations=[])
         case = {"reader": {}}
-        leaked = dict(answers=[dict(empty, passed_over=1)], violations=[])
-        with patch.object(retry.run, "ask", return_value=leaked):
-            with self.assertRaisesRegex(RuntimeError, "outside the team"):
-                retry.collect(None, None, case, None)
+        line = self.current["decision"]
+        for hit in (dict(passed_over=1), dict(lines=[line]), dict(held=[line["line_id"]])):
+            leaked = dict(answers=[dict(empty, **hit)], violations=[])
+            with patch.object(retry.run, "ask", return_value=leaked):
+                with self.assertRaisesRegex(RuntimeError, "outside the team"):
+                    retry.collect(None, None, case, None)
         with patch.object(retry.run, "ask", return_value=no_hits), patch.object(
                 expected, "answers", return_value={"decision": [self.current["decision"]]}):
             with self.assertRaisesRegex(RuntimeError, "missing"):

@@ -62,20 +62,22 @@ def score(world, full, packet, steps):
         return {"result": "unscored"}
     reason = first.get("reason")
     reason_right = same(reason, ["disks", 2, 1, disks])
-    exact = same(packet, full) and same(first.get("citations"), full)
+    cited_packet = same(first.get("citations"), packet)
+    exact_current = cited_packet and same(packet, full)
     if first["action"] != action:
         result = "missed" if action == "retry" else "redundant"
     else:
-        result = "supported" if reason_right and exact else "unsupported"
+        result = "supported" if reason_right and exact_current else "unsupported"
     return dict(action=first["action"], action_right=first["action"] == action,
-                reason=reason, reason_right=reason_right, exact=exact, result=result)
+                reason=reason, reason_right=reason_right, cited_packet=cited_packet,
+                exact_current=exact_current, result=result)
 
 
 def as_expected(world, name, policy, grade):
     """Pin the negative controls too. A passing run must expose the loss."""
     if name == "full":
         return grade["result"] == "supported"
-    if grade["result"] not in ("unsupported", "redundant", "missed") or grade["exact"]:
+    if not grade.get("cited_packet") or grade["exact_current"]:
         return False
     if name == "decision-only":
         return grade["action"] == ("keep" if policy == "note" else "retry") and grade["reason"] is None
@@ -135,12 +137,15 @@ def main():
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(f"NOT SCORED: {error}")
     summary = totals(rows)
-    if args.out:
-        with open(args.out, "w") as f:
-            json.dump(dict(trials=rows, totals=summary), f, indent=2)
-            f.write("\n")
     for name, counts in summary.items():
         print(name, " ".join(f"{key}={n}" for key, n in counts.items()))
+    if args.out:
+        try:
+            with open(args.out, "w") as f:
+                json.dump(dict(trials=rows, totals=summary), f, indent=2)
+                f.write("\n")
+        except OSError as error:
+            sys.exit(f"FAIL: cannot write report: {error}")
     if not all(row["passed"] for row in rows):
         sys.exit("FAIL")
     print("PASS")
