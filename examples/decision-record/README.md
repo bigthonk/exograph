@@ -43,7 +43,8 @@ now, including future changes and explicit periods (start inclusive, end
 exclusive). It cannot reconstruct what a reader saw on a past date.
 
 The JSON answer gives `on`, `status` and `usable`. Only exit 0 passes.
-A malformed reference or date is a usage error (exit 2, no JSON).
+A malformed reference or date, or a missing or unlaunchable `--binary`,
+gives a command-line error (exit 2, no JSON).
 
 | Status | Exit | What the reader established |
 |---|---|---|
@@ -54,8 +55,10 @@ A malformed reference or date is a usage error (exit 2, no JSON).
 
 The check follows one resolved pointer per endorsement or correction, matching
 the directed relation at both ends by vault, path, line ID, position and note
-checksum. A corrected decision must trace back to a `[decision]`. Only a
-single chain is supported. Duplicate IDs in one note, forks and results that
+checksum. A corrected decision must trace back to a `[decision]`. A direct
+correction ends the line it points to when the correction takes effect.
+Only a single chain is supported. Missing validity dates for the submitted
+lines or their direct corrections, duplicate IDs in one note, forks and results that
 exceed one detailed read per note or one page of 200 relations per line
 yield `missing_evidence`. The reader uses only `read` and `links` in the
 requested vault. As with `show`, normal server indexing and logging apply.

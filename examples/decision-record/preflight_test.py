@@ -1,5 +1,7 @@
 """Replay the published joint updates with a new decision-record reader at each step."""
 
+from contextlib import nullcontext, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -122,13 +124,26 @@ class Preflight(unittest.TestCase):
         self.check(rule, mention, MISSING)
         self.check(rule, unresolved, MISSING)
 
-    def test_bad_reference_is_a_usage_error(self):
-        result = subprocess.run([sys.executable, str(HERE / "preflight.py"), "--root", str(self.root),
-                                 "--as", "person:pat", "--vault", "org", "--decision", "rule.md#^bad",
-                                 "--endorsement", "review.md#^000000000000"], text=True, capture_output=True)
-        self.assertEqual(result.returncode, 2)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("--decision", result.stderr)
+    def test_usage_errors(self):
+        cmd = [sys.executable, str(HERE / "preflight.py"), "--root", str(self.root),
+               "--as", "person:pat", "--vault", "org", "--decision", "rule.md#^000000000000",
+               "--endorsement", "review.md#^000000000000"]
+        for option, value in [("--decision", "rule.md#^bad"), ("--on", "2026-12-1"),
+                              ("--on", "2026-02-30"), ("--binary", str(self.root / "missing"))]:
+            with self.subTest(value=value):
+                result = subprocess.run(cmd + [option, value], text=True, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(option, result.stderr)
+
+    def test_backdating_a_second_correction_does_not_move_the_first(self):
+        rule = self.write("original")
+        review = self.write("approve")
+        future = self.add("Next", "supersedes", f"Alder uses gate two. [[{rule}]]",
+                          effective_from="2026-12-10")
+        self.add("Last", "supersedes", f"Alder uses gate three. [[{future}]]", date="2026-12-02")
+        self.check(rule, review, USABLE, "2026-12-05")
+        self.check(rule, review, ORPHAN, "2026-12-10")
 
     def test_inferred_approval(self):
         rule = self.write("original")
@@ -222,6 +237,13 @@ class Preflight(unittest.TestCase):
                 reader = preflight.Reader(client, "org", preflight.day("2026-12-02"))
                 with self.assertRaises(record.Stop):
                     reader.check(preflight.reference(rule), preflight.reference(review))
+                reads = 0
+                argv = ["preflight.py", "--root", str(self.root), "--binary", BINARY, "--as", "person:pat",
+                        "--vault", "org", "--on", "2026-12-02", "--decision", rule, "--endorsement", review]
+                with patch.object(record, "Client", return_value=nullcontext(client)), patch.object(sys, "argv", argv):
+                    with redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(preflight.main(), 3)
+                    self.assertEqual(json.loads(output.getvalue())["status"], MISSING)
                 self.assertEqual({call["tool"] for call in client.log}, {"read", "links"})
 
 

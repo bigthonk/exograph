@@ -96,22 +96,16 @@ class Reader:
         # An explicit effective end can extend past a visible replacement. Check both.
         valid = line["valid"]
         active = day(valid["from"]) <= self.on and ("to" not in valid or self.on < day(valid["to"]))
-        seen = set()
-        while True:
-            key = record.key_of(line["loc"])
-            if key in seen:
-                raise record.Stop("cyclic corrections")
-            seen.add(key)
-            self.links(line)
-            if not line.get("superseded_by"):
-                return active
-            successor, = line["superseded_by"]
-            newer = self.follow(successor)
-            if newer["category"] != "supersedes" or self.target(newer, "supersedes") != line:
-                raise record.Stop("unconfirmed correction")
-            if day(newer["valid"]["from"]) <= self.on:
-                active = False
-            line = newer
+        self.links(line)
+        if not line.get("superseded_by"):
+            return active
+        # Only a direct successor closes this line (contract 4.2). A correction
+        # of that successor can have an earlier start without replacing this one.
+        successor, = line["superseded_by"]
+        newer = self.follow(successor)
+        if newer["category"] != "supersedes" or self.target(newer, "supersedes") != line:
+            raise record.Stop("unconfirmed correction")
+        return self.on < day(newer["valid"]["from"]) and active
 
     def decision(self, line):
         """Trace a correction to a decision, never to a review or another record part."""
@@ -122,7 +116,6 @@ class Reader:
                 raise record.Stop("cyclic corrections")
             seen.add(key)
             older = self.target(line, "supersedes")
-            self.links(older)
             if older.get("superseded_by") != [line["loc"]]:
                 raise record.Stop("ambiguous history")
             line = older
@@ -160,11 +153,12 @@ def main():
     parser.add_argument("--on", type=day, default=datetime.date.today(), metavar="YYYY-MM-DD")
     args = parser.parse_args()
     try:
-        try:
-            binary = record.find_binary(args.binary)
-        except SystemExit:
-            raise record.Stop("no executable") from None
-        with record.Client(binary, args.root, args.chain + [args.actor]) as client:
+        binary = record.find_binary(args.binary)
+        session = record.Client(binary, args.root, args.chain + [args.actor])
+    except (SystemExit, OSError):
+        parser.error("cannot launch exograph, check --binary")
+    try:
+        with session as client:
             status = Reader(client, args.vault, args.on).check(args.decision, args.endorsement)
     except (record.Stop, RuntimeError, OSError, KeyError, ValueError, TypeError, IndexError):
         # Do not expose server diagnostics or distinguish hidden from absent notes.
