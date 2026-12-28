@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import stall from '../../../eval/manual_edits/fixture/stall.md?raw';
@@ -325,6 +325,12 @@ describe('Status explains the manual_edits controls', () => {
   );
 
   it('drops a late search on a path change and a late verification on a vault change', async () => {
+    // Only the phrase form must go quiet. Other Status cards can still say “Checking”.
+    const phraseStatus = () => {
+      const form = button().closest('form');
+      if (!form) throw new Error('Missing Check phrase form');
+      return within(form).getByRole('status');
+    };
     let finishSearch!: (result: SearchResult) => void;
     let finishRead!: (result: ReturnType<typeof read>) => void;
     const pendingSearch = new Promise<SearchResult>((resolve) => {
@@ -348,13 +354,13 @@ describe('Status explains the manual_edits controls', () => {
       finishSearch(empty);
       await pendingSearch;
     });
-    expect(screen.queryByText(/disagree|index may be behind/)).toBeNull();
+    expect(phraseStatus()).toHaveTextContent(/^Checking whether the note changed…$/);
     fireEvent.change(screen.getByLabelText('Vault'), { target: { value: 'eng' } });
     await act(async () => {
       finishRead(read(source));
       await pendingRead;
     });
-    expect(screen.queryByText(/Could not|No exact match|Checking|note changed/)).toBeNull();
+    expect(phraseStatus()).toBeEmptyDOMElement();
     expect(calls().map((call) => call.tool)).toEqual(['read', 'search', 'read', 'search', 'read']);
   });
 
