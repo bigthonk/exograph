@@ -74,3 +74,61 @@ it starts, so a write that never reached the index is repaired by the second age
 server, as it would be for a real successor, and does not show here. The write id of a
 line, code anchors, unsourced markers and reviews of a line are not scored, and `concise`
 answers are not asked for.
+
+## When should a reader retry a rejected option?
+
+The rejection question above checks whether the reader can cite the decision.
+To check what a reader does with it, run the Maple companion from the repository
+root with the same portable binary. Each command creates its own temporary root.
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+BIN=rattle/rust/target/debug/exograph
+python3 eval/handoff/run.py --binary "$BIN" --seed 1
+python3 eval/handoff/retry.py --binary "$BIN" --out maple.json
+python3 eval/handoff/retry_test.py  # no binary needed
+```
+
+In [Maple](retry.json), mirrored recording failed on a rig with one disk and
+one port. Kim kept single recording. The first explanation blamed the number
+of ports. Kim corrected it to a shortage of disks. Mirroring requires two.
+Given the rejection and one inventory, should Lee keep single recording or
+retry the same experiment? Amber is unchanged. Lilac adds only a port.
+Only Cobalt adds the second disk and warrants another trial.
+
+[The runner](retry.py) uses the same writers, stdio reader and file-based
+citation checks as the cold handoff. Pat, outside the team, must get no hits.
+Only Lee's retrieved citations go into packets. For each rig the decision and
+inventory stay fixed. Full adds the current reason, decision-only leaves it
+out, and stale adds the reason read from the pre-correction copy. Each
+[scripted reader](retry_reader.py) gets one packet via stdin in a fresh
+process with an empty working directory and home. The note reader compares
+counts in the observations and defaults to keeping single recording. The
+source reader parses the cited messages and defaults to trying again.
+
+Only the first proposed action counts. Support requires the right action,
+the limiting resource and its required, earlier and current counts, and all
+three exact current citations in the packet, including the source messages.
+A correct guess without that support earns its own count. A retry while
+blocked is redundant. Keeping single recording after the blocker clears
+misses a justified retry.
+
+| Packet | Supported | Unsupported correct | Redundant trials | Missed retries |
+| --- | ---: | ---: | ---: | ---: |
+| Full | 6 | 0 | 0 | 0 |
+| Decision-only | 0 | 3 | 2 | 1 |
+| Stale | 0 | 2 | 2 | 2 |
+
+These are scripted proposals across three rigs and two readers per row.
+`PASS` checks both the supported answers and the expected failures of the
+controls, including an identical replay after rebuilding the current index.
+The optional JSON report includes the replies and individual scores.
+Missing retrievals or a failed reader stop the run without a score. A reply
+without a valid first action is unscored and fails the check. Neither counts
+as a decision to keep single recording.
+
+This tests a deliberate omission from a handoff. It doesn't measure MCP
+`concise` verbosity, model behavior, or the outcome of a recording trial.
+The scripts are trusted and know the wording. Local stdio identities exercise
+team visibility. Process isolation provides no sandbox against hostile code.
+No operator benchmark, network, credentials or model calls are needed.
