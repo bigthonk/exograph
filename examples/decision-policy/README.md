@@ -279,9 +279,10 @@ The same fresh session must pass all the reviewer and policy checks above,
 including the human gate. It sends vault and note names and line IDs to
 `read` and `links`. It checks the authors, line IDs, source destinations,
 passages, endorsements and incoming reviews on both sides. Keep the
-output private. It identifies the first affected claim by its original ID
-and includes the prior eligibility result under `previous_assessment`
-when it can check that history.
+output private. Each pass reads all claims before checking their links
+and sources, in ascending claim ID order at each step. It reports the
+first failure it encounters. The prior eligibility result appears under
+`previous_assessment` when the command can check that history.
 
 - Only `current` (exit 0) confirms the pinned proposal against this view.
   It grants no authority and makes no choice on the sailing time.

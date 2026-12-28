@@ -110,9 +110,19 @@ class RecheckTest(unittest.TestCase):
         self.restart()
         self.recheck("reconsider", "new_contradiction", claim="b0313a728666")
 
+    def test_new_endorsement_and_replacement(self):
+        for category, reason in (("endorsed", "new_endorsement"), ("supersedes", "claim_superseded")):
+            (self.vault / "update.md").write_text(
+                "---\ntitle: Update\ntype: project\n---\n## Observations\n"
+                f"- [{category}] Cedar leaves at 14:00. [[wren#^b0313a728666]] #stated "
+                "(by:reed@21d3c76a 2026-11-05) src:[[Radio]] @m6 (2026-11-05)\n")
+            self.restart()
+            self.recheck("reconsider", reason, claim="b0313a728666")
+
     def test_original_contradiction_remains_current(self):
         # Birch already contained a contradiction when it went to the editor.
-        self.case.update(scope="Birch timetable", claims={}, observations={})
+        self.case.update(scope="Birch timetable", participants=["agent:reed", "agent:wren"],
+                         claims={}, observations={})
         notes = {}
         for row, option in zip(self.birch["current"], ("11:00", "12:00")):
             key = row["loc"]["line_id"]
@@ -193,8 +203,17 @@ class RecheckTest(unittest.TestCase):
         self.history["assessment"]["proposal"] = "0" * 64
         self.assertEqual(self.run_check("hold", self.history)["reason"], "invalid_history")
         self.history["assessment"]["proposal"] = self.expected
+        self.history["notes"]["c81d4842b021"] = "../other.md"
+        self.assertEqual(self.run_check("hold", self.history)["reason"], "invalid_history")
         del self.history["notes"]["c81d4842b021"]
         self.assertEqual(self.run_check("hold", self.history)["reason"], "invalid_history")
+
+    def test_skipped_files_block_evidence_after_routing(self):
+        (self.vault / "skip.md").symlink_to("reed.md")
+        self.restart()
+        self.assertEqual(self.run_check("hold", self.history)["reason"], "unverifiable_evidence")
+        other = self.host.issue("person:ana > agent:reed")
+        self.assertEqual(self.run_check("ineligible", self.history, other)["reason"], "different_caller")
 
     def test_no_human_gate_or_identity_bypass(self):
         other = self.host.issue("person:ana > agent:reed")

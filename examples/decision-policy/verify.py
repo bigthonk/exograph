@@ -17,8 +17,7 @@ from recheck import recheck
 from smoke import IDENTITY, STATUS_VAULT, Parser
 
 
-def caller(client, organisation, vault, checking):
-    status = client.tool("status", {"verbosity": "detailed"})
+def caller(status, organisation, vault):
     server, author = status["server"], status["author"]
     require(all("cut" not in part for part in (status, server, author))
             and "config_error" not in server and server["principal"] == organisation
@@ -30,11 +29,13 @@ def caller(client, organisation, vault, checking):
             and all(name.startswith("agent:") for name in chain[1:])
             and author["actor"] == chain[-1]
             and server["agent"] == chain[-1].split(":")[1], "unverified_caller")
-    if checking:
-        skipped = status["vault"]["skipped"]
-        require("cut" not in status["vault"] and "cut" not in skipped
-                and skipped["unreadable"] == skipped["oversize"] == 0, "unverifiable_evidence")
     return author
+
+
+def check_index(status):
+    skipped = status["vault"]["skipped"]
+    require("cut" not in status["vault"] and "cut" not in skipped
+            and skipped["unreadable"] == skipped["oversize"] == 0, "unverifiable_evidence")
 
 
 def verify(policy, case, decision, expected, port, organisation, history=None):
@@ -51,12 +52,16 @@ def verify(policy, case, decision, expected, port, organisation, history=None):
     client = Client("decision-policy", Endpoint(host, port, "/mcp", None), token, 5)
     try:
         client.initialize()
-        author = caller(client, organisation, policy["vault"], history is not None)
+        status = client.tool("status", {"verbosity": "detailed"})
+        author = caller(status, organisation, policy["vault"])
         result = assess(policy, case, decision, expected, aliases, author)
         if history is None or result["status"] != "eligible":
             return result
+        check_index(status)
         result = recheck(client, policy, case, aliases, result, history)
-        require(caller(client, organisation, policy["vault"], True) == author, "unverified_caller")
+        status = client.tool("status", {"verbosity": "detailed"})
+        require(caller(status, organisation, policy["vault"]) == author, "unverified_caller")
+        check_index(status)
         return result
     finally:
         if client.session:

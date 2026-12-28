@@ -11,6 +11,11 @@ def checked(condition):
     require(condition, "unverifiable_evidence")
 
 
+def note_path(path):
+    return (valid_name(path) and path.endswith(".md") and "\\" not in path
+            and all(part and not part.startswith(".") for part in path.split("/")))
+
+
 def complete(value):
     if isinstance(value, dict):
         return "cut" not in value and all(complete(v) for v in value.values())
@@ -99,7 +104,7 @@ def check_claim(client, case, key, lines, notes):
     if claim["sources"]:
         source = claim["sources"][0]
         path, sep, marker = source.rpartition("@")
-        checked(sep and path.startswith("sources/") and path.endswith(".md")
+        checked(sep and path.startswith("sources/") and note_path(path)
                 and re.fullmatch(r"[A-Za-z0-9_-]+", marker)
                 and line["sources"][0]["resolved"] is True and line["sources"][0]["at"] == marker)
         source_note = read(client, case["vault"], path, notes)
@@ -146,7 +151,7 @@ def recheck(client, policy, case, aliases, assessment, history):
     require(any(prior == dict(assessment, reason=reason)
                 for reason in ("verified_caller", "verified_delegation")), "invalid_history")
     require(isinstance(paths, dict) and paths.keys() == case["claims"].keys()
-            and all(re.fullmatch("[0-9a-f]{12}", key) and valid_name(path) and path.endswith(".md")
+            and all(re.fullmatch("[0-9a-f]{12}", key) and note_path(path)
                     for key, path in paths.items()), "invalid_history")
 
     # MCP has no transaction spanning reads and links. Confirm a positive result
