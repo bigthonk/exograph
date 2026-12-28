@@ -28,12 +28,13 @@ temporary, and the people, the company and the sources are invented. `--binary P
 After `decision_record.py show`, look at the current decision and the submitted
 `[endorsed]` line. An approval under “Also tied” can belong to an **earlier**
 revision. Copy each vault-relative note path and twelve-digit hexadecimal line
-ID from the text view or a detailed `read`. Set `ROOT` to your Exograph root
-and substitute your own references for the invented Alder example below.
+ID from the text view or a detailed `read`. Set `ROOT` to your Exograph root.
+In this Alder example replace both placeholders with the IDs from your run.
+The writer's stamp affects the ID.
 
 ```sh
 python3 examples/decision-record/preflight.py --root "$ROOT" --as person:pat --vault org \
-    --decision 'rule.md#^7510e126390d' --endorsement 'review.md#^b3b9490c7595' --on 2026-12-02
+    --decision 'rule.md#^DECISION_ID' --endorsement 'review.md#^ENDORSEMENT_ID' --on 2026-12-02
 ```
 
 The companion opens a fresh read-only session with the same `--as`, optional
@@ -43,22 +44,23 @@ now, including future changes and explicit periods (start inclusive, end
 exclusive). It cannot reconstruct what a reader saw on a past date.
 
 The JSON answer gives `on`, `status` and `usable`. Only exit 0 passes.
-A malformed reference or date, or a missing or unlaunchable `--binary`,
-gives a command-line error (exit 2, no JSON).
+Malformed arguments or failure to start a session (including an invalid
+identity chain) give a command-line error (exit 2, no JSON).
 
 | Status | Exit | What the reader established |
 |---|---|---|
 | `usable` | 0 | Both lines hold on that day and the stated endorsement points to this exact decision revision. |
 | `orphaned_endorsement` | 1 | The endorsement is active but names another revision, or the supplied decision is outside its period or superseded. |
-| `pending_reapproval` | 1 | The submitted endorsement was superseded or is outside its period. Supply a new endorsement explicitly, even if another one is visible. |
+| `pending_reapproval` | 1 | The submitted endorsement was superseded or is outside its period. This takes precedence over a known mismatch or an inactive decision. Supply a new endorsement explicitly. |
 | `missing_evidence` | 3 | The pair could not be checked. This includes unreadable, missing, incomplete, ambiguous or changing evidence. It says nothing about whether anyone refused approval. |
 
 The check follows one resolved pointer per endorsement or correction, matching
 the directed relation at both ends by vault, path, line ID, position and note
 checksum. A corrected decision must trace back to a `[decision]`. A direct
 correction ends the line it points to when the correction takes effect.
-Only a single chain is supported. Missing validity dates for the submitted
-lines or their direct corrections, duplicate IDs in one note, forks and results that
+If the correction has no validity date, its stamp can establish when the old
+line ends. Both submitted lines still need their own validity dates. Only a
+single chain is supported. Unknown dates, duplicate IDs in one note, forks and results that
 exceed one detailed read per note or one page of 200 relations per line
 yield `missing_evidence`. The reader uses only `read` and `links` in the
 requested vault. As with `show`, normal server indexing and logging apply.

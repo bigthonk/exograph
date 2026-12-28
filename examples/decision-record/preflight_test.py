@@ -41,8 +41,8 @@ class Preflight(unittest.TestCase):
         interleave.seed(self.root)
         self.notes = {}
 
-    def index_copies(self):
-        # A file copy, unlike note_append, has no acknowledgement from the indexer.
+    def index_files(self):
+        # Direct file changes, unlike note_append, have no acknowledgement from the indexer.
         subprocess.run([BINARY, "sync", "--root", self.root, "--no-fetch"], check=True,
                        capture_output=True, timeout=30)
 
@@ -66,7 +66,7 @@ class Preflight(unittest.TestCase):
                               observations=[obs])
         return note + "#^" + ack["written"][0]["line_id"]
 
-    def check(self, decision, endorsement, expected, day="2026-12-02", vault="org", actor="person:pat"):
+    def check(self, decision, endorsement, expected, day="2026-12-02", vault="org", actor="person:pat", chain=()):
         def vault_files():
             return {p: p.read_bytes() for p in (self.root / "vaults").rglob("*") if p.is_file()}
 
@@ -74,6 +74,8 @@ class Preflight(unittest.TestCase):
         cmd = [sys.executable, str(HERE / "preflight.py"), "--root", str(self.root), "--binary", BINARY,
                "--as", actor, "--vault", vault, "--on", day,
                "--decision", decision, "--endorsement", endorsement]
+        for identity in chain:
+            cmd.extend(["--for", identity])
         result = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
         self.assertEqual(before, vault_files())
         self.assertEqual(result.returncode, {USABLE: 0, MISSING: 3}.get(expected, 1), result)
@@ -112,7 +114,7 @@ class Preflight(unittest.TestCase):
         # A file copy preserves the title and every line ID. The pointer names rule.md.
         vault = self.root / "vaults/org"
         shutil.copy(vault / "rule.md", vault / "copy.md")
-        self.index_copies()
+        self.index_files()
         copy = first.replace("rule.md", "copy.md")
         self.check(first, approval, USABLE)
         self.check(copy, approval, ORPHAN)
@@ -129,7 +131,8 @@ class Preflight(unittest.TestCase):
                "--as", "person:pat", "--vault", "org", "--decision", "rule.md#^000000000000",
                "--endorsement", "review.md#^000000000000"]
         for option, value in [("--decision", "rule.md#^bad"), ("--on", "2026-12-1"),
-                              ("--on", "2026-02-30"), ("--binary", str(self.root / "missing"))]:
+                              ("--on", "2026-02-30"), ("--binary", str(self.root / "missing")),
+                              ("--as", "person:unknown")]:
             with self.subTest(value=value):
                 result = subprocess.run(cmd + [option, value], text=True, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 2)
@@ -144,6 +147,31 @@ class Preflight(unittest.TestCase):
         self.add("Last", "supersedes", f"Alder uses gate three. [[{future}]]", date="2026-12-02")
         self.check(rule, review, USABLE, "2026-12-05")
         self.check(rule, review, ORPHAN, "2026-12-10")
+
+    def test_correction_with_only_a_stamp(self):
+        rule, review = self.write("original"), self.write("approve")
+        with (self.root / "vaults/org/rule.md").open("a") as note:
+            note.write(f"- [supersedes] Gate two. [[{rule}]] #stated (by:ana 2026-12-02) "
+                       "(unsourced - owner fiat, dispatch)\n")
+        self.index_files()
+        self.check(rule, review, USABLE, "2026-12-01")
+        self.check(rule, review, ORPHAN, "2026-12-02")
+
+    def test_compact_validity_in_replies(self):
+        rule, review = self.write("original"), self.write("approve")
+        with record.Client(BINARY, self.root, ["person:pat"]) as client:
+            ask = client.must
+
+            def reply(tool, **args):
+                body = ask(tool, **args)
+                if tool == "read":
+                    body["lines"][0]["valid"] = {"from": "2026-12", "to": "2027"}
+                return body
+
+            client.must = reply
+            for day, expected in [("2026-12-02", USABLE), ("2027-01-01", PENDING)]:
+                reader = preflight.Reader(client, "org", preflight.day(day))
+                self.assertEqual(reader.check(preflight.reference(rule), preflight.reference(review)), expected)
 
     def test_inferred_approval(self):
         rule = self.write("original")
@@ -195,12 +223,20 @@ class Preflight(unittest.TestCase):
         private.mkdir(parents=True, exist_ok=True)
         for note in ("rule.md", "review.md"):
             shutil.copy(self.root / "vaults/org" / note, private)
-        self.index_copies()
+        self.index_files()
         self.check(first, old, USABLE, vault="person/ana", actor="person:ana")
         hidden = self.check(first, old, MISSING, vault="person/ana")
         absent = self.check(first, "missing.md#^000000000000", MISSING)
         self.assertEqual(hidden, absent)
         self.assertNotIn("Alder", json.dumps(hidden))
+
+    def test_forwarded_chain_keeps_the_intermediate_ceiling(self):
+        with (self.root / "exograph.toml").open("a") as config:
+            config.write('[agents.first]\nowner = "person:pat"\nceiling = ["person"]\n'
+                         '[agents.last]\nowner = "person:pat"\n')
+        rule, review = self.write("original"), self.write("approve")
+        self.check(rule, review, USABLE, actor="agent:last", chain=["person:pat"])
+        self.check(rule, review, MISSING, actor="agent:last", chain=["person:pat", "agent:first"])
 
     def test_non_decision_history_and_fork(self):
         fact = self.add("Fact", "fact", "Alder uses gate one.")

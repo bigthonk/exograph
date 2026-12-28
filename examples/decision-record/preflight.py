@@ -23,6 +23,15 @@ def day(value):
     return datetime.date.fromisoformat(value)
 
 
+def boundary(value):
+    """Year and month bounds start on their first day (contract 4.2)."""
+    if len(value) == 4:
+        value += "-01-01"
+    elif len(value) == 7:
+        value += "-01"
+    return day(value)
+
+
 class Reader:
     """Keep the exact locations used by read and links, including file checksums."""
 
@@ -95,7 +104,7 @@ class Reader:
     def current(self, line):
         # An explicit effective end can extend past a visible replacement. Check both.
         valid = line["valid"]
-        active = day(valid["from"]) <= self.on and ("to" not in valid or self.on < day(valid["to"]))
+        active = boundary(valid["from"]) <= self.on and ("to" not in valid or self.on < boundary(valid["to"]))
         self.links(line)
         if not line.get("superseded_by"):
             return active
@@ -105,7 +114,10 @@ class Reader:
         newer = self.follow(successor)
         if newer["category"] != "supersedes" or self.target(newer, "supersedes") != line:
             raise record.Stop("unconfirmed correction")
-        return self.on < day(newer["valid"]["from"]) and active
+        # The index also closes a line from a correction's stamp when it has no
+        # observation or effective date. A stamp alone never dates an approval.
+        start = newer["valid"]["from"] if "valid" in newer else newer["written"]
+        return self.on < boundary(start) and active
 
     def decision(self, line):
         """Trace a correction to a decision, never to a review or another record part."""
@@ -154,15 +166,14 @@ def main():
     args = parser.parse_args()
     try:
         binary = record.find_binary(args.binary)
-        session = record.Client(binary, args.root, args.chain + [args.actor])
-    except (SystemExit, OSError):
-        parser.error("cannot launch exograph, check --binary")
-    try:
-        with session as client:
-            status = Reader(client, args.vault, args.on).check(args.decision, args.endorsement)
-    except (record.Stop, RuntimeError, OSError, KeyError, ValueError, TypeError, IndexError):
-        # Do not expose server diagnostics or distinguish hidden from absent notes.
-        status = "missing_evidence"
+        with record.Client(binary, args.root, args.chain + [args.actor]) as client:
+            try:
+                status = Reader(client, args.vault, args.on).check(args.decision, args.endorsement)
+            except (record.Stop, RuntimeError, OSError, KeyError, ValueError, TypeError, IndexError):
+                # Do not expose server diagnostics or distinguish hidden from absent notes.
+                status = "missing_evidence"
+    except (SystemExit, OSError, record.Stop, RuntimeError):
+        parser.error("cannot run the session, check --binary, --root, --as and --for")
     print(json.dumps(dict(status=status, usable=status == "usable", on=args.on.isoformat())))
     return {"usable": 0, "missing_evidence": 3}.get(status, 1)
 
