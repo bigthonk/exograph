@@ -1,0 +1,263 @@
+"""Replay the public retry handoff without giving the reader a writer."""
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import explore
+import preflight
+from test_collect import BINARY, Vault
+from test_explore import HERE, sample
+
+
+@unittest.skipUnless("EXOGRAPH" in os.environ or shutil.which(str(BINARY)),
+                     "build the portable binary or set EXOGRAPH")
+class Preflight(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        data = sample()
+        self.projects = data["policy"]["projects"]
+        self.vault = Vault(Path(home.name), self.projects)
+        self.notes = self.vault.directory
+        self.scope = self.line_ref("history")
+        self.request = explore.propose(data)["candidates"][0]["request"]
+        self.request["evidence_refs"] = [
+            self.vault.add(row["project"], "finding", "{seq} {trigger} {symptom}".format(**row))
+            for row in data["records"][:3]]
+        self.request_ref = self.vault.add("history", "request", self.request)
+        self.reservation = dict(scope_ref=self.scope, request_ref=self.request_ref,
+                                project="Atlas", attempt_id="a" * 32, result_ref="b" * 32)
+        self.reserved = self.reserve()
+        self.proposal = self.prepare()
+
+    def line_ref(self, name):
+        line = (self.notes / (name + ".md")).read_text().splitlines()[-1]
+        return f"org/exploration/{name}.md#^{sha256(line[2:].encode()).hexdigest()[:12]}"
+
+    def reserve(self, **changes):
+        return self.vault.add("_reservations", "reservation", dict(self.reservation, **changes))
+
+    def prepare(self, project="Atlas", counts=(1, 2, 2), outcome="supported", **changes):
+        attempt = dict(id="a" * 32, ref="b" * 32, error=None,
+                       counts=None if counts is None else list(counts))
+        attempt.update(changes)
+        receipt = dict(request_ref=self.request_ref, attempt=attempt)
+        # Compute the proposed line in a disposable sender's home.
+        with tempfile.TemporaryDirectory() as first:
+            ref = Vault(Path(first), self.projects).add(project, "receipt", receipt)
+        result = dict(version=1, request_id=self.request["id"], attempt_id=attempt["id"],
+                      result_refs=[attempt["ref"]], outcome=outcome,
+                      limitations=["Synthetic local note and discarded reply only."])
+        closed = dict(closed_seq=9, result=result, receipt_ref=ref)
+        return dict(project=project, scope_ref=self.scope, date="2026-03-20",
+                    request=deepcopy(self.request), receipt=receipt, closed=closed)
+
+    def checksums(self):
+        return {path: sha256(path.read_bytes()).hexdigest()
+                for path in (self.vault.root / "vaults").rglob("*.md")}
+
+    def check(self, status, proposal=None, *, extra=(), raw=None, actor="person:bob"):
+        self.vault.sync()
+        before = self.checksums()
+        cmd = [sys.executable, "-IB", str(HERE / "preflight.py"), "--binary", str(BINARY),
+               "--root", str(self.vault.root), "--as", actor, "--vault", "org",
+               "--request-id", self.request["id"], "--allow-cross-project", *extra]
+        for project in self.projects:
+            cmd.extend(["--project", project])
+        if raw is None:
+            raw = json.dumps(self.proposal if proposal is None else proposal)
+        run = subprocess.run(cmd, input=raw, text=True, capture_output=True,
+                             env=self.vault.env, timeout=60)
+        self.assertEqual(self.checksums(), before)
+        self.assertEqual(run.stderr, "")
+        report = json.loads(run.stdout)
+        self.assertEqual(report["status"], status, report)
+        self.assertEqual(run.returncode, 0 if status in ("ready", "already recorded") else 1)
+        self.assertTrue(report["reason"])
+        if status == "insufficient visibility":
+            self.assertEqual(report, preflight.UNAVAILABLE)
+        else:
+            for ref in [self.scope, self.request_ref, self.reserved, *self.request["evidence_refs"]]:
+                self.assertIn(ref, report["citations"])
+        return report
+
+    def record(self):
+        p = self.proposal
+        ref = self.vault.add(p["project"], "receipt", p["receipt"])
+        self.assertEqual(ref, p["closed"]["receipt_ref"])
+        return self.vault.add("history", "closed", p["closed"])
+
+    def test_public_retry_before_and_after_copy_and_rebuild(self):
+        before = self.check("ready")
+        self.assertNotIn(self.proposal["closed"]["receipt_ref"], before["citations"])
+        line = self.record()
+        after = self.check("already recorded")
+        self.assertIn(line, after["citations"])
+        self.assertIn(self.proposal["closed"]["receipt_ref"], after["citations"])
+        shutil.rmtree(self.vault.root / "index")
+        self.assertEqual(self.check("already recorded"), after)
+        view = self.vault.cli(self.projects, "--allow-cross-project", actor="person:bob")
+        self.assertEqual(view["coverage"], "complete")
+        self.assertEqual(view["prior"][0]["recovery"]["counts"], [1, 2, 2])
+        self.assertEqual(view["candidates"], [])
+        # Score only the independently recovered trial, never the proposed bytes.
+        prior, = view["prior"]
+        source = {k: prior[k] for k in ("request_id", "attempt_id", "limitations")}
+        source.update({k: prior["recovery"][k] for k in ("result_ref", "counts")})
+        action = dict(operation="note_append", retry_policy="refresh checksum then retry once",
+                      measurement_point="after index rebuild", revision="synthetic-1")
+        trial = dict(current=True, failed=False, source=source, protocol=action)
+        reader = HERE.parents[1] / "eval/exploration_handoff/reader.py"
+        answer = subprocess.check_output(
+            [sys.executable, "-IB", str(reader)], env=self.vault.env, timeout=10,
+            input=json.dumps(dict(complete=True, action=action, findings=[trial])), text=True)
+        self.assertEqual(json.loads(answer)["recommendation"], "check first")
+        self.assertEqual(json.loads(answer)["citation"], source)
+
+    def test_project_is_reserved_even_inside_scope(self):
+        quill = self.prepare(project="Quill")
+        self.assertIn("project", self.check("conflict", quill)["reason"])
+        (self.notes / "_reservations.md").unlink()
+        self.reserved = self.reserve(project="Quill")
+        self.check("ready", quill)
+
+    def test_reuse_with_different_result_or_sequence(self):
+        line = self.record()
+        for proposal in (self.prepare(counts=[1, 1, 1], outcome="refuted"),
+                         self.prepare(ref="c" * 32), self.prepare(id="d" * 32)):
+            self.assertIn(line, self.check("conflict", proposal)["citations"])
+        self.proposal["closed"]["closed_seq"] = 10
+        self.check("conflict")
+
+    def test_hidden_reservation_and_missing_evidence(self):
+        private = self.vault.root / "vaults/person/alex/exploration"
+        private.mkdir(parents=True)
+        path = self.notes / "_reservations.md"
+        path.rename(private / path.name)
+        report = self.check("insufficient visibility", extra=("--reservation-vault", "person/alex"))
+        self.assertNotIn("alex", json.dumps(report))
+        self.assertNotIn(self.reserved, json.dumps(report))
+        self.assertEqual(self.check("insufficient visibility"), report)
+        previous = self.reserved
+        self.reserved = previous.replace("org/", "person/alex/")
+        self.check("ready", actor="agent:reader",
+                   extra=("--for", "person:alex", "--reservation-vault", "person/alex"))
+        self.reserved = previous
+        (private / path.name).rename(path)
+        (self.notes / "Quill.md").unlink()
+        self.assertEqual(self.check("insufficient visibility"), report)
+
+    def test_mismatches_never_echo_input(self):
+        for key, field, value in [
+                ("request", "question", "PRIVATE"),
+                ("request", "evidence_refs", ["PRIVATE"]),
+                ("request", "version", True),
+                ("receipt", "request_ref", "PRIVATE"),
+                ("closed", "receipt_ref", "PRIVATE"),
+                ("closed", "closed_seq", 2),
+                ("result", "limitations", ["PRIVATE"]),
+                ("result", "outcome", "refuted"),
+                ("result", "version", True)]:
+            with self.subTest(field=field):
+                proposal = deepcopy(self.proposal)
+                obj = proposal["closed"]["result"] if key == "result" else proposal[key]
+                obj[field] = value
+                self.assertNotIn("PRIVATE", json.dumps(self.check("conflict", proposal)))
+        self.check("conflict", dict(self.proposal, scope_ref="PRIVATE"))
+        self.check("conflict", self.prepare(id="d" * 32))
+        self.check("conflict", self.prepare(ref="c" * 32))
+
+    def test_other_manual_closure_and_duplicate_reservation(self):
+        self.vault.add("history", "request", dict(self.request, id="another"))
+        output = self.vault.add("Quill", "context", "One save")
+        result = dict(self.proposal["closed"]["result"], request_id="another", result_refs=[output])
+        line = self.vault.add("history", "closed", dict(closed_seq=8, result=result))
+        self.assertIn(line, self.check("conflict")["citations"])
+        other = self.reserve(result_ref="c" * 32)
+        self.assertIn(other, self.check("conflict")["citations"])
+
+    def test_another_recovered_trial_owns_the_result(self):
+        req = self.vault.add("history", "request", dict(self.request, id="other"))
+        receipt = self.prepare(id="c" * 32)["receipt"]
+        ref = self.vault.add("Atlas", "receipt", dict(receipt, request_ref=req))
+        result = dict(self.proposal["closed"]["result"], request_id="other", attempt_id="c" * 32)
+        line = self.vault.add("history", "closed", dict(closed_seq=8, result=result, receipt_ref=ref))
+        self.assertIn(line, self.check("conflict")["citations"])
+        (self.notes / "_reservations.md").unlink()
+        self.reserved = self.reserve(result_ref="d" * 32)
+        self.check("ready", self.prepare(ref="d" * 32))
+
+    def test_failed_and_inconclusive_trials_do_not_refute(self):
+        for outcome, counts, error, limitation in [
+                ("failed", None, "Interrupted", "Interrupted"),
+                ("inconclusive", [1, 2, None], None, "Missing or inconsistent counts.")]:
+            proposal = self.prepare(outcome=outcome, error=error, counts=counts)
+            result = proposal["closed"]["result"]
+            result["limitations"].append(limitation)
+            self.check("ready", proposal)
+            result["outcome"] = "refuted"
+            self.check("conflict", proposal)
+
+    def test_missing_request_disputed_reservation_and_duplicate_keys(self):
+        self.check("conflict", raw='{"project":"Atlas","project":"Quill"}')
+        self.vault.add("review", "contradiction",
+                       f"Disputed [[{self.reserved.removeprefix('org/')}]]")
+        self.check("insufficient visibility")
+        (self.notes / "review.md").unlink()
+        path = self.notes / "history.md"
+        path.write_text("\n".join(path.read_text().splitlines()[:-1]) + "\n")
+        self.check("insufficient visibility")
+
+    def test_unreadable_copy_and_stale_event(self):
+        pointer = "[[exploration/Quill.md]]"
+        proposal = self.prepare(outcome="failed", counts=None, error=pointer)
+        proposal["closed"]["result"]["limitations"].append(pointer)
+        self.check("conflict", proposal)
+        self.check("conflict", dict(self.proposal, date="2026-03-19"))
+        line = self.vault.add("Quill", "premise", "9 retry_policy refresh_once")
+        self.assertIn(line, self.check("conflict")["citations"])
+        self.proposal["closed"]["closed_seq"] = 10
+        self.check("ready")
+        for i in range(98):
+            self.vault.add("Atlas", "context", f"Item {i}")
+        self.assertIn("100-entry", self.check("conflict")["reason"])
+
+    def test_two_read_only_passes_and_drift(self):
+        self.vault.sync()
+        calls = []
+
+        def record(tool, args):
+            reply = self.vault.call(tool, args)  # Rejects tools outside the four reads.
+            calls.append((tool, args, reply))
+            return reply
+
+        def check(call, **options):
+            return preflight.preflight(call, "org", ["person:alex"], self.projects,
+                                       "org", self.request["id"], self.proposal, **options)
+
+        self.assertEqual(check(record), preflight.UNAVAILABLE)
+        self.assertEqual(calls, [])
+        self.assertEqual(check(record, allow_cross_project=True)["status"], "ready")
+        self.assertEqual(len(calls), 32)
+        self.assertEqual(calls[:16], calls[16:])
+        # The second read is internally consistent but has a different reservation.
+        (self.notes / "_reservations.md").unlink()
+        self.reserve(project="Quill")
+        self.vault.sync()
+        self.assertEqual(check(record, allow_cross_project=True)["status"], "conflict")
+        replay = iter(calls[:16] + calls[-16:])
+
+        def changed(tool, args):
+            name, params, reply = next(replay)
+            self.assertEqual((tool, args), (name, params))
+            return reply
+
+        self.assertEqual(check(changed, allow_cross_project=True), preflight.UNAVAILABLE)
