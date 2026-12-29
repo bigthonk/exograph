@@ -163,17 +163,23 @@
           "else": {"not": {"required": ["cursor"]}}
         },
         {
+          "if": {"properties": {"complete": {"const": true}}},
+          "then": {
+            "not": {"anyOf": [{"required": ["incomplete_reasons"]}, {"required": ["gap"]}]}
+          }
+        },
+        {
           "if": {"properties": {"status": {"const": "complete"}}},
           "then": {
             "properties": {"more": {"const": false}, "complete": {"const": true}},
-            "not": {"required": ["incomplete_reasons"]}
+            "not": {"anyOf": [{"required": ["incomplete_reasons"]}, {"required": ["gap"]}]}
           }
         },
         {
           "if": {"properties": {"status": {"const": "partial"}}},
           "then": {
             "properties": {"more": {"const": true}, "complete": {"const": true}},
-            "not": {"required": ["incomplete_reasons"]}
+            "not": {"anyOf": [{"required": ["incomplete_reasons"]}, {"required": ["gap"]}]}
           }
         },
         {
@@ -278,7 +284,10 @@
         {
           "if": {"required": ["cut"]},
           "then": {
-            "properties": {"status": {"const": "incomplete"}},
+            "properties": {
+              "status": {"const": "incomplete"},
+              "incomplete_reasons": {"contains": {"const": "response_cut"}}
+            },
             "required": ["incomplete_reasons"]
           }
         },
@@ -287,7 +296,10 @@
           "then": {
             "properties": {
               "more": {"const": false},
-              "before": {"properties": {"complete": {"const": true}}}
+              "before": {"properties": {"complete": {"const": true}}},
+              "items": {
+                "items": {"properties": {"paths_truncated": {"const": false}}}
+              }
             },
             "not": {"anyOf": [{"required": ["cut"]}, {"required": ["incomplete_reasons"]}]}
           }
@@ -297,7 +309,10 @@
           "then": {
             "properties": {
               "more": {"const": true},
-              "before": {"properties": {"complete": {"const": true}}}
+              "before": {"properties": {"complete": {"const": true}}},
+              "items": {
+                "items": {"properties": {"paths_truncated": {"const": false}}}
+              }
             },
             "not": {"anyOf": [{"required": ["cut"]}, {"required": ["incomplete_reasons"]}]}
           }

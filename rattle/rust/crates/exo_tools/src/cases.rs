@@ -1,7 +1,9 @@
 //! Authorized paginated reader for captured revision cases (`GET /api/cases`).
-//! Reads only committed pins listed in `.revision-cases/head.json` after verifying
-//! current policy, caller grants, vault reach, and pin digests. Never reads current
-//! vault files or `next.json`, and never leaks hidden state to unauthorized callers.
+//! Serves only committed pins listed in `.revision-cases/head.json` after verifying
+//! current policy, caller grants, vault reach, and pin digests. Prospective pins in
+//! `next.json` are never served as committed data (shortened-retention clamping may
+//! update stored expiry metadata in `head.json` and `next.json` under the write lock).
+//! Never reads current vault files and never leaks hidden state to unauthorized callers.
 
 mod graph;
 
@@ -9,6 +11,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use exo_access::{Caller, Reach, format_rfc3339};
 use exo_hash::{is_lower_hex, sha256_hex, sha256_hex_prefix};
@@ -19,7 +22,7 @@ use exo_write::{Clock, UtcClock};
 use crate::Ctx;
 use crate::capture::{
     FORMAT, GAP, HEAD, KNOWN_GAPS, MAX_BYTES, MAX_PINS, MAX_RETAINED, Policy, STORE,
-    clamp_expiries, lifetime, pin_name, read_policy, read_private,
+    clamp_expiries_with_wait, lifetime, pin_name, read_policy, read_private,
 };
 use crate::cursor::{base64url_decode, base64url_encode};
 use crate::err::{Result, cursor_expired, internal, invalid, not_found};
@@ -203,14 +206,14 @@ where
             if expires < stored_expires {
                 needs_clamp = true;
             }
-            if size > MAX_BYTES {
-                pins.push(LoadedPin::Damaged);
-                continue;
-            }
             total_retained = total_retained
                 .checked_add(size)
                 .filter(|&sum| sum <= MAX_RETAINED)
                 .ok_or("missing or damaged boundary")?;
+            if size > MAX_BYTES {
+                pins.push(LoadedPin::Damaged);
+                continue;
+            }
             let meta = PinMeta {
                 id: id.to_string(),
                 expires,
@@ -443,13 +446,22 @@ pub fn answer(ctx: &mut Ctx<'_>, args: &Map) -> ToolResult {
 }
 
 pub(crate) fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
+    answer_with_clamp_wait(ctx, args, now, Duration::from_secs(2))
+}
+
+fn answer_with_clamp_wait(
+    ctx: &mut Ctx<'_>,
+    args: &Map,
+    now: i64,
+    clamp_wait: Duration,
+) -> ToolResult {
     // Authorization FIRST, before reporting query errors or touching `.revision-cases/`.
     // Unauthorized callers always receive the same generic `not_found`.
     let Some(caller) = ctx.caller else {
         return Err(absent());
     };
     let project = ctx.config.principal.as_str();
-    let policy = match read_policy(ctx.root_dir, project) {
+    let mut policy = match read_policy(ctx.root_dir, project) {
         Ok(Some(policy)) => policy,
         Ok(None) | Err(_) => return Err(absent()),
     };
@@ -478,14 +490,30 @@ pub(crate) fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
         None => None,
     };
 
-    let store = match load_store(ctx.root_dir, project, &policy, now) {
+    let mut store = match load_store(ctx.root_dir, project, &policy, now) {
         Ok(store) => store,
         Err(reason) => return Err(case_unavailable(reason)),
     };
     if store.needs_clamp {
-        // Persist shortened expiries durably under the write lock so raising
-        // retention_seconds later can never revive an expired or shortened pin.
-        let _ = clamp_expiries(ctx.root_dir, ctx.config, policy.seconds);
+        // Persist shortened expiries durably under the write lock using the current
+        // policy re-read under the lock, then reload both policy and store so we never
+        // acknowledge an unpersisted expiration or apply a stale retention policy.
+        if clamp_expiries_with_wait(ctx.root_dir, ctx.config, clamp_wait).is_err() {
+            return Err(case_unavailable("could not persist retention clamp; retry"));
+        }
+        policy = match read_policy(ctx.root_dir, project) {
+            Ok(Some(p)) if p.allows_read(&caller.chain) && reach.can_read(&p.scope) => p,
+            _ => return Err(absent()),
+        };
+        store = match load_store(ctx.root_dir, project, &policy, now) {
+            Ok(store) => store,
+            Err(reason) => return Err(case_unavailable(reason)),
+        };
+        if store.needs_clamp {
+            return Err(case_unavailable(
+                "retention policy changed concurrently; retry",
+            ));
+        }
     }
 
     let perms = perms_digest(&policy, &reach);
@@ -697,7 +725,10 @@ fn list_cases(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal case reader helper takes explicit caller, policy, snapshot and byte cap"
+)]
 fn read_case(
     project: &str,
     policy: &Policy,
@@ -846,7 +877,10 @@ fn read_case(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental response formatter takes explicit snapshot, cursor and cap inputs"
+)]
 fn format_case_page(
     project: &str,
     scope_text: &str,
@@ -865,11 +899,29 @@ fn format_case_page(
     prior_truncated: bool,
     max_bytes: usize,
 ) -> ToolResult {
-    // Measure the empty-items envelope size once (using only currently active reasons, no
-    // speculative `cut`) so healthy items near `max_bytes` are never prematurely cut, while
-    // still stopping candidate and path formatting as soon as serialized bytes cross `max_bytes`.
-    let probe_more = start < total_candidates;
-    let probe_cursor = probe_more.then(|| {
+    // Measure exact empty-items envelope sizes for both terminal (`more = false`, no cursor)
+    // and paged (`more = true`, with cursor) responses so we never reserve speculative cursor
+    // bytes on a terminal page while stopping formatting immediately at `max_bytes`.
+    let probe_reasons = collect_reasons(
+        batch.before.complete,
+        edge_limit_hit,
+        prior_truncated,
+        prior_cut,
+    );
+    let terminal_envelope = json_len(&build_case_page(
+        project,
+        scope_text,
+        caller,
+        meta,
+        batch,
+        event,
+        Vec::new(),
+        false,
+        None,
+        &probe_reasons,
+        false,
+    ));
+    let probe_cursor = {
         let probe_state = cursor_chain_state(
             snapshot_digest,
             perms,
@@ -885,14 +937,8 @@ fn format_case_page(
             prior_cut,
             prior_truncated,
         )
-    });
-    let probe_reasons = collect_reasons(
-        batch.before.complete,
-        edge_limit_hit,
-        prior_truncated,
-        prior_cut,
-    );
-    let probe_envelope = json_len(&build_case_page(
+    };
+    let paged_envelope = json_len(&build_case_page(
         project,
         scope_text,
         caller,
@@ -900,18 +946,25 @@ fn format_case_page(
         batch,
         event,
         Vec::new(),
-        probe_more,
-        probe_cursor,
+        true,
+        Some(probe_cursor),
         &probe_reasons,
         false,
     ));
-    let mut running_bytes = probe_envelope;
+    let mut items_bytes = 0usize;
     let mut items: Vec<Value> = Vec::new();
     let mut first_item_cut: Option<(CandidateParts, Vec<Value>)> = None;
 
-    for cand in projected_items {
+    for (idx, cand) in projected_items.iter().enumerate() {
+        let end_if_included = start.saturating_add(idx + 1);
+        let env_bytes = if end_if_included == total_candidates {
+            terminal_envelope
+        } else {
+            paged_envelope
+        };
         let parts = candidate_header(project, scope_text, batch, cand);
         let header_bytes = parts.overhead_bytes;
+        let sep = usize::from(!items.is_empty());
         if items.is_empty() {
             let mut formatted_paths: Vec<Value> = Vec::new();
             let mut paths_bytes = 0usize;
@@ -919,7 +972,7 @@ fn format_case_page(
             for path in &cand.paths {
                 let pval = path_json(project, scope_text, batch, path);
                 let plen = json_len(&pval) + usize::from(!formatted_paths.is_empty());
-                if running_bytes.saturating_add(header_bytes + paths_bytes + plen) > max_bytes {
+                if env_bytes.saturating_add(header_bytes + paths_bytes + plen) > max_bytes {
                     hit_cap = true;
                     break;
                 }
@@ -931,17 +984,18 @@ fn format_case_page(
                 break;
             }
             let item = parts.into_value(formatted_paths, cand.paths_truncated);
-            running_bytes = running_bytes.saturating_add(json_len(&item) + 1);
+            items_bytes = items_bytes.saturating_add(json_len(&item));
             items.push(item);
         } else {
             let mut formatted_paths: Vec<Value> = Vec::new();
             let mut paths_bytes = 0usize;
-            let mut fits = running_bytes.saturating_add(header_bytes + 1) <= max_bytes;
+            let mut fits = env_bytes.saturating_add(items_bytes + sep + header_bytes) <= max_bytes;
             if fits {
                 for path in &cand.paths {
                     let pval = path_json(project, scope_text, batch, path);
                     let plen = json_len(&pval) + usize::from(!formatted_paths.is_empty());
-                    if running_bytes.saturating_add(header_bytes + paths_bytes + plen + 1)
+                    if env_bytes
+                        .saturating_add(items_bytes + sep + header_bytes + paths_bytes + plen)
                         > max_bytes
                     {
                         fits = false;
@@ -955,11 +1009,11 @@ fn format_case_page(
                 break;
             }
             let item = parts.into_value(formatted_paths, cand.paths_truncated);
-            let item_len = json_len(&item) + 1;
-            if running_bytes.saturating_add(item_len) > max_bytes {
+            let item_len = json_len(&item);
+            if env_bytes.saturating_add(items_bytes + sep + item_len) > max_bytes {
                 break;
             }
-            running_bytes += item_len;
+            items_bytes += sep + item_len;
             items.push(item);
         }
     }
@@ -1184,7 +1238,7 @@ fn candidate_header(
     let probe = ObjectBuilder::new()
         .field("candidate", candidate.clone())
         .field("paths", Value::Array(Vec::new()))
-        .field("paths_truncated", true)
+        .field("paths_truncated", cand.paths_truncated)
         .build();
     let overhead_bytes = json_len(&probe);
     CandidateParts {
@@ -1201,7 +1255,10 @@ fn path_json(project: &str, scope: &str, batch: &Batch, path: &[PathHop]) -> Val
     Value::Array(hops)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "page envelope builder takes explicit page fields"
+)]
 fn build_case_page(
     project: &str,
     scope: &str,
@@ -1964,6 +2021,47 @@ mod tests {
             );
             assert_eq!(res.err(), Some("missing or damaged boundary"));
 
+            // Single oversized pin (33 MiB > MAX_RETAINED) alongside a healthy active pin MUST
+            // trigger the aggregate retained-byte rejection -> 503 case_unavailable (not 200 incomplete).
+            let mut single_over = parse_bytes(&saved_head).unwrap();
+            single_over
+                .get_mut("pins")
+                .unwrap()
+                .as_array_mut()
+                .unwrap()
+                .push(
+                    ObjectBuilder::new()
+                        .field("id", hash("oversized-33m"))
+                        .field("at", 1_000_000i64)
+                        .field("expires", 1_003_600i64)
+                        .field("bytes", 33u64 << 20)
+                        .build(),
+                );
+            write_private_file(&store.join(HEAD), &to_vec(&single_over));
+            assert_eq!(
+                answer_at(&mut ctx, &Map::new(), 1_000_100)
+                    .unwrap_err()
+                    .code,
+                "case_unavailable"
+            );
+
+            // Impossible pin lifetime (expires < at) MUST be classified as Damaged -> 503,
+            // never an apparently complete empty list!
+            let mut bad_life = parse_bytes(&saved_head).unwrap();
+            let p0_life = bad_life.get_mut("pins").unwrap().as_array_mut().unwrap()[0]
+                .as_object_mut()
+                .unwrap();
+            p0_life.insert("at", 1_000_000i64);
+            p0_life.insert("expires", 999_999i64);
+            write_private_file(&store.join(HEAD), &to_vec(&bad_life));
+            assert_eq!(
+                answer_at(&mut ctx, &Map::new(), 1_000_100)
+                    .unwrap_err()
+                    .code,
+                "case_unavailable"
+            );
+            write_private_file(&store.join(HEAD), &saved_head);
+
             // Duplicate event ID across two distinct valid pins -> rejected as damaged boundary.
             let mut dup_ev_batch = parse_bytes(&pin0_bytes).unwrap();
             dup_ev_batch.as_object_mut().unwrap().insert("commit", 9u64);
@@ -2057,9 +2155,74 @@ mod tests {
             write_private_file(&store.join(HEAD), &saved_head);
         }
 
-        // Irreversible expiration: shortening retention from 3600s to 60s at t=1_000_100 clamps
-        // stored expiry durably in head.json; raising retention back to 3600s at t=1_000_101
-        // MUST keep returning 410 case_expired!
+        // Exact-fit terminal page: when max_bytes equals the exact length of a single-candidate
+        // terminal page (more = false, no cursor), formatter MUST NOT drop paths due to
+        // speculative cursor bytes.
+        {
+            let policy = read_policy(&root.dir, &config.principal).unwrap().unwrap();
+            let reach = exo_access::reach(&config.org, &alex.chain).unwrap();
+            let loaded = load_store(&root.dir, &config.principal, &policy, 1_000_100).unwrap();
+            let perms = perms_digest(&policy, &reach);
+            let (meta, batch, ev) = match &loaded.pins[0] {
+                LoadedPin::Active { meta, batch } => (meta, batch.as_ref(), &batch.events[0]),
+                _ => panic!("expected active pin"),
+            };
+            let graph = CaseGraph::build(batch, ev, &policy.scope, &reach);
+            let one_item = graph.project_slice(0, 1).items;
+            let binding =
+                cursor_binding("cases-read", &config.principal, "org", &event_id, 1, &alex);
+            let snap = sha256_hex_prefix(b"term-fit", 32);
+            let exact_term = format_case_page(
+                &config.principal,
+                "org",
+                &alex,
+                &perms,
+                &binding,
+                &snap,
+                meta,
+                batch,
+                ev,
+                &one_item,
+                false,
+                0,
+                1,
+                false,
+                false,
+                ANSWER_MAX_BYTES,
+            )
+            .unwrap();
+            let exact_len = json_len(&exact_term);
+            let tight_term = format_case_page(
+                &config.principal,
+                "org",
+                &alex,
+                &perms,
+                &binding,
+                &snap,
+                meta,
+                batch,
+                ev,
+                &one_item,
+                false,
+                0,
+                1,
+                false,
+                false,
+                exact_len,
+            )
+            .unwrap();
+            assert_eq!(tight_term["status"].as_str(), Some("complete"));
+            assert!(tight_term.get("cut").is_none());
+            assert_eq!(tight_term["items"][0]["paths"].as_array().unwrap().len(), 1);
+        }
+
+        // Irreversible expiration + lock-contention fail-closed + stale-policy non-clamping:
+        // 1. Under write-lock contention, reader returns 503 case_unavailable instead of
+        //    acknowledging an unpersisted 410 expiration.
+        // 2. Once lock is free, shortening retention to 60s clamps head.json durably so raising
+        //    retention back to 3600s still returns 410 case_expired.
+        // 3. Re-reading policy under the lock guarantees a stale 60s policy cannot shorten a
+        //    newly committed pin created after retention was raised to 3600s.
         {
             let short_pol = ObjectBuilder::new()
                 .field("project", &config.principal)
@@ -2068,6 +2231,26 @@ mod tests {
                 .field("readers", vec!["person:alex"])
                 .build();
             fs::write(root.dir.join("revision-cases.json"), to_vec(&short_pol)).unwrap();
+            // Hold the root write lock -> clamp fails -> reader MUST return 503 case_unavailable!
+            {
+                let wstate = exo_write::RootState::new();
+                let wcfg = config.write_config();
+                let wroot = exo_write::Root::open(&root.dir, &wcfg, &wstate).unwrap();
+                let _held = exo_write::WriteLock::acquire_within(&wroot, Duration::ZERO).unwrap();
+                let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+                let err = answer_with_clamp_wait(
+                    &mut ctx,
+                    &ObjectBuilder::new().field("event", &event_id).into_map(),
+                    1_000_100,
+                    Duration::ZERO,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    err.code, "case_unavailable",
+                    "failed clamp persistence must not acknowledge durable 410"
+                );
+            }
+            // Now lock is released -> clamp persists durably -> 410 case_expired.
             {
                 let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
                 let err = answer_at(
@@ -2098,6 +2281,25 @@ mod tests {
                     "effective expiration must be irreversible after raising retention"
                 );
             }
+            // Stale policy interleaving: restore original 3600s head.json (with a newly committed pin
+            // at t=1_000_100, expires=1_003_700) and run clamp_expiries_with_wait while policy on disk
+            // is 3600s -> the new pin's expiry MUST stay 1_003_700 (never clamped by a stale 60s policy).
+            let mut new_head = parse_bytes(&saved_head).unwrap();
+            {
+                let p0 = new_head.get_mut("pins").unwrap().as_array_mut().unwrap()[0]
+                    .as_object_mut()
+                    .unwrap();
+                p0.insert("at", 1_000_100i64);
+                p0.insert("expires", 1_003_700i64);
+            }
+            write_private_file(&store.join(HEAD), &to_vec(&new_head));
+            clamp_expiries_with_wait(&root.dir, &config, Duration::ZERO).unwrap();
+            let after_clamp = parse_bytes(&fs::read(store.join(HEAD)).unwrap()).unwrap();
+            assert_eq!(
+                after_clamp["pins"][0]["expires"].as_i64(),
+                Some(1_003_700),
+                "under-lock policy re-read must preserve newly committed 3600s pin"
+            );
             // Restore original head.json for subsequent cursor tests.
             write_private_file(&store.join(HEAD), &saved_head);
         }

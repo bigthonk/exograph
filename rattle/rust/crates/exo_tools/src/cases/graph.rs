@@ -268,7 +268,12 @@ pub(super) fn parse_batch(
             return Err(());
         }
         let idx = u32::try_from(notes.len()).map_err(|_| ())?;
-        note_index.insert((path.to_string(), checksum.to_string()), idx);
+        if note_index
+            .insert((path.to_string(), checksum.to_string()), idx)
+            .is_some()
+        {
+            return Err(());
+        }
         notes.push(NoteVersion {
             path: path.to_string(),
             checksum: checksum.to_string(),
@@ -1154,7 +1159,10 @@ fn enumerate_paths(
 /// Checks whether a simple continuation from any line in `starts` can reach
 /// `(prior_note, prior_line)` without revisiting `visited_lines` or `visited_notes`.
 /// Conservatively returns `true` if `work` reaches `max_work` before ruling it out.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "bounded residual reachability helper avoids an extra state struct"
+)]
 fn can_reach_avoiding_visited(
     starts: &[(u32, u32)],
     prior_note: u32,
@@ -1685,6 +1693,34 @@ mod tests {
                 "org"
             )
             .is_ok()
+        );
+
+        // Reject duplicate (path, checksum) note-version entries that could defeat source exclusion.
+        let dup_notes_before = ObjectBuilder::new()
+            .field("complete", true)
+            .field("through", 1)
+            .field(
+                "notes",
+                vec![note_val("n0.md", "n0"), note_val("n0.md", "n0")],
+            )
+            .field(
+                "lines",
+                vec![
+                    line_val(0, 5, "l00000000000", "decision", Some("w0")),
+                    line_val(1, 5, "l00000000000", "decision", Some("w0")),
+                ],
+            )
+            .field("relations", Value::Array(Vec::new()))
+            .field("served", Value::Array(Vec::new()))
+            .field("writes", vec![write_val("w0", 1)])
+            .build();
+        assert!(
+            parse_batch(
+                &sample_batch_at(2, dup_notes_before, events.clone()),
+                "fair",
+                "org",
+            )
+            .is_err()
         );
 
         let raw = sample_batch_at(13, make_before(12, vec![]), events);

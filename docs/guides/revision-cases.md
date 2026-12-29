@@ -183,7 +183,13 @@ without changing `docs/contract/api-v1.json` or the eight frozen v2 MCP tools:
     `status: "incomplete"`, `complete: false`, `incomplete_reasons: ["store_gap"]`,
     and `gap`; detail still serves matching digest-verified active pins and
     returns `503 case_unavailable` for any absent valid event ID.
-  - Damaged manifests (including duplicate pin IDs or aggregate retained bytes
-    above 32 MiB) and missing or corrupt pins return `503 case_unavailable` and
-    never reconstruct absent state from current vault files. See the
+  - Damaged manifests (including duplicate pin IDs, duplicate event IDs across
+    pins, missing/invalid vault fingerprint, or aggregate retained bytes above
+    32 MiB) return `503 case_unavailable`. When a valid manifest mixes healthy
+    active pins with missing or corrupt pins, list returns `200` with
+    `status: "incomplete"`, `complete: false`, and
+    `incomplete_reasons: ["missing_or_damaged_boundary"]`, while an all-damaged
+    list or a detail request for a missing/corrupt case returns
+    `503 case_unavailable`. The reader never reconstructs absent state from
+    current vault files. See the
     [live reader check](../../eval/revision_cases/README.md#live-case-reader).

@@ -5,6 +5,7 @@ import argparse
 import base64
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import http.client
 import json
 import os
@@ -204,6 +205,22 @@ def paginate_case(addr, token, event_id, limit=1):
     return pages
 
 
+@contextmanager
+def hold_indexer_lease(root):
+    """Hold `<root>/index/sync.lock` exclusively so background indexer maintenance does not race expiry checks."""
+    lock_path = root / "index" / "sync.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+b")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+
 def paginate_list(addr, token, limit=1):
     pages = []
     cursor = None
@@ -215,6 +232,9 @@ def paginate_list(addr, token, limit=1):
         status, body, _ = api_get(addr, "/api/cases", token, params)
         assert status == 200, f"expected 200, got {status}: {body}"
         assert "delivery_complete" not in body
+        assert len(body["cases"]) <= limit, f"list page exceeded limit {limit}: {len(body['cases'])}"
+        if body["more"]:
+            assert len(body["cases"]) >= 1
         pages.append((cursor, body))
         if not body["more"]:
             assert "cursor" not in body
@@ -309,6 +329,9 @@ def _match_schema(doc, schema, val, path="$"):
         if "items" in schema:
             for i, item in enumerate(val):
                 errs.extend(_match_schema(doc, schema["items"], item, f"{path}[{i}]"))
+        if "contains" in schema:
+            if not any(not _match_schema(doc, schema["contains"], item, f"{path}[{i}]") for i, item in enumerate(val)):
+                errs.append(f"{path}: no element matched 'contains' schema")
     if "oneOf" in schema:
         matches = sum(1 for sub in schema["oneOf"] if not _match_schema(doc, sub, val, path))
         if matches != 1:
@@ -335,27 +358,49 @@ def assert_matches_cases_schema(def_name, val):
     assert not errs, f"{def_name} schema mismatch: {errs}"
 
 
-def check_cases_schema_rejects_contradictions(sample_list_page, sample_detail_page):
-    """Negative tests confirming cases-v1.json rejects contradictory pagination states."""
+def check_cases_schema_rejects_contradictions(sample_list_page, sample_detail_page, terminal_detail_page):
+    """Isolated single-defect negative tests confirming every conditional invariant in cases-v1.json."""
     assert_matches_cases_schema("CaseListPage", sample_list_page)
     assert_matches_cases_schema("CaseDetailPage", sample_detail_page)
+    assert_matches_cases_schema("CaseDetailPage", terminal_detail_page)
 
-    bad_detail = json.loads(json.dumps(sample_detail_page))
-    bad_detail["status"] = "complete"
-    bad_detail["more"] = True
-    bad_detail["cut"] = True
-    bad_detail.pop("cursor", None)
-    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseDetailPage"}, bad_detail), (
-        "schema accepted contradictory detail page (complete + more + cut + no cursor)"
-    )
+    # 1. Detail: more=true without cursor (only defect).
+    d1 = json.loads(json.dumps(sample_detail_page))
+    d1.pop("cursor")
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseDetailPage"}, d1), "accepted more=true without cursor"
 
-    bad_list = json.loads(json.dumps(sample_list_page))
-    bad_list["status"] = "complete"
-    bad_list["more"] = True
-    bad_list.pop("cursor", None)
-    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseListPage"}, bad_list), (
-        "schema accepted contradictory list page (complete + more + no cursor)"
-    )
+    # 2. Detail: more=false with cursor (only defect).
+    d2 = json.loads(json.dumps(terminal_detail_page))
+    d2["cursor"] = sample_detail_page["cursor"]
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseDetailPage"}, d2), "accepted more=false with cursor"
+
+    # 3. Detail: status='complete' with more=true and valid cursor (only defect).
+    d3 = json.loads(json.dumps(sample_detail_page))
+    d3["status"] = "complete"
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseDetailPage"}, d3), "accepted complete with more=true"
+
+    # 4. Detail: status='complete' with an item having paths_truncated=true (only defect).
+    d4 = json.loads(json.dumps(terminal_detail_page))
+    d4["items"][0]["paths_truncated"] = True
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseDetailPage"}, d4), "accepted complete with paths_truncated=true"
+
+    # 5. Detail: cut=true with status='incomplete' and incomplete_reasons=['graph_limit'] (missing 'response_cut').
+    d5 = json.loads(json.dumps(terminal_detail_page))
+    d5["status"] = "incomplete"
+    d5["cut"] = True
+    d5["incomplete_reasons"] = ["graph_limit"]
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseDetailPage"}, d5), "accepted cut=true without response_cut reason"
+
+    # 6. List: complete=true + status='complete' carrying a `gap` diagnostic (only defect).
+    l1 = json.loads(json.dumps(sample_list_page))
+    l1["gap"] = "revision case gap: capture limit exceeded"
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseListPage"}, l1), "accepted complete list with gap"
+
+    # 7. List: more=true without cursor (only defect).
+    l2 = json.loads(json.dumps(sample_list_page))
+    l2["more"] = True
+    l2["status"] = "partial"
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseListPage"}, l2), "accepted list more=true without cursor"
 
 
 def captured_event_metadata(root, event_id):
@@ -374,7 +419,7 @@ def captured_event_metadata(root, event_id):
 
 
 def normalize_for_oracle(
-    pages, revisions, case, expected_event_id, expected_recorded_at, expected_expires_at
+    pages, revisions, case, expected_event_id, expected_recorded_at, expected_expires_at, inspected
 ):
     """Verify exact event ID, expires_at, correction metadata, lines, handles and recorded_at."""
     line_aliases = {}
@@ -473,8 +518,8 @@ def normalize_for_oracle(
             )
         )
 
-    # Translate verified server recorded_at to the fixture instant; supply harness-only
-    # `inspected` and offline fixture `reviews` (verdict storage belongs to #1078).
+    # Translate verified server recorded_at to the fixture instant; `inspected` comes from
+    # Bea's real MCP `read` call on Tickets, while `reviews` are offline fixture verdicts (#1078).
     envelope = dict(
         version=1,
         case=dict(project=case["project"], scope=case["scope"], event="e1", reader=case["reader"]),
@@ -486,7 +531,7 @@ def normalize_for_oracle(
             observed=first["correction"]["observed"],
             valid=first["correction"]["valid"],
         ),
-        inspected=[case["inspect"]],
+        inspected=inspected,
         reviews=[
             dict(
                 id="r1",
@@ -543,8 +588,13 @@ def check_hall_lifecycle(binary, work):
         e1_recorded_at, e1_expires_at = captured_event_metadata(root, e1)
         before_pages = paginate_case(addr, bea_cred["token"], e1, limit=1)
         assert len(before_pages) == 4
-        check_cases_schema_rejects_contradictions(listed, before_pages[0][1])
-        normalize_for_oracle(before_pages, revisions, case, e1, e1_recorded_at, e1_expires_at)
+        check_cases_schema_rejects_contradictions(listed, before_pages[0][1], before_pages[-1][1])
+        # Bea actually inspects Tickets before normalizing the replay.
+        with probe.client(binary, root, case["reader"]) as reader:
+            inspected_read = probe.call(reader, "read", vault=vault, note="tickets.md")
+            assert inspected_read["loc"]["checksum"] == revisions["tickets-1"][1]
+        inspected = [case["inspect"]]
+        normalize_for_oracle(before_pages, revisions, case, e1, e1_recorded_at, e1_expires_at, inspected)
 
         # Changing `limit` mid-page on detail endpoint is rejected with 400 invalid_argument on cursor.
         bea_p2_cursor = before_pages[0][1]["cursor"]
@@ -588,14 +638,18 @@ def check_hall_lifecycle(binary, work):
         e2 = listed["cases"][1]["event"]
         assert listed["cases"][0]["recorded_at"] <= listed["cases"][1]["recorded_at"]
 
-        # Multi-page list traversal (`limit=1` across 2 events) + list `limit` mismatch check.
+        # Multi-page list traversal (`limit=1` across 2 events): verify per-page limit,
+        # exact concatenated unique sequence, list/detail metadata agreement, and limit mismatch.
         list_pages = paginate_list(addr, fresh_bea["token"], limit=1)
         assert len(list_pages) == 2
         for _, lp in list_pages:
             assert_matches_cases_schema("CaseListPage", lp)
+            assert len(lp["cases"]) == 1
         assert list_pages[0][1]["status"] == "partial" and list_pages[0][1]["complete"] is True
         assert list_pages[1][1]["status"] == "complete" and list_pages[1][1]["complete"] is True
-        assert [p[1]["cases"][0]["event"] for p in list_pages] == [e1, e2]
+        all_listed = [c for _, lp in list_pages for c in lp["cases"]]
+        assert [c["event"] for c in all_listed] == [e1, e2]
+        assert len({c["event"] for c in all_listed}) == 2
         st, err, _ = api_get(
             addr, "/api/cases", fresh_bea["token"], {"limit": "2", "cursor": list_pages[0][1]["cursor"]}
         )
@@ -607,7 +661,22 @@ def check_hall_lifecycle(binary, work):
             assert b["before"] == a["before"]
             assert b["correction"] == a["correction"]
             assert b["items"] == a["items"]
-        normalize_for_oracle(after_pages, revisions, case, e1, e1_recorded_at, e1_expires_at)
+        # Verify list item metadata for e1 matches detail response metadata exactly.
+        e1_list = all_listed[0]
+        e1_detail = after_pages[0][1]
+        assert e1_list["commit"] == e1_detail["correction"]["commit"]
+        assert e1_list["through"] == e1_detail["before"]["through"]
+        assert e1_list["recorded_at"] == e1_detail["correction"]["recorded_at"]
+        assert e1_list["expires_at"] == e1_detail["case"]["expires_at"]
+        assert e1_list["complete"] == e1_detail["before"]["complete"]
+        assert e1_list["prior"] == e1_detail["before"]["prior"]
+        assert e1_list["correction"]["revision"] == e1_detail["correction"]["revision"]
+        assert e1_list["correction"]["observed"] == e1_detail["correction"]["observed"]
+        assert e1_list["correction"]["valid"] == e1_detail["correction"]["valid"]
+        with probe.client(binary, root, case["reader"]) as reader:
+            inspected_after = probe.call(reader, "read", vault=vault, note="tickets.md")
+            assert inspected_after["loc"]["checksum"] == revisions["tickets-1"][1]
+        normalize_for_oracle(after_pages, revisions, case, e1, e1_recorded_at, e1_expires_at, [case["inspect"]])
 
         # Unrelated eligible decisions remain available in e2, while corrected decision seats-1 is excluded.
         e2_pages = paginate_case(addr, fresh_bea["token"], e2, limit=10)
@@ -707,14 +776,20 @@ def check_hall_lifecycle(binary, work):
         st, e1_ok, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
         assert st == 200 and e1_ok["status"] == "complete"
 
-        # 7. Expiry (before physical cleanup -> 410; after maintenance cleanup: cursor -> 410,
-        # fresh lookup without cursor -> 503 when store gap is active or 404 on clean store).
-        write_policy(root, case["project"], vault, 1, ["person:alex"])
-        time.sleep(1.1)
+    # 7. Deterministic pre-cleanup expiry: backdate pins in head.json while server is stopped
+    # and hold the indexer lease so background maintenance cannot purge before our lookup.
+    now_s = int(time.time())
+    head_path = root / STORE / "head.json"
+    head_doc = json.loads(head_path.read_bytes())
+    for pin in head_doc["pins"]:
+        pin["at"] = now_s - 7200
+        pin["expires"] = now_s - 3600
+    head_path.write_text(json.dumps(head_doc), encoding="utf-8")
+    with hold_indexer_lease(root), api_server(binary, root) as addr:
         st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
         assert st == 410 and err["error"]["code"] == "case_expired"
 
-    # Run maintenance to physically purge expired pins, then verify post-cleanup behavior.
+    # Release lease and run maintenance to physically purge expired pins, then verify post-cleanup behavior.
     probe.sync(binary, root)
     with api_server(binary, root) as addr:
         # Store still has the sticky gap marker from step 5, so absent e3 reports 503 case_unavailable.
@@ -864,13 +939,13 @@ def check_team_scope_and_graph_semantics(binary, work):
         encoding="utf-8",
     )
     write_policy(root, "acme", vault, 3600, ["person:bea"])
-    with api_server(binary, root) as addr:
+    with hold_indexer_lease(root), api_server(binary, root) as addr:
         long_cursor = api_get(
             addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1"}
         )[1]["cursor"]
-        # Shorten retention to 2s, capture a fresh short-lived event, issue a cursor whose
-        # embedded expiry (`e`) is ~2s away, then sleep past expiry and purge via sync.
-        write_policy(root, "acme", vault, 2, ["person:bea"])
+        # Use a generous 5s retention window while holding the indexer lease so issuing the
+        # short-lived cursor never races a slow runner or background maintenance.
+        write_policy(root, "acme", vault, 5, ["person:bea"])
         with probe.client(binary, root, "alex") as writer:
             lid, csum, _ = revisions["src-2"]
             obs = dict(
@@ -896,7 +971,12 @@ def check_team_scope_and_graph_semantics(binary, work):
         )
         assert st == 200 and "cursor" in short_p1
         elapsed_cursor = short_p1["cursor"]
-        time.sleep(2.2)
+        padded = elapsed_cursor + "=" * (-len(elapsed_cursor) % 4)
+        short_exp = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))["e"]
+    # Wait past the exact embedded cursor expiry with the server stopped, then purge via sync.
+    wait_s = short_exp - time.time() + 0.3
+    if wait_s > 0:
+        time.sleep(wait_s)
     probe.sync(binary, root)
     with api_server(binary, root) as addr:
         # 1. Long-lived cursor (embedded expiry still in the future) whose pin was purged -> 503.

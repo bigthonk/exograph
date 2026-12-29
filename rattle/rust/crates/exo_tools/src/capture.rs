@@ -341,6 +341,9 @@ fn expire(dir: &Path, now: i64, seconds: Option<i64>) -> Result<()> {
 pub(crate) fn lifetime(pin: &Value, seconds: Option<i64>) -> Result<(i64, i64, u64)> {
     let at = pin["at"].as_i64().ok_or(MISSING)?;
     let mut expires = pin["expires"].as_i64().ok_or(MISSING)?;
+    if expires <= at {
+        return Err(MISSING);
+    }
     if let Some(seconds) = seconds {
         expires = expires.min(at.saturating_add(seconds));
     }
@@ -548,18 +551,22 @@ impl Observer for Capture {
     }
 }
 
-/// Durably clamps any pin's stored `expires` in `head.json` and `next.json` down to
-/// `at + seconds` under the root write lock so that once a shorter retention policy
-/// is observed, effective expiration can never be reversed by raising retention later.
-pub(crate) fn clamp_expiries(
+/// Acquires the root write lock, re-reads `revision-cases.json` under the lock, and
+/// durably clamps any pin's stored `expires` in `head.json` and `next.json` down to
+/// `at + current_policy.seconds` so effective expiration is irreversible without a
+/// stale pre-lock retention policy ever shortening a newly committed pin.
+pub(crate) fn clamp_expiries_with_wait(
     root_dir: &Path,
     config: &exo_config::Config,
-    seconds: i64,
+    wait: Duration,
 ) -> Result<()> {
     let state = RootState::new();
     let wcfg = config.write_config();
     let root = Root::open(root_dir, &wcfg, &state).map_err(|_| IO)?;
-    let _lock = WriteLock::acquire_within(&root, Duration::from_secs(2)).map_err(|_| IO)?;
+    let _lock = WriteLock::acquire_within(&root, wait).map_err(|_| IO)?;
+    let Some(current) = read_policy(root_dir, config.principal.as_str())? else {
+        return Ok(());
+    };
     let dir = root_dir.join(STORE);
     for file in [HEAD, NEXT] {
         let path = dir.join(file);
@@ -581,7 +588,7 @@ pub(crate) fn clamp_expiries(
                 updated.push(pin.clone());
                 continue;
             };
-            let clamped = stored_expires.min(at.saturating_add(seconds));
+            let clamped = stored_expires.min(at.saturating_add(current.seconds));
             if clamped < stored_expires {
                 changed = true;
             }
