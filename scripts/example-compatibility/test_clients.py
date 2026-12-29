@@ -144,6 +144,53 @@ sys.exit('exograph: unknown command "codex-workflow"')
         self.assertFalse(marker.exists())
         self.assertEqual(self.calls.read_text().splitlines(), ["--version", "codex-workflow --help"])
 
+    def not_launchable(self, path):
+        """Spellings of an executable that the system refuses to launch."""
+        spellings = [f"{path}/", f"{path}/."]
+        for spelling in spellings:
+            with self.assertRaises(NotADirectoryError):
+                subprocess.run([spelling, "--version"], capture_output=True, cwd=self.base,
+                               env=dict(HOME=str(self.base)))
+        return spellings
+
+    def assertNotTheExecutable(self, row):
+        self.assertIsNone(row["binary_sha256"])
+        self.assertIsNone(row["version"])
+        result, = row["results"]
+        self.assertEqual(result["status"], "missing_prerequisite")
+        self.assertEqual(result["step"], "binary")
+        self.assertEqual(result["simulated_recall"], "unknown")
+
+    def test_path_ending_in_slash_or_slash_dot_is_not_the_executable(self):
+        binary = self.binary("valid", """sys.exit('exograph: unknown command "codex-workflow"')""")
+        alias = self.base / "alias"
+        alias.symlink_to(binary)
+        slash, dot = self.not_launchable(binary)
+        linked_slash, linked_dot = self.not_launchable(alias)
+        self.assertFalse(self.calls.exists())
+        # A refused spelling comes first, so it cannot borrow an earlier result.
+        rows = self.compare(("slash", slash, "codex-workflow"), ("valid", binary, "codex-workflow"),
+                            ("dot", dot, "codex-workflow"), ("linked-slash", linked_slash, "codex-workflow"),
+                            ("linked-dot", linked_dot, "codex-workflow"))
+        self.assertEqual([r["label"] for r in rows],
+                         ["slash", "valid", "dot", "linked-slash", "linked-dot"])
+        valid = rows.pop(1)
+        self.assertEqual(valid["binary_sha256"], hashlib.sha256(binary.read_bytes()).hexdigest())
+        self.assertEqual(valid["version"], "0.2.0")
+        self.assertEqual(valid["results"][0]["status"], "unavailable_command")
+        for row in rows:
+            self.assertNotTheExecutable(row)
+        self.assertEqual(self.calls.read_text().splitlines(), ["--version", "codex-workflow --help"])
+
+    def test_only_refused_spellings_run_nothing(self):
+        binary = self.binary("valid", "sys.exit(1)")
+        for row in self.compare(*((f"refused-{n}", spelling, "codex-workflow,reconcile-append")
+                                  for n, spelling in enumerate(self.not_launchable(binary)))):
+            self.assertIsNone(row["binary_sha256"])
+            self.assertEqual([(r["status"], r["step"]) for r in row["results"]],
+                             [("missing_prerequisite", "binary")] * 2)
+        self.assertFalse(self.calls.exists())
+
     def test_bad_help_does_not_hide_other_probes(self):
         binary = self.binary("bad-help", """
 if sys.argv[1:] == ["--help"]:
@@ -211,6 +258,21 @@ sys.exit(f'exograph: unknown command "{sys.argv[1]}"')
         _, missing = self.compare(("checkout", binary, "codex-workflow"),
                                   ("old", SCRIPT.with_name("incomplete.py"), "codex-workflow"))
         self.assertEqual(missing["results"][0]["passing_binary_labels"], ["checkout"])
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH") and shutil.which("git"), "set EXOGRAPH and Git")
+    def test_portable_passes_only_under_its_exact_launch_path(self):
+        binary = Path(os.environ["EXOGRAPH"]).resolve()
+        slash, dot = self.not_launchable(binary)
+        refused_first, valid, refused_last, old = self.compare(
+            ("slash", slash, "codex-workflow"), ("checkout", binary, "codex-workflow"),
+            ("dot", dot, "codex-workflow"),
+            ("old", SCRIPT.with_name("incomplete.py"), "codex-workflow"))
+        self.assertEqual(valid["binary_sha256"], hashlib.sha256(binary.read_bytes()).hexdigest())
+        self.assertEqual(valid["results"], [dict(workflow="codex-workflow", status="pass",
+                                                 simulated_recall="pass")])
+        self.assertNotTheExecutable(refused_first)
+        self.assertNotTheExecutable(refused_last)
+        self.assertEqual(old["results"][0]["passing_binary_labels"], ["checkout"])
 
 
 if __name__ == "__main__":

@@ -67,14 +67,18 @@ the default checks.
   session](../../eval/codex_workflow/README.md#ordinary-prompt-test-separate-from-ci).
 
 Use standalone executables and a private temporary location that permits
-execution. Each digest gets one `--version` call on the restricted Codex
-probe PATH, even for default workflows. A wrapper that needs other tools
-may fail here. The checker runs a digest-verified copy and rechecks the copy
-and each original launch path. A detected change invalidates the affected
-results (`inconclusive`, `binary changed`). Keep the files in place. These
-checks cannot exclude transient swaps or verify path-dependent behavior,
-custom environments, running processes or remote connections. Trusted
-code only. To run the regression tests, use
+execution. Write each path exactly as the client launches it. The checker
+does not tidy it. A spelling the system refuses to run, such as a file's
+path ending in `/` or `/.`, is a missing prerequisite (`step` is `binary`)
+even next to a passing label for the same file. Each digest gets one
+`--version` call on the restricted Codex probe PATH, even for default
+workflows. A wrapper that needs other tools may fail here. The checker runs
+a digest-verified copy and rechecks the copy and each original launch path.
+A detected change invalidates the affected results (`inconclusive`,
+`binary changed`). Keep the files in place. These checks cannot exclude
+transient swaps or verify path-dependent behavior, custom environments,
+running processes or remote connections. Trusted code only. To run the
+regression tests, use
 `EXOGRAPH="$EXOGRAPH" python3 -B scripts/example-compatibility/test_clients.py -v`.
 
 ## Can this binary set up the Codex workflow?

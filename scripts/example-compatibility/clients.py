@@ -20,14 +20,18 @@ WORKFLOWS = (*DEFAULTS, check.CODEX.name, recovery.COMMAND)
 
 
 def identity(path):
-    """Follow the supplied launch path each time, including symlink aliases."""
+    """Follow the supplied launch path each time, including symlink aliases.
+
+    The path is the text the client would launch. pathlib would drop a final
+    "/" or "/." that makes the system refuse to run a file (ENOTDIR).
+    """
     try:
-        before = path.stat()
+        before = os.stat(path)
         if not stat.S_ISREG(before.st_mode) or not os.access(path, os.X_OK):
             return None
-        with path.open("rb") as stream:
+        with open(path, "rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        after = path.stat()
+        after = os.stat(path)
         if os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns:
             return digest, after.st_dev, after.st_ino, after.st_ctime_ns
     except OSError:
@@ -84,7 +88,7 @@ def copy_verified(paths, digest, binary):
     # Try another reviewed source before giving up on the whole group.
     for path in paths:
         try:
-            if not path.is_file() or not os.access(path, os.X_OK):
+            if not os.path.isfile(path) or not os.access(path, os.X_OK):
                 continue
             binary.unlink(missing_ok=True)
             shutil.copyfile(path, binary)
@@ -185,12 +189,13 @@ def main():
         if label in labels or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", label):
             parser.error("use unique short client labels, e.g. codex-local")
         labels.add(label)
-        if not Path(path).is_absolute():
+        if not os.path.isabs(path):
             parser.error("give an absolute path to a trusted local executable")
         names = [name.strip() for name in requested.split(",")]
         if len(set(names)) != len(names) or not set(names).issubset(WORKFLOWS):
             parser.error("select distinct workflows from " + ", ".join(WORKFLOWS))
-        entries.append((label, Path(path), names))
+        # Keep the launch path as given for every file check.
+        entries.append((label, path, names))
     report = compare(entries)
     print(json.dumps(report, indent=2))
     return int(any(row["status"] != "pass" for client in report["clients"] for row in client["results"]))
