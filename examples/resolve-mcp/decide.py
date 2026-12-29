@@ -6,6 +6,7 @@ its answer stay as they are. Each answer gets one field more, `decision` (README
 because packaging/resolve pins the bytes of server.py.
 """
 
+from collections import Counter
 import json
 
 import server   # first: it says where the resolver is
@@ -51,8 +52,8 @@ class Watched(server.Session):
         self.examined = set()   # each line that bears on the answer is, whatever led to it: its links are asked for
         self.astray = set()   # point at something that was not found, or do not say what they settle
         self.ahead = {}   # what each line replaces or endorses, by the links: a copy in another note is another line
-        self.passages = {}   # the lines that each line cites, by its text: the server names their notes only
-        self.cited = {}   # and those that its links lead to, which leave out a line that its note does not hold
+        self.passages = {}   # the lines that each line cites, by its text, each with the name it gives the note
+        self.cited = {}   # and those that its links lead to, each with its note: none if the note does not hold it
         self.failed = False
 
     def call(self, tool, args):
@@ -77,17 +78,22 @@ class Watched(server.Session):
             for line in body.get("lines") or []:
                 at = line["loc"]["lines"][0] - first
                 if 0 <= at < len(rows) and line_id(rows[at]) == line["loc"]["line_id"]:
-                    self.passages[key_of(line["loc"])] = {to for _, to, cites, _ in links_of(rows[at]) if cites and to}
+                    self.passages[key_of(line["loc"])] = {(name, to) for name, to, cites, _ in links_of(rows[at]) if cites and to}
         for edge in body.get("edges") or []:
             if edge["name"] in SETTLES and "line_id" in edge["from"] and "line_id" in edge["to"]:
                 self.ahead.setdefault(key_of(edge["from"]), set()).add(key_of(edge["to"]))
             if edge["name"] == "src" and "line_id" in edge["from"] and "line_id" in edge["to"]:
-                self.cited.setdefault(key_of(edge["from"]), set()).add(edge["to"]["line_id"])
+                self.cited.setdefault(key_of(edge["from"]), set()).add((note_of(edge["to"]), edge["to"]["line_id"]))
 
     def uncited(self):
         """The lines examined that cite a line which their links do not lead to. Of such a citation the server
-        says only that its note is there."""
-        return {line for line in self.examined if self.passages.get(line, set()) - self.cited.get(line, set())}
+        says only that its note is there, and nowhere which note it takes a name for. But one citation leads to
+        one line at most. So a line id that is cited under several names has to be found in as many notes: the
+        same id in another note stands for no citation but its own."""
+        def times(pairs):
+            return Counter(to for _, to in pairs)
+        return {line for line in self.examined   # an id that is left was cited more often than it was found
+                if times(self.passages.get(line, ())) - times(self.cited.get(line, ()))}
 
     def circle(self):
         """The lines that replace or endorse each other in a circle. A line id is a digest of its line, pointers

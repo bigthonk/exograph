@@ -121,7 +121,10 @@ so there are limits:
   before a program can go on.
 - For a citation of one line, `src:[[Note#^id]]`, the server says `resolved` when just the note is
   there. On an examined line that the answer does not list, such as an endorsement, it counts as
-  found only if the links of the citing line lead to the cited line. On a listed line its `file`
+  found only if the links of the citing line lead to the cited line. The note and the line count
+  together: an ID that is cited under two names has to be found in two notes, so a line that is
+  there cannot stand for the same ID in a note that does not hold it. Two spellings of one note's
+  name beside the same ID therefore keep the answer back. On a listed line its `file`
   is null, and it keeps the answer back even if the cited line is there.
 - The resolver reads the record at least twice, and again when a note changes meanwhile. The
   decision goes by the last reading only, as the answer does. A line that was removed during

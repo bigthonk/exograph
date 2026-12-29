@@ -527,20 +527,27 @@ class Decide(unittest.TestCase):
         guess = "- [decision] %s leaves at 05:00. #inferred (by:ana 2026-11-01) src:[[Radio]] @m1 (2026-11-01)"
         fact = "- [decision] Sorrel leaves at 05:00. #stated (by:ana 2026-11-01) src:[[Radio]] @m1 (2026-11-01)"
         there, lost = f"src:[[Pier#^{id_of(fact)}]]", "src:[[Radio#^0123456789ab]]"
+        # the line of another note than the one named, and the same line in a second note that holds it too
+        astray, copy = f"src:[[Radio#^{id_of(fact)}]]", f"src:[[Dock#^{id_of(fact)}]]"
         cited = {"Rowan": lost, "Tansy": f"src:[[Radio]] @m1 {lost}", "Umbel": f"{there} src:[[Pier#^0123456789ab]]",
-                 "Vetch": f"src:[[Radio#^{id_of(fact)}]]",   # a line of another note than the one named
-                 "Willow": there, "Yarrow": f"src:[[Radio]] @m1 {there}"}
+                 "Vetch": astray,
+                 # beside a citation that is found: the links lead to the line once, whichever comes first
+                 "Aster": f"{there} {astray}", "Briar": f"{astray} {there}", "Clary": f"{there} {copy} {astray}",
+                 "Willow": there, "Yarrow": f"src:[[Radio]] @m1 {there}", "Zinnia": f"{there} {copy}"}
         root, _, ids = self.ferries([("endorsed", f"Checked {tree}. [[Pier#^{id_of(guess % tree)}]]", 2, source)
                                      for tree, source in cited.items()])
         with (root / "vaults/org/pier.md").open("a", encoding="utf-8") as note:
             note.write("".join(guess % tree + "\n" for tree in cited) + fact + "\n")
-        answers = self.decisions([{"query": tree + " 05:00", "day": NOVEMBER} for tree in cited], root)
+        (root / "vaults/org/dock.md").write_text("# Dock\n\n" + fact + "\n", encoding="utf-8")
+        asked = [{"query": tree + " 05:00", "day": NOVEMBER} for tree in cited]
+        answers = [answer for at in range(0, len(asked), 8) for answer in self.decisions(asked[at:at + 8], root)]
+        self.assertEqual(len(answers), len(cited))
         for tree, endorsement, answer in zip(cited, ids, answers):
             with self.subTest(tree=tree):
                 line, decision = "org:pier.md#^" + id_of(guess % tree), answer["decision"]
                 self.assertEqual((answer["state"], [x["id"] for x in answer["current"]]), ("current", [line]))
                 self.assertEqual([x["id"] for x in answer["current"][0]["endorsed_by"]], [endorsement])
-                if tree in ("Willow", "Yarrow"):
+                if tree in ("Willow", "Yarrow", "Zinnia"):
                     self.assertEqual((decision["status"], decision["answer"], decision["references"]),
                                      ("supported", line, [line, endorsement, "org:sources/radio.md"]))
                 else:
