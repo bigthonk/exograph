@@ -1,0 +1,12 @@
+{
+  "question": "Which dated decisions rested on the chamber reading that was withdrawn, and which was the last one before the fresh probe?",
+  "tips": ["lab", "alarm"],
+  "from": "2026-03-01",
+  "cases": [
+    {"day":"2026-03-01", "status":"no withdrawal recorded", "decisions":{}, "last":[], "restoration":null},
+    {"day":"2026-03-02", "status":"review", "decisions":{"hold":"explicit reliance"}, "last":["hold"], "restoration":null},
+    {"day":"2026-03-03", "status":"review", "decisions":{"hold":"explicit reliance", "derate":"explicit reliance", "inspect":"mention"}, "last":["derate"], "restoration":null},
+    {"day":"2026-03-04", "status":"review", "decisions":{"hold":"explicit reliance", "derate":"explicit reliance", "inspect":"mention"}, "last":["derate"], "restoration":"job-11"},
+    {"day":"2026-03-05", "status":"review", "decisions":{"hold":"explicit reliance", "derate":"explicit reliance", "inspect":"mention", "resume":"independent replacement"}, "last":["derate"], "restoration":"job-11"}
+  ]
+}

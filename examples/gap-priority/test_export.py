@@ -91,9 +91,11 @@ class Export(unittest.TestCase):
             *(f'org:sources/inspection.md#L{n}@{self.review["checksum"]}' for n in (3, 4, 5))})
         self.assertNotIn("Safety", raw)
         self.assertNotIn("swap for same model", raw)
-        entries = [({}, "scope", "Harbour", []),
-                   (dict(vault="org", note="history.md", line_id="a" * 12), "request", raw, [])]
-        self.assertEqual(collect.history(entries, ["Harbour"], {}), [{"request": request}])
+        # As collect.read_note gives them: the fourth value is the whole line.
+        line = dict(pointers=[])
+        entries = [({}, "scope", "Harbour", line),
+                   (dict(vault="org", note="history.md", line_id="a" * 12), "request", raw, line)]
+        self.assertEqual(collect.history(entries, ["Harbour"], {}, {}, {}), [{"request": request}])
         path = self.root / "request.json"
         path.write_text(raw)
         view, issued = investigate.imported_proposal(path, BINARY)

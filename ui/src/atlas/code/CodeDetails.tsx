@@ -1,8 +1,9 @@
 // The details beside the code view (design spec 8.1): where the place is, its text, what
 // refers to it in the code, and, apart from those, the notes that link to it. What the
-// notes lack is said here and never stands in the way of the code.
+// notes lack is said here and never stands in the way of the code. Of a symbol, each
+// linked line also says whether a newer line has replaced it (README.md).
 
-import { useId, useMemo, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { ApiClient } from '../../api/client';
@@ -21,9 +22,7 @@ import {
   DriftChip,
   inspectHref,
   LineText,
-  parseLine,
   shortOid,
-  textParts,
 } from '../../provenance';
 import {
   anchorsOf,
@@ -31,20 +30,31 @@ import {
   lineKey,
   linesOfSymbol,
   openAnchors,
+  type Compared,
   type LinkedLine,
 } from './anchors';
 import { CodeText } from './CodeText';
 import { placeOfLoc, type CodePlace } from './place';
 import { RepositoryId } from './RepositoryId';
 import { Restarted } from './Restarted';
+import {
+  codeText,
+  LINK_TEXT,
+  ListDay,
+  noteName,
+  UNKNOWN,
+  UNLOADED,
+  useListDay,
+  wording,
+  type Check,
+} from './row';
 
 /** Lines of text the panel shows; the code reader has the rest. */
 const TEXT_LINES = 120;
 const REFERENCES = 30;
 const NOTES = 8;
-
-const LINK_TEXT =
-  'rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover break-words';
+/** Linked lines whose note is read at once; the others wait to be asked. */
+const CHECKED = NOTES;
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
@@ -58,20 +68,64 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function noteName(note: string): string {
-  return (note.split('/').pop() ?? note).replace(/\.md$/, '');
+/** The part of a row that says whether its line still stands (RowStanding.tsx). */
+type StandingBlock = (typeof import('./RowStanding'))['RowStanding'];
+let standingBlock: StandingBlock | undefined;
+
+/**
+ * Whether the line of a row still stands, and what the comparison of the code allows one
+ * to say. That part is fetched when a symbol with linked lines is first shown, so that the
+ * map does not carry it. If it cannot be fetched the row says so: the rest of the panel
+ * does not wait for it.
+ */
+function LineStanding(props: Parameters<StandingBlock>[0]) {
+  const [block, setBlock] = useState<{ Block: StandingBlock } | 'failed' | null>(() =>
+    standingBlock ? { Block: standingBlock } : null,
+  );
+  useEffect(() => {
+    if (block !== null) return;
+    let here = true;
+    import('./RowStanding').then(
+      ({ RowStanding }) => {
+        standingBlock = RowStanding;
+        if (here) setBlock({ Block: RowStanding });
+      },
+      () => {
+        if (here) setBlock('failed');
+      },
+    );
+    return () => {
+      here = false;
+    };
+  }, [block]);
+  if (block !== null && block !== 'failed') return <block.Block {...props} />;
+  if (block === null)
+    return <span className="text-sm text-fg-muted">Checking for a replacement…</span>;
+  // What `links` gave of the comparison needs no reading, so it is still said.
+  const code = codeText(props.compared, false);
+  return (
+    <div className="flex flex-col gap-1 text-sm text-fg-muted">
+      <span>
+        {UNLOADED} {UNKNOWN}
+      </span>
+      {code === null ? null : <span>{code}</span>}
+    </div>
+  );
 }
 
-/** What a line says, without the anchors: the place they name is the one shown. */
-function wording(raw: string): string {
-  return textParts(parseLine(raw).body)
-    .filter((part) => part.kind !== 'anchor')
-    .map((part) => part.text)
-    .join('')
-    .trim();
-}
-
-function NoteLine({ loc, link }: { loc: NoteLoc; link: Link | null }) {
+function NoteLine({
+  loc,
+  link,
+  compared,
+  check,
+}: {
+  loc: NoteLoc;
+  link: Link | null;
+  /** How the code compares, by the anchors that bring the line here. */
+  compared: Compared;
+  /** Given for a line linked to a symbol: whether it still stands is said under it. */
+  check?: Check | undefined;
+}) {
   return (
     <li className="flex flex-col gap-1 py-2">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -83,25 +137,39 @@ function NoteLine({ loc, link }: { loc: NoteLoc; link: Link | null }) {
         </RouterLink>
         <span className="text-sm text-fg-muted">{loc.vault}</span>
         {link?.by ? <AuthorChip author={link.by} /> : null}
-        {link?.drift ? <DriftChip drift={link.drift.drift} /> : null}
+        {typeof compared === 'object' ? <DriftChip drift={compared.drift} /> : null}
       </span>
       {link?.text ? (
         <span className="line-clamp-3">
           <LineText text={wording(link.text)} />
         </span>
       ) : null}
+      {check === undefined ? null : <LineStanding loc={loc} compared={compared} check={check} />}
     </li>
   );
 }
 
-function NoteLines({ lines }: { lines: readonly LinkedLine[] }) {
+function NoteLines({ lines, standing }: { lines: readonly LinkedLine[]; standing: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all ? lines : lines.slice(0, NOTES);
+  const day = useListDay();
   return (
-    <>
+    <ListDay.Provider value={day}>
+      {standing ? (
+        <p className="text-sm text-fg-muted">
+          These lines refer to this code. A link does not show that the code does what a line says,
+          now or when it was written.
+        </p>
+      ) : null}
       <ul role="list" className="flex flex-col divide-y divide-line">
-        {shown.map(({ loc, anchor }) => (
-          <NoteLine key={lineKey(loc)} loc={loc} link={anchor?.link ?? null} />
+        {shown.map(({ loc, anchor, compared }, i) => (
+          <NoteLine
+            key={lineKey(loc)}
+            loc={loc}
+            link={anchor?.link ?? null}
+            compared={compared}
+            check={standing ? (i < CHECKED ? 'now' : 'on request') : undefined}
+          />
         ))}
       </ul>
       {shown.length < lines.length ? (
@@ -114,7 +182,7 @@ function NoteLines({ lines }: { lines: readonly LinkedLine[] }) {
           Show all {lines.length}
         </Button>
       ) : null}
-    </>
+    </ListDay.Provider>
   );
 }
 
@@ -130,18 +198,21 @@ export function LinkedNotes({
   links,
   lines,
   unsure = null,
+  standing = false,
 }: {
   links: ToolQuery<{ more: boolean; edges?: Link[] }>;
   lines: readonly LinkedLine[];
   /** Why it is not known whether some links to the file are to the symbol shown. */
   unsure?: Unsure | null;
+  /** Say of each line whether a newer one replaces it: of a symbol's lines. */
+  standing?: boolean;
 }) {
   const waiting = links.loading || unsure === 'loading';
   return (
     <Section title="Linked notes">
       {links.error ? <ServerError error={links.error} onRetry={links.reload} /> : null}
       {lines.length > 0 ? (
-        <NoteLines lines={lines} />
+        <NoteLines lines={lines} standing={standing} />
       ) : links.error ? null : waiting ? (
         <LoadingState label="Loading the linked notes" lines={2} />
       ) : unsure !== null ? null : (
@@ -176,7 +247,7 @@ function ReadBefore({ place, symbol }: { place: CodePlace; symbol: CodeLoc | nul
   useMemoryRefresh(evidence.refresh);
   const [read, earlier] = useMemo(() => {
     let other = false;
-    const seen = new Map<string, LinkedLine & { anchor: null; link: Link }>();
+    const seen = new Map<string, { loc: NoteLoc; link: Link }>();
     for (const link of evidence.data?.edges ?? []) {
       if (!('note' in link.from) || !('path' in link.to)) continue;
       // Of a symbol: only what was served of its own lines, which can be told while the
@@ -189,7 +260,7 @@ function ReadBefore({ place, symbol }: { place: CodePlace; symbol: CodeLoc | nul
         }
         if (at[1] < symbol.lines[0] || at[0] > symbol.lines[1]) continue;
       }
-      seen.set(lineKey(link.from), { loc: link.from, anchor: null, link });
+      seen.set(lineKey(link.from), { loc: link.from, link });
     }
     return [[...seen.values()], other] as const;
   }, [evidence.data, symbol]);
@@ -216,7 +287,7 @@ function ReadBefore({ place, symbol }: { place: CodePlace; symbol: CodeLoc | nul
       ) : null}
       <ul role="list" className="flex flex-col divide-y divide-line empty:hidden">
         {read.slice(0, NOTES).map(({ loc, link }) => (
-          <NoteLine key={lineKey(loc)} loc={loc} link={link} />
+          <NoteLine key={lineKey(loc)} loc={loc} link={link} compared={link.drift} />
         ))}
       </ul>
       {read.length > NOTES || (read.length > 0 && evidence.data?.more) ? (
@@ -412,7 +483,9 @@ function useAnchoredLines(links: Links): LinkedLine[] {
     const lines = new Map<string, LinkedLine>();
     for (const anchor of anchorsOf(edges)) {
       const key = lineKey(anchor.from);
-      if (!lines.has(key)) lines.set(key, { loc: anchor.from, anchor });
+      if (!lines.has(key)) {
+        lines.set(key, { loc: anchor.from, anchor, compared: anchor.link.drift });
+      }
     }
     return [...lines.values()];
   }, [edges]);
@@ -525,13 +598,15 @@ function Definition({
   const loc = read.data && 'path' in read.data.loc ? read.data.loc : null;
   const citedBy = read.data?.cited_by;
   const edges = links.data?.edges;
+  // Only anchors into this repository: another can hold the same path and name.
+  const anchors = useMemo(() => anchorsOf(edges, place.repo), [edges, place.repo]);
   const lines = useMemo(
-    () => linesOfSymbol(anchorsOf(edges), definition.loc, citedBy ?? []),
-    [edges, definition.loc, citedBy],
+    () => linesOfSymbol(anchors, definition.loc, citedBy ?? []),
+    [anchors, definition.loc, citedBy],
   );
   // `read` says of the lines it gave which notes cite them: the only word on an anchor to
   // the whole file, or to lines that moved.
-  const open = useMemo(() => openAnchors(anchorsOf(edges), lines), [edges, lines]);
+  const open = useMemo(() => openAnchors(anchors, lines), [anchors, lines]);
   const unsure = !open
     ? null
     : read.error
@@ -568,7 +643,7 @@ function Definition({
           </p>
         ) : null}
       </Section>
-      <LinkedNotes links={links} lines={lines} unsure={unsure} />
+      <LinkedNotes links={links} lines={lines} unsure={unsure} standing />
       <References place={place} definition={definition} onOpen={onOpen} />
       <ReadBefore place={place} symbol={definition.loc} />
     </>
