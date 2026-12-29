@@ -63,4 +63,37 @@ Keep the original effective date in the evidence if relevant.
   same measure, scope, zone and origin. A leap year beside an ordinary year
   has no comparison. Mark gaps with `complete: false`.
 
+## Inspect a reversal
+
+In **Briefing**, choose a project, open **Review a week or a year** and
+select the period. Leave **Hide sources** unchecked. For example, if the
+refund decision said €50 on Monday, a Wednesday correction replaced it with
+€80 and a Sunday correction restored €50, **Reversal and restoration** shows
+all three steps. Follow each link to its line in the Inspector or use
+**Inspect sources** to compare the recorded lines here. Hiding sources also
+removes these details and links.
+
+The draft checks every dated change before choosing one highlight per theme.
+It follows explicit `[supersedes]` pointers (also the older `[superseded]`).
+The words must change and then return exactly, after removing metadata and
+replacement pointers. Two reports of €50 alone establish no change. This
+checks the recorded wording, not whether two different phrases mean the
+same thing or which policy actually applied.
+
+- For a `view`, Briefing supplies the replaced line followed by its replacement.
+  Return the full raw lines through `readSource`. The draft can follow an
+  earlier pointer to the same title by line ID in the predecessor's exact
+  vault, note and revision. It uses the same filtered lookup, with no new
+  server requests. It cannot recover a chain whose closing change the
+  host omitted, or trace other titles or multiple targets unambiguously.
+- Three stated lines must have strictly increasing written days within the
+  covered period. **Effective** gives the explicit `@effective` dates and
+  **Observed** the trailing observation date when present. Neither orders
+  the steps. The review does not reconstruct intraday order, endorsements,
+  historical access or what someone knew at a particular cutoff.
+- **Decision history is incomplete** means coverage is partial or a change
+  cannot be checked, for example when a step is unreadable or undated.
+  **No explicit reversal** applies only to the visible evidence. It cannot
+  rule out missing reports. Keep marking known gaps with `complete: false`.
+
 Run `npm test -- src/recap/periods` from `ui/`.
