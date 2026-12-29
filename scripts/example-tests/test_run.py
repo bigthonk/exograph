@@ -81,18 +81,26 @@ class Tree(unittest.TestCase):
                       f"second run alone, {waived} not run by exceptions.json.\n", out)
         return out
 
+    def ended(self, *pids):
+        """Each process is gone or waits to be collected, at the latest after ten seconds."""
+        def running(pid):
+            try:
+                state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+            except (FileNotFoundError, ProcessLookupError):  # Gone, also between two looks.
+                return False
+            return state != "Z"
+
+        until = time.monotonic() + 10
+        for pid in pids:
+            while running(pid):
+                self.assertLess(time.monotonic(), until, f"process {pid} is still running")
+                time.sleep(0.1)
+
     def gone(self, count):
-        """So many children were started, and each is gone or waits to be collected."""
+        """So many children were started, and none of them still runs."""
         children = [int(pid) for pid in (self.repo / "children.txt").read_text().split()]
         self.assertEqual(len(children), count)
-        for child in children:
-            for _ in range(100):
-                stat = Path(f"/proc/{child}/stat")
-                if not stat.exists() or stat.read_text().rpartition(")")[2].split()[0] == "Z":
-                    break
-                time.sleep(0.1)
-            else:
-                self.fail("a child of the test file is still running")
+        self.ended(*children)
 
     def fails(self, name, reason, *argv, first=None):
         """Exit 1 for this file, after two runs of it and nothing printed as an error."""
@@ -651,9 +659,7 @@ class Interrupted(Tree):
         # The two that had started, their children, and none that started afterwards.
         seen = [int(pid) for pid in started.read_text().split()]
         self.assertEqual(len(seen), 4)
-        for pid in seen:
-            stat = Path(f"/proc/{pid}/stat")
-            self.assertTrue(not stat.exists() or stat.read_text().rpartition(")")[2].split()[0] == "Z")
+        self.ended(*seen)
 
 
     def test_halting_ends_what_runs_and_starts_nothing_more(self):
@@ -718,7 +724,7 @@ class Interrupted(Tree):
         # Not the 40 seconds after which the first file would have made way for the second.
         self.assertLess(time.monotonic() - begun, 35)
         first, = [int(pid) for pid in started.read_text().split()]
-        self.assertFalse(Path(f"/proc/{first}").exists())
+        self.ended(first)
 
     def test_only_a_real_process_number_above_one_is_signalled(self):
         # To killpg, 0 is the runner's own group and 1 is every process of the user. A
