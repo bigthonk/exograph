@@ -33,9 +33,10 @@ import {
 // Limits. `setClock` stops `Date` only, so timers, waits and clicks run as in a browser;
 // the zone is Node's `TZ`, which a browser does not have. A test that does not call it
 // runs on the machine's clock, where the fixture is days or years old: such a test must
-// not read a day label. The hour and the date are worded by the machine's locale, so they
-// are compared loosely or not at all. Days that a zone makes 23 or 25 hours long are not
-// tried. Every test opens the page afresh: none leaves it open over midnight.
+// not read a day label. The hour and the date are worded by the machine's locale, so a
+// test words the ones it expects the same way (`hourOf`, `dateOf`), after `setClock`. Days
+// that a zone makes 23 or 25 hours long are not tried. Every test opens the page afresh:
+// none leaves it open over midnight.
 const NOW = new Date('2026-12-21T12:00:00Z');
 const at = (minutesAgo: number, now: Date = NOW) =>
   new Date(now.getTime() - minutesAgo * 60_000).toISOString();
@@ -104,6 +105,10 @@ const WRITES: ActivityWrite[] = [
     ],
   },
 ];
+
+/** A day of this year, and an hour, as the machine's locale words them in the reader's zone. */
+const dateOf = (t: Date) => t.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const hourOf = (t: Date) => t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
 /** The fixture's writes, newest first, each made so many minutes before `now`. */
 function writesAt(now: Date, ...minutesAgo: number[]): ActivityWrite[] {
@@ -355,10 +360,11 @@ describe('agent activity', () => {
   });
 });
 
-// The run that failed in CI started its tests at 00:03:11 UTC, and the write made five
-// minutes earlier, at 23:58:11, was listed under Yesterday: the page was right. Each zone
-// below has its own midnight; the last column is the day its reader sees on that write
-// at that same instant, which is midnight only in UTC.
+// In the run that failed in CI the page listed a write made at 23:58:11 UTC under
+// Yesterday. The fixture then made that write five minutes before the machine's clock, so
+// the clock read 00:03:11 UTC, past midnight: the page was right. Each zone below has its
+// own midnight; the last column is the day its reader sees on that write at 00:03:11 UTC,
+// which is three minutes past midnight only in UTC.
 describe.each([
   { zone: 'UTC', atUtcMidnight: 'Yesterday' },
   // 16:03 on the 21st there.
@@ -376,7 +382,7 @@ describe.each([
     expect(await daysOf(writesAt(now, 5, 16))).toEqual(['Today', null]);
   });
 
-  it('is Yesterday three minutes after midnight, for the same two writes', async () => {
+  it('is Yesterday three minutes after midnight, for writes as old as those', async () => {
     const now = setClock(zone, '2026-12-22T00:03:11');
     const writes = writesAt(now, 5, 16);
     // The newer one was made at 23:58 on the 21st, by the reader's clock.
@@ -395,7 +401,7 @@ describe.each([
     const now = setClock(zone, '2026-12-22T00:03:11');
     // 00:01 and 00:00 today; 23:58 and 23:47 yesterday; 23:58 the day before.
     const days = await daysOf(writesAt(now, 2, 3, 5, 16, 24 * 60 + 5));
-    expect(days).toEqual(['Today', null, 'Yesterday', null, expect.stringMatching(/\b20\b/)]);
+    expect(days).toEqual(['Today', null, 'Yesterday', null, dateOf(new Date(2026, 11, 20))]);
   });
 
   it('follows the reader’s midnight, not the one of UTC', async () => {
@@ -413,9 +419,8 @@ describe('the day of a write whose time cannot be read', () => {
     expect(days).toEqual(['Today', null, 'Yesterday']);
     // Unlike a row under the label of the one above, it shows what the server sent.
     const times = rows().map((row) => row.closest('li')?.querySelector('time')?.textContent);
-    expect(times[1]).toBe('not a time');
-    expect(times[0]).not.toBe(today.t);
-    expect(times[2]).not.toBe(yesterday.t);
+    expect(times).toEqual([hourOf(new Date(today.t)), 'not a time', hourOf(new Date(yesterday.t))]);
+    expect(hourOf(new Date(today.t))).not.toBe(hourOf(new Date(yesterday.t)));
   });
 });
 
