@@ -391,6 +391,13 @@ describe('the Readiness summary on the Status page', () => {
     return within(card).getByRole('article', { name });
   }
 
+  /** The verdict of a task, beside its heading. */
+  function badge(panel: HTMLElement): HTMLElement {
+    const found = within(panel).getByRole('heading', { level: 3 }).nextElementSibling;
+    if (!(found instanceof HTMLElement)) throw new Error('no verdict');
+    return found;
+  }
+
   it('scopes all three tasks to this connection with no global healthy badge', async () => {
     show(fakeClient({ status: HEALTHY_TEAM_STATUS }, TEAM_SESSION));
     const card = await readinessCard();
@@ -407,7 +414,7 @@ describe('the Readiness summary on the Status page', () => {
     );
   });
 
-  it('exercises no repos: blocks code pins while keeping notes and shared writes ready', async () => {
+  it('exercises no repos: code pins are not set up while notes and shared writes stay ready', async () => {
     const noRepos: StatusResult = {
       ...HEALTHY_TEAM_STATUS,
       totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
@@ -420,11 +427,132 @@ describe('the Readiness summary on the Status page', () => {
       'Ready on this connection',
     );
     const pins = taskPanel(card, 'Checking code pins');
-    expect(pins).toHaveTextContent('Blocked on this connection');
+    expect(badge(pins)).toHaveTextContent(/^Not set up$/);
+    expect(badge(pins)).toHaveClass('bg-surface-2', 'text-fg-muted');
+    expect(pins).not.toHaveTextContent('Blocked');
+    expect(pins).toHaveTextContent('Optional');
     expect(pins).toHaveTextContent('totals.repos');
+    expect(pins).toHaveTextContent(
+      'Next step: To use code pins, ask whoever runs this server to add a repository. Repositories',
+    );
     const link = within(pins).getByRole('link', { name: 'Repositories' });
     expect(link).toHaveAttribute('href', '#status-repositories');
-    expect(document.getElementById('status-repositories')).toBeInTheDocument();
+    // The card it leads to says who can add one, and how.
+    expect(document.getElementById('status-repositories')).toHaveTextContent(
+      'No repository is configured. Whoever runs this server can add one there with exograph repo add',
+    );
+  });
+
+  it('keeps no repos blocked when a note in reach has a code pin', async () => {
+    const pinned: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
+      repos: [],
+      vault: { ...HEALTHY_TEAM_STATUS.vault, drifted: 1 },
+    };
+    show(fakeClient({ status: pinned }, TEAM_SESSION));
+    const pins = taskPanel(await readinessCard(), 'Checking code pins');
+    expect(badge(pins)).toHaveTextContent(/^Blocked on this connection$/);
+    expect(badge(pins)).toHaveClass('bg-danger-soft', 'text-danger');
+    expect(pins).toHaveTextContent('Not configured');
+    expect(pins).toHaveTextContent(
+      '1 code anchor in readable vaults cannot be resolved, because no repository is configured to check it against.',
+    );
+    expect(pins).not.toHaveTextContent(/changed|moved/);
+    expect(pins).toHaveTextContent('Next check:');
+    expect(pins).not.toHaveTextContent('Next step:');
+  });
+
+  it('opens on a new personal memory without a fault: no notes yet, the rest not set up', async () => {
+    // What `exograph init` makes for one person (issue 1489).
+    const vaults = [
+      'agent/claude-code',
+      'agent/claude-desktop',
+      'agent/codex',
+      'agent/cursor',
+      'org',
+      'person/dana',
+    ];
+    const session: Session = {
+      ...SESSION,
+      caller: { actor: 'person:dana', chain: ['person:dana'], identity_trust: 'local' },
+      vaults: { read: vaults, write: ['person/dana', 'org'] },
+    };
+    const made: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      server: {
+        ...HEALTHY_TEAM_STATUS.server,
+        principal: 'dana',
+        chain: ['person:dana'],
+        identity_trust: 'local',
+        vaults,
+        write_vaults: ['person/dana', 'org'],
+      },
+      totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
+      repos: [],
+      vault: { ...HEALTHY_TEAM_STATUS.vault, notes: 0, lines: 0 },
+    };
+    show(fakeClient({ status: made }, session));
+    const card = await readinessCard();
+    const notes = taskPanel(card, 'Reading notes');
+    const pins = taskPanel(card, 'Checking code pins');
+    const save = taskPanel(card, 'Saving a shared decision');
+    expect(badge(notes)).toHaveTextContent(/^No notes yet$/);
+    expect(badge(pins)).toHaveTextContent(/^Not set up$/);
+    expect(badge(save)).toHaveTextContent(/^Not set up$/);
+    for (const panel of [notes, pins, save]) {
+      expect(badge(panel)).toHaveClass('bg-surface-2', 'text-fg-muted');
+      expect(panel).toHaveTextContent('Next step:');
+      expect(panel).not.toHaveTextContent('Next check:');
+    }
+    expect(card).not.toHaveTextContent(/Blocked|caveats|Unconfirmed|Ready on this connection/);
+    expect(card.querySelector('.text-danger, .text-warning')).toBeNull();
+
+    expect(notes).toHaveTextContent('New memory');
+    expect(notes).toHaveTextContent(
+      'Next step: Ask an assistant to save a first note: the Atlas has a prompt to copy. If one was saved just now, choose Refresh. Atlas',
+    );
+    expect(within(notes).getByRole('link', { name: 'Atlas' })).toHaveAttribute('href', '/atlas');
+    expect(pins).toHaveTextContent(
+      'Next step: To use code pins, add a repository with the command under Repositories. Repositories',
+    );
+    expect(document.getElementById('status-repositories')).toHaveTextContent(
+      'No repository is configured. To add one, run exograph repo add . inside it',
+    );
+    expect(save).toHaveTextContent('It can save a shared decision to org.');
+    expect(save).toHaveTextContent('Writable shared vault: org only (no team/* vault)');
+    expect(within(save).getByRole('link', { name: 'Vaults you write to' })).toHaveAttribute(
+      'href',
+      '#status-write-vaults',
+    );
+  });
+
+  it('says ready for the notes once a new memory has some, with the optional parts as they were', async () => {
+    const vaults = ['org', 'person/dana'];
+    const session: Session = {
+      ...SESSION,
+      caller: { actor: 'person:dana', chain: ['person:dana'], identity_trust: 'local' },
+      vaults: { read: vaults, write: ['person/dana', 'org'] },
+    };
+    const withNotes: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      server: {
+        ...HEALTHY_TEAM_STATUS.server,
+        chain: ['person:dana'],
+        identity_trust: 'local',
+        vaults,
+        write_vaults: ['person/dana', 'org'],
+      },
+      totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
+      repos: [],
+      vault: { ...HEALTHY_TEAM_STATUS.vault, notes: 5, lines: 40 },
+    };
+    show(fakeClient({ status: withNotes }, session));
+    const card = await readinessCard();
+    expect(badge(taskPanel(card, 'Reading notes'))).toHaveTextContent(/^Ready on this connection$/);
+    expect(badge(taskPanel(card, 'Checking code pins'))).toHaveTextContent(/^Not set up$/);
+    expect(badge(taskPanel(card, 'Saving a shared decision'))).toHaveTextContent(/^Not set up$/);
+    expect(card).not.toHaveTextContent(/Blocked|caveats/);
   });
 
   it('exercises fresh notes with lagging code separately', async () => {
@@ -513,10 +641,28 @@ describe('the Readiness summary on the Status page', () => {
     show(fakeClient({ status: orgOnlyStatus }, orgOnlySession));
     const card = await readinessCard();
     const save = taskPanel(card, 'Saving a shared decision');
-    expect(save).toHaveTextContent('Ready with caveats');
-    expect(save).toHaveTextContent('No writable team vault');
+    expect(badge(save)).toHaveTextContent(/^Not set up$/);
+    expect(save).toHaveTextContent('No team vault is in this connection’s reach.');
     expect(save).toHaveTextContent('org only (no team/* vault)');
     expect(within(save).getByRole('link', { name: 'Setup' })).toHaveAttribute('href', '/setup');
+  });
+
+  it('keeps org-only write reach a caveat beside a team vault that is read-only', async () => {
+    const vaults = ['person/alice', 'team/platform', 'org'];
+    const session: Session = {
+      ...TEAM_SESSION,
+      vaults: { read: vaults, write: ['person/alice', 'org'] },
+    };
+    const status: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      server: { ...HEALTHY_TEAM_STATUS.server, vaults, write_vaults: ['person/alice', 'org'] },
+    };
+    show(fakeClient({ status }, session));
+    const save = taskPanel(await readinessCard(), 'Saving a shared decision');
+    expect(badge(save)).toHaveTextContent(/^Ready with caveats$/);
+    expect(badge(save)).toHaveClass('bg-warning-soft', 'text-warning');
+    expect(save).toHaveTextContent('No writable team vault');
+    expect(save).toHaveTextContent('Readable team vaults (team/platform) are read-only here.');
   });
 
   it('identifies unavailable skip counts in the linked repository row', async () => {

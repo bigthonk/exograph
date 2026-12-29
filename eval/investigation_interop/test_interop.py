@@ -146,7 +146,7 @@ class FixtureConformanceSuiteTests(unittest.TestCase):
 
         self.assertEqual(summary["mode"], "fixture_conformance")
         self.assertTrue(summary["passed"], json.dumps(summary, indent=2))
-        self.assertGreaterEqual(summary["total_vectors"], 33)
+        self.assertGreaterEqual(summary["total_vectors"], 34)
         self.assertEqual(summary["passed_vectors"], summary["total_vectors"])
 
         categories = {row["category"] for row in summary["vectors"]}
@@ -706,19 +706,24 @@ class SchemaAndSecurityTests(unittest.TestCase):
                 request=req,
                 subject="reconcile",
                 scope="team/dock",
-                trace=[
-                    {"event": "read", "records": -1},
-                    {"event": "deliver", "number": True},
-                ],
+                trace=[],
                 saved=None,
             ),
         )
-        rep_trace = check_exchange(req, [bad_trace_att])
-        self.assertFalse(rep_trace["conformant"])
-        self.assertTrue(
-            any(f["code"] == "invalid_receipt" and "Trace" in f["message"] for f in rep_trace["findings"]),
-            rep_trace["findings"],
-        )
+        for event in (
+            {"event": "read", "records": -1},
+            {"event": "deliver", "number": True, "record": SAMPLE_DECISION},
+            {"event": "deliver", "number": 1},
+        ):
+            with self.subTest(event=event):
+                bad_trace_att.receipt.trace[:] = [event]
+                rep_trace = check_exchange(req, [bad_trace_att])
+                self.assertFalse(rep_trace["conformant"])
+                self.assertTrue(
+                    any(f["code"] == "invalid_receipt" and "Trace" in f["message"]
+                        for f in rep_trace["findings"]),
+                    rep_trace["findings"],
+                )
 
         # 2. Malformed saved record ({}) on timeout -> invalid_receipt
         bad_saved_att = AttemptRecord(

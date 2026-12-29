@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Check an approved hosted seed as a second identity. This command never writes."""
+"""Check an approved hosted seed as a second identity. This command never writes to the host."""
 import sys
 from urllib.parse import unquote
 
 import apply
 import manifest
 import plan
+import receipt
 from apply import Client, Failure, smoke
 from context_export import ExportError, MAX_READS, is_cut, read_note
 
@@ -152,6 +153,7 @@ def main(argv=None):
     parser.add_argument("--token", required=True, help="receiver credential, env:NAME or file:PATH")
     parser.add_argument("--ca-file")
     parser.add_argument("--timeout", type=apply.seconds, default=30)
+    parser.add_argument("--receipt", help="private file of the last results, to compare this check with and replace")
     try:
         args = parser.parse_args(argv)
         require(args.importer[-1] != args.receiver[-1])
@@ -159,7 +161,15 @@ def main(argv=None):
             data = f.read()
         require(manifest.digest(data) == args.digest)
         value = manifest.load(data)
-        client = Client("Verify", apply.endpoint(args.url, args.ca_file), smoke.token(args.token, "--token"), args.timeout)
+        where = apply.endpoint(args.url, args.ca_file)
+        client = Client("Verify", where, smoke.token(args.token, "--token"), args.timeout)
+        kept = None if args.receipt is None else receipt.Receipt(
+            args.receipt, {"manifest": args.digest, "service": receipt.service(where), "receiver": args.receiver,
+                           "importer": args.importer}, [len(note["lines"]) for note in value["notes"]])
+    except receipt.Refused as why:
+        print("verify: the receipt cannot be used: %s. The host was not contacted and no file was changed." % why,
+              file=sys.stderr)
+        return 2
     except UNKNOWN + (manifest.Refused,):
         print("verify: check the manifest, digest, distinct identities and connection options", file=sys.stderr)
         return 2
@@ -178,11 +188,27 @@ def main(argv=None):
             except Failure:
                 pass
     counts = {"retained": 0, "changed": 0, "unverified": 0}
+    since, found = {receipt.NEW: 0, receipt.MISSING: 0, receipt.REGRESSED: 0}, {}
     for (i, j), result in results.items():
-        print("%d.%d %s" % (i, j, result))
-        counts[result.split()[0]] += 1
+        found[i, j] = result.split()[0]
+        counts[found[i, j]] += 1
+        # The receipt never decides a result. It says how this run's differs from the last.
+        differs = kept.differs(i, j, found[i, j]) if kept else None
+        since[differs] = since.get(differs, 0) + 1
+        print("%d.%d %s%s" % (i, j, result, ", " + differs if differs else ""))
     print("{retained} retained, {changed} changed, {unverified} unverified".format(**counts))
-    return 0 if counts["retained"] == len(results) else 1
+    code = 0 if counts["retained"] == len(results) else 1
+    if kept:
+        if kept.rows is not None:
+            print("Since the receipt: %d newly accessible, %d still missing, %d regressed"
+                  % (since[receipt.NEW], since[receipt.MISSING], since[receipt.REGRESSED]))
+        try:
+            kept.save(found)
+            print("Receipt saved. There was none to compare with." if kept.rows is None else "Receipt replaced.")
+        except receipt.Refused as why:
+            print("verify: the receipt was not saved: %s. The results above are of this run." % why, file=sys.stderr)
+            code = 1
+    return code
 
 
 if __name__ == "__main__":
