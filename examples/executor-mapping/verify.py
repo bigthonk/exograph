@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import os
@@ -40,7 +40,8 @@ APPROVAL_BODY_RE = re.compile(
     r"^Map alias (?P<alias>[A-Za-z0-9][A-Za-z0-9_-]{0,63}) "
     r"from (?P<exec>[A-Za-z0-9._-]+:(?:org|(?:person|agent|team)/[a-z0-9][a-z0-9-]*):[A-Za-z0-9_-]+) "
     r"to (?P<recv>[A-Za-z0-9._-]+:(?:org|(?:person|agent|team)/[a-z0-9][a-z0-9-]*):[A-Za-z0-9_-]+) "
-    r"for (?P<op>[a-z0-9]+(?:[_-][a-z0-9]+)*)"
+    r"for (?P<op>[a-z0-9]+(?:[_-][a-z0-9]+)*) "
+    r"citing (?P<source_id>sha256:[0-9a-f]{64})"
     r"(?P<dest> as destination)?$"
 )
 
@@ -114,6 +115,11 @@ def format_scoped_project(scoped):
 def scoped_project_dict(scoped):
     principal, vault, project = scoped
     return {"principal": principal, "vault": vault, "project": project}
+
+
+def is_scoped_visible(scoped, server_principal, readable_vaults):
+    principal, vault, _ = scoped
+    return principal == server_principal and vault in readable_vaults
 
 
 def parse_projects(value):
@@ -326,49 +332,49 @@ def note_append_suffix(obs):
 
 
 def extract_register_body(obs, raw_line, today):
-    """Extract the verified statement body of an exploration register observation."""
+    """Return ('ok', body), ('unavailable', None), or ('mismatch', None) for a register line."""
     if obs.get("provenance") != "stated":
-        return None
+        return "mismatch", None
     if obs.get("anchors") or obs.get("pointers"):
-        return None
+        return "mismatch", None
     if any(not src.get("resolved") for src in obs.get("sources", [])):
-        return None
+        return "unavailable", None
     obs_date = obs.get("date")
     if not matches(DATE_RE, obs_date):
-        return None
+        return "mismatch", None
     try:
         if parse_day(obs_date) > today:
-            return None
+            return "mismatch", None
     except InputError:
-        return None
+        return "mismatch", None
     category = obs.get("category")
     prefix = f"- [{category}] "
     if not raw_line.startswith(prefix):
-        return None
+        return "mismatch", None
     author = obs.get("author", {})
     if author.get("origin") == "record":
         written = obs.get("written")
         if not matches(DATE_RE, written):
-            return None
+            return "mismatch", None
         try:
-            if parse_day(written) > today + timedelta(days=1):
-                return None
+            if parse_day(written) > today:
+                return "mismatch", None
         except InputError:
-            return None
+            return "mismatch", None
         if not (obs.get("sources") or obs.get("unsourced")):
-            return None
+            return "mismatch", None
         suffix = note_append_suffix(obs)
         if not raw_line.endswith(suffix):
-            return None
-        return raw_line[len(prefix):-len(suffix)]
+            return "mismatch", None
+        return "ok", raw_line[len(prefix):-len(suffix)]
     if author.get("origin") == "implicit":
         if obs.get("sources") or "unsourced" in obs:
-            return None
+            return "mismatch", None
         suffix = f" #stated ({obs_date})"
         if not raw_line.endswith(suffix):
-            return None
-        return raw_line[len(prefix):-len(suffix)]
-    return None
+            return "mismatch", None
+        return "ok", raw_line[len(prefix):-len(suffix)]
+    return "mismatch", None
 
 
 def read_status(server, expected_chain):
@@ -503,26 +509,41 @@ def line_relations(note_data, obs):
 
 
 def inspect_source_doc(server, vault, src_loc, source_cache):
+    """Read a complete source note, verify its SHA-256 checksum, and check edge consistency."""
     key = (vault, src_loc["note"])
+    expected_checksum = src_loc.get("checksum")
     if key in source_cache:
-        return source_cache[key]
-    args = {"vault": vault, "note": src_loc["note"], "max_lines": 1}
+        cached_state, cached_checksum = source_cache[key]
+        if cached_state != "ok":
+            return cached_state, None
+        if cached_checksum != expected_checksum:
+            return "incomplete", None
+        return cached_state, cached_checksum
+
+    args = {"vault": vault, "note": src_loc["note"], "max_lines": 2000}
     ok, body, _ = server.call("read", args)
     if not ok:
         result = ("unavailable", None)
         source_cache[key] = result
         return result
-    if (mcp.check("read", args, ok, body) or was_cut(body)
+    if (mcp.check("read", args, ok, body)
+            or body.get("truncated") is not False
+            or "next" in body
+            or was_cut(body)
+            or body.get("drift")
             or body.get("vaults") != [vault]
             or body.get("loc", {}).get("vault") != vault
             or body.get("loc", {}).get("note") != src_loc["note"]
-            or body.get("loc", {}).get("checksum") != src_loc["checksum"]):
+            or "sha256:" + sha256_hex(body["text"]) != body["loc"].get("checksum")):
         result = ("incomplete", None)
         source_cache[key] = result
         return result
-    result = ("ok", src_loc["checksum"])
-    source_cache[key] = result
-    return result
+
+    verified_checksum = body["loc"]["checksum"]
+    source_cache[key] = ("ok", verified_checksum)
+    if verified_checksum != expected_checksum:
+        return "incomplete", None
+    return "ok", verified_checksum
 
 
 def verify_register(server, reg_cfg, readable_vaults, server_principal, today,
@@ -532,76 +553,82 @@ def verify_register(server, reg_cfg, readable_vaults, server_principal, today,
     principal = reg_cfg["principal"]
     projects = reg_cfg["projects"]
     if principal != server_principal or vault not in readable_vaults:
-        return {"status": "unknown", "reason": "unavailable"}, {}
+        return {"status": "unknown", "reason": "unavailable"}, {}, None
 
     if request_check is not None:
         req_vault, req_note, _ = request_check["request_ref"]
         if req_vault not in readable_vaults:
-            return {"status": "unknown", "reason": "unavailable"}, {}
+            return {"status": "unknown", "reason": "unavailable"}, {}, None
         if req_vault != vault or req_note != "exploration/history.md":
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+            return {"status": "rejected", "reason": "register_mismatch"}, {}, None
 
     state, history_note = read_note_and_links(server, vault, "exploration/history.md", note_cache)
     if state != "ok":
-        return {"status": "unknown", "reason": state}, {}
+        return {"status": "unknown", "reason": state}, {}, None
     if not history_note["raw_lines"] or history_note["raw_lines"][0] != "# history":
-        return {"status": "rejected", "reason": "register_mismatch"}, {}
+        return {"status": "rejected", "reason": "register_mismatch"}, {}, None
     if not history_note["lines"]:
-        return {"status": "rejected", "reason": "register_mismatch"}, {}
+        return {"status": "unknown", "reason": "unavailable"}, {}, None
 
     first_obs = history_note["lines"][0]
     first_num = first_obs["loc"]["lines"][0]
     first_raw = history_note["raw_lines"][first_num - 1]
     rels = line_relations(history_note, first_obs)
     if rels is None:
-        return {"status": "unknown", "reason": "incomplete"}, {}
+        return {"status": "unknown", "reason": "incomplete"}, {}, None
     sup, contra, _ = rels
     if contra:
-        return {"status": "unknown", "reason": "disputed"}, {}
+        return {"status": "unknown", "reason": "disputed"}, {}, None
     if sup or first_obs["category"] != "scope":
-        return {"status": "rejected", "reason": "register_mismatch"}, {}
-    scope_body = extract_register_body(first_obs, first_raw, today)
-    if scope_body is None or sorted(scope_body.split()) != sorted(projects):
-        return {"status": "rejected", "reason": "register_mismatch"}, {}
+        return {"status": "rejected", "reason": "register_mismatch"}, {}, None
+    scope_state, scope_body = extract_register_body(first_obs, first_raw, today)
+    if scope_state == "unavailable":
+        return {"status": "unknown", "reason": "unavailable"}, {}, None
+    if scope_state != "ok" or sorted(scope_body.split()) != sorted(projects):
+        return {"status": "rejected", "reason": "register_mismatch"}, {}, None
     scope_ref = format_ref(vault, "exploration/history.md", first_obs["loc"]["line_id"])
 
     request_ref_str = None
+    request_evidence_refs = None
     if request_check is not None:
         req_vault, req_note, req_line_id = request_check["request_ref"]
         matches_req = [
             obs for obs in history_note["lines"] if obs["loc"]["line_id"] == req_line_id
         ]
         if not matches_req:
-            return {"status": "unknown", "reason": "unavailable"}, {}
+            return {"status": "unknown", "reason": "unavailable"}, {}, None
         if len(matches_req) != 1:
-            return {"status": "unknown", "reason": "incomplete"}, {}
+            return {"status": "unknown", "reason": "incomplete"}, {}, None
         req_obs = matches_req[0]
         req_rels = line_relations(history_note, req_obs)
         if req_rels is None:
-            return {"status": "unknown", "reason": "incomplete"}, {}
+            return {"status": "unknown", "reason": "incomplete"}, {}, None
         req_sup, req_contra, _ = req_rels
         if req_contra:
-            return {"status": "unknown", "reason": "disputed"}, {}
+            return {"status": "unknown", "reason": "disputed"}, {}, None
         if req_sup or req_obs["category"] != "request":
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+            return {"status": "rejected", "reason": "register_mismatch"}, {}, None
         req_raw = history_note["raw_lines"][req_obs["loc"]["lines"][0] - 1]
-        req_body = extract_register_body(req_obs, req_raw, today)
-        if req_body is None:
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+        req_state, req_body = extract_register_body(req_obs, req_raw, today)
+        if req_state == "unavailable":
+            return {"status": "unknown", "reason": "unavailable"}, {}, None
+        if req_state != "ok":
+            return {"status": "rejected", "reason": "register_mismatch"}, {}, None
         try:
             payload = decode_json_bytes(req_body.encode("utf-8"))
         except InputError:
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+            return {"status": "rejected", "reason": "register_mismatch"}, {}, None
         ev_refs = payload.get("evidence_refs")
         if (type(payload.get("version")) is not int or payload.get("version") != 1
                 or payload.get("id") != request_check["request_id"]
                 or payload.get("test_id") != request_check["test_id"]
                 or not isinstance(ev_refs, list)
                 or not all(isinstance(r, str) for r in ev_refs)):
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+            return {"status": "rejected", "reason": "register_mismatch"}, {}, None
+        request_evidence_refs = frozenset(ev_refs)
         if request_check["all_receiving_refs_visible"]:
             if sorted(ev_refs) != sorted(request_check["expected_evidence_refs"]):
-                return {"status": "rejected", "reason": "register_mismatch"}, {}
+                return {"status": "rejected", "reason": "register_mismatch"}, {}, request_evidence_refs
         request_ref_str = format_ref(req_vault, req_note, req_line_id)
 
     findings = {}
@@ -609,23 +636,25 @@ def verify_register(server, reg_cfg, readable_vaults, server_principal, today,
         note_path = f"exploration/{project}.md"
         p_state, p_note = read_note_and_links(server, vault, note_path, note_cache)
         if p_state != "ok":
-            return {"status": "unknown", "reason": p_state}, {}
+            return {"status": "unknown", "reason": p_state}, {}, request_evidence_refs
         if not p_note["raw_lines"] or p_note["raw_lines"][0] != f"# {project}":
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+            return {"status": "rejected", "reason": "register_mismatch"}, {}, request_evidence_refs
         if not p_note["lines"]:
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+            return {"status": "unknown", "reason": "unavailable"}, {}, request_evidence_refs
 
         marker = p_note["lines"][0]
         m_rels = line_relations(p_note, marker)
         if m_rels is None:
-            return {"status": "unknown", "reason": "incomplete"}, {}
+            return {"status": "unknown", "reason": "incomplete"}, {}, request_evidence_refs
         m_sup, m_contra, _ = m_rels
         if m_contra:
-            return {"status": "unknown", "reason": "disputed"}, {}
+            return {"status": "unknown", "reason": "disputed"}, {}, request_evidence_refs
         marker_raw = p_note["raw_lines"][marker["loc"]["lines"][0] - 1]
-        marker_body = extract_register_body(marker, marker_raw, today)
-        if m_sup or marker["category"] != "project" or marker_body != project:
-            return {"status": "rejected", "reason": "register_mismatch"}, {}
+        marker_state, marker_body = extract_register_body(marker, marker_raw, today)
+        if marker_state == "unavailable":
+            return {"status": "unknown", "reason": "unavailable"}, {}, request_evidence_refs
+        if m_sup or marker["category"] != "project" or marker_state != "ok" or marker_body != project:
+            return {"status": "rejected", "reason": "register_mismatch"}, {}, request_evidence_refs
 
         counts = Counter(obs["loc"]["line_id"] for obs in p_note["lines"])
         for obs in p_note["lines"][1:]:
@@ -649,8 +678,11 @@ def verify_register(server, reg_cfg, readable_vaults, server_principal, today,
                 findings[ref_key] = {"status": "rejected", "reason": "register_mismatch"}
                 continue
             f_raw = p_note["raw_lines"][obs["loc"]["lines"][0] - 1]
-            f_body = extract_register_body(obs, f_raw, today)
-            if f_body is None:
+            f_state, f_body = extract_register_body(obs, f_raw, today)
+            if f_state == "unavailable":
+                findings[ref_key] = {"status": "unknown", "reason": "unavailable"}
+                continue
+            if f_state != "ok":
                 findings[ref_key] = {"status": "rejected", "reason": "register_mismatch"}
                 continue
             parts = f_body.split()
@@ -673,57 +705,35 @@ def verify_register(server, reg_cfg, readable_vaults, server_principal, today,
     }
     if request_ref_str is not None:
         reg_report["request_ref"] = request_ref_str
-    return reg_report, findings
+    return reg_report, findings, request_evidence_refs
 
 
-def find_ambiguities(handoff, mapping, readable_vaults):
-    """Detect duplicate, many-to-one, and one-to-many alias conflicts without leaking secrets."""
+def find_visible_ambiguities(visible_handoff_aliases, visible_mapping_aliases):
+    """Detect duplicate, many-to-one, and one-to-many conflicts strictly among visible rows."""
     ambiguous = set()
-    hidden_conflicts = set()
-    visible_mapping_conflicts = False
-    hidden_mapping_conflicts = False
 
-    def check_table(entries, key_fns, is_mapping):
-        nonlocal visible_mapping_conflicts, hidden_mapping_conflicts
+    def check_table(entries, key_fns):
         for key_fn in key_fns:
             groups = {}
             for entry in entries:
-                key = key_fn(entry)
-                groups.setdefault(key, []).append(entry)
+                groups.setdefault(key_fn(entry), []).append(entry)
             for group in groups.values():
-                if len(group) <= 1:
-                    continue
-                vaults = set()
-                for item in group:
-                    vaults.add(item["executor_project"][1])
-                    vaults.add(item["receiving_project"][1])
-                    if "executor_finding_ref" in item:
-                        vaults.add(item["executor_finding_ref"][0])
-                        vaults.add(item["receiving_finding_ref"][0])
-                    if "evidence" in item:
-                        vaults.add(item["evidence"]["vault"])
-                if vaults.issubset(readable_vaults):
+                if len(group) > 1:
                     ambiguous.update(item["alias"] for item in group)
-                    if is_mapping:
-                        visible_mapping_conflicts = True
-                else:
-                    hidden_conflicts.update(item["alias"] for item in group)
-                    if is_mapping:
-                        hidden_mapping_conflicts = True
 
-    check_table(handoff["aliases"], [
+    check_table(visible_handoff_aliases, [
         lambda e: ("alias", e["alias"]),
         lambda e: ("exec", e["executor_project"]),
         lambda e: ("recv", e["receiving_project"]),
         lambda e: ("exec_ref", e["executor_finding_ref"]),
         lambda e: ("recv_ref", e["receiving_finding_ref"]),
-    ], is_mapping=False)
-    check_table(mapping["aliases"], [
+    ])
+    check_table(visible_mapping_aliases, [
         lambda e: ("alias", e["alias"]),
         lambda e: ("exec", e["executor_project"]),
         lambda e: ("recv", e["receiving_project"]),
-    ], is_mapping=True)
-    return ambiguous, hidden_conflicts, visible_mapping_conflicts, hidden_mapping_conflicts
+    ])
+    return ambiguous
 
 
 def verify_approval_evidence(server, m_alias, mapping, expected_op, today,
@@ -750,6 +760,8 @@ def verify_approval_evidence(server, m_alias, mapping, expected_op, today,
     supersedes, contradicts, src_locs = rels
 
     ev_ref = format_ref(ev_vault, ev_note, ev_line_id)
+    if contradicts:
+        return {"status": "unknown", "reason": "disputed"}
     if supersedes:
         revoked_by = sorted(
             format_ref(loc["vault"], loc["note"], loc["line_id"])
@@ -765,8 +777,6 @@ def verify_approval_evidence(server, m_alias, mapping, expected_op, today,
                 "revoked_by": revoked_by,
             },
         }
-    if contradicts:
-        return {"status": "unknown", "reason": "disputed"}
 
     author = obs.get("author", {})
     if (obs.get("category") != "approval"
@@ -805,7 +815,7 @@ def verify_approval_evidence(server, m_alias, mapping, expected_op, today,
         v_to = parse_day(valid["to"])
     except InputError:
         return {"status": "rejected", "reason": "interval_mismatch"}
-    if written_day > today + timedelta(days=1) or stated_day > today:
+    if written_day > today or stated_day > today:
         return {"status": "rejected", "reason": "evidence_mismatch"}
     if not (v_from < v_to) or (valid["from"], valid["to"]) != (mapping["valid_from"], mapping["valid_to"]):
         return {"status": "rejected", "reason": "interval_mismatch"}
@@ -821,6 +831,8 @@ def verify_approval_evidence(server, m_alias, mapping, expected_op, today,
         return {"status": "rejected", "reason": "evidence_mismatch"}
     if parsed.group("op") != expected_op:
         return {"status": "rejected", "reason": "operation_mismatch"}
+    if parsed.group("source_id") != src_checksum:
+        return {"status": "rejected", "reason": "source_mismatch"}
     expected_exec = format_scoped_project(m_alias["executor_project"])
     expected_recv = format_scoped_project(m_alias["receiving_project"])
     if (parsed.group("alias") != m_alias["alias"]
@@ -860,13 +872,26 @@ def run_pass(server, expected_chain, handoff, mapping, today):
     note_cache = {}
     source_cache = {}
 
-    exec_reg, exec_findings = verify_register(
+    def handoff_row_visible(row):
+        return (is_scoped_visible(row["executor_project"], server_principal, readable_vaults)
+                and is_scoped_visible(row["receiving_project"], server_principal, readable_vaults)
+                and row["executor_finding_ref"][0] in readable_vaults
+                and row["receiving_finding_ref"][0] in readable_vaults)
+
+    def mapping_row_visible(row):
+        return (is_scoped_visible(row["executor_project"], server_principal, readable_vaults)
+                and is_scoped_visible(row["receiving_project"], server_principal, readable_vaults)
+                and row["evidence"]["vault"] in readable_vaults)
+
+    exec_reg, exec_findings, _ = verify_register(
         server, handoff["executor"], readable_vaults, server_principal, today, note_cache
     )
     all_recv_refs_visible = all(
-        a["receiving_finding_ref"][0] in readable_vaults for a in handoff["aliases"]
+        a["receiving_finding_ref"][0] in readable_vaults
+        and is_scoped_visible(a["receiving_project"], server_principal, readable_vaults)
+        for a in handoff["aliases"]
     )
-    recv_reg, recv_findings = verify_register(
+    recv_reg, recv_findings, request_evidence_refs = verify_register(
         server, handoff["receiving"], readable_vaults, server_principal, today, note_cache,
         request_check={
             "request_ref": handoff["receiving"]["request_ref"],
@@ -879,44 +904,47 @@ def run_pass(server, expected_chain, handoff, mapping, today):
         },
     )
 
-    (ambiguous_aliases, hidden_conflicts,
-     visible_mapping_conflicts, hidden_mapping_conflicts) = find_ambiguities(
-        handoff, mapping, readable_vaults
-    )
+    handoff_by_alias = {}
+    for row in handoff["aliases"]:
+        handoff_by_alias.setdefault(row["alias"], []).append(row)
     mapping_by_alias = {}
     for entry in mapping["aliases"]:
         mapping_by_alias.setdefault(entry["alias"], []).append(entry)
 
+    # Determine per-row visibility BEFORE any endpoint-value grouping to prevent oracles.
+    visible_handoff_rows = [
+        row for row in handoff["aliases"]
+        if all(handoff_row_visible(peer) for peer in handoff_by_alias[row["alias"]])
+    ]
+    visible_mapping_rows = [
+        row for row in mapping["aliases"]
+        if all(mapping_row_visible(peer) for peer in mapping_by_alias[row["alias"]])
+    ]
+    has_hidden_mapping_row = len(visible_mapping_rows) < len(mapping["aliases"])
+
+    ambiguous_aliases = find_visible_ambiguities(visible_handoff_rows, visible_mapping_rows)
+
+    handoff_alias_ids = {row["alias"] for row in handoff["aliases"]}
+    extra_visible_mapping_rows = [
+        row for row in visible_mapping_rows if row["alias"] not in handoff_alias_ids
+    ]
+
     alias_results = []
     alias_dest_flag = {}
-    any_evidence_readable = False
 
     for h_alias in handoff["aliases"]:
         alias_id = h_alias["alias"]
         m_entries = mapping_by_alias.get(alias_id, [])
         m_alias = m_entries[0] if len(m_entries) == 1 else None
 
-        touched_vaults = {
-            h_alias["executor_project"][1],
-            h_alias["receiving_project"][1],
-            h_alias["executor_finding_ref"][0],
-            h_alias["receiving_finding_ref"][0],
-        }
-        for entry in m_entries:
-            touched_vaults.add(entry["executor_project"][1])
-            touched_vaults.add(entry["receiving_project"][1])
-            touched_vaults.add(entry["evidence"]["vault"])
-
-        if not touched_vaults.issubset(readable_vaults) or alias_id in hidden_conflicts:
+        if (any(not handoff_row_visible(peer) for peer in handoff_by_alias[alias_id])
+                or any(not mapping_row_visible(e) for e in m_entries)):
             alias_results.append({
                 "alias": alias_id,
                 "status": "unknown",
                 "reason": "unavailable",
             })
             continue
-
-        if m_entries:
-            any_evidence_readable = True
 
         visible_base = {
             "alias": alias_id,
@@ -979,6 +1007,13 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             })
             continue
 
+        if (request_evidence_refs is None
+                or format_ref(*h_alias["receiving_finding_ref"]) not in request_evidence_refs):
+            alias_results.append({
+                **visible_base, "status": "rejected", "reason": "register_mismatch",
+            })
+            continue
+
         ef_info = exec_findings.get(h_alias["executor_finding_ref"])
         rf_info = recv_findings.get(h_alias["receiving_finding_ref"])
         if ef_info is None or rf_info is None:
@@ -1027,22 +1062,18 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             "evidence": ev_result["evidence"],
         })
 
-    # Destination verification (never disclose inaccessible vaults/projects).
-    dest_vaults = {
-        handoff["receiving"]["destination"][1],
-        mapping["destination"]["executor_project"][1],
-        mapping["destination"]["receiving_project"][1],
-    }
-    alias_by_id = {row["alias"]: row for row in alias_results}
+    # Destination verification (require principal + vault visibility before echoing anything).
     dest_alias_id = mapping["destination"]["alias"]
     dest_m_entries = mapping_by_alias.get(dest_alias_id, [])
-    for entry in dest_m_entries:
-        dest_vaults.add(entry["evidence"]["vault"])
+    dest_visible = (
+        is_scoped_visible(handoff["receiving"]["destination"], server_principal, readable_vaults)
+        and is_scoped_visible(mapping["destination"]["executor_project"], server_principal, readable_vaults)
+        and is_scoped_visible(mapping["destination"]["receiving_project"], server_principal, readable_vaults)
+        and all(mapping_row_visible(e) for e in dest_m_entries)
+    )
+    alias_by_id = {row["alias"]: row for row in alias_results}
 
-    if (not dest_vaults.issubset(readable_vaults)
-            or dest_alias_id in hidden_conflicts
-            or recv_reg["status"] == "unknown"
-            or exec_reg["status"] == "unknown"):
+    if not dest_visible or recv_reg["status"] == "unknown" or exec_reg["status"] == "unknown":
         dest_result = {"status": "unknown", "reason": "unavailable"}
     else:
         proposed_dest = handoff["receiving"]["destination"]
@@ -1062,10 +1093,7 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             dest_result = {"status": "unknown", "reason": dest_alias_row["reason"]}
         elif (proposed_dest != approved_dest
               or proposed_dest[:2] != (handoff["receiving"]["principal"], handoff["receiving"]["vault"])
-              or proposed_dest[2] not in handoff["receiving"]["projects"]
-              or len(dest_m_entries) != 1
-              or dest_m_entries[0]["executor_project"] != approved_exec
-              or dest_m_entries[0]["receiving_project"] != approved_dest):
+              or proposed_dest[2] not in handoff["receiving"]["projects"]):
             dest_result = {
                 **dest_base,
                 "approved_receiving_project": scoped_project_dict(approved_dest),
@@ -1075,6 +1103,16 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             }
         elif dest_alias_row["status"] == "rejected":
             dest_result = {**dest_base, "status": "rejected", "reason": dest_alias_row["reason"]}
+        elif (len(dest_m_entries) != 1
+              or dest_m_entries[0]["executor_project"] != approved_exec
+              or dest_m_entries[0]["receiving_project"] != approved_dest):
+            dest_result = {
+                **dest_base,
+                "approved_receiving_project": scoped_project_dict(approved_dest),
+                "proposed_receiving_project": scoped_project_dict(proposed_dest),
+                "status": "rejected",
+                "reason": "destination_mismatch",
+            }
         elif approved_dest_aliases != [dest_alias_id]:
             dest_result = {**dest_base, "status": "rejected", "reason": "destination_mismatch"}
         else:
@@ -1084,11 +1122,17 @@ def run_pass(server, expected_chain, handoff, mapping, today):
     rejected_aliases = [row["alias"] for row in alias_results if row["status"] == "rejected"]
     unknown_aliases = [row["alias"] for row in alias_results if row["status"] == "unknown"]
 
-    all_states = [exec_reg, recv_reg, dest_result, *alias_results]
-    if hidden_mapping_conflicts:
-        all_states.append({"status": "unknown", "reason": "unavailable"})
-    elif visible_mapping_conflicts:
-        all_states.append({"status": "rejected", "reason": "ambiguous_alias"})
+    # Require exact alias-set correspondence: unreferenced mapping rows cannot pass unchecked.
+    extra_states = []
+    if has_hidden_mapping_row:
+        extra_states.append({"status": "unknown", "reason": "unavailable"})
+    for extra_row in extra_visible_mapping_rows:
+        if extra_row["alias"] in ambiguous_aliases:
+            extra_states.append({"status": "rejected", "reason": "ambiguous_alias"})
+        else:
+            extra_states.append({"status": "rejected", "reason": "endpoint_mismatch"})
+
+    all_states = [exec_reg, recv_reg, dest_result, *alias_results, *extra_states]
     if any(item["status"] == "unknown" for item in all_states):
         overall_status = "unknown"
         coverage = "incomplete"
@@ -1113,7 +1157,12 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             "receiving": recv_reg,
         },
     }
-    if any_evidence_readable:
+    all_mapping_visible = (
+        not has_hidden_mapping_row
+        and is_scoped_visible(mapping["destination"]["executor_project"], server_principal, readable_vaults)
+        and is_scoped_visible(mapping["destination"]["receiving_project"], server_principal, readable_vaults)
+    )
+    if all_mapping_visible:
         mapping_evidence.update({
             "mapping_id": mapping["mapping_id"],
             "issuer": mapping["issuer"],
@@ -1121,11 +1170,11 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             "valid_from": mapping["valid_from"],
             "valid_to": mapping["valid_to"],
         })
-    if exec_reg["status"] != "unknown" or recv_reg["status"] != "unknown":
-        mapping_evidence.update({
-            "request_id": handoff["request_id"],
-            "test_id": handoff["test_id"],
-        })
+    if recv_reg["status"] != "unknown":
+        mapping_evidence["request_id"] = handoff["request_id"]
+    if exec_reg["status"] != "unknown" and recv_reg["status"] != "unknown":
+        mapping_evidence["test_id"] = handoff["test_id"]
+        mapping_evidence["proposed_operation"] = handoff["operation"]
 
     report = {
         "version": 1,
@@ -1144,7 +1193,7 @@ def run_pass(server, expected_chain, handoff, mapping, today):
         "execution_permission": {
             "authorized": False,
             "grant_created": False,
-            "allowed_operation": handoff["operation"] if any_evidence_readable else None,
+            "allowed_operation": mapping["allowed_operation"] if overall_status == "verified" else None,
             "note": (
                 "Read-only mapping verification only. "
                 "Obtain independent sharing and execution authorization separately."

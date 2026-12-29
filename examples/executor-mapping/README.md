@@ -35,7 +35,7 @@ register (`team/executor`) and replays five checks:
 | Peak register (`Quill -> Peak`) | `person:carol` | 0 | `verified` | All three aliases (`a1`, `b1`, `c1`) and destination `Peak` verified with citations. |
 | Ash register (`Quill -> Ash`) | `person:carol` | 0 | `verified` | All three aliases and destination `Ash` verified independently of Peak. |
 | Exchanged destination (`Peak -> Delta`) | `person:carol` | 1 | `rejected` | `destination_mismatch` rejected even though all three aliases are valid. |
-| Restricted reader on Ash | `person:alex` | 2 | `unknown` | Missing access yields `incomplete` coverage without disclosing `team/ash`, `Ash`, `Elm`, or `Pine`. |
+| Restricted reader on Ash | `person:alex` | 2 | `unknown` | Missing access yields `incomplete` coverage without disclosing `team/ash`, `Ash`, `Elm`, `Pine`, or Ash request metadata. |
 | Revoked `a1` mapping (`Quill -> Peak`) | `person:carol` | 1 | `rejected` | `a1` is rejected (`revoked`) while `supported_aliases` reports `["b1", "c1"]`. |
 
 ## Use it from the existing workflow
@@ -56,15 +56,18 @@ register (`team/executor`) and replays five checks:
    readable vault with `category: "approval"`, `provenance: "stated"`,
    explicit UTC `date`, full-day `@effective[from,to)` (`from` inclusive, `to`
    exclusive), and a resolved `src:[[...]]` source note in the same vault.
-   Use the exact canonical statement format:
+   Bind the cited source's exact `sha256:...` digest into the approval text
+   so editing the source and updating `mapping.json` cannot conceal drift:
 
    ```text
-   Map alias a1 from city:team/executor:Quill to city:team/peak:Peak for trial_closure as destination
-   Map alias b1 from city:team/executor:Atlas to city:team/peak:River for trial_closure
+   Map alias a1 from city:team/executor:Quill to city:team/peak:Peak for trial_closure citing sha256:<64hex> as destination
+   Map alias b1 from city:team/executor:Atlas to city:team/peak:River for trial_closure citing sha256:<64hex>
    ```
 
    Omit `as destination` on non-destination aliases. An AI agent acting with
-   `--for` cannot author a mapping approval. To revoke a mapping, append a
+   `--for` cannot author a mapping approval. Record approvals and run
+   verification with UTC calendar dates (strictly no future `written` or
+   observation dates relative to UTC today). To revoke a mapping, append a
    `supersedes` observation in the same vault pointing at the approval line ID
    (`[[<Title>#^<line_id>]]`).
 4. Pin the proposed handoff (`handoff.json`) and approved mapping
@@ -86,7 +89,8 @@ register (`team/executor`) and replays five checks:
 ## Input shapes
 
 Both JSON files are bounded to 64 KiB, require UTF-8 with unique keys and no
-non-finite numbers, and use `version: 1`.
+non-finite numbers, and use `version: 1`. Every alias in `--mapping` must
+correspond to `--handoff`; unreferenced mapping entries do not pass unchecked.
 
 - **Handoff (`--handoff`)**: `version`, `operation`, `request_id`, `test_id`,
   `executor` (`principal`, `vault`, `projects`), `receiving` (`principal`,
@@ -113,18 +117,21 @@ The JSON report always separates three top-level sections:
   (`principal`, `caller_chain`, `identity_trust`, `readable_vaults`,
   `writable_vaults`) with `"grants_access": false`.
 - `execution_permission`: always `"authorized": false` and
-  `"grant_created": false`.
+  `"grant_created": false`. `"allowed_operation"` is populated only when
+  `status` is `"verified"` and is `null` otherwise.
 
 | Status | Coverage | Exit | Meaning |
 | --- | --- | ---: | --- |
-| `verified` | `complete` | 0 | Both endpoints, register records, destination, active interval, issuer, operation and cited evidence checked out across two identical read passes. |
+| `verified` | `complete` | 0 | Both endpoints, register records, destination, active interval, issuer, operation and cited evidence (including complete source digest verification) checked out across two identical read passes. |
 | `rejected` | `complete` | 1 | A definitive negative result on visible records: `ambiguous_alias` (many-to-one, one-to-many, or duplicate), `expired`, `not_yet_valid`, `interval_mismatch`, `revoked`, `destination_mismatch`, `operation_mismatch`, `issuer_mismatch`, `endpoint_mismatch`, `unmapped_alias`, `checksum_mismatch`, `source_mismatch`, `evidence_mismatch`, or `register_mismatch`. |
-| `unknown` | `incomplete` | 2 | Missing, inaccessible, disputed (`contradicts`), truncated, cut, skipped, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
+| `unknown` | `incomplete` | 2 | Missing, inaccessible, disputed (`contradicts`, taking precedence over `supersedes`), truncated, cut, skipped, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
 
-When an endpoint or evidence vault is outside the caller's `readable_vaults`,
-the verifier does not probe that vault and emits only
-`{"alias": "...", "status": "unknown", "reason": "unavailable"}` without
-echoing inaccessible vaults, project names, note paths, checksums, or refs.
+Visibility requires BOTH `principal == status.server.principal` AND
+`vault in status.server.vaults`. When any endpoint or evidence entry is
+outside the caller's visible scope, the verifier does not probe that vault,
+excludes inaccessible rows from conflict grouping (preventing status/alias
+oracles), omits unverified mapping/request metadata, and emits only
+`{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
 
 ## Limitations
 
@@ -138,13 +145,18 @@ echoing inaccessible vaults, project names, note paths, checksums, or refs.
   disputes (`[contradiction]`) are discovered via Exograph `links` in the same
   vault as the cited observation; a revocation written in another vault or a
   deleted note with no trace cannot be detected.
+- **UTC dates.** Exograph `note_append` stamps `written` using the server's
+  local calendar date, while this verifier enforces strict `<= today` against
+  UTC today with no grace window. Run the server in UTC (or wait for UTC
+  rollover) when writing and verifying approvals on the same day.
 - **No cross-call atomic snapshot.** The verifier runs two complete read passes
   and fails closed (`unknown`) if any status, note checksum, source checksum, or
-  relation edge changes between them, or if any reply is truncated, cut, or
-  reports skipped files. Still recheck immediately before acting.
+  relation edge changes between them, or if any note/source read or links reply
+  is truncated, cut, or reports skipped files. Still recheck immediately before
+  acting.
 - **No transitive or inferred mappings.** Every alias must be explicitly
   approved in one-to-one correspondence. The verifier checks exact canonical
-  wording and checksums, not free-form source prose.
+  wording and source digests, not free-form source prose.
 - **Unverified conditions.** Hosted multi-writer servers, concurrent remote
   syncs, live external executors, and cross-organisation federation are outside
   the scope of this local verifier.

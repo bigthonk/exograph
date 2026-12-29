@@ -17,9 +17,15 @@ sys.path.insert(0, str(REPO_ROOT / "eval"))
 import mcp  # noqa: E402
 
 REQUEST_ID = "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb"
+ASH_REQUEST_ID = "explore-ash-7b4d2e9a1c3f50861234567890abcdef1234567890abcdef12345678"
 TEST_ID = "retry_after_ack_loss"
 OPERATION = "trial_closure"
 PRINCIPAL = "city"
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def default_binary():
@@ -111,7 +117,8 @@ class SyntheticFixture:
                 server.proc.stdout.close()
 
     def build_register(self, vault, projects, *, start_seq, day, use_nbsp=False,
-                       include_request=True, compact_request=False):
+                       include_request=True, compact_request=False, request_id=REQUEST_ID,
+                       test_id=TEST_ID):
         self.add_register_line(vault, "history", "scope", " ".join(projects), day)
         finding_refs = {}
         sep = "\u00a0" if use_nbsp else " "
@@ -119,13 +126,13 @@ class SyntheticFixture:
             self.add_register_line(vault, project, "project", project, day)
             finding_refs[project] = self.add_register_line(
                 vault, project, "finding",
-                f"{start_seq + idx}{sep}{TEST_ID} duplicate_save", day,
+                f"{start_seq + idx}{sep}{test_id} duplicate_save", day,
             )
         if include_request:
             self.add_register_line(vault, projects[0], "context", "Résumé — 再試行", day)
             req_payload = {
                 "version": 1,
-                "id": REQUEST_ID,
+                "id": request_id,
                 "question": (
                     "Save one decision, drop its acknowledgement and retry the same write once. "
                     "Are there two durable copies?"
@@ -136,7 +143,7 @@ class SyntheticFixture:
                     "The retry saves the same decision twice.",
                     "Only the display duplicates it. Storage contains one decision.",
                 ],
-                "test_id": TEST_ID,
+                "test_id": test_id,
                 "outcome_rules": {"duplicate_save": "supported", "single_save": "refuted"},
                 "max_attempts": 1,
             }
@@ -152,17 +159,19 @@ class SyntheticFixture:
     def approve_mapping(self, *, mapping_id, issuer, ev_vault, ev_note, ev_title,
                         source_rel, source_title, source_text,
                         valid_from, valid_to, obs_date, operation,
-                        pairs, dest_alias, caller=("--as", "person:carol")):
+                        pairs, dest_alias, extra_dest_aliases=(),
+                        caller=("--as", "person:carol")):
         source_id = self.add_source(ev_vault, source_rel, source_title, source_text)
         self.sync()
+        dest_set = {dest_alias, *extra_dest_aliases}
         observations = []
         for alias, exec_proj, recv_proj in pairs:
-            suffix = " as destination" if alias == dest_alias else ""
+            suffix = " as destination" if alias in dest_set else ""
             text = (
                 f"Map alias {alias} "
                 f"from {PRINCIPAL}:{exec_proj[0]}:{exec_proj[1]} "
                 f"to {PRINCIPAL}:{recv_proj[0]}:{recv_proj[1]} "
-                f"for {operation}{suffix}"
+                f"for {operation} citing {source_id}{suffix}"
             )
             observations.append({
                 "category": "approval",
@@ -214,12 +223,13 @@ class SyntheticFixture:
 
     def build_handoff(self, *, exec_vault, exec_projects, exec_findings,
                       recv_vault, recv_projects, recv_findings, recv_request_ref,
-                      pairs, dest_project, operation=OPERATION):
+                      pairs, dest_project, operation=OPERATION,
+                      request_id=REQUEST_ID, test_id=TEST_ID):
         return {
             "version": 1,
             "operation": operation,
-            "request_id": REQUEST_ID,
-            "test_id": TEST_ID,
+            "request_id": request_id,
+            "test_id": test_id,
             "executor": {
                 "principal": PRINCIPAL,
                 "vault": exec_vault,
@@ -264,10 +274,12 @@ class SyntheticFixture:
         self.peak_findings, self.peak_request_ref = self.build_register(
             "team/peak", self.peak_projects, start_seq=10, day="2025-05-07",
             use_nbsp=True, include_request=True, compact_request=False,
+            request_id=REQUEST_ID,
         )
         self.ash_findings, self.ash_request_ref = self.build_register(
             "team/ash", self.ash_projects, start_seq=40, day="2026-02-17",
             use_nbsp=True, include_request=True, compact_request=True,
+            request_id=ASH_REQUEST_ID,
         )
         self.sync()
 
@@ -283,7 +295,7 @@ class SyntheticFixture:
         ]
 
         self.peak_mapping = self.approve_mapping(
-            mapping_id="map-register-1",
+            mapping_id="map-peak-v1",
             issuer="person:carol",
             ev_vault="team/peak",
             ev_note="mappings/peak-register.md",
@@ -299,7 +311,7 @@ class SyntheticFixture:
             dest_alias="a1",
         )
         self.ash_mapping = self.approve_mapping(
-            mapping_id="map-register-2",
+            mapping_id="map-ash-v1",
             issuer="person:carol",
             ev_vault="team/ash",
             ev_note="mappings/ash-register.md",
@@ -324,6 +336,7 @@ class SyntheticFixture:
             recv_request_ref=self.peak_request_ref,
             pairs=self.peak_pairs,
             dest_project="Peak",
+            request_id=REQUEST_ID,
         )
         self.ash_handoff = self.build_handoff(
             exec_vault="team/executor",
@@ -335,6 +348,7 @@ class SyntheticFixture:
             recv_request_ref=self.ash_request_ref,
             pairs=self.ash_pairs,
             dest_project="Ash",
+            request_id=ASH_REQUEST_ID,
         )
         self.sync()
 
@@ -365,7 +379,7 @@ def run_replay(binary):
         scenarios = {}
 
         code, rep, err = fx.run_verify(fx.peak_handoff, fx.peak_mapping, actor="person:carol")
-        assert err == "" and code == 0 and rep["status"] == "verified", (code, rep, err)
+        check(err == "" and code == 0 and rep["status"] == "verified", f"peak failed: {code} {rep}")
         scenarios["peak_register"] = {
             "exit_code": code,
             "status": rep["status"],
@@ -377,7 +391,7 @@ def run_replay(binary):
         }
 
         code, rep, err = fx.run_verify(fx.ash_handoff, fx.ash_mapping, actor="person:carol")
-        assert err == "" and code == 0 and rep["status"] == "verified", (code, rep, err)
+        check(err == "" and code == 0 and rep["status"] == "verified", f"ash failed: {code} {rep}")
         scenarios["ash_register"] = {
             "exit_code": code,
             "status": rep["status"],
@@ -391,7 +405,7 @@ def run_replay(binary):
         swapped = copy.deepcopy(fx.peak_handoff)
         swapped["receiving"]["destination"]["project"] = "Delta"
         code, rep, err = fx.run_verify(swapped, fx.peak_mapping, actor="person:carol")
-        assert err == "" and code == 1 and rep["status"] == "rejected", (code, rep, err)
+        check(err == "" and code == 1 and rep["status"] == "rejected", f"swap failed: {code} {rep}")
         scenarios["exchanged_destination"] = {
             "exit_code": code,
             "status": rep["status"],
@@ -402,16 +416,21 @@ def run_replay(binary):
 
         code, rep, err = fx.run_verify(fx.ash_handoff, fx.ash_mapping, actor="person:alex")
         dumped = json.dumps(rep)
-        assert err == "" and code == 2 and rep["status"] == "unknown", (code, rep, err)
-        for hidden in ("team/ash", "Ash", "Elm", "Pine", fx.ash_request_ref):
-            assert hidden not in dumped, f"leaked {hidden!r}"
+        hidden_tokens = (
+            "team/ash", "Ash", "Elm", "Pine", "map-ash-v1", ASH_REQUEST_ID, fx.ash_request_ref,
+        )
+        leaked = any(token in dumped for token in hidden_tokens)
+        check(
+            err == "" and code == 2 and rep["status"] == "unknown" and not leaked,
+            f"restricted reader failed: code={code} leaked={leaked} rep={rep}",
+        )
         scenarios["restricted_reader_ash"] = {
             "exit_code": code,
             "status": rep["status"],
             "coverage": rep["coverage"],
             "supported_aliases": rep["mapping_evidence"]["supported_aliases"],
             "unknown_aliases": rep["mapping_evidence"]["unknown_aliases"],
-            "leaked_ash_metadata": False,
+            "leaked_ash_metadata": leaked,
         }
 
         a1_line_id = fx.peak_mapping["aliases"][0]["evidence"]["line_id"]
@@ -430,7 +449,10 @@ def run_replay(binary):
         )
         fx.sync()
         code, rep, err = fx.run_verify(fx.peak_handoff, fx.peak_mapping, actor="person:carol")
-        assert err == "" and code == 1 and rep["status"] == "rejected", (code, rep, err)
+        check(
+            err == "" and code == 1 and rep["status"] == "rejected",
+            f"revocation failed: {code} {rep}",
+        )
         scenarios["revoked_mapping"] = {
             "exit_code": code,
             "status": rep["status"],
