@@ -223,7 +223,7 @@ class Reports(unittest.TestCase):
         result = self.run_helper("inspection_coverage.py", question, sources, actor)
         self.assertNotIn("Traceback", result.stderr)
         if invalid:
-            self.assertNotIn(result.returncode, (0, 1))
+            self.assertEqual(result.returncode, 2)
             self.assertFalse(result.stdout)
             return result.stderr
         answer = json.loads(result.stdout)
@@ -447,8 +447,11 @@ class Reports(unittest.TestCase):
 
     def test_unread_lines_withhold_the_answer(self):
         a, b, c = self.three()
+        scanned = json.dumps(scan(at(11), at(12))[0])
         for rows in ([dict(seen(at(11, 40)), receipt="late")], ['{"at":1,"at":2}'], ["not JSON"],
-                     [dict(QUESTION, start=at(11), end=at(12))], [seen("2026-03-19T11:40:00")]):
+                     [dict(QUESTION, start=at(11), end=at(12))], [seen("2026-03-19T11:40:00")],
+                     [scanned.replace("[2, 1]", "[NaN, 1]")], [scanned.replace('"complete"', "Infinity")],
+                     [scanned.replace('"pages": 2', '"pages": -Infinity')]):
             with self.subTest(rows=rows):
                 broken = self.write("broken", *rows)
                 answer = self.ask(a, b, c, broken)
@@ -639,16 +642,30 @@ class Reports(unittest.TestCase):
 
     def test_unreadable_ledger_gives_no_coverage(self):
         a, b, c = self.three()
-        alarm = self.write("alarm", seen(at(11, 40)), vault="person/jonas")
-        self.record(b)
+        alarm = self.write("alarm", seen(at(11, 40)))
+        self.review(self.record(c))
+        first_hour = dict(QUESTION, end=at(11))
+        self.assertEqual(self.ask(a, question=first_hour)["status"], "supported")
         note = self.root / "vaults" / TEAM / coverage.NOTE
-        note.write_text(note.read_text().replace('{"conditions"', '{conditions'))
-        self.sync()
-        answer = self.ask(a, b, c)
-        self.assertEqual(answer["status"], "unknown")
-        self.assertEqual(answer["covered"], [])
-        self.assertEqual({r["reason"] for r in answer["reports"]}, {"withdrawals could not be checked"})
-        self.assertEqual(self.ask(a, b, c, alarm)["status"], "contradicted")
+        text = note.read_text()
+        # Neither broken line is about report a. A ledger that cannot be decoded
+        # whole still cannot say that nothing was withdrawn.
+        for old, new in (('[experiment-v1] {"conditions"', "[experiment-v1] {conditions"),
+                         ('experiment-review-v1 {"line_id"', "experiment-review-v1 {line_id")):
+            with self.subTest(line=new):
+                self.assertEqual(text.count(old), 1)
+                note.write_text(text.replace(old, new))
+                self.sync()
+                answer = self.ask(a, question=first_hour)
+                self.assertEqual((answer["status"], answer["covered"]), ("unknown", []))
+                answer = self.ask(a, b, c)
+                self.assertEqual(answer["covered"], [])
+                self.assertEqual({r["reason"] for r in answer["reports"]},
+                                 {"withdrawals could not be checked"})
+                # What a report of that vault saw still stands.
+                answer = self.ask(a, b, c, alarm)
+                self.assertEqual(answer["status"], "contradicted")
+                self.assertEqual(answer["conflicts"][0]["inside"], [])
 
     def test_usage_notes(self):
         # Replay the commands of COVERAGE.md in order and hold its words to the answers.

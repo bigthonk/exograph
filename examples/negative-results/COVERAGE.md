@@ -154,9 +154,9 @@ measurement, its assessment, its pinned revision and the review line IDs.
 - It reads withdrawals only from `experiments/negative-results.md` in the
   vault that holds the report. A report nobody recorded there cannot be
   withdrawn. Remove it from the list and say so in the decision.
-- Each report and each ledger line is a separate read. Avoid concurrent
-  edits, sync after importing evidence and run the command again before
-  relying on an earlier answer.
+- Each report is one read. The ledger and the revisions of the sources it
+  cites are further reads. Avoid concurrent edits, sync after importing
+  evidence and run the command again before relying on an earlier answer.
 - Use a trusted local machine and keep the output within the readers'
   permissions. The answer names the listed sources. For a source this
   identity cannot read it gives no checksum, window or line.

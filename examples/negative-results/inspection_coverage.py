@@ -9,7 +9,8 @@ import shutil
 import sys
 
 from absence import classify, label, report, timestamp
-from results import NOTE, PREMISES, SOURCE, Session, Stop, current_run, decode, lookup, unique
+from results import (NOTE, PREMISES, SOURCE, Session, Stop, corrections_by_run, current_run,
+                     decode, lookup, unique)
 
 QUESTION = ("population", "finding", "method", "start", "end")
 
@@ -17,6 +18,13 @@ QUESTION = ("population", "finding", "method", "start", "end")
 def seconds(start, end):
     stamp = "%Y-%m-%dT%H:%M:%SZ"
     return int((datetime.strptime(end, stamp) - datetime.strptime(start, stamp)).total_seconds())
+
+
+def strict(line):
+    """Standard JSON only. Python would also take NaN and Infinity."""
+    def constant(name):
+        raise ValueError(name)
+    return json.loads(line, object_pairs_hook=unique, parse_constant=constant)
 
 
 def judge(row, question):
@@ -56,7 +64,7 @@ def inspect(session, vault, note, question):
         if not line.strip():
             continue
         try:
-            kind, detail = judge(json.loads(line, object_pairs_hook=unique), question)
+            kind, detail = judge(strict(line), question)
         except (ValueError, RecursionError, Stop):
             kind, detail = "invalid", None
         if kind is None:
@@ -102,6 +110,8 @@ def measurements(session, vault, paths):
         return {}
     if note["path"] != NOTE:
         raise Stop("The result note resolved to a different path.")
+    # Every review must decode, also one of a measurement that cites none of these reports.
+    corrections_by_run(note["lines"])
     cited, seen = {}, set()
     for line in note["lines"]:
         if not current_run(line):
