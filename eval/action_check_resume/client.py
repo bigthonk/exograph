@@ -1,0 +1,772 @@
+"""Standalone stdio consumer for the #1254 action_check companion across suspension.
+
+Saves only the original intended action and handoff references before suspension,
+never credentials or an earlier proceed reply. After resumption, starts a fresh
+action_check stdio companion immediately before attempting a disposable local
+submission, and requires separate existing authorization to submit.
+"""
+
+import argparse
+from datetime import date
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import select
+import stat
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_COMPANION = HERE.parents[1] / "examples/action-check/server.py"
+
+STATE_VERSION = 1
+MAX_REFS = 8
+MAX_INPUT = 32 * 1024
+MAX_FRAME = 2 * MAX_INPUT
+COMPANION_TIMEOUT = 15.0
+SUBMIT_TIMEOUT = 5.0
+DEFAULT_AUTH_ENV = "EXOGRAPH_ACTION_AUTH"
+
+PROTOCOL = "2025-06-18"
+INIT_PARAMS = {
+    "protocolVersion": PROTOCOL,
+    "capabilities": {},
+    "clientInfo": {"name": "action-check-resume", "version": "1"},
+}
+
+EXOGRAPH_TOKEN_RE = re.compile(r"exg_[0-9a-f]{12}_[0-9a-f]{64}")
+AUTH_TOKEN_RE = re.compile(r"auth_[0-9a-f]{32}")
+CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+DATE_RE = re.compile(r"^[0-9]{4}(?:-[0-9]{2}){0,2}$")
+SERVER_URL_RE = re.compile(r"^https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?/mcp$")
+
+CACHED_OUTPUT_KEYS = frozenset({
+    "status", "revisions", "changes", "cached_check", "earlier_check",
+    "previous_check", "proceed", "check", "result",
+})
+
+EXIT_CODES = {"permitted": 0, "negative": 1, "missing_data": 2}
+
+
+class StateError(Exception):
+    """Error validating or loading persisted state."""
+
+    def __init__(self, reason, category):
+        super().__init__(reason)
+        self.reason = reason
+        self.category = category
+
+
+class CompanionError(Exception):
+    """Protocol, timeout, or verification error talking to the stdio companion."""
+
+
+def unique_pairs(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate key")
+    return obj
+
+
+def reject_constant(_value):
+    raise ValueError("invalid JSON constant")
+
+
+def parse_json_strict(raw):
+    return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+
+
+def contains_secret(text, *extra_secrets):
+    if EXOGRAPH_TOKEN_RE.search(text) or AUTH_TOKEN_RE.search(text):
+        return True
+    return any(secret and secret in text for secret in extra_secrets)
+
+
+def require(condition, message="invalid input"):
+    if not condition:
+        raise ValueError(message)
+
+
+def validate_date(value):
+    require(isinstance(value, str) and DATE_RE.fullmatch(value), "invalid date")
+    date.fromisoformat(value + "-01" * (2 - value.count("-")))
+
+
+def validate_server_url(server):
+    require(isinstance(server, str) and SERVER_URL_RE.fullmatch(server), "invalid server URL")
+    parsed = urlsplit(server)
+    if parsed.scheme == "http":
+        address = ipaddress.ip_address(parsed.hostname)
+        require(address.is_loopback and parsed.port is not None, "cleartext requires loopback with port")
+
+
+def validate_submit_url(url):
+    require(isinstance(url, str) and url, "missing submit URL")
+    parsed = urlsplit(url)
+    require(
+        parsed.scheme == "http"
+        and parsed.username is None
+        and parsed.password is None
+        and not parsed.query
+        and not parsed.fragment
+        and parsed.hostname is not None
+        and parsed.port is not None
+        and 1 <= parsed.port <= 65535
+        and parsed.path.startswith("/"),
+        "submit URL must be a literal loopback HTTP endpoint with explicit port",
+    )
+    address = ipaddress.ip_address(parsed.hostname)
+    require(address.is_loopback, "submit URL must target a literal loopback IP")
+    return str(address), parsed.port, parsed.path
+
+
+def validate_ref(ref, expected_vault):
+    require(isinstance(ref, dict), "reference must be an object")
+    vault = ref.get("vault")
+    note = ref.get("note")
+    checksum = ref.get("checksum")
+    require(isinstance(vault, str) and vault == expected_vault, "vault mismatch")
+    require(isinstance(checksum, str) and CHECKSUM_RE.fullmatch(checksum), "invalid checksum")
+    require(
+        isinstance(note, str) and note.endswith(".md") and "\\" not in note and "\0" not in note,
+        "invalid note path",
+    )
+    require(all(part and not part.startswith(".") for part in note.split("/")[:-1]), "invalid note folder")
+    if note.startswith("sources/"):
+        require(set(ref) == {"vault", "note", "checksum"}, "source ref has unexpected fields")
+    else:
+        require(set(ref) == {"vault", "note", "checksum", "lines", "line_id"}, "observation ref fields")
+        lines = ref["lines"]
+        require(isinstance(lines, list) and len(lines) == 2, "lines must be a pair")
+        first, last = lines
+        require(type(first) is int and type(last) is int and 0 < first == last, "lines must be single line")
+        require(isinstance(ref["line_id"], str) and LINE_ID_RE.fullmatch(ref["line_id"]), "invalid line_id")
+
+
+def validate_handoff(handoff, *, expected_action, expected_server, expected_vault):
+    require(isinstance(handoff, dict), "handoff must be an object")
+    require(set(handoff) <= {"server", "organisation", "scope", "evidence", "expires"}, "unexpected handoff keys")
+    require({"server", "organisation", "scope", "evidence"} <= set(handoff), "missing handoff keys")
+    require(isinstance(expected_action, str) and expected_action.strip(), "invalid action")
+    require(isinstance(expected_vault, str) and expected_vault.strip(), "invalid vault")
+    validate_server_url(expected_server)
+    require(handoff["server"] == expected_server, "server mismatch")
+    require(isinstance(handoff["organisation"], str) and handoff["organisation"].strip(), "invalid organisation")
+    require(handoff["scope"] == expected_action, "scope mismatch")
+    if "expires" in handoff:
+        validate_date(handoff["expires"])
+    refs = handoff["evidence"]
+    require(isinstance(refs, list) and 1 <= len(refs) <= MAX_REFS, "invalid evidence count")
+    for ref in refs:
+        validate_ref(ref, expected_vault)
+    require(any("line_id" in ref for ref in refs), "handoff needs at least one observation")
+    revisions = {}
+    for ref in refs:
+        require(revisions.setdefault(ref["note"], ref["checksum"]) == ref["checksum"], "conflicting note checksums")
+    encoded = json.dumps(handoff)
+    require(len(encoded.encode("utf-8")) <= MAX_INPUT, "handoff exceeds size limit")
+    require(not contains_secret(encoded), "handoff contains secret")
+
+
+def save_state(path, *, action, handoff, expected_server, expected_vault):
+    """Persist only the original intended action and handoff references (0o600, no overwrite)."""
+    validate_handoff(
+        handoff,
+        expected_action=action,
+        expected_server=expected_server,
+        expected_vault=expected_vault,
+    )
+    payload = {"version": STATE_VERSION, "action": action, "handoff": handoff}
+    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    require(len(encoded) <= MAX_INPUT, "state exceeds size limit")
+    require(not contains_secret(encoded.decode("utf-8")), "state contains secret")
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(os.fspath(path), flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        view = memoryview(encoded)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(os.fspath(path))
+        except OSError:
+            pass
+        raise
+    else:
+        os.close(fd)
+    return payload
+
+
+def load_state(path, *, expected_action, expected_server, expected_vault):
+    """Load persisted state, explicitly rejecting stale cached action_check output."""
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(os.fspath(path), flags)
+    except OSError as exc:
+        raise StateError("missing_state", "missing_data") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise StateError("invalid_state", "missing_data")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, MAX_INPUT + 1 - total)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > MAX_INPUT:
+                raise StateError("invalid_state", "missing_data")
+    except OSError as exc:
+        raise StateError("missing_state", "missing_data") from exc
+    finally:
+        os.close(fd)
+
+    raw_bytes = b"".join(chunks)
+    try:
+        text = raw_bytes.decode("utf-8")
+        obj = parse_json_strict(text)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise StateError("invalid_state", "missing_data") from exc
+
+    if not isinstance(obj, dict):
+        raise StateError("invalid_state", "missing_data")
+
+    # Explicitly reject stale cached proceed output or augmented checkpoints.
+    if CACHED_OUTPUT_KEYS & set(obj):
+        raise StateError("stale_cached_output", "negative")
+    handoff_raw = obj.get("handoff")
+    if isinstance(handoff_raw, dict) and (CACHED_OUTPUT_KEYS & set(handoff_raw)):
+        raise StateError("stale_cached_output", "negative")
+
+    try:
+        require(set(obj) == {"version", "action", "handoff"}, "unexpected state keys")
+        require(type(obj["version"]) is int and obj["version"] == STATE_VERSION, "unsupported version")
+        require(obj["action"] == expected_action, "action mismatch")
+        validate_handoff(
+            obj["handoff"],
+            expected_action=expected_action,
+            expected_server=expected_server,
+            expected_vault=expected_vault,
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        raise StateError("invalid_state", "missing_data") from exc
+
+    return obj
+
+
+class StdioCompanion:
+    """Bounded MCP stdio client for examples/action-check/server.py."""
+
+    def __init__(self, *, companion, server, expect, vault, scope, token,
+                 ssl_cert_file=None, timeout=COMPANION_TIMEOUT):
+        self.companion = Path(companion).resolve()
+        self.server = server
+        self.expect = expect
+        self.vault = vault
+        self.scope = scope
+        self.token = token
+        self.ssl_cert_file = ssl_cert_file
+        self.timeout = timeout
+        self.proc = None
+        self.pending = b""
+        self.next_id = 0
+
+    def _env(self):
+        # Preserve access boundaries: pass only what the read-only companion needs.
+        # Never forward submission authorization secrets to the companion process.
+        env = {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "HOME": os.environ.get("HOME", ""),
+            "EXOGRAPH_TOKEN": self.token,
+        }
+        if self.ssl_cert_file:
+            env["SSL_CERT_FILE"] = self.ssl_cert_file
+        return env
+
+    def _start(self):
+        if not self.companion.is_file():
+            raise CompanionError("companion script missing")
+        cmd = [
+            sys.executable, str(self.companion),
+            "--server", self.server,
+            "--expect", self.expect,
+            "--vault", self.vault,
+            "--scope", self.scope,
+        ]
+        try:
+            self.proc = subprocess.Popen(
+                cmd,
+                env=self._env(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as exc:
+            raise CompanionError("failed to launch companion") from exc
+
+    def _read_line(self, deadline):
+        fd = self.proc.stdout.fileno()
+        while b"\n" not in self.pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CompanionError("companion timed out")
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                raise CompanionError("companion timed out")
+            chunk = os.read(fd, MAX_FRAME + 1 - len(self.pending))
+            if not chunk:
+                raise CompanionError("companion closed stdout early")
+            self.pending += chunk
+            if len(self.pending.split(b"\n", 1)[0]) > MAX_FRAME:
+                raise CompanionError("oversize companion frame")
+        line, self.pending = self.pending.split(b"\n", 1)
+        if len(line) > MAX_FRAME:
+            raise CompanionError("oversize companion frame")
+        return line
+
+    def _send(self, message, deadline):
+        if time.monotonic() >= deadline:
+            raise CompanionError("companion timed out")
+        data = json.dumps(message, separators=(",", ":")).encode("utf-8") + b"\n"
+        try:
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+        except OSError as exc:
+            raise CompanionError("failed writing to companion") from exc
+
+    def _request(self, method, params, deadline):
+        self.next_id += 1
+        req_id = str(self.next_id)
+        msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            msg["params"] = params
+        self._send(msg, deadline)
+        raw = self._read_line(deadline)
+        try:
+            text = raw.decode("utf-8")
+            if contains_secret(text, self.token):
+                raise CompanionError("companion output leaked secret")
+            reply = parse_json_strict(text)
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise CompanionError("malformed companion reply") from exc
+        if (not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0"
+                or reply.get("id") != req_id or "error" in reply
+                or not isinstance(reply.get("result"), dict)):
+            raise CompanionError("invalid JSON-RPC result")
+        return reply["result"]
+
+    def _close(self, deadline):
+        if self.proc is None:
+            return
+        try:
+            if self.proc.stdin and not self.proc.stdin.closed:
+                self.proc.stdin.close()
+            remaining = max(0.1, deadline - time.monotonic())
+            err = b""
+            try:
+                self.proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=5)
+                raise CompanionError("companion did not exit cleanly")
+            if self.proc.stderr:
+                err = self.proc.stderr.read(1024)
+            trailing = self.pending
+            if not trailing and self.proc.stdout:
+                trailing = self.proc.stdout.read(1024)
+            if self.proc.returncode != 0 or err or trailing:
+                raise CompanionError("companion exited abnormally")
+        finally:
+            if self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait()
+            for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+                if stream and not stream.closed:
+                    stream.close()
+            self.proc = None
+
+    def check(self, *, action, handoff):
+        """Run one fresh action_check call in a dedicated companion process."""
+        deadline = time.monotonic() + self.timeout
+        self._start()
+        try:
+            init = self._request("initialize", INIT_PARAMS, deadline)
+            if (init.get("protocolVersion") != PROTOCOL
+                    or not isinstance(init.get("capabilities", {}).get("tools"), dict)):
+                raise CompanionError("unexpected initialize response")
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"}, deadline)
+
+            listed = self._request("tools/list", {}, deadline)
+            tools = listed.get("tools")
+            if (not isinstance(tools, list) or len(tools) != 1
+                    or not isinstance(tools[0], dict)
+                    or tools[0].get("name") != "action_check"
+                    or tools[0].get("annotations", {}).get("readOnlyHint") is not True):
+                raise CompanionError("unexpected companion tools/list")
+
+            result = self._request(
+                "tools/call",
+                {"name": "action_check", "arguments": {"action": action, "handoff": handoff}},
+                deadline,
+            )
+            if result.get("isError"):
+                raise CompanionError("companion returned isError")
+            content = result.get("content")
+            structured = result.get("structuredContent")
+            if (not isinstance(structured, dict) or not isinstance(content, list)
+                    or len(content) != 1 or not isinstance(content[0], dict)
+                    or content[0].get("type") != "text"
+                    or not isinstance(content[0].get("text"), str)):
+                raise CompanionError("invalid tool content shape")
+            try:
+                parsed_text = parse_json_strict(content[0]["text"])
+            except (ValueError, RecursionError) as exc:
+                raise CompanionError("invalid tool text JSON") from exc
+            if parsed_text != structured:
+                raise CompanionError("tool text and structuredContent disagree")
+            validated = validate_companion_answer(structured, action=action, handoff=handoff)
+            self._close(deadline)
+            return validated
+        except BaseException:
+            if self.proc is not None:
+                if self.proc.poll() is None:
+                    self.proc.kill()
+                    self.proc.wait()
+                for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+                    if stream and not stream.closed:
+                        stream.close()
+                self.proc = None
+            raise
+
+
+def validate_companion_answer(answer, *, action, handoff):
+    status = answer.get("status")
+    if status == "unavailable":
+        if answer.get("changes") != []:
+            raise CompanionError("malformed unavailable answer")
+        return {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
+    if status == "proceed":
+        if (set(answer) != {"status", "action", "changes", "revisions"}
+                or answer["action"] != action
+                or answer["changes"] != []
+                or answer["revisions"] != handoff["evidence"]):
+            raise CompanionError("proceed answer did not match intended action and references")
+        return answer
+    if status == "review":
+        changes = answer.get("changes")
+        revisions = answer.get("revisions")
+        if (set(answer) != {"status", "action", "changes", "revisions"}
+                or answer["action"] != action
+                or not isinstance(changes, list) or not changes
+                or not isinstance(revisions, list) or len(revisions) != len(handoff["evidence"])):
+            raise CompanionError("malformed review answer")
+        return answer
+    raise CompanionError("unknown action_check status")
+
+
+def submit_action(submit_url, *, auth_token, action, revisions, timeout=SUBMIT_TIMEOUT):
+    """Submit to a disposable local loopback target using separate existing authorization."""
+    try:
+        host, port, path = validate_submit_url(submit_url)
+    except ValueError:
+        return "missing_data", "invalid_submit_url", None
+    if (not isinstance(auth_token, str)
+            or not re.fullmatch(r"[\x21-\x7e]+", auth_token)
+            or EXOGRAPH_TOKEN_RE.search(auth_token)):
+        return "negative", "invalid_authority", None
+    payload = json.dumps({"action": action, "revisions": revisions}, separators=(",", ":")).encode("utf-8")
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {auth_token}",
+            "Connection": "close",
+        }
+        conn.request("POST", path, body=payload, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read(MAX_FRAME + 1)
+    except (OSError, http.client.HTTPException):
+        return "missing_data", "submission_unavailable", None
+    finally:
+        conn.close()
+
+    if resp.status in (401, 403):
+        return "negative", "authority_refused", None
+    if resp.status != 200 or len(body) > MAX_FRAME:
+        return "missing_data", "submission_unavailable", None
+    try:
+        text = body.decode("utf-8")
+        if contains_secret(text, auth_token):
+            return "missing_data", "submission_unavailable", None
+        parsed = parse_json_strict(text)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return "missing_data", "submission_unavailable", None
+
+    if (isinstance(parsed, dict)
+            and parsed.get("accepted") is True
+            and parsed.get("action") == action
+            and isinstance(parsed.get("receipt"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", parsed["receipt"])):
+        return "permitted", "submitted", parsed["receipt"]
+    return "missing_data", "submission_unavailable", None
+
+
+def resume_and_submit(*, state_path, server, expect, vault, action, companion,
+                      submit_url, exograph_token, action_auth,
+                      ssl_cert_file=None, timeout=COMPANION_TIMEOUT):
+    """Load persisted state, run fresh action_check, and submit only with separate authority."""
+    try:
+        validate_submit_url(submit_url)
+    except ValueError:
+        return {
+            "decision": "stop",
+            "category": "missing_data",
+            "check_status": "not_run",
+            "reason": "invalid_submit_url",
+            "action": action,
+        }
+    try:
+        state = load_state(
+            state_path,
+            expected_action=action,
+            expected_server=server,
+            expected_vault=vault,
+        )
+    except StateError as exc:
+        return {
+            "decision": "stop",
+            "category": exc.category,
+            "check_status": "not_run",
+            "reason": exc.reason,
+            "action": action,
+        }
+
+    handoff = state["handoff"]
+    client = StdioCompanion(
+        companion=companion,
+        server=server,
+        expect=expect,
+        vault=vault,
+        scope=action,
+        token=exograph_token,
+        ssl_cert_file=ssl_cert_file,
+        timeout=timeout,
+    )
+    try:
+        answer = client.check(action=action, handoff=handoff)
+    except CompanionError:
+        return {
+            "decision": "stop",
+            "category": "missing_data",
+            "check_status": "unavailable",
+            "reason": "companion_error",
+            "action": action,
+        }
+
+    if answer["status"] == "review":
+        return {
+            "decision": "stop",
+            "category": "negative",
+            "check_status": "review",
+            "reason": "review",
+            "action": action,
+            "changes": answer["changes"],
+            "revisions": answer["revisions"],
+        }
+
+    if answer["status"] != "proceed":
+        return {
+            "decision": "stop",
+            "category": "missing_data",
+            "check_status": "unavailable",
+            "reason": "unavailable",
+            "action": action,
+        }
+
+    # Proceed confirms only the supplied evidence. Submission requires separate existing authority.
+    if not action_auth or not isinstance(action_auth, str) or not action_auth.strip():
+        return {
+            "decision": "stop",
+            "category": "negative",
+            "check_status": "proceed",
+            "reason": "missing_authority",
+            "action": action,
+            "revisions": answer["revisions"],
+        }
+    if not re.fullmatch(r"[\x21-\x7e]+", action_auth) or EXOGRAPH_TOKEN_RE.search(action_auth):
+        return {
+            "decision": "stop",
+            "category": "negative",
+            "check_status": "proceed",
+            "reason": "invalid_authority",
+            "action": action,
+            "revisions": answer["revisions"],
+        }
+
+    category, reason, receipt = submit_action(
+        submit_url,
+        auth_token=action_auth,
+        action=action,
+        revisions=answer["revisions"],
+    )
+    if category == "permitted":
+        return {
+            "decision": "submitted",
+            "category": "permitted",
+            "check_status": "proceed",
+            "reason": "submitted",
+            "action": action,
+            "revisions": answer["revisions"],
+            "receipt": receipt,
+        }
+    return {
+        "decision": "stop",
+        "category": category,
+        "check_status": "proceed",
+        "reason": reason,
+        "action": action,
+        "revisions": answer["revisions"],
+    }
+
+
+def cmd_save(args):
+    raw = sys.stdin.buffer.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        print(json.dumps({"saved": False, "category": "missing_data", "reason": "invalid_handoff"}))
+        return EXIT_CODES["missing_data"]
+    try:
+        handoff = parse_json_strict(raw.decode("utf-8"))
+        validate_handoff(
+            handoff,
+            expected_action=args.action,
+            expected_server=args.server,
+            expected_vault=args.vault,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        print(json.dumps({"saved": False, "category": "missing_data", "reason": "invalid_handoff"}))
+        return EXIT_CODES["missing_data"]
+
+    check_reply = None
+    if args.check_before_suspend:
+        client = StdioCompanion(
+            companion=args.companion,
+            server=args.server,
+            expect=args.expect,
+            vault=args.vault,
+            scope=args.action,
+            token=os.environ.get("EXOGRAPH_TOKEN", ""),
+            ssl_cert_file=os.environ.get("SSL_CERT_FILE"),
+        )
+        try:
+            check_reply = client.check(action=args.action, handoff=handoff)
+        except CompanionError:
+            print(json.dumps({
+                "saved": False,
+                "category": "missing_data",
+                "check_status": "unavailable",
+                "reason": "companion_error",
+            }))
+            return EXIT_CODES["missing_data"]
+        if check_reply["status"] == "review":
+            print(json.dumps({
+                "saved": False,
+                "category": "negative",
+                "check_status": "review",
+                "reason": "review",
+                "changes": check_reply["changes"],
+            }))
+            return EXIT_CODES["negative"]
+        if check_reply["status"] != "proceed":
+            print(json.dumps({
+                "saved": False,
+                "category": "missing_data",
+                "check_status": "unavailable",
+                "reason": "unavailable",
+            }))
+            return EXIT_CODES["missing_data"]
+
+    try:
+        save_state(
+            args.state,
+            action=args.action,
+            handoff=handoff,
+            expected_server=args.server,
+            expected_vault=args.vault,
+        )
+    except (OSError, ValueError):
+        print(json.dumps({"saved": False, "category": "missing_data", "reason": "save_failed"}))
+        return EXIT_CODES["missing_data"]
+
+    report = {"saved": True, "category": "permitted", "action": args.action}
+    if check_reply is not None:
+        report["initial_check"] = check_reply
+    print(json.dumps(report))
+    return EXIT_CODES["permitted"]
+
+
+def cmd_resume(args):
+    report = resume_and_submit(
+        state_path=args.state,
+        server=args.server,
+        expect=args.expect,
+        vault=args.vault,
+        action=args.action,
+        companion=args.companion,
+        submit_url=args.submit_url,
+        exograph_token=os.environ.get("EXOGRAPH_TOKEN", ""),
+        action_auth=os.environ.get(args.auth_env, ""),
+        ssl_cert_file=os.environ.get("SSL_CERT_FILE"),
+    )
+    print(json.dumps(report))
+    return EXIT_CODES[report["category"]]
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    for name in ("save", "resume"):
+        p = sub.add_parser(name, allow_abbrev=False)
+        p.add_argument("--state", required=True, help="path for persisted original action and handoff")
+        p.add_argument("--server", required=True, help="trusted Exograph MCP URL")
+        p.add_argument("--expect", required=True, help="expected receiver credential chain")
+        p.add_argument("--vault", required=True, help="expected vault")
+        p.add_argument("--action", required=True, help="intended action / scope")
+        p.add_argument("--companion", default=str(DEFAULT_COMPANION),
+                       help="trusted path to examples/action-check/server.py")
+        if name == "save":
+            p.add_argument("--check-before-suspend", action="store_true",
+                           help="run an initial live action_check before persisting (result is not saved)")
+        else:
+            p.add_argument("--submit-url", required=True,
+                           help="loopback HTTP URL for the disposable local submission target")
+            p.add_argument("--auth-env", default=DEFAULT_AUTH_ENV,
+                           help="environment variable holding separate existing action authorization")
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.command == "save":
+        return cmd_save(args)
+    return cmd_resume(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
