@@ -55,6 +55,18 @@ interface StoredRecord {
   r: string;
 }
 
+/**
+ * A removal that failed and waits for a retry. It is for one saved record, and
+ * for no record saved later at the same revision. `saved` is that record's
+ * exact stored value, set the first time this page can read the key: when the
+ * removal is asked, or at its first sight of storage after that. Until then
+ * the removal is for what was stored when it was asked, so it lapses as soon
+ * as another page writes the key.
+ */
+interface Removal extends StoredRecord {
+  saved?: string;
+}
+
 const encoder = new TextEncoder();
 
 function utf8Bytes(text: string): number {
@@ -176,11 +188,11 @@ function parseRecord(raw: string | null): StoredRecord | null {
 // A failed mark is local to this page. Keep failed removals separately so a
 // new mark cannot displace a pending clear, even at the dependent limit.
 const marks = new Map<string, StoredRecord>();
-const removals = new Map<string, StoredRecord>();
+const removals = new Map<string, Removal>();
 // Failed removals of checks known only as temporary marks. While reads fail,
 // the same revision may also be saved, so these are retried too. They have a
 // list of their own so that they cannot displace a retry for a saved check.
-const overlaps = new Map<string, StoredRecord>();
+const overlaps = new Map<string, Removal>();
 const pendingRemovals = [removals, overlaps] as const;
 const listeners = new Set<() => void>();
 
@@ -189,16 +201,25 @@ function emit(): void {
 }
 
 function subscribe(listener: () => void): () => void {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key.startsWith(STORAGE_PREFIX)) listener();
-  };
   listeners.add(listener);
-  window.addEventListener('storage', onStorage);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
   };
 }
+
+// Another page wrote `key`, or emptied storage (`null`). What is stored there
+// now was saved after every removal waiting here, also at the same revision,
+// so those removals lapse and the mark stays. This runs whether or not a view
+// is open, and before any view reads storage again.
+window.addEventListener('storage', (event: StorageEvent) => {
+  const { key } = event;
+  if (key !== null && !key.startsWith(STORAGE_PREFIX)) return;
+  for (const pending of pendingRemovals) {
+    if (key === null) pending.clear();
+    else pending.delete(key);
+  }
+  emit();
+});
 
 interface Entry {
   key: string;
@@ -278,25 +299,43 @@ function saveMark(key: string, record: StoredRecord) {
 function readProgress(caller: string, correction: string) {
   const prefix = dependentStorageKey(caller, correction, '');
   const items = new Map<string, string>();
+  const stored = new Map<string, string>();
   let kept = true;
+  let complete = false;
   try {
     const storage = window.localStorage;
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
       if (!key?.startsWith(prefix)) continue;
       const depKey = key.slice(prefix.length);
-      const record = parseRecord(storage.getItem(key));
-      if (record && isValidDependentKey(depKey)) items.set(depKey, record.r);
-      else kept = false;
+      const raw = storage.getItem(key);
+      const record = parseRecord(raw);
+      if (record && raw !== null && isValidDependentKey(depKey)) {
+        items.set(depKey, record.r);
+        stored.set(depKey, raw);
+      } else kept = false;
     }
+    complete = true;
   } catch {
     kept = false;
   }
   for (const pending of pendingRemovals) {
-    for (const [key, expected] of pending) {
+    for (const [key, removal] of pending) {
       if (!key.startsWith(prefix)) continue;
       const depKey = key.slice(prefix.length);
-      if (items.get(depKey) === expected.r) items.delete(depKey);
+      const raw = stored.get(depKey);
+      const sameRevision = raw !== undefined && items.get(depKey) === removal.r;
+      if (removal.saved === undefined && complete) {
+        // The first sight of storage since the removal was asked: it is for the
+        // value found now. With no check of its revision there, it is for none.
+        if (!sameRevision) {
+          pending.delete(key);
+          continue;
+        }
+        removal.saved = raw;
+      }
+      // Hide the one saved record only. Until it is known, the revision decides.
+      if (removal.saved === undefined ? sameRevision : raw === removal.saved) items.delete(depKey);
       kept = false;
     }
   }
@@ -312,32 +351,40 @@ export function readInspected(caller: string, correction: string): InspectedMap 
   return readProgress(caller, correction).inspected;
 }
 
-// Remove the saved check only at the expected revision. A failure is kept in
-// `pending` for a retry, or in `removals` once the check is known to be saved.
-function removeMatching(key: string, expected: StoredRecord, pending = removals) {
+// Remove the one saved record the removal is for: the value it is tied to, or,
+// if this is the first sight of storage since it was asked, the check of its
+// revision. A record saved again later differs from that value, and stays. A
+// failure is kept in `pending` for a retry, or in `removals` once the check is
+// known to be saved.
+function removeMatching(key: string, removal: Removal, pending = removals) {
   let retry = pending;
   try {
     const storage = window.localStorage;
-    if (parseRecord(storage.getItem(key))?.r === expected.r) {
+    const raw = storage.getItem(key);
+    if (
+      raw !== null &&
+      (removal.saved === undefined ? parseRecord(raw)?.r === removal.r : raw === removal.saved)
+    ) {
+      removal.saved = raw;
       retry = removals;
       storage.removeItem(key);
     }
     for (const list of pendingRemovals) list.delete(key);
   } catch {
     // A retry that fails again is already listed.
-    if (retry.get(key) !== expected) remember(retry, key, expected);
+    if (retry.get(key) !== removal) remember(retry, key, removal);
   }
 }
 
 // A temporary check may also be saved at the same revision: while reads fail
 // nobody can tell, so its removal is retried as well, in its own bounded list.
-function forgetMark(key: string, expected: StoredRecord) {
+function forgetMark(key: string, expected: Removal) {
   const temporary = marks.delete(key);
   removeMatching(key, expected, temporary ? overlaps : removals);
 }
 
-// Retry only removals for this caller and correction. A newer inspection
-// at another revision must survive recovery in a stale tab.
+// Retry only removals for this caller and correction. A newer inspection,
+// at another revision or at the same one, must survive recovery in a stale tab.
 function retryRemovals(caller: string, correction: string) {
   const prefix = dependentStorageKey(caller, correction, '');
   for (const pending of pendingRemovals) {

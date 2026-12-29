@@ -1024,6 +1024,75 @@ it.each(['Mark unresolved: seats.md, line 111111111111', 'Clear progress'])(
   },
 );
 
+it.each(
+  ['Mark unresolved: seats.md, line 111111111111', 'Clear progress'].flatMap((undo) => [
+    [undo, 'empty storage'],
+    [undo, 'a saved check'],
+  ]),
+)(
+  'keeps a check that a second page saves at the same revision after "%s" while storage is blocked, starting with %s',
+  async (undo, start) => {
+    const both: LinksResult = { more: false, edges: [citation, mention] };
+    const markSeats = { name: 'Mark inspected: seats.md, line 111111111111' };
+    const markTickets = { name: 'Mark inspected: tickets.md, line 222222222222' };
+    const saved = () =>
+      Object.keys(window.localStorage).filter((key) => key.startsWith(STORAGE_PREFIX));
+
+    // What a page saves for seats.md, taken from a real save. For a start with empty
+    // storage it is undone again.
+    const seeded = openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    await seeded.user.click(screen.getByRole('button', markSeats));
+    const [key = ''] = saved();
+    const record = JSON.parse(window.localStorage.getItem(key) ?? '') as { t: number };
+    if (start === 'empty storage')
+      await seeded.user.click(
+        screen.getByRole('button', { name: 'Mark unresolved: seats.md, line 111111111111' }),
+      );
+    seeded.unmount();
+    resetImpactProgress();
+    expect(saved()).toHaveLength(start === 'empty storage' ? 0 : 1);
+
+    // Reopened with reads and writes blocked: seats.md is marked and the mark is undone.
+    const blocked = (['getItem', 'setItem', 'removeItem'] as const).map((method) =>
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new DOMException('blocked', 'SecurityError');
+      }),
+    );
+    const first = openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    await first.user.click(screen.getByRole('button', markSeats));
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    await first.user.click(screen.getByRole('button', { name: undo }));
+    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    for (const spy of blocked) spy.mockRestore();
+
+    // A second page saves seats.md at the same revision and is closed. It shows here.
+    const newValue = JSON.stringify({ ...record, t: record.t + 1 });
+    window.localStorage.setItem(key, newValue);
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', { key, newValue, storageArea: window.localStorage }),
+      );
+    });
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+
+    // The next edit on the first page marks tickets.md: the check of seats.md stays.
+    await first.user.click(screen.getByRole('button', markTickets));
+    expect(screen.getByText(/2 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(saved()).toHaveLength(2);
+    expect(window.localStorage.getItem(key)).toBe(newValue);
+    first.unmount();
+    resetImpactProgress();
+
+    // Restart.
+    openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    expect(screen.getByText(/2 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
+  },
+);
+
 it('does not claim a negative result when the source note was shortened', async () => {
   // Save a check first, then reopen with an empty links page and a truncated source note.
   const seeded = openReview({ more: false, edges: [citation] });

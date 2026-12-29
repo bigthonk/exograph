@@ -60,11 +60,14 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
   dependents per correction, and a 256 KiB total UTF-8 byte budget across keys and values,
   favoring recent checks). The browser applies these limits on successful writes. If
   storage is blocked, a warning appears. Unsaved marks last only for this page. Failed
-  removals are retried on the next edit of the same correction while the page is open,
-  provided the saved revision still matches. This includes undoing an unsaved mark
-  while storage cannot be read, since the same revision may already be saved. Unsaved
-  marks, failed removals and these possible removals each have the same limits, and
-  the newest are kept. Reloading drops unsaved changes. Concurrent edits to the same
-  dependent are not coordinated between tabs, so use one tab for that item.
+  removals are retried on the next edit of the same correction while the page is open.
+  A retry removes only the saved check it was meant for. A check that is saved again
+  later, in this tab or another, stays, also at the same revision. This includes
+  undoing an unsaved mark while storage cannot be read, since the same revision may
+  already be saved. Until the page can read storage again, it learns of a save in
+  another tab from the browser's storage event, and the removal is then dropped.
+  Unsaved marks, failed removals and these possible removals each have the same
+  limits, and the newest are kept. Reloading drops unsaved changes. Concurrent edits
+  to the same dependent are not coordinated between tabs, so use one tab for that item.
 - **Resuming long lists.** Server pagination cursors are not reused across restarts, so a multi-page review
   reloads from page one before advancing with **Load more links**.
