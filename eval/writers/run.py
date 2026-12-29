@@ -4,15 +4,17 @@
     python3 eval/writers/run.py [--binary target/release/exograph] [--notes 3]
                                 [--deadline 60] [--out report.json] [--keep DIR]
 
-Python standard library only. No model, no network, no key. In one new root:
+Python standard library only. No model, no network, no key. One new root and a temporary HOME:
 
 1. `--notes` races, each on a note of its own. Seven processes, each with its own server
    and identity, read the note, meet at a barrier and write on the one checksum. One must
    land and six must be told `stale_checksum`; the six then reread and reapply (`writer.py`).
 2. The same race with two of the writes made uncertain: one lands and its answer is lost,
-   one times out without landing. Each line must still be there once.
+   one times out without landing. Repeat on a fresh note with fresh processes.
 3. Seven writers at once on seven notes: nobody shares a checksum, so all land first time.
-4. All notes are read through a new server, and again after `index/` is deleted and rebuilt.
+4. Bob, a new participant, reads every note through a fresh server before and after the
+   index rebuild. Check both the executions cited in step 2 and the number of independent
+   measurements of the lost-reply write itself.
 5. The control: the writer whose answer was lost reads the note again for its checksum, but
    sends without looking whether its line is there. The checks must find that line twice,
    and nothing else wrong.
@@ -36,6 +38,8 @@ from multiprocessing import connection
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import checks  # noqa: E402
+import origins  # noqa: E402
+import recovery  # noqa: E402
 import writer  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -51,6 +55,7 @@ MEETINGS = 2        # of the writers at the barrier: before the first try, and a
 
 def config():
     text = 'schema = 2\norganisation = "example"\n\n[people.alice]\nteams = ["floor"]\n'
+    text += '\n[people.bob]\nteams = ["floor"]\n'
     return text + "".join('\n[agents.%s]\nkind = "ai"\nowner = "%s"\n' % (s, OWNER) for s in STATIONS)
 
 
@@ -69,6 +74,8 @@ def make_root(binary, root):
     with open(os.path.join(sources, "shift-log.md"), "w") as f:
         f.write("---\ntitle: %s\ntype: source\n---\n# %s\n\nm1 Alice: the shift starts.\n" % (SOURCE, SOURCE))
         f.writelines("m%d %s: my count is in.\n" % (i, s.capitalize()) for i, s in enumerate(STATIONS, 2))
+    origins.seed(root, sources)
+    shutil.copyfile(os.path.join(HERE, "reused.md"), os.path.join(sources, "reused.md"))
     sync(binary, root)
 
 
@@ -90,10 +97,10 @@ def workers(title):
             for i, s in enumerate(STATIONS, 2)]
 
 
-def client(binary, root, deadline, name):
-    """A client of the evaluation itself, as the owner. Its calls have the deadline too."""
+def client(binary, root, deadline, name, actor=OWNER):
+    """A client of the evaluation itself. Its calls have the deadline too."""
     return writer.Memory({"binary": binary, "root": root, "deadline": deadline,
-                          "caller": ["--as", OWNER], "client": name})
+                          "caller": ["--as", actor], "client": name})
 
 
 def open_note(binary, root, deadline, path, title):
@@ -210,13 +217,14 @@ class Evaluation:
         except Exception as e:
             return [(None, "the files could not be checked: %s: %s" % (type(e).__name__, e))]
 
-    def race(self, title, first_round, extras=None):
+    def race(self, title, first_round, extras=None, ws=None):
         """Seven on one note. `extras` maps a name to what is done to that writer. Returns
         (reports, problems)."""
         extras = extras or {}
         path = title.lower().replace(" ", "-") + ".md"
         start = open_note(self.binary, self.root, self.deadline, path, title)
-        ws = workers(title)
+        if ws is None:
+            ws = workers(title)
         reports = together(self.binary, self.root, [(w, path, extras.get(w["name"], {})) for w in ws], self.deadline)
         self.notes.append((path, [foreman(title)] + ws))
         return reports, self.judged(lambda vault: (
@@ -229,25 +237,26 @@ class Evaluation:
         self.part("race on %r" % title, problems, reports)
         self.parts[-1]["race"] = True
 
-    def part(self, name, problems, reports=None):
+    def part(self, name, problems, reports=None, **details):
         """Reports one part as soon as it is over."""
-        part = {"part": name, "problems": [t if n is None else "%s: %s" % (n, t) for n, t in problems]}
+        part = {"part": name, "problems": [t if n is None else "%s: %s" % (n, t) for n, t in problems], **details}
         if reports is not None:
             part.update(measure(reports), reports=reports)
         self.parts.append(part)
         show(part)
 
-    def uncertain(self):
+    def uncertain(self, title="Uncertain count"):
         """Two uncertain writes, one that landed and one that did not. The writer must have
         looked and not sent the first again, and sent the second again."""
-        reports, problems = self.race("Uncertain count", False, {
-            "welding": {"fault": "reply lost"}, "packing": {"fault": "stalled"}})
+        reports, problems = self.race(title, False, {
+            "welding": {"fault": "reply lost"}, "packing": {"fault": "stalled"}},
+            ws=origins.assign(workers(title)))
         by = {r["name"]: r for r in reports}
         if [t["outcome"] for t in by["welding"]["tries"]][-1:] != ["uncertain"] or by["welding"]["end"] != "found":
             problems.append(("welding", "it was to find its line after the lost answer, and %s" % by["welding"]["end"]))
         if [t["outcome"] for t in by["packing"]["tries"]][:1] != ["uncertain"] or by["packing"]["end"] != "landed":
             problems.append(("packing", "it was to land after the timeout, and %s" % by["packing"]["end"]))
-        self.part("two uncertain writes", problems, reports)
+        self.part("two uncertain writes" if title == "Uncertain count" else "independent repeat", problems, reports)
 
     def apart(self):
         """Seven at once, each on its own note."""
@@ -273,6 +282,8 @@ class Evaluation:
         problems = []
         vault = checks.Vault(self.directory)
         answers = []
+        evidence = []
+        recovered = []
         for when in ("after a restart", "after a rebuild"):
             if when == "after a rebuild":
                 index = os.path.join(self.root, "index")
@@ -280,19 +291,39 @@ class Evaluation:
                     problems.append((None, "index/ is empty, so there was nothing to rebuild"))
                 shutil.rmtree(index)
                 sync(self.binary, self.root)
-            memory = client(self.binary, self.root, self.deadline, ("exograph-eval-reader", "1"))
+            memory = client(self.binary, self.root, self.deadline, ("exograph-eval-reader", "1"), "person:bob")
             try:
-                bodies = [memory.call("read", {"vault": VAULT, "note": path, "verbosity": "detailed",
-                                               "max_lines": writer.MAX_LINES}) for path, _ in self.notes]
+                bodies = {path: memory.call("read", {"vault": VAULT, "note": path, "verbosity": "detailed",
+                                                     "max_lines": writer.MAX_LINES}) for path, _ in self.notes}
+                self.step("independence " + when, self.independence, memory, bodies, when, evidence)
+                self.step("recovery " + when, self.recovery, memory, bodies, when, recovered)
             finally:
                 memory.close()
-            for (path, everyone), (ok, body) in zip(self.notes, bodies):
+            for path, everyone in self.notes:
+                ok, body = bodies[path]
                 found = checks.check_read(vault, path, everyone, body) if ok else [(None, "%s: %r" % (path, body))]
                 problems += [(n, "%s: %s" % (when, t)) for n, t in found]
             answers.append(bodies)
         if answers[0] != answers[1]:
             problems.append((None, "the answers changed when the index was rebuilt"))
         self.part("%d notes read after a restart and after a rebuild" % len(self.notes), problems)
+
+    def independence(self, memory, bodies, when, evidence):
+        answer = bodies[origins.NOTE]
+        result = origins.observe(memory, VAULT, answer)
+        problems = origins.grade(result, VAULT, answer[1]["text"])
+        if evidence and result != evidence[0]:
+            problems.append((None, "the evidence changed when the index was rebuilt"))
+        evidence.append(result)
+        self.part("independence " + when, problems, independence=result)
+
+    def recovery(self, memory, bodies, when, recovered):
+        result = recovery.observe(memory, VAULT, bodies)
+        problems = recovery.grade(result)
+        if recovered and result != recovered[0]:
+            problems.append((None, "the recovered measurements changed on rebuild"))
+        recovered.append(result)
+        self.part("recovery " + when, problems, recovery=result)
 
     def control(self):
         """A writer that repeats an uncertain write without looking. This must go wrong."""
@@ -314,6 +345,17 @@ class Evaluation:
 
 def show(part):
     print("%-5s %s" % ("FAIL" if part["problems"] else "ok", part["part"]))
+    if "recovery" in part:
+        for case, result in part["recovery"].items():
+            print("      %s: %d independent runs, %d unresolved reports" % (
+                case, len(result["executions"]), sum(not r["execution"] for r in result["reports"])))
+    if "independence" in part:
+        result = part["independence"]
+        print("      %d authors (%d with receipts), %d distinct executions, %d unresolved reports" % (
+            result["authors"], result["known_authors"], len(result["origins"]), len(result["unknown"])))
+        for group in result["comparisons"]:
+            print("      %s %s: %s" % (group["test"], group["status"], ", ".join(
+                "%s %s" % (job, outcome) for outcome, jobs in group["outcomes"].items() for job in jobs)))
     if part.get("writers"):
         print("      in flight together: %d; retries: %d; uncertain: %d; timeouts: %d; %.2f s" % (
             part["in_flight_together"], part["retries"], part["uncertain"], part["timeouts"], part["seconds"]))
@@ -354,6 +396,7 @@ def main():
             for i in range(1, args.notes + 1):
                 e.step("race %d" % i, e.races, "Parts count %d" % i)
             e.step("two uncertain writes", e.uncertain)
+            e.step("independent repeat", e.uncertain, "Repeat count")
             e.step("seven notes, one writer each", e.apart)
             e.step("restart and rebuild", e.read_back)
             e.step("control: a blind repeat", e.control)
@@ -371,4 +414,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory(prefix="writers-home-") as home:
+        os.environ["HOME"] = home
+        main()

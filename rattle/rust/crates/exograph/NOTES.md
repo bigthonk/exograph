@@ -19,6 +19,13 @@ output, standard error and exit code are the same (`gaps_work/harness/cli_sync.s
 
 ## The two mains
 
+The optional [Codex workflow check](../../../../examples/memory-workflow/clients/codex.md)
+is a Cargo-only client integration in `cargo/workflow.rs`. It starts the client
+CLI and a fresh stdio server, which require process support. It reuses
+`exo_cli::Launch` and leaves `init`, the common help and the v2 tools unchanged.
+The [offline question](../../../../eval/codex_workflow/README.md) runs as a Cargo
+integration test.
+
 | | Built by | `Runner` | `Shutdown` | git in hosted vaults | Fetch |
 |---|---|---|---|---|---|
 | `src/main.rs` | Rattle (`BUILD.bazel`) | `NoRunner` | `NoSignals` | none | In-process HTTP(S) |

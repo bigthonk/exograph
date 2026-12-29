@@ -59,6 +59,67 @@ lines are shown whole and the sheet says that nothing is marked.
 
 A selected line that is part of no change is shown alone, with the same rows.
 
+## Check the evidence for a decision (#1130)
+
+In the Atlas, select the decision line, set the scrubber to the day you want to
+review and open **Compare**. Under **Evidence** on each card, **Stamped by**
+includes that day. **Stamped later** separates later citations even if their
+effective dates are earlier. **Timing unknown** holds missing stamps and stamps
+too coarse to tell. Empty groups are omitted. Move the scrubber or use a date
+button to change the cutoff. **Now** returns to the line's own citations.
+
+The stamp belongs to the line carrying the citation. An endorsement has its own
+stamp and effective range. Tab to the original source and press Enter to read
+the opening passage, then Escape to close it. On an endorsement, open the
+numbered line in the Inspector or follow its source and use the message, page
+or date shown alongside the name. The Inspector keeps the chosen day.
+
+This comparison checks the first 20 incoming relations per line for direct
+`endorses` pointers in the same vault. It does not infer support from shared
+words, a replacement or material served to the author. A partial page or a
+shortened answer is labelled. Use **Retry endorsements** after a failed request
+to check the links and supporting lines again. Unavailable or changed lines
+cannot be dated here. Only records visible to you now can appear. Missing evidence tells us
+neither what a person saw nor whether they took reasonable care.
+
+### Check same-day order (#1330)
+
+In **Compare**, look above the cards for **Same-day order** when two or more
+lines share a full stamp date. **Now** compares the two decision lines
+alone. Choose a day to include endorsements. The
+heading gives the shared stamp, even when it falls after your cutoff.
+Tab to a line in the explanation and press Enter to inspect it on the chosen
+day. Use Back to return.
+
+Follow the references to see which line comes first. A replacement refers to
+the line it supersedes. An endorsement of that earlier line leaves its order
+relative to the replacement unknown, even when all three stamps match.
+An endorsement pointing directly at the replacement identifies that version.
+One endorsement may name both lines. The list order tells you nothing about
+which reviewer acted first, when a line reached the vault or what anyone saw.
+Only the references verified for these cards are compared. A vote with
+a complete pointer list can rule out a second target even when other votes
+are missing. When a second pointer could name that target but the reference
+cannot be confirmed, it stays **unverified**. A shortened or changed
+reference between the two decision lines can prevent checking their order.
+The comparison says so and keeps independently verified votes visible.
+Look under **Evidence** for details and retry failed checks there. A month, year,
+observation date or effective date cannot establish a shared stamp day.
+
+The keyboard test adds two endorsements to a temporary copy of the
+[Harbor exercise](../../../eval/time_axes/README.md). The endorsement of
+the €50 decision applies from 16 February but is stamped 10 March. It belongs
+under **Stamped later** on 20 February and **Stamped by** on 10 March.
+The other carries the same stamp and points directly at the €80 replacement.
+To check this by keyboard at 360 pixels in local and hosted modes, run from
+the repository root with the UI dependencies and Playwright Chromium installed.
+
+```sh
+ui/scripts/check-web.sh checks
+EXOGRAPH_BIN="$PWD/target/portable/$(rustc --print host-tuple)/debug/exograph" \
+  node ui/src/timeline/comparison-keyboard.mjs
+```
+
 ## What it does not claim
 
 It reads today's vault. A line edited since is shown as it reads today, a line removed

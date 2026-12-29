@@ -16,7 +16,7 @@ all this one page.
 ## Run it
 
 ```
-cargo build --release
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 demo/setup --fresh          # seeds demo/.root and writes demo/as-*/.mcp.json through the tap
 demo/viz/run --open         # http://127.0.0.1:7787/ as person:amara
 ```
@@ -308,13 +308,15 @@ watching.
 ## Self-test
 
 ```
-python3 demo/viz/check.py                  # 74 checks, 13 to 18 s; copies demo/.root first
+python3 demo/viz/check.py                  # 79 checks with Chrome, copies demo/.root first
 python3 demo/viz/check.py --no-chrome      # without the headless page checks
 python3 demo/viz/check.py --require-chrome # fail, not skip, without Chrome (CI)
 ```
 
 It checks:
 
+- that `demo/setup --fresh` respects a held indexer lease and allows a released
+  lease, for both portable and original servers, in a disposable demo folder
 - the roster, against `exograph.toml`;
 - each lens's counts, against `status`, and the union against the files on disk;
 - the beats' edges: supersession, evidence counts from `beats.json`, the anchor and its
@@ -410,7 +412,7 @@ frames in 11 s; MP4 2.2 MB; GIF 1280x720, 832 frames at 15 a second, 55.5 s, 4.5
 
 ## Numbers
 
-Measured on an Apple M4 Max, Chrome headless:
+These measurements used the original Rust binary on an Apple M4 Max and headless Chrome.
 
 - Larkspur root (22 notes, 36 lines, 91 edges): union built in about 110 ms; layout
   3 ms.
@@ -458,5 +460,5 @@ Measured on an Apple M4 Max, Chrome headless:
   1600 px wide, device pixel ratio 1).
 - A call made through the tap shows on the page 0.07 s after `act.py` starts
   (`check.py`); the ticker and the first arc are on screen within a second.
-- `check.py`: 74 checks in 13 to 18 s, 3 to 4.5 s of which is waiting for that write
+- The earlier 74-check suite took 13 to 18 s, 3 to 4.5 s of which was waiting for that write
   and about 2 s for the two restarts of the sealed-write check.

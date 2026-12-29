@@ -47,13 +47,16 @@ export type Fate =
   /**
    * Replaced. `by` holds the lines that stand at the end of its replacements, so a line
    * corrected twice leads to the last correction. `count` is how many replace it directly,
-   * and undefined when the server shortened its record.
+   * and undefined when the server shortened its record. A direct replacement we read
+   * confirms the change even if a later correction was unavailable.
    */
-  | { state: 'replaced'; count: number | undefined; by: Successor[] }
+  | { state: 'replaced'; count: number | undefined; by: Successor[]; confirmed: boolean }
   /** Not replaced yet: each line of `by` replaces it on a later day, `from` when that is known. */
   | { state: 'coming'; by: (Successor & { from: string | undefined })[] };
 
 export interface Replaced {
+  /** The detailed record, when this reading needed it and could read it. */
+  recordOf: (vault: string, note: string, lineId: string) => LineRecord | undefined;
   /** What became of a line by `day` (`YYYY-MM-DD`). */
   of: (vault: string, note: string, lineId: string, day: string) => Fate;
   /** The days the lines read were written on, as their stamps say (`currentDay`). */
@@ -71,6 +74,8 @@ interface Target {
   vault: string;
   note: string;
   ids: Set<string>;
+  /** A citation may name a line that no longer exists in an otherwise complete note. */
+  optional?: Set<string>;
   /** Where the lines are, when that is known. */
   lines?: [number, number];
 }
@@ -106,7 +111,17 @@ export async function readReplaced(
   api: Pick<ApiClient, 'call'>,
   places: readonly Place[],
   supersededIn: (vault: string, note: string) => number | undefined,
-  { budget = READS, signal }: { budget?: number; signal?: AbortSignal } = {},
+  {
+    budget = READS,
+    signal,
+    citations,
+  }: {
+    budget?: number;
+    signal?: AbortSignal;
+    citations?: (
+      recordOf: Replaced['recordOf'],
+    ) => readonly { vault: string; note: string; line: string }[];
+  } = {},
 ): Promise<Replaced> {
   const records = new Map<string, LineRecord>();
   /** Notes whose listing says that no line of them was replaced. */
@@ -115,8 +130,9 @@ export async function readReplaced(
   let reads = 0;
 
   /** Reads a note from the start, or from where its lines are, until it has them all. */
-  const readNote = async ({ vault, note, ids, lines }: Target) => {
-    const missing = () => [...ids].some((id) => !records.has(lineKey(vault, note, id)));
+  const readNote = async ({ vault, note, ids, lines, optional }: Target) => {
+    const missing = (except?: Set<string>) =>
+      [...ids].some((id) => !except?.has(id) && !records.has(lineKey(vault, note, id)));
     let span = lines;
     while (missing()) {
       if (reads >= budget) {
@@ -138,11 +154,18 @@ export async function readReplaced(
         if (error instanceof ApiError && error.unauthorized) throw error;
         break;
       }
+      const short = read.cut || read.loc.cut || (read.truncated && !read.next);
+      if (short) gap ??= 'unavailable';
       for (const line of read.lines ?? []) {
         // Identical lines of one note share an id (contract 4.4): the first stands for them.
         const key = keyOf(line.loc);
-        if (!records.has(key)) records.set(key, { line, raw: rawLine(read, line) });
+        if (!records.has(key))
+          records.set(key, {
+            line: short ? { ...line, cut: true } : line,
+            raw: rawLine(read, line),
+          });
       }
+      if (!read.truncated && !read.cut && !missing(optional)) return;
       // A next span that does not move on would be read for ever.
       if (!read.truncated || !read.next || (span && read.next[0] <= span[0])) break;
       span = read.next;
@@ -189,6 +212,21 @@ export async function readReplaced(
     [...shown.values()].map((target) => () => follow(target)),
     IN_FLIGHT,
   );
+  // A saved question can predate Activity. Its citations are known only after reading it.
+  const recordOf: Replaced['recordOf'] = (vault, note, id) => records.get(lineKey(vault, note, id));
+  const cited = new Map<string, Target>();
+  for (const { vault, note, line } of citations?.(recordOf) ?? []) {
+    const key = noteKey(vault, note);
+    if (shown.get(key)?.ids.has(line)) continue;
+    const target: Target = cited.get(key) ?? { vault, note, ids: new Set() };
+    target.ids.add(line);
+    target.optional = target.ids;
+    cited.set(key, target);
+  }
+  await inTurn(
+    [...cited.values()].map((target) => () => follow(target)),
+    IN_FLIGHT,
+  );
   // A shortened record may leave out the line that replaces it.
   if ([...wanted].some((key) => records.get(key)?.line.cut)) gap ??= 'unavailable';
 
@@ -216,10 +254,11 @@ export async function readReplaced(
   };
 
   return {
+    recordOf,
     of: (vault, note, lineId, day) => {
-      if (untouched.has(noteKey(vault, note))) return { state: 'stands' };
       const key = lineKey(vault, note, lineId);
       const record = records.get(key);
+      if (!record && untouched.has(noteKey(vault, note))) return { state: 'stands' };
       if (!record) return { state: 'unchecked' };
       const { line, raw } = record;
       const all = line.superseded_by ?? [];
@@ -227,6 +266,10 @@ export async function readReplaced(
       if (direct.length > 0) {
         return {
           state: 'replaced',
+          confirmed: direct.some((loc) => {
+            const by = records.get(keyOf(loc));
+            return by && !by.line.cut;
+          }),
           count: line.cut ? undefined : direct.length,
           by: ends(direct, key, day),
         };

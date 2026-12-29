@@ -5,8 +5,10 @@ Reads the files of a stopped schema-2 root and changes nothing in it. A finding 
 "missing" when a surviving log names a record or a write that is not there, or an inventory
 a record or log file that is not at its path. It is "unexplained" when a loss would look
 like this but so would something harmless.
-What older versions never recorded is counted apart and is not a finding. Nothing here
-works out who wrote a line: a lost record is named by its id and left lost.
+What older versions never recorded is counted apart and is not a finding. The command
+names lost records by id and leaves them lost. The drill calls approval_review for
+one attribution, decision_review to combine sign-offs and authority_review to check
+permission on the day of an action.
 
 Records and log lines are taken only in the form and the place in which a server writes
 them (docs/CONTRACT.md 5.1, 5.2 and 7.5). Anything else is reported as unfamiliar, and
@@ -83,6 +85,9 @@ RECOVER = {
         "Stop every writer: a new write can reuse a lost number at the end of a log and "
         "close the gap. Compare the files of this vault's .exograph/writes/ with a backup and "
         + COPY_LOG + "If no copy exists, the write ids and evidence stay lost.",
+    "attribution":
+        "Keep the choice on hold. Compare the note and attribution with the original receipt, "
+        "rebuild offline and read again. If still uncertain, ask for fresh approval.",
     "read_line":
         "Look in the backup for this session's file (*/SESSION.jsonl) in the logs of the "
         "other vaults, and " + COPY_LOG + "The entry does not say "
@@ -266,8 +271,8 @@ def scalar(value):
                              value.replace("\\", "\\\\").replace('"', '\\"')) + '"'
 
 
-def record_version(stem, data):
-    """1 or 2 for a record as a server writes it, whose id is the hash of its fields
+def record_fields(stem, data):
+    """Fields of a record as a server writes it, whose id is the hash of its fields
     (contract 5.1 and 7.5); else None."""
     try:
         need(len(data) <= MAX_RECORD)
@@ -303,9 +308,14 @@ def record_version(stem, data):
         block = f"exograph-author/{version}\n" + "".join(
             f"{name}={fields.get(name, '')}\n" for name in hashed)
         need(hashlib.sha256(block.encode()).hexdigest()[:8] == stem)
-        return version
+        return fields
     except (ValueError, TypeError):
         return None
+
+
+def record_version(stem, data):
+    fields = record_fields(stem, data)
+    return (2 if "chain" in fields else 1) if fields else None
 
 
 # ---------------------------------------------------------------------------
@@ -459,8 +469,8 @@ def write_order(entries):
 # One vault
 # ---------------------------------------------------------------------------
 
-def read_vault(name, path):
-    """The derived notes of a vault, and its records and log where the server reads them."""
+def read_vault(name, path, *, parse_record=record_version):
+    """Read a vault's notes and log. Keep only record versions unless checking attribution."""
     vault = dict(notes={}, records={}, entries=[], reads=[], size=dict(entry=0, read=0),
                  unfamiliar=0, oversize=0)
     ids = set()  # of writes; with the vault for a read line, which has one for each write
@@ -468,7 +478,7 @@ def read_vault(name, path):
         parts = file.relative_to(path).parts
         if parts[:2] == (".exograph", "authors") and len(parts) == 3 and file.suffix == ".md":
             small = file.stat().st_size <= MAX_RECORD
-            vault["records"][file.stem] = small and record_version(file.stem, file.read_bytes())
+            vault["records"][file.stem] = small and parse_record(file.stem, file.read_bytes())
         elif parts[:2] == (".exograph", "writes") and len(parts) == 4 and file.suffix == ".jsonl":
             for line in log_lines(file):
                 kind, fields = parse(line, name, file.stem) or (None, None)
@@ -528,14 +538,14 @@ def credited(vault):
 
 
 def claims(vault, entries):
-    """The (note, line number) pairs that these writes wrote. A write claims the first copy
+    """Map (note, line number) to its write. A write claims the first copy
     of a line that no earlier one has."""
-    claimed = set()
+    claimed = {}
     for entry in entries:
         for line in entry["lines"]:
             for place in vault["notes"][entry["note"]]["places"].get(line.rstrip(SPACE), ()):
                 if (entry["note"], place) not in claimed:
-                    claimed.add((entry["note"], place))
+                    claimed[entry["note"], place] = entry
                     break
     return claimed
 
@@ -546,6 +556,143 @@ def claims(vault, entries):
 
 def finding(kind, vault, **facts):
     return dict(kind=kind, vault=vault, **facts, recover=RECOVER[kind])
+
+
+def _visible(read, note):
+    return (isinstance(read, dict) and not read.get("truncated", True)
+            and read["loc"]["vault"] == "org" and read["loc"]["note"] == note)
+
+
+def approval_review(root, read, receipt, approver, *, as_of=None):
+    """Check one stated decision in org against its original single-line append receipt.
+
+    Only [] verifies the vote. None means unavailable to this reader or by the
+    requested UTC day. Never use a receipt to discover a note the caller wasn't
+    served, or consult private vaults.
+    """
+    if as_of is not None and type(as_of) is not datetime.date:
+        raise ValueError("expected a calendar date")
+    note = receipt["note"]
+    if receipt["vault"] != "org" or not _visible(read, note):
+        return None
+    line_id = receipt["written"][0]["line_id"]
+    matches = [line for line in read.get("lines", []) if line["loc"].get("line_id") == line_id]
+    if not matches:
+        return None
+
+    def hold(kind, **details):
+        return [finding(kind, "org", note=note, line_id=line_id, **details)]
+
+    if len(matches) != 1:
+        return hold("attribution")
+    line = matches[0]
+    loc = line["loc"]
+    at = loc["lines"][0] - 1
+    org = Path(root) / "vaults/org"
+    if org.parent.is_symlink() or org.is_symlink():
+        return None
+    vault = read_vault("org", org, parse_record=record_fields)
+    saved = vault["notes"].get(note)
+    text, = receipt["text"]
+    author = receipt["author"]["id"]
+    checksum = "sha256:" + hashlib.sha256(read["text"].encode()).hexdigest()
+    if (not saved or saved["checksum"] != checksum or read["loc"]["checksum"] != checksum
+            or loc != dict(vault="org", note=note, checksum=saved["checksum"],
+                           line_id=line_id, lines=[at + 1, at + 1])
+            or saved["places"].get(text) != [at] or saved["stamps"].get(at) != author
+            or at in saved["unclear"] or line["category"] != "decision"
+            or line["provenance"] != "stated" or line.get("superseded_by")):
+        return hold("attribution")
+
+    if author not in vault["records"]:
+        return hold("author_record", author=author)
+    record = vault["records"][author]
+    if not record:
+        return hold("unfamiliar_record", author=author)
+    if (record["kind"] != "human" or record.get("actor") != approver
+            or record.get("chain") != approver or not approver.startswith("person:")):
+        return hold("attribution")
+    write = receipt["write_id"]
+    entry = claims(vault, credited(vault)).get((note, at))
+    if (not entry or not entry["placed"] or entry["id"] != write or entry["author"] != author
+            or entry["after"] != receipt["checksum"] or entry["lines"] != receipt["text"]
+            or sum(e["id"] == write for e in vault["entries"]) != 1):
+        return hold("write_entry", write=write)
+    if (line.get("write_id") != write or line["author"] != receipt["author"]
+            or line["author"]["origin"] != "record" or line["author"]["actor"] != approver):
+        return hold("attribution")
+    if as_of is not None and datetime.date.fromisoformat(entry["time"][:10]) > as_of:
+        return None
+    return []
+
+
+def _votes(root, read, action, rule, reviewers, receipts, as_of=None):
+    """Keep approvers internal so only their own votes can confer authority.
+
+    The policy names the reviewers independently of which receipts survived.
+    Only count a vote after verifying its exact occurrence for this reader.
+    """
+    if rule not in ("any", "all") or not reviewers or len(set(reviewers)) != len(reviewers):
+        raise ValueError("expected any or all and distinct reviewers")
+    votes = {}
+    for person in reviewers:
+        receipt = receipts.get(person)
+        if not receipt or receipt["note"] != f"{action}.md":
+            continue
+        if approval_review(root, read, receipt, person, as_of=as_of) != []:
+            continue
+        statement = receipt["text"][0].rpartition(" #stated ")[0]
+        if statement == f"- [decision] Approve the {action}.":
+            votes[person] = "approved"
+        elif statement == f"- [decision] Deny the {action}.":
+            votes[person] = "denied"
+    return votes
+
+
+def _tally(rule, reviewers, votes):
+    counts = Counter(votes.values())
+    needed = 1 if rule == "any" else len(reviewers)
+    outcome = "hold"
+    if counts["approved"] >= needed:
+        outcome = "approved"
+    elif len(reviewers) - counts["denied"] < needed:
+        outcome = "denied"
+    elif len(reviewers) - counts["denied"] - counts["revoked"] < needed:
+        outcome = "revoked"
+    return outcome, counts["approved"], counts["denied"]
+
+
+def decision_review(root, read, action, rule, reviewers, receipts):
+    """Count only exact votes verified for this reader and return the outcome and counts."""
+    return _tally(rule, reviewers, _votes(root, read, action, rule, reviewers, receipts))
+
+
+def authority_review(root, read, action, rule, reviewers, receipts, *,
+                     policy, action_date, membership):
+    """Score recorded votes and permission separately for one UTC day.
+
+    Membership is a reader-visible snapshot of the kitchen role, keyed by
+    (person, day). Only explicit revocation can disqualify a verified approval.
+    """
+    if policy not in ("fixed-at-adoption", "current-member"):
+        raise ValueError("expected fixed-at-adoption or current-member")
+    if type(action_date) is not datetime.date:
+        raise ValueError("expected a calendar date")
+    votes = _votes(root, read, action, rule, reviewers, receipts, action_date)
+    history = _tally(rule, reviewers, votes)
+    outcome = history[0]
+    if policy == "current-member" and _visible(read, f"{action}.md"):
+        # Revocation closes even a path with no receipt. Count each path once.
+        for person in reviewers:
+            if votes.get(person) == "denied":
+                continue
+            role = membership.get((person, action_date))
+            if role == "revoked":
+                votes[person] = "revoked"
+            elif role != "member":
+                votes.pop(person, None)
+        outcome, _, _ = _tally(rule, reviewers, votes)
+    return history, "permitted" if outcome == "approved" else outcome
 
 
 def check(root):

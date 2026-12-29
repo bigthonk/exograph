@@ -42,15 +42,15 @@ required-features = ["revision"]
 
 [dependencies]
 exo_cli.workspace = true
+exo_hash.workspace = true
+exo_json.workspace = true
 # Cargo only, and used by cargo/main.rs alone: not in BUILD.bazel.
 exo_platform.workspace = true
 exo_tools.workspace = true
 
 # For the files of tests/ alone, which only cargo builds.
 [dev-dependencies]
-exo_hash.workspace = true
 exo_inflate.workspace = true
-exo_json.workspace = true
 
 [lints]
 workspace = true

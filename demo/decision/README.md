@@ -6,7 +6,7 @@ it, moved it and removed it. Ines was not there. Can she still find Mara's reaso
 see that the code under them changed?
 
 ```sh
-cargo build --release
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 python3 demo/decision/run.py    # or --binary PATH
 ```
 
