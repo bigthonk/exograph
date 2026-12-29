@@ -519,8 +519,16 @@ describe('downstream decision breakdown', () => {
             }
           : baseExcluded.writes,
     };
-    expect(reusedOf(inputExcluded).state).toBe('complete');
+    expect(breakdownOf(inputExcluded).citations).toBe(0);
     expect(breakdownOf(inputExcluded).unresolved).toEqual([]);
+    // The line was not read, so nothing says whether it was served the note it does not
+    // cite: the note is neither a miss nor out of the denominator.
+    const excluded = reusedOf(inputExcluded);
+    expect(excluded.state).toBe('partial');
+    expect(excluded.state === 'partial' && [excluded.count, excluded.of]).toEqual([0, 0]);
+    expect(excluded.state === 'partial' && excluded.undecided.map((i) => i.miss)).toEqual([
+      'line-missing',
+    ]);
 
     // Case 2: S1 wrote yesterday, S2 wrote missing S2.2 and then S2.3 in the same second ->
     // S2.3 is after S2.2 by write sequence, so the reason is `missing-line` (not `time-unknown`).
@@ -761,15 +769,21 @@ describe('downstream decision breakdown', () => {
 
   it('is permutation-invariant when tied destination writes disagree on eligibility', () => {
     const source = written(BERTH, `${S2}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
-    const destS1 = written(PLAN, `${S1}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
-    const destS2 = written(PLAN, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const destS1 = foundAt(
+      written(PLAN, `${S1}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+      12,
+    );
+    const destS2 = foundAt(
+      written(PLAN, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+      13,
+    );
     const make = (pair: readonly [typeof destS1, typeof destS2]) =>
       inputOf({
         lines: [source, ...pair],
-        links: [
-          link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
-          link('relation', PLAN, BERTH, 'mentions'),
-        ],
+        links: [12, 13].flatMap((row) => [
+          linkFrom(row, 'evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+          linkFrom(row, 'relation', PLAN, BERTH, 'mentions'),
+        ]),
       });
     const a = reusedOf(make([destS1, destS2]));
     const b = reusedOf(make([destS2, destS1]));
@@ -933,7 +947,7 @@ describe('downstream decision breakdown', () => {
       if (base.writes.state !== 'read') throw new Error('the writes were not read');
       const records = base.writes.records;
       const refs = [
-        { ...PLAN, write_id: gone.write.write_id, unread: true as const },
+        { ...PLAN, write_id: gone.write.write_id },
         { ...PLAN, write_id: read.write.write_id },
       ];
       return {
@@ -1089,9 +1103,17 @@ describe('downstream decision breakdown', () => {
   it('counts a miss that every tied writer of the line shows as definite, in both orders', () => {
     const source = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
     // Two sessions wrote the line in one second. Both were served the rule and neither names it.
-    const two = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
-    const three = written(PLAN, `${S3}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
-    const served = [link('evidence', PLAN, { vault: VAULT, note: BERTH.note })];
+    const two = foundAt(
+      written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+      12,
+    );
+    const three = foundAt(
+      written(PLAN, `${S3}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+      13,
+    );
+    const served = [12, 13].map((row) =>
+      linkFrom(row, 'evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+    );
     const results = [
       [two, three],
       [three, two],
@@ -1108,7 +1130,10 @@ describe('downstream decision breakdown', () => {
 
     // Tied writers that do not agree leave it open: to the source's own session the rule
     // is no memory of another session.
-    const own = written(PLAN, `${S1}.2`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const own = foundAt(
+      written(PLAN, `${S1}.2`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+      13,
+    );
     for (const pair of [
       [own, two],
       [two, own],
@@ -1185,12 +1210,16 @@ describe('downstream decision breakdown', () => {
     // decision again. When it first wrote the decision, the note was not yet its own.
     const earlier = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
     const berthTwo = at(BERTH.note, '111111111112');
-    const first = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const twice = (one: string, two: string) =>
+      [one, two].map((id, i) =>
+        foundAt(written(PLAN, id, '2026-03-04T09:00:00Z', { category: 'decision' }), 12 + i),
+      ) as [ReturnType<typeof written>, ReturnType<typeof written>];
+    const [first, again] = twice(`${S2}.1`, `${S2}.3`);
     const between = written(berthTwo, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'rule' });
-    const again = written(PLAN, `${S2}.3`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    // The first writing, at line 12, was served the note and names it.
     const links = [
-      link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
-      link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+      linkFrom(12, 'evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+      linkFrom(12, 'relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
     ];
     const results = [
       [earlier, first, between, again],
@@ -1208,9 +1237,8 @@ describe('downstream decision breakdown', () => {
     }
 
     // The numbers count as numbers: write 9 is before write 10.
-    const ninth = written(PLAN, `${S2}.9`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const [ninth, eleventh] = twice(`${S2}.9`, `${S2}.11`);
     const tenth = written(berthTwo, `${S2}.10`, '2026-03-04T09:00:00Z', { category: 'rule' });
-    const eleventh = written(PLAN, `${S2}.11`, '2026-03-04T09:00:00Z', { category: 'decision' });
     for (const lines of [
       [earlier, ninth, tenth, eleventh],
       [eleventh, tenth, ninth, earlier],
@@ -1487,23 +1515,39 @@ describe('downstream decision breakdown', () => {
     }
   });
 
-  it('goes by the line id for an edge found in another version of the note', () => {
+  it('leaves an edge found in another version of the note with no writing, and counts nothing', () => {
     // A line was added above between `links` and `read`: the edges give line 12 of the old
-    // text and the read finds the decision at line 13 of the new one.
+    // text and the read finds the decision at line 13 of the new one. Whether line 12 then
+    // was this writing is not on record, so it is neither a citation nor a definite no.
     const source = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
     const dest = foundAt(
       written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }),
       13,
     );
     const old = `sha256:${'1'.repeat(64)}`;
-    const links = NAMES_BERTH.map((edge) => ({
-      ...edge,
-      from: { ...loc(PLAN), checksum: old, lines: [12, 12] as [number, number] },
-    }));
-    const value = reusedOf(inputOf({ lines: [source, dest], links }));
-    expect(value.state).toBe('complete');
-    expect(value.state === 'complete' && [value.count, value.of]).toEqual([1, 1]);
-    expect(value.state === 'complete' && value.breakdown?.decisions).toHaveLength(1);
+    const elsewhere = (from: Partial<Link['from']>) =>
+      NAMES_BERTH.map((edge): Link => ({ ...edge, from: { ...loc(PLAN), ...from } }));
+    for (const links of [
+      elsewhere({ checksum: old, lines: [12, 12] }),
+      // The same lines in another version say no more.
+      elsewhere({ checksum: old, lines: [13, 13] }),
+      // Nor does an edge that gives no version, or no lines.
+      elsewhere({ checksum: '', lines: [13, 13] }),
+      NAMES_BERTH.map((edge) => ({ ...edge, from: { ...PLAN, checksum: loc(PLAN).checksum } })),
+    ]) {
+      const value = reusedOf(inputOf({ lines: [source, dest], links }));
+      expect(value.state).toBe('partial');
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+        'evidence-unplaced',
+      ]);
+      const breakdown = value.state === 'partial' ? value.breakdown : undefined;
+      expect(breakdown?.citations).toBe(0);
+      expect(breakdown?.decisions).toEqual([]);
+      expect(breakdown?.unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+        [PLAN, ['evidence-unplaced']],
+      ]);
+    }
 
     // In one version of the note the lines decide: an edge out of line 12 is not of the
     // writing at line 13.

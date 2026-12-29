@@ -104,14 +104,9 @@ export interface Counterfactual {
   perReuse: { low: number; high: number };
 }
 
-/** One destination write `(vault, note, line_id, write_id)` selected by a snapshot. */
+/** One write of a line that a snapshot of the write log selected as a destination. */
 export interface DestinationWriteRef extends Required<PlaceRef> {
   write_id: string;
-  /**
-   * The log lists this write and the read did not return it. It confirms nothing, and
-   * while it can be the first writing of the line it leaves the line's citations unsettled.
-   */
-  unread?: true;
 }
 
 export interface ValueInput {
@@ -129,7 +124,10 @@ export interface ValueInput {
   lines: Snapshot<ObsLine> | Unread;
   /** Relation, anchor and evidence edges out of those lines: `links`. */
   links: Snapshot<Link> | Unread;
-  /** Optional: the destination writes selected by the write-log snapshot, verified by the read unless marked `unread`, kept separate from full source history. */
+  /**
+   * Optional: the writes a snapshot of the write log selected. With it, a line whose first
+   * writing is none of them is no destination. Without it, every line read can be one.
+   */
   destinationWrites?: readonly DestinationWriteRef[];
   /** What each cited note cites in turn. */
   origins: Snapshot<SourceTrace> | Unread;
@@ -194,6 +192,7 @@ export type Miss =
   | 'time-unknown'
   | 'session-unknown'
   | 'line-missing'
+  | 'evidence-unplaced'
   | 'not-served'
   | 'not-in-baseline';
 
@@ -239,7 +238,9 @@ export type UnresolvedReason =
   | 'cut-destination'
   | 'line-missing'
   | 'time-unknown'
-  | 'session-unknown';
+  | 'session-unknown'
+  /** `links` and `read` do not say which writing of the line an edge leaves. */
+  | 'evidence-unplaced';
 
 /** One underlying cross-session citation link from a downstream observation. */
 export interface DownstreamCitation {

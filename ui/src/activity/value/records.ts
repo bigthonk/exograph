@@ -166,11 +166,15 @@ function orderInSession(writeId: string | undefined): number {
   return Number(writeId?.slice(writeId.lastIndexOf('.') + 1));
 }
 
+/** What is known of when one write was made, and by which session. */
+export interface WriteView {
+  session?: string | undefined;
+  write_id?: string | undefined;
+  when: Moment;
+}
+
 /** Whether `a` was written before `b`; the writes of one session are numbered. */
-export function precedesWrite(
-  a: { session?: string | undefined; write_id?: string | undefined; when: Moment },
-  b: { session?: string | undefined; write_id?: string | undefined; when: Moment },
-): Answer {
+export function precedesWrite(a: WriteView, b: WriteView): Answer {
   if (a.session !== undefined && a.session === b.session) {
     const ao = orderInSession(a.write_id);
     const bo = orderInSession(b.write_id);
@@ -179,36 +183,67 @@ export function precedesWrite(
   return isBefore(a.when, b.when);
 }
 
-/** Whether `a` was written before `b`; the writes of one session are numbered. */
 export function precedes(a: Line, b: Line): Answer {
-  return precedesWrite(
-    { session: a.session, write_id: a.obs.write_id, when: a.when },
-    { session: b.session, write_id: b.obs.write_id, when: b.when },
-  );
+  return precedesWrite(viewOf(a), viewOf(b));
 }
 
-/** One visible session write to a note, preserved before line deduplication. */
-export interface NoteWrite {
-  session: string;
-  write_id: string;
-  when: Moment;
-  cut?: boolean;
+function viewOf(line: Line): WriteView {
+  return { session: line.session, write_id: line.obs.write_id, when: line.when };
+}
+
+/**
+ * Those of `all` that can be the first: no other is known to precede them, by the numbers
+ * of one session's writes or else by time.
+ */
+export function firstWrites<T extends WriteView>(all: readonly T[]): T[] {
+  const firsts = all.filter((w) => !all.some((o) => precedesWrite(o, w) === 'yes'));
+  if (firsts.length > 0 || all.length === 0) return firsts;
+  // Numbers and times that contradict each other can rule every write out. Time alone
+  // always leaves one.
+  const minTo = Math.min(...all.map((w) => w.when.to));
+  return all.filter((w) => w.when.from <= minTo);
+}
+
+/**
+ * One writing of a line. The same words written again to a note share a `line_id`, so a
+ * line can have several, and what one of them was served or names says nothing of another.
+ */
+export interface Writing extends WriteView {
+  place: Required<PlaceRef>;
+  /** What `read` returned for it. Without it only the write log lists the write. */
+  line?: Line;
+  /**
+   * Where `read` found it, in which version of the note. Absent when the read gave no
+   * lines or no checksum, or when two writes stand at the same lines: then nothing says
+   * which writing an edge out of the line id leaves.
+   */
+  at?: { checksum: string; lines: readonly [number, number] };
+}
+
+/** Something written to a note: an observation `read` returned, or a write the log lists. */
+export interface NoteEntry extends WriteView {
+  /** `read` returned it. */
+  read: boolean;
+  /** The server shortened it: it can rule a use out, and confirms none. */
+  cut: boolean;
+  /** A person's line that no write made has no session to compare. */
+  byHand: boolean;
+  /** The observation, when it has a `line_id`. */
+  line?: Line;
 }
 
 export interface Lines {
+  /** The first writing of the line, by the latest moment each can have been made. */
   get: (place: PlaceRef) => Line | undefined;
-  /** All distinct observations at `place` that could be its first writing (none is known to precede them), conditioned on `min(to)` and sorted deterministically. */
-  earliestOf: (place: PlaceRef) => readonly Line[];
-  /** All distinct observations at `place` matching any `write_id` in `writeIds`, conditioned on their minimum upper bound and sorted deterministically. */
-  matchingWritesOf: (place: PlaceRef, writeIds: ReadonlySet<string>) => readonly Line[];
   of: (note: NoteRef) => readonly Line[];
-  /** Every visible session write to `note`, including repeated observations and lines without `line_id`. */
-  writesOf: (note: NoteRef) => readonly NoteWrite[];
-  /** Visible session-stamped observations on `note` lacking `loc.line_id`. */
-  noteOnlyObsOf: (note: NoteRef) => readonly NoteWrite[];
-  /** Non-human or cut observations on `note` with missing `write_id`, including lines without `line_id`. */
-  unidentifiedOf: (note: NoteRef) => readonly Moment[];
   all: readonly Line[];
+  /** Every writing of the line on record, in an order the input's order does not change. */
+  writingsOf: (place: PlaceRef) => readonly Writing[];
+  /**
+   * Everything on record that was written to the note, lines without a `line_id` too, in
+   * an order the input's order does not change.
+   */
+  inNote: (note: NoteRef) => readonly NoteEntry[];
 }
 
 /** The viewer's vaults, as a test. */
@@ -225,112 +260,30 @@ function wholeSpan(feed: Span<unknown>): Window | undefined {
   return { since, until };
 }
 
-function lineSignature(line: Line): string {
-  return [
-    line.obs.write_id ?? '',
-    String(line.when.from),
-    String(line.when.to),
-    line.obs.author.kind,
-    line.obs.author.actor,
-    line.obs.cut || line.obs.loc.cut ? '1' : '0',
-    line.obs.category,
-  ].join(SEP);
+export function isCut(obs: ObsLine): boolean {
+  return Boolean(obs.cut || obs.loc.cut);
 }
 
-/** What is known of when one write was made, and by which session. */
-export interface WriteView {
-  session?: string | undefined;
-  write_id?: string | undefined;
-  when: Moment;
+function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
 }
 
-/**
- * Those of `all` that can be the first: no other is known to precede them, by the numbers
- * of one session's writes or else by time.
- */
-export function firstWrites<T extends WriteView>(all: readonly T[]): T[] {
-  const firsts = all.filter((w) => !all.some((o) => precedesWrite(o, w) === 'yes'));
-  if (firsts.length > 0 || all.length === 0) return firsts;
-  // Numbers and times that contradict each other can rule every write out. Time alone
-  // always leaves one.
-  const minTo = Math.min(...all.map((w) => w.when.to));
-  return all.filter((w) => w.when.from <= minTo);
-}
-
-function possibleFirst(all: readonly Line[]): Line[] {
-  if (all.length === 0) return [];
-  let minTo = Infinity;
-  for (const line of all) {
-    if (line.when.to < minTo) minTo = line.when.to;
-  }
-  // An observation can be the first writing iff none is known to precede it: within one
-  // session by the numbers of its writes, across sessions iff `when.from <= minTo`.
-  // Conditioned on being the first writing, its moment cannot exceed `minTo`.
-  const firsts = firstWrites(
-    all.map((line) => ({
-      line,
-      session: line.session,
-      write_id: line.obs.write_id,
-      when: line.when,
-    })),
-  );
-  const candidates: Line[] = [];
-  for (const { line } of firsts) {
-    const to = Math.min(line.when.to, minTo);
-    const conditioned: Line =
-      to === line.when.to
-        ? line
-        : { ...line, when: { from: line.when.from, to: Math.max(line.when.from, to) } };
-    candidates.push(conditioned);
-  }
-  return candidates.sort((a, b) =>
-    lineSignature(a) < lineSignature(b) ? -1 : lineSignature(a) > lineSignature(b) ? 1 : 0,
-  );
+function sortedBy<T>(list: readonly T[], text: (item: T) => string): T[] {
+  const keyed = list.map((item) => [text(item), item] as const);
+  return keyed.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, item]) => item);
 }
 
 export function linesOf(input: ValueInput): Lines {
   const byKey = new Map<string, Line>();
-  const allByKey = new Map<string, Map<string, Line>>();
   const byNote = new Map<string, Line[]>();
-  const writesByNote = new Map<string, Map<string, NoteWrite>>();
-  const noteOnlyObsByNote = new Map<string, Map<string, NoteWrite>>();
-  const unidentifiedByNote = new Map<string, Moment[]>();
-  const addWriteTo = (
-    target: Map<string, Map<string, NoteWrite>>,
-    note: NoteRef,
-    entry: NoteWrite,
-  ) => {
-    const key = noteKey(note);
-    const map = target.get(key) ?? new Map<string, NoteWrite>();
-    const existing = map.get(entry.write_id);
-    if (!existing || entry.when.to < existing.when.to) {
-      map.set(entry.write_id, {
-        ...entry,
-        ...(existing?.cut || entry.cut ? { cut: true } : {}),
-      });
-    } else if (entry.cut && !existing.cut) {
-      map.set(entry.write_id, { ...existing, cut: true });
-    }
-    target.set(key, map);
-  };
+  const writings = new Map<string, Writing[]>();
+  const entries = new Map<string, NoteEntry[]>();
   const can = reads(input);
-  if (input.writes.state === 'read') {
-    for (const write of input.writes.records) {
-      if (!can(write.vault)) continue;
-      const session = sessionOf(write.write_id);
-      const t = timeOf(write.t);
-      if (session !== undefined && t !== undefined) {
-        addWriteTo(
-          writesByNote,
-          { vault: write.vault, note: write.note },
-          { session, write_id: write.write_id, when: { from: t, to: t + 999 } },
-        );
-      }
-    }
-  }
+  const times = new Map<string, number>();
   if (input.lines.state === 'read') {
     const at = timeOf(input.lines.at) ?? Infinity;
-    const times = new Map<string, number>();
     if (input.writes.state === 'read') {
       for (const write of input.writes.records) {
         const t = timeOf(write.t);
@@ -357,23 +310,15 @@ export function linesOf(input: ValueInput): Lines {
       }
       const when = { from: span.from, to: Math.max(span.from, to) };
       const session = sessionOf(obs.write_id);
-      const cut = Boolean(obs.cut || obs.loc.cut);
-      // Record note-level ownership BEFORE filtering out observations without `line_id`.
-      if (session !== undefined && obs.write_id !== undefined) {
-        const entry: NoteWrite = {
-          session,
-          write_id: obs.write_id,
-          when,
-          ...(cut ? { cut: true } : {}),
-        };
-        addWriteTo(writesByNote, { vault, note }, entry);
-        if (line_id === undefined) addWriteTo(noteOnlyObsByNote, { vault, note }, entry);
-      } else if (obs.author.kind !== 'human' || cut) {
-        const nKey = noteKey({ vault, note });
-        const list = unidentifiedByNote.get(nKey) ?? [];
-        list.push(when);
-        unidentifiedByNote.set(nKey, list);
-      }
+      const entry: NoteEntry = {
+        session,
+        write_id: obs.write_id,
+        when,
+        read: true,
+        cut: isCut(obs),
+        byHand: session === undefined && obs.author.kind === 'human',
+      };
+      push(entries, noteKey({ vault, note }), entry);
       if (line_id === undefined) continue;
       const place = { vault, note, line_id };
       const line: Line = {
@@ -384,42 +329,67 @@ export function linesOf(input: ValueInput): Lines {
         when,
         exact: exact !== undefined,
       };
-      const bucket = allByKey.get(line.key) ?? new Map<string, Line>();
-      bucket.set(lineSignature(line), line);
-      allByKey.set(line.key, bucket);
+      entry.line = line;
+      const { checksum, lines } = obs.loc;
+      push(writings, line.key, {
+        ...viewOf(line),
+        place,
+        line,
+        ...(checksum && lines ? { at: { checksum, lines } } : {}),
+      });
       // The same words written again to a note share an id: the first writing stands, by
-      // the latest moment each can have been made. Overlapping possible first writings are
-      // all kept in `allByKey` / `earliestOf` so eligibility checks stay permutation-invariant.
+      // the latest moment each can have been made.
       const known = byKey.get(line.key);
-      if (
-        !known ||
-        when.to < known.when.to ||
-        (when.to === known.when.to && lineSignature(line) < lineSignature(known))
-      ) {
-        byKey.set(line.key, line);
+      if (!known || when.to < known.when.to) byKey.set(line.key, line);
+    }
+    for (const line of byKey.values()) push(byNote, noteKey(line.place), line);
+  }
+  // A write the log lists and `read` did not return is still on record.
+  if (input.writes.state === 'read') {
+    for (const write of input.writes.records) {
+      const session = sessionOf(write.write_id);
+      const t = timeOf(write.t);
+      if (!can(write.vault) || session === undefined || t === undefined) continue;
+      const view = { session, write_id: write.write_id, when: { from: t, to: t + 999 } };
+      push(entries, noteKey(write), { ...view, read: false, cut: false, byHand: false });
+      for (const { line_id } of write.lines) {
+        const place = { vault: write.vault, note: write.note, line_id };
+        const known = writings.get(placeKey(place)) ?? [];
+        if (!known.some((w) => w.write_id === write.write_id)) {
+          push(writings, placeKey(place), { ...view, place });
+        }
       }
     }
-    for (const line of byKey.values()) {
-      const key = noteKey(line.place);
-      const list = byNote.get(key);
-      if (list) list.push(line);
-      else byNote.set(key, [line]);
-    }
+  }
+  const where = ({ at }: Writing) => (at ? `${at.checksum}${SEP}${at.lines.join(SEP)}` : '');
+  const sign = (w: Writing) =>
+    [
+      w.write_id,
+      where(w),
+      String(w.when.from),
+      String(w.when.to),
+      JSON.stringify(w.line?.obs),
+    ].join(SEP);
+  for (const [key, list] of writings) {
+    // Two writes at the same lines of one version: the lines no longer say which is which.
+    const placed = list.map(({ at, ...w }) =>
+      at && list.every((o) => o.write_id === w.write_id || where(o) !== where({ ...w, at }))
+        ? { ...w, at }
+        : w,
+    );
+    writings.set(key, sortedBy([...new Map(placed.map((w) => [sign(w), w])).values()], sign));
+  }
+  for (const [key, list] of entries) {
+    const order = (e: NoteEntry) =>
+      [e.write_id, e.line?.key, String(e.when.from), String(e.when.to), String(e.read)].join(SEP);
+    entries.set(key, sortedBy(list, order));
   }
   return {
     get: (place) => byKey.get(placeKey(place)),
-    earliestOf: (place) => possibleFirst([...(allByKey.get(placeKey(place))?.values() ?? [])]),
-    matchingWritesOf: (place, writeIds) =>
-      possibleFirst(
-        [...(allByKey.get(placeKey(place))?.values() ?? [])].filter(
-          (l) => l.obs.write_id !== undefined && writeIds.has(l.obs.write_id),
-        ),
-      ),
     of: (note) => byNote.get(noteKey(note)) ?? [],
-    writesOf: (note) => [...(writesByNote.get(noteKey(note))?.values() ?? [])],
-    noteOnlyObsOf: (note) => [...(noteOnlyObsByNote.get(noteKey(note))?.values() ?? [])],
-    unidentifiedOf: (note) => unidentifiedByNote.get(noteKey(note)) ?? [],
     all: [...byKey.values()],
+    writingsOf: (place) => writings.get(placeKey(place)) ?? [],
+    inNote: (note) => entries.get(noteKey(note)) ?? [],
   };
 }
 
@@ -437,32 +407,27 @@ export function citeLine(role: Role, line: Line): Cited {
 
 // ---- edges out of lines ----
 
-/** What one writing of a line shows by itself. */
-export interface OwnEdges {
-  /** The notes the writer of this writing had been served. */
-  served: ReadonlySet<string>;
-  /** The ends of the relation edges out of this writing. */
-  relations: ReadonlyArray<{ name: string; to: PlaceRef }>;
+/** One relation or evidence edge out of a line id, with where `links` found its line. */
+export interface Out {
+  from: NoteLoc;
+  /** An evidence edge: the note that was served. */
+  served?: string;
+  relation?: { name: string; to: PlaceRef };
 }
 
 export interface Edges {
   /** The ends of the relation edges out of a line id, in whichever writing of the line. */
   relations: (line: Line) => ReadonlyArray<{ name: string; to: PlaceRef }>;
-  /**
-   * The notes the writer of any writing of the line had been served. Not what this
-   * writing was served: `ofWrite` says that.
-   */
+  /** The notes the writer of any writing of the line had been served. */
   served: (line: Line) => ReadonlySet<string>;
-  /**
-   * The edges out of this writing of the line alone. The same words written again share a
-   * `line_id`, and what one of the writes was served or names says nothing of another:
-   * whoever judges one write reads its edges here.
-   */
-  ofWrite: (line: Line) => OwnEdges;
   /** The code the line is anchored to. */
   code: (line: Line) => ReadonlyArray<CodeLoc | CommitLoc>;
   /** Every relation edge of this name whose two ends are lines. */
   between: (name: string) => ReadonlyArray<{ from: PlaceRef; to: PlaceRef }>;
+  /** Each relation and evidence edge out of a line id. `leaves` says which writing it is of. */
+  out: (place: PlaceRef) => readonly Out[];
+  /** The relation edges out of a note that name no line of it. */
+  unplaced: ReadonlyArray<{ from: NoteRef; name: string; to: PlaceRef }>;
 }
 
 function placeOf(loc: NoteLoc): PlaceRef {
@@ -471,54 +436,46 @@ function placeOf(loc: NoteLoc): PlaceRef {
 }
 
 /**
- * Whether an edge out of a line id leaves this writing of it. `links` and `read` both say
- * at which lines of the note they found a line, so within one version of the note the
- * lines decide. An edge or a line that gives none, or two versions of the note, leave the
- * `line_id` alone to go by: the edge is then taken as said of every writing of the line.
+ * Whether an edge out of a line id leaves this writing of the line. This is the one place
+ * that says so, and it has three answers. `links` and `read` each give the version of the
+ * note they saw and the lines they found the line at: in one version the lines decide.
+ * Two versions, a missing checksum or missing lines, and a writing that was not read leave
+ * it unknown, which is never taken for yes or for no.
  */
-function leaves(from: NoteLoc, line: Line): boolean {
-  const at = line.obs.loc;
-  if (from.lines === undefined || at.lines === undefined) return true;
-  if (from.checksum && at.checksum && from.checksum !== at.checksum) return true;
-  return from.lines[0] === at.lines[0] && from.lines[1] === at.lines[1];
-}
-
-interface PlacedEdge {
-  from: NoteLoc;
-  /** An evidence edge: the note that was served. */
-  served?: string;
-  relation?: { name: string; to: PlaceRef };
+export function leaves(from: NoteLoc, writing: Writing): Answer {
+  const { at } = writing;
+  if (!at || !from.lines || !from.checksum || from.checksum !== at.checksum) return 'unsure';
+  return from.lines[0] === at.lines[0] && from.lines[1] === at.lines[1] ? 'yes' : 'no';
 }
 
 export function edgesOf(input: ValueInput): Edges {
   const relations = new Map<string, Map<string, { name: string; to: PlaceRef }>>();
   const served = new Map<string, Set<string>>();
-  /** Each relation and evidence edge out of a line id, with where `links` found its line. */
-  const placed = new Map<string, PlacedEdge[]>();
-  const place = (key: string, edge: PlacedEdge) => {
-    const list = placed.get(key);
-    if (list) list.push(edge);
-    else placed.set(key, [edge]);
-  };
+  const out = new Map<string, Out[]>();
+  const unplaced: Array<{ from: NoteRef; name: string; to: PlaceRef }> = [];
   const code = new Map<string, Map<string, CodeLoc | CommitLoc>>();
   const between = new Map<string, Map<string, { from: PlaceRef; to: PlaceRef }>>();
   if (input.links.state === 'read') {
     const can = reads(input);
     for (const link of input.links.records) {
-      if (!isNote(link.from) || !can(link.from.vault) || link.from.line_id === undefined) continue;
+      if (!isNote(link.from) || !can(link.from.vault)) continue;
       const from = placeOf(link.from);
       const key = placeKey(from);
-      if (isNote(link.to)) {
+      if (link.from.line_id === undefined) {
+        if (link.kind === 'relation' && link.name && isNote(link.to) && can(link.to.vault)) {
+          unplaced.push({ from, name: link.name, to: placeOf(link.to) });
+        }
+      } else if (isNote(link.to)) {
         if (!can(link.to.vault)) continue;
         const to = placeOf(link.to);
         if (link.kind === 'evidence') {
           const set = served.get(key) ?? new Set();
           served.set(key, set.add(noteKey(to)));
-          place(key, { from: link.from, served: noteKey(to) });
+          push(out, key, { from: link.from, served: noteKey(to) });
         } else if (link.kind === 'relation' && link.name !== undefined) {
           const map = relations.get(key) ?? new Map<string, { name: string; to: PlaceRef }>();
           relations.set(key, map.set(`${link.name}${SEP}${placeKey(to)}`, { name: link.name, to }));
-          place(key, { from: link.from, relation: { name: link.name, to } });
+          push(out, key, { from: link.from, relation: { name: link.name, to } });
           if (to.line_id !== undefined) {
             const pairs =
               between.get(link.name) ?? new Map<string, { from: PlaceRef; to: PlaceRef }>();
@@ -534,19 +491,9 @@ export function edgesOf(input: ValueInput): Edges {
   return {
     relations: (line) => [...(relations.get(line.key)?.values() ?? [])],
     served: (line) => served.get(line.key) ?? new Set(),
-    ofWrite: (line) => {
-      const notes = new Set<string>();
-      const named = new Map<string, { name: string; to: PlaceRef }>();
-      for (const edge of placed.get(line.key) ?? []) {
-        if (!leaves(edge.from, line)) continue;
-        if (edge.served !== undefined) notes.add(edge.served);
-        if (edge.relation) {
-          named.set(`${edge.relation.name}${SEP}${placeKey(edge.relation.to)}`, edge.relation);
-        }
-      }
-      return { served: notes, relations: [...named.values()] };
-    },
     code: (line) => [...(code.get(line.key)?.values() ?? [])],
     between: (name) => [...(between.get(name)?.values() ?? [])],
+    out: (place) => out.get(placeKey(place)) ?? [],
+    unplaced,
   };
 }

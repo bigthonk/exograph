@@ -14,6 +14,8 @@ const FAILED: Unread = { state: 'unread', why: 'failed' };
 const SKIPPED: Unread = { state: 'unread', why: 'not-asked' };
 const MAX_LINES = 12;
 const MAX_NOTES = 24;
+/** How often a note that changed between `links` and `read` is asked again. */
+const MAX_AGAIN = 2;
 
 async function recall(
   api: ApiClient,
@@ -58,7 +60,6 @@ async function citations(
   if (log.more) writeGaps.add('more');
   const selected = new Map<string, { place: Required<PlaceRef>; writeIds: Set<string> }>();
   const notes = new Map<string, NoteRef>();
-  const edges: Link[] = [];
   const writes = log.items.filter(
     (w) =>
       readable.includes(w.vault) &&
@@ -81,10 +82,13 @@ async function citations(
     }
   }
 
+  // Every `links` and `read` call of one opening is one of these.
+  let calls = MAX_LINES + MAX_NOTES;
   // A missing page might contain the citation. Never score its evidence as a miss.
-  const linked = new Set<string>();
-  for (const [key, { place }] of selected) {
+  const pages = new Map<string, { edges: Link[]; versions: Set<string> }>();
+  const askLinks = async (key: string, place: Required<PlaceRef>): Promise<Gap | undefined> => {
     signal.throwIfAborted();
+    calls--;
     const page = await api
       .call(
         'links',
@@ -93,34 +97,36 @@ async function citations(
       )
       .catch(() => null);
     if (!page || page.more || page.cut || page.edges?.some((e) => e.cut)) {
-      linkGaps.add(!page ? 'failed' : page.more ? 'more' : 'cut');
-      continue;
+      return !page ? 'failed' : page.more ? 'more' : 'cut';
     }
-    linked.add(key);
+    const found = { edges: [] as Link[], versions: new Set<string>() };
     for (const edge of page.edges ?? []) {
       const { from, to } = edge;
-      if (
-        !isNote(from) ||
-        placeKey(from) !== key ||
-        !isNote(to) ||
-        !readable.includes(to.vault) ||
-        edge.name === 'src'
-      )
-        continue;
+      if (!isNote(from) || placeKey(from) !== key) continue;
+      if (from.checksum) found.versions.add(from.checksum);
+      if (!isNote(to) || !readable.includes(to.vault) || edge.name === 'src') continue;
       if (!notes.has(noteKey(to)) && notes.size >= MAX_NOTES) {
         lineGaps.add('more');
         continue;
       }
       notes.set(noteKey(to), { vault: to.vault, note: to.note });
-      edges.push(edge);
+      found.edges.push(edge);
     }
+    pages.set(key, found);
+    return undefined;
+  };
+  for (const [key, { place }] of selected) {
+    const gap = await askLinks(key, place);
+    if (gap) linkGaps.add(gap);
   }
-  if (selected.size && !linked.size) return { writes: SKIPPED, lines: SKIPPED, links: FAILED };
+  if (selected.size && !pages.size) return { writes: SKIPPED, lines: SKIPPED, links: FAILED };
 
-  const visible = new Set<string>();
-  const lines: ObsLine[] = [];
-  for (const [key, place] of notes) {
+  const read = new Map<string, ObsLine[]>();
+  const asked = new Set<string>();
+  const askRead = async (key: string, place: NoteRef): Promise<Gap | undefined> => {
     signal.throwIfAborted();
+    calls--;
+    asked.add(key);
     const result = await api
       .call('read', { ...place, verbosity: 'detailed' }, { signal })
       .catch(() => null);
@@ -131,20 +137,46 @@ async function citations(
       result.truncated ||
       result.cut
     ) {
-      lineGaps.add(result ? 'cut' : 'failed');
-      continue;
+      return result ? 'cut' : 'failed';
     }
-    visible.add(key);
-    let anyCut = false;
-    for (const line of result.lines ?? []) {
-      if (noteKey(line.loc) !== key) continue;
-      if (line.cut) anyCut = true;
-      // Retain every observation so full source history stays intact; verified destination
-      // write identities are passed separately via `destinationWrites`.
-      lines.push(line);
-    }
-    if (anyCut) lineGaps.add('cut');
+    // Every observation is kept: the history of a source is in the lines beside it.
+    read.set(
+      key,
+      (result.lines ?? []).filter((line) => noteKey(line.loc) === key),
+    );
+    return undefined;
+  };
+  for (const [key, place] of notes) {
+    const gap = await askRead(key, place);
+    if (gap) lineGaps.add(gap);
   }
+
+  // `links` and `read` can have seen two versions of a note, when it was written to between
+  // the two calls. An edge then says nothing of which writing of a repeated line it leaves
+  // (`leaves` in records.ts). Ask both again, a fixed number of times and out of the same
+  // calls, until they speak of one version. If they never do, the edges stay as they are
+  // and the lines they leave are listed as unresolved.
+  const stale = () =>
+    [...pages].flatMap(([key, { versions }]) => {
+      const place = selected.get(key)?.place;
+      const lines = place ? (read.get(noteKey(place)) ?? []) : [];
+      const seen = lines.filter((line) => placeKey(line.loc) === key).map((l) => l.loc.checksum);
+      return place && seen.some((version) => [...versions].some((other) => other !== version))
+        ? [{ key, place }]
+        : [];
+    });
+  for (let again = 0; again < MAX_AGAIN && calls > 0 && stale().length > 0; again++) {
+    for (const { key, place } of stale()) if (calls > 0) await askLinks(key, place);
+    // The page may now be ahead of the read, or name a note that was not read yet.
+    const late = new Map(stale().map(({ place }) => [noteKey(place), place as NoteRef]));
+    for (const [key, place] of notes) if (!asked.has(key)) late.set(key, place);
+    for (const [key, place] of late) if (calls > 0) await askRead(key, place);
+  }
+
+  const visible = new Set(read.keys());
+  const lines = [...read.values()].flat();
+  if (lines.some((line) => line.cut)) lineGaps.add('cut');
+  const edges = [...pages.values()].flatMap((page) => page.edges);
   const verifiedByKey = new Map<string, Set<string>>();
   for (const line of lines) {
     const key = placeKey(line.loc);
@@ -154,28 +186,19 @@ async function citations(
     set.add(line.write_id);
     verifiedByKey.set(key, set);
   }
-  const ready = new Set([...verifiedByKey.keys()].filter((key) => linked.has(key)));
+  const ready = new Set([...verifiedByKey.keys()].filter((key) => pages.has(key)));
   const missingWrite = [...selected].some(
     ([key, { writeIds }]) => (verifiedByKey.get(key)?.size ?? 0) < writeIds.size,
   );
   if (verifiedByKey.size < selected.size || missingWrite) lineGaps.add('failed');
   if (selected.size && !ready.size) return NO_EVIDENCE;
 
-  const destinationWrites: DestinationWriteRef[] = [];
-  for (const key of ready) {
+  // Every write the log lists for a line that was linked and read, also one that the read
+  // did not return: the rule finds it in the log and leaves the line unresolved.
+  const destinationWrites: DestinationWriteRef[] = [...ready].flatMap((key) => {
     const sel = selected.get(key);
-    const writeIds = verifiedByKey.get(key);
-    if (!sel || !writeIds) continue;
-    // A selected write that the read did not return stays a candidate, marked unread: were
-    // it dropped, a later copy of the line would stand as its first writing.
-    for (const write_id of sel.writeIds) {
-      destinationWrites.push({
-        ...sel.place,
-        write_id,
-        ...(writeIds.has(write_id) ? {} : { unread: true as const }),
-      });
-    }
-  }
+    return sel ? [...sel.writeIds].map((write_id) => ({ ...sel.place, write_id })) : [];
+  });
 
   // The filtered log cannot date a different agent's source. Look up timestamps
   // once, without adding any destinations or following another page.

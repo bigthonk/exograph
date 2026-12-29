@@ -14,8 +14,9 @@
    or whose observation was shortened by the server while retaining coherent session and
    timing). Candidate records whose cross-session eligibility or destination observation
    cannot be verified (such as a link with no observation `line_id`, an unread destination
-   line, missing session identity, uncertain ordering or a cut/missing source line) stay
-   under **Not settled by the records** (grouped once per destination identity) and are
+   line, missing session identity, uncertain ordering, a cut/missing source line, or
+   evidence that cannot be put on one writing of a repeated line) stay under **Not settled
+   by the records** (grouped once per destination identity), each with its reason, and are
    never added to confirmed counts. Each grouped item is keyed by its visible observation
    identity (`vault`, `note`, `line_id`), not by its wording.
 3. Open **Show the records** on either card for the source-note view, or **Show
@@ -46,7 +47,9 @@ saved or a better outcome.
 
 Each opening checks at most the newest 100 visible calls, outgoing links for 12 lines
 of the loaded writes (one page per line), 24 distinct notes and one page of 200
-writes to date sources. That is at most 38 extra requests. A missing, truncated or
+writes to date sources. That is at most 38 extra requests. When `links` and `read` saw two
+versions of a note (it was written to between the two calls), both are asked again, at most
+twice and out of the same 36 calls, until they speak of one version. A missing, truncated or
 shortened page, or any unclassified destination, leaves the result **Incomplete** and
 qualifies counts as covering only the checked visible records. **Unavailable** shows
 **Not known** (never `0`), distinguishing missing data from a complete negative result
@@ -152,28 +155,36 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   or with different `line_id`s stays distinct.
 - The first writing of a line decides whose it is. One session's writes are ordered by
   their numbers, even within one second. Between sessions only the time can say, so two
-  sessions that wrote the line in the same second can each be the first. A count then
-  needs every such write to agree: a citation is confirmed, or a served note counted as
-  not named, only when each of them shows it by itself. The breakdown names no write or
-  time for a line with several possible first writes, and **Show the records** lists each
-  of them. A line that was linked and not read is judged in the same way from every write
-  the log lists for it.
+  sessions that wrote the line in the same second can each be the first. Every write that
+  can be the first is a candidate, and each is judged by itself. A citation or a decision
+  is confirmed only when every candidate is confirmed, a served note is a definite miss
+  (0 of 1) only when it is one for every candidate, and a line is left out only when every
+  candidate rules it out. Whatever is left is under **Not settled by the records** with
+  its reason, and the card is **Incomplete**. The breakdown names no write or time for a
+  line with several candidates, and **Show the records** lists each of them.
 - What a write was served, and what it names, belongs to that write alone. The same words
-  written again share a `line_id` and stand on another line of the note, and `links` gives
-  each edge with the lines it leaves (`from.lines`), as `read` gives each line. Each write
-  that can be the first is asked by itself whether it was served the note and names it,
-  and only then are the answers put together: a later writing that was served the note
-  lends the first one nothing, and two tied writers of which one was served it leave the
-  note undecided. An edge that gives no lines, or that `links` found in another version of
-  the note than `read` (the checksums differ), has only the `line_id` to go by and is
-  taken as said of every writing of the line. The server gives the lines with every edge
-  out of a line, so the first needs made-up data, and the second a note with a repeated
-  line that changed between the two calls.
-- In the Activity write-log snapshot, a write that Activity lists and `read` no longer
-  returns, because the note changed in between, confirms nothing. While it can be the
-  first writing of its line, the line's citations stay under **Not settled by the
-  records** (`missing-write`) and the card is **Incomplete**, whatever the copy that was
-  read says. A lost write that came after one that was read changes no count.
+  written again share a `line_id` and stand on other lines of the note. `links` gives each
+  edge with the version of the note (`from.checksum`) and the lines it leaves
+  (`from.lines`), and `read` gives the same for each line. One function, `leaves` in
+  `records.ts`, says whether an edge leaves a writing, and it has three answers: yes, no,
+  and unknown. Two versions of the note, a missing checksum, missing lines, two writes at
+  the same lines and a writing that was not read are unknown. Unknown is never counted as
+  yes and never as no: the line is then unresolved (`evidence-unplaced`). Nothing this
+  count or its breakdown shows is read by `line_id` alone.
+- The snapshot removes most of these unknowns by asking again (above). A note that keeps
+  changing, or an opening that has used its 36 calls, stays unresolved. Direct callers of
+  `measureValue(input)` must pass edges and lines of one version, with their checksums
+  and lines, as the server gives them.
+- A write that the log lists and `read` no longer returns, because the note changed in
+  between, confirms nothing and may have been undone. The first writing is then taken both
+  with such writes and without them. Unless both readings agree, the line's citations stay
+  under **Not settled by the records** (`missing-write`) and the card is **Incomplete**.
+  A lost write that came after one that was read changes no count.
+- In a snapshot of the write log, a line whose first writing is not one of the listed
+  writes is no destination, even when a listed write repeated its words later.
+- This covers **Reused across sessions** and its breakdown. **Claims independently
+  reinforced** and **New relationships verified**, which the write log does not show,
+  still read the edges of a line by its `line_id`, as before.
 - Any observation carrying a `write_id` participates in cross-session checks by its
   session ID regardless of author kind; a non-cut human line with no `write_id` (edited
   outside any session) has no session and is excluded.
@@ -187,11 +198,15 @@ npx vitest run src/activity/value
 
 `measure.test.ts` holds the cases that must not inflate a number: retries, repeated reads,
 shared and circular origins, a session's own work, and vaults the viewer may not read.
-`captured.test.ts` measures what a real server answered. To record that again, from the
-repository root:
+`captured.test.ts` measures what a real server answered. `repeated.test.ts` replays what a
+real server answered for a decision written twice to a note that changed between `links`
+and `read`, and holds the rule to a plain one over every arrangement of two or three writes
+of one line. To record both again, from the repository root (each run uses new temporary
+roots with invented notes, and the ids in `ActivitySnapshot.test.tsx` follow `captured.json`):
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 ui/src/activity/value/capture.py rattle/rust/target/debug/exograph > ui/src/activity/value/captured.json
-cd ui && npx prettier --write src/activity/value/captured.json
+python3 ui/src/activity/value/capture.py rattle/rust/target/debug/exograph repeated > ui/src/activity/value/repeated.json
+cd ui && npx prettier --write src/activity/value/captured.json src/activity/value/repeated.json
 ```

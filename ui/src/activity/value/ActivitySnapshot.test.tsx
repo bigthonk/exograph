@@ -6,7 +6,7 @@ import { fakeApi, signedIn } from '../../compose/testing';
 import ActivityPage from '../ActivityPage';
 import answers from './captured.json';
 
-const path = '/activity?agent=relay&vault=org&since=2026-12-25&until=2026-12-25';
+const path = '/activity?agent=relay&vault=org&since=2026-12-29&until=2026-12-29';
 const button = () => screen.getByRole('button', { name: /Inspect recall/ });
 
 function server(override?: (route: string, args: unknown) => unknown) {
@@ -36,7 +36,7 @@ function server(override?: (route: string, args: unknown) => unknown) {
                     author: l.author,
                     write_id: l.write_id,
                     lines: [],
-                    t: '2026-12-25T06:21:41Z',
+                    t: '2026-12-29T06:21:41Z',
                   })),
               ),
             };
@@ -55,7 +55,7 @@ function server(override?: (route: string, args: unknown) => unknown) {
 describe('Inspect recall and citations in the write log', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-12-26T01:00:00Z'));
+    vi.setSystemTime(new Date('2026-12-30T01:00:00Z'));
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -90,8 +90,8 @@ describe('Inspect recall and citations in the write log', () => {
     await user.keyboard('{Enter}');
     expect(reuse).toHaveTextContent('Replaced');
     for (const [note, id] of [
-      ['berths', '5a20de75421f'],
-      ['crane', '875d751574ed'],
+      ['berths', '9930e8e2e99c'],
+      ['crane', 'f710267d4257'],
     ] as const) {
       expect(within(reuse).getByRole('link', { name: new RegExp(id) })).toHaveAttribute(
         'href',
@@ -116,7 +116,7 @@ describe('Inspect recall and citations in the write log', () => {
     const user = userEvent.setup();
     const event = answers.trace.events.find((e) => e.tool === 'read' && e.ok);
     const api = server((route) =>
-      route === 'trace' ? { events: [{ ...event, t: '2026-12-25T01:00:00.500Z' }] } : undefined,
+      route === 'trace' ? { events: [{ ...event, t: '2026-12-29T01:00:00.500Z' }] } : undefined,
     );
     render(signedIn(<ActivityPage />, { api, path: '/activity?agent=relay' }));
     await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
@@ -126,7 +126,7 @@ describe('Inspect recall and citations in the write log', () => {
   });
 
   it('includes older visible writes when Since is unset', async () => {
-    vi.setSystemTime(new Date('2026-12-27T01:00:00Z'));
+    vi.setSystemTime(new Date('2026-12-31T01:00:00Z'));
     const user = userEvent.setup();
     render(signedIn(<ActivityPage />, { api: server(), path: '/activity?agent=relay' }));
     await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
@@ -140,7 +140,7 @@ describe('Inspect recall and citations in the write log', () => {
     const api = server((route) =>
       route === 'trace'
         ? {
-            events: answers.trace.events.map((e) => ({ ...e, t: '2026-12-26T00:30:00Z' })),
+            events: answers.trace.events.map((e) => ({ ...e, t: '2026-12-30T00:30:00Z' })),
             older: 'epoch-1',
           }
         : undefined,
@@ -280,14 +280,22 @@ describe('Inspect recall and citations in the write log', () => {
     const berthLine2 = {
       ...berthLine1,
       loc: { ...berthLine1.loc, line_id: '5a20de75421e', lines: [13, 13] },
-      write_id: 'ff83a7d384a9.2',
+      write_id: 'd81eecf8e4ed.2',
     };
-    const decision1Id = '875d751574ed';
+    const decision1Id = 'f710267d4257';
     const decision2Id = '875d751574ee';
     const correctionId = '875d751574ef';
     const unclassifiedId = '875d751574f0';
     const cutDecisionId = '875d751574f1';
     const sameWording = 'Use the north berth';
+    // As the server gives a line to `read` and to `links`: its lines in one version of the note.
+    const stands = (note: string, line_id: string | undefined, row = 12) => ({
+      vault: 'org',
+      note,
+      line_id,
+      lines: [row, row],
+      checksum: `sha256:${'0'.repeat(64)}`,
+    });
 
     const api = server((route, args) => {
       const { agent, note, line_id } = args as { agent?: string; note?: string; line_id?: string };
@@ -298,46 +306,46 @@ describe('Inspect recall and citations in the write log', () => {
             {
               ...baseWrite,
               note: 'crane.md',
-              write_id: 'b6a299afd7b6.1',
+              write_id: 'f06974ca6f01.1',
               lines: [
                 {
                   line_id: decision1Id,
                   category: 'decision',
                   provenance: 'stated',
-                  text: `- [decision] ${sameWording} #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)`,
+                  text: `- [decision] ${sameWording} #stated (by:relay@3ade172e 2026-12-29) (2026-12-29)`,
                 },
               ],
             },
             {
               ...baseWrite,
               note: 'dock.md',
-              write_id: 'b6a299afd7b6.2',
+              write_id: 'f06974ca6f01.2',
               lines: [
                 {
                   line_id: decision2Id,
                   category: 'decision',
                   provenance: 'stated',
-                  text: `- [decision] ${sameWording} #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)`,
+                  text: `- [decision] ${sameWording} #stated (by:relay@3ade172e 2026-12-29) (2026-12-29)`,
                 },
               ],
             },
             {
               ...baseWrite,
               note: 'crane.md',
-              write_id: 'b6a299afd7b6.3',
+              write_id: 'f06974ca6f01.3',
               lines: [
                 {
                   line_id: correctionId,
                   category: 'supersedes',
                   provenance: 'stated',
-                  text: `- [supersedes] Update berth choice #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)`,
+                  text: `- [supersedes] Update berth choice #stated (by:relay@3ade172e 2026-12-29) (2026-12-29)`,
                 },
               ],
             },
             {
               ...baseWrite,
               note: 'misc.md',
-              write_id: 'b6a299afd7b6.4',
+              write_id: 'f06974ca6f01.4',
               lines: [
                 {
                   line_id: unclassifiedId,
@@ -350,13 +358,13 @@ describe('Inspect recall and citations in the write log', () => {
             {
               ...baseWrite,
               note: 'cut.md',
-              write_id: 'b6a299afd7b6.5',
+              write_id: 'f06974ca6f01.5',
               lines: [
                 {
                   line_id: cutDecisionId,
                   category: 'decision',
                   provenance: 'stated',
-                  text: '- [decision] Shortened destination #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)',
+                  text: '- [decision] Shortened destination #stated (by:relay@3ade172e 2026-12-29) (2026-12-29)',
                 },
               ],
             },
@@ -373,7 +381,7 @@ describe('Inspect recall and citations in the write log', () => {
               author: berthLine1.author,
               write_id: berthLine1.write_id,
               lines: [],
-              t: '2026-12-25T06:21:41Z',
+              t: '2026-12-29T06:21:41Z',
             },
             {
               vault: 'org',
@@ -381,13 +389,13 @@ describe('Inspect recall and citations in the write log', () => {
               author: berthLine2.author,
               write_id: berthLine2.write_id,
               lines: [],
-              t: '2026-12-25T06:21:42Z',
+              t: '2026-12-29T06:21:42Z',
             },
           ],
         };
       }
       if (route === 'links') {
-        const from = { vault: 'org', note: note ?? '', line_id };
+        const from = stands(note ?? '', line_id, line_id === correctionId ? 13 : 12);
         const evidence = {
           from,
           to: { vault: 'org', note: 'berths.md' },
@@ -424,16 +432,16 @@ describe('Inspect recall and citations in the write log', () => {
             lines: [
               {
                 ...craneLine,
-                loc: { vault: 'org', note, line_id: decision1Id },
+                loc: stands(note, decision1Id),
                 category: 'decision',
-                write_id: 'b6a299afd7b6.1',
+                write_id: 'f06974ca6f01.1',
                 superseded_by: [{ vault: 'org', note, line_id: correctionId }],
               },
               {
                 ...craneLine,
-                loc: { vault: 'org', note, line_id: correctionId },
+                loc: stands(note, correctionId, 13),
                 category: 'supersedes',
-                write_id: 'b6a299afd7b6.3',
+                write_id: 'f06974ca6f01.3',
               },
             ],
           };
@@ -445,9 +453,9 @@ describe('Inspect recall and citations in the write log', () => {
             lines: [
               {
                 ...craneLine,
-                loc: { vault: 'org', note, line_id: decision2Id },
+                loc: stands(note, decision2Id),
                 category: 'decision',
-                write_id: 'b6a299afd7b6.2',
+                write_id: 'f06974ca6f01.2',
               },
             ],
           };
@@ -459,9 +467,9 @@ describe('Inspect recall and citations in the write log', () => {
             lines: [
               {
                 ...craneLine,
-                loc: { vault: 'org', note, line_id: unclassifiedId },
+                loc: stands(note, unclassifiedId),
                 category: '',
-                write_id: 'b6a299afd7b6.4',
+                write_id: 'f06974ca6f01.4',
               },
             ],
           };
@@ -473,9 +481,9 @@ describe('Inspect recall and citations in the write log', () => {
             lines: [
               {
                 ...craneLine,
-                loc: { vault: 'org', note, line_id: cutDecisionId },
+                loc: stands(note, cutDecisionId),
                 category: 'decision',
-                write_id: 'b6a299afd7b6.5',
+                write_id: 'f06974ca6f01.5',
                 cut: true,
               },
             ],
@@ -568,7 +576,7 @@ describe('Inspect recall and citations in the write log', () => {
     const craneLine = craneRead.lines[0];
     if (!berthLine || !craneLine) throw new Error('missing captured lines');
 
-    // Source is written by scout (session ff83a7d384a9.1) at 08:00.
+    // Source is written by scout (session d81eecf8e4ed.1) at 08:00.
     // Relay wrote the same decision line_id at 09:00, and scout repeated it at 10:00.
     // Filtering to scout selects only scout's 10:00 write (same session as source -> 0 reuse).
     const api = server((route, args) => {
@@ -581,8 +589,8 @@ describe('Inspect recall and citations in the write log', () => {
               ...baseWrite,
               author: berthLine.author,
               note: 'crane.md',
-              write_id: 'ff83a7d384a9.2',
-              t: '2026-12-25T10:00:00Z',
+              write_id: 'd81eecf8e4ed.2',
+              t: '2026-12-29T10:00:00Z',
               lines: [
                 {
                   line_id: craneLine.loc.line_id,
@@ -603,25 +611,25 @@ describe('Inspect recall and citations in the write log', () => {
               vault: 'org',
               note: 'berths.md',
               author: berthLine.author,
-              write_id: 'ff83a7d384a9.1',
+              write_id: 'd81eecf8e4ed.1',
               lines: [],
-              t: '2026-12-25T08:00:00Z',
+              t: '2026-12-29T08:00:00Z',
             },
             {
               vault: 'org',
               note: 'crane.md',
               author: craneLine.author,
-              write_id: 'b6a299afd7b6.1',
+              write_id: 'f06974ca6f01.1',
               lines: [],
-              t: '2026-12-25T09:00:00Z',
+              t: '2026-12-29T09:00:00Z',
             },
             {
               vault: 'org',
               note: 'crane.md',
               author: berthLine.author,
-              write_id: 'ff83a7d384a9.2',
+              write_id: 'd81eecf8e4ed.2',
               lines: [],
-              t: '2026-12-25T10:00:00Z',
+              t: '2026-12-29T10:00:00Z',
             },
           ],
         };
@@ -641,8 +649,8 @@ describe('Inspect recall and citations in the write log', () => {
           loc: { vault: 'org', note: 'crane.md' },
           truncated: false,
           lines: [
-            { ...craneLine, write_id: 'b6a299afd7b6.1' },
-            { ...craneLine, author: berthLine.author, write_id: 'ff83a7d384a9.2' },
+            { ...craneLine, write_id: 'f06974ca6f01.1' },
+            { ...craneLine, author: berthLine.author, write_id: 'd81eecf8e4ed.2' },
           ],
         };
       }
@@ -652,7 +660,7 @@ describe('Inspect recall and citations in the write log', () => {
     render(
       signedIn(<ActivityPage />, {
         api,
-        path: '/activity?agent=scout&vault=org&since=2026-12-25&until=2026-12-25',
+        path: '/activity?agent=scout&vault=org&since=2026-12-29&until=2026-12-29',
       }),
     );
     await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
@@ -671,7 +679,7 @@ describe('Inspect recall and citations in the write log', () => {
     if (!baseWrite || !craneRead) throw new Error('missing captured fixtures');
     const craneLine = craneRead.lines[0];
     if (!craneLine) throw new Error('missing captured line');
-    const idA = '875d751574ed';
+    const idA = 'f710267d4257';
     const idB = '875d751574ee';
 
     const api = server((route, args) => {
@@ -683,13 +691,13 @@ describe('Inspect recall and citations in the write log', () => {
             {
               ...baseWrite,
               note: 'a.md',
-              write_id: 'b6a299afd7b6.1',
+              write_id: 'f06974ca6f01.1',
               lines: [{ line_id: idA, category: 'decision', provenance: 'stated', text: 'A' }],
             },
             {
               ...baseWrite,
               note: 'b.md',
-              write_id: 'b6a299afd7b6.2',
+              write_id: 'f06974ca6f01.2',
               lines: [{ line_id: idB, category: 'decision', provenance: 'stated', text: 'B' }],
             },
           ],
@@ -709,7 +717,7 @@ describe('Inspect recall and citations in the write log', () => {
               {
                 ...craneLine,
                 loc: { vault: 'org', note: 'b.md', line_id: idB },
-                write_id: 'b6a299afd7b6.2',
+                write_id: 'f06974ca6f01.2',
               },
             ],
           };
@@ -749,8 +757,8 @@ describe('Inspect recall and citations in the write log', () => {
               ...baseWrite,
               author: berthLine.author,
               note: 'crane.md',
-              write_id: 'ff83a7d384a9.2',
-              t: '2026-12-25T10:00:00Z',
+              write_id: 'd81eecf8e4ed.2',
+              t: '2026-12-29T10:00:00Z',
               lines: [
                 {
                   line_id: craneLine.loc.line_id,
@@ -764,8 +772,8 @@ describe('Inspect recall and citations in the write log', () => {
               ...baseWrite,
               author: craneLine.author,
               note: 'berths.md',
-              write_id: 'b6a299afd7b6.1',
-              t: '2026-12-25T09:00:00Z',
+              write_id: 'f06974ca6f01.1',
+              t: '2026-12-29T09:00:00Z',
               lines: [
                 {
                   line_id: berthLine.loc.line_id,
@@ -786,25 +794,25 @@ describe('Inspect recall and citations in the write log', () => {
               vault: 'org',
               note: 'berths.md',
               author: berthLine.author,
-              write_id: 'ff83a7d384a9.1',
+              write_id: 'd81eecf8e4ed.1',
               lines: [],
-              t: '2026-12-24T08:00:00Z',
+              t: '2026-12-28T08:00:00Z',
             },
             {
               vault: 'org',
               note: 'berths.md',
               author: craneLine.author,
-              write_id: 'b6a299afd7b6.1',
+              write_id: 'f06974ca6f01.1',
               lines: [],
-              t: '2026-12-25T09:00:00Z',
+              t: '2026-12-29T09:00:00Z',
             },
             {
               vault: 'org',
               note: 'crane.md',
               author: berthLine.author,
-              write_id: 'ff83a7d384a9.2',
+              write_id: 'd81eecf8e4ed.2',
               lines: [],
-              t: '2026-12-25T10:00:00Z',
+              t: '2026-12-29T10:00:00Z',
             },
           ],
         };
@@ -837,12 +845,12 @@ describe('Inspect recall and citations in the write log', () => {
           loc: { vault: 'org', note: 'berths.md' },
           truncated: false,
           lines: [
-            { ...berthLine, write_id: 'ff83a7d384a9.1', written: '2026-12-24' },
+            { ...berthLine, write_id: 'd81eecf8e4ed.1', written: '2026-12-28' },
             {
               ...berthLine,
               author: craneLine.author,
-              write_id: 'b6a299afd7b6.1',
-              written: '2026-12-25',
+              write_id: 'f06974ca6f01.1',
+              written: '2026-12-29',
             },
           ],
         };
@@ -851,7 +859,7 @@ describe('Inspect recall and citations in the write log', () => {
         return {
           loc: { vault: 'org', note: 'crane.md' },
           truncated: false,
-          lines: [{ ...craneLine, author: berthLine.author, write_id: 'ff83a7d384a9.2' }],
+          lines: [{ ...craneLine, author: berthLine.author, write_id: 'd81eecf8e4ed.2' }],
         };
       }
       return undefined;
@@ -860,7 +868,7 @@ describe('Inspect recall and citations in the write log', () => {
     render(
       signedIn(<ActivityPage />, {
         api,
-        path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+        path: '/activity?vault=org&since=2026-12-29&until=2026-12-29',
       }),
     );
     await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
@@ -896,8 +904,8 @@ describe('Inspect recall and citations in the write log', () => {
             {
               ...baseWrite,
               note: 'crane.md',
-              write_id: 'b6a299afd7b6.1',
-              t: '2026-12-25T10:00:00Z',
+              write_id: 'f06974ca6f01.1',
+              t: '2026-12-29T10:00:00Z',
               lines: [
                 { line_id: dId, category: 'decision', provenance: 'stated', text: 'D by relay' },
                 ...extraIds.map((id) => ({
@@ -912,8 +920,8 @@ describe('Inspect recall and citations in the write log', () => {
               ...baseWrite,
               author: berthLine.author,
               note: 'crane.md',
-              write_id: 'ff83a7d384a9.2',
-              t: '2026-12-25T09:00:00Z',
+              write_id: 'd81eecf8e4ed.2',
+              t: '2026-12-29T09:00:00Z',
               lines: [
                 { line_id: skippedId, category: 'fact', provenance: 'stated', text: 'skipped' },
                 { line_id: dId, category: 'decision', provenance: 'stated', text: 'D by scout' },
@@ -930,25 +938,25 @@ describe('Inspect recall and citations in the write log', () => {
               vault: 'org',
               note: 'berths.md',
               author: berthLine.author,
-              write_id: 'ff83a7d384a9.1',
+              write_id: 'd81eecf8e4ed.1',
               lines: [],
-              t: '2026-12-25T08:00:00Z',
+              t: '2026-12-29T08:00:00Z',
             },
             {
               vault: 'org',
               note: 'crane.md',
               author: berthLine.author,
-              write_id: 'ff83a7d384a9.2',
+              write_id: 'd81eecf8e4ed.2',
               lines: [],
-              t: '2026-12-25T09:00:00Z',
+              t: '2026-12-29T09:00:00Z',
             },
             {
               vault: 'org',
               note: 'crane.md',
               author: craneLine.author,
-              write_id: 'b6a299afd7b6.1',
+              write_id: 'f06974ca6f01.1',
               lines: [],
-              t: '2026-12-25T10:00:00Z',
+              t: '2026-12-29T10:00:00Z',
             },
           ],
         };
@@ -981,13 +989,13 @@ describe('Inspect recall and citations in the write log', () => {
           loc: { vault: 'org', note: 'crane.md' },
           truncated: false,
           lines: [
-            { ...craneLine, author: berthLine.author, write_id: 'ff83a7d384a9.2' },
-            { ...craneLine, write_id: 'b6a299afd7b6.1' },
+            { ...craneLine, author: berthLine.author, write_id: 'd81eecf8e4ed.2' },
+            { ...craneLine, write_id: 'f06974ca6f01.1' },
             ...extraIds.map((id) => ({
               ...craneLine,
               loc: { vault: 'org', note: 'crane.md', line_id: id },
               category: 'fact',
-              write_id: 'b6a299afd7b6.1',
+              write_id: 'f06974ca6f01.1',
             })),
           ],
         };
@@ -998,7 +1006,7 @@ describe('Inspect recall and citations in the write log', () => {
     render(
       signedIn(<ActivityPage />, {
         api,
-        path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+        path: '/activity?vault=org&since=2026-12-29&until=2026-12-29',
       }),
     );
     await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
@@ -1039,16 +1047,16 @@ describe('Inspect recall and citations in the write log', () => {
         ...baseWrite,
         author: berthLine.author,
         note: 'crane.md',
-        write_id: 'ff83a7d384a9.2',
-        t: '2026-12-25T09:00:00Z',
+        write_id: 'd81eecf8e4ed.2',
+        t: '2026-12-29T09:00:00Z',
         lines: [decision],
       };
       const relayWrite = {
         ...baseWrite,
         author: craneLine.author,
         note: 'crane.md',
-        write_id: 'b6a299afd7b6.1',
-        t: '2026-12-25T10:00:00Z',
+        write_id: 'f06974ca6f01.1',
+        t: '2026-12-29T10:00:00Z',
         lines: [decision],
       };
       const listed = earlierFirst ? [scoutWrite, relayWrite] : [relayWrite, scoutWrite];
@@ -1065,9 +1073,9 @@ describe('Inspect recall and citations in the write log', () => {
                 vault: 'org',
                 note: 'berths.md',
                 author: berthLine.author,
-                write_id: 'ff83a7d384a9.1',
+                write_id: 'd81eecf8e4ed.1',
                 lines: [],
-                t: '2026-12-24T08:00:00Z',
+                t: '2026-12-28T08:00:00Z',
               },
               ...listed,
             ],
@@ -1088,14 +1096,14 @@ describe('Inspect recall and citations in the write log', () => {
           return {
             loc: { vault: 'org', note: 'berths.md' },
             truncated: false,
-            lines: [{ ...berthLine, write_id: 'ff83a7d384a9.1', written: '2026-12-24' }],
+            lines: [{ ...berthLine, write_id: 'd81eecf8e4ed.1', written: '2026-12-28' }],
           };
         }
         if (route === 'read' && note === 'crane.md') {
           return {
             loc: { vault: 'org', note: 'crane.md' },
             truncated: false,
-            lines: [{ ...craneLine, write_id: 'b6a299afd7b6.1' }],
+            lines: [{ ...craneLine, write_id: 'f06974ca6f01.1' }],
           };
         }
         return undefined;
@@ -1104,7 +1112,7 @@ describe('Inspect recall and citations in the write log', () => {
       render(
         signedIn(<ActivityPage />, {
           api,
-          path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+          path: '/activity?vault=org&since=2026-12-29&until=2026-12-29',
         }),
       );
       await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
@@ -1130,8 +1138,8 @@ describe('Inspect recall and citations in the write log', () => {
         'The log lists a write of this line that the read did not return, so which session wrote it first is not settled.',
       );
       // Neither write is given as the line's own: which was first is the open question.
-      expect(reuse).not.toHaveTextContent('Write b6a299afd7b6.1');
-      expect(reuse).not.toHaveTextContent('Write ff83a7d384a9.2');
+      expect(reuse).not.toHaveTextContent('Write f06974ca6f01.1');
+      expect(reuse).not.toHaveTextContent('Write d81eecf8e4ed.2');
     },
   );
 
@@ -1140,9 +1148,11 @@ describe('Inspect recall and citations in the write log', () => {
     ['only the later writing was served the note, later write listed first', 13, false],
     ['the first writing was served the note, earlier write listed first', 12, true],
     ['the first writing was served the note, later write listed first', 12, false],
+    ['the note changed after `links`, earlier write listed first', 12, true, 'changed'],
+    ['the note changed after `links`, later write listed first', 13, false, 'changed'],
   ])(
     'judges the first writing of a repeated decision by its own evidence (%s)',
-    async (_case, servedLine, earlierFirst) => {
+    async (_case, servedLine, earlierFirst, versions = 'one') => {
       const user = userEvent.setup();
       const baseWrite = answers.activity.writes[0];
       const berthRead = answers.reads.find((r) => r.loc.note === 'berths.md');
@@ -1156,7 +1166,7 @@ describe('Inspect recall and citations in the write log', () => {
       // whole of A, wrote a line of its own to A, and wrote D again. The two writings of D
       // share a line id and stand on lines 12 and 13 of the note. `links` gives each edge
       // with the line it leaves, and only one of the writings was served A.
-      const t = '2026-12-25T09:00:00Z';
+      const t = '2026-12-29T09:00:00Z';
       const relay = { ...baseWrite, author: craneLine.author, t };
       const decision = {
         line_id: craneLine.loc.line_id,
@@ -1166,21 +1176,24 @@ describe('Inspect recall and citations in the write log', () => {
       };
       const own = { ...decision, line_id: 'd07d47ab38cf', category: 'rule' };
       const listed = [
-        { ...relay, note: 'crane.md', write_id: 'b6a299afd7b6.1', lines: [decision] },
-        { ...relay, note: 'berths.md', write_id: 'b6a299afd7b6.2', lines: [own] },
-        { ...relay, note: 'crane.md', write_id: 'b6a299afd7b6.3', lines: [decision] },
+        { ...relay, note: 'crane.md', write_id: 'f06974ca6f01.1', lines: [decision] },
+        { ...relay, note: 'berths.md', write_id: 'f06974ca6f01.2', lines: [own] },
+        { ...relay, note: 'crane.md', write_id: 'f06974ca6f01.3', lines: [decision] },
       ];
       if (!earlierFirst) listed.reverse();
       const at = (line: number) => ({ ...craneLine.loc, lines: [line, line] });
+      // What `links` saw: the note as `read` has it, or as it was before a line was added.
+      const seen = (line: number) =>
+        versions === 'one' ? at(line) : { ...at(line), checksum: `sha256:${'0'.repeat(64)}` };
       const rule = { vault: 'org', note: 'berths.md' };
       const edges = [
-        { from: at(12), to: rule, kind: 'relation', name: 'mentions', depth: 1 },
-        { from: at(13), to: rule, kind: 'relation', name: 'mentions', depth: 1 },
-        { from: at(servedLine), to: rule, kind: 'evidence', depth: 1 },
+        { from: seen(12), to: rule, kind: 'relation', name: 'mentions', depth: 1 },
+        { from: seen(13), to: rule, kind: 'relation', name: 'mentions', depth: 1 },
+        { from: seen(servedLine), to: rule, kind: 'evidence', depth: 1 },
       ];
       const copies = [
-        { ...craneLine, loc: at(12), write_id: 'b6a299afd7b6.1' },
-        { ...craneLine, loc: at(13), write_id: 'b6a299afd7b6.3' },
+        { ...craneLine, loc: at(12), write_id: 'f06974ca6f01.1' },
+        { ...craneLine, loc: at(13), write_id: 'f06974ca6f01.3' },
       ];
       const api = server((route, args) => {
         const { note, line_id } = args as { note?: string; line_id?: string };
@@ -1195,9 +1208,9 @@ describe('Inspect recall and citations in the write log', () => {
                 vault: 'org',
                 note: 'berths.md',
                 author: berthLine.author,
-                write_id: 'ff83a7d384a9.1',
+                write_id: 'd81eecf8e4ed.1',
                 lines: [],
-                t: '2026-12-24T08:00:00Z',
+                t: '2026-12-28T08:00:00Z',
               },
               ...listed,
             ],
@@ -1212,12 +1225,12 @@ describe('Inspect recall and citations in the write log', () => {
             loc: rule,
             truncated: false,
             lines: [
-              { ...berthLine, write_id: 'ff83a7d384a9.1', written: '2026-12-24' },
+              { ...berthLine, write_id: 'd81eecf8e4ed.1', written: '2026-12-28' },
               {
                 ...berthLine,
                 loc: { ...berthLine.loc, line_id: own.line_id, lines: [13, 13] },
                 author: craneLine.author,
-                write_id: 'b6a299afd7b6.2',
+                write_id: 'f06974ca6f01.2',
               },
             ],
           };
@@ -1235,13 +1248,33 @@ describe('Inspect recall and citations in the write log', () => {
       render(
         signedIn(<ActivityPage />, {
           api,
-          path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+          path: '/activity?vault=org&since=2026-12-29&until=2026-12-29',
         }),
       );
       await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
       const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
       const summary = within(reuse).getByRole('region', { name: 'Downstream breakdown' });
-      if (servedLine === 13) {
+      if (versions === 'changed') {
+        // Asked again, `links` still spoke of another version: nothing is counted either way.
+        const asked = api.calls.filter((call) => call.tool === 'links');
+        expect(asked.map((call) => (call.args as { line_id: string }).line_id).sort()).toEqual(
+          [craneLine.loc.line_id, craneLine.loc.line_id, craneLine.loc.line_id, own.line_id].sort(),
+        );
+        expect(reuse).toHaveAttribute('data-state', 'partial');
+        expect(reuse).toHaveTextContent('Incomplete');
+        expect(reuse).not.toHaveTextContent('1 of 1');
+        expect(summary).toHaveTextContent(
+          'None found so far: no cross-session citations in the checked visible records.',
+        );
+        expect(summary).not.toHaveTextContent('Distinct downstream decisions');
+        expect(summary).toHaveTextContent(
+          'Not settled by the records: 1 citation across 1 destination (unresolved citations are excluded from confirmed counts).',
+        );
+        await user.click(within(reuse).getByRole('button', { name: /Show downstream breakdown/ }));
+        expect(reuse).toHaveTextContent(
+          'The note changed while it was read, or an edge gives no lines, so the records do not say which writing of this line the evidence belongs to.',
+        );
+      } else if (servedLine === 13) {
         // When relay first wrote D it had not been served A, and when it was, A was its own.
         expect(summary).toHaveTextContent(
           'None found so far: no cross-session citations in the checked visible records.',

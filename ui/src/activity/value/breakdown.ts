@@ -1,858 +1,471 @@
-// Distinct downstream decision breakdown and shared cross-session citation eligibility.
-// Keyed by visible observation identity (vault, note, line_id), never by wording.
-// Both `reused` (measure.ts) and `buildDownstreamBreakdown` call `evaluateDestinationCandidates`
-// so source-note totals, confirmed citation totals, and unresolved items agree on every case.
+// Reuse across sessions, and the downstream lines it shows in: one rule for the count and
+// for the breakdown beside it. A line is its first writer's, and each write that can be the
+// first is judged by itself, from its own evidence. Every question has three answers. A
+// count needs every candidate to say yes, a definite miss needs every candidate to say no,
+// and whatever is left is listed as unresolved, with the reason. Lines are keyed by their
+// visible identity (vault, note, line_id), never by their wording.
 
-import type { ObsLine } from '../../api/generated';
 import {
+  citeLine,
   firstWrites,
+  isCut,
   isNote,
   isWithin,
+  leaves,
   noteKey,
   placeKey,
   precedesWrite,
-  reads,
-  sessionOf,
-  timeOf,
   type Answer,
   type Edges,
   type Line,
   type Lines,
-  type Moment,
-  type OwnEdges,
   type Window,
-  type WriteView,
+  type Writing,
 } from './records';
 import type {
+  Cited,
   DownstreamBreakdown,
   DownstreamCitation,
   DownstreamGroup,
+  Item,
+  Miss,
   NoteRef,
   PlaceRef,
-  UnclassifiedReason,
   UnresolvedReason,
   ValueInput,
 } from './types';
 
 const SEP = '\u0000';
 
-interface GroupBuilder {
-  key: string;
-  place: PlaceRef;
-  category?: string;
-  unclassifiedReason?: UnclassifiedReason;
-  unresolvedReasons: Set<UnresolvedReason>;
-  replaced?: boolean;
-  write_id?: string;
-  t?: string;
-  citations: Map<string, DownstreamCitation>;
-}
+type Edge = { name: string; to: PlaceRef };
 
-interface WriteHint {
-  t?: number;
-  rawT?: string;
-  write_id: string;
-  session?: string;
-}
+/** Whether something holds of one write, or of every candidate write of a line. */
+type Verdict =
+  | { is: 'yes'; sources: readonly Line[] }
+  | { is: 'no' }
+  | { is: 'open'; why: UnresolvedReason; sources: readonly Line[] };
 
-export interface DestinationMeta {
-  key: string;
-  place: PlaceRef;
-  session?: string;
-  write_id?: string;
-  when?: Moment;
-  isCut: boolean;
-  hasLine: boolean;
-}
+const NO: Verdict = { is: 'no' };
 
-/**
- * Whether a write was served the note an edge leads to and names it by that edge. Evidence
- * belongs to one write, so each candidate is asked by itself and the answers are combined
- * only afterwards.
- */
-export interface EdgeEvidence {
-  /** For one writing of the line that was read: by the edges out of that writing alone. */
-  of: (line: Line) => boolean;
-  /**
-   * For a selected write that was not read, which has no edges of its own on record:
-   * whether any writing of the line shows it. Such a write confirms nothing.
-   */
-  unread: boolean;
-}
-
-/**
- * What each candidate writing of a line shows by itself, with the edges any of them names
- * and the notes any of them was served. A selected write that was not read (`unread`) has
- * no edges of its own on record: what any writing of the line shows may be its, so with
- * one of those every edge out of the line id is listed, and `unreadServed` says what such a
- * write may have been served. A later writing of the same words lends nothing else.
- */
-export function ownEdgesOf(
-  edges: Edges,
-  rep: Line,
-  candidates: readonly Line[],
-  unread: readonly DestinationMeta[],
-): {
-  of: (line: Line) => OwnEdges;
-  named: ReadonlyArray<{ name: string; to: PlaceRef }>;
-  served: ReadonlySet<string>;
-  unreadServed: ReadonlySet<string>;
-} {
-  const own = new Map<Line, OwnEdges>(candidates.map((c) => [c, edges.ofWrite(c)]));
-  const anyWriting: OwnEdges | undefined =
-    unread.length > 0 ? { served: edges.served(rep), relations: edges.relations(rep) } : undefined;
-  const named = new Map<string, { name: string; to: PlaceRef }>();
-  const served = new Set<string>();
-  for (const { relations, served: notes } of [
-    ...own.values(),
-    ...(anyWriting ? [anyWriting] : []),
-  ]) {
-    for (const edge of relations) {
-      if (edge.name !== 'src') named.set(edgeKey(edge), edge);
-    }
-    for (const note of notes) served.add(note);
-  }
-  return {
-    of: (line) => own.get(line) ?? edges.ofWrite(line),
-    named: [...named.values()],
-    served,
-    unreadServed: anyWriting?.served ?? new Set(),
-  };
-}
-
-function edgeKey(edge: { name: string; to: PlaceRef }): string {
-  return `${edge.name}${SEP}${placeKey(edge.to)}`;
-}
-
-/** Whether a writing names the source by this very edge. */
-export function namesEdge(own: OwnEdges, edge: { name: string; to: PlaceRef }): boolean {
-  const key = edgeKey(edge);
-  return own.relations.some((r) => edgeKey(r) === key);
-}
-
-export type EdgeOutcome =
-  | { status: 'excluded' }
-  | { status: 'confirmed'; citation: DownstreamCitation; sources: readonly Line[] }
-  | {
-      status: 'unresolved';
-      reason: UnresolvedReason;
-      citation: DownstreamCitation;
-      sources: readonly Line[];
-    };
-
-function noteOf({ vault, note }: NoteRef): NoteRef {
-  return { vault, note };
+function open(why: UnresolvedReason, sources: readonly Line[] = []): Verdict {
+  return { is: 'open', why, sources };
 }
 
 function anyOf(answers: readonly Answer[]): Answer {
   return answers.includes('yes') ? 'yes' : answers.includes('unsure') ? 'unsure' : 'no';
 }
 
-export function isCutObs(obs: ObsLine): boolean {
-  return Boolean(obs.cut || obs.loc.cut);
+/**
+ * What every candidate says. They may each be the one that counts, so a yes needs every
+ * one of them to say yes, and a no every one to say no. `tied` is the reason when they
+ * are each sure and do not agree.
+ */
+function all(verdicts: readonly Verdict[], tied: UnresolvedReason = 'time-unknown'): Verdict {
+  if (verdicts.every((v) => v.is === 'no')) return NO;
+  const sources = [...new Set(verdicts.flatMap((v) => (v.is === 'no' ? [] : v.sources)))];
+  if (verdicts.every((v) => v.is === 'yes')) return { is: 'yes', sources };
+  const unsettled = verdicts.find((v) => v.is === 'open');
+  return open(unsettled?.is === 'open' ? unsettled.why : tied, sources);
 }
 
-function timeOfLine(line: Line): string | undefined {
-  return line.exact ? new Date(line.when.from).toISOString() : line.obs.written;
+function edgeKey(edge: Edge): string {
+  return `${edge.name}${SEP}${placeKey(edge.to)}`;
 }
 
-function hasVisibleReplacement(obs: ObsLine, can: (vault: string | undefined) => boolean): boolean {
-  return obs.superseded_by?.some((by) => can(by.vault)) ?? false;
-}
-
-function citationKey(citation: DownstreamCitation): string {
-  return `${citation.relation}${SEP}${placeKey(citation.target)}`;
-}
-
-function addToBucket(
-  bucket: Map<string, GroupBuilder>,
-  init: Omit<GroupBuilder, 'citations' | 'unresolvedReasons'>,
-  citation: DownstreamCitation,
-  unresolvedReason?: UnresolvedReason,
-) {
-  let group = bucket.get(init.key);
-  if (!group) {
-    group = { ...init, unresolvedReasons: new Set(), citations: new Map() };
-    bucket.set(init.key, group);
-  }
-  const entry = unresolvedReason ? { ...citation, unresolvedReason } : citation;
-  if (unresolvedReason) group.unresolvedReasons.add(unresolvedReason);
-  const key = citationKey(entry);
-  if (!group.citations.has(key)) group.citations.set(key, entry);
-}
-
-function finalizeBucket(bucket: Map<string, GroupBuilder>): {
-  groups: DownstreamGroup[];
-  citationCount: number;
-} {
-  const groups: DownstreamGroup[] = [];
-  let citationCount = 0;
-  for (const group of bucket.values()) {
-    const citations = [...group.citations.values()];
-    if (citations.length === 0) continue;
-    citationCount += citations.length;
-    groups.push({
-      key: group.key,
-      place: group.place,
-      ...(group.category === undefined ? {} : { category: group.category }),
-      ...(group.unclassifiedReason === undefined
-        ? {}
-        : { unclassifiedReason: group.unclassifiedReason }),
-      ...(group.unresolvedReasons.size === 0
-        ? {}
-        : { unresolvedReasons: [...group.unresolvedReasons] }),
-      ...(group.replaced ? { replaced: true } : {}),
-      ...(group.write_id === undefined ? {} : { write_id: group.write_id }),
-      ...(group.t === undefined ? {} : { t: group.t }),
-      citations,
-    });
-  }
-  return { groups, citationCount };
+function noteOf({ vault, note }: NoteRef): NoteRef {
+  return { vault, note };
 }
 
 /**
- * The citation of a source, linked by its place. `firsts` are the observations that can be
- * its first writing. The write and time are given only when one observation alone can be:
- * with several, naming one of them would show a guess as established.
+ * The writes that can be the first writing of a line. A write that the log lists and
+ * `read` did not return may have been undone since, so the first is taken twice, with
+ * those writes and without them, and both answers are candidates.
  */
-function buildTargetCitation(
-  relation: string,
-  targetPlace: PlaceRef,
-  firsts: readonly Line[],
-  can: (vault: string | undefined) => boolean,
-): DownstreamCitation {
-  const only = firsts.length === 1 ? firsts[0] : undefined;
-  const targetTime = only ? timeOfLine(only) : undefined;
+function candidatesOf(lines: Lines, place: PlaceRef): Writing[] {
+  const writings = lines.writingsOf(place);
+  const found = new Map<string, Writing>();
+  for (const world of [writings, writings.filter((w) => w.line)]) {
+    // Whichever was the first had been written by the time the earliest of them had.
+    const by = Math.min(...world.map((w) => w.when.to));
+    for (const w of firstWrites(world)) {
+      const to = Math.max(w.when.from, Math.min(w.when.to, by));
+      const candidate = to === w.when.to ? w : { ...w, when: { from: w.when.from, to } };
+      found.set(`${String(writings.indexOf(w))}${SEP}${String(to)}`, candidate);
+    }
+  }
+  return [...found.values()];
+}
+
+/** The time of a writing: of its write when the log gives it, else the day of its stamp. */
+function timeOfWriting(w: Writing): string | undefined {
+  if (w.line && !w.line.exact) return w.line.obs.written;
+  return Number.isFinite(w.when.from) ? new Date(w.when.from).toISOString() : undefined;
+}
+
+/** The write and time of a line are given only when one write alone can be its first. */
+function onlyWrite(candidates: readonly Writing[]): { write_id?: string; t?: string } {
+  const [only, ...rest] = candidates;
+  if (!only || rest.some((w) => w.write_id !== only.write_id || w.line !== only.line)) return {};
+  const t = timeOfWriting(only);
   return {
-    relation,
-    target: firsts[0]?.place ?? targetPlace,
-    ...(firsts.some((line) => hasVisibleReplacement(line.obs, can)) ? { replaced: true } : {}),
-    ...(only?.obs.write_id === undefined ? {} : { write_id: only.obs.write_id }),
-    ...(targetTime === undefined ? {} : { t: targetTime }),
+    ...(only.write_id === undefined ? {} : { write_id: only.write_id }),
+    ...(t === undefined ? {} : { t }),
   };
 }
 
-function firstsOf(lines: Lines, place: PlaceRef): readonly Line[] {
-  return place.line_id === undefined ? [] : lines.earliestOf(place);
+interface Rule {
+  input: ValueInput;
+  window: Window;
+  can: (vault: string | undefined) => boolean;
+  lines: Lines;
+  edges: Edges;
 }
 
-/** Every write the log lists for each line, once per write id. */
-function writeHintsByPlace(
-  input: ValueInput,
-  can: (vault: string | undefined) => boolean,
-): Map<string, Map<string, WriteHint>> {
-  const byPlace = new Map<string, Map<string, WriteHint>>();
-  if (input.writes.state !== 'read') return byPlace;
-  for (const write of input.writes.records) {
-    if (!can(write.vault)) continue;
-    const t = timeOf(write.t);
-    const session = sessionOf(write.write_id);
-    for (const line of write.lines) {
-      const key = placeKey({ vault: write.vault, note: write.note, line_id: line.line_id });
-      const hints = byPlace.get(key) ?? new Map<string, WriteHint>();
-      const existing = hints.get(write.write_id);
-      if (!existing || (t !== undefined && (existing.t === undefined || t < existing.t))) {
-        hints.set(write.write_id, {
-          write_id: write.write_id,
-          ...(t === undefined ? {} : { t, rawT: write.t }),
-          ...(session === undefined ? {} : { session }),
-        });
-      }
-      byPlace.set(key, hints);
-    }
+/** Whether what an edge names was another session's work before `c` was written. */
+function foreign(rule: Rule, c: Writing, to: PlaceRef): Verdict {
+  const { lines } = rule;
+  if (to.line_id !== undefined) {
+    const sources = candidatesOf(lines, to);
+    if (sources.length === 0) return open('line-missing');
+    return all(
+      sources.map((s): Verdict => {
+        const cut = !s.line || isCut(s.line.obs);
+        if (
+          s.session === undefined
+            ? !cut && s.line?.obs.author.kind === 'human'
+            : s.session === c.session
+        )
+          return NO;
+        const order = precedesWrite(s, c);
+        if (order === 'no') return NO;
+        if (!s.line || cut) return open('line-missing');
+        if (s.session === undefined) return open('session-unknown');
+        return order === 'yes' ? { is: 'yes', sources: [s.line] } : open('time-unknown', [s.line]);
+      }),
+    );
   }
-  return byPlace;
+  // The whole note: a use of another session's work only while this session had not
+  // written to the note itself.
+  const rows = lines
+    .inNote(to)
+    .filter((r) => r.write_id !== c.write_id && r.line?.key !== placeKey(c.place));
+  const own = anyOf(rows.filter((r) => r.session === c.session).map((r) => precedesWrite(r, c)));
+  if (own === 'yes') return NO;
+  const others = rows
+    .filter((r) => r.read && r.session !== c.session && !r.byHand)
+    .map((r) => ({ r, order: precedesWrite(r, c) }))
+    .filter(({ order }) => order !== 'no');
+  if (others.length === 0) return NO;
+  const sure = others.filter(
+    ({ r, order }) => order === 'yes' && r.session !== undefined && !r.cut,
+  );
+  const sources = (sure.length > 0 ? sure : others).flatMap(({ r }) =>
+    r.line && !r.cut ? [r.line] : [],
+  );
+  if (own === 'unsure') return open('time-unknown', sources);
+  if (others.some(({ r }) => r.session === undefined)) return open('session-unknown', sources);
+  if (sure.length > 0) return { is: 'yes', sources };
+  return others.some(({ r }) => !r.cut) ? open('time-unknown', sources) : open('line-missing');
 }
 
-/** A destination write known from the log alone: its line was not read. */
-function unreadDestination(key: string, place: PlaceRef, hint: WriteHint): DestinationMeta {
+/** One line identity with the writes that can be its first and the edges out of it. */
+interface Destination {
+  place: Required<PlaceRef>;
+  key: string;
+  candidates: readonly Writing[];
+  /** Whether `read` returned any writing of the line. */
+  wasRead: boolean;
+  /** The distinct relation edges out of the line id that cite something. */
+  named: readonly Edge[];
+  /** Whether a candidate was served a note, or names by an edge: by its own edges alone. */
+  shows: (c: Writing, edge: Edge | string) => Answer;
+}
+
+function destinationOf(rule: Rule, place: Required<PlaceRef>): Destination {
+  const { lines, edges } = rule;
+  const out = edges.out(place);
+  const named = new Map<string, Edge>();
+  for (const { relation } of out) {
+    if (relation && relation.name !== 'src') named.set(edgeKey(relation), relation);
+  }
+  const candidates = candidatesOf(lines, place);
   return {
-    key,
     place,
-    ...(hint.session === undefined ? {} : { session: hint.session }),
-    write_id: hint.write_id,
-    ...(hint.t === undefined ? {} : { when: { from: hint.t, to: hint.t + 999 } }),
-    isCut: false,
-    hasLine: false,
+    key: placeKey(place),
+    // A line that was linked and is on no record still has a writer, of whom nothing is known.
+    candidates:
+      candidates.length > 0 ? candidates : [{ place, when: { from: -Infinity, to: Infinity } }],
+    wasRead: lines.writingsOf(place).some((w) => w.line),
+    named: [...named.values()],
+    shows: (c, edge) =>
+      anyOf(
+        out
+          .filter((o) =>
+            typeof edge === 'string'
+              ? o.served === edge
+              : o.relation !== undefined && edgeKey(o.relation) === edgeKey(edge),
+          )
+          .map((o) => leaves(o.from, c)),
+      ),
   };
 }
 
-/** A write whose time the log does not give can have been made at any time. */
-export function writeViewOf(dest: DestinationMeta): WriteView {
+/** In a snapshot of the write log, only the writes it selected are destinations. */
+function selected(rule: Rule, dest: Destination, c: Writing): boolean {
+  const refs = rule.input.destinationWrites;
+  return !refs || refs.some((r) => r.write_id === c.write_id && placeKey(r) === dest.key);
+}
+
+/**
+ * Whether one candidate write cites what `edge` names, as another session's earlier work
+ * it had been served. `served: false` leaves the serving out, to ask what the naming alone
+ * would be.
+ */
+function cites(rule: Rule, dest: Destination, c: Writing, edge: Edge, served = true): Verdict {
+  const inside = isWithin(c.when, rule.window);
+  const shown = [dest.shows(c, edge), ...(served ? [dest.shows(c, noteKey(edge.to))] : [])];
+  if (!selected(rule, dest, c) || inside === 'no' || shown.includes('no')) return NO;
+  if (c.session === undefined) {
+    const cut = c.line !== undefined && isCut(c.line.obs);
+    return open(cut ? 'cut-destination' : c.line ? 'session-unknown' : 'missing-line');
+  }
+  const source = foreign(rule, c, edge.to);
+  if (source.is !== 'yes') return source;
+  if (inside === 'unsure') return open('time-unknown', source.sources);
+  if (!c.line) return open(dest.wasRead ? 'missing-write' : 'missing-line', source.sources);
+  return shown.includes('unsure') ? open('evidence-unplaced', source.sources) : source;
+}
+
+function citesForAll(rule: Rule, dest: Destination, edge: Edge, served = true): Verdict {
+  const unread = dest.candidates.some((c) => !c.line);
+  return all(
+    dest.candidates.map((c) => cites(rule, dest, c, edge, served)),
+    unread ? (dest.wasRead ? 'missing-write' : 'missing-line') : 'time-unknown',
+  );
+}
+
+function replacedBy(rule: Rule, writings: readonly Writing[]): boolean {
+  return writings.some((w) => w.line?.obs.superseded_by?.some((by) => rule.can(by.vault)));
+}
+
+/** The citation of a source. With several possible first writes of it, none is named. */
+function citationOf(rule: Rule, edge: Edge): DownstreamCitation {
+  const firsts = edge.to.line_id === undefined ? [] : candidatesOf(rule.lines, edge.to);
   return {
-    session: dest.session,
-    write_id: dest.write_id,
-    when: dest.when ?? { from: -Infinity, to: Infinity },
+    relation: edge.name,
+    target: edge.to,
+    ...(replacedBy(rule, firsts) ? { replaced: true } : {}),
+    ...onlyWrite(firsts),
   };
 }
 
-/**
- * Resolve the candidate destination observations for `placeKey`, keeping full source
- * history untouched. When `input.destinationWrites` is provided (write-log snapshot),
- * only verified selected writes are eligible as destinations; otherwise all possible
- * earliest observations at `place` are evaluated.
- */
-export function destinationCandidatesFor(
-  input: ValueInput,
-  lines: Lines,
-  place: PlaceRef,
-): readonly Line[] {
-  if (input.destinationWrites !== undefined) {
-    const key = placeKey(place);
-    const ids = new Set<string>();
-    for (const ref of input.destinationWrites) {
-      if (placeKey(ref) === key && !ref.unread) ids.add(ref.write_id);
-    }
-    if (ids.size === 0) return [];
-    return lines.matchingWritesOf(place, ids);
-  }
-  return lines.earliestOf(place);
-}
+const MISS: Partial<Record<UnresolvedReason, Miss>> = {
+  'time-unknown': 'time-unknown',
+  'session-unknown': 'session-unknown',
+  'evidence-unplaced': 'evidence-unplaced',
+};
 
-/**
- * The selected writes of `place` that the read did not return and that can still be its
- * first writing: none of the read `candidates` is known to precede them. Each is known
- * from the log alone.
- */
-export function unreadDestinationsFor(
-  input: ValueInput,
-  place: PlaceRef,
-  candidates: readonly Line[],
-): readonly DestinationMeta[] {
-  const key = placeKey(place);
-  const ids = new Set<string>();
-  for (const ref of input.destinationWrites ?? []) {
-    if (ref.unread && placeKey(ref) === key) ids.add(ref.write_id);
-  }
-  if (ids.size === 0) return [];
-  const hints = writeHintsByPlace(input, reads(input)).get(key);
-  return [...ids]
-    .sort()
-    .map((write_id) => {
-      const session = sessionOf(write_id);
-      const hint = hints?.get(write_id) ?? { write_id, ...(session ? { session } : {}) };
-      return unreadDestination(key, place, hint);
-    })
-    .filter(
-      (dest) =>
-        !candidates.some(
-          (c) =>
-            precedesWrite(
-              { session: c.session, write_id: c.obs.write_id, when: c.when },
-              writeViewOf(dest),
-            ) === 'yes',
-        ),
-    );
-}
+type Bucket = Map<string, DownstreamGroup & { citations: DownstreamCitation[] }>;
 
-/**
- * Evaluate one candidate earliest observation for a line-level citation edge.
- * Definitive exclusions (same session, non-cut hand-edited human line with no `write_id`,
- * strictly later source) are applied before shortened-content (`cut`) or missing-session
- * fallbacks. Any observation carrying a `write_id` participates by its session ID.
- */
-function evaluateLineCandidate(
-  dest: DestinationMeta,
-  inside: 'yes' | 'unsure',
-  targetLine: Line,
-  compareOrder: (source: {
-    session?: string | undefined;
-    write_id?: string | undefined;
-    when: Moment;
-  }) => Answer,
+function add(
+  bucket: Bucket,
+  group: Omit<DownstreamGroup, 'citations'>,
   citation: DownstreamCitation,
-): EdgeOutcome {
-  const cut = isCutObs(targetLine.obs);
-
-  // Definitive exclusions first — even if the source observation was shortened (`cut`).
-  if (targetLine.session !== undefined && targetLine.session === dest.session) {
-    return { status: 'excluded' };
+) {
+  const known = bucket.get(group.key) ?? { ...group, citations: [] };
+  bucket.set(group.key, known);
+  const reason = citation.unresolvedReason;
+  if (reason && !known.unresolvedReasons?.includes(reason)) {
+    known.unresolvedReasons = [...(known.unresolvedReasons ?? []), reason];
   }
-  // A non-cut human line with no `write_id` was edited outside any session and has no session.
-  if (targetLine.session === undefined && targetLine.obs.author.kind === 'human' && !cut) {
-    return { status: 'excluded' };
-  }
-  const ordered = compareOrder({
-    session: targetLine.session,
-    write_id: targetLine.obs.write_id,
-    when: targetLine.when,
-  });
-  if (ordered === 'no') return { status: 'excluded' };
-
-  if (cut) {
-    return { status: 'unresolved', reason: 'line-missing', citation, sources: [] };
-  }
-  if (targetLine.session === undefined) {
-    return { status: 'unresolved', reason: 'session-unknown', citation, sources: [] };
-  }
-  if (ordered === 'unsure' || inside === 'unsure') {
-    return { status: 'unresolved', reason: 'time-unknown', citation, sources: [targetLine] };
-  }
-  return dest.hasLine
-    ? { status: 'confirmed', citation, sources: [targetLine] }
-    : { status: 'unresolved', reason: 'missing-line', citation, sources: [targetLine] };
+  const same = (c: DownstreamCitation) =>
+    c.relation === citation.relation && placeKey(c.target) === placeKey(citation.target);
+  if (!known.citations.some(same)) known.citations.push(citation);
 }
 
-/** Combine outcomes across multiple tied/overlapping candidates (permutation-invariant). */
-function combineOutcomes(
-  outcomes: readonly EdgeOutcome[],
-  fallbackCitation: DownstreamCitation,
-): EdgeOutcome {
-  if (outcomes.every((o) => o.status === 'excluded')) return { status: 'excluded' };
-  const confirmed = outcomes.filter(
-    (o): o is Extract<EdgeOutcome, { status: 'confirmed' }> => o.status === 'confirmed',
-  );
-  if (confirmed.length === outcomes.length && confirmed[0]) {
-    const uniqueSources = new Map<string, Line>();
-    for (const o of confirmed) {
-      for (const s of o.sources) uniqueSources.set(`${s.key}${SEP}${s.obs.write_id ?? ''}`, s);
-    }
-    return {
-      status: 'confirmed',
-      citation: confirmed[0].citation,
-      sources: [...uniqueSources.values()],
-    };
-  }
-  const firstUnresolved = outcomes.find(
-    (o): o is Extract<EdgeOutcome, { status: 'unresolved' }> => o.status === 'unresolved',
-  );
-  if (firstUnresolved) return firstUnresolved;
-  // Mixed `confirmed` and `excluded` across tied/overlapping candidates: ownership is ambiguous.
-  return {
-    status: 'unresolved',
-    reason: 'time-unknown',
-    citation: fallbackCitation,
-    sources: [],
-  };
+export interface Reuse {
+  breakdown: DownstreamBreakdown;
+  /** What each line says of each note: counted, missed, or in neither number. */
+  items: ReadonlyArray<{ list: 'counted' | 'missed' | 'undecided' | 'aside'; item: Item }>;
 }
 
 /**
- * Shared cross-session citation eligibility rule for one outgoing non-`src` relation edge
- * from one concrete destination metadata record.
+ * Notes that a new line names, of the notes its writer had been served, where another
+ * session had written the note before; and the lines that do so, grouped by what they
+ * are. Only vaults in `input.readable` are looked at.
  */
-export function evaluateCitationEdge(
-  dest: DestinationMeta,
-  edge: { name: string; to: PlaceRef },
-  served: boolean,
-  window: Window,
-  lines: Lines,
-  can: (vault: string | undefined) => boolean,
-): EdgeOutcome {
-  if (!served) return { status: 'excluded' };
+export function reuseOf(rule: Rule): Reuse {
+  const { lines, edges, window } = rule;
+  const decisions: Bucket = new Map();
+  const nonDecisions: Bucket = new Map();
+  const unclassified: Bucket = new Map();
+  const unresolved: Bucket = new Map();
+  const items: Array<Reuse['items'][number]> = [];
 
-  const candidates = firstsOf(lines, edge.to);
-  const baseCitation = buildTargetCitation(edge.name, edge.to, candidates, can);
-
-  const destWhen = dest.when;
-  if (destWhen === undefined) {
-    return {
-      status: 'unresolved',
-      reason: dest.isCut ? 'cut-destination' : 'missing-line',
-      citation: baseCitation,
-      sources: [],
+  const judge = (place: Required<PlaceRef>) => {
+    if (edges.out(place).length === 0) return;
+    const dest = destinationOf(rule, place);
+    const { candidates } = dest;
+    const read = candidates.filter((c) => c.line);
+    const cut = read.some((c) => c.line && isCut(c.line.obs));
+    // One category, the same in every writing that was read, and not blank.
+    const categories = new Set(read.map((c) => c.line?.obs.category));
+    const [only] = categories.size === 1 && !cut ? [...categories] : [];
+    const category = only?.trim() ? only : undefined;
+    const group = {
+      key: dest.key,
+      place,
+      ...(replacedBy(rule, candidates) ? { replaced: true } : {}),
+      ...onlyWrite(candidates),
     };
-  }
+    const verdicts = dest.named.map((edge) => {
+      const verdict = citesForAll(rule, dest, edge);
+      if (verdict.is === 'open') {
+        add(
+          unresolved,
+          { ...group, ...(category ? { category } : {}) },
+          { ...citationOf(rule, edge), unresolvedReason: verdict.why },
+        );
+      } else if (verdict.is === 'yes') {
+        const citation = citationOf(rule, edge);
+        if (cut) add(unclassified, { ...group, unclassifiedReason: 'cut-destination' }, citation);
+        else if (!category)
+          add(unclassified, { ...group, unclassifiedReason: 'missing-category' }, citation);
+        else
+          add(category === 'decision' ? decisions : nonDecisions, { ...group, category }, citation);
+      }
+      return { edge, verdict };
+    });
 
-  const inside = isWithin(destWhen, window);
-  if (inside === 'no') return { status: 'excluded' };
-
-  if (dest.session === undefined) {
-    return {
-      status: 'unresolved',
-      reason: dest.isCut ? 'cut-destination' : dest.hasLine ? 'session-unknown' : 'missing-line',
-      citation: baseCitation,
-      sources: [],
-    };
-  }
-
-  const destWrite = { session: dest.session, write_id: dest.write_id, when: destWhen };
-  const compareOrder = (source: {
-    session?: string | undefined;
-    write_id?: string | undefined;
-    when: Moment;
-  }): Answer => precedesWrite(source, destWrite);
-
-  // Line-level link: evaluate all overlapping possible-first observations (permutation-invariant).
-  if (edge.to.line_id !== undefined) {
-    if (candidates.length === 0) {
-      return { status: 'unresolved', reason: 'line-missing', citation: baseCitation, sources: [] };
+    // The notes: each is counted, missed or left open by this line.
+    const about = new Map<string, NoteRef>();
+    for (const o of edges.out(place)) {
+      if (o.served !== undefined) {
+        const [vault = '', note = ''] = o.served.split(SEP);
+        about.set(o.served, { vault, note });
+      }
     }
-    const outcomes = candidates.map((cand) =>
-      evaluateLineCandidate(dest, inside, cand, compareOrder, baseCitation),
+    for (const { to } of dest.named) about.set(noteKey(to), noteOf(to));
+    const writes = (role: 'used-in' | 'served'): Cited[] =>
+      candidates.map((c) => {
+        const t = timeOfWriting(c);
+        return c.line
+          ? citeLine(role, c.line)
+          : {
+              kind: 'place',
+              role,
+              ...place,
+              ...(t === undefined ? {} : { t }),
+              ...(c.write_id === undefined ? {} : { write_id: c.write_id }),
+            };
+      });
+    for (const [key, note] of about) {
+      const to = dest.named.filter((edge) => noteKey(edge.to) === key);
+      // One citation that holds is enough to count the note, and one that may hold outweighs none.
+      const settled = (list: readonly Verdict[]) => {
+        const yes = list.flatMap((v) => (v.is === 'yes' ? [v] : []));
+        const said = yes.length > 0 ? yes : list.flatMap((v) => (v.is === 'open' ? [v] : []));
+        const [first] = said;
+        const sources = [...new Set(said.flatMap((v) => v.sources))];
+        return first && { is: first.is, why: first.is === 'open' ? first.why : undefined, sources };
+      };
+      const used = settled(verdicts.filter(({ edge }) => to.includes(edge)).map((v) => v.verdict));
+      const item = (role: 'used-in' | 'served', sources: readonly Line[], miss?: Miss): Item => ({
+        key,
+        place: note,
+        ...(miss ? { miss } : {}),
+        cited: [...sources.map((l) => citeLine('memory', l)), ...writes(role)],
+      });
+      if (used?.is === 'yes') {
+        items.push({ list: 'counted', item: item('used-in', used.sources) });
+        continue;
+      }
+      if (used) {
+        const miss = (used.why && MISS[used.why]) ?? 'line-missing';
+        items.push({ list: 'undecided', item: item('used-in', used.sources, miss) });
+        continue;
+      }
+      // No citation of the note. Each candidate says by itself whether the note is a miss:
+      // served to it, and another session's before it wrote.
+      const each = candidates.map((c) => {
+        const inside = isWithin(c.when, window);
+        const before =
+          c.session === undefined
+            ? 'no'
+            : anyOf(
+                lines
+                  .inNote(note)
+                  .filter((r) => r.read && r.session !== undefined && r.session !== c.session)
+                  .filter((r) => r.line?.key !== dest.key)
+                  .map((r) => {
+                    const order = precedesWrite(r, c);
+                    return r.cut && order === 'yes' ? 'unsure' : order;
+                  }),
+              );
+        const answers = [
+          selected(rule, dest, c) ? 'yes' : 'no',
+          inside,
+          dest.shows(c, key),
+          before,
+        ];
+        return answers.includes('no') ? 'no' : answers.includes('unsure') ? 'unsure' : 'yes';
+      });
+      if (each.every((a) => a === 'yes')) {
+        items.push({ list: 'missed', item: item('served', [], 'not-named') });
+      } else if (candidates.every((c) => dest.shows(c, key) === 'no')) {
+        // Named and not served: whether it belongs to the denominator is not on record.
+        const naming = settled(to.map((edge) => citesForAll(rule, dest, edge, false)));
+        if (naming)
+          items.push({ list: 'aside', item: item('used-in', naming.sources, 'not-served') });
+      } else if (each.some((a) => a !== 'no')) {
+        const miss: Miss = candidates.some((c) => !c.line)
+          ? 'line-missing'
+          : candidates.some((c) => dest.shows(c, key) === 'unsure')
+            ? 'evidence-unplaced'
+            : 'time-unknown';
+        items.push({ list: 'aside', item: item('served', [], miss) });
+      }
+    }
+  };
+
+  const seen = new Set<string>();
+  for (const line of lines.all) {
+    seen.add(line.key);
+    judge(line.place);
+  }
+  if (rule.input.links.state === 'read') {
+    // Lines that were linked and not read, in the order of the links.
+    for (const { from } of rule.input.links.records) {
+      if (!isNote(from) || from.line_id === undefined || !rule.can(from.vault)) continue;
+      const place = { vault: from.vault, note: from.note, line_id: from.line_id };
+      if (seen.has(placeKey(place))) continue;
+      seen.add(placeKey(place));
+      judge(place);
+    }
+  }
+  // An edge out of a note that names no line of it has no writer to ask.
+  for (const { from, name, to } of edges.unplaced) {
+    if (name === 'src') continue;
+    add(
+      unresolved,
+      { key: `${noteKey(from)}${SEP}missing-identity`, place: from },
+      { ...citationOf(rule, { name, to }), unresolvedReason: 'missing-identity' },
     );
-    return combineOutcomes(outcomes, baseCitation);
   }
 
-  // Whole-note link: check same-session ownership across ALL visible writes (including
-  // repeated observations and observations lacking `line_id`).
-  const targetNote = noteOf(edge.to);
-  const noteCitation: DownstreamCitation = { relation: edge.name, target: targetNote };
-  const sameSessionWrites = lines
-    .writesOf(targetNote)
-    .filter((w) => w.session === dest.session && w.write_id !== dest.write_id);
-  const sameSessionOrder = anyOf(sameSessionWrites.map(compareOrder));
-  if (sameSessionOrder === 'yes') return { status: 'excluded' };
-
-  const allTargetLines = lines.of(targetNote);
-  const noteOnlyObs = lines
-    .noteOnlyObsOf(targetNote)
-    .filter((w) => w.session !== dest.session && w.write_id !== dest.write_id);
-
-  // Cut observations not definitively excluded (same session or strictly after dest)
-  // leave whole-note eligibility unresolved — including observations lacking `line_id`.
-  const anyRelevantCut =
-    allTargetLines.some((l) => {
-      if (!isCutObs(l.obs) || l.key === dest.key) return false;
-      if (l.session !== undefined && l.session === dest.session) return false;
-      return compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when }) !== 'no';
-    }) || noteOnlyObs.some((w) => Boolean(w.cut) && compareOrder(w) !== 'no');
-
-  // Unidentified non-human or cut observations (including any lacking `line_id`) could belong
-  // to `dest.session` (disqualifying ownership) or to another session.
-  const unknownSessionOwnership = lines
-    .unidentifiedOf(targetNote)
-    .some((when) => compareOrder({ when }) !== 'no');
-
-  const others = allTargetLines.filter(
-    (l) =>
-      l.session !== undefined &&
-      l.session !== dest.session &&
-      l.key !== dest.key &&
-      !isCutObs(l.obs),
-  );
-  const otherOrders = others.map((l) =>
-    compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when }),
-  );
-  const noteOnlyNonCut = noteOnlyObs.filter((w) => !w.cut);
-  const noteOnlyOrders = noteOnlyNonCut.map(compareOrder);
-  const otherOrder = anyOf([...otherOrders, ...noteOnlyOrders]);
-  const earlierOthers = others.filter((_, i) => otherOrders[i] === 'yes');
-  const unsureOthers = others.filter((_, i) => otherOrders[i] === 'unsure');
-
-  // Uncertain ownership (either a same-session write with unsure ordering or an earlier
-  // unidentified non-human observation) prevents confirming a whole-note citation.
-  if (sameSessionOrder === 'unsure') {
-    return otherOrder === 'no' && !anyRelevantCut && !unknownSessionOwnership
-      ? { status: 'excluded' }
-      : {
-          status: 'unresolved',
-          reason: 'time-unknown',
-          citation: noteCitation,
-          sources: earlierOthers.length > 0 ? earlierOthers : unsureOthers,
-        };
-  }
-  if (unknownSessionOwnership) {
-    return {
-      status: 'unresolved',
-      reason: 'session-unknown',
-      citation: noteCitation,
-      sources: earlierOthers.length > 0 ? earlierOthers : unsureOthers,
-    };
-  }
-
-  if (otherOrder === 'yes') {
-    if (inside !== 'yes') {
-      return {
-        status: 'unresolved',
-        reason: 'time-unknown',
-        citation: noteCitation,
-        sources: earlierOthers,
-      };
-    }
-    return dest.hasLine
-      ? { status: 'confirmed', citation: noteCitation, sources: earlierOthers }
-      : {
-          status: 'unresolved',
-          reason: 'missing-line',
-          citation: noteCitation,
-          sources: earlierOthers,
-        };
-  }
-  if (otherOrder === 'unsure') {
-    return {
-      status: 'unresolved',
-      reason: 'time-unknown',
-      citation: noteCitation,
-      sources: unsureOthers,
-    };
-  }
-  if (anyRelevantCut) {
-    return { status: 'unresolved', reason: 'line-missing', citation: noteCitation, sources: [] };
-  }
-  return { status: 'excluded' };
-}
-
-/**
- * Evaluate an edge across all tied/overlapping destination candidates for one observation
- * identity. Each candidate is judged by its own evidence. If candidates disagree on
- * eligibility (e.g. tied writes by different sessions, or one that was served the note and
- * one that was not), returns `unresolved` (`time-unknown`) — 100% permutation-invariant.
- *
- * `unread` are the selected writes of the line that the read did not return and that can
- * be its first writing. The log and the read then disagree on who wrote the line first, so
- * unless every write, read or not, rules the citation out, it is `unresolved`
- * (`missing-write`) and never confirmed.
- */
-export function evaluateDestinationCandidates(
-  candidates: readonly Line[],
-  edge: { name: string; to: PlaceRef },
-  evidence: EdgeEvidence,
-  window: Window,
-  lines: Lines,
-  can: (vault: string | undefined) => boolean,
-  unread: readonly DestinationMeta[] = [],
-): EdgeOutcome {
-  if (candidates.length === 0) return { status: 'excluded' };
-  const fallbackCitation = buildTargetCitation(edge.name, edge.to, firstsOf(lines, edge.to), can);
-  const outcomes = candidates.map((line) => {
-    const dest: DestinationMeta = {
-      key: line.key,
-      place: line.place,
-      ...(line.session === undefined ? {} : { session: line.session }),
-      ...(line.obs.write_id === undefined ? {} : { write_id: line.obs.write_id }),
-      when: line.when,
-      isCut: isCutObs(line.obs),
-      hasLine: true,
-    };
-    return evaluateCitationEdge(dest, edge, evidence.of(line), window, lines, can);
-  });
-  const combined = combineOutcomes(outcomes, fallbackCitation);
-  if (unread.length === 0) return combined;
-  const ruledOut = unread.every(
-    (dest) =>
-      evaluateCitationEdge(dest, edge, evidence.unread, window, lines, can).status === 'excluded',
-  );
-  if (combined.status === 'excluded') {
-    return ruledOut
-      ? combined
-      : { status: 'unresolved', reason: 'missing-write', citation: fallbackCitation, sources: [] };
-  }
+  const count = (bucket: Bucket) =>
+    [...bucket.values()].reduce((n, g) => n + g.citations.length, 0);
   return {
-    status: 'unresolved',
-    reason: 'missing-write',
-    citation: combined.citation,
-    sources: combined.sources,
-  };
-}
-
-/**
- * Computes the distinct downstream decision breakdown for cross-session citations in
- * `window`. Only vaults in `input.readable` are inspected; unreadable vaults and
- * replacements in unreadable vaults are ignored silently.
- */
-export function buildDownstreamBreakdown(
-  input: ValueInput,
-  window: Window,
-  can: (vault: string | undefined) => boolean,
-  lines: Lines,
-  edges: Edges,
-): DownstreamBreakdown {
-  const decisions = new Map<string, GroupBuilder>();
-  const nonDecisions = new Map<string, GroupBuilder>();
-  const unclassified = new Map<string, GroupBuilder>();
-  const unresolved = new Map<string, GroupBuilder>();
-
-  // Every write the log lists for a line identity, for destinations whose line was not
-  // read. Never borrow metadata across different write IDs for an already-read observation.
-  const writesByPlace = writeHintsByPlace(input, can);
-
-  // Pass 1: Visible destination observations read in `input.lines`.
-  // Evaluates all possible-first destination candidates (or verified snapshot writes) so
-  // tied destinations cannot manufacture a confirmed decision.
-  for (const rep of lines.all) {
-    const candidates = destinationCandidatesFor(input, lines, rep.place);
-    if (candidates.length === 0) continue;
-    const unread = unreadDestinationsFor(input, rep.place, candidates);
-    // What a write was served and what it names are read from its own edges. A later
-    // writing of the same words lends the first one nothing.
-    const own = ownEdgesOf(edges, rep, candidates, unread);
-    const { named } = own;
-    if (named.length === 0) continue;
-
-    const primary = candidates[0] as Line;
-    const anyCut = candidates.some((c) => isCutObs(c.obs));
-    const categories = new Set(candidates.map((c) => c.obs.category));
-    const singleCategory = categories.size === 1 ? primary.obs.category : undefined;
-    const replaced = candidates.some((c) => hasVisibleReplacement(c.obs, can));
-    // The write and time of the line are shown only when one write alone can be its first.
-    const single = candidates.length === 1 && unread.length === 0;
-    const lineTime = single ? timeOfLine(primary) : undefined;
-    const writeId = single ? primary.obs.write_id : undefined;
-
-    const base = {
-      key: rep.key,
-      place: rep.place,
-      ...(replaced ? { replaced: true } : {}),
-      ...(writeId === undefined ? {} : { write_id: writeId }),
-      ...(lineTime === undefined ? {} : { t: lineTime }),
-    };
-
-    for (const edge of named) {
-      const note = noteKey(noteOf(edge.to));
-      const outcome = evaluateDestinationCandidates(
-        candidates,
-        edge,
-        {
-          of: (c) => own.of(c).served.has(note) && namesEdge(own.of(c), edge),
-          unread: own.unreadServed.has(note),
-        },
-        window,
-        lines,
-        can,
-        unread,
-      );
-      if (outcome.status === 'excluded') continue;
-      if (outcome.status === 'unresolved') {
-        addToBucket(
-          unresolved,
-          {
-            ...base,
-            ...(!anyCut && singleCategory !== undefined && singleCategory.trim() !== ''
-              ? { category: singleCategory }
-              : {}),
-          },
-          outcome.citation,
-          outcome.reason,
-        );
-        continue;
-      }
-
-      if (anyCut) {
-        addToBucket(
-          unclassified,
-          { ...base, unclassifiedReason: 'cut-destination' },
-          outcome.citation,
-        );
-      } else if (singleCategory === undefined || singleCategory.trim() === '') {
-        addToBucket(
-          unclassified,
-          { ...base, unclassifiedReason: 'missing-category' },
-          outcome.citation,
-        );
-      } else if (singleCategory === 'decision') {
-        addToBucket(decisions, { ...base, category: 'decision' }, outcome.citation);
-      } else {
-        addToBucket(nonDecisions, { ...base, category: singleCategory }, outcome.citation);
-      }
-    }
-  }
-
-  // Pass 2: Outgoing relation links in readable vaults whose destination has no observation
-  // identity (`line_id`) or whose observation line was not read into `input.lines`.
-  // These never enter confirmed counts; they are either excluded or placed in `unresolved`.
-  if (input.links.state === 'read') {
-    const servedByLine = new Map<string, Set<string>>();
-    for (const link of input.links.records) {
-      if (
-        link.kind !== 'evidence' ||
-        !isNote(link.from) ||
-        !can(link.from.vault) ||
-        link.from.line_id === undefined ||
-        !isNote(link.to) ||
-        !can(link.to.vault)
-      ) {
-        continue;
-      }
-      const key = placeKey({
-        vault: link.from.vault,
-        note: link.from.note,
-        line_id: link.from.line_id,
-      });
-      const set = servedByLine.get(key) ?? new Set<string>();
-      set.add(noteKey({ vault: link.to.vault, note: link.to.note }));
-      servedByLine.set(key, set);
-    }
-
-    for (const link of input.links.records) {
-      if (
-        link.kind !== 'relation' ||
-        link.name === undefined ||
-        link.name === 'src' ||
-        !isNote(link.from) ||
-        !can(link.from.vault) ||
-        !isNote(link.to) ||
-        !can(link.to.vault)
-      ) {
-        continue;
-      }
-      const targetPlace: PlaceRef =
-        link.to.line_id === undefined
-          ? { vault: link.to.vault, note: link.to.note }
-          : { vault: link.to.vault, note: link.to.note, line_id: link.to.line_id };
-
-      if (link.from.line_id === undefined) {
-        const place: NoteRef = { vault: link.from.vault, note: link.from.note };
-        addToBucket(
-          unresolved,
-          {
-            key: `${noteKey(place)}${SEP}missing-identity`,
-            place,
-          },
-          buildTargetCitation(link.name, targetPlace, firstsOf(lines, targetPlace), can),
-          'missing-identity',
-        );
-        continue;
-      }
-
-      const fromPlace: Required<PlaceRef> = {
-        vault: link.from.vault,
-        note: link.from.note,
-        line_id: link.from.line_id,
-      };
-      if (lines.get(fromPlace)) continue;
-
-      const fromKey = placeKey(fromPlace);
-      // Each write the log lists for the line may be its first unless another is known to
-      // precede it. They are judged one by one, in an order the input's order cannot change.
-      const hints = [...(writesByPlace.get(fromKey)?.values() ?? [])].map((hint) => {
-        const dest = unreadDestination(fromKey, fromPlace, hint);
-        return { ...writeViewOf(dest), dest, hint };
-      });
-      const firsts = firstWrites(hints).sort((a, b) =>
-        a.hint.write_id < b.hint.write_id ? -1 : a.hint.write_id > b.hint.write_id ? 1 : 0,
-      );
-      const dests: readonly DestinationMeta[] =
-        firsts.length > 0
-          ? firsts.map(({ dest }) => dest)
-          : [{ key: fromKey, place: fromPlace, isCut: false, hasLine: false }];
-      const edge = { name: link.name, to: targetPlace };
-      const isServed = servedByLine.get(fromKey)?.has(noteKey(noteOf(targetPlace))) ?? false;
-      const outcome = combineOutcomes(
-        dests.map((dest) => evaluateCitationEdge(dest, edge, isServed, window, lines, can)),
-        buildTargetCitation(link.name, targetPlace, firstsOf(lines, targetPlace), can),
-      );
-      if (outcome.status === 'excluded') continue;
-
-      const reason: UnresolvedReason =
-        outcome.status === 'unresolved' ? outcome.reason : 'missing-line';
-      const hint = firsts.length === 1 ? firsts[0]?.hint : undefined;
-      addToBucket(
-        unresolved,
-        {
-          key: fromKey,
-          place: fromPlace,
-          ...(hint?.write_id === undefined ? {} : { write_id: hint.write_id }),
-          ...(hint?.rawT === undefined ? {} : { t: hint.rawT }),
-        },
-        outcome.citation,
-        reason,
-      );
-    }
-  }
-
-  const d = finalizeBucket(decisions);
-  const n = finalizeBucket(nonDecisions);
-  const u = finalizeBucket(unclassified);
-  const r = finalizeBucket(unresolved);
-
-  return {
-    citations: d.citationCount + n.citationCount + u.citationCount,
-    decisions: d.groups,
-    decisionCitations: d.citationCount,
-    nonDecisions: n.groups,
-    nonDecisionCitations: n.citationCount,
-    unclassified: u.groups,
-    unclassifiedCitations: u.citationCount,
-    unresolved: r.groups,
+    items,
+    breakdown: {
+      citations: count(decisions) + count(nonDecisions) + count(unclassified),
+      decisions: [...decisions.values()],
+      decisionCitations: count(decisions),
+      nonDecisions: [...nonDecisions.values()],
+      nonDecisionCitations: count(nonDecisions),
+      unclassified: [...unclassified.values()],
+      unclassifiedCitations: count(unclassified),
+      unresolved: [...unresolved.values()],
+    },
   };
 }

@@ -5,15 +5,7 @@
 import type { GraphEdge } from '../../api/generated';
 import { isOwnCall } from '../../live/own';
 import { isPerson } from '../../provenance';
-import {
-  buildDownstreamBreakdown,
-  destinationCandidatesFor,
-  evaluateDestinationCandidates,
-  namesEdge,
-  ownEdgesOf,
-  unreadDestinationsFor,
-  writeViewOf,
-} from './breakdown';
+import { reuseOf } from './breakdown';
 import {
   citeLine,
   coverageOf,
@@ -24,7 +16,6 @@ import {
   noteKey,
   placeKey,
   precedes,
-  precedesWrite,
   reads,
   timeOf,
   type Answer,
@@ -33,7 +24,6 @@ import {
   type Lines,
   type Moment,
   type Window,
-  type WriteView,
 } from './records';
 import type {
   Cited,
@@ -44,6 +34,7 @@ import type {
   PlaceRef,
   Reason,
   SourceTrace,
+  UnresolvedReason,
   Value,
   ValueId,
   ValueInput,
@@ -99,17 +90,7 @@ class Tally {
       Item[],
     ];
     const undecided = [...open, ...aside];
-    const seenReasons = new Set<string>();
-    const all: Reason[] = [];
-    for (const reason of undecided.length > 0
-      ? [...reasons, { kind: 'undecided' as const }]
-      : reasons) {
-      const key = JSON.stringify(reason);
-      if (!seenReasons.has(key)) {
-        seenReasons.add(key);
-        all.push(reason);
-      }
-    }
+    const all: Reason[] = undecided.length > 0 ? [...reasons, { kind: 'undecided' }] : [...reasons];
     return {
       id,
       state: all.length > 0 ? 'partial' : 'complete',
@@ -205,178 +186,33 @@ function recalled(ctx: Context): Value {
 
 // ---- reused ----
 
-function viewOf(line: Line): WriteView {
-  return { session: line.session, write_id: line.obs.write_id, when: line.when };
-}
-
 /**
  * Notes that a line names, of the notes its writer had been served, where another session
  * had written the note's line before. Serving alone and naming alone are not enough.
+ * `breakdown.ts` holds the rule, for this count and for the lines it is made of.
  */
 function reused(ctx: Context): Value {
-  const { input, window, can, lines, edges } = ctx;
   const { blocked, reasons } = cover(ctx, ['lines', 'links'], ['writes']);
   if (blocked) return unavailable('reused', blocked);
+  const { items, breakdown } = reuseOf(ctx);
   const tally = new Tally();
-  for (const rep of lines.all) {
-    const candidates = destinationCandidatesFor(input, lines, rep.place);
-    if (candidates.length === 0) continue;
-    // Selected writes of the line that the read did not return and that may be its first.
-    const unread = unreadDestinationsFor(input, rep.place, candidates);
-    const primary = candidates[0] as Line;
-    const inside = anyOf(candidates.map((c) => isWithin(c.when, window)));
-    if (inside === 'no') continue;
-    // Each write is judged by its own edges: what a later writing of the same words was
-    // served, or names, says nothing of the first.
-    const own = ownEdgesOf(edges, rep, candidates, unread);
-    const { served, named } = own;
-    const anySession = candidates.some((c) => c.session !== undefined);
-    if (!anySession && (served.size === 0 || named.length === 0)) continue;
-    const about = new Map<string, NoteRef>();
-    for (const key of served) {
-      const [vault = '', note = ''] = key.split('\u0000');
-      about.set(key, { vault, note });
-    }
-    for (const { to } of named) about.set(noteKey(to), noteOf(to));
-
-    for (const [key, place] of about) {
-      const targets = named.filter(({ to }) => noteKey(to) === key);
-      if (!anySession && targets.length === 0) continue;
-      const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== rep.key);
-      const noteOnly = lines.noteOnlyObsOf(place).filter((w) => !w.cut);
-      const earlierFor = (c: WriteView) => {
-        if (c.session === undefined) return 'no' as const;
-        return anyOf([
-          ...written.filter((l) => l.session !== c.session).map((l) => precedesWrite(viewOf(l), c)),
-          ...noteOnly.filter((w) => w.session !== c.session).map((w) => precedesWrite(w, c)),
-        ]);
-      };
-      const earlierEach = candidates.map((c) => earlierFor(viewOf(c)));
-      const earlier = anyOf([...earlierEach, ...unread.map((u) => earlierFor(writeViewOf(u)))]);
-      const servedEach = candidates.map((c) => own.of(c).served.has(key));
-      // No write of the line was served the note: its naming is then judged as it stands,
-      // to say whether the note may belong to the denominator.
-      const servedNone = !served.has(key);
-
-      // Use the shared eligibility evaluator so source-note counting and the downstream
-      // breakdown agree on every confirmed, excluded, and unresolved edge.
-      const outcomes = targets.map((edge) =>
-        evaluateDestinationCandidates(
-          candidates,
-          edge,
-          {
-            of: (c) => namesEdge(own.of(c), edge) && (servedNone || own.of(c).served.has(key)),
-            unread: true,
-          },
-          window,
-          lines,
-          can,
-          unread,
-        ),
-      );
-      const confirmed = outcomes.filter(
-        (o): o is Extract<(typeof outcomes)[number], { status: 'confirmed' }> =>
-          o.status === 'confirmed',
-      );
-      const unresolved = outcomes.filter(
-        (o): o is Extract<(typeof outcomes)[number], { status: 'unresolved' }> =>
-          o.status === 'unresolved',
-      );
-      if (earlier === 'no' && confirmed.length === 0 && unresolved.length === 0) continue;
-
-      const confirmedSources = confirmed.flatMap((o) => o.sources);
-      const unresolvedSources = unresolved.flatMap((o) => o.sources);
-      const miss: Miss = unresolved.some(
-        (o) => o.reason === 'line-missing' || o.reason === 'missing-write',
-      )
-        ? 'line-missing'
-        : unresolved.some((o) => o.reason === 'session-unknown')
-          ? 'session-unknown'
-          : 'time-unknown';
-      const citedSources = confirmedSources.length > 0 ? confirmedSources : unresolvedSources;
-      const cited = [
-        ...citedSources.map((l) => citeLine('memory', l)),
-        citeLine(confirmed.length === 0 && unresolved.length === 0 ? 'served' : 'used-in', primary),
-      ];
-
-      if (servedNone) {
-        if (confirmed.length > 0 || unresolved.length > 0) {
-          tally.add('aside', { key, place, miss: 'not-served', cited });
-        }
-      } else if (confirmed.length > 0) {
-        tally.add('counted', { key, place, cited });
-      } else if (unresolved.length > 0) {
-        tally.add('undecided', { key, place, miss, cited });
-      } else if (
-        // A miss is definite when every write that can be the line's first shows it by
-        // itself, however many are tied: that write was served the note, and another
-        // session had written the note before. A write that was not read shows nothing.
-        unread.length === 0 &&
-        candidates.every(
-          (c, i) => servedEach[i] && isWithin(c.when, window) === 'yes' && earlierEach[i] === 'yes',
-        )
-      ) {
-        tally.add('missed', { key, place, miss: 'not-named', cited });
-      } else {
-        const miss: Miss = unread.length > 0 ? 'line-missing' : 'time-unknown';
-        tally.add('aside', { key, place, miss, cited });
-      }
-    }
-  }
-  const breakdown = buildDownstreamBreakdown(input, window, can, lines, edges);
-  // Propagate unresolved unread-destination candidate uses into the source-note tally so
-  // an unread destination cannot leave a cited note as a definite `not-named` miss.
-  for (const group of breakdown.unresolved) {
-    if (group.place.line_id === undefined || lines.get(group.place)) continue;
-    for (const citation of group.citations) {
-      const note = noteOf(citation.target);
-      const miss: Miss =
-        citation.unresolvedReason === 'session-unknown'
-          ? 'session-unknown'
-          : citation.unresolvedReason === 'time-unknown'
-            ? 'time-unknown'
-            : 'line-missing';
-      tally.add('undecided', {
-        key: noteKey(note),
-        place: note,
-        miss,
-        cited: [
-          {
-            kind: 'place',
-            role: 'used-in',
-            ...group.place,
-            ...(group.t === undefined ? {} : { t: group.t }),
-            ...(group.write_id === undefined ? {} : { write_id: group.write_id }),
-          },
-        ],
-      });
-    }
-  }
-  const extraReasons: Reason[] = [...reasons];
-  const unresolvedReasons = breakdown.unresolved.flatMap((g) => g.unresolvedReasons ?? []);
-  if (
-    breakdown.unclassified.length > 0 ||
-    unresolvedReasons.some(
-      (r) => r === 'missing-identity' || r === 'missing-line' || r === 'cut-destination',
-    )
-  ) {
-    extraReasons.push({ kind: 'unclassified' });
-  }
-  if (
-    unresolvedReasons.some(
-      (r) =>
-        r === 'time-unknown' ||
-        r === 'line-missing' ||
-        r === 'session-unknown' ||
-        r === 'missing-write',
-    )
-  ) {
-    extraReasons.push({ kind: 'undecided' });
-  }
-  const result = tally.value('reused', extraReasons);
-  return result.state === 'unavailable' || result.state === 'estimate'
-    ? result
-    : { ...result, breakdown };
+  for (const { list, item } of items) tally.add(list, item);
+  const open = breakdown.unresolved.flatMap((group) => group.unresolvedReasons ?? []);
+  // A line that cannot be told to be a decision or not, and a line that was not read.
+  const unread = (reason: UnresolvedReason) =>
+    reason === 'missing-identity' || reason === 'missing-line' || reason === 'cut-destination';
+  const unclassified = breakdown.unclassified.length > 0 || open.some(unread);
+  const value = tally.value(
+    'reused',
+    unclassified ? [...reasons, { kind: 'unclassified' }] : reasons,
+  );
+  if (value.state !== 'complete' && value.state !== 'partial') return value;
+  // A note counted through one line can be unsettled through another.
+  const unsettled =
+    open.some((r) => !unread(r)) && !value.reasons.some((r) => r.kind === 'undecided');
+  return unsettled
+    ? { ...value, state: 'partial', reasons: [...value.reasons, { kind: 'undecided' }], breakdown }
+    : { ...value, breakdown };
 }
 
 // ---- replacements ----
