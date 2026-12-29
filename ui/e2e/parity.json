@@ -164,6 +164,11 @@
       "areas": ["graph", "search"]
     },
     {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › records, retries, amends, isolates independent reviews, handles stale candidates and revoked access, and recovers on a fresh client",
+      "areas": ["review", "attribution", "access", "accessibility"]
+    },
+    {
       "file": "disposable-index.e2e.ts",
       "title": "deleting the index and rebuilding it loses nothing a person or an agent wrote",
       "areas": ["disposable index"]

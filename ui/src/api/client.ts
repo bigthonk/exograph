@@ -13,6 +13,15 @@
 // cancels.
 
 import {
+  CASES_ROUTES,
+  type CaseDetailPage,
+  type CaseListPage,
+  type CaseReview,
+  type CaseReviewHistory,
+  type CasesClient,
+  type CasesErrorCode,
+} from './cases';
+import {
   ROUTES,
   type ErrorBody,
   type ErrorCode,
@@ -40,8 +49,8 @@ export class ApiError extends Error {
   override readonly name = 'ApiError';
   /** The HTTP status; 0 when the server could not be reached. */
   readonly status: number;
-  /** The code of contract 3.3, or `network` when no answer came. */
-  readonly code: ErrorCode | 'network';
+  /** The code of contract 3.3 (or cases-v1), or `network` when no answer came. */
+  readonly code: ErrorCode | CasesErrorCode | 'network';
   /** For `invalid_argument`: the argument refused. */
   readonly field: string | undefined;
   /** The whole error body, when the server sent one. */
@@ -54,7 +63,7 @@ export class ApiError extends Error {
 
   constructor(
     status: number,
-    code: ErrorCode | 'network',
+    code: ErrorCode | CasesErrorCode | 'network',
     message: string,
     body?: ErrorBody,
     field?: string,
@@ -144,6 +153,8 @@ export interface ApiClient {
     body: PostRequest[K],
     options?: CallOptions,
   ): Promise<PostResult[K]>;
+  /** Narrow adapter for the additive revision-cases and review verdict routes (cases-v1). */
+  readonly cases?: CasesClient;
 }
 
 /**
@@ -341,5 +352,30 @@ export function createClient(options: ClientOptions): ApiClient {
       )) as GetResult[typeof route],
     post: async (route, body, call) =>
       (await request('POST', ROUTES[route], body, call)) as PostResult[typeof route],
+    cases: {
+      listCases: async (query, call) =>
+        (await request(
+          'GET',
+          CASES_ROUTES.cases + queryString(query),
+          undefined,
+          plain(call),
+        )) as CaseListPage,
+      readCase: async (event, query, call) =>
+        (await request(
+          'GET',
+          CASES_ROUTES.cases + queryString({ event, cursor: query?.cursor, limit: query?.limit }),
+          undefined,
+          plain(call),
+        )) as CaseDetailPage,
+      readReviews: async (event, call) =>
+        (await request(
+          'GET',
+          CASES_ROUTES.reviews + queryString({ event }),
+          undefined,
+          plain(call),
+        )) as CaseReviewHistory,
+      submitReview: async (body, call) =>
+        (await request('POST', CASES_ROUTES.review, body, plain(call))) as CaseReview,
+    },
   };
 }

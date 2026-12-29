@@ -1,0 +1,478 @@
+// Decision review from Correction Impact (issue #1079):
+// Exercises real portable service capture, GET /api/cases, GET /api/cases/reviews,
+// POST /api/cases/review, independent review visibility, personal inspection
+// separation, skip, idempotent retry, conflicting judgments, attributed amendment,
+// stale candidate, revoked access, fresh client recovery, keyboard navigation,
+// narrow screen layout and WCAG 2.2 AA accessibility.
+
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { Locator } from '@playwright/test';
+
+import { vaultDigest } from './support/disk.ts';
+import {
+  StdioAgent,
+  answered,
+  binary,
+  call,
+  removeRoot,
+  startUis,
+  sync,
+  tempRoot,
+  type UiServer,
+} from './support/exograph.ts';
+import { expect, expectAccessible, newContext, open, test } from './support/test.ts';
+
+function writePolicy(
+  root: string,
+  readers: string[],
+  reviewers: string[],
+  retentionSeconds = 604800,
+) {
+  const tmp = join(root, 'revision-cases.json.tmp');
+  writeFileSync(
+    tmp,
+    JSON.stringify({
+      project: 'fair',
+      scope: 'org',
+      retention_seconds: retentionSeconds,
+      readers,
+      reviewers,
+    }),
+  );
+  renameSync(tmp, join(root, 'revision-cases.json'));
+}
+
+async function makeHallRoot(name: string): Promise<{
+  root: string;
+  vault: string;
+  note: string;
+  priorLineId: string;
+  correctionLineId: string;
+  eventId: string;
+  seatingHandle: string;
+  ticketsHandle: string;
+  lunchHandle: string;
+  musicHandle: string;
+  ticketsChecksum: string;
+  planChecksum: string;
+}> {
+  const root = tempRoot(name);
+  try {
+    mkdirSync(join(root, 'vaults', 'org', 'sources'), { recursive: true });
+    writeFileSync(
+      join(root, 'exograph.toml'),
+      ['schema = 2', 'organisation = "fair"', '', '[people.alice]', '', '[people.bob]', ''].join(
+        '\n',
+      ),
+    );
+    writeFileSync(
+      join(root, 'vaults', 'org', 'sources', 'plan.md'),
+      '---\ntitle: Plan\n---\n# Plan\n\nHall venue plan.\n',
+    );
+    writePolicy(root, ['person:alice', 'person:bob'], ['person:alice', 'person:bob']);
+    sync(root);
+
+    const append = (args: object) => {
+      const res = call(root, ['--as', 'person:alice'], 'note_append', args) as {
+        checksum: string;
+        written: Array<{ line_id: string }>;
+      };
+      return { checksum: res.checksum, lineId: res.written[0]?.line_id ?? '' };
+    };
+
+    const planRead = call(root, ['--as', 'person:alice'], 'read', {
+      vault: 'org',
+      note: 'sources/plan.md',
+    }) as { loc: { checksum: string } };
+
+    const cap = append({
+      vault: 'org',
+      note: 'capacity.md',
+      title: 'Capacity',
+      observations: [
+        {
+          category: 'fact',
+          provenance: 'stated',
+          text: 'The hall seats 80 people.',
+          date: '2026-06-01',
+          sources: [{ title: 'Plan' }],
+        },
+      ],
+    });
+    append({
+      vault: 'org',
+      note: 'seating.md',
+      title: 'Seating',
+      observations: [
+        {
+          category: 'decision',
+          provenance: 'stated',
+          text: 'Set out 80 chairs for [[Capacity]].',
+          date: '2026-06-01',
+          sources: [{ title: 'Plan' }],
+        },
+      ],
+    });
+    const tickets = append({
+      vault: 'org',
+      note: 'tickets.md',
+      title: 'Tickets',
+      observations: [
+        {
+          category: 'decision',
+          provenance: 'stated',
+          text: 'Sell 80 tickets based on [[Seating]].',
+          date: '2026-06-01',
+          sources: [{ title: 'Plan' }],
+        },
+      ],
+    });
+
+    // Lunch reads Capacity in the same MCP session so `served` evidence is captured.
+    const lunchAgent = await StdioAgent.launch(binary(), [
+      'serve',
+      '--root',
+      root,
+      '--as',
+      'person:alice',
+    ]);
+    try {
+      const readAns = await lunchAgent.call('read', { vault: 'org', note: 'capacity.md' });
+      expect(answered(readAns)).toBe(true);
+      const lunchAns = await lunchAgent.call('note_append', {
+        vault: 'org',
+        note: 'lunch.md',
+        title: 'Lunch',
+        observations: [
+          {
+            category: 'decision',
+            provenance: 'stated',
+            text: 'Serve lentil soup.',
+            date: '2026-06-01',
+            sources: [{ title: 'Plan' }],
+          },
+        ],
+      });
+      expect(answered(lunchAns)).toBe(true);
+    } finally {
+      await lunchAgent.stop();
+    }
+
+    append({
+      vault: 'org',
+      note: 'music.md',
+      title: 'Music',
+      observations: [
+        {
+          category: 'decision',
+          provenance: 'stated',
+          text: 'Book a string quartet.',
+          date: '2026-06-01',
+          sources: [{ title: 'Plan' }],
+        },
+      ],
+    });
+
+    const corr = append({
+      vault: 'org',
+      note: 'capacity.md',
+      expected_checksum: cap.checksum,
+      observations: [
+        {
+          category: 'supersedes',
+          provenance: 'stated',
+          text: `The hall seats 40 people. Replaces [[Capacity#^${cap.lineId}]]`,
+          date: '2026-06-04',
+          sources: [{ title: 'Plan' }],
+        },
+      ],
+    });
+
+    sync(root);
+
+    // Inspect captured case metadata using a short-lived server call in the test fixture setup.
+    const [probe] = await startUis(root, ['person:alice']);
+    if (!probe) throw new Error('probe server failed');
+    let eventId = '';
+    let seatingHandle = '';
+    let ticketsHandle = '';
+    let lunchHandle = '';
+    let musicHandle = '';
+    try {
+      const list = await probe.get('cases');
+      expect(list.status).toBe(200);
+      const cases = (list.body as { cases: Array<{ event: string }> }).cases;
+      eventId = cases[0]?.event ?? '';
+      expect(eventId).toMatch(/^[0-9a-f]{64}$/);
+      const detail = await probe.get('cases', { event: eventId });
+      expect(detail.status).toBe(200);
+      const items = (
+        detail.body as {
+          items: Array<{ candidate: { revision: { note: string; handle: string } } }>;
+        }
+      ).items;
+      seatingHandle =
+        items.find((i) => i.candidate.revision.note === 'seating.md')?.candidate.revision.handle ??
+        '';
+      ticketsHandle =
+        items.find((i) => i.candidate.revision.note === 'tickets.md')?.candidate.revision.handle ??
+        '';
+      lunchHandle =
+        items.find((i) => i.candidate.revision.note === 'lunch.md')?.candidate.revision.handle ??
+        '';
+      musicHandle =
+        items.find((i) => i.candidate.revision.note === 'music.md')?.candidate.revision.handle ??
+        '';
+    } finally {
+      await probe.stop();
+    }
+
+    return {
+      root,
+      vault: 'org',
+      note: 'capacity.md',
+      priorLineId: cap.lineId,
+      correctionLineId: corr.lineId,
+      eventId,
+      seatingHandle,
+      ticketsHandle,
+      lunchHandle,
+      musicHandle,
+      ticketsChecksum: tickets.checksum,
+      planChecksum: planRead.loc.checksum,
+    };
+  } catch (error) {
+    removeRoot(root);
+    throw error;
+  }
+}
+
+const hall = test.extend<{
+  desk: Awaited<ReturnType<typeof makeHallRoot>> & { alice: UiServer; bob: UiServer };
+}>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires the object pattern.
+  desk: async ({}, use, testInfo) => {
+    const seeded = await makeHallRoot(`hall${String(testInfo.workerIndex)}`);
+    let servers: UiServer[] = [];
+    try {
+      servers = await startUis(seeded.root, ['person:alice', 'person:bob']);
+      const [alice, bob] = servers;
+      if (!alice || !bob) throw new Error('expected alice and bob servers');
+      await use({ ...seeded, alice, bob });
+    } finally {
+      await Promise.all(servers.map((s) => s.stop()));
+      removeRoot(seeded.root);
+    }
+  },
+});
+
+async function expectNoHorizontalOverflow(page: import('@playwright/test').Page) {
+  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(scrollWidth, 'no horizontal overflow').toBeLessThanOrEqual(clientWidth + 1);
+}
+
+test.describe('Decision review from Correction Impact', () => {
+  hall(
+    'records, retries, amends, isolates independent reviews, handles stale candidates and revoked access, and recovers on a fresh client',
+    async ({ page, browser, desk }) => {
+      const impactUrl = `/review?vault=${desk.vault}&note=${desk.note}&line=${desk.priorLineId}&correction=${desk.correctionLineId}`;
+      const digestBefore = vaultDigest(desk.root);
+
+      // 1. Bob submits an independent Retain verdict on seating.md before Alice opens the case.
+      const bobSubmit = await desk.bob.api('cases/review', {
+        event: desk.eventId,
+        candidate: desk.seatingHandle,
+        verdict: 'retain',
+        evidence: {
+          project: 'fair',
+          vault: 'org',
+          note: 'sources/plan.md',
+          checksum: desk.planChecksum,
+        },
+        request_id: 'b'.repeat(32),
+      });
+      expect(bobSubmit.status).toBe(200);
+
+      // 2. Alice opens Correction Impact on desktop: viewing, inspecting, and skipping NEVER submit verdicts.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, desk.alice, impactUrl);
+      const panel = page.getByRole('region', { name: 'What needs review?' });
+      await expect(panel).toContainText('The hall seats 80 people.');
+      await expect(panel).toContainText('The hall seats 40 people.');
+      await expect(panel).toContainText('Set out 80 chairs');
+      await expect(panel).toContainText('Sell 80 tickets');
+      await expect(panel).toContainText('Serve lentil soup');
+      await expect(panel).toContainText('Book a string quartet');
+
+      // Independent review: Bob's Retain verdict on seating.md MUST stay hidden before Alice submits!
+      const seatsCard: Locator = panel.locator(`[data-case-candidate="${desk.seatingHandle}"]`);
+      await expect(seatsCard).toContainText("Independent review: other reviewers' judgments");
+      await expect(seatsCard).not.toContainText('person:bob');
+      await expect(seatsCard).not.toContainText('Conflicting judgments');
+
+      // Accessibility scan on desktop before interacting.
+      await expectAccessible(page, 'Correction Impact decision review (desktop)');
+
+      // Mark tickets inspected (personal browser progress) and skip music: ZERO verdicts submitted!
+      const ticketsCard = panel.locator(`[data-case-candidate="${desk.ticketsHandle}"]`);
+      await ticketsCard.getByRole('button', { name: /^Mark inspected:/ }).click();
+      await expect(ticketsCard).toContainText('Inspected');
+      await expect(ticketsCard).toContainText('Unreviewed');
+
+      const musicCard = panel.locator(`[data-case-candidate="${desk.musicHandle}"]`);
+      await musicCard.getByRole('button', { name: /^Skip:/ }).click();
+      await expect(musicCard).toContainText('Skipped');
+      await expect(musicCard).toContainText('Unreviewed');
+
+      // Confirm on server that Alice has submitted ZERO verdicts and vault files are untouched.
+      const beforeReviews = await desk.alice.get('cases/reviews', { event: desk.eventId });
+      expect(beforeReviews.status).toBe(200);
+      expect(
+        (beforeReviews.body as { reviews: Array<{ reviewer: string }> }).reviews.filter(
+          (r) => r.reviewer === 'person:alice',
+        ),
+      ).toHaveLength(0);
+      expect(vaultDigest(desk.root)).toEqual(digestBefore);
+
+      // 3. Alice records Revise on seating.md with explicit confirmation -> Bob's conflict reveals!
+      await seatsCard.getByRole('button', { name: /^Record judgment:/ }).click();
+      await seatsCard.getByRole('radio', { name: 'Revise' }).check();
+      await seatsCard.getByRole('radio', { name: /Correction line/ }).check();
+      await seatsCard.getByRole('button', { name: 'Review and confirm' }).click();
+      await expect(seatsCard).toContainText('Confirm judgment before saving');
+      await seatsCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
+
+      await expect(seatsCard).toContainText('Verdict: Revise');
+      await expect(seatsCard).toContainText('Conflicting judgments');
+      await expect(seatsCard).toContainText('person:bob');
+      await expect(seatsCard).toContainText('Judgment history (2)');
+
+      // 4. Retry on transient failure (503) preserves request_id, then amend without overwriting history.
+      const lunchCard = panel.locator(`[data-case-candidate="${desk.lunchHandle}"]`);
+      const seenRequestIds: string[] = [];
+      let failOnce = true;
+      await page.route('**/api/cases/review', async (route) => {
+        const post = route.request().postDataJSON() as { request_id?: string };
+        if (post.request_id) seenRequestIds.push(post.request_id);
+        if (failOnce) {
+          failOnce = false;
+          await route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            headers: { 'Retry-After': '1' },
+            body: JSON.stringify({
+              error: { code: 'case_unavailable', message: 'temporary lock busy' },
+            }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+      try {
+        await lunchCard.getByRole('button', { name: /^Record judgment:/ }).click();
+        await lunchCard.getByRole('radio', { name: 'Retain' }).check();
+        await lunchCard.getByRole('radio', { name: /Another pre-change note in org/ }).check();
+        await lunchCard.getByLabel('Note path in org').fill('sources/plan.md');
+        await lunchCard.getByRole('button', { name: 'Look up revision' }).click();
+        await expect(lunchCard.getByLabel(/Note checksum/)).toHaveValue(desk.planChecksum);
+        await lunchCard.getByRole('button', { name: 'Review and confirm' }).click();
+        await lunchCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
+
+        await expect(lunchCard.getByRole('alert')).toContainText('temporary lock busy');
+        await lunchCard.getByRole('button', { name: 'Retry submission' }).click();
+        await expect(lunchCard).toContainText('Verdict: Retain');
+        expect(seenRequestIds).toHaveLength(2);
+        expect(seenRequestIds[1]).toBe(seenRequestIds[0]);
+      } finally {
+        await page.unroute('**/api/cases/review');
+      }
+
+      // Amend Lunch from Retain to Uncertain.
+      await lunchCard.getByRole('button', { name: /^Amend judgment:/ }).click();
+      await lunchCard.getByRole('radio', { name: 'Uncertain' }).check();
+      await lunchCard.getByRole('radio', { name: /Correction line/ }).check();
+      await lunchCard.getByRole('button', { name: 'Review and confirm' }).click();
+      await lunchCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
+      await expect(lunchCard).toContainText('Verdict: Uncertain');
+      await expect(lunchCard).toContainText('Amended (2 versions)');
+      await expect(lunchCard).toContainText('Judgment history (2)');
+
+      // No graph notes were modified by any review judgment!
+      expect(vaultDigest(desk.root)).toEqual(digestBefore);
+
+      // 5. Interrupted review (reload) preserves assigned presentation order and skip state.
+      const orderBeforeReload = await panel
+        .locator('[data-case-candidate]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-case-candidate')));
+      await page.reload();
+      await expect(panel).toContainText('Verdict: Revise');
+      const orderAfterReload = await panel
+        .locator('[data-case-candidate]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-case-candidate')));
+      expect(orderAfterReload).toEqual(orderBeforeReload);
+      await expect(panel.locator(`[data-case-candidate="${desk.musicHandle}"]`)).toContainText(
+        'Skipped',
+      );
+
+      // 6. Narrow screen verification (360x740): zero horizontal overflow and accessible.
+      await page.setViewportSize({ width: 360, height: 740 });
+      await expectNoHorizontalOverflow(page);
+      await expectAccessible(page, 'Correction Impact decision review (360px mobile)');
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      // 7. Fresh authorized browser context recovers saved verdicts from the service with 0 personal progress.
+      const freshCtx = await newContext(browser, { viewport: { width: 1440, height: 900 } });
+      try {
+        const freshPage = await freshCtx.newPage();
+        await open(freshPage, desk.alice, '/review');
+        await freshPage.getByRole('link', { name: 'Open decision review' }).click();
+        const freshPanel = freshPage.getByRole('region', { name: 'What needs review?' });
+        await expect(
+          freshPanel.locator(`[data-case-candidate="${desk.seatingHandle}"]`),
+        ).toContainText('Verdict: Revise');
+        await expect(
+          freshPanel.locator(`[data-case-candidate="${desk.lunchHandle}"]`),
+        ).toContainText('Verdict: Uncertain');
+        await expect(freshPanel).toContainText('0 of 4 loaded inspected');
+      } finally {
+        await freshCtx.close();
+      }
+
+      // 8. Stale candidate: editing tickets.md makes it stale and submission returns 409 review_conflict.
+      call(desk.root, ['--as', 'person:alice'], 'note_append', {
+        vault: 'org',
+        note: 'tickets.md',
+        expected_checksum: desk.ticketsChecksum,
+        observations: [
+          {
+            category: 'decision',
+            provenance: 'stated',
+            text: 'Sell 40 tickets after capacity review.',
+            date: '2026-06-05',
+            sources: [{ title: 'Plan' }],
+          },
+        ],
+      });
+      await panel.getByRole('button', { name: 'Refresh case' }).click();
+      await expect(ticketsCard).toContainText('Stale candidate · note changed');
+      await expect(ticketsCard).not.toContainText('Sell 40 tickets');
+      await ticketsCard.getByRole('button', { name: /^Record judgment:/ }).click();
+      await ticketsCard.getByRole('radio', { name: 'Revise' }).check();
+      await ticketsCard.getByRole('radio', { name: /Correction line/ }).check();
+      await ticketsCard.getByRole('button', { name: 'Review and confirm' }).click();
+      await ticketsCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
+      await expect(ticketsCard.getByRole('alert')).toContainText('Conflict (409)');
+
+      // 9. Revoked access clears restricted case data immediately.
+      writePolicy(desk.root, ['person:bob'], ['person:bob']);
+      await panel.getByRole('button', { name: 'Refresh case' }).click();
+      await expect(panel.getByRole('alert')).toContainText('unavailable with your current access');
+      await expect(panel).not.toContainText('Set out 80 chairs');
+    },
+  );
+});

@@ -93,3 +93,33 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
 
 - **Resuming long lists.** Server pagination cursors are not reused across restarts, so a multi-page review
   reloads from page one before advancing with **Load more links**.
+
+## Evidence-backed decision review (captured cases)
+
+When revision case capture (`revision-cases.json`) is enabled and the signed-in caller
+has case read access (`readers`) and vault read access to the configured `scope`,
+**Review** lists active captured correction cases (**Decision review cases**) and
+**What needs review?** opens the captured pre-change case for a matching correction URL
+(or `?event=<64-hex-event-id>`).
+
+- **Separate states.** Personal browser inspection (**Inspected** / **Not inspected**)
+  stays independent of service verdicts (**Unreviewed**, **Revise**, **Retain**,
+  **Uncertain**). **Skip** defers a candidate locally without submitting a verdict.
+  Viewing a page, following links, marking inspected, or skipping never submits a
+  verdict and never edits graph notes.
+- **Explicit evidence and confirmation.** Choosing **Record judgment** or
+  **Amend judgment** requires selecting a verdict, selecting or looking up an explicit
+  evidence reference (a captured handle or a pre-change `{ project, vault, note, checksum }`
+  reference — never note body text), and confirming before sending `POST /api/cases/review`.
+- **Independent review.** Other reviewers' judgments, disagreements, and
+  `agent_reported` verdicts remain hidden for each candidate until the signed-in reviewer
+  submits their own judgment for that candidate.
+- **Presentation order and exposure.** Assigned candidate presentation order, skipped
+  handles, and which candidates were actually shown are stored locally under
+  `exograph.review.case-session.1.` using opaque 64-hex handles only, strictly separate
+  from service verdicts. Verdicts are never stored in browser storage and are recovered
+  from `GET /api/cases/reviews` by any fresh authorized client.
+- **Retries, conflicts, stale revisions and access loss.** Transient submission failures
+  preserve the 32-hex `request_id` for idempotent retry. `409 review_conflict` reloads
+  review history and note freshness without silently retargeting or overwriting history.
+  Revoked access (`404 not_found`) immediately clears restricted case data.

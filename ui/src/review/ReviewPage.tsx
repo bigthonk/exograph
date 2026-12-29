@@ -42,6 +42,7 @@ import {
 } from './data';
 import { INDEX_POLL_MS, INDEX_WAIT_MS, isIndexed, type IndexCheck } from './indexed';
 import { TriageDialog, type TriageKind } from './TriageDialog';
+import { CaseList } from './CaseList';
 import { CorrectionImpact } from './CorrectionImpact';
 
 export { INDEX_POLL_MS, INDEX_WAIT_MS };
@@ -348,7 +349,11 @@ export default function ReviewPage() {
       description="Defects, drifted code:// anchors and unreviewed inferences, to endorse, correct, supersede or dismiss."
     >
       <KindFilter kind={kind} counts={counts} />
-      {params.has('correction') ? <CorrectionImpact key={params.toString()} /> : null}
+      {params.has('correction') || params.has('event') ? (
+        <CorrectionImpact key={params.toString()} />
+      ) : (
+        <CaseList />
+      )}
       <p aria-live="polite" className="sr-only">
         {announcement}
       </p>
@@ -373,7 +378,11 @@ export default function ReviewPage() {
         queue.error ? null : (
           <EmptyState
             icon={<InboxIcon size={22} />}
-            title={params.has('correction') ? 'The inbox is empty.' : 'Nothing to review.'}
+            title={
+              params.has('correction') || params.has('event')
+                ? 'The inbox is empty.'
+                : 'Nothing to review.'
+            }
           >
             Defects and drifted anchors will land here.
           </EmptyState>

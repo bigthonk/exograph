@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
+import { isCaseHandle, type CaseListIncompleteReason, type CaseListItem } from '../api/cases';
 import { ApiError } from '../api/client';
 import type { LinksArgs, LinksResult, NoteLoc } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
@@ -9,6 +10,8 @@ import { Button } from '../components/Button';
 import { useKeyboard } from '../keyboard/context';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { inspectHref, inspectLineHref, lineBody, rawLine, textPlace } from '../provenance';
+import { CaseDecisionReview } from './CaseDecisionReview';
+import { findMatchingCase } from './caseReview';
 import { DEPTH, dependents, LIMIT, MAX_PAGES, nextCursor, type Dependent } from './impact';
 import {
   dependentStatus,
@@ -447,8 +450,8 @@ function Paths({
   );
 }
 
-// A shared URL carries only the location and two ids. Re-establish both the
-// person's access and the replacement relationship before following any links.
+// A shared URL carries only the location and two ids (or an explicit case event id).
+// Re-establish both the person's access and the replacement relationship before following any links.
 export function CorrectionImpact() {
   const session = useReadySession();
   const [params] = useSearchParams();
@@ -462,28 +465,115 @@ export function CorrectionImpact() {
         params.get('note'),
         params.get('line'),
         params.get('correction'),
+        params.get('event'),
       ])}
     />
   );
 }
 
+const MAX_CASE_LOOKUP_PAGES = 20;
+
+type CaseLookup =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | {
+      status: 'matched';
+      event: string;
+      listIncomplete?: readonly CaseListIncompleteReason[];
+      listGap?: string;
+    }
+  | {
+      status: 'none';
+      listIncomplete?: readonly CaseListIncompleteReason[];
+      listGap?: string;
+    }
+  | { status: 'error'; message: string };
+
 function VerifiedImpact() {
+  const api = useApi();
   const [params, setParams] = useSearchParams();
   const session = useReadySession();
   const vault = params.get('vault');
   const note = params.get('note');
   const line = params.get('line');
   const correction = params.get('correction');
+  const eventParam = params.get('event');
+  const hasExplicitEvent = eventParam !== null;
   const readable = vault && session.vaults.read.includes(vault) && note && line && correction;
   const [restarted, setRestarted] = useState(false);
+  const [caseAttempt, setCaseAttempt] = useState(0);
+  const [caseLookup, setCaseLookup] = useState<CaseLookup>(() =>
+    !hasExplicitEvent && readable && api.cases ? { status: 'loading' } : { status: 'idle' },
+  );
   const { data, loading, reload, refresh } = useToolQuery(
     'read',
-    readable ? { vault, note, verbosity: 'detailed', max_lines: 2000 } : null,
+    !hasExplicitEvent && readable ? { vault, note, verbosity: 'detailed', max_lines: 2000 } : null,
   );
   useMemoryRefresh(() => {
     if (!loading) setRestarted(false);
     refresh();
   });
+
+  // Discover a captured revision case matching (vault, note, line, correction)
+  // when authorized to read /api/cases. 404 means capture is off or caller has no
+  // case read grant, so live links remain the fallback.
+  useEffect(() => {
+    if (hasExplicitEvent || !readable || !api.cases) return;
+    const casesApi = api.cases;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        let cursor: string | undefined;
+        let listIncomplete: readonly CaseListIncompleteReason[] | undefined;
+        let listGap: string | undefined;
+        let matched: CaseListItem | undefined;
+        for (let i = 0; i < MAX_CASE_LOOKUP_PAGES; i++) {
+          const page = await casesApi.listCases(cursor ? { cursor, limit: 50 } : { limit: 50 }, {
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) return;
+          if (!page.complete) {
+            listIncomplete = page.incomplete_reasons;
+            listGap = page.gap;
+          }
+          const found = findMatchingCase(page.cases, { vault, note, line, correction });
+          if (found && (!matched || found.commit > matched.commit)) matched = found;
+          if (!page.more || !page.cursor) break;
+          cursor = page.cursor;
+        }
+        if (controller.signal.aborted) return;
+        if (matched) {
+          setCaseLookup({
+            status: 'matched',
+            event: matched.event,
+            ...(listIncomplete ? { listIncomplete } : {}),
+            ...(listGap ? { listGap } : {}),
+          });
+        } else {
+          setCaseLookup({
+            status: 'none',
+            ...(listIncomplete ? { listIncomplete } : {}),
+            ...(listGap ? { listGap } : {}),
+          });
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.code === 'not_found') {
+          setCaseLookup({ status: 'none' });
+          return;
+        }
+        setCaseLookup({
+          status: 'error',
+          message:
+            err instanceof ApiError ? err.message : 'Captured revision cases could not be checked.',
+        });
+      }
+    })();
+    return () => {
+      controller.abort();
+    };
+  }, [api.cases, caseAttempt, correction, hasExplicitEvent, line, note, readable, vault]);
+
   const sameNote = (loc: NoteLoc) => loc.vault === vault && loc.note === note && !loc.cut;
   const isReadableLoc = (loc: NoteLoc) => !loc.cut && session.vaults.read.includes(loc.vault);
   const original = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === line);
@@ -495,7 +585,12 @@ function VerifiedImpact() {
   }, []);
   // The append can arrive before the index has its superseded_by pointer.
   const [attempt, setAttempt] = useState(0);
-  const waiting = data && !verified && attempt * INDEX_POLL_MS < INDEX_WAIT_MS;
+  const waiting =
+    !hasExplicitEvent &&
+    caseLookup.status !== 'matched' &&
+    data &&
+    !verified &&
+    attempt * INDEX_POLL_MS < INDEX_WAIT_MS;
   useEffect(() => {
     if (loading || !waiting) return;
     const id = window.setTimeout(() => {
@@ -530,6 +625,13 @@ function VerifiedImpact() {
     (data.cut || data.truncated || original.cut || changed.cut || hasCutReadableReplacement),
   );
 
+  const activeCaseEvent =
+    hasExplicitEvent && isCaseHandle(eventParam)
+      ? eventParam
+      : caseLookup.status === 'matched'
+        ? caseLookup.event
+        : null;
+
   return (
     <section
       aria-labelledby="impact-title"
@@ -549,12 +651,19 @@ function VerifiedImpact() {
           Close
         </Button>
       </div>
-      {restarted ? (
-        <p role="status">The previous links were unavailable. The check started over.</p>
-      ) : null}
-      {loading || waiting ? (
-        <p role="status">Checking the correction…</p>
-      ) : data && original && changed && verified && vault && note && line && correction ? (
+      {hasExplicitEvent ? (
+        !isCaseHandle(eventParam) ? (
+          <p role="alert" className="text-sm text-danger">
+            The revision case identifier in this link is invalid.
+          </p>
+        ) : !api.cases ? (
+          <p role="status" className="text-sm text-fg-muted">
+            Revision cases are unavailable in this session.
+          </p>
+        ) : (
+          <CaseDecisionReview event={eventParam} />
+        )
+      ) : activeCaseEvent ? (
         <>
           {superseded ? (
             <div
@@ -568,7 +677,7 @@ function VerifiedImpact() {
                 Personal progress from this correction does not carry over. Check the replacement
                 correction to review dependents against the latest decision.
               </p>
-              {directLinks.length > 0 ? (
+              {directLinks.length > 0 && vault && note && correction ? (
                 <div className="flex flex-wrap gap-3">
                   {directLinks.map((by) =>
                     sameNote(by) && by.line_id ? (
@@ -600,88 +709,185 @@ function VerifiedImpact() {
               ) : null}
             </div>
           ) : null}
-          {otherLinks.length > 0 ? (
-            <div
-              role="status"
-              className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-sm text-fg"
-            >
-              <p>
-                Another replacement exists for the original line. Personal progress is tracked
-                separately for each correction.
-              </p>
-              {otherLinks.length > 0 ? (
-                <div className="flex flex-wrap gap-3">
-                  {otherLinks.map((by) =>
-                    sameNote(by) && by.line_id ? (
-                      <Link
-                        key={`${by.vault}\n${by.note}\n${by.line_id}`}
-                        className={LINK}
-                        to={{
-                          search: impactSearch(params, {
-                            vault,
-                            note,
-                            line,
-                            correction: by.line_id,
-                          }),
-                        }}
-                      >
-                        Check replacement correction ({by.line_id})
-                      </Link>
-                    ) : (
-                      <Link
-                        key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
-                        className={LINK}
-                        to={inspectLineHref(by)}
-                      >
-                        Inspect replacement in {by.note}
-                      </Link>
-                    ),
-                  )}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="grid gap-3 md:grid-cols-2">
-            {(
-              [
-                ['Original', original],
-                ['Corrected', changed],
-              ] as const
-            ).map(([label, entry]) => {
-              const text = rawLine(data, entry);
-              return (
-                <div key={label} className="rounded-md bg-surface-2 p-3">
-                  <Link className={LINK} to={inspectLineHref(entry.loc)}>
-                    {label}
-                  </Link>
-                  <span className="ml-2 text-sm text-fg-muted">{entry.loc.note}</span>
-                  <p className="mt-1">{text ? lineBody(text) || text : 'Line text unavailable.'}</p>
-                </div>
-              );
-            })}
-          </div>
-          {sourceShortened ? <p role="status">The source note was shortened.</p> : null}
-          <Paths
-            key={original.loc.checksum}
-            source={original.loc}
-            line={line}
-            corrected={correction}
-            sourceShortened={sourceShortened}
-            superseded={superseded}
-            onContinued={() => setRestarted(false)}
-            recheck={(expired) => {
-              if (heading.current?.closest('section')?.contains(document.activeElement))
-                heading.current.focus();
-              setRestarted(expired);
-              reload();
-            }}
+          <CaseDecisionReview
+            event={activeCaseEvent}
+            {...(caseLookup.status === 'matched' && caseLookup.listIncomplete
+              ? { listIncomplete: caseLookup.listIncomplete }
+              : {})}
+            {...(caseLookup.status === 'matched' && caseLookup.listGap
+              ? { listGap: caseLookup.listGap }
+              : {})}
           />
         </>
       ) : (
-        <p role="status">
-          The correction could not be verified. The note may be unavailable, incomplete or still
-          being indexed. {readable ? <Button onClick={reload}>Try again</Button> : null}
-        </p>
+        <>
+          {caseLookup.status === 'error' ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger bg-danger-soft p-3 text-sm text-danger"
+            >
+              <p>
+                Captured decision review cases could not be checked: {caseLookup.message} Showing
+                live incoming links below.
+              </p>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setCaseLookup({ status: 'loading' });
+                  setCaseAttempt((n) => n + 1);
+                }}
+              >
+                Retry case check
+              </Button>
+            </div>
+          ) : null}
+          {caseLookup.status === 'none' && caseLookup.listIncomplete ? (
+            <p
+              role="status"
+              className="rounded-md border border-warning bg-warning-soft p-3 text-sm text-warning"
+            >
+              Revision case store history is incomplete ({caseLookup.listIncomplete.join(', ')})
+              {caseLookup.listGap ? ` — ${caseLookup.listGap}` : ''}. No captured case matched this
+              correction; showing live incoming links below.
+            </p>
+          ) : null}
+          {restarted ? (
+            <p role="status">The previous links were unavailable. The check started over.</p>
+          ) : null}
+          {loading || waiting || caseLookup.status === 'loading' ? (
+            <p role="status">Checking the correction…</p>
+          ) : data && original && changed && verified && vault && note && line && correction ? (
+            <>
+              {superseded ? (
+                <div
+                  role="status"
+                  className="flex flex-col gap-2 rounded-md border border-warning bg-warning-soft p-3 text-sm text-fg"
+                >
+                  <p className="font-medium text-warning">
+                    This correction was replaced by a newer correction.
+                  </p>
+                  <p>
+                    Personal progress from this correction does not carry over. Check the
+                    replacement correction to review dependents against the latest decision.
+                  </p>
+                  {directLinks.length > 0 ? (
+                    <div className="flex flex-wrap gap-3">
+                      {directLinks.map((by) =>
+                        sameNote(by) && by.line_id ? (
+                          <Link
+                            key={`${by.vault}\n${by.note}\n${by.line_id}`}
+                            className={LINK}
+                            to={{
+                              search: impactSearch(params, {
+                                vault,
+                                note,
+                                line: correction,
+                                correction: by.line_id,
+                              }),
+                            }}
+                          >
+                            Check replacement correction ({by.line_id})
+                          </Link>
+                        ) : (
+                          <Link
+                            key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
+                            className={LINK}
+                            to={inspectLineHref(by)}
+                          >
+                            Inspect replacement in {by.note}
+                          </Link>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {otherLinks.length > 0 ? (
+                <div
+                  role="status"
+                  className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-sm text-fg"
+                >
+                  <p>
+                    Another replacement exists for the original line. Personal progress is tracked
+                    separately for each correction.
+                  </p>
+                  {otherLinks.length > 0 ? (
+                    <div className="flex flex-wrap gap-3">
+                      {otherLinks.map((by) =>
+                        sameNote(by) && by.line_id ? (
+                          <Link
+                            key={`${by.vault}\n${by.note}\n${by.line_id}`}
+                            className={LINK}
+                            to={{
+                              search: impactSearch(params, {
+                                vault,
+                                note,
+                                line,
+                                correction: by.line_id,
+                              }),
+                            }}
+                          >
+                            Check replacement correction ({by.line_id})
+                          </Link>
+                        ) : (
+                          <Link
+                            key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
+                            className={LINK}
+                            to={inspectLineHref(by)}
+                          >
+                            Inspect replacement in {by.note}
+                          </Link>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="grid gap-3 md:grid-cols-2">
+                {(
+                  [
+                    ['Original', original],
+                    ['Corrected', changed],
+                  ] as const
+                ).map(([label, entry]) => {
+                  const text = rawLine(data, entry);
+                  return (
+                    <div key={label} className="rounded-md bg-surface-2 p-3">
+                      <Link className={LINK} to={inspectLineHref(entry.loc)}>
+                        {label}
+                      </Link>
+                      <span className="ml-2 text-sm text-fg-muted">{entry.loc.note}</span>
+                      <p className="mt-1">
+                        {text ? lineBody(text) || text : 'Line text unavailable.'}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+              {sourceShortened ? <p role="status">The source note was shortened.</p> : null}
+              <Paths
+                key={original.loc.checksum}
+                source={original.loc}
+                line={line}
+                corrected={correction}
+                sourceShortened={sourceShortened}
+                superseded={superseded}
+                onContinued={() => setRestarted(false)}
+                recheck={(expired) => {
+                  if (heading.current?.closest('section')?.contains(document.activeElement))
+                    heading.current.focus();
+                  setRestarted(expired);
+                  reload();
+                }}
+              />
+            </>
+          ) : (
+            <p role="status">
+              The correction could not be verified. The note may be unavailable, incomplete or still
+              being indexed. {readable ? <Button onClick={reload}>Try again</Button> : null}
+            </p>
+          )}
+        </>
       )}
     </section>
   );
