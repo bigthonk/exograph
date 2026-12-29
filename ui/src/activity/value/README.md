@@ -104,8 +104,11 @@ sessions or lines show it. There is no total and no score.
 
 ## What to give it
 
-Take one time before the first request. Use it as `window.until` and as the `until` and
-`at` of every feed.
+Choose `window.until` before the first request and give each feed its own coverage.
+Use the log cutoff for `writes.until` and the actual reading time for `lines.at` and
+`links.at`, preserving all fractional digits. Mark partial readings with `gaps`.
+**Knowledge reuse** labels partial reads with its opening cutoff, so their labels
+cannot establish when a write was seen or when an unlisted line was written.
 
 | Field           | From                                                                                                                                                                               |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -189,25 +192,27 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   candidate unless a writing that was read is known to precede it. Unless every candidate
   rules the citation out, it stays under **Not settled by the records** (`missing-write`)
   and the card is **Incomplete**. A lost write that came after one that was read changes
-  no count. The same holds for the note a line names as a whole: when no line that was
-  read confirms the citation, a write of another session that only the log lists, and
-  that is not known to have come after the line, leaves it open (`line-missing`), and so
-  it leaves a served note that is not cited. A write that came after the line is no
-  memory to it, read or not.
+  no count.
+- If the citing session had already written to the note, a whole-note link cannot
+  count as cross-session reuse even when another session's write is missing from the read.
+  Otherwise, if no line confirms the citation, a missing foreign write that might
+  predate it leaves it open (`line-missing`). The same uncertainty applies when
+  deciding whether a served note was passed over.
 - In a snapshot of the write log, a line whose first writing is not one of the listed
   writes is no destination, even when a listed write repeated its words later.
-- The snapshot reads notes and links after it has fixed the end of the window, and gives
-  the time of that reading as theirs. A line in them that the log to the window's end does
-  not list may have been written after the window, or its write may have dropped out of
-  the log since. So the snapshot never dates a line by its absence from the log: only by
-  the time the log gives for its write, or by its day stamp, which does not place it
-  before a write of the same day. What the log does list was written by the end of the
-  time it covers, so a write of the very second in which the snapshot was opened is in
-  the window, whenever the notes were read. A direct caller keeps the rule that an agent's
-  line a whole log does not list is older than the log only when it gives the notes and
-  the log the same time (`lines.at` equal to `writes.until`). With the log read later the
-  line's write may have dropped out of it, and with the notes read later the line may be
-  newer than the log.
+- When the cutoff falls partway through a second, a write in that second stays
+  **Incomplete** unless a complete read or a preloaded Write log entry shows it
+  existed by the cutoff.
+  A later refresh can settle it. Until then it contributes neither a citation nor a miss.
+- The **Write log** already has the destinations in `destinationWrites` when the snapshot
+  opens, so their bound holds whether the clock advances during the requests or stands still.
+  The extra history page has no such guarantee.
+- Only a complete log and a complete line reading at the same instant (`writes.until`
+  equal to `lines.at` to the last fractional digit) can date an unlisted agent write
+  before the log by its absence.
+  An earlier read may show a line that disappeared before Activity was queried.
+  A later read may show a new line. The Write log reads notes after opening, so it
+  relies on the day stamp for an unlisted line and leaves uncertain order unresolved.
 - This covers **Reused across sessions** and its breakdown. **Claims independently
   reinforced** and **New relationships verified**, which the write log does not show,
   still read the edges of a line by its `line_id`, as before.
@@ -232,9 +237,14 @@ and `read`. It also holds the rule to a plain one written in the test, in both i
 over a table of two or three writes of one line: by three sessions, before, after or in
 the same second, each served, not served, served by an edge from no line, or not read,
 naming a line, a note or nothing, with `links` in the same version, another or none, and
-with a rule note that is plain, holds a shortened line, or has no write id. It takes about
-ten seconds. To record both again, from the repository root (each run uses new temporary
-roots with invented notes, and the ids in `ActivitySnapshot.test.tsx` follow `captured.json`):
+with a rule note that is plain, holds a shortened line, or has no write id.
+The timing table varies the cutoff, the precision and completeness of the readings, and
+whether the destinations were preloaded. Two tests go through `loadImpact` to check the
+partial readings used by **Knowledge reuse**.
+
+To record both fixtures again, run these commands from the repository root. Each run uses
+new temporary roots with invented notes. The ids in `ActivitySnapshot.test.tsx` follow
+`captured.json`.
 
 ```sh
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph

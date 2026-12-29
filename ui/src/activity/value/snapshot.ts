@@ -173,7 +173,7 @@ async function citations(
   // The notes and links are as they stood when the last of them was answered, which is
   // after the end of the window was taken, also when the clock has not moved since. A line
   // in them may have been written after the window, and the log to its end says nothing of
-  // such a line. A write the log lists was made by that end (`linesOf` in records.ts).
+  // such a line. Only the selected destinations were already loaded at the cutoff.
   const readAt = new Date(Math.max(Date.now(), Date.parse(at) + 1)).toISOString();
   const visible = new Set(read.keys());
   const lines = [...read.values()].flat();

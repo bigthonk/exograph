@@ -7,8 +7,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Link, LinksResult, ReadResult, Session } from '../../api/generated';
-import { fakeApi } from '../../compose/testing';
+import { ALICE, fakeApi } from '../../compose/testing';
 import type { Activity } from '../data';
+import { loadImpact } from '../impact/report';
 import {
   BERTH,
   PLAN,
@@ -336,15 +337,6 @@ describe('a decision written twice, from what a real server answered', () => {
     const record = CASES[name];
     const rule = record?.reads['berths.md']?.lines?.[0]?.write_id;
     if (!record || !rule) throw new Error('no recording');
-    let moves = true;
-    const unlisted: Answer = (route) => {
-      // The clock moves on while the page waits for its answers, or it is too coarse to.
-      if (moves) vi.setSystemTime(Date.now() + 1000);
-      const history = record.activity;
-      return route === 'activity'
-        ? { ...history, writes: history.writes.filter((write) => write.write_id !== rule) }
-        : undefined;
-    };
     const day = new Date(record.window.until);
     const next = new Date(day.getTime() + 86_400_000).toISOString().slice(0, 10);
     const decided = Math.max(...record.log.writes.map((write) => Date.parse(write.t)));
@@ -361,13 +353,30 @@ describe('a decision written twice, from what a real server answered', () => {
       [{ until: null }, second, true],
       [{ until: null }, second, false],
     ] as const) {
-      moves = clock;
+      const check = (remove: boolean) => {
+        vi.setSystemTime(new Date(now));
+        return inspect(name, {
+          ...window,
+          answer: (route) => {
+            if (clock) vi.setSystemTime(Date.now() + 1000);
+            if (remove && route === 'activity') {
+              const history = record.activity;
+              return {
+                ...history,
+                writes: history.writes.filter((write) => write.write_id !== rule),
+              };
+            }
+            return undefined;
+          },
+        });
+      };
       // With the write in the log, the rule was there before the decision, which cites it.
-      vi.setSystemTime(new Date(now));
-      expect(await inspect(name, window)).toMatchObject({ reuse: 'complete 1 of 1', decisions: 1 });
+      const listed = await check(false);
+      expect(listed).toMatchObject({ reuse: 'complete 1 of 1', decisions: 1 });
+      const { lines } = listed.input;
+      expect(lines.state === 'read' && Date.parse(lines.at) > Date.parse(now) + 1).toBe(clock);
       // Without it, nothing says the rule was there before.
-      vi.setSystemTime(new Date(now));
-      expect(await inspect(name, { ...window, answer: unlisted })).toMatchObject({
+      expect(await check(true)).toMatchObject({
         reuse: 'partial 0 of 0',
         citations: 0,
         decisions: 0,
@@ -746,5 +755,156 @@ describe('every arrangement of two or three writes of one line', () => {
       expect(confirmed > 0).toBe(version === 'same' && (source === 'plain' || source === 'cut'));
     },
     60_000,
+  );
+});
+
+const cutoff = '2026-03-04T09:00:00.500Z';
+const refreshed = '2026-03-04T09:00:01Z';
+const later = '2026-03-04T09:01:00Z';
+const unresolved = { reuse: 'partial 0 of 0', citations: 0, decisions: 0, open: ['time-unknown'] };
+
+describe('Knowledge reuse takes its cutoff before Activity and the note reads', () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function impact(now: string, addedAfterActivity: boolean) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(now));
+    const viewer = { ...ALICE, vaults: { read: [VAULT], write: [] } };
+    const rule = written(
+      BERTH,
+      `${S1}.1`,
+      addedAfterActivity ? '2026-03-04T12:00:01Z' : '2026-03-04T08:00:00Z',
+    );
+    const plan = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const target = addedAfterActivity ? RULE : BERTH;
+    const text = addedAfterActivity ? '[[Berths]]' : `[[Berths#^${BERTH.line_id}]]`;
+    const decision = { ...plan.write, lines: plan.write.lines.map((line) => ({ ...line, text })) };
+    const api = fakeApi((route, args) => {
+      switch (route) {
+        case 'activity':
+          // The write at .800 is visible now, but Activity gives only its second.
+          if (now === cutoff) vi.setSystemTime(new Date('2026-03-04T09:00:00.800Z'));
+          return { more: false, writes: addedAfterActivity ? [decision] : [decision, rule.write] };
+        case 'trace':
+          return { events: [] };
+        case 'links':
+          return {
+            more: false,
+            edges: [link('evidence', PLAN, RULE), link('relation', PLAN, target, 'mentions')],
+          };
+        case 'read': {
+          // The note was empty when served. Its first rule arrives after Activity.
+          if (addedAfterActivity) vi.setSystemTime(new Date(rule.write.t));
+          const { note } = args as { note: string };
+          const line = note === RULE.note ? rule : plan;
+          return {
+            loc: loc({ vault: VAULT, note }),
+            text: '',
+            lines: [line.obs],
+            truncated: false,
+          };
+        }
+        default:
+          throw new Error(route);
+      }
+    });
+    api.session = () => Promise.resolve(viewer);
+    const { metrics } = await loadImpact(api, viewer, new AbortController().signal);
+    return summaryOf(metrics.values.find((v) => v.id === 'reused'));
+  }
+
+  it('leaves a write in the cutoff second open until refresh', async () => {
+    expect(await impact(cutoff, false)).toMatchObject(unresolved);
+    expect(await impact(refreshed, false)).toMatchObject({
+      reuse: 'partial 1 of 1',
+      citations: 1,
+      decisions: 1,
+      open: [],
+    });
+  });
+
+  it('cannot backdate a new rule from the shared cutoff on partial reads', async () => {
+    expect(await impact('2026-03-04T12:00:00Z', true)).toMatchObject(unresolved);
+  });
+});
+
+// Generate timing cases independently of the edge and writer arrangements above.
+// The last column says which event proves the order, if any. Both tied writers
+// were served the same note, so a negative needs the same proof as a citation.
+describe('what the timing of a reading proves', () => {
+  const early = '2026-03-04T09:01:00.000100Z';
+  const late = '2026-03-04T09:01:00.000900Z';
+  const cases = [
+    // Log end, line reading, rule listed, lines partial, preloaded, proof.
+    [cutoff, later, true, false, false, 'unknown'],
+    [cutoff, cutoff, true, true, false, 'unknown'],
+    [cutoff, '2026-03-04T09:00:00.500001Z', true, false, false, 'unknown'],
+    [refreshed, later, true, false, false, 'second over'],
+    [refreshed, refreshed, true, true, false, 'second over'],
+    [cutoff, cutoff, true, false, false, 'read by cutoff'],
+    [cutoff, '2026-03-04T09:00:00.501Z', true, false, true, 'preloaded'],
+    [cutoff, later, true, false, true, 'preloaded'],
+    [cutoff, later, true, true, true, 'preloaded'],
+    [early, late, false, false, false, 'unknown'],
+    [late, early, false, false, false, 'unknown'],
+    [late, late, false, true, false, 'unknown'],
+    [early, early, false, false, false, 'whole reading'],
+    [early, '2026-03-04T10:01:00.0001+01:00', false, false, false, 'whole reading'],
+  ] as const;
+
+  it.each(cases)(
+    'log %s, lines %s, listed %s, partial %s, preloaded %s, proof %s',
+    (until, at, listed, partial, preloaded, proof) => {
+      for (const names of ['line', 'note', 'none'] as const) {
+        const arrangement: Arrangement = {
+          writes: [S2, S3].map((session) => ({ session, hour: 0, state: 'served', n: 1 })),
+          source: 'plain',
+          version: 'same',
+          names,
+        };
+        const expected = reference(arrangement);
+        const want =
+          proof === 'unknown'
+            ? unresolved
+            : {
+                ...expected,
+                reuse: partial ? expected.reuse.replace('complete', 'partial') : expected.reuse,
+                open: [],
+              };
+        for (const reverse of BOTH_ORDERS) {
+          const base = recordsOf(arrangement, { log: reverse, links: reverse, lines: reverse });
+          const { writes, lines, links } = base;
+          if (writes.state !== 'read' || lines.state !== 'read' || links.state !== 'read')
+            throw new Error('missing records');
+          const window = { since: '2026-03-04T00:00:00Z', until };
+          const gaps = partial ? (['more'] as const) : [];
+          const input: ValueInput = {
+            ...base,
+            window,
+            writes: {
+              ...writes,
+              ...window,
+              records: writes.records.flatMap((w) =>
+                w.note === RULE.note ? (listed ? [{ ...w, t: '2026-03-04T08:00:00Z' }] : []) : [w],
+              ),
+            },
+            lines: {
+              ...lines,
+              at,
+              gaps,
+              records: lines.records.map((line) => ({ ...line, written: '2026-03-04' })),
+            },
+            links: { ...links, at, gaps },
+            ...(preloaded && {
+              destinationWrites: arrangement.writes.map((w) => ({
+                ...PLAN,
+                write_id: `${w.session}.1`,
+              })),
+            }),
+          };
+          expect(measured(input)).toMatchObject(want);
+        }
+      }
+    },
   );
 });

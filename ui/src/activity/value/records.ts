@@ -255,12 +255,31 @@ export function reads(input: ValueInput): (vault: string | undefined) => boolean
   return (vault) => vault !== undefined && vaults.has(vault);
 }
 
-/** The time a reading covers, when it left nothing out. */
-function wholeSpan(feed: Span<unknown>): Window | undefined {
-  const since = timeOf(feed.since);
-  const until = timeOf(feed.until);
-  if (since === undefined || until === undefined || (feed.gaps ?? []).length > 0) return undefined;
-  return { since, until };
+// Date.parse drops everything after milliseconds. Compare all the fractional digits
+// as well, ignoring trailing zeroes so equivalent RFC 3339 times still agree.
+function fraction(text: string): string {
+  return (/\.(\d+)/.exec(text)?.[1] ?? '').replace(/0+$/, '');
+}
+
+/** A partial reading (Knowledge reuse) may label later answers with the opening
+ * cutoff. Only a whole reading bounds the time of an observation, and only a whole
+ * log at that same instant can date an unlisted write before the start of the log.
+ */
+function readingBounds(input: ValueInput, lines: Snapshot<unknown>) {
+  const at = timeOf(lines.at);
+  if (at === undefined || lines.gaps?.length) return { by: Infinity, since: undefined };
+  const { window, writes } = input;
+  const digits = fraction(lines.at);
+  // Keep a later read on the far side of the cutoff even within one millisecond.
+  const by = at === timeOf(window.until) && digits > fraction(window.until) ? at + 1 : at;
+  const since =
+    writes.state === 'read' &&
+    !writes.gaps?.length &&
+    at === timeOf(writes.until) &&
+    digits === fraction(writes.until)
+      ? timeOf(writes.since)
+      : undefined;
+  return { by, since };
 }
 
 export function isCut(obs: ObsLine): boolean {
@@ -285,26 +304,27 @@ export function linesOf(input: ValueInput): Lines {
   const entries = new Map<string, NoteEntry[]>();
   const can = reads(input);
   const times = new Map<string, number>();
-  // The write log keeps whole seconds, and what it lists had been written when it ends.
-  const until = (input.writes.state === 'read' && timeOf(input.writes.until)) || Infinity;
-  const listedAt = (t: number): Moment => ({
+  // Activity gives whole seconds. Its query cutoff cannot shorten one: only the
+  // destinations already on the Write log page were known to exist when it opened.
+  const until = timeOf(input.window.until) ?? Infinity;
+  const preloaded = new Set(
+    input.destinationWrites?.map((w) => `${placeKey(w)}${SEP}${w.write_id}`),
+  );
+  const listedAt = (t: number, place: PlaceRef, id: string): Moment => ({
     from: t,
-    to: t <= until ? Math.min(t + 999, until) : t + 999,
+    to:
+      t <= until && preloaded.has(`${placeKey(place)}${SEP}${id}`)
+        ? Math.min(t + 999, until)
+        : t + 999,
   });
   if (input.lines.state === 'read') {
-    const at = timeOf(input.lines.at) ?? Infinity;
+    const { by, since } = readingBounds(input, input.lines);
     if (input.writes.state === 'read') {
       for (const write of input.writes.records) {
         const t = timeOf(write.t);
         if (t !== undefined) times.set(`${write.vault}${SEP}${write.write_id}`, t);
       }
     }
-    // Activity lists every agent's write of the time it covers. An agent's line that a
-    // whole reading does not list was written before it, when the line was read at the
-    // moment the listing ends. Read later, it may have been written after the listing.
-    // Read earlier, its lines may have gone since, and the listing drops such a write.
-    const whole = input.writes.state === 'read' ? wholeSpan(input.writes) : undefined;
-    const listed = whole && at === whole.until ? whole : undefined;
     for (const obs of input.lines.records) {
       const { vault, note, line_id } = obs.loc;
       if (!can(vault)) continue;
@@ -312,12 +332,12 @@ export function linesOf(input: ValueInput): Lines {
       const span =
         exact === undefined
           ? (momentOfDay(obs.written) ?? { from: -Infinity, to: Infinity })
-          : listedAt(exact);
+          : listedAt(exact, obs.loc, obs.write_id ?? '');
       // What was read had been written.
       const agents = obs.author.kind === 'ai' || obs.author.kind === 'mixed';
-      let to = Math.min(span.to, at);
-      if (exact === undefined && agents && obs.write_id !== undefined && listed !== undefined) {
-        if (span.from < listed.since) to = Math.min(to, listed.since);
+      let to = Math.min(span.to, by);
+      if (exact === undefined && agents && obs.write_id !== undefined && since !== undefined) {
+        if (span.from < since) to = Math.min(to, since);
       }
       const when = { from: span.from, to: Math.max(span.from, to) };
       const session = sessionOf(obs.write_id);
@@ -361,17 +381,27 @@ export function linesOf(input: ValueInput): Lines {
       const session = sessionOf(write.write_id);
       const t = timeOf(write.t);
       if (!can(write.vault) || session === undefined || t === undefined) continue;
-      const view = { session, write_id: write.write_id, when: listedAt(t) };
+      const view = { session, write_id: write.write_id };
       // An entry of its own only when `read` returned nothing of the write to this note.
       const known = entries.get(noteKey(write)) ?? [];
       if (!known.some((e) => e.read && e.write_id === write.write_id)) {
-        push(entries, noteKey(write), { ...view, read: false, cut: false, byHand: false });
+        push(entries, noteKey(write), {
+          ...view,
+          when: listedAt(t, write, write.write_id),
+          read: false,
+          cut: false,
+          byHand: false,
+        });
       }
       for (const { line_id } of write.lines) {
         const place = { vault: write.vault, note: write.note, line_id };
         const known = writings.get(placeKey(place)) ?? [];
         if (!known.some((w) => w.write_id === write.write_id)) {
-          push(writings, placeKey(place), { ...view, place });
+          push(writings, placeKey(place), {
+            ...view,
+            place,
+            when: listedAt(t, place, write.write_id),
+          });
         }
       }
     }
