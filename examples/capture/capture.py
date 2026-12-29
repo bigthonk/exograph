@@ -61,6 +61,10 @@ class Session:
 
     def __init__(self, binary, root, who, timeout):
         self.timeout, self.last_id = timeout, 0
+        # Held by whoever signals the server's group, and by whoever reaps the server. The call
+        # that stops a late server runs in a thread of its own, and a process id that was
+        # reaped can be another's the moment after.
+        self.ending = threading.Lock()
         self.errors = tempfile.TemporaryFile()
         try:
             # An argument array: no shell reads the root, the name or anything else.
@@ -105,7 +109,7 @@ class Session:
         # Its pipes closed, so it has ended and has said what it had to say. Whatever it
         # started is stopped before it is reaped, while its process group is still its own.
         self._kill()
-        self.proc.wait()
+        self._reap()
         if late.is_set():
             raise NoAnswer("no answer to %s within %g seconds, so the server was stopped" % (method, self.timeout))
         self.errors.seek(0)
@@ -125,26 +129,34 @@ class Session:
         session whose calls were all answered: `stop` is for the others."""
         try:
             self.proc.stdin.close()
-            self.proc.wait(timeout=5)
+            self._reap(5)
         except (OSError, subprocess.TimeoutExpired):
             pass
         self.stop()
 
     def _kill(self):
-        if self.proc.returncode is not None:
-            return          # ended and reaped: its process id is no longer its own
-        try:
-            if hasattr(os, "killpg"):
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            else:
-                self.proc.kill()
-        except OSError:
-            pass            # it has ended already
+        # From the look at whether it was reaped to the end of the signal, nobody reaps it.
+        with self.ending:
+            if self.proc.returncode is not None:
+                return          # ended and reaped: its process id is no longer its own
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                else:
+                    self.proc.kill()
+            except OSError:
+                pass            # it has ended already
+
+    def _reap(self, timeout=None):
+        """Waits for the server to end and takes its exit code, which frees its process id. The
+        one place that does: no signal is under way then, and one that comes later is not sent."""
+        with self.ending:
+            self.proc.wait(timeout=timeout)
 
     def stop(self):
         """Ends the server now, with the processes of its group. Nothing it was doing goes on."""
         self._kill()
-        self.proc.wait()
+        self._reap()
         for pipe in (self.proc.stdin, self.proc.stdout, self.errors):
             try:
                 pipe.close()

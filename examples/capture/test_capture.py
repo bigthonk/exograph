@@ -9,6 +9,7 @@ and through clients of its own, which share no code with capture.py. Python 3.9 
 later and eval/mcp.py of this repository; nothing else, and no network. POSIX only.
 """
 import datetime
+import fcntl
 import json
 import os
 import pty
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -1561,6 +1563,98 @@ class Record(unittest.TestCase):
         open(path, "w").close()
         self.assertEqual(self.find(), ([], 0, [path]))
 
+    def again(self, name):
+        """The next write, which gets this name."""
+        with mock.patch("pending.secrets.token_hex", side_effect=["0" * 32, name]):
+            attempt = self.start()
+        self.assertEqual(attempt.id, name)
+        return attempt
+
+    def kept(self):
+        """Each file of the folder with what it holds."""
+        out = {}
+        for name in os.listdir(self.folder):
+            with open(os.path.join(self.folder, name), "rb") as f:
+                out[name] = f.read()
+        return out
+
+    def still_running(self, attempt, kept):
+        """The record of a write under way is there as it was, and still locked by that write."""
+        self.assertEqual(self.kept(), kept)
+        [seen], _, _ = self.find()
+        self.assertEqual((seen.id, seen.running), (attempt.id, True))
+        seen.close()
+        self.assertTrue(attempt.close())
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_a_record_settled_while_it_was_being_opened_does_not_cost_the_next_one_its_name(self):
+        # `find` has opened the file and is held up there. Meanwhile the write is settled, and
+        # the next one gets its name. What `find` has open is the old file, which is nobody's
+        # write now. Whoever closes what `find` lists leaves the new record alone.
+        first, later, free = self.start(), [], pending.free
+
+        def held_up(handle):
+            if not later:
+                later.append(first.close())
+                later.append(self.again(first.id))
+            return free(handle)
+        with mock.patch("pending.free", held_up):
+            mine, others, unreadable = self.find()
+        settled, second = later
+        kept = self.kept()
+        self.assertEqual((settled, list(kept), others, unreadable), (True, [first.id + ".json"], 0, []))
+        for attempt in mine:
+            self.assertTrue(attempt.close())
+        self.assertEqual([attempt.id for attempt in mine], [])      # and it is listed as no write that waits
+        self.still_running(second, kept)
+
+    def test_a_file_that_has_a_records_name_by_now_is_not_removed_for_the_record(self):
+        def another(path):
+            with open(path + ".other", "w") as f:
+                f.write("another's")
+            os.replace(path + ".other", path)
+        # The record of a capture that was cut off, in the hands of one that looked for it and
+        # settles it. Before that one closes it, its name goes to another file,
+        cut_off = self.start()
+        cut_off.release()
+        [seen], _, _ = self.find()
+        another(seen.path)
+        self.assertTrue(seen.close())
+        self.assertEqual(self.kept(), {seen.id + ".json": b"another's"})
+        os.remove(seen.path)
+        # or the record is removed and the next write gets its name,
+        cut_off = self.start()
+        cut_off.release()
+        [seen], _, _ = self.find()
+        os.remove(seen.path)
+        second = self.again(seen.id)
+        kept = self.kept()
+        self.assertTrue(seen.close())
+        self.still_running(second, kept)
+        # or the capture that made the record still runs, and closes it itself.
+        own = self.start()
+        another(own.path)
+        self.assertTrue(own.close())
+        self.assertEqual(self.kept(), {own.id + ".json": b"another's"})
+
+    def test_a_record_is_removed_from_the_folder_it_was_made_in(self):
+        # The folder is moved away, and the next write to a new one at its path gets the same name.
+        for found in (False, True):
+            first = self.start()
+            if found:
+                first.release()
+                [first], _, _ = self.find()
+            away = tempfile.mkdtemp(prefix="exograph-capture-state-")
+            self.addCleanup(shutil.rmtree, away)
+            os.rename(self.folder, os.path.join(away, "moved"))
+            os.mkdir(self.folder)
+            second = self.again(first.id)
+            self.assertEqual(second.path, first.path)
+            kept = self.kept()
+            self.assertTrue(first.close())
+            self.assertEqual(os.listdir(os.path.join(away, "moved")), [])       # its own, where that is now
+            self.still_running(second, kept)
+
 
 class Receipt(unittest.TestCase):
     """What `receipt` says of a line read back that is not the line shown. No server: the
@@ -1607,6 +1701,130 @@ class Receipt(unittest.TestCase):
                 ({"sources": [{"target": "Launch call 2026-12-21", "at": "m2", "resolved": False}]}, "does not resolve")):
             self.assertEqual(len(self.differs(**changed)), 1, changed)
             self.assertIn(said, self.differs(**changed)[0])
+
+
+STANDIN = r'''#!%s
+"""A server that answers `initialize` at once, and any other request once the file .answer is
+there beside it. It holds the file .alive locked while it lives, and ends by itself: when its
+input closes, once the file .go is there, or after ten minutes. It sends no signal."""
+import fcntl, json, os, sys, threading, time
+alive = open(sys.argv[0] + ".alive", "w")
+fcntl.flock(alive, fcntl.LOCK_EX)
+end = time.monotonic() + 600
+
+
+def answer():
+    for line in iter(sys.stdin.readline, ""):
+        message = json.loads(line)
+        if "id" in message:
+            while message.get("method") != "initialize" and not os.path.exists(sys.argv[0] + ".answer"):
+                time.sleep(0.01)
+            result = {"structuredContent": {}}
+            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+    os._exit(0)
+
+
+threading.Thread(target=answer, daemon=True).start()
+while not os.path.exists(sys.argv[0] + ".go") and time.monotonic() < end:
+    time.sleep(0.01)
+os._exit(0)         # at once, whatever the other thread is reading
+'''
+
+
+class Watched:
+    """The server's process as the client has it. `late` is called where someone has looked
+    whether it was reaped."""
+
+    def __init__(self, server, late):
+        self.server, self.late = server, late
+
+    def __getattr__(self, name):
+        return getattr(self.server, name)
+
+    @property
+    def returncode(self):
+        code = self.server.returncode
+        self.late()
+        return code
+
+
+class Stopping(unittest.TestCase):
+    """When the server's group is signalled and when the server is reaped. The server is a
+    stand-in that ends by itself, and `os.killpg` is replaced for the whole test: no signal is
+    sent here, to this server or to anything else.
+
+    The call that stops a late server runs in a thread of its own. Here it is held up where it
+    has looked whether the server was reaped, and again where it signals. Meanwhile the server
+    ends by itself, and the caller is free to reap it. Once it is reaped, its process id may be
+    another group's: no signal may be sent to that id then."""
+
+    GRACE = 1       # seconds in which a caller that is free to reap a server that has ended does so
+
+    def setUp(self):
+        folder = tempfile.mkdtemp(prefix="exograph-capture-")
+        self.addCleanup(shutil.rmtree, folder)
+        self.binary = os.path.join(folder, "server")
+        with open(self.binary, "w") as f:
+            f.write(STANDIN % sys.executable)
+        os.chmod(self.binary, 0o700)
+        # `sent` has, of each signal: (to the server's own group, by the late call, after the server was reaped).
+        self.caller, self.server, self.sent, self.held_up = threading.current_thread(), None, [], set()
+        replaced = mock.patch("capture.os.killpg", self.killpg)
+        replaced.start()
+        self.addCleanup(replaced.stop)
+        self.addCleanup(self.end)
+        self.session = client.Session(self.binary, folder, "person:alice", WAIT)
+        self.server = self.session.proc
+        self.session.proc, self.session.timeout = Watched(self.server, self.late), 0.2
+
+    def end(self):
+        # By itself, and waited for. The session is stopped under the same replacement.
+        open(self.binary + ".go", "w").close()
+        if self.server:
+            self.session.stop()
+
+    def reaped(self):
+        return self.server is not None and self.server.returncode is not None
+
+    def late(self):
+        """Holds the late call up until the server has ended and the caller has had time to reap it."""
+        if threading.current_thread() is self.caller:
+            return False
+        self.held_up.add(threading.current_thread())
+        open(self.binary + self.then, "w").close()
+        with open(self.binary + ".alive") as alive:
+            fcntl.flock(alive, fcntl.LOCK_EX)       # which it gets once the stand-in has ended
+        deadline = time.monotonic() + self.GRACE
+        while not self.reaped() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return True
+
+    def killpg(self, group, how):
+        if self.server is None:         # it did not get as far as its first answer
+            open(self.binary + ".go", "w").close()
+            return
+        before = self.reaped()
+        late = self.late()
+        self.sent.append((group == self.server.pid, late, before or self.reaped()))
+
+    def no_signal_after_it_was_reaped(self):
+        self.assertTrue(self.reaped())
+        for thread in self.held_up:         # the late call has done all it does
+            thread.join(WAIT)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual([each for each in self.sent if each[2] or not each[0]], [])
+        self.assertIn((True, True, False), self.sent, "the late call sent no signal, so nothing was tried")
+
+    def test_a_late_call_signals_no_server_that_ended_and_was_reaped_meanwhile(self):
+        self.then = ".go"           # held up, the late call lets the server end without an answer
+        self.assertRaisesRegex(client.NoAnswer, "no answer to tools/call within 0.2 seconds", self.session.call, "status")
+        self.no_signal_after_it_was_reaped()
+
+    def test_a_late_call_signals_no_server_that_answered_and_was_closed_meanwhile(self):
+        self.then = ".answer"       # held up, the late call lets the answer come after all
+        self.assertEqual(self.session.call("status"), (True, {}))
+        self.session.close()
+        self.no_signal_after_it_was_reaped()
 
 
 if __name__ == "__main__":

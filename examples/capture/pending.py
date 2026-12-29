@@ -14,6 +14,10 @@ The file gets its name once it is whole, and stays locked while the capture that
 runs, so that another one can tell a write that is under way from one that was cut off.
 Without such locks no record is made, and so nothing is sent.
 
+A record is removed by the one who has it locked, from the folder that was opened and only
+while its name there is still the name of the file that was opened. So the record of another
+write that came to have the same name, there or in a folder now at the same path, stays.
+
 Python 3.9 or later, standard library only.
 """
 import datetime
@@ -68,12 +72,41 @@ def keep(handle, record):
     os.fsync(handle.fileno())
 
 
+def hold(folder):
+    """The folder itself, open: what is listed, made, opened and removed through it is in this
+    one, whatever its path names by then. OSError where a system has no file locks: it may
+    have no such handle either, and no record is made there."""
+    if fcntl is None:
+        raise OSError(errno.ENOLCK, "this system has no file locks")
+    return os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def names(entry, name, opened):
+    """Whether this name, in the folder held open, is still the name of the file held open."""
+    try:
+        return os.path.samestat(os.stat(name, dir_fd=entry), os.fstat(opened))
+    except FileNotFoundError:
+        return False
+
+
+def drop(entry, name, opened):
+    """Removes this name from the folder held open, unless it is another file's by now: that
+    one is not this caller's to remove. OSError when its own cannot be removed."""
+    if names(entry, name, opened):
+        try:
+            os.remove(name, dir_fd=entry)
+        except FileNotFoundError:
+            pass
+
+
 class Attempt:
     """One write that was, or is about to be, sent."""
 
-    def __init__(self, path, handle, facts, running=False):
-        self.path, self.handle, self.facts, self.running = path, handle, facts, running
-        self.id = os.path.basename(path)[:-len(".json")]
+    def __init__(self, entry, path, handle, facts, running=False):
+        """`entry` is the folder held open, which this closes, and `handle` the file in it."""
+        self.entry, self.path, self.handle, self.facts, self.running = entry, path, handle, facts, running
+        self.name = os.path.basename(path)
+        self.id = self.name[:-len(".json")]
 
     def fits(self, line):
         """Whether a line, without its author id and the day of its stamp, is the one sent."""
@@ -90,20 +123,20 @@ class Attempt:
         keep(self.handle, facts)
 
     def release(self):
-        self.handle.close()
+        if not self.handle.closed:
+            self.handle.close()
+            os.close(self.entry)
 
     def close(self):
         """The write is settled: its record goes, once, since the name is free for another from
-        then on. One that another capture has open is that one's to remove. False when it could
-        not be removed."""
+        then on. One that another capture has open is that one's to remove, and a file that has
+        the name by now is not the record. False when it could not be removed."""
         gone = True
         if self.handle.closed:
             return gone
         if not self.running:
             try:
-                os.remove(self.path)
-            except FileNotFoundError:
-                pass
+                drop(self.entry, self.name, self.handle.fileno())
             except OSError:
                 gone = False
         self.release()
@@ -116,36 +149,42 @@ def start(folder, root, who, category, text, line, **facts):
     facts.update(started=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), key=key,
                  scope=scope(key, root, who), line=digest(key, line), words=digest(key, category, text))
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    while True:
-        path = os.path.join(folder, secrets.token_hex(4) + ".json")
-        now = path + ".new"         # what `find` does not look at: nothing was sent for it
-        try:
-            made = os.open(now, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
-        except FileExistsError:
-            continue
-        # Whoever makes this path has the name above first, so it stays free from here on.
-        if not os.path.lexists(path):
-            break
-        os.close(made)
-        os.remove(now)
-    handle = os.fdopen(made, "r+b", buffering=0)
+    entry = hold(folder)
     try:
-        if not free(handle):
-            raise OSError(errno.ENOLCK, "another program has the new file locked")
-        keep(handle, dict(v=1, **facts))
-        os.rename(now, path)
-        now = path
-        if hasattr(os, "O_DIRECTORY"):      # and its name in the folder
-            entry = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        while True:
+            name = secrets.token_hex(4) + ".json"
+            now = name + ".new"         # what `find` does not look at: nothing was sent for it
             try:
-                os.fsync(entry)
+                made = os.open(now, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600, dir_fd=entry)
+            except FileExistsError:
+                continue
+            # Whoever makes this name has the one above first, so it stays free from here on.
+            try:
+                os.lstat(name, dir_fd=entry)
+            except FileNotFoundError:
+                break
+            try:
+                drop(entry, now, made)
             finally:
-                os.close(entry)
+                os.close(made)
+        handle = os.fdopen(made, "r+b", buffering=0)
+        try:
+            if not free(handle):
+                raise OSError(errno.ENOLCK, "another program has the new file locked")
+            keep(handle, dict(v=1, **facts))
+            os.rename(now, name, src_dir_fd=entry, dst_dir_fd=entry)
+            now = name
+            os.fsync(entry)         # and its name in the folder
+        except BaseException:
+            try:
+                drop(entry, now, handle.fileno())
+            finally:
+                handle.close()
+            raise
     except BaseException:
-        handle.close()
-        os.remove(now)
+        os.close(entry)
         raise
-    return Attempt(path, handle, facts)
+    return Attempt(entry, os.path.join(folder, name), handle, facts)
 
 
 def facts_in(data):
@@ -173,34 +212,41 @@ def find(folder, root, who):
     belong to another root or person; the files that cannot be read)."""
     mine, others, unreadable = [], 0, []
     try:
-        names = sorted(os.listdir(folder))
+        if fcntl is None:       # nothing can be locked, so nothing is opened: see `free`
+            return mine, others, [os.path.join(folder, name) for name in sorted(os.listdir(folder))
+                                  if re.fullmatch(r"[0-9a-f]{8}\.json", name)]
+        entry = hold(folder)
     except FileNotFoundError:
-        names = []
-    for name in names:
-        if not re.fullmatch(r"[0-9a-f]{8}\.json", name):
-            continue
-        path = os.path.join(folder, name)
-        try:
-            handle = open(path, "r+b", buffering=0)
-        except FileNotFoundError:       # settled since the folder was listed
-            continue
-        except OSError:
-            unreadable.append(path)
-            continue
-        try:
-            running, data = not free(handle), handle.read()
-        except OSError:
-            unreadable.append(path)
-            handle.close()
-            continue
-        facts = facts_in(data)
-        if facts and hmac.compare_digest(facts["scope"], scope(facts["key"], root, who)):
-            if running or os.path.exists(path):     # else it was settled before it was locked
-                mine.append(Attempt(path, handle, facts, running))
+        return mine, others, unreadable
+    try:
+        for name in sorted(os.listdir(entry)):
+            if not re.fullmatch(r"[0-9a-f]{8}\.json", name):
                 continue
-        elif facts:
-            others += 1
-        else:           # it had its name only once it was whole, so it was damaged since
-            unreadable.append(path)
-        handle.close()
+            path = os.path.join(folder, name)
+            try:
+                handle = open(name, "r+b", buffering=0, opener=lambda name, how: os.open(name, how, dir_fd=entry))
+            except FileNotFoundError:       # settled since the folder was listed
+                continue
+            except OSError:
+                unreadable.append(path)
+                continue
+            try:
+                running, data = not free(handle), handle.read()
+            except OSError:
+                unreadable.append(path)
+                handle.close()
+                continue
+            facts = facts_in(data)
+            if facts and hmac.compare_digest(facts["scope"], scope(facts["key"], root, who)):
+                # Else it was settled before it was locked, and the name may be another write's.
+                if running or names(entry, name, handle.fileno()):
+                    mine.append(Attempt(os.dup(entry), path, handle, facts, running))
+                    continue
+            elif facts:
+                others += 1
+            else:           # it had its name only once it was whole, so it was damaged since
+                unreadable.append(path)
+            handle.close()
+    finally:
+        os.close(entry)
     return sorted(mine, key=lambda a: a.facts["started"]), others, unreadable

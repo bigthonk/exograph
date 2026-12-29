@@ -217,6 +217,11 @@ These are the rules issue #375 sets for quick capture in the web UI: a person al
 - The record is on one machine. `--recover` on another, or with another `--state`, does not
   know the write. Your shell may keep the command, with your words, in its history.
 - An unsettled write stays on record until it is confirmed, written again or forgotten.
+- A record is removed from the folder that was opened, and only while its name there is still
+  the name of the file that was opened and locked. Captures remove a record only under its
+  lock, so one never removes another's. A program that takes no lock and puts another file
+  under that name between the look and the removal loses that file: no call removes a name
+  only if it is still a given file's.
 - Stopping the server means stopping `--binary` and the processes of its group. A wrapper
   that hands the work to a process outside its group is not stopped with it.
 - A note the server does not serve, such as one over 8 MiB, looks like no note. The client
@@ -229,7 +234,10 @@ python3 examples/capture/test_capture.py --binary target/release/exograph       
 python3 examples/capture/test_capture.py --binary rattle/rust/target/release/exograph    # the portable rewrite
 ```
 
-114 tests. Eight look at the record of a write by itself, where the disk or a lock fails.
+119 tests. Eleven look at the record of a write by itself, where the disk or a lock fails
+or its name has gone to another file. Two hold up the call that stops a late server until
+the server, a stand-in that ends by itself, was reaped: `os.killpg` is replaced there, and no
+signal is sent.
 Three call one or two functions of the client on made-up lines, and one runs it on the root
 that `exograph init` makes. The others run it on a copy of `fixture/`, and those that get
 past the command line run a real server. They read the files themselves and use clients of
