@@ -3,11 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { ReadResult } from '../api/generated';
+import type { Graph, LinksArgs, LinksResult, ReadResult } from '../api/generated';
 import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
 import { recentNotes, rememberNote, resetRecentNotes } from '../command/recent';
 import { publishMemoryChange } from '../live/changes';
+import { LINES, NOTE_TEXT } from '../provenance/testing';
 import { STATUS } from '../test/fixtures';
 import { SAMPLE_PROJECT } from './sample-data';
 import { Sample } from './Sample';
@@ -31,6 +32,30 @@ const sampleRead = (vault: string, note: string): ReadResult => ({
   lines: [],
   truncated: false,
 });
+
+/** `links` of a note with no relation and no evidence the viewer can see. */
+const NO_LINKS: LinksResult = { edges: [], more: false };
+
+/** An answer held back until the test lets it through or fails it. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (error: Error) => void = () => undefined;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets answers already given reach the page, so that "not shown" is said of a settled page. */
+async function settled() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+const sampleHeading = () => screen.queryByRole('heading', { name: 'Sample memory' });
 
 const empty = {
   vaults: [{ id: 'eng', notes: 0 }],
@@ -306,7 +331,7 @@ describe('reopening the walkthrough in a populated root', () => {
 
     const client = graphClient({
       answer: (query) => answerFromWorld(world, query),
-      tools: { status: STATUS, read: sampleRead('eng', firstNote) },
+      tools: { status: STATUS, read: sampleRead('eng', firstNote), links: NO_LINKS },
     });
     const router = renderApp(
       client,
@@ -509,7 +534,7 @@ describe('reopening the walkthrough in a populated root', () => {
 
     const client = graphClient({
       answer: (query) => (query.vault ? listingPromise : answerFromWorld(world, query)),
-      tools: { status: STATUS },
+      tools: { status: STATUS, links: NO_LINKS },
     });
     let readRequested = false;
     const original = client.call.bind(client);
@@ -561,6 +586,329 @@ describe('reopening the walkthrough in a populated root', () => {
     renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(firstNote)}&walkthrough=1`);
     expect(await screen.findByText(/Note access denied/)).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+  });
+
+  it.each([
+    ['a vault named alone in the address', '/atlas?vault=eng&walkthrough=1'],
+    ['the only vault that holds notes', '/atlas?walkthrough=1'],
+  ])(
+    'waits for the listing of %s, keeps its 503 retryable and first opens after the retry',
+    async (_, address) => {
+      const user = userEvent.setup();
+      const world = makeFixtureWorld(['eng'], 2);
+      let listing = deferred<Graph>();
+      const client = graphClient({
+        answer: (query) => (query.vault ? listing.promise : answerFromWorld(world, query)),
+        tools: { status: STATUS },
+      });
+      const listings = () => client.graphCalls.filter((query) => query.vault === 'eng').length;
+      renderApp(client, address);
+
+      // The overview is in, the vault's listing is still on its way: nothing of the sample yet.
+      await waitFor(() => expect(listings()).toBeGreaterThan(0));
+      await settled();
+      expect(sampleHeading()).toBeNull();
+
+      const failed = listing;
+      listing = deferred<Graph>();
+      const asked = listings();
+      await act(async () => {
+        failed.reject(new ApiError(503, 'internal', 'Listing failed'));
+        await failed.promise.catch(() => undefined);
+      });
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Listing failed');
+      expect(sampleHeading()).toBeNull();
+
+      // The retry is held back as well: the sample still waits for it.
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(listings()).toBeGreaterThan(asked));
+      await settled();
+      expect(sampleHeading()).toBeNull();
+
+      await act(async () => {
+        listing.resolve(answerFromWorld(world, { vault: 'eng' }));
+        await listing.promise;
+      });
+      expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+      expect(screen.queryByText('Listing failed')).toBeNull();
+      // It opened once, after the listing: a choice made in it stays.
+      await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+      await settled();
+      expect(screen.getByText('Superseded')).toBeVisible();
+    },
+  );
+
+  it('waits for a date on its way and for the listings it asks for again', async () => {
+    const user = userEvent.setup();
+    const world = makeFixtureWorld(['eng'], 2);
+    const overviewThen = deferred<Graph>();
+    let listingThen = deferred<Graph>();
+    const client = graphClient({
+      answer: (query) =>
+        !query.as_of
+          ? answerFromWorld(world, query)
+          : query.vault
+            ? listingThen.promise
+            : overviewThen.promise,
+      tools: { status: STATUS },
+    });
+    const listings = () => client.graphCalls.filter((query) => query.as_of && query.vault).length;
+    const router = renderApp(client, '/atlas');
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: /^eng, / })).toBeVisible());
+    await waitFor(() => expect(client.graphCalls.some((query) => query.vault)).toBe(true));
+    await settled();
+
+    // The map of Now is whole and stays drawn; the date asked for has no answer yet.
+    await act(() => router.navigate('/atlas?as_of=2026-01-01&walkthrough=1'));
+    await waitFor(() => expect(client.graphCalls.some((query) => query.as_of)).toBe(true));
+    await settled();
+    expect(sampleHeading()).toBeNull();
+
+    // The date is accepted, and the vault drawn is listed again for it.
+    await act(async () => {
+      overviewThen.resolve(answerFromWorld(world, {}));
+      await overviewThen.promise;
+    });
+    await waitFor(() => expect(listings()).toBeGreaterThan(0));
+    await settled();
+    expect(sampleHeading()).toBeNull();
+
+    const failed = listingThen;
+    listingThen = deferred<Graph>();
+    const asked = listings();
+    await act(async () => {
+      failed.reject(new ApiError(503, 'internal', 'Listing failed'));
+      await failed.promise.catch(() => undefined);
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Listing failed');
+    expect(sampleHeading()).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(listings()).toBeGreaterThan(asked));
+    await settled();
+    expect(sampleHeading()).toBeNull();
+
+    await act(async () => {
+      listingThen.resolve(answerFromWorld(world, { vault: 'eng' }));
+      await listingThen.promise;
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await settled();
+    expect(screen.getByText('Superseded')).toBeVisible();
+  });
+
+  it('waits for the count of repositories that the listing gave the Atlas time to ask for', async () => {
+    const user = userEvent.setup();
+    const world = makeFixtureWorld(['eng'], 2);
+    const client = graphClient({
+      answer: (query) => answerFromWorld(world, query),
+      tools: { status: STATUS },
+    });
+    let count = deferred<typeof STATUS>();
+    let asked = 0;
+    const original = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementation((tool, args, options) => {
+      if (tool !== 'status') return original(tool, args, options);
+      asked += 1;
+      return count.promise;
+    });
+    renderApp(client, '/atlas?vault=eng&walkthrough=1');
+
+    // The vault is listed, the count is still on its way.
+    await waitFor(() => expect(asked).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByRole('treeitem', { name: /^eng, / })).toBeVisible());
+    await settled();
+    expect(sampleHeading()).toBeNull();
+
+    const failed = count;
+    count = deferred<typeof STATUS>();
+    const before = asked;
+    await act(async () => {
+      failed.reject(new ApiError(503, 'internal', 'Count busy'));
+      await failed.promise.catch(() => undefined);
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Count busy');
+    expect(sampleHeading()).toBeNull();
+
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(asked).toBeGreaterThan(before));
+    await settled();
+    expect(sampleHeading()).toBeNull();
+
+    await act(async () => {
+      count.resolve(STATUS);
+      await count.promise;
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    await settled();
+    expect(screen.getByText('Superseded')).toBeVisible();
+  });
+
+  it('keeps a choice made in the open walkthrough while a first note saved elsewhere is listed', async () => {
+    const user = userEvent.setup();
+    const world = makeFixtureWorld(['eng'], 1);
+    let saved = false;
+    const listing = deferred<Graph>();
+    const client = graphClient({
+      answer: (query) =>
+        !saved ? empty : query.vault ? listing.promise : answerFromWorld(world, query),
+      tools: { status: fresh },
+    });
+    renderApp(client, '/atlas?walkthrough=1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    expect(screen.getByText('Superseded')).toBeVisible();
+
+    // The write gives the root its only vault with notes, which the Atlas underneath lists.
+    saved = true;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(() =>
+      expect(client.graphCalls.some((query) => query.vault === 'eng')).toBe(true),
+    );
+    await settled();
+    expect(screen.getByText('Superseded')).toBeVisible();
+
+    await act(async () => {
+      listing.resolve(answerFromWorld(world, { vault: 'eng' }));
+      await listing.promise;
+    });
+    await settled();
+    expect(screen.getByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    expect(screen.getByText('Superseded')).toBeVisible();
+  });
+
+  it('gives way to a listing that fails under the open walkthrough, and waits for its retry', async () => {
+    const user = userEvent.setup();
+    const world = makeFixtureWorld(['eng'], 1);
+    let saved = false;
+    let listing = deferred<Graph>();
+    const client = graphClient({
+      answer: (query) =>
+        !saved ? empty : query.vault ? listing.promise : answerFromWorld(world, query),
+      tools: { status: fresh },
+    });
+    const listings = () => client.graphCalls.filter((query) => query.vault === 'eng').length;
+    renderApp(client, '/atlas?walkthrough=1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+
+    saved = true;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(() => expect(listings()).toBeGreaterThan(0));
+    await settled();
+    expect(screen.getByText('Superseded')).toBeVisible();
+
+    // The failure is the Atlas's to tell: the sample is not kept in front of it.
+    const failed = listing;
+    listing = deferred<Graph>();
+    const asked = listings();
+    await act(async () => {
+      failed.reject(new ApiError(503, 'internal', 'Listing failed'));
+      await failed.promise.catch(() => undefined);
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Listing failed');
+    expect(sampleHeading()).toBeNull();
+
+    // Having been open does not let it back in while the retry is on its way.
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(listings()).toBeGreaterThan(asked));
+    await settled();
+    expect(sampleHeading()).toBeNull();
+
+    await act(async () => {
+      listing.resolve(answerFromWorld(world, { vault: 'eng' }));
+      await listing.promise;
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Change to Wednesday' })).toBeVisible();
+  });
+
+  describe.each([
+    {
+      kind: 'relation' as const,
+      what: 'the relations of the selected note',
+      line: '',
+      words: /The note's replacements could not be loaded: Links access denied/,
+    },
+    {
+      kind: 'evidence' as const,
+      what: 'the evidence of the selected line',
+      line: `&line=${LINES[0]?.loc.line_id ?? ''}`,
+      words: /What the line's author had read could not be loaded: Links access denied/,
+    },
+  ])('with a read that succeeds and $what refused', ({ kind, line, words }) => {
+    it('keeps the delayed 403 and its retry in front, and opens after the retry succeeds', async () => {
+      const user = userEvent.setup();
+      const world = makeFixtureWorld(['eng'], 2);
+      const firstNote = world.vaults[0]?.notes[0]?.path;
+      if (!firstNote) throw new Error('fixture note required');
+      // The shared four-line note, moved to the fixture's note, so the address can name a line.
+      const read: ReadResult = {
+        loc: { vault: 'eng', note: firstNote, checksum: `sha256:${'a'.repeat(64)}` },
+        text: NOTE_TEXT,
+        truncated: false,
+        lines: LINES.map((l) => ({ ...l, loc: { ...l.loc, vault: 'eng', note: firstNote } })),
+      };
+      const client = graphClient({
+        answer: (query) => answerFromWorld(world, query),
+        tools: { status: STATUS, read },
+      });
+      let answer = deferred<LinksResult>();
+      let asked = 0;
+      const original = client.call.bind(client);
+      vi.spyOn(client, 'call').mockImplementation((tool, args, options) => {
+        if (tool !== 'links') return original(tool, args, options);
+        if (!(args as LinksArgs).kind?.includes(kind)) return Promise.resolve(NO_LINKS as never);
+        asked += 1;
+        return answer.promise;
+      });
+
+      renderApp(
+        client,
+        `/atlas?vault=eng&note=${encodeURIComponent(firstNote)}${line}&walkthrough=1`,
+      );
+      // The note is read and its lines are there to check, the links are still on their way.
+      await waitFor(() => expect(asked).toBeGreaterThan(0));
+      await waitFor(() => expect(client.calls.some((call) => call.tool === 'read')).toBe(true));
+      await settled();
+      expect(sampleHeading()).toBeNull();
+
+      const refused = answer;
+      answer = deferred<LinksResult>();
+      const before = asked;
+      await act(async () => {
+        refused.reject(new ApiError(403, 'refused', 'Links access denied'));
+        await refused.promise.catch(() => undefined);
+      });
+      const alert = await screen.findByText(words);
+      expect(alert).toBeVisible();
+      expect(sampleHeading()).toBeNull();
+
+      // Try again asks once more; the sample waits for that answer too.
+      await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(asked).toBeGreaterThan(before));
+      await settled();
+      expect(sampleHeading()).toBeNull();
+
+      await act(async () => {
+        answer.resolve(NO_LINKS);
+        await answer.promise;
+      });
+      expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+      expect(screen.queryByText(/Links access denied/)).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+      await settled();
+      expect(screen.getByText('Superseded')).toBeVisible();
+    });
   });
 
   it('does not permanently disable automatic first-run checks after visiting walkthrough on a source-only root', async () => {

@@ -31,7 +31,11 @@ decision relationships matter without granting access to personal history.
    to keep your current selection (`walkthroughHref` in `useFirstRun.ts`). Reopening never
    claims the root is empty and returns to your Atlas view with its selection parameters
    and fragment preserved (and `walkthrough=1` removed) when you choose **Return to current
-   project**.
+   project**. **Clear the search first**: an address with `q=` (for example
+   `/atlas?q=disposable&walkthrough=1`) shows Atlas search results, which stay in front and
+   do not open the walkthrough. Choose **Clear search** (or remove `q=` and `facets=` from
+   the address), then append `walkthrough=1` to the address of the overview. **Clear
+   search** drops `walkthrough=1` from the address, so add it afterwards.
 
 ## Isolation and access boundaries
 
@@ -57,7 +61,17 @@ decision relationships matter without granting access to personal history.
     `as_of`-rejected response as an empty root. Reopening via `?walkthrough=1` waits for a
     ready overview with no overview, vault-listing, selected-note read, retained status or
     date errors, so real server errors and access refusals stay visible and retryable
-    instead of being masked by sample data.
+    instead of being masked by sample data. It waits in the same way for the relations of
+    the selected note and the evidence of the selected line (`links`): a refusal of either
+    stays in front with its **Try again**.
+  - Reopening also waits for what the Atlas has asked and not yet been told: the listing of
+    the vault in the address (with or without a note), of the only vault that holds notes
+    and of any other vault being listed, the selected note's read and `links`, and the
+    count of repositories. The sample first appears once those have succeeded, so a late
+    failure among them cannot discard a choice already made in the walkthrough. A request
+    that starts after the walkthrough is open (for example the listing of a first note
+    saved elsewhere) does not close it; if that request fails, the Atlas shows the failure
+    in place of the walkthrough, and reopening after **Try again** starts at Step 1.
 
 ## Limitations
 
@@ -65,8 +79,11 @@ decision relationships matter without granting access to personal history.
   and sources. It does not inspect, validate or modify your real vaults, MCP clients or
   permissions.
 - Reopening with `?walkthrough=1` requires a signed-in, reachable Atlas overview with no
-  active overview, vault-listing, selected-note read, status or date errors; when the server
-  is unreachable or refuses access, the real sign-in or error state stays in front.
+  active overview, vault-listing, selected-note read, relation, evidence, status or date
+  errors, and nothing of those still on its way; when the server is unreachable or refuses
+  access, the real sign-in or error state stays in front.
+- `?walkthrough=1` applies to the Atlas overview and selection view only. It is not
+  supported on Atlas search results (`?q=...`): clear the search first, as in step 5.
 - Demonstration state is discarded whenever you reset, close the dialog or leave the page.
 - No model calls or write calls are made during the walkthrough; interactions inside the
   walkthrough initiate no network requests, though exiting the Welcome dialog via **Exit to

@@ -1248,17 +1248,32 @@ function LiveAtlas({
     ![...snapshot.vaults.values()].some((v) => v.refreshing) &&
     vaultErrors.length === 0 &&
     snapshot.pendingAsOf === undefined;
-  const pendingSelection =
-    loc.note !== null &&
-    focusedVault !== null &&
-    (overview?.vaults.some((vault) => vault.id === focusedVault) ?? false) &&
-    (focusedState === undefined || focusedState.status === 'loading');
+  // What the walkthrough's address waits for before it opens: an answer on its way may
+  // still be a failure, which is shown in the sample's place and would take the choices
+  // made there with it. A listing counts with or without a note named in it: the one of
+  // the vault in focus (the address's, or the only one that holds notes) from before it is
+  // asked for, any other under way, and those that the address's date will ask for again
+  // once the map has it.
+  const pendingListing =
+    listing ||
+    loc.asOf !== asOf ||
+    [...snapshot.vaults.values()].some((v) => v.refreshing) ||
+    (focusedVault !== null &&
+      focusedState === undefined &&
+      (overview?.vaults.some((vault) => vault.id === focusedVault) ?? false));
   const firstRun = useFirstRun(
     store,
     snapshot,
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
-    Boolean(pendingSelection || read.loading || read.error || repositories.error),
+    // The selection's lines, relations and evidence, and the count of repositories, each
+    // have their own words and Try again in the Atlas.
+    Boolean(read.error || replacedLinks.error || evidenceLinks.error || repositories.error),
+    pendingListing ||
+      read.loading ||
+      replacedLinks.loading ||
+      evidenceLinks.loading ||
+      repositories.loading,
   );
   // The first steps (onboarding/) are for a memory the server has counted no note, source or
   // unreadable file in. Its repositories say nothing of that: `exograph init --repo .` makes

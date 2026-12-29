@@ -40,6 +40,7 @@ export function useFirstRun(
   landing: boolean,
   empty: boolean,
   subordinateError = false,
+  pending = false,
 ) {
   const session = useReadySession();
   const location = useLocation();
@@ -73,7 +74,7 @@ export function useFirstRun(
   // Reopening waits for a ready overview without overview, vault, selected-note, date or
   // applicable status failures/retries, so server errors and refusals stay visible instead
   // of being masked by sample data.
-  const showReopened =
+  const clear =
     reopened &&
     snapshot.status === 'ready' &&
     overview !== null &&
@@ -82,6 +83,13 @@ export function useFirstRun(
     !hasVaultError &&
     !subordinateError &&
     !statusBlocked;
+  // It also waits for what the Atlas underneath has asked and not yet been told (`pending`),
+  // so that a failure among those is never one that takes an open walkthrough away. Once
+  // open it stays through later requests, such as the listing of a first note saved
+  // elsewhere: only a failure puts the Atlas back in front, and its retry is waited for anew.
+  const [opened, setOpened] = useState(false);
+  const showReopened = clear && (opened || !pending);
+  if (showReopened !== opened) setOpened(showReopened);
   // Leaving an explicitly reopened walkthrough suppresses automatic Welcome only for that
   // returned navigation entry, without permanently dismissing first-run on future visits.
   if (showReopened && !shownReopened) setShownReopened(true);
