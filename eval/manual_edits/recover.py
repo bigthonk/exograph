@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check one note for unindexed prose. Only --preview TOKEN reveals a passage."""
+"""Check one note for unindexed prose. Only --preview and --export reveal a passage."""
 
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -57,11 +58,11 @@ def call(args, tool, **params):
     return body
 
 
-def read(args):
-    note = call(args, "read", vault=args.vault, note=args.note, max_lines=2000)
+def read(args, path):
+    note = call(args, "read", vault=args.vault, note=path, max_lines=2000)
     checksum = "sha256:" + sha256(note["text"].encode()).hexdigest()
     if (note["vaults"] != [args.vault] or
-            note["loc"] != dict(vault=args.vault, note=args.note, checksum=checksum)):
+            note["loc"] != dict(vault=args.vault, note=path, checksum=checksum)):
         raise Stop("unavailable")
     return note
 
@@ -164,11 +165,17 @@ def statement(raw, row):
     return text
 
 
-def coverage(args, note):
+def coverage(args, note, citation=None):
     indexed = set()
     evidence = {}
+    found_source = False
     for hit in search(args):
         loc = hit["loc"]
+        if citation and loc["note"] == citation["note"]:
+            if loc["checksum"] != citation["checksum"]:
+                raise Stop("stale")
+            if loc.get("lines") == citation["lines"]:
+                found_source = True
         if loc["note"] == args.note:
             if loc["checksum"] != note["loc"]["checksum"]:
                 raise Stop("stale")
@@ -185,26 +192,82 @@ def coverage(args, note):
             evidence[text] = "captured"
         else:
             evidence.setdefault(text, "unverified")
+    if citation and not found_source:
+        raise Stop("incomplete_search")
     if any(row["loc"].get("lines", [0])[0] not in indexed for row in note.get("lines", [])):
         raise Stop("incomplete_search")
     return indexed, evidence
+
+
+def digest(*fields):
+    return sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def message(args, server):
+    """A unique message that capture can cite by its exact path in this vault."""
+    if args.vault not in server["write_vaults"] or server.get("identity_trust") != "local":
+        raise Stop("unavailable")
+    if (not args.source or not args.source.startswith("sources/") or
+            not args.source.endswith(".md") or len(args.source) > 500 or
+            not args.source.isprintable() or re.search(r"[\[\]|\\#]", args.source) or
+            any(part in ("", ".", "..") for part in args.source.split("/")) or
+            not re.fullmatch(r"m[0-9]+", args.at or "")):
+        raise Stop("invalid_source")
+    source = read(args, args.source)
+    marker = re.compile(args.at + r"\b")
+    # replay splits on all Unicode line breaks, while read counts only LF.
+    lines = source["text"].splitlines()
+    if lines != source["text"].replace("\r\n", "\n").removesuffix("\n").split("\n"):
+        raise Stop("invalid_source")
+    matches = [(i, line) for i, line in enumerate(lines, 1) if marker.match(line)]
+    if len(matches) != 1:
+        raise Stop("invalid_source")
+    number, line = matches[0]
+    return dict(source["loc"], lines=[number, number], at=args.at), line
+
+
+def proposal(args, paste, text, citation, line):
+    # One plain observation. Never interpret metadata in a paste as additional
+    # evidence, attribution or links. The server still validates the actual write.
+    words = " ".join(part.strip(" ") for part in text.split("\n"))
+    if (not words.isprintable() or len(words) > 2000 or
+            re.search(r"#(?:stated|inferred|hunch)|\(by:|\(unsourced|@effective|"
+                      r"src:|code://|\[\[|\(\d{4}(?:-\d\d){0,2}\)$", words)):
+        raise Stop("unsupported_text")
+    if line != args.at + " " + words:
+        raise Stop("invalid_source")
+    observation = dict(category="fact", text=words, provenance="stated",
+                       sources=[dict(title=args.source, at=args.at)])
+    # memory-workflow/replay.py Client.remember takes a draft, not a write.
+    # No title to create a replacement if the original note disappears.
+    return dict(vault=args.vault, note=args.note, title=None, asked=False, share=False,
+                original_author="unknown", paste=paste, citation=citation,
+                source_says=words, line=observation)
 
 
 def recover(args):
     if not (mcp.VAULT.fullmatch(args.vault) and args.actor.startswith("person:")
             and mcp.CHAIN_IDENTITY.fullmatch(args.actor)):
         raise Stop("unavailable")
-    note = read(args)
+    note = read(args, args.note)
     status = call(args, "status")
     if status["server"].get("chain") != [args.actor] or args.vault not in status["server"]["vaults"]:
         raise Stop("unavailable")
     counts = status["vault"]
     if any(counts["skipped"].values()) or counts["rejected_authors"]:
         raise Stop("incomplete_search")
-    indexed, evidence = coverage(args, note)
-    if read(args)["loc"] != note["loc"]:
+    citation = None
+    if args.export is not None or args.source is not None or args.at is not None:
+        if args.preview is None and args.export is None:
+            raise Stop("invalid_source")
+        citation, line = message(args, status["server"])
+    indexed, evidence = coverage(args, note, citation)
+    if read(args, args.note)["loc"] != note["loc"]:
+        raise Stop("stale")
+    if citation and read(args, args.source)["loc"]["checksum"] != citation["checksum"]:
         raise Stop("stale")
 
+    root = os.path.realpath(args.root)
     items = []
     for span, text in paragraphs(note["text"]):
         found = all(i in indexed for i in range(span[0], span[1] + 1))
@@ -214,12 +277,20 @@ def recover(args):
         item = dict(lines=span, search="indexed" if found else "missing", evidence=state)
         if not found and state == "none":
             loc = dict(note["loc"], lines=span)
-            token = sha256(json.dumps([args.actor, loc], sort_keys=True).encode()).hexdigest()
+            token = digest(root, args.actor, loc)
+            if citation:
+                export = digest(token, citation)
+                if args.export == export or args.preview == token:
+                    draft = proposal(args, loc, text, citation, line)
+                    if args.export is not None:
+                        return dict(status="proposed", draft=draft)
+                    preview = dict(text=draft["line"]["text"], original_author="unknown", source=loc)
+                    return dict(status="review", draft=preview, citation=citation, export=export)
             if args.preview == token:
                 return dict(status="review", draft=dict(text=text, original_author="unknown", source=loc))
             item["preview"] = token
         items.append(item)
-    if args.preview is not None:
+    if args.preview is not None or args.export is not None:
         raise Stop("stale")
     return dict(status="complete", passages=items)
 
@@ -231,7 +302,11 @@ def main():
     parser.add_argument("--as", required=True, dest="actor", metavar="person:NAME")
     parser.add_argument("--vault", required=True)
     parser.add_argument("--note", required=True, help="Exact path within the vault")
-    parser.add_argument("--preview", metavar="TOKEN", help="Show only this draft from a previous scan")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--preview", metavar="TOKEN", help="Review one selection from a previous scan")
+    action.add_argument("--export", metavar="TOKEN", help="Recheck a cited preview and emit its draft")
+    parser.add_argument("--source", help="Exact sources/ path in the same vault for a cited preview or export")
+    parser.add_argument("--at", help="Unique message number in that source, such as m2")
     try:
         answer = recover(parser.parse_args())
     except Stop as error:

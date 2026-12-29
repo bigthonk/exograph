@@ -365,6 +365,9 @@ class Citations(unittest.TestCase):
 class CodeSupport(unittest.TestCase):
     """The pins from eval/drift_review.md, with the mirror past the file move."""
 
+    repo = "example.test/juniper/webhooks"
+    archive = repo + "/archive"
+
     @classmethod
     def setUpClass(cls):
         home = tempfile.TemporaryDirectory()
@@ -374,6 +377,8 @@ class CodeSupport(unittest.TestCase):
         cls.root = shutil.copytree(demo / "root", Path(home.name) / "root")
         with (cls.root / "exograph.toml").open("a") as config:
             config.write('\n[agents.reader]\nkind = "ai"\nowner = "person:ines"\n')
+            config.write(f'\n[[repo]]\nid = "{cls.archive}"\nurl = "https://{cls.archive}"\n'
+                         'refs = ["HEAD"]\n')
         expected = json.loads((demo / "expected.json").read_text())
         cls.pin = expected["decision"]["anchor"]
         cls.commits = {r["name"]: r["commit"] for r in expected["revisions"]}
@@ -388,6 +393,8 @@ class CodeSupport(unittest.TestCase):
             git("fast-import", "--quiet", "--done", stdin=history)
         # Leave 'removed' in the mirror, unreachable from the tracked branch.
         git("update-ref", "refs/heads/main", cls.commits["moved"])
+        # The second repository has the same paths but never gets the guard edit.
+        shutil.copytree(mirror, cls.root / f"mirrors/{cls.archive}.git")
         git("fast-import", "--quiet", "--done", input=b"""commit refs/heads/main
 committer Ines <ines@example.test> 1785747700 +0000
 data 5
@@ -574,6 +581,7 @@ done
             self.assertEqual(body, dict(ok=False, check="comparison", error="invalid_input"))
         else:
             self.assertEqual(body["semantic_support"], "not_checked")
+            self.assertEqual(list(body), ["ok", "check", "semantic_support", "before", "after"])
         return body
 
     def test_reviewed_rename_and_guard(self):
@@ -693,6 +701,147 @@ done
         self.compare(candidate[:-1], 2)
         self.compare(candidate, 2, extra=["--support"])
         self.compare(candidate, 2, extra=["--reviewed-candidate", candidate])
+
+    def premise(self, repo, revision="moved", target="delivery.py#send"):
+        original = self.original()
+        original["anchor"] = original["anchor"].replace(self.repo, repo)
+        candidate = self.entry(target, revision)["anchor"].replace(self.repo, repo)
+        return dict(repo=repo, original=original, reviewed_candidate=candidate)
+
+    def batch(self, entries, code, owner="person:ines", extra=()):
+        job = subprocess.run(
+            [sys.executable, HERE / "verify.py", "--binary", BINARY, "--root", self.root,
+             "--as", "agent:reader", "--for", owner, "--reviewed-batch", *extra],
+            input=entries if isinstance(entries, bytes) else json.dumps(entries).encode(),
+            capture_output=True, env=self.env, timeout=15,
+        )
+        self.assertEqual(job.returncode, code, job)
+        self.assertEqual(job.stderr, b"")
+        body = json.loads(job.stdout)
+        self.assertEqual(body["check"], "reviewed_batch")
+        self.assertIs(body["ok"], code == 0)
+        if code == 2:
+            self.assertEqual(body, dict(ok=False, check="reviewed_batch", error="invalid_input"))
+        else:
+            self.assertEqual(body["semantic_support"], "not_checked")
+            self.assertEqual([r["premise"] for r in body["results"]], list(range(1, len(entries) + 1)))
+        return body
+
+    def test_batch_webhook_wait(self):
+        section = (HERE / "README.md").read_text().split("## Check every reviewed pin")[1]
+        entries = json.loads(section.split("```json")[1].split("```")[0])
+        report = self.batch(entries, 1)
+        self.assertEqual(report["matched"], 1)
+        self.assertTrue(report["partial"])
+        call, wait = report["results"]
+        self.assertTrue(call["ok"])
+        self.assertFalse(wait["ok"])
+        self.assertEqual(wait["before"]["anchor"], self.pin)
+        self.assertEqual(wait["before"]["support"], "matched")
+        self.assertEqual(wait["after"]["anchor"], self.entry(revision="doubled")["anchor"])
+        self.assertEqual(wait["after"]["quote"], dict(status="mismatch"))
+        self.assertEqual(wait["after"]["symbol"], dict(status="matched", lines=[12, 14]))
+
+    def test_batch_mixed_repositories(self):
+        changed = self.premise(self.repo, "guard")
+        missing = self.premise(self.archive, target="missing.py#send")
+        intact = self.premise(self.archive)
+        entries = [changed, missing, intact]
+        report = self.batch(entries, 1)
+        self.assertTrue(report["partial"])
+        self.assertEqual(report["matched"], 1)
+        guard, absent, moved = report["results"]
+        for row, entry in zip(report["results"], entries):
+            self.assertEqual(row["before"]["anchor"], entry["original"]["anchor"])
+            self.assertEqual(row["before"]["support"], "matched")
+        self.assertEqual(guard["after"]["anchor"], changed["reviewed_candidate"])
+        self.assertEqual(guard["after"]["quote"], dict(status="matched", lines=[22, 22]))
+        self.assertEqual(guard["after"]["symbol"], dict(status="matched", lines=[17, 23]))
+        self.assertEqual(guard["after"]["condition"], dict(status="mismatch"))
+        self.assertEqual(guard["after"]["support"], "mismatch")
+        self.assertEqual(moved["after"]["anchor"], intact["reviewed_candidate"])
+        self.assertEqual(moved["after"]["support"], "matched")
+        self.assertEqual(absent["after"]["support"], "incomplete")
+        self.assertNotIn("missing.py", json.dumps(report))
+        self.assertNotIn("lines", json.dumps(absent["after"]))
+        shutil.rmtree(self.root / "index")
+        subprocess.check_call([BINARY, "sync", "--no-fetch", "--root", self.root],
+                              env=self.env, stdout=subprocess.DEVNULL)
+        self.assertEqual(self.batch(entries, 1), report)
+
+    def test_batch_both_sides_required(self):
+        intact = self.premise(self.repo)
+        archived = self.premise(self.archive)
+        report = self.batch([archived, intact], 0)
+        self.assertEqual(report["matched"], 2)
+        self.assertFalse(report["partial"])
+        # A matching target cannot rescue a failed original.
+        wrong_symbol = self.pin.replace(self.repo, self.archive)
+        stale = dict(archived, original=dict(archived["original"], anchor=wrong_symbol))
+        report = self.batch([intact, stale], 1)
+        self.assertTrue(report["partial"])
+        self.assertEqual(report["results"][1]["before"]["support"], "mismatch")
+        self.assertEqual(report["results"][1]["after"]["support"], "matched")
+        # A commit present in the first repository is unavailable in the other.
+        unavailable = self.premise(self.archive, "guard")
+        report = self.batch([intact, unavailable], 1)
+        self.assertTrue(report["partial"])
+        self.assertEqual(report["results"][1]["after"]["address"], "incomplete")
+        self.assertNotIn(self.commits["guard"], json.dumps(report))
+        denied = self.batch([archived, intact], 1, owner="person:mara")
+        self.assertEqual(denied["matched"], 0)
+        self.assertFalse(denied["partial"])
+        for row in denied["results"]:
+            for side in ("before", "after"):
+                self.assertEqual(row[side]["support"], "incomplete")
+                self.assertNotIn("anchor", row[side])
+                self.assertNotIn("lines", json.dumps(row[side]))
+        # A longer configured repo ID can share the declared prefix.
+        wrong = self.batch([dict(archived, repo=self.repo)], 1)["results"][0]
+        self.assertEqual(wrong, denied["results"][0])
+
+    def test_batch_invalid_manifest(self):
+        item = self.premise(self.repo)
+        original = item["original"]
+        for bad in (dict(item, binary="other"), dict(item, command="sync"),
+                    dict(item, original=dict(original, condition="")),
+                    dict(item, original=dict(original, tool="note_append")),
+                    dict(item, reviewed_candidate=f'code://{self.repo}@{self.commits["moved"]}'),
+                    dict(item, reviewed_candidate=self.pin[:-1]),
+                    dict(item, reviewed_candidate=self.pin.replace(self.repo, "other")),
+                    dict(item, repo=None), self.premise(self.repo, "guard")):
+            self.batch([item, bad], 2)
+        for bad in ([], [item] * 17, [original], b" " * 65536 + json.dumps([item]).encode(),
+                    json.dumps([item]).replace('"original":', '"original": {}, "original":').encode()):
+            self.batch(bad, 2)
+        for extra in (["--support"], ["--on", "2026-01-01"], ["--reviewed-candidate", self.pin]):
+            self.batch([item], 2, extra=extra)
+
+    def test_batch_limit_and_escaped_path(self):
+        pin = self.entry("@scope/my%20%23file%25.py#%4C7", "probe", "L7", "    return 42")
+        escaped = dict(repo=self.repo, original=dict(pin, condition="def L7():"),
+                       reviewed_candidate=pin["anchor"])
+        report = self.batch([escaped, self.premise(self.archive)] * 8, 0)
+        self.assertEqual(report["matched"], 16)
+        for result in report["results"][::2]:
+            self.assertEqual(result["after"]["anchor"], pin["anchor"])
+            self.assertEqual(result["after"]["quote"]["lines"], [2, 2])
+
+    def test_batch_manifest_is_only_data(self):
+        item = self.premise(self.repo)
+        marker = Path(self.env["HOME"]) / "executed"
+        command = f"touch {marker}"
+        raw = json.dumps([item, dict(item, command=command)]).encode()
+        argv = ["verify.py", "--root", str(self.root), "--as", "person:ines", "--reviewed-batch"]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdout", io.StringIO()), \
+                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), \
+                patch.object(subprocess, "run") as run:
+            self.assertEqual(verify.main(), 2)
+            run.assert_not_called()  # Even the valid first entry must wait for validation.
+        literal = dict(item["original"], quote=f"$({command})")
+        report = self.batch([dict(item, original=literal)], 1)
+        self.assertEqual(report["results"][0]["after"]["quote"], dict(status="mismatch"))
+        self.assertFalse(marker.exists())
 
     def test_reviewed_context_must_be_complete_at_the_same_pin(self):
         entry = dict(self.entry(), condition="def retry_delay(attempt):")

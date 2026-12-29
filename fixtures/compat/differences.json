@@ -244,6 +244,11 @@
    "kind": "deliberate",
    "what": "The answer to note_append lists under unresolved each pointer of a written supersedes, endorsed or contradiction line that finds no line, and each such line without a pointer (contract row 109, issue #663). The original writes the line and says nothing of it."
   },
+  "exo_tools/20": {
+   "kind": "deliberate",
+   "what": "An administrator can enable private correction capture for one vault in the portable Rust service (issue #1076). The original has no capture store.",
+   "not_recorded": "These fixtures use the default policy with capture off. The revision_cases integration test checks the private store and compares returned line IDs and checksums with capture off and on across both transports."
+  },
   "exograph/fallback": {
    "kind": "deliberate",
    "what": "Without embedded assets the build instructions name the rewrite workspace and package."
