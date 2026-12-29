@@ -24,6 +24,7 @@ from packet import (  # noqa: E402
     load_and_validate_packet,
     serialize_packet,
     validate_out_path,
+    validate_packet_data,
     write_packet_file,
 )
 from sandbox import (  # noqa: E402
@@ -204,6 +205,62 @@ def _verify_root_unchanged(root: Path, vault, original_config, original_files):
         raise Incomplete
 
 
+def _verify_packet_consistency(packet, dispatch_answer, vault, note, query):
+    """Verify cross-response observation metadata (including date/written) and that
+    search responses did not omit matching observations present in the full-note read."""
+    # 1. Every read and search response naming the same observation must agree on all fields.
+    observed = {}
+    for row in packet["responses"]:
+        tool, body = row["tool"], row["body"]
+        items = []
+        if tool == "read":
+            items = body.get("lines") or []
+        elif tool == "search":
+            items = [hit["line"] for hit in body.get("hits") or [] if "line" in hit]
+        for obs in items:
+            loc = obs["loc"]
+            key = (loc["vault"], loc["note"], loc["lines"][0], loc["line_id"])
+            existing = observed.get(key)
+            if existing is None:
+                observed[key] = obs
+            elif existing != obs:
+                raise PacketError("invalid_packet", "inconsistent observation metadata across responses")
+
+    # 2. Full-note contents must agree with search results so forged empty searches cannot
+    # manufacture a false negative result when matching observations exist in the note.
+    note_key = resolver.note_of({"vault": vault, "note": note})
+    whole = dispatch_answer.reader.notes.get(note_key)
+    if whole is None:
+        raise PacketError("incomplete_packet", "target note was not read whole")
+    rows, found = whole
+    seed_keys = {seed.key for seed in dispatch_answer.seeds}
+    query_words = [resolver.fold(w) for w in resolver.words_of(query)]
+    stem = note.rsplit("/", 1)[-1].removesuffix(".md")
+    full_text = "\n".join(rows[n] for n in sorted(rows))
+    title = resolver.title_in(full_text, True, stem) or ""
+    title_words = {resolver.fold(w) for w in resolver.words_of(title)}
+    for num, obs in found.items():
+        row_text = rows.get(num, "")
+        row_words = {resolver.fold(w) for w in resolver.words_of(row_text)} | title_words
+        if all(word in row_words for word in query_words):
+            obs_key = resolver.key_of(obs["loc"])
+            if obs_key not in seed_keys:
+                raise PacketError("invalid_packet", "search responses omit matching observation in note")
+
+
+def _replay_verified_packet(packet, scope):
+    """Validate and replay a packet strictly, ensuring zero unused or inconsistent responses."""
+    validate_packet_data(packet, scope, expected_digest=packet["digest"])
+    replay = PacketReplay(packet["responses"])
+    raw, answer = _resolve_scoped(
+        replay, scope["vault"], scope["note"], scope["effective"], scope["query"]
+    )
+    if replay.unused_keys():
+        raise PacketError("invalid_packet", "packet contains unused responses")
+    _verify_packet_consistency(packet, answer, scope["vault"], scope["note"], scope["query"])
+    return raw, answer
+
+
 def capture_packet(binary, root: Path, actor, chain, vault, note, effective, query):
     """Capture a verified, self-contained read packet without mutating root."""
     tmp_base = safe_tmp_base(root)
@@ -225,8 +282,9 @@ def capture_packet(binary, root: Path, actor, chain, vault, note, effective, que
         _verify_root_unchanged(root, vault, original_config, files)
     scope = {"vault": vault, "note": note, "effective": effective, "query": query}
     packet = build_packet(scope, caller, recorder.rows())
-    # Enforce the same 2 MiB serialized limit that compare enforces before succeeding.
+    # Run the exact replay validation and 2 MiB size check before reporting capture success.
     serialize_packet(packet)
+    _replay_verified_packet(packet, scope)
     return packet
 
 
@@ -354,20 +412,21 @@ def _describe_difference(dispatch_reading, current_reading, current_answer):
             orig = d_by_id[choice_id]
             curr = c_by_id[choice_id]
             new_replacers = sorted(set(curr["replaced_by"]) - set(orig["replaced_by"]))
-            if new_replacers or curr["to"] != orig["to"]:
-                replacers = []
+            confirmed_replacers = []
+            if current_answer is not None:
                 for rid in new_replacers:
                     rline = current_answer.reader.lines.get(rid)
-                    if rline is not None:
+                    if rline is not None and current_answer.confirmed(rline) and not current_answer.void(rline):
                         rec = _enrich_and_trim(current_answer.receipt(rline), rline)
-                        replacers.append(_citation_brief(rec))
+                        confirmed_replacers.append(_citation_brief(rec))
+            if confirmed_replacers or curr["to"] != orig["to"]:
                 later_annotations.append(
                     {
                         "relation": "later_superseded",
                         "original": _citation_brief(orig),
                         "current": _citation_brief(curr),
                         "new_to": curr["to"],
-                        "superseded_by": replacers,
+                        "superseded_by": confirmed_replacers,
                     }
                 )
         kind = "same_choice_later_superseded" if later_annotations else "unchanged"
@@ -528,12 +587,7 @@ def compare_history(
                         packet = load_and_validate_packet(
                             packet_path, scope, expected_digest=expected_digest
                         )
-                        replay = PacketReplay(packet["responses"])
-                        dispatch_raw, dispatch_answer = _resolve_scoped(
-                            replay, vault, note, effective, query
-                        )
-                        if replay.unused_keys():
-                            raise PacketError("invalid_packet", "packet contains unused responses")
+                        dispatch_raw, dispatch_answer = _replay_verified_packet(packet, scope)
                         if not _all_dispatch_lines_currently_readable(
                             dispatch_answer, current_answer.reader, files, vault
                         ):
@@ -547,6 +601,7 @@ def compare_history(
                     except (
                         Incomplete,
                         OSError,
+                        RecursionError,
                         resolver.DamagedText,
                         resolver.Moved,
                         resolver.ToolError,

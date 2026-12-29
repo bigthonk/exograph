@@ -1,17 +1,19 @@
 """Integration and unit tests for dispatch-history against the portable server and eval/time_axes."""
 
 import copy
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -204,9 +206,19 @@ class DispatchHistoryTest(unittest.TestCase):
             },
         )
 
-        # Control 2: effective 2026-02-10 before and after the March 10 correction (which starts Feb 16).
+        # Control 2: effective 2026-02-10 with an unconfirmed future inferred replacement
+        # must remain unchanged (not falsely reported as same_choice_later_superseded).
         pkt_feb10, digest_feb10 = self.capture(self.dispatch_root, out_name="feb10.json", effective="2026-02-10")
-        self.add_line(self.current_note, LATE)
+        base_text = self.current_note.read_text(encoding="utf-8")
+        self.add_line(self.current_note, LATE.replace("#stated", "#inferred"))
+        feb10_inferred = self.compare_with(self.current_root, pkt_feb10, digest_feb10, effective="2026-02-10")
+        self.assertEqual(feb10_inferred["status"], "unchanged")
+        self.assertEqual(feb10_inferred["difference"]["kind"], "unchanged")
+        self.assertEqual(feb10_inferred["difference"]["changes"], [])
+        self.assertFalse(feb10_inferred["supportable_claims"]["dispatch_differs_from_current"])
+
+        # Control 3: effective 2026-02-10 after the confirmed March 10 correction (starts Feb 16).
+        self.current_note.write_text(base_text + LATE + "\n", encoding="utf-8")
         feb10 = self.compare_with(self.current_root, pkt_feb10, digest_feb10, effective="2026-02-10")
         self.assertEqual(feb10["status"], "unchanged")
         self.assertEqual(feb10["difference"]["kind"], "same_choice_later_superseded")
@@ -374,6 +386,58 @@ class DispatchHistoryTest(unittest.TestCase):
         smuggled_path.write_text(json.dumps(smuggled), encoding="utf-8")
         res_smuggled = self.compare_with(self.current_root, smuggled_path, smuggled_digest)
         self.assertEqual(res_smuggled["dispatch"]["reason"], "invalid_packet")
+
+        # Contradictory observation date in individual line read vs full-note read -> invalid_packet.
+        bad_date = copy.deepcopy(raw)
+        for row in bad_date["responses"]:
+            if row["tool"] == "read" and row["args"].get("lines") == [12, 12]:
+                row["body"]["lines"][0]["date"] = "2026-02-12"
+                break
+        bad_date, bad_date_digest = _rehash(bad_date)
+        bad_date_path = self.home / "bad-date.json"
+        bad_date_path.write_text(json.dumps(bad_date), encoding="utf-8")
+        res_bad_date = self.compare_with(self.current_root, bad_date_path, bad_date_digest)
+        self.assertEqual(res_bad_date["dispatch"]["reason"], "invalid_packet")
+        self.assertNotIn("2026-02-12", json.dumps(res_bad_date))
+
+        # Forged empty searches alongside complete Harbor note containing €50 -> invalid_packet
+        # (must NOT become none/no_matching_observation or added_after_dispatch).
+        empty_search = copy.deepcopy(raw)
+        kept = []
+        for row in empty_search["responses"]:
+            if row["tool"] == "read" and row["args"].get("note") == CASE["note"] and "max_lines" in row["args"]:
+                kept.append(row)
+            elif row["tool"] == "search" and row["args"].get("query") == "refund limit":
+                cloned = copy.deepcopy(row)
+                cloned["body"]["hits"] = []
+                kept.append(cloned)
+        empty_search["responses"] = kept
+        empty_search, empty_search_digest = _rehash(empty_search)
+        empty_search_path = self.home / "empty-search.json"
+        empty_search_path.write_text(json.dumps(empty_search), encoding="utf-8")
+        res_empty = self.compare_with(self.dispatch_root, empty_search_path, empty_search_digest)
+        self.assertEqual(res_empty["dispatch"]["state"], "unknown")
+        self.assertEqual(res_empty["dispatch"]["reason"], "invalid_packet")
+        self.assertEqual(res_empty["current"]["state"], "current")
+
+        # Deeply nested JSON (~600 nested arrays, validly rehashed) must fail as invalid_packet
+        # without erasing the valid current €80 choice via RecursionError.
+        deep_body_str = (
+            '{"caller":' + pkt.canonical_json(raw["caller"])
+            + ',"kind":"' + pkt.PACKET_KIND
+            + '","responses":[{"args":{},"body":{"extra":' + "[" * 600 + "]" * 600
+            + '},"ok":true,"tool":"search"}],"scope":' + pkt.canonical_json(raw["scope"])
+            + ',"version":1}'
+        )
+        deep_digest = "sha256:" + hashlib.sha256(deep_body_str.encode("utf-8")).hexdigest()
+        deep_path = self.home / "deep.json"
+        deep_path.write_text(deep_body_str[:-1] + ',"digest":"' + deep_digest + '"}', encoding="utf-8")
+        res_deep = self.compare_with(self.current_root, deep_path, deep_digest)
+        self.assertEqual(res_deep["status"], "unknown")
+        self.assertEqual(res_deep["dispatch"]["reason"], "invalid_packet")
+        self.assertEqual(res_deep["current"]["state"], "current")
+        self.assertIn("80 euros", res_deep["current"]["choices"][0]["quote"])
+        self.assertTrue(res_deep["supportable_claims"]["current_choice_supported"])
 
     def test_access_boundaries_and_newly_restricted_content_withheld(self):
         pkt_path, digest = self.capture(self.dispatch_root)
@@ -608,30 +672,93 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertIn("not_found", err_missing)
         self.assertFalse(missing_out.exists())
 
+        # Filesystem identity alias (e.g. case-insensitive macOS path or Linux bind mount)
+        # is rejected by ancestor (st_dev, st_ino) check even when lexical paths differ.
+        other_dir = self.home / "alias-mount"
+        other_dir.mkdir()
+        root_stat = os.stat(self.dispatch_root)
+        real_stat = os.stat
+
+        def fake_stat(path, *args, **kwargs):
+            if Path(path) == other_dir:
+                return root_stat
+            return real_stat(path, *args, **kwargs)
+
+        with patch("packet.os.stat", side_effect=fake_stat):
+            with self.assertRaisesRegex(ValueError, "outside --root"):
+                pkt.validate_out_path(other_dir / "dispatch.json", self.dispatch_root)
+
+        # Capture-to-replay parity: a search hit with hit-level cut=True is rejected by capture
+        # validation rather than producing an unusable packet that replay would reject.
+        base_pkt_path, _ = self.capture(self.dispatch_root, out_name="parity-base.json")
+        base_pkt = json.loads(base_pkt_path.read_text(encoding="utf-8"))
+        cut_hit = copy.deepcopy(base_pkt)
+        for row in cut_hit["responses"]:
+            if row["tool"] == "search" and row["body"]["hits"]:
+                row["body"]["hits"][0]["cut"] = True
+                break
+        cut_hit, _ = _rehash(cut_hit)
+        with self.assertRaises(pkt.PacketError) as cut_ctx:
+            dh._replay_verified_packet(cut_hit, cut_hit["scope"])
+        self.assertEqual(cut_ctx.exception.reason, "incomplete_packet")
+
         # Serialized packet size limit (2 MiB) is enforced on capture as well as replay.
         oversized = {"blob": "x" * (pkt.MAX_PACKET_BYTES + 1)}
         with self.assertRaises(pkt.PacketError) as ctx:
             pkt.serialize_packet(oversized)
         self.assertEqual(ctx.exception.reason, "packet_too_large")
 
+    def test_known_feb_20_gap_and_preserved_capture_contrast(self):
+        # Reproduce eval/time_axes question known-feb-20: after the March 10 correction,
+        # raw `as_of: 2026-02-20` returns only €80 (losing the €50 dispatch evidence).
+        self.add_line(self.current_note, LATE)
+        known_q = next(q for q in CASE["questions"] if q["id"] == "known-feb-20")
+        self.assertEqual(known_q["on"], DAY)
+        pkt_path, digest = self.capture(self.dispatch_root, out_name="known-feb-20.json")
+
+        # Without a preserved capture, current reading alone gives €80 and historical is unknown.
+        without_capture = self.run_cli("compare", self.current_root)
+        self.assertIn("80 euros", without_capture["current"]["choices"][0]["quote"])
+        self.assertEqual(without_capture["dispatch"]["state"], "unknown")
+        self.assertFalse(without_capture["supportable_claims"]["dispatch_evidence_known"])
+
+        # With the preserved dispatch capture, originally evidenced €50 is recovered alongside €80.
+        with_capture = self.compare_with(self.current_root, pkt_path, digest)
+        self.assertIn("50 euros", with_capture["dispatch"]["choices"][0]["quote"])
+        self.assertIn("80 euros", with_capture["current"]["choices"][0]["quote"])
+        self.assertEqual(with_capture["difference"]["kind"], "superseded_after_dispatch")
+        self.assertTrue(with_capture["supportable_claims"]["comparison_supported"])
+
     def test_configured_repos_attempt_no_network_fetch(self):
-        hits = []
+        # Raw TCP listener catches every incoming connection regardless of HTTP verb.
+        connections = []
+        stop = threading.Event()
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(5)
+        sock.settimeout(0.1)
+        port = sock.getsockname()[1]
 
-        class Probe(BaseHTTPRequestHandler):
-            def do_GET(self):
-                hits.append(self.path)
-                self.send_response(500)
-                self.end_headers()
+        def accept_loop():
+            while not stop.is_set():
+                try:
+                    conn, peer = sock.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                connections.append(peer)
+                conn.close()
 
-            def log_message(self, *_):
-                pass
-
-        server = HTTPServer(("127.0.0.1", 0), Probe)
-        port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=accept_loop, daemon=True)
         thread.start()
-        self.addCleanup(server.shutdown)
-        self.addCleanup(server.server_close)
+
+        def cleanup():
+            stop.set()
+            sock.close()
+            thread.join(timeout=2)
+
+        self.addCleanup(cleanup)
 
         for cfg_path in (self.dispatch_root / "exograph.toml", self.current_root / "exograph.toml"):
             with cfg_path.open("a", encoding="utf-8") as handle:
@@ -640,7 +767,7 @@ class DispatchHistoryTest(unittest.TestCase):
         pkt_path, digest = self.capture(self.dispatch_root, out_name="offline.json")
         res = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(res["status"], "unchanged")
-        self.assertEqual(hits, [], f"unexpected fetch requests: {hits}")
+        self.assertEqual(connections, [], f"unexpected network connections: {connections}")
 
     def test_reordered_disputed_choices_are_unchanged(self):
         def receipt(ident, quote):

@@ -14,6 +14,7 @@ import mcp
 PACKET_VERSION = 1
 PACKET_KIND = "exograph.dispatch_read_packet"
 MAX_PACKET_BYTES = 2 << 20
+MAX_JSON_DEPTH = 64
 ALLOWED_TOOLS = frozenset({"search", "read", "links"})
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -53,14 +54,25 @@ def _reject_constant(token):
     raise PacketError("invalid_packet", f"invalid JSON constant {token!r}")
 
 
-def _has_cut(value):
-    if isinstance(value, dict):
-        if "cut" in value:
-            return True
-        return any(_has_cut(v) for v in value.values())
-    if isinstance(value, list):
-        return any(_has_cut(v) for v in value)
-    return False
+def _check_depth_and_cut(value):
+    """Iteratively verify nesting depth <= MAX_JSON_DEPTH and detect any 'cut' marker."""
+    stack = [(value, 0)]
+    saw_cut = False
+    while stack:
+        current, depth = stack.pop()
+        if depth > MAX_JSON_DEPTH:
+            raise PacketError("invalid_packet", "packet exceeds maximum nesting depth")
+        if isinstance(current, dict):
+            if "cut" in current:
+                saw_cut = True
+            for val in current.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(current, list):
+            for item in current:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
+    return saw_cut
 
 
 class PacketRecorder:
@@ -137,9 +149,18 @@ def serialize_packet(packet):
     return payload
 
 
+def _stat_id(path: Path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino)
+
+
 def validate_out_path(path: Path, root: Path):
-    """Refuse output paths inside root, including paths reached via directory symlinks."""
+    """Refuse output paths inside root, including via symlinks or filesystem aliases."""
     resolved_root = root.resolve()
+    root_id = _stat_id(root)
     parent = path.parent
     try:
         resolved_parent = parent.resolve(strict=True)
@@ -149,10 +170,18 @@ def validate_out_path(path: Path, root: Path):
         raise ValueError(f"output parent is not a directory: {parent}")
     if resolved_parent == resolved_root or resolved_parent.is_relative_to(resolved_root):
         raise ValueError("output path must be outside --root")
+    if root_id is not None:
+        # Check (st_dev, st_ino) on parent and every ancestor to catch case-insensitive
+        # filesystem aliases and bind mounts that lexical path comparison cannot detect.
+        for ancestor in (resolved_parent, *resolved_parent.parents):
+            if _stat_id(ancestor) == root_id:
+                raise ValueError("output path must be outside --root")
     if path.name in ("", ".", ".."):
         raise ValueError("output path must name a file")
     candidate = resolved_parent / path.name
     if candidate == resolved_root or candidate.is_relative_to(resolved_root):
+        raise ValueError("output path must be outside --root")
+    if root_id is not None and _stat_id(candidate) == root_id:
         raise ValueError("output path must be outside --root")
 
 
@@ -210,8 +239,9 @@ def _validate_response(row, expected_vault, expected_effective):
         raise PacketError("invalid_packet", "invalid response types")
     if not ok:
         raise PacketError("incomplete_packet", "packet contains an error response")
-    if _has_cut(body):
+    if _check_depth_and_cut(body):
         raise PacketError("incomplete_packet", "packet contains a cut response")
+    _check_depth_and_cut(args)
 
     # Enforce Contract v2 shapes strictly on every recorded response.
     shape_errors = mcp.check(tool, args, ok, body)
@@ -242,20 +272,9 @@ def _validate_response(row, expected_vault, expected_effective):
             raise PacketError("invalid_packet", "response cites another vault")
 
 
-def load_and_validate_packet(path: Path, expected_scope, expected_digest=None):
-    """Load, verify digest, scope match, and strict Contract v2 response integrity."""
-    text = read_packet_file(path)
-    try:
-        data = json.loads(
-            text,
-            object_pairs_hook=_no_duplicate_keys,
-            parse_constant=_reject_constant,
-        )
-    except PacketError:
-        raise
-    except (ValueError, RecursionError) as error:
-        raise PacketError("invalid_packet", "malformed JSON") from error
-
+def validate_packet_data(data, expected_scope, expected_digest=None):
+    """Verify packet schema, digest, scope match, depth, and Contract v2 response integrity."""
+    _check_depth_and_cut({"scope": data.get("scope"), "caller": data.get("caller")} if isinstance(data, dict) else data)
     required_top = {"version", "kind", "scope", "caller", "responses", "digest"}
     if not isinstance(data, dict) or set(data) != required_top:
         raise PacketError("invalid_packet", "unexpected top-level packet fields")
@@ -268,6 +287,15 @@ def load_and_validate_packet(path: Path, expected_scope, expected_digest=None):
     if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
         raise PacketError("invalid_packet", "invalid packet digest")
     body = {k: v for k, v in data.items() if k != "digest"}
+    # Check nesting depth on responses before canonical JSON serialization or shape checks.
+    responses = data["responses"]
+    if not isinstance(responses, list) or not responses:
+        raise PacketError("incomplete_packet", "packet contains no recorded responses")
+    for row in responses:
+        if not isinstance(row, dict):
+            raise PacketError("invalid_packet", "malformed response entry")
+        _check_depth_and_cut(row)
+
     if compute_digest(body) != digest:
         raise PacketError("invalid_packet", "packet digest mismatch")
     if expected_digest is not None and digest != expected_digest:
@@ -303,9 +331,6 @@ def load_and_validate_packet(path: Path, expected_scope, expected_digest=None):
     ):
         raise PacketError("invalid_packet", "invalid caller chain")
 
-    responses = data["responses"]
-    if not isinstance(responses, list) or not responses:
-        raise PacketError("incomplete_packet", "packet contains no recorded responses")
     seen = set()
     for row in responses:
         _validate_response(row, expected_scope["vault"], expected_scope["effective"])
@@ -315,3 +340,19 @@ def load_and_validate_packet(path: Path, expected_scope, expected_digest=None):
         seen.add(key)
 
     return data
+
+
+def load_and_validate_packet(path: Path, expected_scope, expected_digest=None):
+    """Load and validate a preserved dispatch packet from disk."""
+    text = read_packet_file(path)
+    try:
+        data = json.loads(
+            text,
+            object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_reject_constant,
+        )
+    except PacketError:
+        raise
+    except (ValueError, RecursionError) as error:
+        raise PacketError("invalid_packet", "malformed JSON") from error
+    return validate_packet_data(data, expected_scope, expected_digest=expected_digest)

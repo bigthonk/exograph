@@ -3,10 +3,13 @@
 An effective date alone cannot show what a worker knew when an action was dispatched.
 In the [time axes evaluation](../../eval/time_axes/README.md), Harbor set a €50 refund
 limit on 2 February 2026, raised it to €80 from 16 February on a 13 February call, and
-wrote that correction down on 10 March. Querying `as_of: 2026-02-20` today returns €80,
-which can make a justified €50 dispatch look negligent.
+wrote that correction down on 10 March. Question `known-feb-20` in `eval/time_axes/case.json`
+documents this gap: querying `as_of: 2026-02-20` today returns €80 (making a justified
+€50 dispatch look negligent), and no server tool answers write-time history.
 
-This standalone command compares two things for the **same effective day**:
+This standalone command addresses that gap for preserved dispatch captures without altering
+the frozen v2 server contract or `eval/time_axes`. It compares two things for the
+**same effective day**:
 
 1. A **preserved read packet** captured from Exograph at dispatch (`capture`), bound by
    its independently retained `sha256:` digest, and
@@ -15,6 +18,9 @@ This standalone command compares two things for the **same effective day**:
 Unlike [`examples/recorded-history`](../recorded-history/README.md), it **never infers**
 what an actor read from `written` or observation timestamps. When a capture is missing,
 unbound, mismatched or incomplete, historical dispatch evidence stays `unknown`.
+`known-feb-20` itself remains `unsupported` by raw server tools (as `eval/time_axes/run.py`
+verifies); this command adds the preserved-packet workflow for comparing dispatch evidence
+against later backdated corrections.
 
 ## Try it offline on Harbor
 
@@ -124,13 +130,13 @@ Common `unknown` reasons:
 | `missing_packet` | No `--packet` was given or the file does not exist. Historical dispatch evidence is unknown; timestamps are never used as a fallback. |
 | `unbound_packet` | A `--packet` was supplied without `--expected-digest`. Without an independently retained digest, two same-scope captures from different times cannot be told apart. |
 | `mismatched_packet` | The packet's `vault`, `note`, `effective` day, `query` or `--expected-digest` does not match this review. No packet content is displayed. |
-| `invalid_packet` | The packet failed JSON, duplicate-key, regular-file / final-component `O_NOFOLLOW`, 2 MiB size, digest, Contract v2 shape, vault-scope, unused-response or internal-consistency checks. |
+| `invalid_packet` | The packet failed JSON, duplicate-key, nesting-depth, regular-file / final-component `O_NOFOLLOW`, 2 MiB size, digest, Contract v2 shape, vault-scope, unused-response, cross-response metadata consistency or search-vs-note consistency checks. |
 | `incomplete_packet` | The packet lacked a required response or contained a `cut`, `skipped`, `unindexed`, `partial` or error response. |
-| `not_found` | The vault or note is absent or outside the current caller's access boundary. Denied access and absent notes produce identical output and withhold all packet content. |
+| `not_found` | The vault or note is absent or outside the current caller's Exograph access boundary. Authorization denial and absent notes produce identical output and withhold all packet content. |
 | `restricted_or_unavailable` | An observation line evidenced in the dispatch packet is no longer present verbatim in a note readable by the current caller; dispatch content is withheld rather than displaying newly restricted or redacted text. |
 | `undated` | A matching observation lacks an effective range / observation date (such as Harbor's `box supplier` on `2026-02-20`), so applicability on `--effective` is unknown rather than negative. |
 | `unconfirmed`, `unconfirmed_replacement`, `indirect`, `leads_only` | The record has only unconfirmed inferences, indirect links or partial leads, not a settled decision. |
-| `incomplete`, `server_unavailable` | The live scoped read could not be completed or the local server could not start. |
+| `incomplete`, `server_unavailable` | The live scoped read could not be completed (for example due to local OS filesystem permission errors, symlinks inside the root, skipped files or truncated replies) or the local server could not start. All packet content is withheld. |
 
 `capture` exits `0` on a complete capture, `1` on an unavailable, oversized (> 2 MiB
 serialized) or incomplete capture (writing nothing), and `2` on invalid CLI arguments or
@@ -140,16 +146,18 @@ invalid CLI arguments.
 
 ## Access boundaries and limitations
 
-- **Current access always wins.** `compare` checks the reviewer's current access to
-  `--vault` and `--note` on the current root before inspecting the packet. If the vault or
-  note is unreadable or absent, both sides return `not_found` with no packet content
-  displayed. If an individual observation line from the packet is no longer present
-  verbatim in the reviewer's current readable notes (for example after redaction or
-  deletion), `dispatch` returns `restricted_or_unavailable` without displaying that text.
-  If a cited source file was removed or modified since dispatch, its `file` metadata is
-  withheld (`resolved: false`, `current_status: "unavailable"` or `"changed"`) and
-  `incomplete_evidence` is flagged; a historical citation never silently adopts a newer
-  source file's checksum.
+- **Current access always wins.** `compare` checks the reviewer's current Exograph
+  authorization for `--vault` and `--note` on the current root before inspecting the
+  packet. If the vault or note is outside the caller's authorized scope or absent, both
+  sides return `not_found` with no packet content displayed. Local OS filesystem read
+  failures (such as `PermissionError` on a file inside the root) return `incomplete` and
+  likewise withhold all packet content. If an individual observation line from the packet
+  is no longer present verbatim in the reviewer's current readable notes (for example
+  after redaction or deletion), `dispatch` returns `restricted_or_unavailable` without
+  displaying that text. If a cited source file was removed or modified since dispatch, its
+  `file` metadata is withheld (`resolved: false`, `current_status: "unavailable"` or
+  `"changed"`) and `incomplete_evidence` is flagged; a historical citation never silently
+  adopts a newer source file's checksum.
 - **What a packet proves and does not prove.** A preserved read packet records what
   Exograph's read tools served in that scoped read. It cannot prove that a human or agent
   actually noticed, understood or acted on those lines, or rule out information read
@@ -172,4 +180,5 @@ invalid CLI arguments.
   serialized dispatch packet is capped at 2 MiB on both `capture` and `compare`.
   Packet reads and writes enforce `O_NOFOLLOW` on the final pathname component (parent
   directories are trusted by the caller, except that `--out` must never resolve inside
-  `--root`, even through a directory symlink).
+  `--root`, verified by both lexical containment and ancestor `(st_dev, st_ino)` identity
+  to catch symlinks, case-insensitive aliases and bind mounts).
