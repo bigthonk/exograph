@@ -6,7 +6,7 @@
 --
 -- Normative. This file is part of the contract described in docs/CONTRACT.md
 -- (section 2.2) and is frozen with it: changing it needs a decision note in
--- docs/decisions/. The binary and the tests execute this file as it is.
+-- docs/decisions/. The original binary and its tests execute this file as it is.
 --
 -- [name] is the module that fills a table. `state` marks a column outside the
 -- rebuild-equality rule. A RESERVED table has its shape fixed for a later

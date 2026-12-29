@@ -159,9 +159,11 @@ As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
   [`scenario/beats.json`](scenario/beats.json) holds each beat's calls and assertions.
 - `demo/tour --check` runs 169 checks: the beats' facts, and every response field the
   tour reads, against `docs/CONTRACT.md` and `docs/contract/tools-v2.json`.
-- `python3 demo/viz/check.py` runs the visualization's 74 checks on a copy of the root.
-- CI runs `demo/setup`, `demo/tour --check` and `demo/viz/check.py` on every pull request
-  (the `demo` job in `.github/workflows/ci.yml`).
+- `python3 demo/viz/check.py` runs 78 checks with Chrome, including the
+  `--fresh` safeguards for both indexer leases.
+- The `demo` job in [full CI](../.github/workflows/ci.yml) passes the frozen
+  binary explicitly to setup, tour and the visualization check. Use the
+  commands above to exercise the portable build.
 - The GIF is rendered from [`tour.tape`](tour.tape) by `demo/media/render` (needs vhs),
   which refuses to render if a check fails.
 

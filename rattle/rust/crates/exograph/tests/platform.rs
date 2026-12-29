@@ -100,6 +100,73 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// Exercise both layouts on every Cargo run. packaging/test_install.py does the
+/// round trip with real databases and the checksum-pinned original release.
+#[test]
+fn portable_index_coexists_with_the_original() {
+    use std::fs;
+
+    fn no_sqlite(dir: &Path) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                no_sqlite(&path);
+            } else {
+                let name = entry.file_name();
+                assert!(!name.to_string_lossy().contains(".sqlite"), "{path:?}");
+                assert!(
+                    !fs::read(&path).unwrap().starts_with(b"SQLite format 3\0"),
+                    "{path:?}"
+                );
+            }
+        }
+    }
+
+    let sandbox = Sandbox::new("index");
+    let run = |args: &[&str]| {
+        let out = sandbox.run(args);
+        assert!(out.status.success(), "{out:?}");
+        text(&out.stdout)
+    };
+    run(&["init", "--root", "r", "--no-clients", "--name", "alice"]);
+    let index = sandbox.path("r/index");
+    if index.exists() {
+        no_sqlite(&index);
+    }
+    let sync = ["sync", "--root", "r", "--no-fetch"];
+    run(&sync);
+    no_sqlite(&index);
+    for file in ["vault/index", "vault/stamp"] {
+        let path = index.join("rattle-v1").join(file);
+        assert!(!fs::read(&path).unwrap().is_empty(), "{path:?}");
+    }
+
+    let legacy = [
+        "catalog-v1.sqlite",
+        "events-v1.sqlite",
+        "shards/example.test/code-v1.sqlite",
+    ];
+    fs::create_dir_all(index.join("shards/example.test")).unwrap();
+    for file in legacy {
+        fs::write(index.join(file), file).unwrap();
+    }
+    let call =
+        |tool: &str, args: &str| run(&["call", "--root", "r", "--as", "person:alice", tool, args]);
+    call(
+        "note_append",
+        r#"{"note":"harbour.md","title":"Harbour","observations":[{
+            "category":"fact","text":"The crane is teal.",
+            "provenance":"stated","unsourced":"Alice said so"
+        }]}"#,
+    );
+    run(&sync);
+    assert!(call("read", r#"{"note":"harbour.md"}"#).contains("The crane is teal."));
+    for file in legacy {
+        assert_eq!(fs::read_to_string(index.join(file)).unwrap(), file);
+    }
+}
+
 /// The `Clients:` line of `init`'s report for the client called `label`.
 fn client_line(report: &str, label: &str) -> String {
     let start = format!("  {label:<15} ");

@@ -21,6 +21,7 @@ import math
 import os
 import queue
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -754,6 +755,7 @@ def big_union(n_notes):
 def setup_checks(tmp, binary):
     """Exercise --fresh only on a disposable demo, with each server's lease."""
     setup = shutil.copy(os.path.join(REPO, "demo", "setup"), tmp)
+    in_use = runpy.run_path(setup)["in_use"]
     root = os.path.join(tmp, ".root")
     for lease in ("index/lease.lock", "index/rattle-v1/sync.lock"):
         path = os.path.join(root, lease)
@@ -764,6 +766,7 @@ def setup_checks(tmp, binary):
                                  capture_output=True, text=True)
             check("setup: --fresh respects " + lease,
                   run.returncode == 2 and lease in run.stderr and os.path.isfile(path), run.stderr)
+        check("setup: a released " + lease + " allows reseeding", in_use(root) is None)
 
 
 # ------------------------------------------------------------------------- main

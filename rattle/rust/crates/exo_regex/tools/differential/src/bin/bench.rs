@@ -1,7 +1,8 @@
 use std::time::Instant;
 fn main() {
     let src = include_str!("../../../../../exo_search/src/hits.rs");
-    let text = src.repeat(30);
+    // Give the positive patterns examples even when the source changes.
+    let text = format!("{src}\nlet price = self.regex; // xyz alice@example.test\nfn price_in_cents() {{}}\n").repeat(30);
     println!("text {} KiB, {} lines", text.len() / 1024, text.lines().count());
     for p in ["price", r"fn\s+\w+\(", r"(?i)regex", "zzzzqq", r"\bself\b", r"^\s+let", "[a-z]+_[a-z]+_[a-z]+", r"\w+@\w+", ".*x.*y.*z"] {
         for ci in [false, true] {
@@ -13,6 +14,9 @@ fn main() {
             let s = Instant::now(); let c = o.find_iter(&text).count(); let tc = s.elapsed();
             let s = Instant::now(); let d = t.find_iter(&text).count(); let td = s.elapsed();
             assert_eq!(a, b); assert_eq!(c, d);
+            if p != "zzzzqq" {
+                assert!(a > 0 && c > 0, "no example for {p}");
+            }
             println!("{p:24} ci={ci:5} lines: regex {ta:>10.2?} exo {tb:>10.2?} | whole: regex {td:>10.2?} exo {tc:>10.2?} ({c} matches)");
         }
     }

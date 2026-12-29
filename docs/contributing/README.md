@@ -40,7 +40,7 @@ With an empty cache, **stay online for setup**. Rustup installs the
 cargo fetch --locked --manifest-path rattle/rust/Cargo.toml
 ```
 
-Now you can work offline. Use the portable release workspace for this demo.
+Now you can run this demo offline. Use the portable release workspace.
 The published 0.1.0 binary predates the command. If you configured a
 different Cargo target or output directory, use the executable path from
 Cargo's `Running` line for `--binary` below.
@@ -71,6 +71,7 @@ You can skip it for this exercise.
 ## Choose checks for your change
 
 Run the [checks for both Cargo workspaces](../../CONTRIBUTING.md#the-gates-every-change-passes).
+Go back online to fetch the root dependencies with `cargo fetch --locked`.
 Full CI checks the frozen root package and the portable release separately.
 Use the relevant focused checks below as well.
 

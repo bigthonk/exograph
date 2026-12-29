@@ -67,7 +67,9 @@ compare the normal dependency graphs, including non-default features.
 cargo tree --locked --all-features --target all -i libsqlite3-sys
 for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin
 do
-  cargo tree --manifest-path rattle/rust/Cargo.toml --locked --target "$target" --all-features -p exograph -e normal
+  tree=$(cargo tree --manifest-path rattle/rust/Cargo.toml --locked --target "$target" --all-features -p exograph -e normal) || exit 1
+  printf '%s\n' "$tree"
+  if printf '%s\n' "$tree" | grep -i sqlite; then exit 1; fi
 done
 ```
 
@@ -82,7 +84,8 @@ packaging/checksums.sh "$name" "$dist"
 python3 packaging/test_install.py --release "$dist" --name "$name"
 ```
 
-The test uses disposable homes. It checks the [portable index](ARCHITECTURE.md#portable-release)
+The test downloads the pinned v0.1.0 archive unless given `--original DIR`
+with a local copy. It uses disposable homes and checks the [portable index](ARCHITECTURE.md#portable-release)
 and absence of SQLite on a clean installation, then checks note and code
 search on upgrade, unchanged legacy databases, configuration and note, and
 a return to the original binary.

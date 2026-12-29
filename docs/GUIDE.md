@@ -297,8 +297,7 @@ export PATH="$PWD/rattle/rust/target/release:$PATH"
 ```
 
 `demo/` and `eval/` also need Python 3.9 or later, and the optional check of the
-visualization uses Chrome. Built and run on macOS (arm64) and on Linux (arm64, glibc and
-musl, in containers); CI runs on `ubuntu-latest`. The demo scripts need a Unix shell.
+visualization uses Chrome. The demo scripts need a Unix shell.
 
 **1. Make a root,** a directory for the config, vaults, mirrors and index. Run
 `mkdir myroot` and put this in `myroot/exograph.toml`:
@@ -328,8 +327,8 @@ instead (`gh auth login`, say), so it keeps the token in its own store. Do not p
 password in a repository URL: git's command line would show it. The variables that do
 reach git are listed in `docs/ASSUMPTIONS.md`, "Git runs with a cleared environment".
 
-**2. Index it.** The first sync clones memchr and indexes it: 14 s on 2026-12-11 on an
-Apple M4 Max, 52 s on an earlier day. It prints nothing until it is done.
+**2. Index it.** The first sync clones memchr and indexes it. The original Rust
+implementation took 14 s on 2026-12-11 on an Apple M4 Max, 52 s on an earlier day.
 
 ```sh
 exograph sync --root myroot
