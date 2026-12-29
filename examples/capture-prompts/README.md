@@ -17,7 +17,7 @@ Save this direct user decision?
   The Juniper rollback rehearsal is on Tuesday
   Role: direct user choice (records a human decision)
   Attribution: chosen by person:alice; recorded by person:alice > agent:codex
-  Destination: person/alice / decisions/juniper/rollback-rehearsal.md
+  Destination: person/alice / decisions/juniper/rollback-rehearsal.md (new note)
   Category: decision
   Source: unsourced (the user, during this task)
   Uncertainty: stated
@@ -26,14 +26,18 @@ Type save 1-b73a to confirm this is your decision, edit, dismiss [default], or a
 
 ### Assistant proposal (not a decision)
 
+Assistant proposals cite a verified source note under `sources/` in the same
+private vault (never `unsourced` / `owner fiat`, which the v2 contract reserves
+for rules and decisions stated directly by the owner).
+
 ```text
 Save this assistant proposal (NOT a decision)?
   The Juniper rollback rehearsal is on Tuesday
   Role: assistant proposal (records an unapproved suggestion; not a human decision)
   Attribution: proposed by agent:codex; recorded by person:alice > agent:codex (not chosen by person:alice)
-  Destination: person/alice / decisions/juniper/rollback-rehearsal.md
+  Destination: person/alice / decisions/juniper/rollback-rehearsal.md (new note)
   Category: proposal
-  Source: unsourced (assistant proposal, not adopted by the user)
+  Source: sources/juniper-handoff.md @m1 (sha256:11a5cf870f1b): m1 agent:codex: Proposed scheduling the Juniper rollback rehearsal on Tuesday.
   Uncertainty: hunch
 Type propose 1-4f92 to confirm saving this assistant proposal (not a decision), edit, dismiss [default], or annoying:
 ```
@@ -43,10 +47,10 @@ Type propose 1-4f92 to confirm saving this assistant proposal (not a decision), 
 ```text
 Adopt this assistant proposal as your decision?
   The Juniper rollback rehearsal is on Tuesday
-  Role: explicit adoption (records a human decision; preserves original proposal #^e3f7653fa1ab as a proposal)
-  Original proposal: proposed by agent:codex (hunch) at person/alice / decisions/juniper/rollback-rehearsal.md line 12 #^e3f7653fa1ab
+  Role: explicit adoption (records a human decision; preserves original proposal #^703ddb20e46d as a proposal)
+  Original proposal: proposed by agent:codex (hunch, src:[[Juniper handoff]] @m1) at person/alice / decisions/juniper/rollback-rehearsal.md line 12 #^703ddb20e46d
   Attribution: adopted by person:alice; recorded by person:alice > agent:codex
-  Destination: person/alice / decisions/juniper/rollback-rehearsal.md
+  Destination: person/alice / decisions/juniper/rollback-rehearsal.md (revision sha256:a64383d405f3)
   Category: decision
   Source: unsourced (user adopted assistant proposal, during review)
   Uncertainty: stated
@@ -71,30 +75,32 @@ python3 examples/capture-prompts/capture_test.py -v
 
 The first invocation is off. `--mode direct` (default), `--mode proposal` and
 `--mode adopt` run interactive handoff prompts on a disposable root. In
-`--mode adopt`, the script first seeds one synthetic assistant proposal inside
-that disposable root so there is a recorded proposal to review; that fixture
-setup is announced before the prompt and excluded from the printed prompt
-counters (`shown`, `accepted`, `annoying`, `dismissed`, `saved`).
-`--replay` runs the non-interactive verification suite in fresh disposable
-memories and reads back recorded roles and decision counts for direct
-selection, “I saw this”, explicit adoption, edits after preview, access
-boundaries and missing-note checks.
+`--mode proposal` and `--mode adopt`, the script seeds a synthetic handoff
+source note (`sources/juniper-handoff.md`) inside that disposable root; in
+`--mode adopt`, it also seeds one synthetic assistant proposal so there is a
+recorded proposal to review. That fixture setup is announced before the prompt
+and excluded from the printed prompt counters (`shown`, `accepted`, `annoying`,
+`dismissed`, `saved`). `--replay` runs the non-interactive verification suite
+in fresh disposable memories and reads back recorded roles and decision counts
+for direct selection, “I saw this”, explicit adoption, edits after preview,
+access boundaries and missing-note checks.
 
 Try `edit`, type a new sentence, then type the fresh confirmation code shown on
-the revised preview. Each preview has a fresh code bound to the displayed role,
-text, destination and note revision so a pasted second line saying `save`, an
-earlier code, or a reply such as `I saw this`, `ok`, `noted`, `thanks` or `yes`
-cannot approve a write or adopt a proposal. Editing a proposal keeps it a
-proposal (`propose`). Editing during an adoption preview cancels adoption of
-the original proposal and switches to a separate direct-choice preview (`save`)
-requiring fresh confirmation. Only the exact current code authorizes a write.
-Pressing Enter, losing input or typing anything unrecognized cancels. A pipe
-cannot approve an interactive prompt.
+the revised preview. Each preview has a fresh code bound to the pinned memory
+root and executable, displayed attribution chain, role, text, destination,
+cited source or original proposal attribution, and displayed note revision, so
+a pasted second line saying `save`, an earlier code, or a reply such as
+`I saw this`, `ok`, `noted`, `thanks` or `yes` cannot approve a write or adopt
+a proposal. Editing a proposal keeps it a proposal (`propose`). Editing during
+an adoption preview cancels adoption of the original proposal and switches to a
+separate direct-choice preview (`save`) requiring fresh confirmation. Only the
+exact current code authorizes a write. Pressing Enter, losing input or typing
+anything unrecognized cancels. A pipe cannot approve an interactive prompt.
 
 Each run starts fresh and deletes its temporary root on exit. The tests keep
-their temporary root across sessions to check repeats and index rebuilds.
-Nothing installs a hook, registers a client, reads a conversation file or sends
-telemetry.
+their temporary root across sessions to check repeats and `<root>/index`
+rebuilds. Nothing installs a hook, registers a client, reads a conversation
+file or sends telemetry.
 
 ## Opt in for one project in a client
 
@@ -110,8 +116,8 @@ identity to your trial before opting in.
 > At the final handoff of a Juniper rollback rehearsal task, offer once
 > to capture either:
 > 1. a **direct user decision** if I chose the option myself,
-> 2. an **assistant proposal** if you suggested the option and I have not
->    adopted it, or
+> 2. an **assistant proposal** if you suggested the option in a verified
+>    source note under `sources/` and I have not adopted it, or
 > 3. an **explicit adoption** of an already recorded assistant proposal
 >    in this note.
 >
@@ -125,25 +131,29 @@ identity to your trial before opting in.
 > `status.server.write_vaults`, then `read` the note first. If `read`
 > returns `not_found` for that verified accessible vault, skip `links`
 > and treat the note as missing (proceeding to preview a new note for a
-> direct decision or assistant proposal, or stopping for an adoption
-> because no proposal exists yet). If the note exists, inspect its
-> relation links too; if a decision, a future-effective line, or any
-> unrecognized line already exists, point me to the note and stop. On
-> any other failure, inaccessible vault or truncated reply, stop and
-> treat the state as unavailable rather than absent.
+> direct decision or sourced assistant proposal, or stopping for an
+> adoption because no proposal exists yet). If the note exists, verify
+> the complete note and inspect its relation links too; if a decision,
+> a future-effective line, or any unrecognized line already exists,
+> point me to the note and stop. On any other failure, inaccessible
+> vault or truncated reply, stop and treat the state as unavailable
+> rather than absent.
 >
 > Before asking for confirmation, show the exact sentence, role and
 > intended meaning (whether it counts as a decision), attribution (who
-> proposed vs who decided and who records it), destination vault and
-> note, category, source marker and uncertainty:
+> proposed vs who decided and who records it), destination vault, note
+> and revision, category, evidence and uncertainty:
 > - Direct user decision: category `decision`, provenance `stated`,
 >   unsourced `the user, during this task`.
 > - Assistant proposal: category `proposal`, provenance `hunch`,
->   unsourced `assistant proposal, not adopted by the user`.
+>   `sources` citing a verified `sources/` note and message (`@m<n>`) in
+>   `person/alice` (never `unsourced` / `owner fiat`). If no such source
+>   exists, stop and say what is missing.
 > - Explicit adoption: category `decision`, provenance `stated`,
 >   unsourced `user adopted assistant proposal, during review`, with
 >   `[[juniper rollback-rehearsal#^<proposal-line-id>]]` appended to the
->   exact proposal text and `expected_checksum` pinned to the read note.
+>   exact proposal text and `expected_checksum` pinned to the displayed
+>   note revision.
 >
 > Offer the role-specific confirmation code (`save`, `propose`, or
 > `adopt`), `edit`, `dismiss`, or `annoying`. Wait for me. Never treat
@@ -153,14 +163,15 @@ identity to your trial before opting in.
 > keeps it a proposal; editing during adoption cancels adoption of the
 > original proposal and requires a fresh direct-choice confirmation.
 >
-> Check identity and destination state again, search only the private
-> vault for duplicates, and request approval for one `note_append`
-> (create-only with `title` for a new note, or `expected_checksum` when
-> appending alongside existing proposal lines). Never edit or supersede
-> the original proposal when adopting it, and never retry a write
-> automatically. Read back the written line, confirm the original
-> proposal stayed intact and linked on adoption, and report the vault,
-> note, line and role. Keep no record of rejected text or replies.
+> Check identity, root and destination state again, search only the
+> private vault for current duplicates, and request approval for one
+> `note_append` (create-only with `title` for a new note, or
+> `expected_checksum` when appending alongside existing proposal lines).
+> Never edit or supersede the original proposal when adopting it, and
+> never retry a write automatically. Read back the written line, confirm
+> it is current and that the original proposal stayed intact and linked
+> on adoption, and report the vault, note, line and role. Keep no record
+> of rejected text or replies.
 
 The instructions are a manual example. They have not been tested with a
 live assistant. They cannot enforce consent or change a client's own
@@ -170,13 +181,15 @@ capture. Neither is needed here.
 ## How roles, access boundaries and missing data read back
 
 `inspect_topic` reads a topic note and its relation links through a fresh
-verified session and returns one of three statuses:
+verified session, checks the note's SHA-256 checksum, line spans, observation
+completeness, contract shapes and full currency (`valid.from` and `valid.to`),
+and returns one of three statuses:
 
 | Status | Meaning | Decision count |
 | --- | --- | --- |
-| `recorded` | Caller has read access; note and relation links were read in full. | Exact integer (`direct_choices + adopted_proposals`). Unadopted proposals count as `0` decisions. |
+| `recorded` | Caller has read access; note and relation links were read in full and verified. | Exact integer (`direct_choices + adopted_proposals` over current lines). Unadopted proposals and future-effective lines count as `0` current decisions. |
 | `missing` | Caller has read access (`vault` is in `status.server.vaults`); note does not exist. | `0` (nothing recorded yet; distinct from a recorded proposal or rejection). |
-| `unavailable` | Vault is not readable by this caller, or identity, `read`, `links` or frontmatter verification failed or was truncated. | `null` / `None` (never reported as `0`). |
+| `unavailable` | Vault is not readable by this caller, or identity, `read`, `links`, checksum, observation coverage or frontmatter verification failed or was truncated. | `null` / `None` (never reported as `0`). |
 
 Every write verifies that the caller chain begins with `person:<name>` and
 restricts capture to that caller's own private vault (`person/<name>`). A
@@ -188,15 +201,15 @@ cross-vault `read` calls with `not_found` to hide existence.
 
 [Capture-1](eval/question.md) uses the [Juniper rehearsal](../memory-workflow/script.json)
 from #389. [Capture-2](eval/capture-2.md) extends it for #1333 and #1264 to
-verify that direct user choices, assistant proposals and explicit subsequent
-adoptions remain distinct before confirmation and on read-back, including after
-deleting and rebuilding the index.
+verify that direct user choices, sourced assistant proposals and explicit
+subsequent adoptions remain distinct before confirmation and on read-back,
+including after deleting `<root>/index` and rebuilding with `exograph sync`.
 
 The project and topic determine one private note path independent of wording.
 New notes use a [create-only request](../../docs/contract/tools-v2.json) with
 `title` and no checksum; appends alongside existing proposal lines pin
-`expected_checksum` to the exact revision shown in the preview so concurrent
-edits are refused.
+`expected_checksum` to the exact note revision displayed in the preview so
+concurrent edits are refused.
 
 The example uses the [workflow client](../memory-workflow/replay.py)
 and follows the [composer](../../ui/src/compose/) review pattern from
@@ -215,21 +228,23 @@ assistant proposal increments `saved` by 1 while decision count stays 0).
 
 ## Limitations
 
-- **Frozen `unsourced` wire format.** Exograph's v2 `note_append` contract
-  requires either a `sources/` note, a `code://` anchor, or `unsourced`, and
-  renders every `unsourced` marker with the literal prefix
-  `(unsourced - owner fiat, <where>)`. Readers must inspect `category`,
-  `provenance`, `author`, `unsourced` and resolved relation links rather than
-  treating the literal `owner fiat` text alone as a human decision.
+- **Source requirement for assistant proposals.** Under Exograph's frozen v2
+  contract (`docs/contract/tools-v2.json`), `unsourced` (`owner fiat`) is
+  reserved for rules and decisions stated directly by the owner. Assistant
+  proposals therefore require a verified source note under `sources/` in the
+  same private vault (`src:[[...]] @m<n>`). If no source note exists, the
+  example stops rather than mislabeling an assistant suggestion as owner fiat.
 - **No cryptographic human authentication.** Local Exograph trusts `--as` and
   `--for` launch flags and terminal input. The script verifies the server's
-  reported chain and binds confirmation to the displayed preview, but cannot
-  prove who typed at the terminal or verify live model behavior.
+  reported chain, pins the resolved executable and root with `replay.binding`,
+  and binds confirmation to the displayed preview, but cannot prove who typed
+  at the terminal or verify live model behavior.
 - **Same-vault pointers.** Exograph resolves `[[Title#^<line-id>]]` pointers
-  only within one vault (`docs/CONTRACT.md` section 4.4), so proposals and
-  their adoptions live in the same private topic note.
+  only within one vault (`docs/CONTRACT.md` section 4.4), so proposals, their
+  cited sources and their adoptions live in the same private vault.
 - **Scope.** The prototype handles private single-sentence entries without wiki
-  links in the sentence body. Renames, paraphrases across different topic keys,
-  shared-vault approvals and notes too large to read within the page budget are
-  outside this flow. A failed read-back verification can leave an unverified
-  write, so the example never retries automatically.
+  links or `@effective` tokens in the sentence body. Renames, paraphrases
+  across different topic keys, shared-vault approvals and notes too large to
+  read within the page budget are outside this flow. A failed read-back
+  verification can leave an unverified write, so the example never retries
+  automatically.
