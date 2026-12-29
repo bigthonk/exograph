@@ -30,11 +30,11 @@ export interface Kept {
   kind: Unfinished['kind'];
   /** The answer it cited then. */
   answer: Reference;
-  /** The endorsements of that answer that held then. None for an answer stated itself. */
+  /** The endorsements of that answer that held then, if any. */
   approvals: readonly Reference[];
   /**
-   * `dismissed` is the person's own choice: it is given back as it is and never judged,
-   * and so is any other record of the same question and answer.
+   * `dismissed` is the person's own choice: it is never judged, and it covers every
+   * record of the same question and answer.
    */
   disposition: 'deferred' | 'dismissed';
 }
@@ -55,12 +55,14 @@ export type Reason =
   /** answered, replaced: how the line that holds is approved. */
   | 'stated'
   | 'endorsed'
-  /** unresolved: the reading shows that no approved answer holds. */
+  /** unresolved: the reading shows that no one approved answer holds. */
   | 'unapproved-replacement'
+  | 'replacement-approval-withdrawn'
   | 'competing-replacements'
   | 'ended'
   | 'approval-withdrawn'
   | 'no-approval'
+  | 'not-an-answer'
   /** inaccessible: what could not be read or checked. Missing data, and no finding. */
   | 'question'
   | 'answer'
@@ -83,8 +85,14 @@ export interface Approval extends Passage {
   by: Passage[];
 }
 
+/** One question and answer as the reading has them. Only lines that were read are in it. */
 export interface Refreshed {
-  kept: Kept;
+  /**
+   * The places in `kept` of the records it is for: every record of the question and
+   * answer. Nothing else of a record comes back, so no id of a line that was not read does.
+   */
+  records: number[];
+  kind: Kept['kind'];
   status: Status;
   reason: Reason;
   asOf: string;
@@ -93,13 +101,18 @@ export interface Refreshed {
   original?: Passage;
   /** Left out when the cited answer cannot be read. */
   answer?: Trail;
-  /** The lines on record that replaced the answer, each before the lines that replaced it. */
+  /** The lines on record that replaced the answer, each after every line it replaces. */
   replacements: Trail[];
   /** Endorsements of the answer, and of the one line that holds in its place. */
   approvals: Approval[];
 }
 
-export const keptKey = ({ original, answer }: Kept) => `${refKey(original)} ${refKey(answer)}`;
+/** Lines that ask, propose, want, object or agree. None of them settles a question. */
+const NO_ANSWER = new Set(['question', 'proposal', 'goal', 'contradiction', 'endorsed']);
+
+const keptKey = ({ original, answer }: Kept) => `${refKey(original)} ${refKey(answer)}`;
+
+const pick = ({ vault, note, line }: Reference): Reference => ({ vault, note, line });
 
 interface Reading {
   entries: Map<string, Entry>;
@@ -131,7 +144,7 @@ function readingOf({ project, asOf, recorded = asOf }: Omit<RefreshInput, 'kept'
 }
 
 interface Judged {
-  /** Endorsements that hold, and ones that ended or were replaced. */
+  /** A person's endorsements that hold, and ones that ended or were replaced. */
   found: Approval[];
   /** An endorsement that may hold could not be judged. */
   unknown: boolean;
@@ -155,29 +168,34 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
   for (const entry of entries.values()) {
     const { line, ref } = entry;
     const aimed = line.pointers.map(aims);
-    if (!aimed.includes('yes')) {
-      unknown ||= aimed.includes('unsure');
+    if (!aimed.includes('yes') && !aimed.includes('unsure')) continue;
+    const when = timing(line, recorded, 'replacement', asOf);
+    const whole = !line.cut && !line.author.cut;
+    // What is surely no approval on the day, whatever else is not known of it: a line that
+    // starts or was written down later, one that is not a person's stated line, and one
+    // without a day of its own, which confirms nothing.
+    const never =
+      when === 'future' ||
+      (whole && (line.provenance !== 'stated' || line.author.kind !== 'human' || !line.valid));
+    if (never) {
+      judged.add(refKey(ref));
       continue;
     }
-    const when = timing(line, recorded, 'replacement', asOf);
-    if (when === 'unknown' || line.author.cut) {
+    if (!aimed.includes('yes') || when !== 'visible' || !whole) {
       unknown = true;
       continue;
     }
-    judged.add(refKey(ref));
-    // Only a person's stated line approves. One without a day of its own confirms nothing,
-    // and one that starts or is written down later does not hold yet.
-    if (when !== 'visible' || !line.valid) continue;
-    if (line.provenance !== 'stated' || line.author.kind !== 'human') continue;
     const fate = fateOf(entries, entry, asOf, recorded);
     const shown = { ...passage(ref, entry), of: target.ref };
     if (fate.by.length || fate.ended) {
       found.push({ ...shown, state: 'withdrawn', by: fate.by.map((one) => passage(one.ref, one)) });
     } else if (fate.unchecked) {
       unknown = true;
+      continue;
     } else {
       found.push({ ...shown, state: 'holds', by: [] });
     }
+    judged.add(refKey(ref));
   }
   // An endorsement that held then and is not among the lines read now is missing data.
   if (kept.some((ref) => !judged.has(refKey(ref)))) unknown = true;
@@ -185,9 +203,6 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
 }
 
 const holds = ({ found }: Judged) => found.some((one) => one.state === 'holds');
-
-/** Whether the line itself is an answer somebody stands behind. */
-const stated = ({ line }: Entry) => line.provenance === 'stated';
 
 interface Walk {
   /** Every line on record that replaced the start, or replaced one of those. */
@@ -201,17 +216,16 @@ interface Walk {
 
 function walk(reading: Reading, start: Entry): Walk {
   const { entries, asOf, recorded } = reading;
-  const replaced: Trail[] = [];
-  const standing: Entry[] = [];
+  const done: Array<{ entry: Entry; state: Trail['state'] }> = [];
   const seen = new Set<string>();
   let unchecked = false;
-  let first: Trail['state'] = 'holds';
   const visit = (entry: Entry) => {
     const key = refKey(entry.ref);
     if (seen.has(key)) return;
     seen.add(key);
     const fate = fateOf(entries, entry, asOf, recorded);
     unchecked ||= fate.unchecked;
+    for (const next of fate.by) visit(next);
     const state = fate.by.length
       ? 'replaced'
       : fate.ended
@@ -219,19 +233,29 @@ function walk(reading: Reading, start: Entry): Walk {
         : fate.unchecked
           ? 'unchecked'
           : 'holds';
-    if (entry === start) first = state;
-    else replaced.push({ ...passage(entry.ref, entry), state });
-    if (state === 'holds') standing.push(entry);
-    for (const next of fate.by) visit(next);
+    // After the lines that replace it. Turned round below, it comes before them all.
+    done.push({ entry, state });
   };
   visit(start);
-  return { replaced, standing, unchecked, start: first };
+  const [first, ...later] = done.reverse();
+  return {
+    replaced: later.map(({ entry, state }) => ({ ...passage(entry.ref, entry), state })),
+    standing: done.filter(({ state }) => state === 'holds').map(({ entry }) => entry),
+    unchecked,
+    start: first?.state ?? 'unchecked',
+  };
 }
 
-function refresh(reading: Reading, kept: Kept, dismissed: boolean): Refreshed {
+interface Group {
+  records: number[];
+  kept: Kept;
+}
+
+function refresh(reading: Reading, { records, kept }: Group): Refreshed {
   const { entries, asOf, recorded } = reading;
   const result = (status: Status, reason: Reason, more: Partial<Refreshed> = {}): Refreshed => ({
-    kept,
+    records,
+    kind: kept.kind,
     status,
     reason,
     asOf,
@@ -240,7 +264,7 @@ function refresh(reading: Reading, kept: Kept, dismissed: boolean): Refreshed {
     approvals: [],
     ...more,
   });
-  if (dismissed) return result('dismissed', 'dismissed');
+  if (kept.disposition === 'dismissed') return result('dismissed', 'dismissed');
 
   const readable = (ref: Reference) => {
     const entry = entries.get(refKey(ref));
@@ -249,15 +273,18 @@ function refresh(reading: Reading, kept: Kept, dismissed: boolean): Refreshed {
   };
   const source = readable(kept.original);
   if (!source) return result('inaccessible', 'question');
-  const original = passage(kept.original, source);
+  const original = passage(pick(kept.original), source);
   const cited = readable(kept.answer);
   if (!cited) return result('inaccessible', 'answer', { original });
 
   const { replaced, standing, unchecked, start } = walk(reading, cited);
-  const answer: Trail = { ...passage(kept.answer, cited), state: start };
+  const answer: Trail = { ...passage(pick(kept.answer), cited), state: start };
   const own = endorsements(reading, cited, kept.approvals);
   const shown = { original, answer, replacements: replaced, approvals: own.found };
-  if (unchecked) return result('inaccessible', 'replacement', shown);
+  // A line that replaces the question may answer it, too.
+  if (unchecked || fateOf(entries, source, asOf, recorded).unchecked) {
+    return result('inaccessible', 'replacement', shown);
+  }
   const [tip, ...others] = standing;
   if (!tip) return result('unresolved', 'ended', shown);
   if (others.length) return result('unresolved', 'competing-replacements', shown);
@@ -265,55 +292,100 @@ function refresh(reading: Reading, kept: Kept, dismissed: boolean): Refreshed {
   const judged = tip === cited ? own : endorsements(reading, tip, []);
   const approvals = tip === cited ? own.found : [...own.found, ...judged.found];
   const all = { ...shown, approvals };
-  const approved = stated(tip) ? 'stated' : holds(judged) ? 'endorsed' : undefined;
+  if (NO_ANSWER.has(tip.line.category)) return result('unresolved', 'not-an-answer', all);
+  const approved =
+    tip.line.provenance === 'stated' ? 'stated' : holds(judged) ? 'endorsed' : undefined;
   if (approved) return result(tip === cited ? 'answered' : 'replaced', approved, all);
   // No approval was found. That is a finding only when nothing was left unread.
   if (judged.unknown) return result('inaccessible', 'approval', all);
   if (reading.incomplete) return result('inaccessible', 'incomplete', all);
-  if (tip !== cited) return result('unresolved', 'unapproved-replacement', all);
-  return result('unresolved', judged.found.length ? 'approval-withdrawn' : 'no-approval', all);
+  const lost = judged.found.length > 0;
+  if (tip !== cited) {
+    return result(
+      'unresolved',
+      lost ? 'replacement-approval-withdrawn' : 'unapproved-replacement',
+      all,
+    );
+  }
+  return result('unresolved', lost ? 'approval-withdrawn' : 'no-approval', all);
 }
 
 const days = ({ asOf, recorded = asOf }: Pick<RefreshInput, 'asOf' | 'recorded'>) =>
   isDay(asOf) && isDay(recorded);
 
 /**
- * Each kept follow-up as this reading has it, in the order given. Nothing is stored or
- * written, and a dismissal is never opened again.
+ * Each kept question and answer as this reading has it, in the order first given. Records
+ * of the same two lines are read as one, with every endorsement any of them names.
+ * Nothing is stored or written, and a dismissal is never opened again.
  */
 export function refreshFollowups(input: RefreshInput): Refreshed[] {
   if (!days(input)) return [];
   const reading = readingOf(input);
-  const dismissed = new Set(
-    input.kept.filter((kept) => kept.disposition === 'dismissed').map(keptKey),
-  );
-  return input.kept.map((kept) => refresh(reading, kept, dismissed.has(keptKey(kept))));
+  const groups = new Map<string, Group>();
+  input.kept.forEach((one, index) => {
+    const key = keptKey(one);
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { records: [index], kept: one });
+      return;
+    }
+    const known = new Set(group.kept.approvals.map(refKey));
+    group.records.push(index);
+    group.kept = {
+      ...group.kept,
+      approvals: [
+        ...group.kept.approvals,
+        ...one.approvals.filter((ref) => known.size !== known.add(refKey(ref)).size),
+      ],
+      disposition: one.disposition === 'dismissed' ? 'dismissed' : group.kept.disposition,
+    };
+  });
+  return [...groups.values()].map((group) => refresh(reading, group));
 }
 
 /**
- * What to keep of a follow-up that is set aside or dismissed: one record for each answer
- * it shows as holding, with the endorsements of that answer that hold in this reading.
+ * The records to add for a follow-up, as ids. Set aside: one for each answer it shows as
+ * holding, with the endorsements of that answer that hold in this reading, and none when
+ * it shows no one answer (open, in conflict, or with a replacement to check). Dismissed:
+ * one for every line it shows, and one for every answer of its question among `earlier`,
+ * the records the host already holds. So the dismissal covers what was set aside before,
+ * whatever the follow-up shows of it now.
  */
 export function keepFollowup(
   input: Omit<RefreshInput, 'kept'>,
-  item: Pick<Followup, 'original' | 'kind' | 'evidence'>,
+  item: Pick<Followup, 'original' | 'kind' | 'evidence' | 'status'>,
   disposition: Kept['disposition'] = 'deferred',
+  earlier: readonly Kept[] = [],
 ): Kept[] {
   if (!days(input)) return [];
   const reading = readingOf(input);
-  const ref = ({ vault, note, line }: Reference): Reference => ({ vault, note, line });
-  return item.evidence.flatMap((answer): Kept[] => {
-    if (answer.role !== 'candidate' && answer.role !== 'resolution') return [];
+  const settled = item.status === 'candidate' || item.status === 'resolution';
+  const shown = new Set(item.evidence.map(refKey));
+  // What was set aside before for this question. It shows no role now, so only a
+  // dismissal takes it up.
+  const before = earlier
+    .filter(
+      (one) =>
+        one.disposition === 'deferred' &&
+        refKey(one.original) === refKey(item.original) &&
+        shown.size !== shown.add(refKey(one.answer)).size,
+    )
+    .map((one) => ({ ...one.answer, role: undefined }));
+  return [...item.evidence, ...before].flatMap((answer): Kept[] => {
     const entry = reading.entries.get(refKey(answer));
-    if (!entry) return [];
-    const approvals = endorsements(reading, entry, [])
-      .found.filter((one) => one.state === 'holds')
-      .map(ref);
+    const holding = answer.role === 'candidate' || answer.role === 'resolution';
+    const answers = entry !== undefined && !NO_ANSWER.has(entry.line.category);
+    if (disposition === 'deferred' && !(settled && holding && answers)) return [];
+    const approvals = entry
+      ? endorsements(reading, entry, [])
+          .found.filter((one) => one.state === 'holds')
+          .map(pick)
+      : [];
     return [
       {
-        original: ref(item.original),
+        original: pick(item.original),
         kind: item.kind,
-        answer: ref(answer),
+        answer: pick(answer),
         approvals,
         disposition,
       },

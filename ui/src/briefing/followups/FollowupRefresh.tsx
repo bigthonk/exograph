@@ -5,7 +5,6 @@ import { LineText } from '../../provenance';
 import { Source } from './Followups';
 import { isIncomplete, refKey, type Passage } from './model';
 import {
-  keptKey,
   refreshFollowups,
   type Approval,
   type Reason,
@@ -34,16 +33,28 @@ const LABEL: Record<Exclude<Status, 'dismissed'>, string> = {
   answered: 'Still answered',
 };
 
+/** Lines that replace it hold side by side. Each of them may well be approved. */
+const label = ({ status, reason }: Refreshed) =>
+  status === 'dismissed'
+    ? ''
+    : reason === 'competing-replacements'
+      ? 'Replacements compete'
+      : LABEL[status];
+
 const WHY: Record<Exclude<Reason, 'dismissed' | 'question' | 'stated' | 'endorsed'>, string> = {
   'unapproved-replacement':
-    'The cited answer was replaced by a line that is not stated and that no person has endorsed in this reading. An endorsement of the earlier line does not pass to it.',
+    'The cited answer was replaced by a line that is not stated, and this reading has no endorsement of that line by a person. An endorsement of the earlier line does not pass to it.',
+  'replacement-approval-withdrawn':
+    'The cited answer was replaced by a line that is not stated, and every endorsement of that line by a person has ended or was replaced.',
   'competing-replacements':
-    'More than one line replaces the cited answer, and none of them replaces the others.',
+    'More than one line replaces the cited answer and holds on this day, and none of them replaces the others. Whether each is approved was not weighed.',
+  'not-an-answer':
+    'The line that holds is a question, a proposal, a goal, an objection or an endorsement. None of these settles a question, whoever stated it.',
   ended: 'The cited answer no longer holds, and no line in this reading holds in its place.',
   'approval-withdrawn':
     'The cited answer still holds, but every endorsement of it has ended or was replaced.',
   'no-approval':
-    'The cited answer still holds, but it is not stated and no endorsement by a person holds for it on this day in this reading.',
+    'The cited answer still holds, but it is not stated and this reading has no endorsement of it by a person for this day.',
   answer:
     'The cited answer is not among the lines this reading has for that day: it was not read, was cut short, or is not on record or in force by then. That is no finding about the answer.',
   replacement:
@@ -81,7 +92,8 @@ function Line({ label, line, asOf }: { label: string; line: Passage; asOf: strin
 }
 
 function endorsement(item: Refreshed, approval: Approval): string {
-  const of = refKey(approval.of) === refKey(item.kept.answer) ? 'cited answer' : 'replacement';
+  const cited = item.answer !== undefined && refKey(approval.of) === refKey(item.answer);
+  const of = cited ? 'cited answer' : 'replacement';
   return approval.state === 'holds'
     ? `Endorsement of the ${of} · holds on this day`
     : `Endorsement of the ${of} · ended or replaced`;
@@ -103,7 +115,7 @@ function Card({
       className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-4 text-fg"
     >
       <p className="text-sm text-fg-muted">
-        {KIND[item.kept.kind]} · <strong className="text-fg">{LABEL[item.status]}</strong>
+        {KIND[item.kind]} · <strong className="text-fg">{label(item)}</strong>
       </p>
       <h3 id={heading}>
         <LineText text={original.words} />
@@ -131,7 +143,7 @@ function Card({
           />,
           ...approval.by.map((line) => (
             <Line
-              key={`${refKey(approval)} ${refKey(line)}`}
+              key={`${refKey(approval)} ${refKey(approval.of)} ${refKey(line)}`}
               label="Replaces that endorsement"
               line={line}
               asOf={asOf}
@@ -155,19 +167,20 @@ function Card({
 
 const ORDER: Status[] = ['unresolved', 'replaced', 'inaccessible', 'answered'];
 
+/** The two lines when both were read. Else the first place of its records, which no other has. */
+const cardKey = ({ original, answer, records }: Refreshed) =>
+  original && answer ? `${refKey(original)} ${refKey(answer)}` : `record ${String(records[0])}`;
+
 export function FollowupRefresh({ onReopen, onDismiss, ...input }: FollowupRefreshProps) {
   const [open, setOpen] = useState(false);
   const items = refreshFollowups(input);
   if (!items.length) return null;
   const { asOf, recorded = asOf } = input;
-  // One card for a question and its answer, whatever the host kept twice.
-  const keys = new Set<string>();
-  const once = items.filter((item) => keys.size !== keys.add(keptKey(item.kept)).size);
   const shown = ORDER.flatMap((status) =>
-    once.filter((item) => item.status === status && item.original),
+    items.filter((item) => item.status === status && item.original),
   );
-  const dismissed = once.filter((item) => item.status === 'dismissed').length;
-  const unread = once.filter((item) => item.reason === 'question').length;
+  const dismissed = items.filter((item) => item.status === 'dismissed').length;
+  const unread = items.filter((item) => item.reason === 'question').length;
   return (
     <div>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -183,7 +196,7 @@ export function FollowupRefresh({ onReopen, onDismiss, ...input }: FollowupRefre
             <p className="text-sm text-fg">Incomplete reading. Other evidence may be missing.</p>
           ) : null}
           {shown.map((item) => (
-            <Card key={keptKey(item.kept)} item={item} onReopen={onReopen} onDismiss={onDismiss} />
+            <Card key={cardKey(item)} item={item} onReopen={onReopen} onDismiss={onDismiss} />
           ))}
           {unread > 0 ? (
             <p className="text-sm text-fg">

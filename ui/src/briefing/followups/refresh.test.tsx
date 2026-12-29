@@ -83,40 +83,97 @@ async function reading(recorded: string) {
   return { project, entrance, at, add, replace, input, now };
 }
 
-it('keeps ids and no words, one record for each answer that holds', async () => {
-  const { project, at, replace } = await reading(BEFORE);
+it('keeps ids and no words: each answer set aside, every line of a dismissal', async () => {
+  const { project, at, add, replace } = await reading(BEFORE);
   const second = at(lines.approval);
-  const work = [
+  // A stated proposal that names the question, as the Discover adapter would offer it.
+  add(
+    'cccccccccccc',
+    `- [proposal] Fit a second turnstile [[Entrance#^${lines.question}]]`,
+    second,
     {
-      original: ref(lines.question),
-      kind: 'question' as const,
-      answers: [
-        { ref: ref(lines.report), position: 'open' },
-        { ref: ref(lines.approval), position: 'open' },
-      ],
+      category: 'proposal',
+      pointers: [],
     },
-  ];
+  );
+  const answers = [lines.report, lines.approval, 'cccccccccccc'].map((line) => ({
+    ref: ref(line),
+    position: 'open',
+  }));
+  const work = [{ original: ref(lines.question), kind: 'question' as const, answers }];
   const days = { project, asOf: ON, recorded: BEFORE };
   const [item] = buildFollowups({ project, asOf: ON, work });
   if (!item) throw new Error('Missing follow-up');
-  const kept = keepFollowup(days, item, 'dismissed');
-  expect(kept).toEqual([
+  expect(item.evidence.map((one) => one.role)).toEqual(['candidate', 'candidate', 'candidate']);
+  // Set aside: the report. An endorsement and a proposal answer nothing, whoever stated them.
+  expect(keepFollowup(days, item)).toEqual([KEPT]);
+  // Dismissed: every line the follow-up shows.
+  const dismissed = keepFollowup(days, item, 'dismissed');
+  expect(dismissed).toEqual([
     { ...KEPT, disposition: 'dismissed' },
     { ...KEPT, answer: ref(lines.approval), approvals: [], disposition: 'dismissed' },
+    { ...KEPT, answer: ref('cccccccccccc'), approvals: [], disposition: 'dismissed' },
   ]);
-  expect(JSON.stringify(kept)).not.toMatch(/turnstile|Confirmed/i);
-  // An answer that was taken back by then is not kept, and neither is its endorsement.
+  expect(JSON.stringify(dismissed)).not.toMatch(/turnstile|Confirmed/i);
+  // An endorsement that was taken back by then is not kept with the answer.
   replace('aaaaaaaaaaaa', second);
   const [later] = buildFollowups({ project, asOf: ON, work });
-  expect(later?.evidence.map((one) => one.role)).toEqual(['candidate', 'withdrawn']);
-  expect(keepFollowup(days, later ?? item)).toEqual([{ ...KEPT, approvals: [] }]);
+  if (!later) throw new Error('Missing follow-up');
+  expect(later.evidence.map((one) => one.role)).toEqual(['candidate', 'withdrawn', 'candidate']);
+  expect(keepFollowup(days, later)).toEqual([{ ...KEPT, approvals: [] }]);
+  expect(keepFollowup(days, later, 'dismissed').map((one) => one.answer.line)).toEqual([
+    lines.report,
+    lines.approval,
+    'cccccccccccc',
+  ]);
+  // Nor is a line that the follow-up shows as taken back or not checked.
+  for (const role of ['withdrawn', 'unchecked'] as const) {
+    const evidence = item.evidence.map((one) => ({ ...one, role }));
+    expect(keepFollowup(days, { ...item, evidence })).toEqual([]);
+    expect(keepFollowup(days, { ...item, evidence }, 'dismissed')).toHaveLength(3);
+  }
+  // Nothing is set aside as answered while the follow-up shows no one answer.
+  for (const status of ['open', 'conflict', 'review'] as const) {
+    expect(keepFollowup(days, { ...item, status })).toEqual([]);
+    expect(keepFollowup(days, { ...item, status }, 'dismissed')).toHaveLength(3);
+  }
   expect(keepFollowup({ ...days, asOf: 'soon' }, item)).toEqual([]);
   expect(keepFollowup({ ...days, recorded: '2026-02-30' }, item)).toEqual([]);
+});
+
+it('takes no proposal for an answer, whoever stated it', async () => {
+  const { at, add, now, input } = await reading(BEFORE);
+  const nora = at(lines.approval);
+  for (const category of ['proposal', 'question', 'goal', 'contradiction', 'endorsed']) {
+    const id = `c${category}`.padEnd(12, '0').slice(0, 12);
+    add(id, `- [${category}] Fit a second turnstile`, nora, { category, pointers: [] });
+    const kept: Kept = { ...KEPT, answer: ref(id), approvals: [] };
+    expect([category, now([kept])]).toEqual([category, 'unresolved/not-an-answer']);
+    // Not with a person's endorsement of it either.
+    add(`e${id}`.slice(0, 12), `- [endorsed] Yes [[Entrance#^${id}]]`, nora, {
+      pointers: [{ type: 'endorses', target: 'Entrance', line_id: id, resolved: true }],
+    });
+    expect(refreshFollowups(input([kept]))).toMatchObject([
+      { status: 'unresolved', reason: 'not-an-answer', approvals: [{ state: 'holds' }] },
+    ]);
+  }
+  add('dddddddddddd', '- [decision] The gate is open', nora, {
+    category: 'decision',
+    pointers: [],
+  });
+  expect(now([{ ...KEPT, answer: ref('dddddddddddd'), approvals: [] }])).toBe('answered/stated');
 });
 
 it('reopens when the only endorsement is taken back or runs out', async () => {
   const { at, add, replace, now, input, entrance } = await reading(BEFORE);
   const approval = at(lines.approval);
+  expect(now()).toBe('answered/endorsed');
+  // Without a day of its own it confirms nothing, though it was written down in time.
+  const { valid, date } = approval;
+  delete approval.valid;
+  delete approval.date;
+  expect(now()).toBe('unresolved/no-approval');
+  Object.assign(approval, { valid, date });
   expect(now()).toBe('answered/endorsed');
   const back = replace('aaaaaaaaaaaa', approval);
   expect(refreshFollowups(input())).toMatchObject([
@@ -329,12 +386,20 @@ it('follows replacements to the lines that hold', async () => {
       status: 'unresolved',
       reason: 'competing-replacements',
       replacements: [
-        { line: lines.correction, state: 'holds' },
         { line: 'aaaaaaaaaaaa', state: 'holds' },
+        { line: lines.correction, state: 'holds' },
       ],
     },
   ]);
-  // One stated line replaces both: it holds in their place.
+  // The second one is stated, so the card does not say that no answer is approved.
+  const shown = view(input());
+  await userEvent.setup().click(screen.getByText('Recheck answers set aside'));
+  expect(screen.getByRole('article').querySelector('strong')?.textContent).toBe(
+    'Replacements compete',
+  );
+  expect(screen.getByText(/Whether each is approved was not weighed/)).toBeVisible();
+  shown.unmount();
+  // One stated line replaces both: it holds in their place, and is listed after both.
   const settled = replace('bbbbbbbbbbbb', correction, { valid: { from: ON } });
   other.superseded_by = [settled.loc];
   expect(refreshFollowups(input())).toMatchObject([
@@ -343,9 +408,9 @@ it('follows replacements to the lines that hold', async () => {
       reason: 'stated',
       answer: { state: 'replaced' },
       replacements: [
+        { line: 'aaaaaaaaaaaa', state: 'replaced' },
         { line: lines.correction, state: 'replaced' },
         { line: 'bbbbbbbbbbbb', state: 'holds' },
-        { line: 'aaaaaaaaaaaa', state: 'replaced' },
       ],
     },
   ]);
@@ -356,7 +421,107 @@ it('follows replacements to the lines that hold', async () => {
     `- [supersedes] @effective[${ON},${ON}) Taken back`,
   );
   expect(now()).toBe('unresolved/ended');
-  expect(refreshFollowups(input())[0]?.replacements.at(1)).toMatchObject({ state: 'ended' });
+  expect(refreshFollowups(input())[0]?.replacements.at(-1)).toMatchObject({ state: 'ended' });
+});
+
+it('starts a replacement without a day of its own on the day it was written down', async () => {
+  const { at, input } = await reading(CORRECTED);
+  // As the server gives it: no date on the correction, and the report ends on its stamp.
+  const correction = at(lines.correction);
+  delete correction.valid;
+  delete correction.date;
+  at(lines.report).valid = { from: '2026-01-10', to: '2026-03-10' };
+  const on = (asOf: string) => {
+    const [first] = refreshFollowups({ ...input(), asOf, recorded: CONFIRMED });
+    return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+  };
+  expect(on(ON)).toBe('answered/endorsed');
+  expect(on('2026-03-09')).toBe('answered/endorsed');
+  expect(on('2026-03-10')).toBe('unresolved/unapproved-replacement');
+  // Stamped with the month alone: it was written on some day of March, and which is not known.
+  correction.written = '2026-03';
+  const later = (asOf: string) => {
+    const [first] = refreshFollowups({ ...input(), asOf, recorded: '2026-04-10' });
+    return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+  };
+  expect(later('2026-02-28')).toBe('answered/endorsed');
+  expect(later('2026-03-15')).toBe('inaccessible/replacement');
+  expect(later('2026-03-31')).toBe('unresolved/unapproved-replacement');
+});
+
+it('leaves what was written down later out of an earlier record, whatever it lacks', async () => {
+  // The confirmation is of 11 March. Asked what was on record by the 10th, it is not there.
+  const changes: Array<(line: ObsLine) => void> = [
+    (line) => (line.pointers = [{ ...pointer(line), resolved: false }]),
+    (line) => (line.pointers = [{ ...pointer(line), cut: true }]),
+    (line) => (line.author = { ...line.author, cut: true }),
+    (line) => (line.cut = true),
+  ];
+  for (const change of changes) {
+    const { at, input } = await reading(CONFIRMED);
+    change(at(lines.confirmation));
+    expect(refreshFollowups({ ...input(), recorded: CORRECTED })).toMatchObject([
+      { status: 'unresolved', reason: 'unapproved-replacement' },
+    ]);
+    expect(refreshFollowups(input())).toMatchObject([
+      { status: 'inaccessible', reason: 'approval' },
+    ]);
+  }
+  // A line the server shortened may lack what would rule it out: nothing is known of it.
+  for (const change of [
+    (line: ObsLine) => (line.cut = true),
+    (line: ObsLine) => (line.author = { ...line.author, cut: true }),
+  ]) {
+    const { at, now } = await reading(CONFIRMED);
+    const confirmation = at(lines.confirmation);
+    change(confirmation);
+    confirmation.provenance = 'inferred';
+    delete confirmation.valid;
+    confirmation.written = ON;
+    expect(now()).toBe('inaccessible/approval');
+  }
+  // An agent's endorsement approves nothing, so what else is unknown of it does not matter.
+  for (const change of [
+    (line: ObsLine) => (line.written = '2026-03'),
+    (line: ObsLine) => (line.pointers = [{ ...pointer(line), resolved: false }]),
+    (line: ObsLine) => (line.superseded_by = [{ ...line.loc, note: 'projects/exit.md' }]),
+  ]) {
+    const { at, now } = await reading(CONFIRMED);
+    at(lines.confirmation).author = at(lines.report).author;
+    change(at(lines.confirmation));
+    expect(now()).toBe('unresolved/unapproved-replacement');
+  }
+});
+
+it('tells an approval that was taken back from one that never was', async () => {
+  const { at, replace, input } = await reading(CONFIRMED);
+  replace('aaaaaaaaaaaa', at(lines.confirmation));
+  expect(refreshFollowups(input())).toMatchObject([
+    {
+      status: 'unresolved',
+      reason: 'replacement-approval-withdrawn',
+      approvals: [
+        { line: lines.approval, state: 'holds' },
+        { line: lines.confirmation, state: 'withdrawn', by: [{ line: 'aaaaaaaaaaaa' }] },
+      ],
+    },
+  ]);
+  view(input());
+  await userEvent.setup().click(screen.getByText('Recheck answers set aside'));
+  expect(screen.getByText(/every endorsement of that line by a person has ended/)).toBeVisible();
+  expect(screen.queryByText(/has no endorsement of that line/)).toBeNull();
+});
+
+it('reads a line that replaces the question, too', async () => {
+  const { at, now } = await reading(BEFORE);
+  expect(now()).toBe('answered/endorsed');
+  // The report itself replaces the question: that is how an answer is often written.
+  const question = at(lines.question);
+  question.superseded_by = [at(lines.report).loc];
+  expect(now()).toBe('answered/endorsed');
+  // Another line does, in a note that was not read: it may answer otherwise.
+  question.superseded_by = [{ ...question.loc, note: 'projects/exit.md', line_id: 'ffffffffffff' }];
+  expect(now()).toBe('inaccessible/replacement');
 });
 
 it('judges a stated answer by itself, and its end as an end', async () => {
@@ -401,10 +566,11 @@ it('never opens a dismissal again', async () => {
   for (const recorded of RECORDED) {
     const { input, project } = await reading(recorded);
     for (const reads of [project, { ...project, notes: [] }]) {
-      const result = refreshFollowups({ ...input([dismissed, other, dismissed]), project: reads });
-      expect(result.map((one) => one.status === 'dismissed')).toEqual([true, false, true]);
+      const result = refreshFollowups({ ...input([dismissed, other]), project: reads });
+      expect(result.map((one) => one.status === 'dismissed')).toEqual([true, false]);
       expect(result[0]).toEqual({
-        kept: dismissed,
+        records: [0],
+        kind: 'question',
         status: 'dismissed',
         reason: 'dismissed',
         asOf: ON,
@@ -413,13 +579,119 @@ it('never opens a dismissal again', async () => {
         approvals: [],
       });
     }
-    // A second record of the same question and answer does not bring it back.
-    expect(refreshFollowups(input([KEPT, dismissed])).map((one) => one.status)).toEqual([
-      'dismissed',
-      'dismissed',
-    ]);
+    // A record of the same question and answer does not bring it back, before or after.
+    for (const kept of [
+      [KEPT, dismissed],
+      [dismissed, KEPT],
+    ]) {
+      expect(refreshFollowups(input(kept))).toMatchObject([
+        { records: [0, 1], status: 'dismissed' },
+      ]);
+    }
     expect(refreshFollowups(input([KEPT]))[0]?.status).not.toBe('dismissed');
   }
+});
+
+it('dismisses a follow-up whose answer was set aside and then replaced', async () => {
+  const before = await reading(BEFORE);
+  const work = [
+    {
+      original: ref(lines.question),
+      kind: 'question' as const,
+      answers: [{ ref: ref(lines.report), position: 'open' }],
+    },
+  ];
+  const [first] = buildFollowups({ project: before.project, asOf: BEFORE, work });
+  if (!first) throw new Error('Missing follow-up');
+  const kept = keepFollowup({ project: before.project, asOf: BEFORE }, first);
+  expect(kept).toEqual([KEPT]);
+  // The next day the comparison shows the report as replaced, and the person dismisses it.
+  const { project } = await reading(CORRECTED);
+  const days = { project, asOf: CORRECTED };
+  const [next] = buildFollowups({ ...days, work });
+  if (!next) throw new Error('Missing follow-up');
+  expect(next.evidence).toMatchObject([{ line: lines.report, role: 'withdrawn' }]);
+  expect(refreshFollowups({ ...days, kept })[0]?.status).toBe('unresolved');
+  const all = [...kept, ...keepFollowup(days, next, 'dismissed', kept)];
+  expect(all).toHaveLength(2);
+  expect(refreshFollowups({ ...days, kept: all })).toMatchObject([
+    { records: [0, 1], status: 'dismissed' },
+  ]);
+  // The follow-up shows no line of the answer any more: the dismissal covers what was set
+  // aside for its question all the same, and no other question's record.
+  const elsewhere: Kept = { ...KEPT, original: ref(lines.approval), answer: ref('eeeeeeeeeeee') };
+  const twice: Kept = { ...KEPT, answer: ref(lines.correction), approvals: [] };
+  const gone: Kept = { ...KEPT, answer: ref('dddddddddddd'), disposition: 'dismissed' };
+  const held = [...kept, elsewhere, twice, gone];
+  const added = keepFollowup(days, { ...next, evidence: [] }, 'dismissed', held);
+  expect(added).toEqual([
+    { ...KEPT, disposition: 'dismissed' },
+    { ...twice, disposition: 'dismissed' },
+  ]);
+  expect(JSON.stringify(added)).not.toMatch(/turnstile|Confirmed/i);
+  expect(refreshFollowups({ ...days, kept: [...held, ...added] }).map((one) => one.status)).toEqual(
+    ['dismissed', 'inaccessible', 'dismissed', 'dismissed'],
+  );
+  // Setting aside adds nothing for what is held, and a dismissal without them covers nothing.
+  expect(keepFollowup(days, { ...next, evidence: [] }, 'deferred', held)).toEqual([]);
+  expect(keepFollowup(days, { ...next, evidence: [] }, 'dismissed')).toEqual([]);
+});
+
+it('reads two records of one question and answer as one, in either order', async () => {
+  const { entrance, input } = await reading(BEFORE);
+  const bare: Kept = { ...KEPT, approvals: [] };
+  const both = (kept: Kept[]) => {
+    const result = refreshFollowups(input(kept));
+    return result.map((one) => `${one.status}/${one.reason} ${one.records.join()}`);
+  };
+  expect(both([bare, KEPT])).toEqual(['answered/endorsed 0,1']);
+  // The endorsement that one of them names is not among the lines read.
+  entrance.lines = entrance.lines.filter((one) => one.loc.line_id !== lines.approval);
+  expect(both([bare])).toEqual(['unresolved/no-approval 0']);
+  expect(both([bare, KEPT])).toEqual(['inaccessible/approval 0,1']);
+  expect(both([KEPT, bare, KEPT])).toEqual(['inaccessible/approval 0,1,2']);
+});
+
+it('gives back nothing of a line that was not read', async () => {
+  const { project, input } = await reading(CONFIRMED);
+  // Records as a host may hold them: with more than ids, and of lines out of reach.
+  const rich = (line: string, path = note) =>
+    ({ vault, note: path, line, words: 'kept words', title: 'Kept title' }) as Kept['answer'];
+  const kept: Kept[] = [
+    { ...KEPT, original: rich(lines.question), answer: rich(lines.report) },
+    { ...KEPT, answer: rich('123456789abc', 'private/plan.md') },
+    { ...KEPT, original: rich('abcdef123456', 'private/ask.md') },
+    {
+      ...KEPT,
+      answer: rich(lines.correction),
+      approvals: [rich('fedcba987654', 'private/nod.md')],
+      disposition: 'dismissed',
+    },
+    {
+      ...KEPT,
+      answer: rich(lines.confirmation),
+      approvals: [rich('fedcba987654', 'private/nod.md')],
+    },
+  ];
+  for (const reads of [project, { ...project, notes: [] }]) {
+    const result = refreshFollowups({ ...input(kept), project: reads });
+    expect(result.map((one) => one.records)).toEqual([[0], [1], [2], [3], [4]]);
+    expect(JSON.stringify(result)).not.toMatch(
+      /kept words|Kept title|private|123456789abc|abcdef123456|fedcba987654/,
+    );
+  }
+  const actions = { onReopen: vi.fn(), onDismiss: vi.fn() };
+  view(input(kept.slice(1, 4)), actions);
+  const user = userEvent.setup();
+  await user.click(screen.getByText('Recheck answers set aside'));
+  await user.click(screen.getByRole('button', { name: 'Reopen' }));
+  await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(actions.onReopen).toHaveBeenCalledOnce();
+  expect(actions.onDismiss).toHaveBeenCalledOnce();
+  expect(JSON.stringify([actions.onReopen.mock.calls, actions.onDismiss.mock.calls])).not.toMatch(
+    /kept words|Kept title|private|123456789abc|abcdef123456|fedcba987654/,
+  );
+  expect(document.body.textContent).not.toMatch(/kept words|Kept title|private/);
 });
 
 function view(input: RefreshInput, actions = { onReopen: vi.fn(), onDismiss: vi.fn() }) {
@@ -522,32 +794,36 @@ it('orders what needs a look first and offers no action where none is due', asyn
   replace('aaaaaaaaaaaa', at(lines.confirmation), { valid: { from: '2026-02-17' } });
   const kept: Kept[] = [
     { ...KEPT, answer: ref(lines.approval), disposition: 'dismissed' },
-    // The endorsement of the correction as an answer of its own: still answered.
-    { ...KEPT, answer: ref(lines.confirmation), approvals: [] },
+    // The correction as the answer that was cited: still answered.
+    { ...KEPT, answer: ref(lines.correction), approvals: [] },
     { ...KEPT, original: ref('000000000000') },
     { ...KEPT, answer: ref('111111111111') },
     KEPT,
     // Kept twice by the host: one card.
     KEPT,
+    // An endorsement kept as if it were an answer: it is none.
+    { ...KEPT, answer: ref(lines.confirmation), approvals: [] },
     { ...KEPT, original: ref('222222222222'), disposition: 'dismissed' },
   ];
+  // React reports two cards with one key here.
+  const errors = vi.spyOn(console, 'error');
   const { rerender, actions } = view(input(kept));
   await userEvent.setup().click(screen.getByText('Recheck answers set aside'));
   const cards = screen.getAllByRole('article');
   expect(cards.map((card) => card.querySelector('strong')?.textContent)).toEqual([
+    'No approved answer',
     'Answer replaced',
     'Could not be checked',
     'Still answered',
   ]);
-  expect(within(cards[0] as HTMLElement).getAllByRole('button')).toHaveLength(2);
-  expect(
-    within(cards[0] as HTMLElement).getByText(/a replacement can also take an answer back/),
-  ).toBeVisible();
-  expect(within(cards[1] as HTMLElement).getAllByRole('button')).toHaveLength(2);
-  expect(
-    within(cards[1] as HTMLElement).getByText(/That is no finding about the answer/),
-  ).toBeVisible();
-  expect(within(cards[2] as HTMLElement).queryByRole('button')).toBeNull();
+  const [none, replaced, unchecked, still] = cards.map((card) => within(card));
+  expect(none?.getAllByRole('button')).toHaveLength(2);
+  expect(none?.getByText(/None of these settles a question, whoever stated it/)).toBeVisible();
+  expect(replaced?.getAllByRole('button')).toHaveLength(2);
+  expect(replaced?.getByText(/a replacement can also take an answer back/)).toBeVisible();
+  expect(unchecked?.getAllByRole('button')).toHaveLength(2);
+  expect(unchecked?.getByText(/That is no finding about the answer/)).toBeVisible();
+  expect(still?.queryByRole('button')).toBeNull();
   expect(screen.getByText(/^1 follow-up has a question that is not among the lines/)).toBeVisible();
   expect(
     screen.getByText('2 dismissed follow-ups stay dismissed and were not checked.'),
@@ -584,6 +860,8 @@ it('orders what needs a look first and offers no action where none is due', asyn
   expect(screen.queryByText('Recheck answers set aside')).toBeNull();
   expect(actions.onReopen).not.toHaveBeenCalled();
   expect(actions.onDismiss).not.toHaveBeenCalled();
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
 });
 
 /** A small repeatable generator: the same histories on every run. */
@@ -601,6 +879,9 @@ it('reads a later record as the earlier one when asked what was written down by 
   const people = [question.author, at(lines.report).author];
   const day = (n: number) => `2026-02-${String(n + 10).padStart(2, '0')}`;
   const id = (n: number) => n.toString(16).padStart(12, 'a');
+  const bare: ObsLine = { ...question };
+  delete bare.date;
+  delete bare.valid;
   let seen = new Set<string>();
   for (let seed = 1; seed <= 400; seed += 1) {
     const roll = dice(seed);
@@ -618,13 +899,17 @@ it('reads a later record as the earlier one when asked what was written down by 
         to: roll(5) === 0 ? day(from + 1 + roll(4)) : undefined,
         stated: roll(3) > 0,
         author: people[roll(3) === 0 ? 1 : 0] ?? question.author,
+        // One line in seven has no day of its own, as the server gives such a line: no
+        // `valid` and no `date`, replaced or not.
+        dated: n === 0 || roll(7) > 0,
       };
     });
     const build = (recorded: string, order: number[]): Loaded => {
       const known = history.filter((one) => one.written <= recorded);
       const made = known.map((one): [number, ObsLine, string] => {
         const by = known.filter((other) => other.replaces && other.target === one.n);
-        const starts = by.map((other) => other.from).sort();
+        // A replacement without a day of its own starts on the day it was written down.
+        const starts = by.map((other) => (other.dated ? other.from : other.written)).sort();
         const to = one.to ?? starts[0];
         const kind = one.n === 0 ? 'decision' : one.replaces ? 'supersedes' : 'endorsed';
         const span = one.to ? `[${one.from},${one.to})` : `:${one.from}`;
@@ -632,14 +917,15 @@ it('reads a later record as the earlier one when asked what was written down by 
         return [
           one.n,
           {
-            ...question,
+            ...bare,
             loc: loc(one.n) as ObsLine['loc'],
             category: kind,
             provenance: one.stated ? 'stated' : 'inferred',
             author: one.author,
             written: one.written,
-            date: one.written,
-            valid: { from: one.from, ...(to ? { to } : {}) },
+            ...(one.dated
+              ? { date: one.written, valid: { from: one.from, ...(to ? { to } : {}) } }
+              : {}),
             pointers:
               one.target === undefined
                 ? []
@@ -655,7 +941,9 @@ it('reads a later record as the earlier one when asked what was written down by 
               ? { superseded_by: by.map((other) => loc(other.n) as ObsLine['loc']) }
               : {}),
           },
-          `- [${kind}] @effective${span} Line ${String(one.n)}`,
+          one.dated
+            ? `- [${kind}] @effective${span} Line ${String(one.n)}`
+            : `- [${kind}] Line ${String(one.n)}`,
         ];
       });
       const ordered = order.flatMap((n) => made.filter(([m]) => m === n));
@@ -738,6 +1026,7 @@ it('reads a later record as the earlier one when asked what was written down by 
     '["unresolved","competing-replacements"',
     '["unresolved","ended"',
     '["unresolved","no-approval"',
+    '["unresolved","replacement-approval-withdrawn"',
     '["unresolved","unapproved-replacement"',
   ]);
 });

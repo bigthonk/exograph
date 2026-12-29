@@ -104,22 +104,78 @@ const turnstileWork = [
 ];
 const turnstile = (name: string) => loadProject(turnstileClient(name), TURNSTILE_SCOPE);
 
-/** `Case(name, on, recorded, state[, reason], current=(key,))` for Nora and the usual history. */
+/** `Case(name, on, recorded, state[, reason], current=(key,), ...)` for Nora and the usual history. */
 const arrivalCases = [
   ...arrivals.matchAll(
     /Case\("([\w-]+)", "([\d-]+)", "([\d-]+)", "(\w+)"(?:, "(\w+)")?((?:[^()]|\([^()]*\))*)\)/g,
   ),
-].flatMap(([, name = '', on = '', recorded = '', state = '', reason, rest = '']) =>
-  /history=|caller=/.test(rest)
+].flatMap(([, name = '', on = '', recorded = '', state = '', reason = '', rest = '']) => {
+  const keys = (field: string) => new RegExp(`${field}=\\("(\\w+)"`).exec(rest)?.[1];
+  return /history=|caller=/.test(rest)
     ? []
-    : [{ name, on, recorded, state, reason, current: /current=\("(\w+)"/.exec(rest)?.[1] }],
-);
+    : [
+        {
+          name,
+          on,
+          recorded,
+          state,
+          reason,
+          current: keys('current'),
+          previous: keys('previous'),
+          unconfirmed: keys('unconfirmed'),
+          upcoming: keys('upcoming'),
+        },
+      ];
+});
 
-/** What a follow-up that cited the report comes to, by what the oracle expects of the case. */
-function expected({ state, reason, current }: (typeof arrivalCases)[number]) {
-  if (state === 'current') return current === 'report' ? 'answered' : 'replaced';
-  // The report had not been written down: nothing to judge. Else no approved line holds.
-  return reason === 'no_evidence' ? 'inaccessible' : 'unresolved';
+/** `"key": Event(written, effective, category, words, author[, target])`, as the oracle has them. */
+const arrivalEvents = [
+  ...arrivals.matchAll(
+    /"(\w+)": Event\("([\d-]+)", "([\d-]+)", "(\w+)", "[^"]*", "(\w+)"(?:, "(\w+)")?\)/g,
+  ),
+].map(([, key = '', written = '', effective = '', category = '', author = '', target]) => ({
+  key,
+  written,
+  effective,
+  category,
+  author,
+  target,
+}));
+
+const idOf = (key: string | undefined): string | undefined =>
+  key === undefined ? undefined : (TURNSTILE.lines as Record<string, string>)[key];
+
+/**
+ * What a follow-up that cited the report comes to, by what the oracle expects of the case:
+ * the status and reason, the lines of the answer in order with how each stands, and the
+ * endorsements that count by the oracle's own events.
+ */
+function expected(arrival: (typeof arrivalCases)[number]) {
+  const { state, reason, current, previous, unconfirmed, on, recorded } = arrival;
+  const verdicts: Record<string, string> = {
+    'current/': current === 'report' ? 'answered/endorsed' : 'replaced/endorsed',
+    // The report had not been written down: nothing to judge.
+    'unknown/no_evidence': 'inaccessible/answer',
+    'unknown/unconfirmed': 'unresolved/no-approval',
+    'unknown/unconfirmed_replacement': 'unresolved/unapproved-replacement',
+  };
+  const verdict = verdicts[`${state}/${reason}`];
+  const last = current ?? unconfirmed;
+  const trail = [
+    ...(previous ? [{ line: idOf(previous), state: 'replaced' }] : []),
+    ...(last ? [{ line: idOf(last), state: 'holds' }] : []),
+  ];
+  const approvals = arrivalEvents
+    .filter(
+      (event) =>
+        event.category === 'endorsed' &&
+        event.author === 'nora' &&
+        event.written <= recorded &&
+        event.effective <= on &&
+        trail.some((one) => one.line === idOf(event.target)),
+    )
+    .map((event) => ({ line: idOf(event.key), of: idOf(event.target), state: 'holds' }));
+  return { verdict, trail, approvals };
 }
 
 it('reads every arrival case of the turnstile for Nora', () => {
@@ -137,6 +193,25 @@ it('reads every arrival case of the turnstile for Nora', () => {
     correction: 'bc1b4e1d94af',
     confirmation: '191d9acf5f96',
   });
+  expect(
+    arrivalEvents.map((event) => `${event.key} ${event.category} ${event.target ?? ''}`),
+  ).toEqual(
+    expect.arrayContaining([
+      'report decision ',
+      'approval endorsed report',
+      'correction supersedes report',
+      'confirmation endorsed correction',
+    ]),
+  );
+  // What the oracle expects of each, so that no case is read by a rule it does not name.
+  expect(arrivalCases.map((c) => [c.name, expected(c).verdict])).toEqual([
+    ['empty', 'inaccessible/answer'],
+    ['no-authority', 'unresolved/no-approval'],
+    ['as-recorded', 'answered/endorsed'],
+    ['old-approval', 'unresolved/unapproved-replacement'],
+    ['day-before', 'answered/endorsed'],
+    ['first-day', 'replaced/endorsed'],
+  ]);
 });
 
 it.each(arrivalCases)(
@@ -157,11 +232,17 @@ it.each(arrivalCases)(
       recorded: arrival.recorded,
       kept: [kept],
     });
-    expect(now?.status).toBe(expected(arrival));
-    const holds = now?.status === 'replaced' ? now.replacements.at(-1) : now?.answer;
-    expect(now?.status === 'answered' || now?.status === 'replaced' ? holds?.line : undefined).toBe(
-      arrival.current ? TURNSTILE.lines[arrival.current as 'report' | 'correction'] : undefined,
-    );
+    if (!now) throw new Error('Missing result');
+    const { verdict, trail, approvals } = expected(arrival);
+    expect(`${now.status}/${now.reason}`).toBe(verdict);
+    // Every line of the answer it gives, and no other: none that starts or was written later.
+    const shown = [...(now.answer ? [now.answer] : []), ...now.replacements];
+    expect(shown.map(({ line, state }) => ({ line, state }))).toEqual(trail);
+    expect(
+      now.approvals.map((one) => ({ line: one.line, of: one.of.line, state: one.state })),
+    ).toEqual(approvals);
+    expect(now.original?.line).toBe(TURNSTILE.lines.question);
+    expect(JSON.stringify(now)).not.toContain(idOf(arrival.upcoming) ?? 'no upcoming line');
   },
 );
 
@@ -201,7 +282,8 @@ it('reopens the question when a late correction takes the approval from its answ
     const [dismissed, ...others] = refreshFollowups({ ...days, kept: control });
     expect(others).toEqual([]);
     expect(dismissed).toEqual({
-      kept: control[0],
+      records: [0],
+      kind: 'question',
       status: 'dismissed',
       reason: 'dismissed',
       asOf: ON,

@@ -71,7 +71,8 @@ import { FollowupRefresh, keepFollowup, type Followup, type Kept } from './follo
 // the onDismiss it passes to <Followups>.
 const days = { project, asOf: day, recorded: today };
 const setAside = (item: Followup) => save([...kept, ...keepFollowup(days, item)]);
-const onDismiss = (item: Followup) => save([...kept, ...keepFollowup(days, item, 'dismissed')]);
+const onDismiss = (item: Followup) =>
+  save([...kept, ...keepFollowup(days, item, 'dismissed', kept)]);
 
 // With every later reading of the project.
 <FollowupRefresh
@@ -79,26 +80,37 @@ const onDismiss = (item: Followup) => save([...kept, ...keepFollowup(days, item,
   asOf={day}
   recorded={today}
   kept={kept}
-  onReopen={({ kept: one }) => save(kept.filter((other) => other !== one))}
-  onDismiss={({ kept: one }) =>
-    save(kept.map((other) => (other === one ? { ...one, disposition: 'dismissed' } : other)))
+  onReopen={({ records }) => save(kept.filter((_, at) => !records.includes(at)))}
+  onDismiss={({ records }) =>
+    save(kept.map((one, at) => (records.includes(at) ? { ...one, disposition: 'dismissed' } : one)))
   }
 />;
 ```
 
-`keepFollowup` gives one record for each answer the follow-up shows as holding: the ids of
-the question, of that answer and of the endorsements of it that hold, and none of their
-words. A follow-up without such an answer gives none, so the host's own list of
-dismissals still covers it. `refreshFollowups({ project, asOf, recorded, kept })` returns
-one result for each record, in the same order, for a presentation of your own.
+`keepFollowup` gives the records to add, as ids: of the question, of an answer and of the
+endorsements of that answer that hold, and none of their words. Set aside, a follow-up
+gives one record for each answer it shows as holding, and none while it shows no one
+answer: open, in conflict, or with a replacement to check. A question, a proposal, a goal,
+an objection and an endorsement are no answers, whoever stated them, and are never set
+aside as one. Dismissed, it gives one record for every line it shows and, with the
+host's records as the last argument, one for every answer that was set aside for its
+question before. So a dismissal covers an answer that the follow-up now shows as
+withdrawn, or no longer shows.
+
+`refreshFollowups({ project, asOf, recorded, kept })` returns one result for each question
+and answer, in the order first given, for a presentation of your own. Records of the same
+two lines are read as one, with every endorsement that any of them names, so their order
+changes nothing. `records` holds their places in `kept`: use it to change them all, as
+above. Nothing else of a record comes back, so a result and the callbacks carry no id of
+a line that was not read.
 
 | Status         | Means                                                                                                                                                     |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `answered`     | The cited answer holds on the day, and it is stated or a person's endorsement of it holds.                                                                |
 | `replaced`     | The cited answer was replaced, and the one line that holds in its place is stated or endorsed. It may answer otherwise, or take the answer back: read it. |
-| `unresolved`   | The reading shows that no approved answer holds. `reason` says why.                                                                                       |
+| `unresolved`   | The reading shows that no one approved answer holds. `reason` says why.                                                                                   |
 | `inaccessible` | A line that the answer depends on could not be read or checked. No finding.                                                                               |
-| `dismissed`    | The record says the person dismissed it. Nothing was read for it.                                                                                         |
+| `dismissed`    | A record says the person dismissed it. Nothing was read for it.                                                                                           |
 
 The rule for approval is the one of `examples/current-answer`. A `#stated` line counts by
 itself. Any other line counts once a person endorsed it: an `[endorsed]` line with
@@ -108,21 +120,36 @@ endorsement counts for the lines it points at. It does not pass to a line that r
 one of them, so a correction that nobody endorsed is `unresolved`
 (`unapproved-replacement`) and never an answer.
 
-The other reasons of `unresolved` are `competing-replacements` (several lines replace the
-answer and none replaces the others), `ended` (it stopped holding and nothing holds in its
-place), `approval-withdrawn` (it holds, and every endorsement of it ended or was replaced)
-and `no-approval` (it holds without one). The result carries each line with what is
-shown of it, and the card links each to the Inspector: the replacement, the line that
-took an endorsement back, and a line that ended by its own date.
+An endorsement without a day of its own confirms nothing. A replacement without one starts
+on the day it was written down, so it does not reach back to an earlier day.
+
+The other reasons of `unresolved`:
+
+- `replacement-approval-withdrawn`: the line that replaced the answer was endorsed, and
+  every endorsement of it ended or was replaced.
+- `competing-replacements`: several lines replace the answer and hold, and none replaces
+  the others. Each of them may be approved. Their approval is not weighed, and the card
+  says "Replacements compete".
+- `ended`: the answer stopped holding and nothing holds in its place.
+- `approval-withdrawn`: the answer holds, and every endorsement of it ended or was replaced.
+- `no-approval`: the answer holds, and the reading has no endorsement of it for the day.
+- `not-an-answer`: the line that holds is a question, a proposal, a goal, an objection or
+  an endorsement.
+
+The result carries each line with what is shown of it, and the card links each to the
+Inspector: the replacement, the line that took an endorsement back, and a line that ended
+by its own date.
 
 `inaccessible` keeps missing data apart from a finding. Its reasons:
 
 - `question`, `answer`: the line is not among the lines the reading has for the day.
-- `replacement`: a line the server names as replacing one of them is outside the reading,
-  was cut, belongs to another reading of its note, or has a stamp of a month or year that
-  is not over.
-- `approval`: an endorsement that the record names, or that may be one, cannot be read or
-  placed, or two notes of one title hold the line it names.
+- `replacement`: a line the server names as replacing the question, the answer or a line
+  that replaced the answer is outside the reading, was cut, belongs to another reading of
+  its note, or has a stamp of a month or year that is not over.
+- `approval`: an endorsement that a record names, or a line that may be one, cannot be read
+  or placed, or two notes of one title hold the line it names. A line that is surely none
+  on the day does not count here: one written down or starting later, one by an agent, one
+  that is not stated.
 - `incomplete`: no approval was found, and not every note of the vault was read. The
   reading has a note or listing gap, or the project is one folder. An endorsement can be
   in any note of the vault, and nothing on the endorsed line names it.
@@ -132,7 +159,8 @@ What was found is never taken back by that: an answer with an endorsement that h
 card offers Reopen and Dismiss on every result but `answered`.
 
 A record with `disposition: 'dismissed'` comes back as `dismissed`, with nothing of the
-notes, and so does any other record of the same question and answer. Only the host changes
+notes, and it takes every other record of the same question and answer with it, whichever
+came first. Only the host changes
 a record. Reopen and Dismiss are requests, as in `Followups`: the host stores the change,
 moves the focus when a card leaves, and asks before any write.
 
@@ -146,14 +174,15 @@ Limits:
 - Only the supplied reading is looked at, for one vault. So in a project of one folder a
   lost approval reads as `incomplete` and not as `unresolved`. The server names no
   replacement that the viewer may not read, so such an answer still reads as holding.
-- Each record is judged by itself. A question with two kept answers gets two results, and
-  nothing here combines them or looks for a dispute between them. An objection
+- Each question and answer is judged by itself. A question with two kept answers gets two
+  results, and nothing here combines them or looks for a dispute between them. An objection
   (`[contradiction]`) is not read either. `buildFollowups` shows positions that disagree
   when the adapter supplies them.
 - A line stamped after `recorded`, or one that starts after `asOf`, does not count yet. A
   replacement or endorsement like that changes nothing, and a question or answer like that
-  reads as `inaccessible`. Days are whole days. An endorsement that starts in a month or
-  year without a day cannot be placed (`approval`).
+  reads as `inaccessible`. Days are whole days. A stamp of a month or year counts once
+  that period is over by `recorded`. Until then an endorsement with such a stamp cannot be
+  placed (`approval`), and neither can a replacement (`replacement`).
 - The API has no write time to ask for and keeps no past permissions. `recorded` filters
   by the stamps of the lines read now.
 - The host keeps the records. Clear them when the viewer changes, as for `work`. A record

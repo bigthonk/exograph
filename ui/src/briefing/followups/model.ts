@@ -63,6 +63,8 @@ export interface Entry {
 // until its stamp. A month or year alone can't give the gap between the two writings.
 // `day` is what was on record. `effective` is the day the line must apply on: the same
 // day here, and an earlier one when `./refresh` reads later writing for a fixed day.
+// A line without a day of its own starts on the day it was written down, as
+// `examples/current-answer` reads it. A stamp of a month does not say which day that was.
 export function timing(
   line: ObsLine,
   day: string,
@@ -74,7 +76,7 @@ export function timing(
   if (
     (written && written.first > day) ||
     (observed && observed.first > day) ||
-    (line.valid && line.valid.from > effective)
+    (line.valid ? line.valid.from > effective : written && written.first > effective)
   ) {
     return 'future';
   }
@@ -84,6 +86,7 @@ export function timing(
     line.valid?.cut ||
     !written ||
     (purpose === 'comparison' ? written.first !== written.last : written.last > day) ||
+    (!line.valid && written.last > effective) ||
     (line.date !== undefined && !observed) ||
     (line.valid && !isDay(line.valid.from))
   ) {
