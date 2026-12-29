@@ -9,6 +9,11 @@ When authorized, the destination vault file descriptor is opened directly relati
 the same `root_fd` from which `exograph.toml` was read (using `O_DIRECTORY | O_NOFOLLOW`
 and descriptor-based exact spelling checks), so policy and vault contents are bound to
 the exact same root directory object.
+
+A root that lies in the `vaults/` of another root is read by that root's readers too. Its
+vaults are reported as unresolved, and a caller named with `--as` is refused, because one
+root's `exograph.toml` cannot say who the other lets in. With `--as`, the collection is
+opened here as well, and only where the caller's reach covers it.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ import stat
 import tomllib
 import unicodedata
 
-from titles import open_plain_directory, reject_parent_traversal, rust_strip
+from titles import ancestry, open_plain_directory, reject_parent_traversal, rust_strip
 
 MAX_CHAIN_LEN = 8
 MAX_U64 = (1 << 64) - 1
@@ -640,6 +645,54 @@ def _open_vault_relative_to_root(root_fd: int, vault_id: str) -> tuple[int | Non
             os.close(owned_fd)
 
 
+def _source_within_reach(root_fd: int, read_vaults: frozenset[str], source_fd: int) -> bool:
+    """Whether a caller with `read_vaults` in the root at `root_fd` may read `source_fd`.
+
+    A directory that no root manages is the caller's own business. One inside this root must
+    lie in a vault the caller reads. One in the `vaults/` of any other root is refused: the
+    caller's identity means nothing there. Directories are told apart by device and inode,
+    so another spelling of a path gives the same answer.
+    """
+    placed = ancestry(source_fd)
+    if placed is None:
+        return False
+    chain, managing_roots = placed
+    root_st = os.fstat(root_fd)
+    if (root_st.st_dev, root_st.st_ino) not in chain:
+        return not managing_roots
+    for vault_id in sorted(read_vaults):
+        vault_fd, _, _ = _open_vault_relative_to_root(root_fd, vault_id)
+        if vault_fd is None:
+            continue
+        try:
+            vault_st = os.fstat(vault_fd)
+        finally:
+            os.close(vault_fd)
+        if (vault_st.st_dev, vault_st.st_ino) in chain:
+            return True
+    return False
+
+
+def _open_source_within_reach(root_fd: int, read_vaults: frozenset[str], source_dir: Path) -> int | None:
+    """Open the collection for a caller and return its descriptor, which the caller owns.
+
+    None when the caller's reach does not cover it, and also when it cannot be opened or
+    placed. One answer for all of these: a refusal must not say whether a folder exists.
+    """
+    try:
+        source_fd = open_plain_directory(source_dir)
+    except ValueError:
+        return None
+    try:
+        allowed = _source_within_reach(root_fd, read_vaults, source_fd)
+    except OSError:
+        allowed = False
+    if not allowed:
+        os.close(source_fd)
+        return None
+    return source_fd
+
+
 @dataclass(frozen=True)
 class DelegatedReader:
     agent: str
@@ -669,6 +722,7 @@ class AudienceResult:
     credentials_present: bool
     caller_chain: list[str] | None
     vault_fd: int | None = None
+    source_fd: int | None = None
 
 
 def _compute_known_readers(org: OrgConfig, vault_id: str) -> KnownReaders:
@@ -724,12 +778,17 @@ def resolve_audience(
     vault_path: Path,
     explicit_root: Path | None = None,
     caller_chain: list[tuple[str, str]] | None = None,
+    source_dir: Path | None = None,
 ) -> AudienceResult:
     """Resolve destination vault identity, known readers, and access boundaries.
 
     When authorized under a root, opens `vault_fd` directly relative to the same `root_fd`
     that provided `exograph.toml` so policy and vault scan refer to the same directory tree.
     Caller owns `AudienceResult.vault_fd` (when not None) and must close it.
+
+    With `caller_chain` and `source_dir`, also opens the collection, once the destination is
+    within reach: `AudienceResult.source_fd` is then the caller's to read and to close. A
+    collection outside the caller's reach is a refusal with nothing opened for reading.
     """
     caller_names = [format_identity(i) for i in caller_chain] if caller_chain else None
     candidate_root, vault_id, vault_kind, loc_code, loc_detail = _locate_vault_lexical(vault_path, explicit_root)
@@ -745,6 +804,7 @@ def resolve_audience(
         out_vault_id: str | None = vault_id,
         out_vault_kind: str = vault_kind,
         bound_vault_fd: int | None = None,
+        bound_source_fd: int | None = None,
     ) -> AudienceResult:
         return AudienceResult(
             vault_id=out_vault_id,
@@ -760,6 +820,7 @@ def resolve_audience(
             credentials_present=creds,
             caller_chain=caller_names,
             vault_fd=bound_vault_fd,
+            source_fd=bound_source_fd,
         )
 
     root_fd: int | None = None
@@ -887,6 +948,23 @@ def resolve_audience(
                     out_vault_kind="unknown",
                 )
 
+        # A root in or under the `vaults/` of another root: that root's readers read this
+        # vault too, and its `exograph.toml` is not ours to judge a caller by. Unknown
+        # ancestry counts the same.
+        placed = ancestry(root_fd)
+        enclosed = placed is None or bool(placed[1])
+        if enclosed and caller_chain is not None:
+            return unresolved(
+                code="enclosing_root",
+                detail="the root lies in the vaults of another Exograph root; caller authorization cannot be established",
+                policy_source="denied",
+                access_allowed=False,
+                hosted=org.hosted_configured,
+                creds=credentials_present,
+                out_vault_id=None,
+                out_vault_kind="unknown",
+            )
+
         bound_vault_fd, open_code, open_detail = _open_vault_relative_to_root(root_fd, vault_id)
         if open_code == "vault_case_mismatch":
             # Contract 7.2: a case-folded alias belongs to another name; never open or scan it.
@@ -903,7 +981,34 @@ def resolve_audience(
         if open_code is not None or bound_vault_fd is None:
             raise ValueError(open_detail or "expected a plain directory, without symlinks")
 
+        source_fd: int | None = None
         try:
+            if caller_chain is not None and source_dir is not None:
+                source_fd = _open_source_within_reach(root_fd, caller_reach[0], source_dir)
+                if source_fd is None:
+                    os.close(bound_vault_fd)
+                    return unresolved(
+                        code="source_not_in_caller_reach",
+                        detail="source collection is outside the caller's read reach or cannot be opened",
+                        policy_source="denied",
+                        access_allowed=False,
+                        hosted=org.hosted_configured,
+                        creds=credentials_present,
+                        out_vault_id=None,
+                        out_vault_kind="unknown",
+                    )
+
+            if enclosed:
+                return unresolved(
+                    code="enclosing_root",
+                    detail="the root lies in the vaults of another Exograph root, whose readers can read this vault too",
+                    policy_source="exograph.toml",
+                    access_allowed=True,
+                    hosted=org.hosted_configured,
+                    creds=credentials_present,
+                    bound_vault_fd=bound_vault_fd,
+                )
+
             if vault_kind == "team":
                 team_name = vault_id.split("/", 1)[1]
                 if team_name not in org.teams:
@@ -915,6 +1020,7 @@ def resolve_audience(
                         hosted=org.hosted_configured,
                         creds=credentials_present,
                         bound_vault_fd=bound_vault_fd,
+                        bound_source_fd=source_fd,
                     )
             elif vault_kind == "person":
                 person_name = vault_id.split("/", 1)[1]
@@ -927,6 +1033,7 @@ def resolve_audience(
                         hosted=org.hosted_configured,
                         creds=credentials_present,
                         bound_vault_fd=bound_vault_fd,
+                        bound_source_fd=source_fd,
                     )
             elif vault_kind == "agent":
                 agent_name = vault_id.split("/", 1)[1]
@@ -939,6 +1046,7 @@ def resolve_audience(
                         hosted=org.hosted_configured,
                         creds=credentials_present,
                         bound_vault_fd=bound_vault_fd,
+                        bound_source_fd=source_fd,
                     )
                 if org.owner_of(agent_name) is None:
                     return unresolved(
@@ -949,6 +1057,7 @@ def resolve_audience(
                         hosted=org.hosted_configured,
                         creds=credentials_present,
                         bound_vault_fd=bound_vault_fd,
+                        bound_source_fd=source_fd,
                     )
 
             readers = _compute_known_readers(org, vault_id)
@@ -967,9 +1076,12 @@ def resolve_audience(
                 credentials_present=credentials_present,
                 caller_chain=caller_names,
                 vault_fd=bound_vault_fd,
+                source_fd=source_fd,
             )
         except BaseException:
             os.close(bound_vault_fd)
+            if source_fd is not None:
+                os.close(source_fd)
             raise
     finally:
         if root_fd is not None:

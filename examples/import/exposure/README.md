@@ -51,9 +51,19 @@ Optional flags:
   report does not inspect the destination directory, suppresses destination-derived
   plan metadata (conflicts, existing matches, ambiguous titles), and returns the
   same unresolved result whether the vault is configured for other readers or
-  does not exist on disk.
+  does not exist on disk. The collection is held to the same reach: one that
+  lies in a vault of this root which the caller cannot read, anywhere else in
+  the root, or in the `vaults/` of another root, is not read
+  (`source_not_in_caller_reach`), and neither is one that cannot be opened, so
+  the answer does not say whether a folder exists. A planned file that goes into
+  the `vaults/` of a root inside the collection keeps its row and loses its
+  title. Without `--as` the report reads what the person running it can read,
+  as `examples/import/plan` does.
 - `--json`: emit structured JSON instead of text (in either local or
   `--shareable` mode).
+
+Write every flag out in full. A shortened flag such as `--share` is refused, and
+no error after any spelling of `--shareable` repeats an argument.
 
 ## Reading the report
 
@@ -92,7 +102,10 @@ The report separates:
 - **Excluded**: `ignored` files and directories that will not become searchable.
 - **Unresolved Audience**: populated whenever `audience_status == "unresolved"`.
   An unknown, missing, invalid, or unrecognized reader policy is **never**
-  treated as private.
+  treated as private. Neither is a vault whose root lies in the `vaults/` of
+  another Exograph root (`enclosing_root`): the readers of that outer vault
+  read the files too, and its `exograph.toml` is not the one this report was
+  given. With `--as`, such a root authorizes nobody and the vault is not read.
 
 ### Shareable report (`--shareable`)
 
@@ -112,6 +125,7 @@ inventory, source verification, and plan freshness):
 | Audience | `completeness.complete: true`, `audience_status: "resolved"`, `audience_kind: "personal"`, `known_readers.people: ["person:alex"]` (or count `1`) | `completeness.complete: false` (`unresolved_audience`), `audience_status: "unresolved"`, `audience_kind: "unresolved"`, `known_readers: null`, `existing_shared_entries: null`, `existing_personal_entries: null`, `proposed_additions_shared: null`, `proposed_additions_personal: null` |
 | Existing vault entries | `completeness.complete: true`, `existing_shared_entries: []` (count `0`) | `completeness.complete: false`, `existing_vault_entries: null` and `existing_shared_entries: null` when access-denied or scan-incomplete (`observed_existing_entries` holds the partial readable subset on incomplete scans) |
 | Newly discoverable filenames / titles | Exact count `0` (or `false` per file) when vault scan is complete, destination matches plan, and all planned source files match their plan checksums | `null` when vault scan is incomplete/denied, destination drifted (`stale_destination_plan`), or a planned source file changed (`stale_plan`), disappeared, or could not be read |
+| Refusals the planner would make | `refused` rows carry the status and reason recomputed on the live vault | A name with a character that this Python's Unicode tables do not know, next to a name it might fold onto, is listed under `refused` as `blocked` with `unicode_fold_uncertain`, and the counts of additions are `null`: the planner's newer tables may refuse the pair or copy it. A note in the vault whose absolute path reaches the system's path limit is `unreadable`, as it is for the planner, and makes the scan incomplete |
 | Ambiguous title groups | `0` when `ambiguous_titles` is present and matches the live vault with no collisions | `null` when `ambiguous_titles` is absent from the plan (`missing_ambiguous_titles`), destination drifted (`stale_destination_plan`), or access is denied |
 
 ## Limitations
@@ -138,6 +152,10 @@ inventory, source verification, and plan freshness):
   checksums for `changed` entries or unrelated notes, re-editing an already-
   `changed` file while preserving its title is not observable from the plan
   alone; always re-run `examples/import/plan` before copying.
+- **A vault that cannot be listed is an error, not an empty vault**: if the
+  vault directory cannot be listed, or its listing gives nothing but an error,
+  the report stops with exit status 2 as the planner does, instead of comparing
+  the plan with nothing.
 - **No symlink traversal or parent traversal**: `..` segments are rejected for
   plan, collection, vault, and root paths; plan files, collection, and root
   directories are opened step-by-step with `O_DIRECTORY | O_NOFOLLOW` /
@@ -148,7 +166,9 @@ inventory, source verification, and plan freshness):
 ## Verify
 
 Run the colocated test suite (synthetic fixtures in isolated temporary
-directories; no network, credentials, or paid model calls):
+directories; no network, credentials, or paid model calls). Every child
+process gets an empty home of its own, a fixed Git identity and configuration,
+and none of your environment:
 
 ```sh
 python3 -B -m unittest discover -s examples/import/exposure -v
@@ -162,4 +182,15 @@ binary and `examples/import/plan`):
 cargo build --locked --example import
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 python3 -B -m unittest discover -s examples/import/exposure -v
+```
+
+With the same two builds, `eval/import_exposure.py` asks the question this
+report answers: who could read the names and titles of a folder once it is in a
+vault? It asks the report before anything is copied, for a personal vault, a
+team vault, a folder with no reader policy and a root inside another root's
+team vault. Then it copies the folder by hand and asks the real server as each
+identity. The last line is PASS or FAIL.
+
+```sh
+python3 -B eval/import_exposure.py
 ```

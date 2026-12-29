@@ -271,6 +271,64 @@ def _fold(path: str) -> str:
     return unicodedata.normalize("NFD", s)
 
 
+def _unfoldable(text: str) -> bool:
+    """Whether `text` holds a character this Python's Unicode tables do not know. Its case
+    is then unknown here, while the planner's newer tables may fold it onto another name."""
+    return any(unicodedata.category(ch) == "Cn" for ch in text)
+
+
+def _fold_shape(name: str) -> str | tuple[str, str]:
+    """The fold of one path component, or what is certain of it: the folded text before its
+    first unknown character and after its last. Combining marks next to an unknown character
+    are left out, because a newer table may order them differently."""
+    unknown = [i for i, ch in enumerate(name) if unicodedata.category(ch) == "Cn"]
+    if not unknown:
+        return _fold(name).replace("\u03c2", "\u03c3")
+    head = _fold(name[: unknown[0]]).replace("\u03c2", "\u03c3")
+    tail = _fold(name[unknown[-1] + 1 :]).replace("\u03c2", "\u03c3")
+    while head and unicodedata.combining(head[-1]):
+        head = head[:-1]
+    while tail and unicodedata.combining(tail[0]):
+        tail = tail[1:]
+    return head, tail
+
+
+def _may_fold_alike(a: str, b: str) -> bool:
+    """Whether newer Unicode tables could fold the paths `a` and `b` to one spelling. Exact
+    for names this Python knows, and never False for a pair that the planner folds alike."""
+    parts_a, parts_b = a.split("/"), b.split("/")
+    if len(parts_a) != len(parts_b):
+        return False
+    for name_a, name_b in zip(parts_a, parts_b):
+        shape_a, shape_b = _fold_shape(name_a), _fold_shape(name_b)
+        if isinstance(shape_a, str) and isinstance(shape_b, str):
+            alike = shape_a == shape_b
+        elif isinstance(shape_a, str) or isinstance(shape_b, str):
+            whole, (head, tail) = (shape_a, shape_b) if isinstance(shape_a, str) else (shape_b, shape_a)
+            alike = len(whole) >= len(head) + len(tail) and whole.startswith(head) and whole.endswith(tail)
+        else:
+            (head_a, tail_a), (head_b, tail_b) = shape_a, shape_b
+            alike = (head_a.startswith(head_b) or head_b.startswith(head_a)) and (
+                tail_a.endswith(tail_b) or tail_b.endswith(tail_a)
+            )
+        if not alike:
+            return False
+    return True
+
+
+def _uncertain_spelling(dest: str, known_names: list[str], unfoldable_names: list[str]) -> tuple[str, str] | None:
+    """A prefix of `dest` and another name that newer Unicode tables might fold alike, or None.
+
+    A name this Python folds is compared with the names it cannot fold; a name it cannot
+    fold, with every name."""
+    for prefix in _prefixes(dest):
+        others = [*known_names, *unfoldable_names] if _unfoldable(prefix) else unfoldable_names
+        for other in others:
+            if other != prefix and _may_fold_alike(prefix, other):
+                return prefix, other
+    return None
+
+
 def _prefixes(path: str) -> list[str]:
     parts = path.split("/")
     return ["/".join(parts[: i + 1]) for i in range(len(parts))]
@@ -391,9 +449,15 @@ def _classify_live_destination(
     return status, reason, existing
 
 
-def _read_planned_title(collection_fd: int, planned: PlannedFile) -> tuple[str | None, str | None, str]:
+def _read_planned_title(
+    collection_fd: int,
+    planned: PlannedFile,
+    refuse_managed: bool = False,
+) -> tuple[str | None, str | None, str]:
     """Read `planned.source` relative to `collection_fd`, verify checksum, and parse title."""
-    raw, err = read_regular_file_at(collection_fd, planned.source, MAX_NOTE_BYTES)
+    raw, err = read_regular_file_at(
+        collection_fd, planned.source, MAX_NOTE_BYTES, refuse_managed=refuse_managed
+    )
     if raw is None:
         return None, None, err or "unreadable_source_file"
     if len(raw) != planned.size or hashlib.sha256(raw).hexdigest() != planned.sha256:
@@ -479,23 +543,36 @@ def build_report(
     explicit_root: Path | None = None,
     caller_chain: list[tuple[str, str]] | None = None,
 ) -> dict:
-    """Build the full local exposure report (contains paths and titles; keep private)."""
+    """Build the full local exposure report (contains paths and titles; keep private).
+
+    Without a caller the collection is read as the person running the program, like the
+    planner. With one, `resolve_audience` opens it, and only within the caller's reach.
+    """
+    collection_fd: int | None = None
     try:
         reject_parent_traversal(collection)
         reject_parent_traversal(vault)
         if explicit_root is not None:
             reject_parent_traversal(explicit_root)
-        collection_fd = open_plain_directory(collection)
+        if caller_chain is None:
+            collection_fd = open_plain_directory(collection)
     except ValueError as exc:
         raise ExposureInputError(str(exc), "invalid directory") from exc
 
     vault_fd: int | None = None
     try:
         try:
-            audience = resolve_audience(vault, explicit_root=explicit_root, caller_chain=caller_chain)
+            audience = resolve_audience(
+                vault,
+                explicit_root=explicit_root,
+                caller_chain=caller_chain,
+                source_dir=collection if caller_chain is not None else None,
+            )
         except ValueError as exc:
             raise ExposureInputError(str(exc), "invalid directory") from exc
         vault_fd = audience.vault_fd
+        if audience.source_fd is not None:
+            collection_fd = audience.source_fd
 
         missing_reasons: set[str] = set()
         if audience.audience_status == "unresolved":
@@ -555,6 +632,8 @@ def build_report(
                 vault_fd = open_plain_directory(vault)
             except ValueError as exc:
                 raise ExposureInputError(str(exc), "invalid directory") from exc
+        if collection_fd is None:
+            raise ExposureInputError("collection descriptor missing after authorization", "invalid directory")
 
         if directories_overlap_fd(collection_fd, vault_fd):
             raise ExposureInputError(
@@ -562,18 +641,23 @@ def build_report(
                 "invalid directory",
             )
 
-        vault_scan: VaultScan = scan_vault_notes_fd(vault_fd)
-        missing_reasons.update(vault_scan.missing_data_reasons)
-        vault_complete = vault_scan.complete
-
-        vault_by_path = {note.vault_path: note for note in vault_scan.notes}
-
         vault_abs_str = str(vault if vault.is_absolute() else (Path(os.getcwd()) / vault))
         vault_abs_bytes_len = len(vault_abs_str.encode("utf-8", errors="surrogateescape"))
         try:
             path_max = os.pathconf(vault_fd, "PC_PATH_MAX")
         except (OSError, ValueError, AttributeError):
             path_max = None
+
+        try:
+            vault_scan: VaultScan = scan_vault_notes_fd(
+                vault_fd, abs_len=vault_abs_bytes_len, path_max=path_max
+            )
+        except ValueError as exc:
+            raise ExposureInputError(str(exc), "invalid directory") from exc
+        missing_reasons.update(vault_scan.missing_data_reasons)
+        vault_complete = vault_scan.complete
+
+        vault_by_path = {note.vault_path: note for note in vault_scan.notes}
 
         # Build live spellings and live title index from the authorized vault + plan candidates.
         spellings: dict[str, set[str]] = {}
@@ -587,11 +671,18 @@ def build_report(
         candidate_titles: dict[str, tuple[str | None, str | None, str]] = {}
         all_titles_ok = True
         for planned in plan.files:
-            title, title_source, title_status = _read_planned_title(collection_fd, planned)
+            title, title_source, title_status = _read_planned_title(
+                collection_fd, planned, refuse_managed=caller_chain is not None
+            )
             candidate_titles[planned.source] = (title, title_source, title_status)
             if title_status != "ok":
                 all_titles_ok = False
                 missing_reasons.add(title_status)
+
+        # Names this Python's Unicode tables cannot fold. Usually there are none.
+        all_names = sorted({name for names in spellings.values() for name in names})
+        unfoldable_names = [name for name in all_names if _unfoldable(name)]
+        known_names = [name for name in all_names if not _unfoldable(name)] if unfoldable_names else []
 
         # Independently classify every planned file against the live authorized vault.
         live_classifications: dict[str, tuple[str, str | None, str | None]] = {}
@@ -608,13 +699,31 @@ def build_report(
                 vault_abs_bytes_len=vault_abs_bytes_len,
                 path_max=path_max,
             )
-            live_classifications[planned.source] = (live_status, live_reason, live_existing)
-            live_status_by_dest[planned.destination] = live_status
-            if (
+            drifted = (
                 live_status != planned.status
                 or live_existing != planned.existing
                 or live_reason != planned.reason
-            ):
+            )
+            if unfoldable_names and live_status != "case_collision":
+                # The planner may fold these names onto each other where this Python cannot.
+                # Neither "copy" nor a collision can be shown, so the row is no addition, and
+                # a collision in the plan is no sign that the destination has changed.
+                doubt = _uncertain_spelling(planned.destination, known_names, unfoldable_names)
+                if doubt is not None:
+                    missing_reasons.add("unicode_fold_uncertain")
+                    drifted = drifted and planned.status != "case_collision"
+                    if live_status != "blocked":
+                        live_status = "blocked"
+                        live_reason = (
+                            f"cannot tell whether {doubt[0]} conflicts with {doubt[1]}: "
+                            f"Unicode {unicodedata.unidata_version} of this Python does not know every character"
+                        )
+                        live_existing = _compare_vault_entry(
+                            planned.destination, planned, vault_scan.entries, vault_by_path
+                        )
+            live_classifications[planned.source] = (live_status, live_reason, live_existing)
+            live_status_by_dest[planned.destination] = live_status
+            if drifted:
                 stale_destination = True
 
         # Independently compute live ambiguous title groups from authorized vault + verified candidates.
@@ -821,7 +930,8 @@ def build_report(
             "limitations": _limitations(audience),
         }
     finally:
-        os.close(collection_fd)
+        if collection_fd is not None:
+            os.close(collection_fd)
         if vault_fd is not None:
             os.close(vault_fd)
 
@@ -871,7 +981,9 @@ def build_shareable_report(local_report: dict) -> dict:
     already_present = local_report["already_present"]
     refused = local_report["refused"]
     ambiguous = local_report["ambiguous_titles"]
-    stale_dest = "stale_destination_plan" in missing
+    # A row whose spelling this Python cannot compare may be an addition or a refusal: the
+    # counts of both are as unknown as after a change of the destination.
+    stale_dest = "stale_destination_plan" in missing or "unicode_fold_uncertain" in missing
 
     if proposed is None or already_present is None or refused is None:
         proposed_count: int | None = None
@@ -1258,6 +1370,16 @@ def _read_plan_input(plan_arg: str) -> str:
         os.close(parent_fd)
 
 
+def _asks_for_shareable(argv: list[str]) -> bool:
+    """Whether any argument is `--shareable`, a shortened form of it, or either with `=value`.
+
+    Only the whole word selects the count-only report. The other forms are refused, and are
+    still a request for it where an error message is concerned: none may echo an argument.
+    """
+    heads = (arg.split("=", 1)[0] for arg in argv)
+    return any(len(head) > 2 and "--shareable".startswith(head) for head in heads)
+
+
 class _SafeArgumentParser(argparse.ArgumentParser):
     """Avoid echoing raw arguments/paths on stderr when `--shareable` is requested."""
 
@@ -1274,11 +1396,12 @@ class _SafeArgumentParser(argparse.ArgumentParser):
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    shareable_requested = "--shareable" in raw_argv
+    shareable_requested = _asks_for_shareable(raw_argv)
 
     parser = _SafeArgumentParser(
         description="Preview which private filenames and source titles an import plan would expose.",
         shareable_requested=shareable_requested,
+        allow_abbrev=False,
     )
     parser.add_argument("plan", help="JSON plan from examples/import/plan, or - for stdin")
     parser.add_argument("collection", help="source collection directory")
@@ -1302,7 +1425,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_argv)
 
     def fail(local_msg: str, shareable_msg: str) -> int:
-        if args.shareable:
+        if args.shareable or shareable_requested:
             print(f"exposure: {shareable_msg}", file=sys.stderr)
         else:
             print(f"exposure: {_display(local_msg)}", file=sys.stderr)

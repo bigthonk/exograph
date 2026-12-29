@@ -521,6 +521,61 @@ def directories_overlap_fd(fd_a: int, fd_b: int) -> bool:
     return id_a in _ancestor_inodes(fd_b) or id_b in _ancestor_inodes(fd_a)
 
 
+def ancestry(dir_fd: int) -> tuple[list[tuple[int, int]], list[tuple[int, int]]] | None:
+    """Place `dir_fd` among its ancestors, each named by `(st_dev, st_ino)`, nearest first.
+
+    Returns `(chain, roots)`: `chain` starts with `dir_fd` itself and ends at the top of the
+    file system, and `roots` holds every ancestor that has an `exograph.toml` and whose
+    `vaults` entry is the directory below it on the chain. Such an ancestor is an Exograph
+    root with `dir_fd` in or under its `vaults/`, whatever the directories are called. Looks
+    up `..` from `dir_fd` and opens nothing. None when a step cannot be looked at: the place
+    is then unknown, which callers must not read as "outside every root".
+    """
+    chain: list[tuple[int, int]] = []
+    roots: list[tuple[int, int]] = []
+    try:
+        st = os.fstat(dir_fd)
+        below = (st.st_dev, st.st_ino)
+        chain.append(below)
+        up = ".."
+        while True:
+            st = os.stat(up, dir_fd=dir_fd)
+            here = (st.st_dev, st.st_ino)
+            if here == below:
+                return chain, roots
+            if here in chain or len(chain) > 4096:
+                return None
+            chain.append(here)
+            try:
+                os.lstat(f"{up}/exograph.toml", dir_fd=dir_fd)
+                vaults = os.lstat(f"{up}/vaults", dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
+            else:
+                if (vaults.st_dev, vaults.st_ino) == below:
+                    roots.append(here)
+            below = here
+            up += "/.."
+    except OSError:
+        return None
+
+
+def enters_managed_vaults(dir_fd: int, name: str) -> bool:
+    """Whether the entry `name` of `dir_fd` is the `vaults` directory of an Exograph root:
+    `dir_fd` holds an `exograph.toml`, and `name` and `vaults` are one entry there. An entry
+    that cannot be looked at counts as one.
+    """
+    try:
+        os.lstat("exograph.toml", dir_fd=dir_fd)
+        target = os.lstat(name, dir_fd=dir_fd)
+        vaults = os.lstat("vaults", dir_fd=dir_fd)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return (target.st_dev, target.st_ino) == (vaults.st_dev, vaults.st_ino)
+
+
 def _read_fd_bounded(fd: int, max_bytes: int) -> tuple[bytes | None, str | None]:
     try:
         st = os.fstat(fd)
@@ -547,8 +602,14 @@ def read_regular_file_at(
     root_fd: int,
     rel: str,
     max_bytes: int = MAX_NOTE_BYTES,
+    *,
+    refuse_managed: bool = False,
 ) -> tuple[bytes | None, str | None]:
-    """Read a regular file at `/`-separated `rel` relative to `root_fd` without following symlinks."""
+    """Read a regular file at `/`-separated `rel` relative to `root_fd` without following symlinks.
+
+    With `refuse_managed`, a path that goes into the `vaults/` of an Exograph root below
+    `root_fd` is not opened: a caller's reach in one root says nothing about another's vaults.
+    """
     if not rel or rel.startswith("/") or "\0" in rel:
         return None, "invalid_source_path"
     segments = rel.split("/")
@@ -560,6 +621,8 @@ def read_regular_file_at(
     owned_fd: int | None = None
     try:
         for seg in segments[:-1]:
+            if refuse_managed and enters_managed_vaults(cur_fd, seg):
+                return None, "source_not_in_caller_reach"
             try:
                 nxt = os.open(seg, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=cur_fd)
             except FileNotFoundError:
@@ -664,13 +727,26 @@ class VaultScan:
     unreadable_count: int
 
 
-def scan_vault_notes_fd(vault_fd: int, scandir_fn=os.scandir) -> VaultScan:
+def scan_vault_notes_fd(
+    vault_fd: int,
+    scandir_fn=os.scandir,
+    *,
+    abs_len: int | None = None,
+    path_max: int | None = None,
+) -> VaultScan:
     """Scan a vault relative to an open `vault_fd` matching `examples/import/main.rs::scan`.
 
     Uses `os.scandir(dir_fd)` directly (which does not take ownership of or close `dir_fd`),
     iterating entries incrementally so a mid-listing I/O error preserves already-yielded
     readable siblings and marks the parent directory in `incomplete_dirs` (matching Rust's
     `unreadable_entry`), distinct from an unreadable directory open (`entries[rel] = "unreadable"`).
+
+    Like the planner, refuses a vault whose own listing cannot be opened or gives no entry
+    but an error (`ValueError`): nothing can be compared with such an inventory.
+
+    `abs_len` is the byte length of the vault's absolute path and `path_max` the system's
+    limit. The planner names every entry by its whole path, so with both given an entry at
+    or past the limit is `unreadable` here as it is there, although a descriptor reaches it.
     """
     notes: list[VaultNote] = []
     entries_map: dict[str, str] = {}
@@ -678,11 +754,21 @@ def scan_vault_notes_fd(vault_fd: int, scandir_fn=os.scandir) -> VaultScan:
     reasons: set[str] = set()
     unreadable_count = 0
 
+    def past_limit(rel: str, extra: int = 0) -> bool:
+        if abs_len is None or path_max is None:
+            return False
+        return abs_len + 1 + len(rel.encode("utf-8")) + extra >= path_max
+
+    if abs_len is not None and path_max is not None and abs_len + 2 >= path_max:
+        raise ValueError("cannot list the vault directory: its path is too long")
+
     def walk(dir_fd: int, rel_dir: str) -> None:
         nonlocal unreadable_count
         try:
             scanner = scandir_fn(dir_fd)
         except OSError:
+            if not rel_dir:
+                raise ValueError("cannot list the vault directory") from None
             reasons.add("incomplete_vault_scan")
             entries_map[rel_dir or "."] = "unreadable"
             unreadable_count += 1
@@ -701,6 +787,8 @@ def scan_vault_notes_fd(vault_fd: int, scandir_fn=os.scandir) -> VaultScan:
                     unreadable_count += 1
                     break
                 items.append(entry)
+        if not rel_dir and not items and "." in incomplete_dirs:
+            raise ValueError("cannot list any entry of the vault directory")
 
         for entry in items:
             name = entry.name
@@ -709,6 +797,11 @@ def scan_vault_notes_fd(vault_fd: int, scandir_fn=os.scandir) -> VaultScan:
             except UnicodeEncodeError:
                 continue
             rel = f"{rel_dir}/{name}" if rel_dir else name
+            if past_limit(rel):
+                reasons.add("incomplete_vault_scan")
+                entries_map[rel] = "unreadable"
+                unreadable_count += 1
+                continue
             try:
                 st = os.lstat(name, dir_fd=dir_fd)
             except OSError:
@@ -723,6 +816,12 @@ def scan_vault_notes_fd(vault_fd: int, scandir_fn=os.scandir) -> VaultScan:
             if stat.S_ISDIR(st.st_mode):
                 if name.startswith("."):
                     entries_map[rel] = "hidden_directory"
+                    continue
+                if past_limit(rel, extra=2):
+                    # The planner lists `<directory>/.` before it trusts a listing.
+                    reasons.add("incomplete_vault_scan")
+                    entries_map[rel] = "unreadable"
+                    unreadable_count += 1
                     continue
                 try:
                     child_fd = os.open(name, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=dir_fd)

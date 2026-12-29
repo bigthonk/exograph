@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import contextlib
+import io
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
+from unittest import mock
 
 EXPOSURE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = EXPOSURE_DIR.parents[2]
@@ -31,6 +36,90 @@ if str(EXPOSURE_DIR) not in sys.path:
 import audience  # noqa: E402
 import exposure  # noqa: E402
 import titles  # noqa: E402
+
+
+# The parent of every child keeps this word in its HOME and in a variable of its own. No child
+# may see either: each gets `child_env()` and nothing else.
+PARENT_MARKER = "exposure-parent-marker-5d1c"
+_HOMES: dict[str, Path] = {}
+
+
+def setUpModule() -> None:
+    temp = tempfile.TemporaryDirectory(prefix="exposure-homes-")
+    unittest.addModuleCleanup(temp.cleanup)
+    base = Path(temp.name).resolve()
+    parent_home = base / PARENT_MARKER
+    child_home = base / "home"
+    parent_home.mkdir()
+    (child_home / "tmp").mkdir(parents=True)
+    (child_home / ".gitconfig").write_text(
+        "[user]\n\tname = Test\n\temail = test@example.test\n", encoding="utf-8"
+    )
+    _HOMES.update(parent=parent_home, child=child_home)
+    patcher = mock.patch.dict(os.environ, {"HOME": str(parent_home), "EXPOSURE_PARENT_MARKER": PARENT_MARKER})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
+def tearDownModule() -> None:
+    # A child that still found the parent's HOME would leave its files there.
+    left = sorted(path.name for path in _HOMES["parent"].iterdir())
+    if left:
+        raise AssertionError(f"a child wrote into the parent's HOME: {left}")
+
+
+def child_env() -> dict[str, str]:
+    """The whole environment of a child: an isolated HOME, a fixed Git identity and
+    configuration, and system directories to find `sh` and `git` in."""
+    home = _HOMES["child"]
+    path = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    git = shutil.which("git")
+    if git is not None and str(Path(git).parent) not in path:
+        path.append(str(Path(git).parent))
+    return {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_STATE_HOME": str(home / ".local/state"),
+        "TMPDIR": str(home / "tmp"),
+        "PATH": os.pathsep.join(path),
+        "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"),
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CEILING_DIRECTORIES": str(home.parent),
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.test",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.test",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+def run_child(
+    cmd: list[str],
+    *,
+    stdin_bytes: bytes | None = None,
+    check: bool = False,
+) -> subprocess.CompletedProcess:
+    """Run one child. Every child of these tests starts here, with `child_env()` and in its
+    own home, outside any repository whose Git configuration it could pick up."""
+    proc = subprocess.run(
+        cmd,
+        input=stdin_bytes if stdin_bytes is not None else b"",
+        capture_output=True,
+        timeout=60,
+        env=child_env(),
+        cwd=_HOMES["child"],
+    )
+    if PARENT_MARKER.encode() in proc.stdout + proc.stderr:
+        raise AssertionError(f"{Path(cmd[0]).name} saw the parent's HOME or variable")
+    if check and proc.returncode != 0:
+        raise AssertionError(
+            f"{Path(cmd[0]).name} exited {proc.returncode}: {proc.stderr.decode(errors='replace')}"
+        )
+    return proc
 
 
 def snapshot(root: Path) -> dict[Path, tuple]:
@@ -51,8 +140,8 @@ def snapshot(root: Path) -> dict[Path, tuple]:
 def make_plan_for_collection(collection: Path, vault: Path, name: str = "private-notes") -> dict:
     """Build a version-1 plan JSON matching `examples/import/plan` for synthetic tests."""
     if PLAN_BINARY.is_file() and os.access(PLAN_BINARY, os.X_OK) and vault.is_dir():
-        out = subprocess.check_output([str(PLAN_SCRIPT), str(collection), str(vault), name], timeout=60)
-        return json.loads(out)
+        out = run_child([str(PLAN_SCRIPT), str(collection), str(vault), name], check=True)
+        return json.loads(out.stdout)
 
     subtree = f"sources/{name}"
     files = []
@@ -113,12 +202,7 @@ def make_plan_for_collection(collection: Path, vault: Path, name: str = "private
 
 
 def run_cli(*args: str, stdin_bytes: bytes | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, "-B", str(EXPOSURE_SCRIPT), *args],
-        input=stdin_bytes,
-        capture_output=True,
-        timeout=60,
-    )
+    return run_child([sys.executable, "-B", str(EXPOSURE_SCRIPT), *args], stdin_bytes=stdin_bytes)
 
 
 class TitleParsingTests(unittest.TestCase):
@@ -1063,6 +1147,639 @@ class AccessBoundaryAndMissingDataTests(unittest.TestCase):
         self.assertEqual(susp_body["destination"]["unresolved_reasons"], ["suspended_agent"])
 
 
+class IsolatedHomeTests(unittest.TestCase):
+    """S7: no child of these tests sees the HOME, Git configuration or variables of its parent."""
+
+    def test_children_get_an_isolated_home_and_controlled_git_config(self):
+        # The parent holds the marker twice over.
+        self.assertEqual(Path(os.environ["HOME"]).name, PARENT_MARKER)
+        self.assertEqual(os.environ["EXPOSURE_PARENT_MARKER"], PARENT_MARKER)
+
+        probe = run_child(
+            [sys.executable, "-B", "-c", "import json, os; print(json.dumps(dict(os.environ)))"],
+            check=True,
+        )
+        seen = json.loads(probe.stdout)
+        self.assertEqual(seen["HOME"], str(_HOMES["child"]))
+        self.assertNotIn("EXPOSURE_PARENT_MARKER", seen)
+        self.assertNotIn(PARENT_MARKER, json.dumps(seen))
+        self.assertEqual(seen["GIT_CONFIG_GLOBAL"], str(_HOMES["child"] / ".gitconfig"))
+        self.assertEqual(seen["GIT_CONFIG_SYSTEM"], os.devnull)
+        # Nothing of the parent's environment but what `child_env()` names.
+        self.assertLessEqual(set(seen) - {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}, set(child_env()))
+
+        # A grandchild inherits the same home: the planner's launcher is a shell script.
+        nested = run_child(["/bin/sh", "-c", 'printf "%s\\n" "$HOME" "${EXPOSURE_PARENT_MARKER-unset}"'], check=True)
+        self.assertEqual(nested.stdout.decode().splitlines(), [str(_HOMES["child"]), "unset"])
+
+        if shutil.which("git", path=child_env()["PATH"]) is not None:
+            listed = run_child(["git", "config", "--list", "--show-origin"], check=True).stdout.decode()
+            self.assertIn("user.name=Test", listed)
+            self.assertIn("user.email=test@example.test", listed)
+            for line in listed.splitlines():
+                self.assertTrue(
+                    line.startswith(f"file:{_HOMES['child'] / '.gitconfig'}\t"),
+                    f"Git read configuration from elsewhere: {line!r}",
+                )
+
+    def test_every_child_starts_in_run_child(self):
+        source = Path(__file__).read_text(encoding="utf-8")
+        launchers = {
+            "subprocess." + name + "(": 0
+            for name in ("Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")
+        }
+        launchers.update({"os." + name: 0 for name in ("system(", "popen(", "exec", "spawn", "posix_spawn", "fork")})
+        launchers["subprocess." + "run("] = 1
+        for needle, expected in launchers.items():
+            self.assertEqual(source.count(needle), expected, f"{needle} outside run_child")
+        # The exposure program starts no process of its own.
+        for module in ("exposure.py", "audience.py", "titles.py"):
+            text = (EXPOSURE_DIR / module).read_text(encoding="utf-8")
+            self.assertNotIn("subprocess", text, module)
+            self.assertNotIn("expanduser", text, module)
+            self.assertNotIn("Path.home", text, module)
+
+
+class SourceReachTests(unittest.TestCase):
+    """B1: with `--as`, a collection that an Exograph root manages is read only within the
+    caller's reach, and a refusal says nothing of what is there."""
+
+    CANARY = "Severance Canary"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "root"
+        self.alice_vault = self.root / "vaults/person/alice"
+        self.secret_vault = self.root / "vaults/team/secret-team"
+        self.public_vault = self.root / "vaults/team/public-team"
+        self.bob_vault = self.root / "vaults/person/bob"
+        (self.alice_vault / "sources/diary").mkdir(parents=True)
+        (self.secret_vault / "plans").mkdir(parents=True)
+        (self.public_vault / "drafts").mkdir(parents=True)
+        self.bob_vault.mkdir(parents=True)
+        (self.root / "exograph.toml").write_text(
+            'schema = 2\norganisation = "larkspur"\n\n'
+            '[people.alice]\nteams = ["secret-team"]\n\n'
+            '[people.bob]\nteams = ["public-team"]\n',
+            encoding="utf-8",
+        )
+        (self.alice_vault / "salary.md").write_bytes(b"# Alice Severance Canary\nBody.\n")
+        (self.alice_vault / "sources/diary/entry.md").write_bytes(
+            b"---\ntitle: Diary Severance Canary\n---\nBody.\n"
+        )
+        (self.secret_vault / "plans/merger.md").write_bytes(b"# Merger Severance Canary\n")
+        (self.public_vault / "drafts/open.md").write_bytes(b"# Open Draft\n")
+
+    def _run(self, plan: dict, collection: Path, *flags: str) -> subprocess.CompletedProcess:
+        return run_cli(
+            "-", str(collection), str(self.bob_vault), "--as", "person:bob", *flags,
+            stdin_bytes=json.dumps(plan).encode(),
+        )
+
+    def test_managed_collection_outside_the_callers_reach_is_denied_unread(self):
+        before = snapshot(self.base)
+        for collection in (
+            self.alice_vault,
+            self.alice_vault / "sources",
+            self.alice_vault / "sources/diary",
+            self.secret_vault,
+            self.secret_vault / "plans",
+        ):
+            # The planner has no access rule. Its plan names the files, never their titles.
+            plan = make_plan_for_collection(collection, self.bob_vault, "notes")
+            self.assertTrue(plan["files"], collection)
+            self.assertTrue(all(f["status"] == "copy" for f in plan["files"]), collection)
+            self.assertNotIn(self.CANARY, json.dumps(plan))
+            for root_flags in ([], ["--root", str(self.root)]):
+                for flags in ([], ["--json"], ["--shareable"], ["--shareable", "--json"]):
+                    res = self._run(plan, collection, *root_flags, *flags)
+                    where = f"{collection} {root_flags} {flags}"
+                    self.assertEqual(res.returncode, 0, where + res.stderr.decode())
+                    self.assertNotIn(self.CANARY, res.stdout.decode() + res.stderr.decode(), where)
+                body = json.loads(self._run(plan, collection, *root_flags, "--json").stdout)
+                self.assertEqual(body["destination"]["unresolved_reasons"], ["source_not_in_caller_reach"])
+                self.assertEqual(body["destination"]["policy_source"], "denied")
+                self.assertIn("access_denied", body["completeness"]["missing_data_reasons"])
+                self.assertFalse(body["completeness"]["complete"])
+                for key in ("proposed_additions", "already_present", "refused", "existing_personal_entries"):
+                    self.assertIsNone(body[key], key)
+                share = json.loads(self._run(plan, collection, *root_flags, "--shareable", "--json").stdout)
+                self.assertIsNone(share["counts"]["proposed_additions"])
+                self.assertIsNone(share["counts"]["newly_discoverable_titles"])
+        self.assertEqual(before, snapshot(self.base))
+
+    def test_denial_does_not_say_whether_the_folder_exists(self):
+        present = self.alice_vault / "sources/diary"
+        absent = self.alice_vault / "sources/no-such-folder"
+        plan = make_plan_for_collection(present, self.bob_vault, "notes")
+        self.assertFalse(absent.exists())
+        for flags in (["--json"], [], ["--shareable", "--json"]):
+            there = self._run(plan, present, *flags)
+            gone = self._run(plan, absent, *flags)
+            self.assertEqual(there.returncode, 0, flags)
+            self.assertEqual((there.returncode, there.stdout, there.stderr), (gone.returncode, gone.stdout, gone.stderr))
+
+    def test_collection_in_a_vault_the_caller_reads_is_previewed(self):
+        collection = self.public_vault / "drafts"
+        plan = make_plan_for_collection(collection, self.bob_vault, "notes")
+        for root_flags in ([], ["--root", str(self.root)]):
+            res = self._run(plan, collection, *root_flags, "--json")
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            body = json.loads(res.stdout)
+            self.assertTrue(body["completeness"]["complete"], body["completeness"])
+            self.assertEqual([item["title"] for item in body["proposed_additions"]], ["Open Draft"])
+        # Without a caller the program reads as the person at the keyboard, as the planner does.
+        own_plan = make_plan_for_collection(self.alice_vault, self.bob_vault, "notes")
+        local = run_cli(
+            "-", str(self.alice_vault), str(self.bob_vault), "--json",
+            stdin_bytes=json.dumps(own_plan).encode(),
+        )
+        self.assertEqual(local.returncode, 0, local.stderr.decode())
+        self.assertIn(self.CANARY, local.stdout.decode())
+
+    def test_vaults_of_another_root_are_out_of_reach(self):
+        other = self.base / "other-root"
+        zed_vault = other / "vaults/person/zed"
+        zed_vault.mkdir(parents=True)
+        (other / "exograph.toml").write_text(
+            'schema = 2\norganisation = "elsewhere"\n[people.zed]\n[people.bob]\n', encoding="utf-8"
+        )
+        (zed_vault / "secret.md").write_bytes(b"# Zed Severance Canary\n")
+
+        # 1. The collection lies in a vault of the other root: `person:bob` means nothing there.
+        plan = make_plan_for_collection(zed_vault, self.bob_vault, "notes")
+        for flags in ([], ["--json"], ["--shareable", "--json"]):
+            res = self._run(plan, zed_vault, *flags)
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            self.assertNotIn(self.CANARY, res.stdout.decode() + res.stderr.decode())
+        body = json.loads(self._run(plan, zed_vault, "--json").stdout)
+        self.assertEqual(body["destination"]["unresolved_reasons"], ["source_not_in_caller_reach"])
+        self.assertIsNone(body["proposed_additions"])
+
+        # 2. The collection holds the other root: its plain files are read, its vaults are not.
+        shelf = self.base / "shelf"
+        (shelf / "plain").mkdir(parents=True)
+        (shelf / "plain/ok.md").write_bytes(b"# Plain Note\n")
+        other.rename(shelf / "kept")
+        plan = make_plan_for_collection(shelf, self.bob_vault, "notes")
+        managed = "kept/vaults/person/zed/secret.md"
+        self.assertEqual(sorted(f["source"] for f in plan["files"]), [managed, "plain/ok.md"])
+        res = self._run(plan, shelf, "--json")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        self.assertNotIn(self.CANARY, res.stdout.decode() + res.stderr.decode())
+        body = json.loads(res.stdout)
+        rows = {item["source"]: item for item in body["proposed_additions"]}
+        self.assertEqual(rows["plain/ok.md"]["title"], "Plain Note")
+        self.assertIsNone(rows[managed]["title"])
+        self.assertEqual(rows[managed]["title_status"], "source_not_in_caller_reach")
+        self.assertFalse(body["completeness"]["complete"])
+        self.assertIn("source_not_in_caller_reach", body["completeness"]["missing_data_reasons"])
+        text = self._run(plan, shelf)
+        self.assertNotIn(self.CANARY, text.stdout.decode() + text.stderr.decode())
+
+
+class EnclosingRootTests(unittest.TestCase):
+    """B2: a vault of a root that lies in the `vaults/` of another root is read by that
+    root's readers too, so its audience is never reported as resolved."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.source = self.base / "collection"
+        self.source.mkdir()
+        (self.source / "note.md").write_bytes(b"# Nested Canary Title\nBody.\n")
+        self.inner_config = 'schema = 2\norganisation = "inner"\n\n[people.alex]\n'
+
+        self.outer = self.base / "outer"
+        self.inner = self.outer / "vaults/team/maps/nested"
+        self.vault = self.inner / "vaults/person/alex"
+        self.vault.mkdir(parents=True)
+        (self.outer / "exograph.toml").write_text(
+            'schema = 2\norganisation = "outer"\n\n'
+            '[people.alex]\nteams = ["maps"]\n\n[people.blair]\nteams = ["maps"]\n',
+            encoding="utf-8",
+        )
+        (self.inner / "exograph.toml").write_text(self.inner_config, encoding="utf-8")
+        (self.vault / "kept.md").write_bytes(b"# Kept Canary Title\n")
+        self.plan = make_plan_for_collection(self.source, self.vault, "notes")
+        self.forbidden = (
+            "alex", "blair", "maps", "nested", "outer", "inner", "note.md", "kept.md",
+            "Nested Canary Title", "Kept Canary Title", str(self.base),
+        )
+
+    def _run(self, vault: Path, *flags: str) -> subprocess.CompletedProcess:
+        return run_cli("-", str(self.source), str(vault), *flags, stdin_bytes=json.dumps(self.plan).encode())
+
+    def test_nested_personal_vault_is_unresolved_in_both_modes(self):
+        before = snapshot(self.base)
+        for root_flags in ([], ["--root", str(self.inner)]):
+            res = self._run(self.vault, *root_flags, "--json")
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            body = json.loads(res.stdout)
+            dest = body["destination"]
+            self.assertEqual(dest["vault_id"], "person/alex")
+            self.assertEqual(dest["audience_status"], "unresolved", root_flags)
+            self.assertEqual(dest["audience_kind"], "unresolved")
+            self.assertEqual(dest["unresolved_reasons"], ["enclosing_root"])
+            self.assertIsNone(dest["known_readers"])
+            self.assertFalse(body["completeness"]["complete"])
+            self.assertIn("unresolved_audience", body["completeness"]["missing_data_reasons"])
+            self.assertIsNone(body["existing_personal_entries"])
+            self.assertIsNone(body["existing_shared_entries"])
+            self.assertEqual(len(body["existing_unresolved_entries"]), 1)
+            self.assertEqual(len(body["unresolved_audience"]["proposed_additions"]), 1)
+            self.assertTrue(all(item["audience"] == "unresolved" for item in body["proposed_additions"]))
+
+            text = self._run(self.vault, *root_flags).stdout.decode()
+            self.assertIn("UNRESOLVED AUDIENCE", text)
+            self.assertNotIn("Existing Personal Entries", text)
+
+            for flags in (["--shareable", "--json"], ["--shareable"]):
+                share_res = self._run(self.vault, *root_flags, *flags)
+                self.assertEqual(share_res.returncode, 0, share_res.stderr.decode())
+                out = share_res.stdout.decode() + share_res.stderr.decode()
+                for word in self.forbidden:
+                    self.assertNotIn(word, out, f"shareable output leaked {word!r}")
+            share = json.loads(self._run(self.vault, *root_flags, "--shareable", "--json").stdout)
+            self.assertEqual(share["destination"]["audience_status"], "unresolved")
+            self.assertEqual(share["destination"]["audience_kind"], "unresolved")
+            self.assertEqual(share["destination"]["unresolved_reasons"], ["enclosing_root"])
+            self.assertIsNone(share["destination"]["known_reader_counts"])
+            self.assertFalse(share["completeness"]["complete"])
+            self.assertIsNone(share["counts"]["proposed_additions_personal"])
+            self.assertIsNone(share["counts"]["existing_personal_entries"])
+            self.assertEqual(share["counts"]["proposed_additions_unresolved"], 1)
+        self.assertEqual(before, snapshot(self.base))
+
+    def test_a_caller_of_the_inner_root_is_not_authorized_by_it_alone(self):
+        for root_flags in ([], ["--root", str(self.inner)]):
+            for flags in (["--json"], [], ["--shareable", "--json"]):
+                res = self._run(self.vault, *root_flags, "--as", "person:alex", *flags)
+                self.assertEqual(res.returncode, 0, res.stderr.decode())
+                out = res.stdout.decode() + res.stderr.decode()
+                self.assertNotIn("Canary Title", out)
+                self.assertNotIn("kept.md", out)
+            body = json.loads(self._run(self.vault, *root_flags, "--as", "person:alex", "--json").stdout)
+            self.assertEqual(body["destination"]["unresolved_reasons"], ["enclosing_root"])
+            self.assertEqual(body["destination"]["policy_source"], "denied")
+            self.assertIn("access_denied", body["completeness"]["missing_data_reasons"])
+            self.assertIsNone(body["proposed_additions"])
+            self.assertIsNone(body["existing_unresolved_entries"])
+
+    def test_a_root_beside_another_config_stays_resolved(self):
+        # An `exograph.toml` further up does not enclose a root that is outside its `vaults/`.
+        parent = self.base / "plain-parent"
+        root = parent / "work/root"
+        vault = root / "vaults/person/alex"
+        vault.mkdir(parents=True)
+        (parent / "vaults").mkdir()
+        (parent / "exograph.toml").write_text(
+            'schema = 2\norganisation = "outer"\n\n[people.blair]\n', encoding="utf-8"
+        )
+        (root / "exograph.toml").write_text(self.inner_config, encoding="utf-8")
+        for root_flags in ([], ["--root", str(root)]):
+            for caller in ([], ["--as", "person:alex"]):
+                res = self._run(vault, *root_flags, *caller, "--json")
+                self.assertEqual(res.returncode, 0, res.stderr.decode())
+                body = json.loads(res.stdout)
+                self.assertEqual(body["destination"]["audience_status"], "resolved")
+                self.assertEqual(body["destination"]["audience_kind"], "personal")
+                self.assertEqual(body["destination"]["known_readers"]["people"], ["person:alex"])
+                self.assertTrue(body["completeness"]["complete"], body["completeness"])
+                self.assertEqual(len(body["proposed_additions"]), 1)
+
+
+class InventoryParityTests(unittest.TestCase):
+    """S2, S4, S6 and N1: what the planner refuses or cannot see is never an addition."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.source = self.base / "s"
+        self.vault = self.base / "v"
+        self.source.mkdir()
+        self.vault.mkdir()
+
+    def _report(self, plan: dict, *flags: str) -> subprocess.CompletedProcess:
+        return run_cli(
+            "-", str(self.source), str(self.vault), *flags, stdin_bytes=json.dumps(plan).encode()
+        )
+
+    def test_unusable_vault_inventory_is_rejected(self):
+        (self.source / "new.md").write_bytes(b"# New Private Title\n")
+        (self.vault / "sub").mkdir()
+        (self.vault / "sub/kept.md").write_bytes(b"# Kept\n")
+        plan = make_plan_for_collection(self.source, self.vault, "notes")
+        self.assertEqual([f["status"] for f in plan["files"]], ["copy"])
+        plan_file = self.base / "plan.json"
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        root_ino = self.vault.stat().st_ino
+
+        def open_fails(dir_fd: int):
+            raise OSError(5, "simulated listing failure")
+
+        class _NoEntry:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise OSError(5, "simulated entry failure")
+
+        def all_entries_fail(dir_fd: int):
+            return _NoEntry()
+
+        def below_the_root(failing):
+            def scandir(dir_fd: int):
+                if os.fstat(dir_fd).st_ino == root_ino:
+                    return os.scandir(dir_fd)
+                return failing(dir_fd)
+
+            return scandir
+
+        for failing in (open_fails, all_entries_fail):
+            vault_fd = titles.open_plain_directory(self.vault)
+            self.addCleanup(os.close, vault_fd)
+            with self.assertRaises(ValueError, msg=failing.__name__):
+                titles.scan_vault_notes_fd(vault_fd, scandir_fn=failing)
+
+            def failing_scan(fd: int, **kwargs):
+                return titles.scan_vault_notes_fd(fd, scandir_fn=failing, **kwargs)
+
+            with mock.patch.object(exposure, "scan_vault_notes_fd", failing_scan):
+                with self.assertRaises(exposure.ExposureInputError, msg=failing.__name__):
+                    exposure.build_report(exposure.parse_plan(json.dumps(plan)), self.source, self.vault)
+                for flags in (["--json"], ["--shareable", "--json"], ["--shareable"]):
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        code = exposure.main([str(plan_file), str(self.source), str(self.vault), *flags])
+                    self.assertEqual(code, 2, (failing.__name__, flags))
+                    self.assertEqual(out.getvalue(), "", (failing.__name__, flags))
+                    if "--shareable" in flags:
+                        self.assertEqual(err.getvalue(), "exposure: invalid directory\n")
+
+            # The same failure below the root leaves a partial inventory, as in the planner.
+            scan = titles.scan_vault_notes_fd(vault_fd, scandir_fn=below_the_root(failing))
+            self.assertFalse(scan.complete)
+            self.assertEqual(scan.notes, [])
+            self.assertIn("sub", scan.entries)
+
+        # Neither can the planner list a vault whose own path leaves no room for `/.`.
+        vault_fd = titles.open_plain_directory(self.vault)
+        self.addCleanup(os.close, vault_fd)
+        listed = titles.scan_vault_notes_fd(vault_fd, abs_len=4093, path_max=4096)
+        self.assertEqual(listed.entries, {"sub": "unreadable"})
+        with self.assertRaises(ValueError):
+            titles.scan_vault_notes_fd(vault_fd, abs_len=4094, path_max=4096)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux PATH_MAX")
+    def test_existing_note_past_path_max_stays_an_obstruction(self):
+        path_max = os.pathconf(str(self.vault), "PC_PATH_MAX")
+        name = "b" * 200
+        subtree = f"sources/{name}"
+        leaf = "n" * 197 + ".md"
+        seg = "a" * 99
+        segs: list[str] = []
+        top = len(os.fsencode(self.vault)) + 1 + len(subtree)
+        while top + (len(segs) + 1) * (len(seg) + 1) < path_max - 60:
+            segs.append(seg)
+        rel = "/".join([*segs, leaf])
+        dest = f"{subtree}/{rel}"
+        dest_parent = self.vault / subtree / "/".join(segs)
+        # The planner can list the parent and read the source, but cannot name the note itself.
+        self.assertLess(len(os.fsencode(dest_parent)) + 2, path_max)
+        self.assertGreaterEqual(len(os.fsencode(dest_parent / leaf)), path_max + 4)
+        self.assertLess(len(os.fsencode(self.source / rel)), path_max)
+
+        raw = b"# Deep Private Title\nSame bytes.\n"
+        (self.source / "/".join(segs)).mkdir(parents=True)
+        (self.source / rel).write_bytes(raw)
+        dest_parent.mkdir(parents=True)
+        parent_fd = os.open(dest_parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            note_fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=parent_fd)
+            try:
+                os.write(note_fd, raw)
+            finally:
+                os.close(note_fd)
+            self.assertEqual(os.stat(leaf, dir_fd=parent_fd).st_size, len(raw))
+        finally:
+            os.close(parent_fd)
+        with self.assertRaises(OSError):
+            os.lstat(dest_parent / leaf)
+
+        row = {
+            "source": rel,
+            "destination": dest,
+            "size": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "status": "blocked",
+            "reason": f"incompatible entry at {dest} (unreadable)",
+            "existing": "blocked",
+        }
+        plan = {"version": 1, "subtree": subtree, "files": [row], "ignored": [], "ambiguous_titles": []}
+        if PLAN_BINARY.is_file() and os.access(PLAN_BINARY, os.X_OK):
+            real = json.loads(
+                run_child([str(PLAN_SCRIPT), str(self.source), str(self.vault), name], check=True).stdout
+            )
+            self.assertEqual(real, plan)
+
+        res = self._report(plan, "--json")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        body = json.loads(res.stdout)
+        self.assertEqual(body["already_present"], [])
+        self.assertEqual(body["proposed_additions"], [])
+        self.assertEqual(
+            [(r["status"], r["reason"], r["existing"]) for r in body["refused"]],
+            [("blocked", row["reason"], "blocked")],
+        )
+        self.assertNotIn("stale_destination_plan", body["completeness"]["missing_data_reasons"])
+        # The note cannot be named by the vault's loader either, so it is no known entry.
+        self.assertIn("incomplete_vault_scan", body["completeness"]["missing_data_reasons"])
+        self.assertEqual(body["observed_existing_entries"], [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux PATH_MAX")
+    def test_directory_the_planner_cannot_enter_stays_an_obstruction(self):
+        # The planner looks at `<directory>/.` before it trusts a listing, so a directory two
+        # bytes short of the limit is unreadable to it, though a descriptor opens it.
+        path_max = os.pathconf(str(self.vault), "PC_PATH_MAX")
+        name = "b" * 200
+        subtree = f"sources/{name}"
+        room = path_max - 2 - (len(os.fsencode(self.vault)) + 1 + len(subtree))
+        segs = []
+        while room > 0:
+            size = min(100, room - 1)
+            if 0 < room - 1 - size < 2:
+                size -= 2
+            segs.append("d" * size)
+            room -= size + 1
+        self.assertEqual(room, 0)
+        rel_dir = "/".join(segs)
+        dest_dir = self.vault / subtree / rel_dir
+        self.assertEqual(len(os.fsencode(dest_dir)), path_max - 2)
+
+        raw = b"# Edge Private Title\n"
+        (self.source / rel_dir).mkdir(parents=True)
+        (self.source / rel_dir / "x.md").write_bytes(raw)
+        dest_dir.mkdir(parents=True)
+        row = {
+            "source": f"{rel_dir}/x.md",
+            "destination": f"{subtree}/{rel_dir}/x.md",
+            "size": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "status": "blocked",
+            "reason": f"incompatible entry at {subtree}/{rel_dir} (unreadable)",
+        }
+        plan = {"version": 1, "subtree": subtree, "files": [row], "ignored": [], "ambiguous_titles": []}
+        if PLAN_BINARY.is_file() and os.access(PLAN_BINARY, os.X_OK):
+            real = json.loads(
+                run_child([str(PLAN_SCRIPT), str(self.source), str(self.vault), name], check=True).stdout
+            )
+            self.assertEqual(real, plan)
+
+        res = self._report(plan, "--json")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        body = json.loads(res.stdout)
+        self.assertEqual(body["proposed_additions"], [])
+        self.assertEqual(
+            [(r["status"], r["reason"], r["existing"]) for r in body["refused"]],
+            [("blocked", row["reason"], None)],
+        )
+        self.assertNotIn("stale_destination_plan", body["completeness"]["missing_data_reasons"])
+
+    def _collision_plan(self, incoming: str, statuses: dict[str, tuple[str, str | None]]) -> dict:
+        """The real plan when the planner is built, else the rows as the planner writes them."""
+        if PLAN_BINARY.is_file() and os.access(PLAN_BINARY, os.X_OK):
+            return json.loads(
+                run_child([str(PLAN_SCRIPT), str(self.source), str(self.vault), "notes"], check=True).stdout
+            )
+        plan = make_plan_for_collection(self.source, self.vault, "notes")
+        for row in plan["files"]:
+            status, reason = statuses[row["source"]]
+            row["status"] = status
+            if reason is not None:
+                row["reason"] = reason
+        return plan
+
+    def test_spellings_this_python_cannot_fold_are_never_additions(self):
+        # U+1C89 and U+1C8A are a case pair since Unicode 16, which Python 3.12 does not have.
+        capital, small = "\u1c89.md", "\u1c8a.md"
+        known = unicodedata.category("\u1c89") != "Cn" and unicodedata.category("\u1c8a") != "Cn"
+        (self.vault / "sources/notes").mkdir(parents=True)
+        (self.vault / "sources/notes" / capital).write_bytes(b"# Stored\n")
+        (self.source / small).write_bytes(b"# Incoming Private Title\n")
+        reason = f"sources/notes/{small} conflicts with sources/notes/{capital}"
+        plan = self._collision_plan(small, {small: ("case_collision", reason)})
+        self.assertEqual(
+            [(f["source"], f["status"], f.get("reason")) for f in plan["files"]],
+            [(small, "case_collision", reason)],
+            "the planner refuses this pair",
+        )
+
+        res = self._report(plan, "--json")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        body = json.loads(res.stdout)
+        self.assertEqual(body["proposed_additions"], [])
+        self.assertEqual(body["already_present"], [])
+        self.assertEqual(len(body["refused"]), 1)
+        refused = body["refused"][0]
+        missing = body["completeness"]["missing_data_reasons"]
+        share = json.loads(self._report(plan, "--shareable", "--json").stdout)
+        # The plan is the planner's own and the vault has not changed since.
+        self.assertNotIn("stale_destination_plan", missing)
+        if known:
+            self.assertEqual((refused["status"], refused["reason"]), ("case_collision", reason))
+            self.assertEqual(share["counts"]["proposed_additions"], 0)
+        else:
+            self.assertEqual(refused["status"], "blocked")
+            self.assertIn(f"sources/notes/{capital}", refused["reason"])
+            self.assertIn("Unicode " + unicodedata.unidata_version, refused["reason"])
+            self.assertIn("unicode_fold_uncertain", missing)
+            self.assertFalse(body["completeness"]["complete"])
+            self.assertFalse(share["completeness"]["complete"])
+            self.assertIsNone(share["counts"]["proposed_additions"])
+            self.assertIsNone(share["counts"]["newly_discoverable_filenames"])
+            self.assertIsNone(share["counts"]["refused"])
+
+        # Both spellings in the collection: neither is an addition.
+        (self.vault / "sources/notes" / capital).unlink()
+        (self.source / capital).write_bytes(b"# Second Private Title\n")
+        both = {
+            small: ("case_collision", f"sources/notes/{small} conflicts with sources/notes/{capital}"),
+            capital: ("case_collision", f"sources/notes/{capital} conflicts with sources/notes/{small}"),
+        }
+        plan = self._collision_plan(small, both)
+        self.assertEqual({f["status"] for f in plan["files"]}, {"case_collision"})
+        body = json.loads(self._report(plan, "--json").stdout)
+        self.assertEqual(body["proposed_additions"], [])
+        self.assertEqual(len(body["refused"]), 2)
+
+    def test_characters_no_unicode_table_knows_are_uncertain_only_against_a_possible_partner(self):
+        # A noncharacter has no case in any version, and no Python can say so for the planner.
+        (self.vault / "sources/notes").mkdir(parents=True)
+        (self.vault / "sources/notes/x\ufdd1.md").write_bytes(b"# Stored\n")
+        (self.vault / "sources/notes/plain.md").write_bytes(b"# Plain\n")
+        (self.source / "x\ufdd0.md").write_bytes(b"# Unknown Pair Title\n")
+        (self.source / "solo\ufdd0note.md").write_bytes(b"# Unknown Solo Title\n")
+        (self.source / "fresh.md").write_bytes(b"# Fresh Title\n")
+        plan = make_plan_for_collection(self.source, self.vault, "notes")
+        self.assertEqual({f["status"] for f in plan["files"]}, {"copy"})
+
+        res = self._report(plan, "--json")
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        body = json.loads(res.stdout)
+        self.assertEqual(
+            sorted(item["source"] for item in body["proposed_additions"]),
+            ["fresh.md", "solo\ufdd0note.md"],
+        )
+        self.assertEqual([item["source"] for item in body["refused"]], ["x\ufdd0.md"])
+        self.assertEqual(body["refused"][0]["status"], "blocked")
+        self.assertIn("sources/notes/x\ufdd1.md", body["refused"][0]["reason"])
+        self.assertFalse(body["completeness"]["complete"])
+        self.assertEqual(body["completeness"]["missing_data_reasons"], ["unicode_fold_uncertain", "unresolved_audience"])
+        share = json.loads(self._report(plan, "--shareable", "--json").stdout)
+        self.assertIsNone(share["counts"]["proposed_additions"])
+        self.assertIsNone(share["counts"]["refused"])
+        self.assertIsNone(share["counts"]["newly_discoverable_filenames"])
+        self.assertIsNone(share["counts"]["newly_discoverable_titles"])
+
+    def test_shareable_spellings_never_echo_arguments(self):
+        (self.source / "note.md").write_bytes(b"# Private Title\n")
+        plan = make_plan_for_collection(self.source, self.vault, "notes")
+        canary = "PrivateArgCanary"
+        for spelling in ("--shareable", "--shareabl", "--share", "--sh", "--s", "--shareable=yes", "--share=1"):
+            for extra in ([f"--bogus-{canary}"], [f"positional-{canary}"], ["--for", canary], ["--as"]):
+                res = self._report(plan, spelling, *extra)
+                where = f"{spelling} {extra}"
+                self.assertEqual(res.returncode, 2, where)
+                self.assertEqual(res.stdout, b"", where)
+                self.assertNotIn(canary, res.stderr.decode(), where)
+                self.assertNotIn(str(self.base), res.stderr.decode(), where)
+                self.assertIn(
+                    res.stderr.decode(),
+                    ("exposure: invalid arguments\n", "exposure: invalid caller identity\n"),
+                    where,
+                )
+        # Only the whole word asks for the count-only report. A shortened one is refused and
+        # prints nothing, instead of printing the private report or the counts.
+        for short in ("--share", "--sh", "--js", "--ro"):
+            res = self._report(plan, short)
+            self.assertEqual(res.returncode, 2, short)
+            self.assertEqual(res.stdout, b"", short)
+        whole = self._report(plan, "--shareable", "--json")
+        self.assertEqual(whole.returncode, 0, whole.stderr.decode())
+        self.assertEqual(json.loads(whole.stdout)["mode"], "shareable")
+
+
 @unittest.skipUnless(
     PLAN_BINARY.is_file() and os.access(PLAN_BINARY, os.X_OK),
     "build examples/import first with: cargo build --locked --example import",
@@ -1072,17 +1789,16 @@ class RealPlannerIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
             fixture = base / "fixture"
-            subprocess.run([sys.executable, str(FIXTURE_SCRIPT), str(fixture)], check=True)
+            run_child([sys.executable, "-B", str(FIXTURE_SCRIPT), str(fixture)], check=True)
             collection = fixture / "collection"
             vault = fixture / "vault"
             if sys.platform.startswith("linux"):
                 (collection / "budget\\2026.md").write_bytes(b"# Budget 2026\nSynthetic.\n")
 
             before = snapshot(base)
-            plan_bytes = subprocess.check_output(
-                [str(PLAN_SCRIPT), str(collection), str(vault), "notes"],
-                timeout=60,
-            )
+            plan_bytes = run_child(
+                [str(PLAN_SCRIPT), str(collection), str(vault), "notes"], check=True
+            ).stdout
 
             local_res = run_cli("-", str(collection), str(vault), "--json", stdin_bytes=plan_bytes)
             self.assertEqual(local_res.returncode, 0, local_res.stderr.decode())
@@ -1132,9 +1848,9 @@ class RealPlannerIntegrationTests(unittest.TestCase):
             (bob_vault / "sources/notes/note.md").write_bytes(b"# Bob Note\nDifferent bytes.\n")
 
             # Generate genuine Rust plan directly from examples/import/plan (no Python fallback).
-            plan_bytes = subprocess.check_output(
-                [str(PLAN_SCRIPT), str(source), str(alice_vault), "notes"], timeout=60
-            )
+            plan_bytes = run_child(
+                [str(PLAN_SCRIPT), str(source), str(alice_vault), "notes"], check=True
+            ).stdout
             rust_plan = json.loads(plan_bytes)
             by_src = {f["source"]: f for f in rust_plan["files"]}
             self.assertEqual(by_src["note.md"]["status"], "identical")
@@ -1169,9 +1885,9 @@ class RealPlannerIntegrationTests(unittest.TestCase):
             cur.mkdir(parents=True)
             (cur / "n.md").write_bytes(b"# Deep Note\n")
             subtree_name = "b" * 200
-            plan_bytes = subprocess.check_output(
-                [str(PLAN_SCRIPT), str(source), str(vault), subtree_name], timeout=60
-            )
+            plan_bytes = run_child(
+                [str(PLAN_SCRIPT), str(source), str(vault), subtree_name], check=True
+            ).stdout
             rust_plan = json.loads(plan_bytes)
             self.assertEqual(rust_plan["files"][0]["status"], "blocked")
 
@@ -1235,42 +1951,34 @@ class RustParityDifferentialTests(unittest.TestCase):
                     )
                     shadows[name] = (f"sources/parity/{shadow_name}", swapped)
 
-            subprocess.run(
-                [str(RUST_BINARY), "sync", "--root", str(root), "--no-fetch"],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=60,
-            )
+            run_child([str(RUST_BINARY), "sync", "--root", str(root), "--no-fetch"], check=True)
             for name, py_title in py_titles.items():
                 rel = f"sources/parity/{name}"
-                out = subprocess.check_output(
+                out = run_child(
                     [
                         str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alex",
                         "read", json.dumps({"vault": "person/alex", "note": py_title}),
                     ],
-                    timeout=60,
-                )
+                    check=True,
+                ).stdout
                 self.assertEqual(json.loads(out)["loc"]["note"], rel, f"exact title mismatch for {name}: {py_title!r}")
                 if name in shadows:
                     shadow_rel, swapped = shadows[name]
-                    shadow_out = subprocess.check_output(
+                    shadow_out = run_child(
                         [
                             str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alex",
                             "read", json.dumps({"vault": "person/alex", "note": swapped}),
                         ],
-                        timeout=60,
-                    )
+                        check=True,
+                    ).stdout
                     self.assertEqual(json.loads(shadow_out)["loc"]["note"], shadow_rel)
 
             # Confirm Rust rejects "Budget 2026" (proving U+001C was NOT collapsed to space).
-            wrong_ws = subprocess.run(
+            wrong_ws = run_child(
                 [
                     str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alex",
                     "read", json.dumps({"vault": "person/alex", "note": "Budget 2026"}),
-                ],
-                capture_output=True,
-                timeout=60,
+                ]
             )
             self.assertNotEqual(wrong_ws.returncode, 0)
             self.assertEqual(json.loads(wrong_ws.stdout)["error"]["code"], "not_found")
@@ -1331,10 +2039,8 @@ class RustParityDifferentialTests(unittest.TestCase):
             (root / "exograph.toml").write_text(config_text, encoding="utf-8")
             for actor, earlier, expected in cases:
                 cli_flags = [arg for item in earlier for arg in ("--for", item)] + ["--as", actor]
-                proc = subprocess.run(
-                    [str(RUST_BINARY), "call", "--root", str(root), *cli_flags, "status", "{}"],
-                    capture_output=True,
-                    timeout=60,
+                proc = run_child(
+                    [str(RUST_BINARY), "call", "--root", str(root), *cli_flags, "status", "{}"]
                 )
                 if expected == "parse_error":
                     with self.assertRaises(ValueError, msg=f"expected parse_chain error for {cli_flags}"):
@@ -1423,10 +2129,8 @@ class RustParityDifferentialTests(unittest.TestCase):
                     vault = root / "vaults/person/alice"
                     vault.mkdir(parents=True)
                     (root / "exograph.toml").write_text(cfg, encoding="utf-8")
-                    proc = subprocess.run(
-                        [str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alice", "status", "{}"],
-                        capture_output=True,
-                        timeout=60,
+                    proc = run_child(
+                        [str(RUST_BINARY), "call", "--root", str(root), "--as", "person:alice", "status", "{}"]
                     )
                     self.assertEqual(proc.returncode == 0, expected_valid, f"Rust disagreed on {label}: {proc.stderr.decode()}")
                     if not expected_valid:
