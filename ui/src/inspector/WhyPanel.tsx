@@ -4,7 +4,7 @@
 // until asked for. Everything here is a field of the line's record or an answer of `links`
 // and `read`: it gives no reasons, because the record holds none.
 
-import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { NoteLoc, ObsLine } from '../api/generated';
@@ -554,6 +554,7 @@ function VerifiedLineage({
 export function WhyPanel({
   line,
   raw,
+  withheld = false,
   asOf,
   now = today(),
   startOf,
@@ -570,6 +571,12 @@ export function WhyPanel({
   line: ObsLine;
   /** The line as the file holds it. */
   raw: string | undefined;
+  /**
+   * The note of the line was refused as a whole: nothing read of the line is shown, and
+   * nothing is asked about it. `actions` keep their place, so what they hold open (a
+   * comparison that says it is unavailable) and the focus in it stay where they are.
+   */
+  withheld?: boolean | undefined;
   /** The day the view shows, when not now. */
   asOf?: string | undefined;
   /** The day it is now, where the caller knows better than the reader's clock (`currentDay`). */
@@ -604,6 +611,20 @@ export function WhyPanel({
     if (followed.current) heading.current?.focus();
     followed.current = false;
   }, [lineId]);
+  if (withheld) {
+    // The same header and the same keyed place for `actions` as below, and nothing else.
+    return (
+      <div className="flex flex-col gap-6">
+        <header className="flex flex-col gap-3">
+          <p className="text-md text-fg-muted">
+            Your current access does not include this note, so the details of this line are
+            withheld.
+          </p>
+          <Fragment key="actions">{actions}</Fragment>
+        </header>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-3">
@@ -635,7 +656,7 @@ export function WhyPanel({
             followed.current = true;
           }}
         />
-        {actions}
+        <Fragment key="actions">{actions}</Fragment>
       </header>
       {currentState ? (
         <VerifiedLineage

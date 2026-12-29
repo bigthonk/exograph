@@ -48,7 +48,12 @@ import { complete } from './resume-draft';
 import { WhyPanel } from './WhyPanel';
 import { noteTicks } from './ticks';
 import { useAsOf } from './useAsOf';
-import { useInspectorCurrentState, type KnownLineMap } from './useCurrentState';
+import {
+  useInspectorCurrentState,
+  watchRefusals,
+  type KnownLineMap,
+  type RefusalWatch,
+} from './useCurrentState';
 import { useNote } from './useNote';
 import { useWide } from './useWide';
 
@@ -134,13 +139,7 @@ function GateReason({ gate, id }: { gate: WriteGate; id: string }) {
 
 // ---- the page ----
 
-export function NoteInspector({
-  note: notePath,
-  vault,
-  asOf: asOfParam,
-  onResolved,
-  appended: handed,
-}: {
+interface NoteInspectorProps {
   note: string;
   vault: string | undefined;
   /** `as_of` as the address has it, valid or not. */
@@ -149,6 +148,35 @@ export function NoteInspector({
   onResolved: (vault: string, path: string) => void;
   /** A write made before this view opened (a new note's, say): shown as one made here. */
   appended?: AppendResult | undefined;
+}
+
+/**
+ * The view, with one client for every read made under it: the note's own readings, the
+ * status check's and the panel's. That client tells of each read the server refuses, so
+ * what a refusal covers is withdrawn in one place (`useInspectorCurrentState`), whoever
+ * asked.
+ */
+export function NoteInspector(props: NoteInspectorProps) {
+  const sessionCtx = useSession();
+  const watch = useMemo(() => watchRefusals(sessionCtx.api), [sessionCtx.api]);
+  const watched = useMemo(() => ({ ...sessionCtx, api: watch.api }), [sessionCtx, watch]);
+  return (
+    <SessionContext.Provider value={watched}>
+      <WatchedNote {...props} refusals={watch.listen} />
+    </SessionContext.Provider>
+  );
+}
+
+function WatchedNote({
+  note: notePath,
+  vault,
+  asOf: asOfParam,
+  onResolved,
+  appended: handed,
+  refusals,
+}: NoteInspectorProps & {
+  /** Every refused read made under this view. */
+  refusals: RefusalWatch['listen'];
 }) {
   const session = useReadySession();
   const sessionCtx = useSession();
@@ -497,13 +525,17 @@ export function NoteInspector({
     sessionScopeKey,
     deniedLineKeys,
     blockedKeys,
+    noteRefused,
   } = useInspectorCurrentState({
     sessionCtx,
+    refusals,
     session,
+    noteAsked: target,
     noteVault: note?.vault,
     notePath: note?.path,
     noteChecksum: note?.checksum,
     noteReady: note !== undefined,
+    noteReading: query.reads,
     refreshes: query.refreshes,
     inspectedLine: inspectedRow?.line,
     inspectedRaw: inspectedRow?.raw,
@@ -520,15 +552,18 @@ export function NoteInspector({
   });
 
   // What the note's dates and counts are taken from: every line but the refused ones,
-  // whose dates, kinds and number are withheld with their text.
+  // whose dates, kinds and number are withheld with their text. Of a note refused as a
+  // whole, none.
   const readableRows = useMemo(
     () =>
-      deniedLineKeys.size > 0
-        ? allRows.filter(
-            (r) => r.kind !== 'observation' || !deniedLineKeys.has(lineLocKey(r.line.loc)),
-          )
-        : allRows,
-    [allRows, deniedLineKeys],
+      noteRefused
+        ? []
+        : deniedLineKeys.size > 0
+          ? allRows.filter(
+              (r) => r.kind !== 'observation' || !deniedLineKeys.has(lineLocKey(r.line.loc)),
+            )
+          : allRows,
+    [allRows, deniedLineKeys, noteRefused],
   );
   // The bar's ticks are the dates of every line of the note, whatever date is shown.
   const ticks = useMemo(
@@ -555,36 +590,40 @@ export function NoteInspector({
     noteAccessDenied ||
     (inspectedRow !== undefined && deniedLineKeys.has(lineLocKey(inspectedRow.line.loc))) ||
     (currentState.status === 'ready' && currentState.evaluation.accessDenied);
+  // No composer over a line or a note that is withheld.
+  const composeOff = noteAccessDenied || lineAccessDenied || noteRefused;
   useLayoutEffect(() => {
-    composeBlockedRef.current = noteAccessDenied || lineAccessDenied;
-  }, [noteAccessDenied, lineAccessDenied]);
+    composeBlockedRef.current = composeOff;
+  }, [composeOff]);
   // Close the drawer state itself on access denial so global shortcuts (j/k/Escape) stay
   // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
   if (drawer !== 'closed' && lineAccessDenied) setDrawer('closed');
   const effectiveDrawerShown = drawerShown && !lineAccessDenied;
-  const effectiveRequest: ComposeRequest | undefined =
-    request && !noteAccessDenied && !lineAccessDenied ? request : undefined;
+  const effectiveRequest: ComposeRequest | undefined = request && !composeOff ? request : undefined;
   // Clear rejected compose URL params so navigating away from a denied line does not
   // activate a stale compose=replace/new on the next readable selection.
   useEffect(() => {
-    if (compose && (noteAccessDenied || lineAccessDenied)) closeComposer();
-  }, [compose, noteAccessDenied, lineAccessDenied, closeComposer]);
+    if (compose && composeOff) closeComposer();
+  }, [compose, composeOff, closeComposer]);
   const openSafeComposer = (kind: ComposeKind) => {
-    if (noteAccessDenied || lineAccessDenied) return;
+    if (composeOff) return;
     openComposer(kind);
   };
-  const visibleRows =
-    deniedLineKeys.size > 0
+  const visibleRows = noteRefused
+    ? []
+    : deniedLineKeys.size > 0
       ? rows.filter((r) => r.kind !== 'observation' || !deniedLineKeys.has(lineLocKey(r.line.loc)))
       : rows;
   // The lines of the day shown that this session may still read: what j and k step over,
   // and what a correction comparison may offer.
   const visibleObservations = useMemo(
     () =>
-      deniedLineKeys.size > 0
-        ? observations.filter((o) => !deniedLineKeys.has(lineLocKey(o.line.loc)))
-        : observations,
-    [observations, deniedLineKeys],
+      noteRefused
+        ? []
+        : deniedLineKeys.size > 0
+          ? observations.filter((o) => !deniedLineKeys.has(lineLocKey(o.line.loc)))
+          : observations,
+    [observations, deniedLineKeys, noteRefused],
   );
   const stepVisible = (delta: 1 | -1) => {
     const allowed = visibleObservations;
@@ -870,6 +909,7 @@ export function NoteInspector({
         <WhyPanel
           line={safePanelLine}
           raw={panelRow.raw}
+          withheld={noteRefused}
           asOf={asOf}
           now={day}
           startOf={startOf}
@@ -884,7 +924,7 @@ export function NoteInspector({
           actions={
             current ? (
               <>
-                {gate.open || !gate.hidden ? (
+                {!noteRefused && (gate.open || !gate.hidden) ? (
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap gap-2">
                       <ActionButton
@@ -916,7 +956,7 @@ export function NoteInspector({
                     visible={visibleObservations}
                     asOf={asOf}
                     ready={complete(note, query.reads)}
-                    unavailable={unavailable === query.reads}
+                    unavailable={noteRefused || unavailable === query.reads}
                     stale={!!failure}
                   />
                 ) : null}
@@ -979,10 +1019,10 @@ export function NoteInspector({
       {inspectedRow ? (
         <CurrentStateBanner
           line={inspectedRow.line}
-          raw={lineAccessDenied ? undefined : inspectedRow.raw}
+          raw={lineAccessDenied || noteRefused ? undefined : inspectedRow.raw}
           asOf={asOf}
           hiddenByDate={hiddenByDateRow !== undefined}
-          accessDenied={lineAccessDenied}
+          accessDenied={lineAccessDenied || noteRefused}
           query={currentState}
           onInspectCitation={inspectCitation}
         />
@@ -1019,18 +1059,21 @@ export function NoteInspector({
           >
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
               <div className="min-w-0">
+                {/* Of a note refused as a whole, only where it is: the address names that. */}
                 <h2 id="inspector-note-title" className="text-lg break-words text-fg">
-                  {note.title}
+                  {noteRefused ? note.path : note.title}
                 </h2>
                 <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
                   {note.vault ? <span className="font-medium text-fg">{note.vault}</span> : null}
                   <span className="font-mono text-mono break-all">{note.path}</span>
-                  <span className="font-mono text-mono" title={note.checksum}>
-                    {shortChecksum(note.checksum)}
-                  </span>
+                  {noteRefused ? null : (
+                    <span className="font-mono text-mono" title={note.checksum}>
+                      {shortChecksum(note.checksum)}
+                    </span>
+                  )}
                 </p>
                 <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
-                  {allRows.length === 0 && textShown ? (
+                  {noteRefused ? null : allRows.length === 0 && textShown ? (
                     whole ? (
                       <span>
                         {note.text.size === 1
@@ -1069,7 +1112,7 @@ export function NoteInspector({
                   Why this line
                 </Button>
               ) : null}
-              {gate.open || !gate.hidden ? (
+              {!noteRefused && (gate.open || !gate.hidden) ? (
                 <div className="flex flex-col items-end gap-2">
                   <ActionButton
                     gate={gate}
@@ -1085,34 +1128,36 @@ export function NoteInspector({
               ) : null}
             </header>
 
-            <Resume
-              key={JSON.stringify([
-                note.vault,
-                note.path,
-                note.checksum,
-                day,
-                !!asOf,
-                deniedLineKeys.size,
-              ])}
-              note={safeNote ?? note}
-              day={day.slice(0, 10)}
-              historical={!!asOf}
-              onUse={setResumeInUse}
-              changed={changed}
-              buttonRef={resumeButton}
-              ready={
-                !query.busy &&
-                !query.error &&
-                !pending &&
-                !!note.vault &&
-                session.vaults.read.includes(note.vault) &&
-                deniedLineKeys.size === 0 &&
-                complete(note, query.reads)
-              }
-            />
+            {noteRefused ? null : (
+              <Resume
+                key={JSON.stringify([
+                  note.vault,
+                  note.path,
+                  note.checksum,
+                  day,
+                  !!asOf,
+                  deniedLineKeys.size,
+                ])}
+                note={safeNote ?? note}
+                day={day.slice(0, 10)}
+                historical={!!asOf}
+                onUse={setResumeInUse}
+                changed={changed}
+                buttonRef={resumeButton}
+                ready={
+                  !query.busy &&
+                  !query.error &&
+                  !pending &&
+                  !!note.vault &&
+                  session.vaults.read.includes(note.vault) &&
+                  deniedLineKeys.size === 0 &&
+                  complete(note, query.reads)
+                }
+              />
+            )}
 
             <div className="p-3">
-              {visibleRows.length === 0 && provisional.length === 0 ? (
+              {noteRefused ? null : visibleRows.length === 0 && provisional.length === 0 ? (
                 textShown && allRows.length === 0 ? null : (
                   <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
                     {whole && !written
@@ -1139,7 +1184,7 @@ export function NoteInspector({
                   startOf={startOf}
                 />
               )}
-              {textShown ? (
+              {textShown && !noteRefused ? (
                 <div className={rows.length > 0 || provisional.length > 0 ? 'mt-6' : undefined}>
                   <NoteText
                     text={(safeNote ?? note).text}
@@ -1150,7 +1195,7 @@ export function NoteInspector({
                   />
                 </div>
               ) : null}
-              {pending?.timedOut ? (
+              {pending?.timedOut && !noteRefused ? (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
                   <span>
                     The index has not listed the new line yet. It is written; it will appear once
@@ -1180,7 +1225,7 @@ export function NoteInspector({
                   ) : null}
                 </div>
               ) : null}
-              {query.continuing ? (
+              {query.continuing && !noteRefused ? (
                 <div className="mt-3 flex items-center justify-between gap-3 text-md text-fg-muted">
                   <LoadingState label="Loading more of the note" lines={1} />
                   <Button variant="ghost" onClick={query.stop}>
@@ -1188,7 +1233,7 @@ export function NoteInspector({
                   </Button>
                 </div>
               ) : null}
-              {query.paused ? (
+              {query.paused && !noteRefused ? (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
                   <span className="tabular-nums">
                     The note goes on from line {query.paused.next[0]}.
@@ -1199,6 +1244,16 @@ export function NoteInspector({
                 </div>
               ) : null}
             </div>
+            {noteRefused ? (
+              // The frame of the note stays, and with it the button that opened the drawer.
+              <EmptyState
+                icon={<InspectorIcon size={22} />}
+                title="Your current access does not include this note."
+              >
+                The last read of it was refused, so what was read before is withheld. It is shown
+                again once the note can be read.
+              </EmptyState>
+            ) : null}
           </section>
         )}
 

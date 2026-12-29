@@ -95,6 +95,54 @@ function isHiddenError(error: ApiError): boolean {
   );
 }
 
+/** A `read` or `links` the server refused (403 or 404), with what it was asked. */
+export type RefusedCall = { tool: 'read'; args: ReadArgs } | { tool: 'links'; args: LinksArgs };
+
+/** A client, and the way to hear of each read the server refuses it. */
+export interface RefusalWatch {
+  api: ApiClient;
+  /** Calls `heard` with each refusal as it arrives, until the returned call. */
+  listen: (heard: (refused: RefusedCall) => void) => () => void;
+}
+
+/**
+ * `base`, with every refused `read` and `links` told to whoever listens: the one place
+ * where each refusal arrives, whoever asked (the note's own reading and its refresh, the
+ * status check, the panel, a comparison) and whether the asker still waits for the
+ * answer. The asker gets the error as before. A listener hears it first, so nothing the
+ * asker then shows is ahead of what the refusal withdraws.
+ */
+export function watchRefusals(base: ApiClient): RefusalWatch {
+  const listeners = new Set<(refused: RefusedCall) => void>();
+  const api: ApiClient = {
+    ...base,
+    call<K extends ToolName>(
+      tool: K,
+      args: ToolArgs[K],
+      options?: { signal?: AbortSignal; session?: string },
+    ): Promise<ToolResult[K]> {
+      const asked = base.call(tool, args, options);
+      if (tool === 'read' || tool === 'links') {
+        asked.then(undefined, (error: unknown) => {
+          if (!(error instanceof ApiError) || !isHiddenError(error)) return;
+          const refused = { tool, args } as RefusedCall;
+          for (const heard of [...listeners]) heard(refused);
+        });
+      }
+      return asked;
+    },
+  };
+  return {
+    api,
+    listen: (heard) => {
+      listeners.add(heard);
+      return () => {
+        listeners.delete(heard);
+      };
+    },
+  };
+}
+
 /** Reads `signal.aborted` without TypeScript narrowing it to false across `await` points. */
 function isAborted(signal: AbortSignal): boolean {
   return signal.aborted;
@@ -777,6 +825,24 @@ function withoutDenied(
   };
 }
 
+/**
+ * The lines of a walked graph whose relations may not be shown: those refused, failed or
+ * past the budget, and every other line the walk met that is not verified readable (its
+ * record or its links cut, cut off at the page cap, or malformed). Taken from the whole
+ * graph, not from the page of links a section happens to show: a line that replaces the
+ * selected one on a page not shown is still that line when it mentions it on the first.
+ */
+function withheldOrigins(graph: LoadedGraph, verified: ReadonlySet<string>): ReadonlySet<string> {
+  const keys = new Set(graph.blockedKeys);
+  const check = (key: string) => {
+    if (!verified.has(key)) keys.add(key);
+  };
+  for (const loc of graph.incoming.supersedes) check(lineLocKey(loc));
+  for (const loc of graph.incoming.contradicts) check(lineLocKey(loc));
+  for (const key of graph.nodes.keys()) check(key);
+  return keys;
+}
+
 interface CurrentStateWithMeta {
   query: CurrentStateQuery;
   deniedKeys: ReadonlySet<string>;
@@ -916,6 +982,14 @@ function useCurrentStateWithMeta({
     });
   }, [line, raw, day, asOf, readableVaults, targetKey, enabled, loaded, deniedLineKeys]);
 
+  const blockedKeys = useMemo(
+    () =>
+      evaluation && loaded?.key === targetKey
+        ? withheldOrigins(loaded, evaluation.verifiedReadableKeys)
+        : EMPTY_STRING_SET,
+    [evaluation, loaded, targetKey],
+  );
+
   if (!line || targetKey === null) {
     return {
       query: { status: 'idle' },
@@ -933,7 +1007,7 @@ function useCurrentStateWithMeta({
   return {
     query: { status: 'ready', evaluation, retry },
     deniedKeys: loaded?.key === targetKey ? loaded.deniedKeys : EMPTY_STRING_SET,
-    blockedKeys: loaded?.key === targetKey ? loaded.blockedKeys : EMPTY_STRING_SET,
+    blockedKeys,
   };
 }
 
@@ -1073,6 +1147,65 @@ export function refusedKeys(
   return [...keys];
 }
 
+/** The note a view has open: as it was first asked for, and as found. */
+export interface OpenNote {
+  /** What the note's own readings ask for: a path or a title, with or without a vault. */
+  asked: { note: string; vault: string | undefined };
+  vault: string | undefined;
+  path: string | undefined;
+}
+
+/** What a refused call takes off the screen: lines, or the whole open note. */
+export interface Withdrawal {
+  keys: string[];
+  /** The refusal was of the open note as a whole: nothing read of it may stay. */
+  note: boolean;
+}
+
+function isOpenNote(target: { vault?: string | undefined; note: string }, open: OpenNote): boolean {
+  if (target.note === open.asked.note && target.vault === open.asked.vault) return true;
+  return (
+    open.path !== undefined &&
+    barePath(target.note) === barePath(open.path) &&
+    (target.vault === undefined || target.vault === open.vault)
+  );
+}
+
+/**
+ * What a refused `read` or `links` withdraws: exactly what the request covered. A request
+ * that names a line withdraws that line. A read of a span of the open note withdraws the
+ * lines read in that span, and a read of the open note as a whole withdraws the note. A
+ * read of another note withdraws the lines verified in it: of a note that is not open,
+ * the spans of its lines are not kept, so a refused span counts for all of them.
+ */
+export function withdrawnBy(
+  target: {
+    vault?: string | undefined;
+    note?: string | undefined;
+    line_id?: string | undefined;
+    lines?: readonly [number, number] | undefined;
+  },
+  open: OpenNote,
+  knownLines: KnownLineMap,
+  verifiedKeys: Iterable<string>,
+): Withdrawal {
+  const { note, vault, lines } = target;
+  if (!note) return { keys: [], note: false };
+  if (target.line_id) {
+    return { keys: refusedKeys(target, [...knownLines.keys(), ...verifiedKeys]), note: false };
+  }
+  if (!isOpenNote({ vault, note }, open)) {
+    return { keys: refusedKeys(target, verifiedKeys), note: false };
+  }
+  if (!lines) return { keys: [], note: true };
+  const keys: string[] = [];
+  for (const [key, known] of knownLines) {
+    const at = known.line.loc.lines;
+    if (at && at[0] <= lines[1] && at[1] >= lines[0]) keys.push(key);
+  }
+  return { keys, note: false };
+}
+
 /** What a `read` answer is held to before the panel sees it. */
 export interface ReadFilter {
   readableVaults: readonly string[];
@@ -1193,11 +1326,14 @@ export function redactRead(res: ReadResult, filter: ReadFilter): ReadResult {
  */
 export function useInspectorCurrentState({
   sessionCtx,
+  refusals,
   session,
+  noteAsked,
   noteVault,
   notePath,
   noteChecksum,
   noteReady,
+  noteReading,
   refreshes,
   inspectedLine,
   inspectedRaw,
@@ -1212,12 +1348,19 @@ export function useInspectorCurrentState({
   knownLines,
   delayMs,
 }: {
+  /** The session of the view. Its client is the watched one, which `refusals` listens to. */
   sessionCtx: SessionValue;
+  /** Every refused read made under the view (`watchRefusals`). */
+  refusals: RefusalWatch['listen'];
   session: Session;
+  /** The note as its own readings ask for it. */
+  noteAsked: OpenNote['asked'];
   noteVault: string | undefined;
   notePath: string | undefined;
   noteChecksum: string | undefined;
   noteReady: boolean;
+  /** The reading of the note now shown: another value once a later reading has landed. */
+  noteReading: unknown;
   refreshes: number;
   inspectedLine: ObsLine | undefined;
   inspectedRaw: string | undefined;
@@ -1244,6 +1387,11 @@ export function useInspectorCurrentState({
   sessionScopeKey: string;
   deniedLineKeys: ReadonlySet<string>;
   blockedKeys: ReadonlySet<string>;
+  /**
+   * A read of the open note as a whole was refused, and no reading of it has landed
+   * since: nothing read of the note may be shown, whatever line is selected.
+   */
+  noteRefused: boolean;
 } {
   const narrowReady = useNarrowSettled(inspectedKey, noteReady, !wide, delayMs);
   const callerKey = JSON.stringify([
@@ -1313,6 +1461,10 @@ export function useInspectorCurrentState({
       return next ? { revision, keys: next } : prev;
     });
   }, []);
+  // A refusal of the open note as a whole stands for the reading shown when it arrived,
+  // until another reading lands.
+  const [refusedReading, setRefusedReading] = useState<{ reading: unknown } | null>(null);
+  const noteRefused = refusedReading !== null && refusedReading.reading === noteReading;
   const onWalkDenied = useCallback(
     (key: string) => {
       reportDenied(revisionKey, [key]);
@@ -1341,7 +1493,9 @@ export function useInspectorCurrentState({
     revisionKey,
     visitId: visit.id,
     enabled:
-      !inspectedAlreadyDenied && (wide ? !hasCurrent || restedKey === currentKey : narrowReady),
+      !noteRefused &&
+      !inspectedAlreadyDenied &&
+      (wide ? !hasCurrent || restedKey === currentKey : narrowReady),
     deniedLineKeys: deniedState.keys,
     onDenied: onWalkDenied,
   });
@@ -1387,10 +1541,14 @@ export function useInspectorCurrentState({
     deniedKeys: ReadonlySet<string>;
     accessDenied: boolean;
     revision: string;
+    open: OpenNote;
+    reading: unknown;
   }>({
     verifiedSuccessors:
       currentState.status === 'ready' ? currentState.evaluation.verifiedSuccessors : undefined,
     revision: revisionKey,
+    open: { asked: noteAsked, vault: noteVault, path: notePath },
+    reading: noteReading,
     readableVaults: session.vaults.read,
     knownLines,
     verifiedKeys:
@@ -1405,6 +1563,8 @@ export function useInspectorCurrentState({
       verifiedSuccessors:
         currentState.status === 'ready' ? currentState.evaluation.verifiedSuccessors : undefined,
       revision: revisionKey,
+      open: { asked: noteAsked, vault: noteVault, path: notePath },
+      reading: noteReading,
       readableVaults: session.vaults.read,
       knownLines,
       verifiedKeys:
@@ -1416,12 +1576,37 @@ export function useInspectorCurrentState({
     };
   }, [
     revisionKey,
+    noteAsked,
+    noteVault,
+    notePath,
+    noteReading,
     session.vaults.read,
     knownLines,
     currentState,
     deniedState.keys,
     inspectedAlreadyDenied,
   ]);
+
+  // Every refusal of a read arrives here, whoever asked: the note's own reading or its
+  // refresh, the status check, the panel. What it covered is withdrawn everywhere,
+  // whatever an earlier answer (a 503, or a read made before access changed) left on the
+  // page.
+  useLayoutEffect(
+    () =>
+      refusals(({ args }) => {
+        const {
+          revision,
+          open,
+          reading,
+          knownLines: known,
+          verifiedKeys,
+        } = accessFilterRef.current;
+        const withdrawn = withdrawnBy(args, open, known, verifiedKeys ?? []);
+        if (withdrawn.note) setRefusedReading({ reading });
+        reportDenied(revision, withdrawn.keys);
+      }),
+    [refusals, reportDenied],
+  );
 
   const sharedSession = useMemo<SessionValue>(() => {
     const baseApi = sessionCtx.api;
@@ -1432,39 +1617,19 @@ export function useInspectorCurrentState({
         args: ToolArgs[K],
         options?: { signal?: AbortSignal; session?: string },
       ): Promise<ToolResult[K]> {
-        // A request of the panel that the server refuses (403/404) says as much about
-        // access as the status walk's own: what it was refused is withdrawn everywhere,
-        // whatever an earlier answer (a 503, or a read made before access changed) left
-        // on the page. The caller still gets the error.
-        const refusedOf = (target: { vault?: string; note?: string; line_id?: string }) => {
-          const { revision } = accessFilterRef.current;
-          return (error: unknown) => {
-            if (!(error instanceof ApiError) || !isHiddenError(error)) return;
-            const { knownLines: known, verifiedKeys } = accessFilterRef.current;
-            // A request about one line withdraws that line. One about a whole note withdraws
-            // what was verified in it, unless it is the open note: that is the note's own
-            // refresh failing, which the page reports as such and which names no line.
-            const keys = target.line_id
-              ? refusedKeys(target, [])
-              : refusedKeys(target, verifiedKeys ?? []).filter((key) => !known.has(key));
-            reportDenied(revision, keys);
-          };
-        };
+        // What the server refuses one of these requests is heard where every refusal is
+        // (`refusals`): the base client is the watched one.
         if (tool === 'links') {
-          const asked = cachedLinksCall(baseApi, linksCache, args as LinksArgs, {
+          return cachedLinksCall(baseApi, linksCache, args as LinksArgs, {
             ...options,
             visitId: visitIdRef.current,
-          });
-          asked.then(undefined, refusedOf(args as LinksArgs));
-          return asked as Promise<ToolResult[K]>;
+          }) as Promise<ToolResult[K]>;
         }
         if (tool === 'read') {
           if (accessFilterRef.current.accessDenied) {
             return Promise.reject(new ApiError(404, 'not_found', 'Not found'));
           }
-          const asked = baseApi.call('read', args as ReadArgs, options);
-          asked.then(undefined, refusedOf(args as ReadArgs));
-          return asked.then((res) => {
+          return baseApi.call('read', args as ReadArgs, options).then((res) => {
             const {
               readableVaults,
               knownLines: known,
@@ -1489,7 +1654,7 @@ export function useInspectorCurrentState({
       },
     };
     return { ...sessionCtx, api };
-  }, [sessionCtx, linksCache, reportDenied]);
+  }, [sessionCtx, linksCache]);
 
   const safePanelLine = useMemo(
     () =>
@@ -1513,5 +1678,6 @@ export function useInspectorCurrentState({
     sessionScopeKey,
     deniedLineKeys: deniedState.keys,
     blockedKeys,
+    noteRefused,
   };
 }

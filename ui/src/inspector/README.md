@@ -77,13 +77,32 @@ note so a reader sees whether the choice still holds before copying it.
   readable vaults change: a later clean answer does not bring back its text, its preview
   in another line's banner, or **Follow applicable successor**. Its kind, its dates and
   its number leave the note's counts and the time bar's ticks, and a refused line dated
-  tomorrow no longer moves **Now**. A refused read of the open note itself is that note's
-  refresh failing, reported as such; it withdraws no single line.
+  tomorrow no longer moves **Now**.
+- **One place for every refusal**: every `read` and `links` made under the Inspector goes
+  through one client (`watchRefusals`): the note's own reading and its refresh, the
+  status check, **Why this line** and a correction comparison. A `403` or `404` withdraws
+  exactly what the request covered (`withdrawnBy`): the line it named, the lines read in
+  the span it asked for (a successor in the open note, read again by its span, is gone
+  from the list, from another line's banner and **Follow applicable successor**, from
+  **Cited by**, and has no status, citation or composer at its own address), or the whole
+  note. A refused read of another note withdraws the lines verified in it.
+- **A refused note**: when a read of the open note as a whole is refused (its refresh
+  after the memory changed, say), nothing read of it stays: no title, counts, lines or
+  text, no status, citation, **Follow applicable successor** or **Cited by**, and no
+  composer by key, button or address. The page says that access does not include the
+  note and shows its vault and path, which the address names. An open drawer stays open
+  and says the same; **Compare corrections** in it says "Comparison unavailable". The note
+  comes back with the next read of it that succeeds. A refresh that only fails (`429`,
+  `503`, no network) keeps the note as last read.
 - **Cited by waits for the check**: while the check runs, **Cited by** lists only lines of
   the open note. A line of another note is held until the check has read every page of
   incoming links, so that a mention is not shown for a line that a later page calls a
   replacement and that then cannot be read. A replacement past the 40-node budget is not
-  read, so none of its relations is listed.
+  read, so none of its relations is listed. Once the check is done, the same holds for
+  every line it met that is not verified readable (its record or its incoming links cut,
+  cut off at the page cap or malformed), whichever page of links the section shows: such a
+  line's mention on the first page is not listed because the edge that makes it a
+  replacement is on the second.
 - **A bookmark the note does not list**: below `1100px` the banner says so itself, since
   no drawer opens for a line that is not listed. It says **unavailable** only once the
   note is read to its end (removed, or outside your access: the server does not say

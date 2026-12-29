@@ -10,7 +10,16 @@ import {
   type IncomingLinkSummary,
   type ResolvedNode,
 } from './current-state';
-import { cachedLinksCall, redactRead, refusedKeys, type LinksCache } from './useCurrentState';
+import {
+  cachedLinksCall,
+  redactRead,
+  refusedKeys,
+  watchRefusals,
+  withdrawnBy,
+  type KnownLineMap,
+  type LinksCache,
+  type RefusedCall,
+} from './useCurrentState';
 
 const CLEAN_INCOMING: IncomingLinkSummary = {
   complete: true,
@@ -1691,5 +1700,101 @@ describe('refusedKeys (verdict B5)', () => {
     expect(refusedKeys({ vault: VAULT, note: 'Policy v3' }, candidates)).toEqual([]);
     expect(refusedKeys({ vault: VAULT, note: 'decisions/other.md' }, candidates)).toEqual([]);
     expect(refusedKeys({ vault: VAULT }, candidates)).toEqual([]);
+  });
+});
+
+describe('withdrawnBy: what a refused request takes off the screen', () => {
+  const OPEN = 'decisions/policy.md';
+  const OTHER = 'decisions/policy-v3.md';
+  const key = (note: string, id: string) => lineLocKey({ vault: VAULT, note, line_id: id });
+  const known: KnownLineMap = new Map(
+    [makeLine(8, 'aaaaaaaaaaaa'), makeLine(9, 'bbbbbbbbbbbb'), makeLine(12, 'cccccccccccc')].map(
+      (line) => [lineLocKey(line.loc), { line, raw: undefined }],
+    ),
+  );
+  const verified = [key(OPEN, 'aaaaaaaaaaaa'), key(OTHER, 'dddddddddddd')];
+  const open = { asked: { note: 'Policy', vault: undefined }, vault: VAULT, path: OPEN };
+  const lines = (...ids: string[]) => ({ keys: ids.map((id) => key(OPEN, id)), note: false });
+
+  it.each([
+    ['a span holding one line', { note: OPEN, vault: VAULT, lines: [9, 9] }, lines('bbbbbbbbbbbb')],
+    [
+      'a span holding two lines',
+      { note: OPEN, vault: VAULT, lines: [9, 400] },
+      lines('bbbbbbbbbbbb', 'cccccccccccc'),
+    ],
+    ['a span holding no line read', { note: OPEN, vault: VAULT, lines: [20, 40] }, lines()],
+    ['the note as a whole', { note: OPEN, vault: VAULT }, { keys: [], note: true }],
+    ['the note as a whole, with no vault', { note: `./${OPEN}` }, { keys: [], note: true }],
+    ['the note as its own readings ask for it', { note: 'Policy' }, { keys: [], note: true }],
+    [
+      'one line by its id',
+      { note: OPEN, vault: VAULT, line_id: 'bbbbbbbbbbbb' },
+      lines('bbbbbbbbbbbb'),
+    ],
+    [
+      'a span of another note',
+      { note: OTHER, vault: VAULT, lines: [8, 8] },
+      { keys: [key(OTHER, 'dddddddddddd')], note: false },
+    ],
+    [
+      'another note as a whole',
+      { note: OTHER, vault: VAULT },
+      { keys: [key(OTHER, 'dddddddddddd')], note: false },
+    ],
+    ['the same path in another vault', { note: OPEN, vault: 'org' }, lines()],
+    ['a title that is not the one asked for', { note: 'Policy v3', vault: VAULT }, lines()],
+    ['no note at all', { vault: VAULT }, lines()],
+  ] as const)('a refused read of %s', (_what, target, expected) => {
+    expect(withdrawnBy(target, open, known, verified)).toEqual(expected);
+  });
+});
+
+describe('watchRefusals: every refused read, whoever asked', () => {
+  function watched(answer: (tool: string) => unknown) {
+    const base = {
+      call: (tool: string) => {
+        const result = answer(tool);
+        // jsdom's DOMException is no Error.
+        return result instanceof Error || result instanceof DOMException
+          ? Promise.reject(result)
+          : Promise.resolve(result);
+      },
+    } as unknown as ApiClient;
+    const watch = watchRefusals(base);
+    const heard: RefusedCall[] = [];
+    const stop = watch.listen((refused) => heard.push(refused));
+    return { api: watch.api, heard, stop };
+  }
+
+  it.each([
+    [new ApiError(403, 'refused', 'Forbidden'), 1],
+    [new ApiError(404, 'not_found', 'Not found'), 1],
+    [new ApiError(429, 'refused', 'Slow down'), 0],
+    [new ApiError(503, 'internal', 'Busy'), 0],
+    [new ApiError(0, 'network', 'Offline'), 0],
+    [new DOMException('Aborted', 'AbortError'), 0],
+  ])(
+    'tells of a read answered with %s %i time(s), and the asker still gets the error',
+    async (error, times) => {
+      const { api, heard } = watched(() => error);
+      const args = { note: 'decisions/policy.md', vault: VAULT, lines: [9, 9] as [number, number] };
+      await expect(api.call('read', args)).rejects.toBe(error);
+      expect(heard).toEqual(times === 1 ? [{ tool: 'read', args }] : []);
+      const linked = { note: 'decisions/policy.md', vault: VAULT, line_id: 'bbbbbbbbbbbb' };
+      await expect(api.call('links', linked)).rejects.toBe(error);
+      expect(heard.slice(times)).toEqual(times === 1 ? [{ tool: 'links', args: linked }] : []);
+    },
+  );
+
+  it('tells of nothing for an answer, for another tool, or once nobody listens', async () => {
+    const refusal = new ApiError(403, 'refused', 'Forbidden');
+    const { api, heard, stop } = watched((tool) => (tool === 'read' ? { ok: true } : refusal));
+    await expect(api.call('read', { note: 'decisions/policy.md' })).resolves.toEqual({ ok: true });
+    await expect(api.call('status', {})).rejects.toBe(refusal);
+    expect(heard).toEqual([]);
+    stop();
+    await expect(api.call('links', { note: 'decisions/policy.md' })).rejects.toBe(refusal);
+    expect(heard).toEqual([]);
   });
 });
