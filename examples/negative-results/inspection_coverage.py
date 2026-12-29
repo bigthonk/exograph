@@ -117,10 +117,12 @@ def measurements(session, vault, paths):
     if note["path"] != NOTE:
         raise Stop("The result note resolved to a different path.")
     for line in note["lines"]:
-        # The shared client splits the text at every Unicode line break. A line that got
-        # the words of another line would hide its review from the checks below.
-        words = line["text"].strip().removeprefix("- ")
-        if hashlib.sha256(words.encode()).hexdigest()[:12] != line["loc"]["line_id"]:
+        # The shared client splits the text at every Unicode line break, so a line can get
+        # the words of another line and hide its review from the checks below. Accept
+        # only the bullet and the very words that the line ID was made from.
+        words = line["text"].strip()
+        if (not words.startswith("- ") or
+                hashlib.sha256(words[2:].encode()).hexdigest()[:12] != line["loc"]["line_id"]):
             raise Stop("A ledger line and its text disagree.")
     # Every review must decode, also one of a measurement that cites none of these reports.
     corrections_by_run(note["lines"])

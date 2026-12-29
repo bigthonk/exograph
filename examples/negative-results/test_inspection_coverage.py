@@ -54,8 +54,9 @@ def checksum(text):
 class Shelf:
     """Whole reports as `read` gives them, in a vault without an experiment ledger."""
 
-    def __init__(self, files):
+    def __init__(self, files, **status):
         self.files = files
+        self.status = dict(status, vault=dict(skipped=dict(oversize=0, unreadable=0)))
 
     def found(self, tool, vault, note, max_lines):
         text = self.files.get((vault, note))
@@ -68,7 +69,7 @@ class Shelf:
         return None
 
     def must(self, tool):
-        return dict(vault=dict(skipped=dict(oversize=0, unreadable=0)))
+        return self.status
 
 
 class Windows(unittest.TestCase):
@@ -155,6 +156,14 @@ class Windows(unittest.TestCase):
                                     for s in answer["uncovered"]))
             self.assertEqual(bool(answer["conflicts"]), positive)
         self.assertEqual(statuses, {"supported", "unknown", "contradicted"})
+
+    def test_cut_status_cannot_show_that_there_is_no_ledger(self):
+        source = (TEAM, "sources/whole.md")
+        files = {source: text_of(scan(QUESTION["start"], QUESTION["end"]))}
+        self.assertEqual(coverage.explain(Shelf(files), [source], QUESTION)["status"], "supported")
+        answer = coverage.explain(Shelf(files, cut=True), [source], QUESTION)
+        self.assertEqual((answer["status"], answer["covered"]), ("unknown", []))
+        self.assertEqual(answer["reports"][0]["reason"], "withdrawals could not be checked")
 
     def test_rows(self):
         window = dict(QUESTION, start=at(10), end=at(11))
@@ -697,18 +706,38 @@ class Reports(unittest.TestCase):
         saved = self.record(b)
         note = self.root / "vaults" / TEAM / coverage.NOTE
         text = note.read_text()
-        for mark in ("\u2028", "\r", "\x0c", "\x85"):
-            with self.subTest(mark=mark):
+        for mark, rest in (("\u2028", "continued"), ("\r", "continued"), ("\x0c", "continued"),
+                           ("\x85", "continued"), ("\u2028", "- continued"), ("\r", "- [note] more")):
+            with self.subTest(mark=mark, rest=rest):
                 # The client numbers lines by every Unicode line break, the server by
                 # line feeds. The review that follows would carry the wrong words.
                 with note.open("w", newline="") as stream:
-                    stream.write(text + "- context" + mark + "continued\n")
+                    stream.write(text + "- context" + mark + rest + "\n")
                 self.sync()
                 self.review(saved)
                 answer = self.ask(a, b, c)
                 self.assertEqual((answer["status"], answer["covered"]), ("unknown", []))
                 self.assertEqual({r["reason"] for r in answer["reports"]},
                                  {"withdrawals could not be checked"})
+        # The same with a line made to pass for the review: its words without the bullet,
+        # after a line break that only the client sees.
+        note.write_text(text)
+        self.sync()
+        self.review(saved)
+        withdrawn = self.ask(a, b, c)
+        self.assertEqual(self.uses(withdrawn)[1], ("b", "excluded", "withdrawn"))
+        lines = note.read_text().splitlines(keepends=True)
+        self.assertTrue(lines[-1].startswith("- [contradiction] experiment-review-v1 "))
+        for copy in (lines[-1][2:], lines[-1]):
+            with self.subTest(bullet=copy == lines[-1]):
+                with note.open("w", newline="") as stream:
+                    stream.write("".join(lines[:-1]) + "context\u2028" + copy + lines[-1])
+                self.sync()
+                answer = self.ask(a, b, c)
+                self.assertEqual(answer["status"], "unknown")
+                self.assertTrue(any(gap["start"] <= at(11) and at(12) <= gap["end"]
+                                    for gap in answer["uncovered"]))
+                self.assertNotEqual(self.uses(answer)[1][1], "coverage")
         note.write_text(text)
         self.sync()
         self.assertEqual(self.ask(a, b, c)["status"], "supported")
