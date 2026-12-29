@@ -15,6 +15,10 @@ import sys
 import tempfile
 import time
 
+# Also find the module beside this file when Python leaves its folder off the path (-I, -P).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import imports  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 PROBE_SECONDS = 5
 RESOLVER = (
@@ -52,7 +56,7 @@ CASES = (
     ), programs=("git", "claude", "codex"), seconds=120),
     Case("recorded-history", ("serve",), "examples/recorded-history/test_history.py", (
         "examples/recorded-history/history.py", "examples/recorded-history/snapshot.py",
-        "examples/recorded-history/comparison.py",
+        "examples/recorded-history/comparison.py", "examples/recorded-history/handoffs.py",
         *RESOLVER, "eval/mcp.py", "eval/time_axes/case.json", "eval/time_axes/root/exograph.toml",
         "eval/time_axes/root/vaults/team/harbor/decisions/harbor-refunds.md",
         "eval/time_axes/root/vaults/team/harbor/sources/meetings/harbor-call-2026-02-13.md",
@@ -191,6 +195,10 @@ def smoke(case, binary, commands):
             dest = home / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
+        for path, _ in imports.faults(REPO, (case.driver, *case.files)):
+            # The driver would stop at an import that the copy cannot satisfy.
+            # The list above is out of date. That says nothing about the binary.
+            raise Stop("check_fault", path)
         if case == CODEX:
             code, text = run([sys.executable, "-IBu", home / case.driver, binary],
                              home, binary, case.driver, case.seconds, isolated=True)

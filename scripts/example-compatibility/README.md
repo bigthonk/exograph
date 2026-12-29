@@ -87,6 +87,15 @@ No Markdown commands are executed. The handoff uses the checkout's installer
 and resolver sources. This measures the combination with this checkout.
 An archive alone lacks the helper scripts.
 
+A copied Python file can import a module that the list leaves out. Before a
+driver starts, [imports.py](imports.py) reads the `import` and `from` statements
+of the case's files. It looks each module up in the folders of those files and
+in the folders they put on `sys.path`. A module that the checkout has and the
+list lacks gives `check_fault`. So does an import that is found in none of these
+folders and is not in the standard library, and a use of `sys.path` that the
+reader does not follow. Imports made in other ways, such as `importlib`, are not
+seen.
+
 ## Reading the JSON
 
 Each default array entry has the reported `version` (null if unavailable) and four
@@ -97,6 +106,10 @@ The report omits paths supplied by the operator, notes and child diagnostics.
 
 - `missing_prerequisite` means the executable, a required program or an input
   was missing or setup could not run. Other independent checks still run.
+- `check_fault` means the list of files for this workflow is out of date in
+  this checkout. The `step` is the module that the case does not copy, or the
+  file whose imports could not be followed. The driver was not started, so the
+  row says nothing about the binary. Report it as a defect of the check.
 - `unavailable_command` means the first required command absent from the
   binary's `exograph <command>` usage lines in `--help`. This depends on the
   published help format. An advertised but broken command goes on to the
@@ -135,6 +148,8 @@ python3 scripts/example-compatibility/check.py --binary scripts/example-compatib
 
 The last command should exit 1. The fixture advertises only `call` and returns
 an empty object for it. Without `EXOGRAPH`, the tests skip the live comparison.
+The `Imports` tests need no binary. They hold every case to its list of files
+and fail when a named file imports a module that the case does not copy.
 If Git or a client is missing, the live test expects a missing prerequisite
 for the handoff and still requires the other three workflows to pass.
 The default suite checks successful driver summaries with simulated replies.

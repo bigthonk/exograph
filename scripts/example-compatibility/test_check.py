@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import check
+import imports
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "incomplete.py"
@@ -267,6 +268,181 @@ print("unexpected private output")
             expected[1] = "missing_prerequisite"
             self.assertEqual(report["results"][1]["step"], missing)
         self.assertEqual([row["status"] for row in report["results"]], expected)
+
+
+def cases():
+    """Every case check.py defines, including the ones outside CASES."""
+    return {*check.CASES, *(value for value in vars(check).values() if isinstance(value, check.Case))}
+
+
+class Imports(unittest.TestCase):
+    """What a case copies, held against what its files import. None of this needs a binary."""
+
+    # Started as programs. No file of their case imports them.
+    PROGRAMS = {
+        "packaging/resolve/install.py", "examples/resolve-mcp/server.py",
+        "examples/dev-memory/save.py", "examples/client-freshness/check.py",
+        "eval/codex_workflow/codex.py",
+    }
+
+    def faults(self, files, *left_out):
+        """Lay out a small checkout and name every file of it but the ones left out."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                path = Path(tmp, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            return list(imports.faults(Path(tmp), [name for name in files if name not in left_out]))
+
+    def test_every_case_copies_the_modules_its_files_import(self):
+        self.assertGreater(len(cases()), len(check.CASES))
+        for case in cases():
+            with self.subTest(case=case.name):
+                self.assertEqual(list(imports.faults(check.REPO, (case.driver, *case.files))), [])
+
+    def test_leaving_out_any_imported_file_of_any_case_is_noticed(self):
+        programs = set()
+        for case in cases():
+            names = (case.driver, *case.files)
+            for name in case.files:
+                if not name.endswith(".py"):
+                    continue
+                with self.subTest(case=case.name, left_out=name):
+                    found = [path for path, _ in imports.faults(
+                        check.REPO, [other for other in names if other != name])]
+                    if name in self.PROGRAMS:
+                        programs.add(name)
+                        self.assertEqual(found, [])
+                    else:
+                        self.assertEqual(set(found), {name})
+        self.assertEqual(programs, self.PROGRAMS)
+
+    def test_each_way_to_import_is_followed_to_its_file(self):
+        files = {
+            "app/main.py": "import json, os.path, second\nfrom pathlib import Path\nimport near\n\n\n"
+                           "def later():\n    from far import thing\n    import pkg.inner as inner\n"
+                           "    from pkg import other\n    from . import beside\n"
+                           "    from .pkg.deep import leaf\n",
+            "app/near.py": "", "app/far.py": "thing = 1\n", "app/pkg/__init__.py": "",
+            "app/pkg/inner.py": "", "app/pkg/other.py": "", "app/beside.py": "",
+            "app/pkg/deep/__init__.py": "", "app/pkg/deep/leaf.py": "", "app/second.py": "",
+            "app/notes.md": "import nothing\n",
+        }
+        self.assertEqual(self.faults(files), [])
+        said = {
+            "app/second.py": ["line 1 imports second"],
+            "app/near.py": ["line 3 imports near"], "app/far.py": ["line 7 imports far"],
+            "app/pkg/inner.py": ["line 8 imports pkg.inner"], "app/pkg/other.py": ["line 9 imports pkg"],
+            "app/beside.py": ["line 10 imports ."], "app/pkg/deep/leaf.py": ["line 11 imports .pkg.deep"],
+            "app/pkg/deep/__init__.py": ["line 11 imports .pkg.deep"],
+            "app/pkg/__init__.py": ["line 8 imports pkg.inner", "line 9 imports pkg",
+                                    "line 11 imports .pkg.deep"],
+        }
+        for name, lines in said.items():
+            with self.subTest(left_out=name):
+                self.assertEqual(sorted(self.faults(files, name)),
+                                 sorted((name, "app/main.py " + line) for line in lines))
+
+    def test_folders_put_on_the_path_are_searched(self):
+        for line, added in (
+            ("sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib/deep'))", 5),
+            ("HERE = Path(__file__).resolve().parent\nsys.path[:0] = [str(HERE.parent / 'lib' / 'deep')]", 6),
+            ("TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
+             "sys.path.append(os.path.join(TOP, 'lib', 'deep'))", 6),
+        ):
+            files = {
+                "tools/run.py": f"import os\nimport sys\nfrom pathlib import Path\n{line}\nimport helper\n",
+                "lib/deep/helper.py": "", "lib/helper.py": "", "tools/deep/helper.py": "",
+            }
+            with self.subTest(line=line):
+                self.assertEqual(self.faults(files, "lib/helper.py", "tools/deep/helper.py"), [])
+                self.assertEqual(
+                    self.faults(files, "lib/helper.py", "tools/deep/helper.py", "lib/deep/helper.py"),
+                    [("lib/deep/helper.py", f"tools/run.py line {added} imports helper")])
+
+    def test_a_module_of_the_same_name_elsewhere_does_not_count(self):
+        files = {
+            "app/main.py": "import sys\nfrom pathlib import Path\n"
+                           "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))\n"
+                           "import util\n",
+            "lib/util.py": "", "other/util.py": "",
+        }
+        self.assertEqual(self.faults(files, "lib/util.py"),
+                         [("lib/util.py", "app/main.py line 4 imports util")])
+        # A plain module has no submodules. A file named like what it exports is not loaded.
+        files = {"a.py": "from far import thing\nimport far.thing\n", "far.py": "", "thing.py": ""}
+        self.assertEqual(self.faults(files, "thing.py"), [])
+
+    def test_what_is_not_followed_is_a_fault_too(self):
+        unknown = "line 1 imports nowhere_to_be_found, which no folder of the case has"
+        self.assertEqual(self.faults({"a.py": "import nowhere_to_be_found\n"}), [("a.py", unknown)])
+        self.assertEqual(self.faults({"a.py": "from . import absent\n", "b/absent.py": ""}),
+                         [("a.py", "line 1 imports ., which no folder of the case has")])
+        self.assertEqual(self.faults({"a.py": "def broken(:\n", "b.py": "import json\n"}),
+                         [("a.py", "this Python cannot parse it")])
+        for line in (
+            "sys.path.insert(0, os.environ['SOMEWHERE'])", "sys.path.insert(0, 'lib')",
+            "sys.path += [str(Path(__file__).parent)]", "sys.path.extend([str(Path(__file__).parent)])",
+            "sys.path.insert(0, str(Path(__file__).resolve().parents[2]))",
+            "sys.path.insert(0, str(Path(__file__).parent / '../lib'))",
+            "sys.path.insert(0, str(Path(__file__).parent / '/opt/lib'))",
+            "sys.path.insert(0, str(HERE))\nHERE = Path(__file__).parent",
+            "print(sys.path)",
+        ):
+            text = "import os\nimport sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\n" + line
+            with self.subTest(line=line):
+                self.assertEqual(self.faults({"app/a.py": text + "\n"}), [
+                    ("app/a.py", "line 5 uses sys.path in a way that is not followed")])
+
+    def stale(self, workflow="recorded-history", helper="examples/recorded-history/handoffs.py"):
+        whole = next(case for case in check.CASES if case.name == workflow)
+        self.assertIn(helper, whole.files)
+        return whole, helper, check.Case(**{
+            **vars(whole), "files": tuple(name for name in whole.files if name != helper)})
+
+    def test_an_uncopied_helper_is_the_fault_of_the_check_and_not_of_the_binary(self):
+        history, helper, stale = self.stale()
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "exograph"
+            binary.write_text(f"""#!{sys.executable}
+from pathlib import Path
+import sys
+if sys.argv[1:] == ["--version"]:
+    print("exograph 0.2.0")
+elif sys.argv[1:] == ["--help"]:
+    print("Usage:\\n  exograph serve")
+else:
+    Path({tmp!r}, "asked").touch()
+    sys.exit(2)
+""")
+            binary.chmod(0o700)
+            with patch.object(check, "CASES", (stale,)):
+                report = check.check(binary)
+            self.assertEqual(report["results"], [
+                dict(workflow="recorded-history", status="check_fault", step=helper)])
+            self.assertFalse(Path(tmp, "asked").exists())
+            # The same executable with the whole case: now the answer is about the binary.
+            with patch.object(check, "CASES", (history,)):
+                report = check.check(binary)
+            self.assertEqual(report["results"][0]["status"], "incompatible_response")
+            self.assertTrue(Path(tmp, "asked").exists())
+
+    def test_the_driver_of_a_stale_case_is_not_started(self):
+        # The first helper is imported by a copied file, the second by the driver itself.
+        for _, helper, stale in (self.stale(),
+                                 self.stale("verify-citations", "scripts/verify-citations/verify.py")):
+            with self.subTest(helper=helper), patch.object(check, "run") as run:
+                with self.assertRaises(check.Stop) as caught:
+                    check.smoke(stale, FIXTURE, stale.commands)
+                self.assertEqual((caught.exception.status, caught.exception.step), ("check_fault", helper))
+                run.assert_not_called()
+
+    def test_check_finds_its_own_module_in_isolated_mode(self):
+        result = subprocess.run([sys.executable, "-I", HERE / "check.py", "--binary", HERE / "missing"],
+                                capture_output=True, timeout=60)
+        self.assertEqual((result.returncode, result.stderr), (1, b""))
+        self.assertEqual({row["status"] for row in json.loads(result.stdout)[0]["results"]},
+                         {"missing_prerequisite"})
 
 
 if __name__ == "__main__":
