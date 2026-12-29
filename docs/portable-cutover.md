@@ -40,7 +40,10 @@ can still build in a test, feature, generator or platform configuration.
   Port outstanding import, audit and site checks before removing those jobs
   or paths. The `demo` job still explicitly builds and passes the original
   binary, overriding local defaults. Switch its build, three invocations and
-  prerequisite together. Keep the portable `rewrite` checks, script lint,
+  prerequisite together. The `examples` job builds the root `import` example:
+  three tests of `examples/import/exposure` take their plans from it, and the
+  [runner](../scripts/example-tests/README.md) fails their file when they skip.
+  Keep the portable `rewrite` checks, script lint,
   scope and required checks, web journeys and Pages export.
 * [#350](https://github.com/bigthonk/exograph/issues/350) still needs
   `ui/scripts/parity.mjs`, the root UI test harnesses and original build
