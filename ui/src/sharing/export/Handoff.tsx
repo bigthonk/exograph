@@ -1,7 +1,7 @@
-import { useState, type Ref } from 'react';
+import { useRef, useState, type Ref } from 'react';
 
 import { Button } from '../../components/Button';
-import { handoff, type Draft } from './handoff-text';
+import { handoff, supportFor, type Draft } from './handoff-text';
 import { isSource, isVisible, noteKey, type Listing } from './selection';
 
 interface Props {
@@ -12,12 +12,16 @@ interface Props {
 }
 
 export function Handoff({ heading, listing, readDraft, close }: Props) {
+  const finalHeading = useRef<HTMLHeadingElement>(null);
   const [key, setKey] = useState('');
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [omitted, setOmitted] = useState(new Set<string>());
   const [removed, setRemoved] = useState(new Set<number>());
+  // Stage only observation choices. The note, evidence and attribution stay fixed during review.
+  const [pending, setPending] = useState<Set<number>>();
+  const [withholdReferences, setWithholdReferences] = useState(false);
   const [attribution, setAttribution] = useState(true);
   const incomplete = listing.unchecked.size > 0 || listing.notes.some((note) => note.cut);
   const choices = listing.notes.filter((note) => {
@@ -30,15 +34,30 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
       !listing.unchecked.has(id)
     );
   });
-  const claims = draft?.claims.filter((_, i) => !removed.has(i)) ?? [];
+  const affected = draft?.claims.flatMap((claim, index) => {
+    const { qualification } = supportFor(claim, omitted);
+    return qualification && !removed.has(index) ? [{ index, claim, qualification }] : [];
+  });
+  const excluded = pending ?? removed;
+  const claims = draft?.claims.filter((_, i) => !excluded.has(i)) ?? [];
   const preview = draft && handoff({ ...draft, claims }, omitted, attribution);
   const citations = new Set(claims.flatMap((claim) => claim.citations));
 
-  function clearDraft() {
+  function clearDraft(retry: boolean) {
     setDraft(undefined);
-    setAttribution(true);
+    // A changed citation can have a new label. Never match old choices by position or name.
+    setWithholdReferences(retry && (withholdReferences || omitted.size > 0));
+    if (!retry) setAttribution(true);
     setOmitted(new Set());
     setRemoved(new Set());
+    setPending(undefined);
+  }
+
+  function finishReview(changes?: Set<number>) {
+    if (changes) setRemoved(changes);
+    setPending(undefined);
+    setMessage(changes ? 'Changes applied.' : 'Changes cancelled.');
+    finalHeading.current?.focus();
   }
 
   async function check() {
@@ -46,7 +65,7 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
     setMessage('');
     const fresh = await readDraft(key);
     if (!fresh || (draft && JSON.stringify(draft) !== JSON.stringify(fresh))) {
-      clearDraft();
+      clearDraft(true);
       setMessage(
         draft
           ? 'The note changed or could not be checked. Nothing was copied. Start again.'
@@ -54,6 +73,11 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
       );
     } else if (!preview) {
       setDraft(fresh);
+      if (withholdReferences) {
+        setOmitted(new Set(fresh.claims.flatMap((claim) => claim.citations)));
+        setMessage('Review the new observations. All references start unchecked.');
+        setWithholdReferences(false);
+      }
     } else {
       try {
         await navigator.clipboard.writeText(preview.text);
@@ -82,10 +106,10 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
         <select
           className="w-full rounded-md border border-line-control bg-surface p-2"
           value={key}
-          disabled={busy}
+          disabled={busy || !!pending}
           onChange={(event) => {
             setKey(event.target.value);
-            clearDraft();
+            clearDraft(false);
             setMessage('');
           }}
         >
@@ -107,13 +131,13 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
       )}
       {draft && preview && (
         <>
-          <fieldset disabled={busy} className="flex flex-col gap-2">
+          <fieldset hidden={!!pending} disabled={busy || !!pending} className="flex flex-col gap-2">
             <legend className="mb-2 font-semibold">Include in the copy</legend>
-            {draft.claims.map(({ words }, index) => (
+            {draft.claims.map((claim, index) => (
               <label key={index} className="wrap-anywhere">
                 <input
                   type="checkbox"
-                  checked={!removed.has(index)}
+                  checked={!excluded.has(index)}
                   onChange={(event) => {
                     const next = new Set(removed);
                     if (event.target.checked) next.delete(index);
@@ -122,7 +146,12 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
                     setMessage('');
                   }}
                 />{' '}
-                {words}
+                {claim.words}
+                {!excluded.has(index) && (
+                  <span className="block pl-5 text-sm text-fg-muted">
+                    {supportFor(claim, omitted).summary}
+                  </span>
+                )}
               </label>
             ))}
             <label>
@@ -153,20 +182,78 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
               </label>
             ))}
           </fieldset>
-          <h3 className="text-lg font-semibold">Final handoff</h3>
+          <h3 ref={finalHeading} tabIndex={-1} className="text-lg font-semibold">
+            Final handoff
+          </h3>
           <p aria-live="polite">
             Observations {claims.length} · Sources {preview.sources} · Code references{' '}
             {preview.count - preview.sources} · Writers{' '}
             {attribution && claims.length ? 'included' : 'omitted'} · {preview.bytes} bytes
           </p>
-          {preview.unsupported.length > 0 && (
-            <p role="alert" className="rounded-md bg-warning-soft p-3 text-warning">
-              {preview.unsupported.length === 1
-                ? `Observation ${preview.unsupported[0]} is`
-                : `Observations ${preview.unsupported.join(', ')} are`}{' '}
-              unsupported in this copy because you removed the last citation.
-            </p>
+          {!pending && preview.unsupported.length > 0 && (
+            <div className="flex flex-col items-start gap-2 rounded-md bg-warning-soft p-3">
+              <p role="alert" className="text-warning">
+                {preview.unsupported.length === 1
+                  ? `Observation ${preview.unsupported[0]} is`
+                  : `Observations ${preview.unsupported.join(', ')} are`}{' '}
+                unsupported in this copy because the last citation was left out. Copy with the
+                “Evidence omitted · No citation included” label, review individual observations or
+                omit all unsupported observations.
+              </p>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  const next = new Set(removed);
+                  draft.claims.forEach((claim, index) => {
+                    if (supportFor(claim, omitted).unsupported) next.add(index);
+                  });
+                  setRemoved(next);
+                  setMessage('Unsupported observations omitted.');
+                  finalHeading.current?.focus();
+                }}
+              >
+                Omit unsupported observations
+              </Button>
+            </div>
           )}
+          {pending ? (
+            <fieldset className="flex min-w-0 flex-col gap-3 rounded-md border border-line p-3">
+              <legend className="font-semibold">Keep in the handoff</legend>
+              <p>Untick an observation to remove it. Each one you keep includes the label shown.</p>
+              {affected?.map(({ index, claim, qualification }, position) => (
+                <label key={index} className="wrap-anywhere">
+                  <input
+                    autoFocus={position === 0}
+                    type="checkbox"
+                    checked={!pending.has(index)}
+                    onChange={(event) => {
+                      const next = new Set(pending);
+                      if (event.target.checked) next.delete(index);
+                      else next.add(index);
+                      setPending(next);
+                    }}
+                  />{' '}
+                  {claim.words}
+                  <span className="block pl-5 text-sm text-fg-muted">{qualification}</span>
+                </label>
+              ))}
+              <div className="flex flex-wrap gap-3">
+                <Button onClick={() => finishReview(pending)}>Apply changes</Button>
+                <Button onClick={() => finishReview()}>Cancel changes</Button>
+              </div>
+            </fieldset>
+          ) : affected?.length ? (
+            <Button
+              className="self-start"
+              disabled={busy}
+              onClick={() => {
+                setPending(removed);
+                setMessage('');
+              }}
+            >
+              Review omissions
+            </Button>
+          ) : null}
           {preview.text ? (
             <pre
               aria-label="Exact text to copy"
@@ -184,7 +271,7 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
       <div className="flex flex-wrap gap-3">
         <Button
           variant="primary"
-          disabled={!key || busy || preview?.text === ''}
+          disabled={!key || busy || !!pending || preview?.text === ''}
           onClick={() => void check()}
         >
           {preview ? 'Copy handoff' : 'Preview handoff'}

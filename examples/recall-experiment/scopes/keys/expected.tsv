@@ -1,0 +1,3 @@
+id	vault	note	line	evidence	outdated
+handoff	team/keys	sources/changes.md	3	now runs on Friday	team/keys/sources/changes.md:2
+audit	team/keys	sources/checks.md	2	Mina checks	-

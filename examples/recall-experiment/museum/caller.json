@@ -1,0 +1,6 @@
+{
+  "as": "person:ana",
+  "for": [],
+  "readable": ["org", "person/ana"],
+  "hidden": ["person/bo"]
+}

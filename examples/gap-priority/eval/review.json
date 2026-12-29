@@ -1,0 +1,31 @@
+{
+  "reviewed": true,
+  "question_ref": "org:checks.md#^684169b59f91",
+  "decision_refs": ["org:choices.md#^af50a56044bb"],
+  "source": "sources/inspection.md",
+  "checksum": "sha256:02079c0c367cdb08be90c1479378d8b9b03425b075ff5667801f15707c72b2d7",
+  "failed": ["east", "west"],
+  "controls": ["tank"],
+  "causes": {
+    "yes": {"kind": "fixture", "name": "South gauge"},
+    "no": {"kind": "assumption", "name": "shallow channel"}
+  },
+  "allowed": {
+    "swap for same model": {
+      "cost": 1,
+      "replace": {"yes": "spare gauge"},
+      "predict": {
+        "yes": {"east": "fail", "west": "fail", "tank": "pass"},
+        "no": {"east": "fail", "west": "fail", "tank": "pass"}
+      }
+    },
+    "independent survey": {
+      "cost": 2,
+      "replace": {"yes": "calibrated sounding line"},
+      "predict": {
+        "yes": {"east": "pass", "west": "pass", "tank": "pass"},
+        "no": {"east": "fail", "west": "fail", "tank": "pass"}
+      }
+    }
+  }
+}
