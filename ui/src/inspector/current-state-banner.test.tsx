@@ -1169,8 +1169,10 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     expect(await screen.findByRole('dialog', { name: 'Why this line' })).toBeInTheDocument();
 
     // Deny root links while drawer is open -> drawer closes cleanly and j still navigates!
-    act(() => {
+    // Flush the rejected read and the drawer's overlay cleanup before sending the key.
+    await act(() => {
       rejectA(new ApiError(403, 'refused', 'Forbidden'));
+      return Promise.resolve();
     });
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
