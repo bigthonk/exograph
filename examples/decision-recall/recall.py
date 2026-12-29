@@ -576,6 +576,7 @@ class Standing:
         # Identical lines share an id, whether or not they have started.
         self.ids = Counter((hit["loc"]["vault"], hit["loc"].get("line_id")) for hit in hits)
         self.meta, self.edges, self.verdicts, self.unclear = {}, {}, {}, {}
+        self.replacers = defaultdict(set)
 
     def says(self, note):
         """The word in a note's own frontmatter that puts its lines out of force, or None."""
@@ -601,17 +602,28 @@ class Standing:
             said = self.says(note)
             if said:
                 return {"by": "status", "note": note[1], "says": said}
+        # We may have seen the relation from the other end, without ever reading
+        # this note. An unread or out-of-scope replacer proves nothing.
+        for other in sorted(self.replacers.get(note, ())):
+            if (other in self.scanned and other in self.meta
+                    and not isinstance(self.meta[other], Unsettled) and not self.says(other)):
+                return self.replacement(note, other)
         return self.verdicts.get(note)
+
+    @staticmethod
+    def replacement(note, other):
+        return {"by": "replacement", "note": note[1],
+                "replaced_by": {"vault": other[0], "note": other[1]}}
 
     def links(self, note):
         if note not in self.edges:
             self.edges[note] = self.search.links(*note)
+            self.record_replacements(self.edges[note])
         return self.edges[note]
 
-    def replacers(self, note):
-        """The notes that a relation between two notes names as taking this one's place."""
-        found = set()
-        for edge in self.links(note):
+    def record_replacements(self, edges):
+        """Remember whole-note replacements whichever end we read first."""
+        for edge in edges:
             source, target = edge["from"], edge["to"]
             # A relation between two notes runs from a line under Relations, which has no
             # id, to a note as a whole. One that names a line or a span replaces no note.
@@ -620,11 +632,10 @@ class Standing:
                     or note_of(source) == note_of(target)):
                 continue
             name = edge.get("name", "").casefold()
-            if name in REPLACES and note_of(target) == note:
-                found.add(note_of(source))
-            elif name in REPLACED_BY and note_of(source) == note:
-                found.add(note_of(target))
-        return sorted(found)
+            if name in REPLACES:
+                self.replacers[note_of(target)].add(note_of(source))
+            elif name in REPLACED_BY:
+                self.replacers[note_of(source)].add(note_of(target))
 
     def verdict(self, note):
         """Why no line of this note stands: its own status, or a note in force replaced it."""
@@ -632,7 +643,9 @@ class Standing:
             said = self.says(note)
             verdict = {"by": "status", "note": note[1], "says": said} if said else None
             unclear = []
-            for other in () if verdict else self.replacers(note):
+            if not verdict:
+                self.links(note)
+            for other in () if verdict else sorted(self.replacers[note]):
                 if other not in self.scanned:
                     raise Unsettled(f"{other[1]} is named as replacing {note[1]} and lies "
                                     "outside this scan")
@@ -640,8 +653,7 @@ class Standing:
                 if said:
                     unclear.append({"note": other[1], "says": said})
                 else:
-                    verdict = {"by": "replacement", "note": note[1],
-                               "replaced_by": {"vault": other[0], "note": other[1]}}
+                    verdict = self.replacement(note, other)
                     break
             self.verdicts[note], self.unclear[note] = verdict, unclear
         return self.verdicts[note]
@@ -668,7 +680,8 @@ class Standing:
         twins = self.search.project is not None or self.ids[loc["vault"], mark] > 1
         if twins:
             for note, _ in pointing:
-                self.links(note)
+                if not self.known_out(note):
+                    self.links(note)
         found, unsure = {}, {}
         aimed_elsewhere = Counter()  # Pointers that `links` shows at a twin in another note.
         placed = set()
@@ -709,7 +722,7 @@ class Standing:
             else:
                 unsure[key] = "the line lies outside this scan"
             try:
-                if self.verdict(note_of(source)):
+                if self.known_out(note_of(source)) or self.verdict(note_of(source)):
                     continue
             except Unsettled as unread:
                 # The note of the dispute cannot be judged. A reading that broke, ran out
@@ -858,7 +871,7 @@ def decide(search, question, *, include_context=True):
     standing = Standing(search, hits, today)
 
     def walk(ordered, named):
-        """The first five that stand and those ruled out, or the alias note to retire."""
+        """Collect up to five standing matches, stopping if a required alias falls away."""
         kept, ruled_out = [], []
         # A line outside the named project goes behind the others and stays a candidate.
         # Context stays last, as in `find`.
@@ -866,11 +879,8 @@ def decide(search, question, *, include_context=True):
                 item[0] == 7, elsewhere(item[1]["loc"], named))):
             rank_, candidate, _ = item
             reason = candidate["reason"]
-            if reason["kind"] == "recorded alias":
-                source = note_of(reason["source"])
-                verdict = standing.verdict(source)
-                if verdict:
-                    return kept, ruled_out, {source: verdict}
+            if reason["kind"] == "recorded alias" and standing.verdict(note_of(reason["source"])):
+                break
             verdict = standing.verdict(note_of(candidate["loc"]))
             if not verdict:
                 kept.append(item)
@@ -878,7 +888,7 @@ def decide(search, question, *, include_context=True):
                     break
             elif rank_ < 7:  # Context of a line that is ruled out is not listed.
                 ruled_out.append(dict(candidate, ruled_out=verdict))
-        return kept, ruled_out, None
+        return kept, ruled_out
 
     def usable_aliases(vocabulary):
         return {name: [pair for pair in pairs if not standing.known_out(note_of(pair[2]))]
@@ -895,11 +905,12 @@ def decide(search, question, *, include_context=True):
             # The named project moves lines only if a line of its own stands. If none
             # does, nothing is better placed than the first of the scan, and it stays.
             for named in (named, None) if named else (None,):
-                kept, ruled_out, retire = walk(ordered, named)
-                if retire or not named or any(inside(c["loc"], named) for _, c, _ in kept):
+                kept, ruled_out = walk(ordered, named)
+                # Even an alias below the cutoff can change which project is named.
+                if usable_aliases(usable) != usable:
                     break
-            if not retire:
-                return ordered, kept, ruled_out, named
+                if not named or any(inside(c["loc"], named) for _, c, _ in kept):
+                    return ordered, kept, ruled_out, named
 
     def lost_alias(candidate):
         """Why the words that `find` matched this line through no longer count, or None."""

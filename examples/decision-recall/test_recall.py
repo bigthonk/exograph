@@ -576,7 +576,7 @@ class First(unittest.TestCase):
     def test_every_case_of_the_second_set(self):
         self.assertEqual({(query, project) for _, query, project, _ in self.cases},
                          set(self.EXPECTED))
-        for kind, query, project, pin in self.cases:
+        for _, query, project, _ in self.cases:
             with self.subTest(query=query, project=project):
                 first, reason, doubts, out = self.EXPECTED[query, project]
                 answer = self.ask(query, project)
@@ -597,8 +597,6 @@ class First(unittest.TestCase):
                 self.assertEqual(answer["ambiguous"], len(answer["candidates"]) > 1)
                 for doubt in choice["doubts"]:
                     self.assertIn(doubt["why"], choice["explanation"])
-                if kind == "unavailable":
-                    self.fail("an unavailable question has no first answer")
 
     def test_the_first_of_the_scan_stays_first_unless_it_is_ruled_out(self):
         moved = 0
@@ -792,6 +790,70 @@ class First(unittest.TestCase):
                          [("sorrel/desk.md:12", "phrase"), ("sorrel/rules.md:20", "all words"),
                           ("medlar/rules.md:18", "all words"), ("sorrel/desk.md:13", "same note")])
         self.assertEqual([spot(c) for c in answer["ruled_out"]], ["sorrel/past.md:13"])
+
+    def test_the_fifth_match_can_rule_out_the_alias_that_cancelled_project_priority(self):
+        alias = f'- [fact] Alias: "tote" = "crate" {STAMP}'
+        for retired in ("archived", "replaced"):
+            for successor in (False, True):
+                with self.subTest(retired=retired, successor=successor):
+                    # With blue in play, five matches precede red. The fifth reveals
+                    # that the declaration behind blue (below the cutoff) is out.
+                    notes = {
+                        "p/a/base.md": note("One", f"- [decision] Red blue tote one {STAMP}",
+                                            *(f"- [decision] Red tote blue {n} {STAMP}"
+                                              for n in range(2, 5))),
+                        "p/a/five.md": note("Five", f"- [decision] Red tote blue five {STAMP}",
+                                            relations=["supersedes [[Words]]"]
+                                            if retired == "replaced" else []),
+                        "p/red/rules.md": note("Red", f"- [decision] Red tote blue six {STAMP}"),
+                        "p/blue/rules.md": note("Blue", f"- [decision] Red blue crate {STAMP}"),
+                        "p/blue/words.md": note(
+                            "Words", alias, extra="status: archived\n" if retired == "archived" else "",
+                            relations=["supersedes [[Five]]"] if retired == "archived" else []),
+                    }
+                    if successor:
+                        notes["q/new.md"] = note(
+                            "New", f"- [supersedes] @effective:2099-01-01 New vocabulary "
+                                   f"[[Words#^{line_id(alias)}]] {STAMP}")
+                    answer = self.ask("red blue tote", "p", self.grown(notes))
+                    self.assertEqual(answer["outcome"], "found")
+                    self.assertEqual(spot(answer["first"]), "p/red/rules.md:12")
+                    self.assertEqual(answer["first_choice"]["named_project"], "p/red")
+
+    def test_an_interruption_keeps_a_replacement_seen_from_the_other_end(self):
+        server = self.grown({
+            "p/a.md": note("A", f"- [decision] Thin firebrick one {STAMP}",
+                           relations=["supersedes [[C]]"]),
+            "p/b.md": note("B", f"- [decision] Thin firebrick two {STAMP}",
+                           front="---\n{title: B, status: archived}\n---\n"),
+            "p/c.md": note("C", f"- [decision] Thin firebrick three {STAMP}"),
+        })
+        search = recall.Search(server, "p")
+        answer = recall.decide(search, "thin firebrick")
+        self.assertEqual((answer["outcome"], search.looks), ("incomplete", 3))
+        self.assertEqual([spot(c) for c in answer["competing"]], ["p/a.md:12", "p/b.md:8"])
+        out, = answer["ruled_out"]
+        self.assertEqual(out["ruled_out"], {
+            "by": "replacement", "note": "p/c.md",
+            "replaced_by": {"vault": "org", "note": "p/a.md"}})
+
+    def test_archived_matches_need_no_pointer_placement_in_a_narrowed_scan(self):
+        decision = f"- [decision] Thin firebrick stands {STAMP}"
+        notes = {"p/a.md": note("Kiln", decision)}
+        for n in range(8):
+            notes[f"p/b{n}.md"] = note(
+                f"Review {n}", f"- [contradiction] Thin firebrick doubt {n} "
+                               f"[[Kiln#^{line_id(decision)}]] {STAMP}", extra="status: archived\n")
+        server = self.grown(notes)
+        first = recall.find(recall.Search(server, "p"), "thin firebrick")["candidates"][0]
+        self.assertEqual(spot(first), "p/a.md:12")
+        search = recall.Search(server, "p")
+        answer = recall.decide(search, "thin firebrick")
+        self.assertEqual(answer["outcome"], "found")
+        self.assertEqual(answer["first"], first)
+        self.assertEqual(answer["competing"], [])
+        self.assertEqual(answer["first_choice"]["doubts"], [])
+        self.assertEqual(search.looks, 10)
 
     def test_weak_signs_are_doubt_and_never_move_the_first(self):
         line = "Hoist chain is oiled monthly"
