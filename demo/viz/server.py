@@ -69,8 +69,8 @@ def log(msg):
 
 
 def find_exograph(given):
-    for cand in [given, os.environ.get("EXOGRAPH_BINARY"), os.path.join(REPO, "target", "release", "exograph"),
-                 shutil.which("exograph")]:
+    portable = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
+    for cand in [given, os.environ.get("EXOGRAPH_BINARY"), portable, shutil.which("exograph")]:
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return os.path.abspath(cand)
     return None
@@ -1120,7 +1120,7 @@ class Handler(BaseHTTPRequestHandler):
 def watch_root(root, stop, httpd):
     """Stops the server when its root is deleted or replaced (demo/setup --fresh, rm -rf).
 
-    Its children would go on serving the old index, and could recreate index/lease.lock
+    Its children would go on serving the old index, and could recreate the indexer lease
     inside a new root and block the seed that is writing it."""
     toml = os.path.join(root, "exograph.toml")
 
@@ -1167,7 +1167,7 @@ def main():
     a = ap.parse_args()
     a.exograph = find_exograph(a.exograph)
     if not a.exograph:
-        sys.exit("viz: no exograph binary (pass --exograph, set EXOGRAPH_BINARY, or build target/release/exograph)")
+        sys.exit("viz: no exograph binary (pass --exograph, set EXOGRAPH_BINARY, or build rattle/rust/target/release/exograph)")
     if not os.path.isfile(os.path.join(a.root, "exograph.toml")):
         sys.exit("viz: %s has no exograph.toml; run demo/setup first" % a.root)
     try:

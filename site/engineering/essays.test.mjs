@@ -58,7 +58,7 @@ test('essay sources have not changed since ' + revision, () => {
 
 const site = 'https://example.test/project/';
 const headings = {
-  mission: ['mission', 'connections', 'evidence', 'compounding', 'control', 'network'],
+  mission: ['mission', 'connections', 'evidence', 'compounding', 'control', 'network', 'question'],
   engineering: ['engineering', 'scale', 'confidence', 'builds', 'vault', 'benchmarks'],
 };
 

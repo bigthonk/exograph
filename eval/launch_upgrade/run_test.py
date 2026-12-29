@@ -111,6 +111,31 @@ class Home(unittest.TestCase):
                          ["codex: registration overwritten"])
         self.assertNotIn("TZ", clients.files(self.home.home)["codex"].read_text())
 
+    def test_die_at_only_signals_the_init_that_started_the_stub(self):
+        stub = clients.stub
+        for leader, parent in ((42, 43), (1, 1), (42, 42)):
+            with self.subTest(leader=leader, parent=parent):
+                (self.home.base / "die-at").write_text("codex mcp get")
+                with unittest.mock.patch.object(stub, "HOME", self.home.home), \
+                        unittest.mock.patch.object(sys, "argv", ["codex", "mcp", "get", "exograph"]), \
+                        unittest.mock.patch.object(stub.os, "getpgrp", return_value=leader), \
+                        unittest.mock.patch.object(stub.os, "getppid", return_value=parent), \
+                        unittest.mock.patch.object(stub.os, "kill") as kill, self.assertRaises(SystemExit):
+                    stub.main()
+                if leader == 42 and parent == 42:
+                    kill.assert_called_once_with(42, signal.SIGKILL)
+                else:
+                    kill.assert_not_called()
+
+    def test_installer_signals_itself_at_the_move(self):
+        (self.release.files / "install.sh").write_text("""
+kill() { echo "signal $1 to $2"; exit 1; }
+echo "installer $$"
+mv -f new old
+""")
+        installer, sent = run.interrupt_installer(self.home).splitlines()
+        self.assertEqual(sent, "signal -9 to " + installer.split()[1])
+
     def test_registrations(self):
         """changed_clients: each client's entry overwritten, lost or added, and its other settings."""
         empty = clients.registrations(self.home.home)
