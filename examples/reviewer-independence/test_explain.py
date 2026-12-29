@@ -348,15 +348,20 @@ class Relations(Replay):
         self.propose("agent:reader")
         self.assertEqual(self.route(), ("eligible", "independent_owner_and_authorized_role"))
         self.explained(READER, "hold", "missing_identity_evidence", separate=3, unverified=1)
-        # Ana is first in that chain, so her other agent is no separate reviewer of it.
+        # Ana is first in that chain. With a team as owner that settles nothing for her other
+        # agent either, until the directory itself names her.
         self.case["participants"].remove("agent:reed")
         key, = (k for k, claim in self.case["claims"].items() if claim["by"] == "agent:reed")
         del self.case["claims"][key], self.paths[key]
         self.policy["principals"]["agent:shared"]["owner"] = "person:eve"
         self.propose("agent:second")
         self.assertEqual(self.route(), ("eligible", "independent_owner_and_authorized_role"))
+        self.explained("person:ana > agent:second", "hold", "missing_identity_evidence",
+                       separate=2, unverified=1)
+        self.policy["principals"]["agent:shared"]["owner"] = "person:ana"
         self.explained("person:ana > agent:second", "ineligible", "common_owner",
                        same_owner=1, separate=2)
+        self.policy["principals"]["agent:shared"]["owner"] = "person:eve"
         # The same team agent acting for Dee cannot show whose reviewer it is.
         self.propose("agent:shared")
         self.stopped("person:dee > agent:shared", "hold", "unverified_owner")
@@ -568,6 +573,12 @@ class Rule(Replay):
         def local(body):
             body["lines"][0]["author"]["identity_trust"] = "local"
 
+        def other_record(body):
+            body["lines"][0]["author"]["id"] = "0a0b0c0d"
+
+        def totals_cut(body):
+            body["totals"]["cut"] = True
+
         for call, change, reason in (
                 (1, skipped, "unverifiable_evidence"), (5, skipped, "unverifiable_evidence"),
                 (5, later_owner, "unverified_caller"),
@@ -578,7 +589,10 @@ class Rule(Replay):
                 (2, lambda body: body["lines"][0].pop("author"), "unverifiable_evidence"),
                 (3, repeated, "unverifiable_claim"),
                 (4, lambda body: body["lines"].clear(), "unverifiable_claim"),
-                (2, local, "missing_identity_evidence")):
+                (2, local, "missing_identity_evidence"), (3, other_record, "missing_identity_evidence"),
+                (1, totals_cut, "unavailable"), (5, totals_cut, "unavailable"),
+                (1, lambda body: body.update(extra=1), "unavailable"),
+                (4, lambda body: body["lines"][0].update(extra=1), "unverifiable_evidence")):
             with self.subTest(call=call, reason=reason):
                 result, calls = self.inside(lambda n, body: change(body) if n == call else None)
                 self.assertEqual(result, ("hold", reason))
@@ -592,11 +606,19 @@ class Rule(Replay):
         self.assertNotIn("secret", run.stderr)
 
 
-JUNK = (None, 0, True, "", " ", "x", [], {}, [1], {"a": 1}, "person:dee", ["agent:reader"], {"cut": True})
-# Places in an answer that say nothing about who acted or whether the answer is whole.
-BESIDE = {("server", "version"), ("server", "vaults", 1), ("author", "id"), ("author", "origin"),
-          ("vault", "lines"), ("vault", "notes"), ("drift",), ("lines", 0, "category"),
-          ("lines", 0, "author", "id")}
+JUNK = (None, 0, 1, True, "", " ", "x", [], {}, [1], {"a": 1}, "person:dee", ["agent:reader"],
+        "credential", "record", "ai", "0a0b0c0e", {"cut": True})
+# The places in an answer that say nothing about who acted or whether the answer is whole.
+# Any other place, once damaged, must never leave an `eligible`.
+BESIDE = {("server", "version"), ("server", "schema"), ("server", "role"), ("server", "write_vaults"),
+          ("author", "id"),
+          ("author", "origin"), ("author", "harness"), ("author", "harness_trust"),
+          ("totals", "repos"), ("totals", "behind"), ("totals", "max_lag_seconds"), ("repos",),
+          ("vault", "lines"), ("vault", "notes"), ("vault", "defects"), ("vault", "drifted"),
+          ("vault", "rejected_authors")}
+BESIDE_LINE = {"anchors", "category", "date", "pointers", "provenance", "sources", "unsourced",
+               "valid", "write_id", "written"}
+DAY = "2026-11-01"
 
 
 def nodes(value, path=()):
@@ -607,28 +629,44 @@ def nodes(value, path=()):
         yield from nodes(inner, path + (key,))
 
 
+def at(value, path):
+    for key in path:
+        value = value[key]
+    return value
+
+
 def replaced(value, path, junk):
     value = copy.deepcopy(value)
     if not path:
         return junk
-    inner = value
-    for key in path[:-1]:
-        inner = inner[key]
-    inner[path[-1]] = junk
+    at(value, path[:-1])[path[-1]] = junk
     return value
 
 
-def written(actor, owner, text):
-    """A complete detailed read of a note with one credential-recorded line."""
-    name = actor.split(":")[1]
-    row = f"- [decision] {text} #stated (by:{name}@0a0b0c0d 2026-11-01) (unsourced - owner fiat, radio log)"
+def record(actor, owner, trust="credential", origin="record", delegated=True, id="0a0b0c0d"):
+    """An author record as the contract gives it: a person, or an agent with a person owner."""
+    human = actor.startswith("person:")
+    return dict(id=id, kind="human" if human else "ai", actor=actor, origin=origin,
+                chain=[actor] if human or not delegated else [owner, actor],
+                owners={} if human else {actor: owner}, identity_trust=trust)
+
+
+def stamped(author, text="Use the 13:00 report."):
+    """A line as it stands in a note, stamped with its author's name and record."""
+    stamp = f"(by:{author['actor'].split(':')[1]}@{author['id']} {DAY})"
+    return f"- [decision] {text} #stated {stamp} (unsourced - owner fiat, radio log) ({DAY})"
+
+
+def written(author, text):
+    """A complete detailed read of a note with one line of that author."""
+    name, row = author["actor"].split(":")[1], stamped(author, text)
     key = hashlib.sha256(row[2:].encode()).hexdigest()[:12]
-    body = f"# {name}\n\n## Observations\n\n{row}\n"
+    body = f"---\ntitle: {name}\ntype: note\n---\n# {name}\n\n## Observations\n\n{row}\n"
     checksum = "sha256:" + hashlib.sha256(body.encode()).hexdigest()
     loc = dict(vault="org", note=name + ".md", checksum=checksum)
-    author = dict(id="0a0b0c0d", kind="ai", actor=actor, chain=[owner, actor], owners={actor: owner},
-                  identity_trust="credential", origin="record")
-    line = dict(loc=dict(loc, lines=[5, 5], line_id=key), author=author, category="decision")
+    line = dict(loc=dict(loc, lines=[9, 9], line_id=key), author=author, category="decision", date=DAY,
+                written=DAY, valid={"from": DAY}, provenance="stated", unsourced="radio log",
+                sources=[], pointers=[], anchors=[], write_id="0a0b0c0d0e0f.1")
     return key, dict(loc=loc, text=body, lines=[line], truncated=False, vaults=["org"], drift=[])
 
 
@@ -659,7 +697,7 @@ class Service:
 
 
 class Offline(unittest.TestCase):
-    """The conclusion alone, over invented records. No server and no binary."""
+    """The command and its conclusion over invented answers. No server and no binary."""
 
     PEOPLE = ("person:p1", "person:p2", "person:p3")
 
@@ -670,7 +708,7 @@ class Offline(unittest.TestCase):
         for actor, owner in (("agent:reed", "person:ana"), ("agent:wren", "person:ben"),
                              ("agent:lark", "person:cy")):
             option, text, source = POSITIONS[actor]
-            key, note = written(actor, owner, text)
+            key, note = written(record(actor, owner), text)
             self.case["claims"][key] = dict(by=actor, option=option, text=text, sources=[source],
                                             depends_on=[])
             self.paths[key] = note["loc"]["note"]
@@ -678,10 +716,13 @@ class Offline(unittest.TestCase):
         chain = ["person:dee", "agent:reader"]
         self.status = dict(
             server=dict(chain=chain, principal="ferries", agent="reader", identity_trust="credential",
-                        vaults=["org", "person/dee"], version="0.2.0"),
-            author=dict(id="0e0f0a0b", chain=chain, actor="agent:reader", kind="ai", origin="record",
-                        identity_trust="credential", owners={"agent:reader": "person:dee"}),
-            vault=dict(lines=3, notes=3, skipped=dict(oversize=0, unreadable=0)))
+                        vaults=["agent/reader", "org", "person/dee"], write_vaults=["person/dee", "org"],
+                        version="0.2.0", schema=1, role="indexer"),
+            author=dict(record("agent:reader", "person:dee", id="0e0f0a0b"),
+                        harness="invented 1", harness_trust="client-reported"),
+            totals=dict(repos=0, behind=0, max_lag_seconds=0), repos=[],
+            vault=dict(lines=3, notes=3, defects=0, drifted=0, rejected_authors=0,
+                       skipped=dict(oversize=0, unreadable=0)))
 
     def command(self, **given):
         """The whole command in this process, against invented answers."""
@@ -708,7 +749,15 @@ class Offline(unittest.TestCase):
         self.assertLessEqual(set(service.calls), {"status", "read"})
         return result, service.calls
 
-    def test_invented_service_gives_the_live_answer(self):
+    def answer(self, **given):
+        result, calls = self.command(**given)
+        return result["status"], result["reason"], calls
+
+    def test_invented_answers_have_the_contract_shape_and_the_live_result(self):
+        detailed = dict(verbosity="detailed")
+        self.assertEqual(explain.violations("status", detailed, True, self.status), [])
+        for note in self.notes.values():
+            self.assertEqual(explain.violations("read", detailed, True, note), [])
         result, calls = self.command()
         self.assertEqual((result["status"], result["reason"], result["participants"]),
                          ("eligible", "separate_owners", counts(separate=3)))
@@ -726,8 +775,7 @@ class Offline(unittest.TestCase):
                               (dict(port="0"), "invalid_target"), (dict(port="65536"), "invalid_target"),
                               (dict(organisation=" "), "invalid_target")):
             with self.subTest(reason=reason):
-                result, calls = self.command(**given)
-                self.assertEqual((result["status"], result["reason"], calls), ("hold", reason, []))
+                self.assertEqual(self.answer(**given), ("hold", reason, []))
 
     def test_any_damaged_input_or_answer_still_gives_a_safe_explanation(self):
         whole, _ = self.command()
@@ -742,8 +790,9 @@ class Offline(unittest.TestCase):
                 with self.subTest(name=name, path=path, junk=junk):
                     result, calls = self.command(**{name: damaged})
                     tried += 1
-                    place = path[1:] if name == "notes" else path
-                    if name in ("status", "notes") and damaged != value and place not in BESIDE:
+                    beside = path in BESIDE if name == "status" else path[1:] == ("drift",) or (
+                        path[1:3] == ("lines", 0) and len(path) > 3 and path[3] in BESIDE_LINE)
+                    if name in ("status", "notes") and damaged != value and not beside:
                         # Nothing an answer says about identity or wholeness can be lost quietly.
                         self.assertNotEqual(result["status"], "eligible")
                         answers += 1
@@ -752,49 +801,115 @@ class Offline(unittest.TestCase):
                     # Damage that still passes changed nothing the result rests on.
                     self.assertEqual(result, whole)
                     self.assertEqual(calls, ["status", "read", "read", "read", "status"])
-        self.assertGreater(tried, 1500)
-        self.assertGreater(answers, 500)
+        self.assertGreater(tried, 3000)
+        self.assertGreater(answers, 700)
 
-    def test_a_cut_anywhere_in_an_answer_holds(self):
+    def test_a_cut_or_an_unknown_field_anywhere_in_an_answer_holds(self):
         note = self.paths[min(self.paths)]
+        tried = 0
         for name, value in (("status", self.status), ("notes", self.notes)):
-            for path in nodes(value):
-                inner = value
-                for key in path:
-                    inner = inner[key]
+            for path, extra in itertools.product(nodes(value), ("cut", "next", "error", "more")):
+                inner = at(value, path)
                 if not isinstance(inner, dict) or (name == "notes" and path[:1] != (note,)):
                     continue
-                with self.subTest(name=name, path=path):
-                    result, _ = self.command(**{name: replaced(value, path, dict(inner, cut=True))})
-                    self.assertEqual(result["status"], "hold")
+                if path[-1:] in (("owners",), ("valid",)) and extra != "cut":
+                    continue    # objects with open keys or checked by what uses them
+                with self.subTest(name=name, path=path, extra=extra):
+                    damaged = replaced(value, path, dict(inner, **{extra: True}))
+                    self.assertEqual(self.command(**{name: damaged})[0]["status"], "hold")
+                    tried += 1
+        self.assertGreater(tried, 40)
+
+    def test_reviewer_status_that_is_local_or_not_plain_stops_before_any_read(self):
+        longer = ["person:dee", "agent:relay", "agent:reader"]
+        relayed = {"agent:relay": "person:dee", "agent:reader": "person:dee"}
+        for server, author, reason in (
+                ({"identity_trust": "local"}, {"identity_trust": "local"}, "unverified_caller"),
+                ({"chain": ["agent:reader"]}, {}, "unverified_caller"),
+                ({"principal": "other"}, {}, "unavailable"),
+                ({"vaults": ["agent/reader", "person/dee"], "write_vaults": ["person/dee"]}, {},
+                 "unavailable"),
+                ({}, {"owners": {"agent:reader": "team:desk"}}, "unverified_owner"),
+                ({}, {"owners": {"agent:reader": "person:ana"}}, "unverified_owner"),
+                ({"chain": longer}, {"chain": longer, "owners": relayed}, "unverified_owner"),
+                ({"chain": ["person:ana", "agent:reader"]}, {"chain": ["person:ana", "agent:reader"]},
+                 "unverified_owner"),
+                ({}, {"kind": "human"}, "unverified_owner")):
+            status = dict(self.status, server=dict(self.status["server"], **server),
+                          author=dict(self.status["author"], **author))
+            with self.subTest(server=server, author=author):
+                self.assertEqual(explain.violations("status", dict(verbosity="detailed"), True, status), [])
+                self.assertEqual(self.answer(status=status), ("hold", reason, ["status"]))
+        # Another actor's session is an answer about the caller, not about evidence.
+        other = ["person:ana", "agent:second"]
+        status = dict(self.status, server=dict(self.status["server"], chain=other, agent="second"),
+                      author=dict(record("agent:second", "person:ana"), id="0e0f0a0b"))
+        self.assertEqual(self.answer(status=status), ("ineligible", "different_caller", ["status"]))
 
     def test_cited_line_is_located_by_id_position_and_text(self):
-        key, note = written("agent:reed", "person:ana", "Use the 13:00 report.")
+        key, note = written(record("agent:reed", "person:ana"), "Use the 13:00 report.")
         line = note["lines"][0]
-        self.assertEqual(explain.cited_line(note, key), line["author"])
+        self.assertEqual(explain.cited_line(note, key), (line["author"], stamped(line["author"])))
         for change, reason in (
                 (dict(lines=[]), "unverifiable_claim"), (dict(lines=[line, line]), "unverifiable_claim"),
-                (dict(lines=[dict(line, loc=dict(line["loc"], lines=[4, 5]))]), "unverifiable_evidence"),
-                (dict(lines=[dict(line, loc=dict(line["loc"], lines=[3, 3]))]), "unverifiable_evidence"),
-                (dict(lines=[dict(line, loc=dict(line["loc"], lines=[9, 9]))]), "unverifiable_evidence"),
+                (dict(lines=[dict(line, loc=dict(line["loc"], lines=[8, 9]))]), "unverifiable_evidence"),
+                (dict(lines=[dict(line, loc=dict(line["loc"], lines=[7, 7]))]), "unverifiable_evidence"),
+                (dict(lines=[dict(line, loc=dict(line["loc"], lines=[19, 19]))]), "unverifiable_evidence"),
                 (dict(lines=[dict(line, loc=dict(line["loc"], note="other.md"))]), "unverifiable_evidence"),
                 (dict(text=note["text"].replace("13:00", "14:00")), "unverifiable_evidence")):
             with self.subTest(change=change), self.assertRaisesRegex(explain.Hold, f"^{reason}$"):
                 explain.cited_line(dict(note, **change), key)
 
-    def record(self, actor, owner, trust="credential", origin="record", delegated=True):
-        chain = [actor] if actor == owner or not delegated else [owner, actor]
-        return dict(actor=actor, chain=chain, owners={} if actor == owner else {actor: owner},
-                    kind="human" if actor == owner else "ai", identity_trust=trust, origin=origin)
+    def test_only_a_plain_credential_record_that_fits_its_stamp_is_evidence(self):
+        def owner(author, quote=None, actor="agent:a", kind="ai"):
+            return explain.recorded(author, stamped(author) if quote is None else quote, actor, kind)
 
-    def conclude(self, policy, case, owners, **record):
+        plain = record("agent:a", "person:p1")
+        person = record("person:p1", "person:p1")
+        self.assertEqual(owner(plain), "person:p1")
+        self.assertEqual(owner(record("agent:a", "person:p1", delegated=False)), "person:p1")
+        self.assertEqual(owner(person, actor="person:p1", kind="human"), "person:p1")
+        relayed = dict(plain, chain=["person:p1", "agent:relay", "agent:a"],
+                       owners={"agent:relay": "team:desk", "agent:a": "person:p1"})
+        for author in (
+                record("agent:a", "person:p1", trust="local"),
+                record("agent:a", "person:p1", origin="implicit"),
+                dict(plain, owners={"agent:a": "team:desk"}), dict(plain, owners={"agent:a": "agent:b"}),
+                dict(plain, chain=["agent:a"], owners={"agent:a": "team:desk"}), relayed,
+                # A chain and an owner that no config allows together: evidence for neither person.
+                dict(plain, chain=["person:p2", "agent:a"]), dict(plain, owners={"agent:a": "person:p2"}),
+                dict(plain, owners={"agent:a": "person:p1", "agent:b": "person:p2"}),
+                dict(plain, owners={}), dict(plain, owners=[]), dict(plain, owners={"agent:a": 1}),
+                dict(plain, chain=[]), dict(plain, chain="person:p1"), dict(plain, kind="human"),
+                dict(plain, chain=["agent:b", "agent:a"],
+                     owners={"agent:b": "person:p2", "agent:a": "person:p1"})):
+            with self.subTest(author=author):
+                self.assertIsNone(owner(author))
+        for author in (dict(person, kind="ai"), dict(person, owners={"agent:a": "person:p2"}),
+                       dict(person, chain=["person:p2", "person:p1"]), dict(person, chain=[])):
+            with self.subTest(author=author):
+                self.assertIsNone(owner(author, actor="person:p1", kind="human"))
+        # The record must be the one the line itself is stamped with, once.
+        good = stamped(plain)
+        for quote in (stamped(dict(plain, id="0a0b0c0e")), good.replace("by:a@", "by:b@"),
+                      good.replace(f" {DAY})", ")", 1), good.replace("(by:", "(by "),
+                      "- [decision] No stamp.",
+                      good + " " + good[good.index("(by:"):], good.replace("0a0b0c0d", "0A0B0C0D")):
+            with self.subTest(quote=quote):
+                self.assertIsNone(owner(plain, quote))
+        with self.assertRaisesRegex(explain.Hold, "^unverifiable_claim$"):
+            owner(person)
+
+    def conclude(self, policy, case, owners, **shape):
         aliases = directory(policy)
         route = route_case(policy, case, aliases)
         reviewer = route["reviewer"]
-        author = self.record(reviewer, policy["principals"][reviewer]["owner"])
-        lines = {actor: [explain.recorded(self.record(actor, owners[actor], **record), actor,
-                                          policy["principals"][actor]["kind"])]
-                 for actor in case["participants"]}
+        author = record(reviewer, policy["principals"][reviewer]["owner"])
+        lines = {}
+        for actor in case["participants"]:
+            found = record(actor, owners[actor], **shape)
+            kind = policy["principals"][actor]["kind"]
+            lines[actor] = [explain.recorded(found, stamped(found), actor, kind)]
         return route, explain.conclude(policy, route, author, lines)
 
     def worlds(self):
@@ -819,7 +934,7 @@ class Offline(unittest.TestCase):
 
     def test_verified_chains_that_match_the_directory_give_the_policy_route(self):
         same = {"participant": "common_owner", "independent_owner_and_authorized_role": "separate_owners"}
-        seen = set()
+        seen, worlds = set(), 0
         for policy, case, owners in self.worlds():
             route, result = self.conclude(policy, case, owners)
             status, reason = route["status"], route["reason"]
@@ -828,6 +943,8 @@ class Offline(unittest.TestCase):
             self.assertEqual((result["status"], result["reason"]), (status, same.get(reason, reason)))
             self.assertEqual(sum(result["participants"].values()), 2)
             seen.add(result["reason"])
+            worlds += 1
+        self.assertEqual(worlds, 216)
         self.assertEqual(seen, {"separate_owners", "common_owner", "missing_role", "human_only",
                                 "independent_human_proof_required"})
 
@@ -835,62 +952,22 @@ class Offline(unittest.TestCase):
         for policy, case, owners in self.worlds():
             route, _ = self.conclude(policy, case, owners)
             reviewer_owner = owners[route["reviewer"]]
-            for moved, record in itertools.product(self.PEOPLE, (
+            for moved, shape in itertools.product(self.PEOPLE, (
                     {}, dict(trust="local"), dict(origin="implicit"), dict(delegated=False))):
                 found = dict(owners, **{"agent:a": moved})
-                _, result = self.conclude(policy, case, found, **record)
+                _, result = self.conclude(policy, case, found, **shape)
+                verified = not (shape.get("trust") or shape.get("origin"))
                 if result["status"] == "eligible":
                     self.assertEqual(route["status"], "eligible")
-                    self.assertFalse(record.get("trust") or record.get("origin"))
+                    self.assertTrue(verified)
                     self.assertNotEqual(moved, reviewer_owner)
                 if route["status"] in ("human_required", "ineligible"):
                     self.assertEqual(result["status"], route["status"])
                 # A verified line for the reviewer's owner is a finding. A claimed one is not.
-                verified = not (record.get("trust") or record.get("origin"))
                 if route["status"] == "eligible" and moved == reviewer_owner:
                     self.assertEqual((result["status"], result["reason"]),
                                      ("ineligible", "common_owner") if verified
                                      else ("hold", "missing_identity_evidence"))
-
-    def test_chain_shapes(self):
-        behind = frozenset(["person:p1"])
-        for author, expected in (
-                (self.record("agent:a", "person:p1"), (behind, "person:p1")),
-                (self.record("agent:a", "person:p1", delegated=False), (behind, "person:p1")),
-                (self.record("agent:a", "person:p1", trust="local"), (frozenset(), None)),
-                (self.record("agent:a", "person:p1", origin="implicit"), (frozenset(), None)),
-                (dict(self.record("agent:a", "person:p1"), owners={"agent:a": "team:desk"}),
-                 (behind, None)),
-                (dict(self.record("agent:a", "team:desk"), chain=["agent:a"]), (frozenset(), None)),
-                (dict(self.record("agent:a", "person:p1"), chain=["person:p2", "agent:a"]),
-                 (frozenset(["person:p1", "person:p2"]), None)),
-                (dict(actor="agent:a", chain=["person:p1", "agent:relay", "agent:a"], kind="ai",
-                      owners={"agent:relay": "team:desk", "agent:a": "person:p1"},
-                      identity_trust="credential", origin="record"), (behind, None)),
-                (dict(actor="agent:a", chain=["agent:b", "agent:a"], kind="ai",
-                      owners={"agent:b": "person:p2", "agent:a": "team:desk"},
-                      identity_trust="credential", origin="record"), (frozenset(["person:p2"]), None))):
-            with self.subTest(author=author):
-                self.assertEqual(explain.recorded(author, "agent:a", "ai"), expected)
-        person = self.record("person:p1", "person:p1")
-        self.assertEqual(explain.recorded(person, "person:p1", "human"), (behind, "person:p1"))
-        with self.assertRaisesRegex(explain.Hold, "^unverifiable_claim$"):
-            explain.recorded(person, "agent:a", "ai")
-        agent = self.record("agent:a", "person:p1")
-        # A record that is not one actor of the policy's kind with the owners of its own chain
-        # is no evidence for anyone, whoever it names.
-        for broken, actor in (
-                (dict(person, chain=[]), "person:p1"), (dict(person, chain=["person:p2"]), "person:p1"),
-                (dict(person, owners=[]), "person:p1"), (dict(person, kind="ai"), "person:p1"),
-                (dict(person, owners={"agent:a": "person:p2"}), "person:p1"),
-                (dict(agent, kind="human"), "agent:a"), (dict(agent, owners={}), "agent:a"),
-                (dict(agent, owners={"agent:a": 1}), "agent:a"),
-                (dict(agent, owners={"agent:a": "person:p1", "agent:b": "person:p2"}), "agent:a"),
-                (dict(agent, chain=["person:p1", "person:p2", "agent:a"]), "agent:a"),
-                (dict(agent, chain=["someone", "agent:a"]), "agent:a")):
-            with self.subTest(broken=broken), \
-                    self.assertRaisesRegex(explain.Hold, "^unverifiable_evidence$"):
-                explain.recorded(broken, actor, "human" if actor == "person:p1" else "ai")
 
     def test_every_line_of_a_participant_counts(self):
         policy, case, owners = next(
@@ -900,52 +977,21 @@ class Offline(unittest.TestCase):
             and world[0]["principals"]["agent:r"]["roles"])
         route = route_case(policy, case, directory(policy))
         self.assertEqual(route["status"], "eligible")
-        mine, theirs = owners["agent:r"], owners["agent:a"]
-        author = self.record("agent:r", mine)
-        plain = explain.recorded(self.record("agent:b", owners["agent:b"]), "agent:b", "ai")
-        for records, reason, found in (
-                ([self.record("agent:a", theirs)] * 2, "separate_owners", counts(separate=2)),
-                ([self.record("agent:a", theirs), self.record("agent:a", mine)], "common_owner",
-                 counts(same_owner=1, separate=1)),
-                ([self.record("agent:a", mine), self.record("agent:a", theirs)], "common_owner",
-                 counts(same_owner=1, separate=1)),
-                ([self.record("agent:a", theirs), self.record("agent:a", theirs, trust="local")],
-                 "missing_identity_evidence", counts(separate=1, unverified=1)),
-                ([self.record("agent:a", theirs, trust="local"), self.record("agent:a", theirs)],
-                 "missing_identity_evidence", counts(separate=1, unverified=1)),
-                ([self.record("agent:a", mine, trust="local"), self.record("agent:a", theirs)],
-                 "missing_identity_evidence", counts(separate=1, unverified=1)),
-                ([self.record("agent:a", theirs, origin="implicit"), self.record("agent:a", mine)],
-                 "common_owner", counts(same_owner=1, separate=1))):
-            lines = {"agent:a": [explain.recorded(record, "agent:a", "ai") for record in records],
-                     "agent:b": [plain]}
-            with self.subTest(records=records):
-                result = explain.conclude(policy, route, author, lines)
+        mine, theirs, other = owners["agent:r"], owners["agent:a"], owners["agent:b"]
+        author = record("agent:r", mine)
+        for lines, reason, found in (
+                ([theirs, theirs], "separate_owners", counts(separate=2)),
+                ([theirs, mine], "common_owner", counts(same_owner=1, separate=1)),
+                ([mine, theirs], "common_owner", counts(same_owner=1, separate=1)),
+                ([theirs, None], "missing_identity_evidence", counts(separate=1, unverified=1)),
+                ([None, theirs], "missing_identity_evidence", counts(separate=1, unverified=1)),
+                ([None, mine], "common_owner", counts(same_owner=1, separate=1)),
+                ([mine, None], "common_owner", counts(same_owner=1, separate=1)),
+                ([other, theirs], "separate_owners", counts(separate=2)),
+                ([], "missing_identity_evidence", counts(separate=1, unverified=1))):
+            with self.subTest(lines=lines):
+                result = explain.conclude(policy, route, author, {"agent:a": lines, "agent:b": [other]})
                 self.assertEqual((result["reason"], result["participants"]), (reason, found))
-
-    def test_local_or_incomplete_status_stops_before_any_read(self):
-        policy, case = fixture("policy.json"), fixture("cedar.json")
-        server = dict(chain=["agent:reader"], principal="ferries", agent="reader",
-                      identity_trust="credential", vaults=["org"])
-        author = dict(chain=["agent:reader"], actor="agent:reader", kind="ai",
-                      identity_trust="credential", owners={"agent:reader": "person:dee"})
-        longer = ["person:dee", "agent:relay", "agent:reader"]
-        token = "exg_" + "0" * 12 + "_" + "0" * 64
-        for change, by, reason in [
-                ({"identity_trust": "local"}, {"identity_trust": "local"}, "unverified_caller"),
-                ({"cut": True}, {}, "unavailable"),
-                ({"vaults": ["person/dee"]}, {}, "unavailable"),
-                ({}, {"owners": {"agent:reader": "team:desk"}}, "unverified_owner"),
-                ({"chain": longer}, {"chain": longer}, "unverified_owner"),
-                ({}, {"owners": {}}, "unverified_owner")]:
-            with self.subTest(change=change, by=by), patch.object(explain, "Client") as client, \
-                    patch.dict(os.environ, {"EXOGRAPH_TOKEN": token}):
-                client.return_value.tool.return_value = dict(server=dict(server, **change),
-                                                            author=dict(author, **by))
-                with self.assertRaisesRegex(explain.Hold, f"^{reason}$"):
-                    explain.explain(policy, case, {key: "note.md" for key in case["claims"]}, 1, "ferries")
-                called = [call.args[0] for call in client.return_value.tool.call_args_list]
-                self.assertEqual(called, ["status"])
 
 
 if __name__ == "__main__":

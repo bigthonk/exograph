@@ -12,10 +12,12 @@ import sys
 
 # Allow isolated execution (-I). Import only from this trusted checkout.
 EXAMPLES = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(EXAMPLES / "decision-policy"), str(EXAMPLES / "hosted-smoke")]
-from evaluate import Hold, directory, load, names, require, route_case, valid_name
+sys.path[:0] = [str(EXAMPLES / "decision-policy"), str(EXAMPLES / "hosted-smoke"),
+                str(EXAMPLES.parent / "eval")]
+from evaluate import Hold, directory, load, require, route_case, valid_name
+from mcp import check as violations
 from mcp_http import Client, Endpoint, Failure, TOKEN, ToolError
-from recheck import checked, note_path, read
+from recheck import checked, complete, note_path, read
 from smoke import IDENTITY, STATUS_VAULT, Parser
 from verify import caller, check_index
 
@@ -60,9 +62,10 @@ EXPLANATIONS = {
         "A cited line is missing, repeated or written by someone other than the case says.",
         "Compare the case and the note paths with the original detailed reads."),
     "unverifiable_evidence": (
-        "This view does not give every cited line and its author record whole and consistent.",
+        "This view cannot show that every cited line, its note and the index are whole.",
         "Restore a complete authorized view and repeat. Never join another reader's view."),
 }
+STAMP = re.compile(r"\(by:([^@\s()]+)@([0-9a-f]{8}) \d{4}-\d{2}-\d{2}\)")
 OTHER = ("The inputs or this view cannot establish a result.",
          "Check the input or access that the reason names, then repeat.")
 
@@ -85,40 +88,35 @@ def cited_line(note, key):
             and line["loc"] == dict(note["loc"], lines=[number, number], line_id=key))
     quote = rows[number - 1].lstrip()
     checked(quote.startswith("- [") and hashlib.sha256(quote[2:].strip().encode()).hexdigest()[:12] == key)
-    return line["author"]
+    return line["author"], quote
 
 
-def recorded(author, actor, kind):
-    """The people a credential placed behind one line, and its actor's owner on a plain chain."""
+def recorded(author, quote, actor, kind):
+    """The one person a credential recorded behind a line, or None when no plain record shows one."""
     require(author["actor"] == actor, "unverifiable_claim")
-    # A chain given on a command line (`local`) is only a claim. So is an implied author.
-    if author["identity_trust"] != "credential" or author["origin"] != "record":
-        return frozenset(), None
-    chain, owners = author["chain"], author["owners"]
-    # A record is one actor of the policy's kind, and the owner of each agent in its chain.
-    checked(author["kind"] == kind and names(chain) and chain and chain[-1] == actor
-            and all(IDENTITY.fullmatch(name) for name in chain)
-            and all(name.startswith("agent:") for name in chain[1:])
-            and isinstance(owners, dict)
-            and owners.keys() == {name for name in chain if name.startswith("agent:")}
-            and all(isinstance(name, str) for name in owners.values()))
-    behind = frozenset(name for name in (chain[0], *owners.values()) if person(name))
-    owner = actor if kind == "human" else owners.get(actor)
-    # Team ownership and longer chains name several people who may control the actor.
-    plain = (owners == ({} if kind == "human" else {actor: owner}) and person(owner)
-             and chain in ([actor], [owner, actor]))
-    return behind, owner if plain else None
+    owners = author["owners"]
+    owner = actor if kind == "human" else owners.get(actor) if isinstance(owners, dict) else None
+    # Only one shape is evidence: a person alone, or one agent alone or acting for its person owner.
+    # A chain given on a command line (`local`) or implied is a claim. A team's agent and a longer
+    # chain have several people behind them. A record at odds with the line's own stamp or with the
+    # policy's kind is nobody's.
+    plain = (author["identity_trust"] == "credential" and author["origin"] == "record"
+             and author["kind"] == kind and person(owner)
+             and owners == ({} if kind == "human" else {actor: owner})
+             and author["chain"] in ([[actor]] if kind == "human" else [[actor], [owner, actor]])
+             and STAMP.findall(quote) == [(actor.split(":")[1], author["id"])])
+    return owner if plain else None
 
 
-def cited(client, policy, case, aliases, paths):
-    """What was recorded about the author of every cited line, by canonical participant."""
+def cited(session, policy, case, aliases, paths):
+    """The owner recorded for every cited line, or None, by canonical participant."""
     notes, lines = {}, {aliases[name]: [] for name in case["participants"]}
     try:
         for key, path in sorted(paths.items()):
-            note = read(client, policy["vault"], path, notes)
+            note = read(session, policy["vault"], path, notes)
             actor = aliases[case["claims"][key]["by"]]
             kind = policy["principals"][actor]["kind"]
-            lines[actor].append(recorded(cited_line(note, key), actor, kind))
+            lines[actor].append(recorded(*cited_line(note, key), actor, kind))
     except (ToolError, KeyError, TypeError, ValueError, IndexError, AttributeError):
         # An absent note and one outside the caller's reach answer alike.
         raise Hold("unverifiable_evidence") from None
@@ -129,9 +127,9 @@ def relation(actor, listed, lines, reviewer, owner):
     if actor == reviewer:
         return "same_actor"
     # The directory gives current control. A recorded line gives it at the time of writing.
-    if listed == owner or any(owner in behind for behind, _ in lines):
+    if listed == owner or owner in lines:
         return "same_owner"
-    if not lines or any(plain is None for _, plain in lines):
+    if not lines or None in lines:
         return "unverified"
     return "separate"
 
@@ -169,6 +167,19 @@ def conclude(policy, route, author, lines):
                   participants=dict(counts))
 
 
+class Whole:
+    """A session whose every answer is uncut and has the shape the contract gives it."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def tool(self, name, arguments):
+        body = self.client.tool(name, arguments)
+        require(complete(body) and not violations(name, arguments, True, body),
+                "unavailable" if name == "status" else "unverifiable_evidence")
+        return body
+
+
 def reviewer_chain(policy, route, author):
     """The live credential must show the proposed reviewer under the directory's owner."""
     actor = route["reviewer"]
@@ -199,14 +210,15 @@ def explain(policy, case, paths, port, organisation):
     client = Client("reviewer-independence", Endpoint(host, port, "/mcp", None), token, 5)
     try:
         client.initialize()
-        status = client.tool("status", {"verbosity": "detailed"})
+        session = Whole(client)
+        status = session.tool("status", {"verbosity": "detailed"})
         author = caller(status, organisation, policy["vault"])
         stop = reviewer_chain(policy, route, author)
         if stop:
             return stop
         check_index(status)
-        lines = cited(client, policy, case, aliases, paths)
-        status = client.tool("status", {"verbosity": "detailed"})
+        lines = cited(session, policy, case, aliases, paths)
+        status = session.tool("status", {"verbosity": "detailed"})
         require(caller(status, organisation, policy["vault"]) == author, "unverified_caller")
         check_index(status)
         return conclude(policy, route, author, lines)

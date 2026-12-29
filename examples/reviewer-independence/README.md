@@ -103,7 +103,10 @@ This explanation comes before that check and never replaces it.
 The command opens one fresh session. Its only tool calls are detailed
 `status`, one detailed `read` per cited note and `status` again. It sends
 the policy vault's name and the note paths, and nothing else from the case.
-It writes no vote, line, review or credential.
+It writes no vote, line, review or credential. Every answer must be uncut
+and have exactly the shape the [contract](../../docs/CONTRACT.md#76-responses-and-tools)
+gives it, as [the evaluation's checker](../../eval/mcp.py) reads it.
+Anything else holds the result.
 
 ## Read the explanation
 
@@ -113,9 +116,9 @@ relation to the reviewer.
 | Count | Meaning |
 | --- | --- |
 | `same_actor` | The reviewer is this participant. A second session, credential or tool does not make a second reviewer. |
-| `same_owner` | Another name with the reviewer's owner. Either the directory lists that owner for both, or a credential recorded a cited line for that owner. A person and their own agent count here too. |
-| `separate` | Every cited line of this participant has a credential-recorded chain of a person alone, or of one agent with a person owner. Neither a recorded owner nor the directory's is the reviewer's. |
-| `unverified` | Nothing above is shown. The participant has no cited line, or a line whose chain is `local`, implied, longer than a person and one agent, or owned by a team. |
+| `same_owner` | Another name with the reviewer's owner. Either the directory lists that owner for both, or a plain credential record shows that owner behind a cited line, now or before a transfer. A person and their own agent count here too. |
+| `separate` | Every cited line of this participant has a plain credential record: a person alone, or one agent alone or acting for its person owner. Neither a recorded owner nor the directory's is the reviewer's. |
+| `unverified` | Nothing above is shown. The participant has no cited line, or a cited line without a plain record: `local`, implied, through more than one agent, owned by a team, at odds with the policy's kind for its author, or not the record the line itself is stamped with. |
 
 `caller` is `verified_delegation` for an agent acting for its owner and
 `verified_caller` for a person or agent acting directly. The tool a client
@@ -159,7 +162,8 @@ what.
 
 The finding itself still says something. `same_owner: 1` tells a reader
 who knows the roster that one of its members answers to the reviewer's
-owner. Share it only where that fact may be known.
+owner, or did when it wrote a cited line. Share it only where that fact
+may be known.
 
 ## Limits
 
@@ -175,21 +179,23 @@ about the ferry.
   compared with the reviewer's owner. An owner who appears in neither
   stays hidden, and so does a participant left off the roster.
 - Ownership by a team and chains through more than one agent are not
-  settled here. They give `unverified` for a participant and `hold` for
-  the reviewer, unless the first person in a recorded chain is already
-  the reviewer's owner.
-- A participant known only by name has no chain to compare and holds the
-  result. Add the line that records their part as a claim. The existing
-  reviewer check accepts the directory alone for other participants.
+  settled here, whoever is first in the chain. They give `unverified` for
+  a participant and `hold` for the reviewer.
+- A participant known only by name has no chain to compare. Unless the
+  roster or the directory already shows the reviewer or the reviewer's
+  owner there, that holds the result. Add the line that records their
+  part as a claim. The existing reviewer check accepts the directory
+  alone for other participants.
 - A claim's `by` must be the identity that wrote the line. A line written
   under a former name of its author, or by a person's agent where the case
   names the person, holds the result as `unverifiable_claim`.
-- An author record that does not fit the policy's kind for its actor, or
-  that lists owners for anyone outside its own chain, is no evidence for
-  anyone and holds the result.
+- Only a plain record counts, and only as the record of the line that is
+  stamped with it. Any other record is evidence for nobody, whoever it
+  names. The record's own hash is not recomputed.
 - Only authorship is read. Check the cited text, sources and relations
   with the [evidence recheck](../decision-policy/README.md#recheck-the-evidence).
-  Notes over 2,000 lines, skipped files and cut answers hold the result.
+  Notes over 2,000 lines, files the index skipped, cut answers and
+  answers with an unknown or missing field hold the result.
 - The reads are separate calls. The caller is checked before and after
   them, but MCP offers no snapshot. Repeat the explanation immediately
   before relying on it.
