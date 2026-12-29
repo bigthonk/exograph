@@ -182,7 +182,10 @@ vault holds both shifts as `invalid_policy` before the policy command runs
 and repeats nothing from the packet. A failed sync or retrieval, a leak and
 a refusal that says too much are reported by exit status, position and
 marker label, without the child's error output, the response's field names
-or the answer.
+or the answer. An answer that differs from the seeded citations, or from the
+first run after the rebuild, is reported whether or not a marker is found in
+it: by the step, the place of the first difference in field and item
+numbers, the size of the output and its SHA-256 digest.
 
 Each [partial reader](partial_reader.py) runs in a separate process and
 isolated temporary home with only the packet on stdin. After checking the

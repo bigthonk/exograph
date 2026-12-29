@@ -1,13 +1,17 @@
 """Controls for the two-part Cedar partial-resolution reader and independent grades."""
 
+import base64
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -24,13 +28,14 @@ from partial import (
     digest,
     drop_dissent,
     evaluate_with_boundary,
+    first_difference,
     packet,
     read,
     run_withheld,
     score,
 )
 from partial_reader import answer as answer_in_process, clean_env, evaluate_part, run_policy
-from run import HERE, environment
+from run import HERE, check, environment
 
 
 def cedar(names=None):
@@ -75,6 +80,178 @@ def failing_binary(directory, words, sync_fails):
     return binary
 
 
+# Texts no diagnostic may repeat. No check may depend on finding a marker: one text has
+# its marker split by a line end, one is encoded, one holds no marker and one is intact.
+WITHHELD = dict(
+    split="Cedar late shift\nrestricted note zq-split-sentinel-71",
+    encoded=base64.b64encode(b"Cedar late shift restricted note zq-encoded-sentinel-72").decode(),
+    absent="quay roster zq-absent-sentinel-73 thirteen hundred",
+    intact="Harbor Late Shift zq-intact-sentinel-74",
+)
+FIELD = r"(\.<field \d+>|\[\d+\])+"
+SEALED = r"; \d+ bytes withheld, sha256 [0-9a-f]{64}"
+# Where a stand-in child changes its output, and the words the failure starts with.
+TAMPERED = {
+    "sync report": "initial sync did not report ok",
+    "first run value":
+        "initial retrieval differs from the seeded citations at answers.<field 2>.<field 2>[0].<field 11>",
+    "first run field name":
+        "initial retrieval differs from the seeded citations at answers.<field 2>.<field 2>[0].<fields>",
+    "first run unreadable": "initial retrieval could not be read (JSONDecodeError)",
+    "replay value":
+        "rebuilt retrieval differs from the first run at replay.<field 1>[0].<field 2>.<field 1>",
+    "replay field name":
+        "rebuilt retrieval differs from the first run at replay.<field 1>[0].<field 2>.<fields>",
+    "replay unreadable": "rebuilt retrieval could not be read (UnicodeDecodeError)",
+    "replay misshapen": "rebuilt retrieval could not be read (TypeError)",
+}
+# Only the calls are scanned for markers, so only there does an intact one change the words.
+CAUGHT_INTACT = {
+    "replay value": "rebuilt retrieval leaked: restricted marker 'restricted_note_title' "
+                    "matched at calls[0].body.<field 1>",
+    "replay field name": "rebuilt retrieval leaked: restricted marker 'restricted_note_title' "
+                         "matched in the name of calls[0].body.<field 3>",
+}
+
+
+def pieces(text):
+    """Every run of six characters of a withheld text."""
+    return {text[i:i + 6] for i in range(len(text) - 5)}
+
+
+def repeated(text, shown):
+    return sorted(piece for piece in pieces(text) if piece in shown)
+
+
+def tampering_children(where=None, form=None, real_run=subprocess.run):
+    """Stand-ins for the sync and retrieval children that need no binary.
+
+    Returns a replacement for `subprocess.run` and the outputs it handed over. With no
+    `where` the retrieval is the seeded answer, twice the same.
+    """
+    text = WITHHELD.get(form)
+    handed = []
+
+    def run(command, **options):
+        if not isinstance(command, (list, tuple)) or len(command) < 4:
+            return real_run(command, **options)
+        first_run = sum(step == "sync" for step, _ in handed) < 2
+        if str(command[1]) == "sync":
+            (Path(command[3]) / "index").mkdir(exist_ok=True)
+            first_run = not handed
+            step, out = "sync", json.dumps(
+                dict(ok=text if where == "sync report" and first_run else True)).encode()
+        elif Path(command[1]).name == "reader.py":
+            with tempfile.TemporaryDirectory() as directory:
+                answers = seed(Path(directory))
+            review, = answers["Cedar"]["reviews"]
+            body = dict(loc=dict(vault="org", note="sources/radio.md"), text=review["message"],
+                        truncated=False)
+            if where == "first run value" and first_run:
+                review["message"] = "m7 " + text
+            if where == "first run field name" and first_run:
+                review[text] = True
+            if where == "replay value" and not first_run:
+                body["text"] += "\n" + text
+            if where == "replay field name" and not first_run:
+                body[text] = True
+            step, out = "retrieval", json.dumps(dict(answers=answers, calls=[dict(
+                tool="read", args=dict(vault="org", note="Radio", verbosity="detailed"),
+                body=body)])).encode()
+            if where == "first run unreadable" and first_run:
+                out = text.encode()
+            if where == "replay unreadable" and not first_run:
+                out = b"\xff" + text.encode()
+            if where == "replay misshapen" and not first_run:
+                out = json.dumps([text]).encode()
+        else:
+            return real_run(command, **options)
+        handed.append((step, out))
+        return subprocess.CompletedProcess(command, 0, out, b"")
+
+    return run, handed
+
+
+# Runs partial.py as a command with the stand-in children in place of the real ones.
+TAMPERED_COMMAND = """\
+import runpy
+import subprocess
+import sys
+
+sys.path.insert(0, {here!r})
+import test_partial
+
+subprocess.run = test_partial.tampering_children({where!r}, {form!r})[0]
+sys.argv = [{script!r}, "--binary", "no-binary"]
+runpy.run_path({script!r}, run_name="__main__")
+"""
+
+# A stand-in for the binary that hands on what the real one says, except for the read of
+# the radio source: there it changes the cited line in the first run, or adds a line after
+# the rebuild, in both representations of the answer.
+TAMPERING_BINARY = """\
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+REAL, WHERE, TEXT = {real!r}, {where!r}, {text!r}
+SYNCS = Path(__file__).with_name("syncs")
+if sys.argv[1] == "sync":
+    SYNCS.write_text(SYNCS.read_text() + "x" if SYNCS.exists() else "x")
+    sys.exit(subprocess.run([REAL] + sys.argv[1:]).returncode)
+first_run = SYNCS.read_text() == "x"
+server = subprocess.Popen([REAL] + sys.argv[1:], stdout=subprocess.PIPE)
+for line in server.stdout:
+    frame = json.loads(line)
+    result = frame.get("result") or dict()
+    body = result.get("structuredContent")
+    if isinstance(body, dict) and "text" in body and body["loc"]["note"] == "sources/radio.md":
+        if WHERE == "first run" and first_run:
+            body["text"] = body["text"].replace("m7 Checked the Cedar departure.", "m7 " + TEXT)
+        if WHERE == "replay" and not first_run:
+            body["text"] += TEXT + "\\n"
+        result["content"] = [dict(type="text", text=json.dumps(body))]
+        line = (json.dumps(frame) + "\\n").encode()
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+sys.exit(server.wait())
+"""
+
+
+def stand_in(directory, source):
+    script = Path(directory) / "stand_in.py"
+    script.write_text(source, encoding="utf-8")
+    binary = Path(directory) / "exograph"
+    binary.write_text(
+        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {shlex.quote(str(script))} \"$@\"\n",
+        encoding="utf-8")
+    binary.chmod(0o755)
+    return binary
+
+
+def shown_by(error):
+    """All a failure can show: its words, its fields, what is chained to it, and its
+    traceback with the local values of the evaluation's own frames."""
+    shown = [repr(error), repr(vars(error))]
+    shown += [repr(chained) + repr(vars(chained))
+              for chained in (error.__cause__, error.__context__) if chained is not None]
+    shown += traceback.format_exception(type(error), error, error.__traceback__)
+    stack = traceback.TracebackException.from_exception(error, capture_locals=True).stack
+    shown += [repr(frame.locals) for frame in stack
+              if Path(frame.filename).name == "partial.py" or frame.name == "with_isolated_mcp"]
+    return "\n".join(shown)
+
+
+def failure_of(action):
+    """What `action` raises and all it can show. `assertRaises` would drop the traceback."""
+    try:
+        action()
+    except Exception as error:
+        return error, shown_by(error)
+    raise AssertionError("nothing was raised")
+
+
 def with_isolated_mcp(binary, root, caller, action):
     eval_dir = str(Path(__file__).resolve().parents[1])
     if eval_dir not in sys.path:
@@ -83,17 +260,25 @@ def with_isolated_mcp(binary, root, caller, action):
 
     with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, environment(home), clear=True):
         server = mcp.Server(str(binary), str(root), caller, check_shapes=True)
+        value = kind = None
         try:
             server.handshake()
-            return action(server)
+            value = action(server)
+        except Exception as error:
+            # The client's errors quote the frame or the answer they are about, so only
+            # the kind of error is kept and it is raised below with nothing chained.
+            kind = type(error).__name__
         finally:
             code = server.close()
             if server.proc.stdout is not None:
                 server.proc.stdout.close()
-            if code or server.violations:
-                # A violation quotes the answer it is about, so only their number is given.
-                raise AssertionError(
-                    f"server exit {code}, {len(server.violations)} contract violations (text withheld)")
+        if kind:
+            raise AssertionError(f"the call failed with {kind}; what the server said is withheld")
+        if code or server.violations:
+            # A violation quotes the answer it is about, so only their number is given.
+            raise AssertionError(
+                f"server exit {code}, {len(server.violations)} contract violations (text withheld)")
+        return value
 
 
 class PartialResolutionTest(unittest.TestCase):
@@ -650,6 +835,111 @@ class PartialResolutionTest(unittest.TestCase):
                                        "sys.stderr.flush(); time.sleep(60)"], home, timeout=2)
             self.assertEqual(str(ctx.exception), "probe timed out; its output is withheld")
             self.assertTrue(ctx.exception.__suppress_context__)
+            # The timeout holds what the child had written by then.
+            self.assertIsNone(ctx.exception.__context__)
+            self.assertEqual(repeated(sentinel, shown_by(ctx.exception)), [])
+
+    def test_stand_in_children_pass_when_nothing_is_changed(self):
+        run, handed = tampering_children()
+        with tempfile.TemporaryDirectory() as directory, patch("subprocess.run", run):
+            result = evaluate_with_boundary(Path("no-binary"), Path(directory))
+        self.assertEqual([step for step, _ in handed], ["sync", "retrieval"] * 2)
+        self.assertEqual(result, json.loads(handed[1][1]))
+        self.assertEqual(result["answers"]["Cedar"], cedar())
+
+    def test_failed_comparison_repeats_nothing_of_the_answer(self):
+        for where, usual in TAMPERED.items():
+            for form, text in WITHHELD.items():
+                words = CAUGHT_INTACT.get(where, usual) if form == "intact" else usual
+                with self.subTest(where=where, form=form):
+                    run, handed = tampering_children(where, form)
+                    with tempfile.TemporaryDirectory() as directory, patch("subprocess.run", run):
+                        error, shown = failure_of(
+                            lambda: evaluate_with_boundary(Path("no-binary"), Path(directory)))
+                    raw = handed[-1][1]
+                    self.assertIn(text.encode(), raw.replace(b"\\n", b"\n"),
+                                  "the stand-in did not hand the text over")
+                    self.assertIn("evaluate_with_boundary", shown, "no traceback was looked at")
+                    self.assertEqual(repeated(text, shown), [], "the failure repeats the answer")
+                    self.assertIs(type(error), Withheld)
+                    self.assertEqual(
+                        str(error),
+                        f"{words}; {len(raw)} bytes withheld, sha256 {hashlib.sha256(raw).hexdigest()}")
+                    self.assertIsNone(error.__cause__)
+                    self.assertIsNone(error.__context__)
+
+    def test_failed_comparison_prints_nothing_of_the_answer(self):
+        script = str(HERE / "partial.py")
+        for where, usual in TAMPERED.items():
+            for form, text in WITHHELD.items():
+                words = CAUGHT_INTACT.get(where, usual) if form == "intact" else usual
+                with self.subTest(where=where, form=form):
+                    run = subprocess.run(
+                        [sys.executable, "-c", TAMPERED_COMMAND.format(
+                            here=str(HERE), script=script, where=where, form=form)],
+                        capture_output=True, text=True, timeout=120,
+                    )
+                    self.assertEqual(repeated(text, run.stdout + run.stderr), [],
+                                     "the evaluation printed the answer")
+                    self.assertEqual(run.returncode, 2)
+                    self.assertEqual(run.stdout, "")
+                    self.assertRegex(run.stderr, "^incomplete evaluation: " + re.escape(words)
+                                     + SEALED + "\n$")
+
+    def test_difference_is_placed_by_number_wherever_the_comparison_fails(self):
+        whole = dict(alpha=[1, dict(beta="x", gamma=None)], delta=dict(epsilon=True))
+        self.assertIsNone(first_difference(whole, copy.deepcopy(whole), "top"))
+        changed = {
+            "top.<field 0>[0]": lambda v: v["alpha"].__setitem__(0, True),
+            "top.<field 0>[1].<field 0>": lambda v: v["alpha"][1].__setitem__("beta", "y"),
+            "top.<field 0>[1].<field 1>": lambda v: v["alpha"][1].__setitem__("gamma", 0),
+            "top.<field 0>[1].<fields>": lambda v: v["alpha"][1].__setitem__("zq-name", 0),
+            "top.<field 0>.<length>": lambda v: v["alpha"].append("zq-item"),
+            "top.<field 0>": lambda v: v.__setitem__("alpha", tuple(v["alpha"])),
+            "top.<field 1>.<field 0>": lambda v: v["delta"].__setitem__("epsilon", 1),
+            "top.<field 1>": lambda v: v.__setitem__("delta", []),
+            "top.<fields>": lambda v: v.pop("delta"),
+        }
+        for place, change in changed.items():
+            with self.subTest(place=place):
+                other = copy.deepcopy(whole)
+                change(other)
+                with self.assertRaises(AssertionError):
+                    check(whole, other, "top")
+                self.assertEqual(first_difference(whole, other, "top"), place)
+
+    def test_isolated_mcp_failure_repeats_nothing_the_server_said(self):
+        text = WITHHELD["split"]
+
+        class FakeServer:
+            def __init__(self, binary, root, caller, check_shapes=False):
+                self.violations = []
+                self.proc = type("Proc", (), {"stdout": None})()
+
+            def handshake(self):
+                pass
+
+            def call(self, tool, args):
+                raise RuntimeError("%s: expected one text block, got %r" % (tool, [text]))
+
+            def close(self):
+                return 0
+
+        eval_dir = str(Path(__file__).resolve().parents[1])
+        if eval_dir not in sys.path:
+            sys.path.insert(0, eval_dir)
+        import mcp
+
+        with patch.object(mcp, "Server", FakeServer):
+            self.assertEqual(with_isolated_mcp("exograph", "root", [], lambda s: "kept"), "kept")
+            error, shown = failure_of(lambda: with_isolated_mcp(
+                "exograph", "root", [], lambda s: s.call("search", dict())))
+        self.assertIs(type(error), AssertionError)
+        self.assertEqual(str(error),
+                         "the call failed with RuntimeError; what the server said is withheld")
+        self.assertIsNone(error.__context__)
+        self.assertIn("with_isolated_mcp", shown, "no traceback was looked at")
+        self.assertEqual(repeated(text, shown), [])
 
     def test_denial_check_fails_without_repeating_the_answer(self):
         check_denied(False, dict(error=dict(code="not_found",
@@ -999,6 +1289,31 @@ class PartialResolutionTest(unittest.TestCase):
                     )),
                 )
                 check_denied(ok, body)
+
+    @unittest.skipUnless(os.environ.get("EXOGRAPH_BINARY"), "optional live binary boundary test")
+    def test_live_answer_changed_past_the_scanner_is_never_printed(self):
+        real = str(Path(os.environ["EXOGRAPH_BINARY"]).resolve())
+        places = {
+            "first run": "initial retrieval differs from the seeded citations at answers",
+            "replay": "rebuilt retrieval differs from the first run at replay",
+        }
+        for where, words in places.items():
+            for form in ("split", "encoded", "absent"):
+                # A cited line is one line, so there the marker is split by a tab.
+                text = WITHHELD[form].replace("\n", "\t" if where == "first run" else "\n")
+                with self.subTest(where=where, form=form), tempfile.TemporaryDirectory() as directory:
+                    binary = stand_in(directory, TAMPERING_BINARY.format(
+                        real=real, where=where, text=text))
+                    run = subprocess.run(
+                        [sys.executable, HERE / "partial.py", "--binary", binary],
+                        capture_output=True, text=True, timeout=120,
+                    )
+                    self.assertEqual(repeated(text, run.stdout + run.stderr), [],
+                                     "the evaluation printed the answer")
+                    self.assertEqual(run.returncode, 2)
+                    self.assertEqual(run.stdout, "")
+                    self.assertRegex(run.stderr, "^incomplete evaluation: " + re.escape(words)
+                                     + FIELD + SEALED + "\n$")
 
 
 if __name__ == "__main__":

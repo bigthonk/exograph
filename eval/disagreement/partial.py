@@ -66,7 +66,79 @@ RESTRICTED_MARKERS = (
 
 
 class Withheld(subprocess.SubprocessError):
-    """A child that could read the restricted vault failed. Nothing it wrote is repeated."""
+    """A step over what the service wrote failed. Nothing it wrote is repeated."""
+
+
+def sealed(raw):
+    """All that a failure says of the output it withholds: its size and a digest."""
+    return f"{len(raw)} bytes withheld, sha256 {hashlib.sha256(raw).hexdigest()}"
+
+
+def first_difference(want, got, path):
+    """Where two answers first differ, by position, or None where `run.check` passes.
+
+    Field names are response text too, so a field is given by its number in `want`.
+    """
+    if isinstance(want, dict) and isinstance(got, dict):
+        if want.keys() != got.keys():
+            return f"{path}.<fields>"
+        pairs = [(value, got[name], f"{path}.<field {n}>")
+                 for n, (name, value) in enumerate(want.items())]
+    elif isinstance(want, list) and isinstance(got, list):
+        if len(want) != len(got):
+            return f"{path}.<length>"
+        pairs = [(a, b, f"{path}[{i}]") for i, (a, b) in enumerate(zip(want, got))]
+    else:
+        return path if type(want) is not type(got) or want != got else None
+    for pair in pairs:
+        place = first_difference(*pair)
+        if place:
+            return place
+    return None
+
+
+def examine(step, raw, look):
+    """Parse what the service wrote and judge it: `(value, None)` or `(None, failure)`.
+
+    `look` returns the value to keep and, when it will not do, a complaint in words of
+    this file. The failure adds a size and a digest. It is returned and not raised, so
+    nothing is chained to it, and an exception met on the way leaves only its type: its
+    words may quote what it was given.
+    """
+    try:
+        value, complaint = look(json.loads(raw))
+    except Exception as error:
+        value, complaint = None, f"could not be read ({type(error).__name__})"
+    if complaint:
+        return None, f"{step} {complaint}; {sealed(raw)}"
+    return value, None
+
+
+def synced(report):
+    done = isinstance(report, dict) and report.get("ok") is True
+    return done, None if done else "did not report ok"
+
+
+def retrieved(expected, first):
+    """Judge one retrieval against the seeded citations and against the first run.
+
+    Each comparison is made to a yes or a no before anything is said of it, and what is
+    said is a place by position.
+    """
+    def look(result):
+        try:
+            check_no_restricted_leak(result)
+        except AssertionError as error:
+            # scan_restricted() words its failures from a label and a position alone.
+            return None, f"leaked: {error}"
+        answers = result["answers"]
+        if not exact_equal(expected, answers, "answers"):
+            return None, ("differs from the seeded citations at "
+                          f"{first_difference(expected, answers, 'answers')}")
+        if first is not None and not exact_equal(first, result, "replay"):
+            return None, f"differs from the first run at {first_difference(first, result, 'replay')}"
+        return result, None
+    return look
 
 
 def scan_restricted(value, path, markers):
@@ -121,6 +193,9 @@ def run_withheld(step, command, home, markers=RESTRICTED_MARKERS, **options):
         done = subprocess.run(command, env=environment(home), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, **options)
     except subprocess.TimeoutExpired:
+        done = None
+    if done is None:
+        # Raised out here: the timeout keeps what the child had written, and is not chained.
         raise Withheld(f"{step} timed out; its output is withheld") from None
     if done.returncode:
         found = [label for label, marker in markers if marker.encode() in done.stderr]
@@ -131,7 +206,22 @@ def run_withheld(step, command, home, markers=RESTRICTED_MARKERS, **options):
 
 
 def evaluate_with_boundary(binary, root, names=None):
-    """Run the Cedar retrieval and rebuild check with a restricted vault present."""
+    """Run the Cedar retrieval and rebuild check with a restricted vault present.
+
+    A step over what the service wrote fails from here, where none of it is held, with a
+    step, a place by position, a size and a digest, and with no exception chained to it.
+    """
+    try:
+        first, failure = retrieve_with_boundary(binary, root, names)
+    except Withheld as error:
+        first, failure = None, str(error)
+    if failure is not None:
+        raise Withheld(failure)
+    return first
+
+
+def retrieve_with_boundary(binary, root, names):
+    """The retrieval of the first run, or a failure in words that repeat nothing."""
     expected = seed(root, names)
     config_path = root / "exograph.toml"
     config = config_path.read_text(encoding="utf-8")
@@ -156,24 +246,26 @@ def evaluate_with_boundary(binary, root, names=None):
         f"(by:{reed}@{reed_record['id']} 2026-11-03) src:[[Harbor]] @h1 (2026-11-03)\n",
         encoding="utf-8",
     )
+    first = None
     for phase in ("initial", "rebuilt"):
         if phase == "rebuilt":
             shutil.rmtree(root / "index")
         with tempfile.TemporaryDirectory() as home:
             sync = run_withheld("sync", [binary, "sync", "--root", root, "--no-fetch"],
                                 home, timeout=60)
-        check(True, json.loads(sync)["ok"], "sync")
+        _, failure = examine(f"{phase} sync", sync, synced)
+        if failure:
+            return None, failure
         with tempfile.TemporaryDirectory() as home:
-            result = json.loads(run_withheld(
+            raw = run_withheld(
                 "retrieval", [sys.executable, HERE / "reader.py", binary, root], home,
-                input=json.dumps(list(expected)).encode(), timeout=90))
-        check_no_restricted_leak(result)
-        check(expected, result["answers"], phase)
+                input=json.dumps(list(expected)).encode(), timeout=90)
+        result, failure = examine(f"{phase} retrieval", raw, retrieved(expected, first))
+        if failure:
+            return None, failure
         if phase == "initial":
             first = result
-        else:
-            check(first, result, "replay")
-    return first
+    return first, None
 
 
 def adapt_base(cedar, names):
