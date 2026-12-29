@@ -623,6 +623,82 @@ class DirectReplayConsumerTests(unittest.TestCase):
         self.assertEqual(rep_fail["other_missing_premises"][0]["affected"], 0)
         self.assertIn(SOUTH_REF, {a["ref"] for a in rep_fail["outstanding_human_reviews"]})
 
+    def test_width_in_force_is_cited_with_its_revision_for_both_answers(self):
+        # Width lives in its own note, so answering it after the export leaves every request pin current.
+        width_ref = f"org:widths.md#^{demo.gap_demo.line_id(demo.WIDTH)}"
+        berth = demo.gap_demo.observation(
+            "decision",
+            "Choose berth " + demo.gap_demo.pointer("Checks", demo.gap_demo.DEPTH)
+            + " " + demo.gap_demo.pointer("Widths", demo.WIDTH),
+        )
+        demo.gap_demo.note(self.root, "Widths", demo.WIDTH)
+        demo.gap_demo.note(self.root, "Choices", demo.gap_demo.SAIL, demo.gap_demo.PRINT, berth)
+        berth_choice = demo.gap_demo.choice(10, berth, "South", "divert")
+        choices = berth_choice + list(demo.gap_demo.CHOICES)
+        review = json.loads((demo.GAP_DIR / "eval/review.json").read_text(encoding="utf-8"))
+        review["decision_refs"] = [berth_choice[2]]
+        demo.gap_demo.sync(BINARY, self.root)
+        req_raw = demo.export_south_request(BINARY, self.root, choices=choices, review=json.dumps(review))
+        req_p, ev_d, res_p, _, ref = self._emit_and_discard_executor(
+            "width_in_force", {"east": "pass", "west": "pass", "tank": "pass"}, "supported", request_raw=req_raw
+        )
+
+        def width_says(*values):
+            lines, target = [demo.WIDTH], demo.WIDTH
+            for day, value in enumerate(values, 2):
+                target = demo.gap_demo.observation(
+                    "supersedes", value + " " + demo.gap_demo.pointer("Widths", target), day
+                )
+                lines.append(target)
+            demo.gap_demo.note(self.root, "Widths", *lines)
+            demo.gap_demo.sync(BINARY, self.root)
+            revision = "sha256:" + sha256((self.root / "vaults/org/widths.md").read_bytes()).hexdigest()
+            rec, = self._read_fresh(req_p, ev_d, result_path=res_p, choices=choices)["recommendations"]
+            in_force = f"org:widths.md#^{demo.gap_demo.line_id(target)}" if values else None
+            return rec, in_force, revision
+
+        open_rec, _, _ = width_says()
+        self.assertIsNone(open_rec["recommended_action"])
+        self.assertEqual(open_rec["open_other_premises"], [width_ref])
+
+        no_rec, no_line, no_revision = width_says("no")
+        yes_rec, yes_line, yes_revision = width_says("yes")
+        self.assertEqual(no_rec["recommended_action"], "divert")
+        self.assertEqual(yes_rec["recommended_action"], "South")
+        self.assertNotEqual((no_line, no_revision), (yes_line, yes_revision))
+        # Only the width answer changed, and the route with it: the citations must show which one.
+        self.assertNotEqual(no_rec["citations"], yes_rec["citations"])
+        self.assertEqual(open_rec["citations"]["resolved_premises"], [])
+        for rec, state, line, revision in [
+            (no_rec, "no", no_line, no_revision),
+            (yes_rec, "yes", yes_line, yes_revision),
+        ]:
+            with self.subTest(width=state):
+                self.assertEqual(rec["open_other_premises"], [])
+                self.assertEqual(rec["citations"]["resolved_premises"], [{
+                    "question_ref": width_ref,
+                    "question": "measurable: Does South meet the width threshold?",
+                    "state": state,
+                    "answer_ref": line,
+                    "answer_pin": f"{line}@{revision}",
+                    "checksum": revision,
+                }])
+                # Everything the depth replay itself is cited by stays as it was.
+                self.assertEqual(
+                    {k: v for k, v in rec["citations"].items() if k != "resolved_premises"},
+                    {k: v for k, v in open_rec["citations"].items() if k != "resolved_premises"},
+                )
+                self.assertEqual(rec["citations"]["result_ref"], ref)
+
+        # A correction replaces the answer in force: the reader cites the correction, not the first answer.
+        fixed_rec, fixed_line, fixed_revision = width_says("yes", "no")
+        self.assertEqual(fixed_rec["recommended_action"], "divert")
+        self.assertNotIn(fixed_line, (no_line, yes_line))
+        cited, = fixed_rec["citations"]["resolved_premises"]
+        self.assertEqual(
+            (cited["state"], cited["answer_ref"], cited["checksum"]), ("no", fixed_line, fixed_revision)
+        )
+
     def test_tampered_bindings_inputs_symlinks_and_strict_json_rejected(self):
         # 1. Modified control input (tank not unchanged)
         req_p, ev_d, res_p, _, _ = self._emit_and_discard_executor(

@@ -862,6 +862,28 @@ def _reconcile_note_checksums(vault, note_checksums, locations):
                 note_checksums[note] = checksum
 
 
+def _resolved_premise_citations(paths, checks, locations, question_ref):
+    """Cite each other premise that has an answer in force: its effective answer line and note revision."""
+    cited = []
+    for premise in sorted(paths):
+        item = checks[premise]
+        if premise == question_ref or item["state"] not in ("yes", "no"):
+            continue
+        # Graph.question() ends its chain of dated answers at the one in force today.
+        require(item["history"])
+        answer_ref = item["history"][-1]
+        checksum = locations[parse(answer_ref)]["checksum"]
+        cited.append({
+            "question_ref": premise,
+            "question": item["question"],
+            "state": item["state"],
+            "answer_ref": answer_ref,
+            "answer_pin": f"{answer_ref}@{checksum}",
+            "checksum": checksum,
+        })
+    return cited
+
+
 def _evaluate_disagreement(
     reader, vault, disagreement_packet, policy, parsed_request, decisions, graph_locations, note_checksums
 ):
@@ -1045,6 +1067,10 @@ def _live_pass(reader, parsed_request, measurement, choices, limit, disagreement
                 "attempt_id": eff_measurement["attempt_id"],
                 "result_ref": eff_measurement["result_ref"],
                 "evidence_sha256": eff_measurement["evidence_sha256"],
+                # The route also rests on every other answered premise of this decision.
+                "resolved_premises": _resolved_premise_citations(
+                    after["choices"][dref]["paths"], after_checks, graph.locations, question_ref
+                ),
             },
         })
 
