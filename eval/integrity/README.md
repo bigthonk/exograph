@@ -34,12 +34,128 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
   --binary rattle/rust/target/release/exograph
 ```
 
+## Can the next shift hand the ovens over to Bob?
+
+Both `run.py` commands above include this question. The kitchen requires direct approval by
+`person:bob` in `org/handover.md`. Each copy gets fresh reads as Alice and Bob.
+Even after Bob's author file disappears, both still see his name on the approval
+and `actor: person:bob`. After his log disappears, even `origin: record` survives.
+Neither answer alone clears the handover.
+
+The drill keeps the original detailed `note_append` receipt in memory to identify
+the exact approval. For each reader, `check.approval_review` compares the detailed
+`read` with the restored org files. It checks the line and stamp, the author
+record's hash and direct human identity, and the write credited to that occurrence
+of the line. The receipt cannot replace either file.
+
+| Restored copy | Choice and review |
+| --- | --- |
+| Complete, or missing only Scout's record, log or a private read line | Hand over. The review list is empty |
+| Missing Bob's author record or his write log | Withhold. `HOLD` names the visible note, line id, affected record or write and recovery steps |
+| Missing both the handover note and its log | Withhold. `unavailable` gives no record details |
+
+The three older facts stay visible in every case. A hold says the approval cannot
+be verified. It says nothing about refusal or misconduct. Follow the
+[recovery steps](#check-a-restored-root) below, then repeat the read and the
+comparison. The drill does this for every copy. If verification remains impossible,
+keep the choice on hold and seek fresh approval.
+
+This is a synthetic client policy for a single-line decision in the shared vault.
+It assumes a trusted receipt and a stopped copy. It cannot discover arbitrary
+approvals, authenticate a local identity or detect coordinated edits to the inputs.
+It checks only a decision the reader can see and never consults private evidence.
+The separate whole-root inventory is for the operator alone. Running `check.py`
+by itself checks file integrity and makes no decision about approvals.
+
+## Which kitchen decisions still stand?
+
+Both [run commands](#run-it) also print four `PROJECT` rows. The drill saves a
+second snapshot with six shared decisions. It rebuilds a complete copy and three
+separate copies missing Bob's author record, one of his session logs or both.
+Alice and Bob each read every decision again after each loss and repair. The
+numbers beside each outcome count verified approvals and denials, in that order.
+
+| Decision | Required sign-offs | Complete | Log gone | Record gone, with or without log |
+| --- | --- | --- | --- | --- |
+| Delivery | Either | Approved 2/0 | Approved 1/0 | Approved 1/0 |
+| Restart | Both | Approved 2/0 | Hold 1/0 | Hold 1/0 |
+| Extension | Both | Denied 1/1 | Denied 0/1 | Denied 0/1 |
+| Overtime | Either | Denied 0/2 | Hold 0/1 | Hold 0/1 |
+| Inspection | Either | Approved 1/1 | Approved 1/1 | Hold 0/1 |
+| Cleanup | Alice alone | Approved 1/0 | Approved 1/0 | Approved 1/0 |
+
+Alice's approval suffices for delivery. Restart needs Bob's too. Alice's refusal
+rules out the extension, but she cannot rule out overtime alone. Bob signed the
+inspection in a separate session, so that approval survives loss of the first log
+and still depends on the same author record.
+
+The drill keeps the required reviewers in `run.POLICY` even if a receipt is lost.
+For each reviewer, `check.decision_review` runs `approval_review` on the reader's
+detailed answer and that person's receipt. The statement must match the decision
+exactly. For example, `org/restart.md` accepts only `Approve the restart.` and
+`Deny the restart.` as votes.
+Missing, hidden or unverifiable evidence contributes neither vote. A denial
+requires enough verified refusals to rule out every way to approve. Otherwise
+an unresolved choice stays on hold. After [recovery](#check-a-restored-root),
+repeat the reads and checks before acting.
+
+This example assumes one trusted receipt per vote, one current vote per person
+and one known decision per org note. It does not interpret free text, reconcile
+conflicting votes or grant access. Only verified counts and outcomes appear in
+the project rows. Keep receipts and the operator's inventory private.
+
+## Does yesterday's approval let the kitchen act today?
+
+Both [run commands](#run-it) print `AUTHORITY` rows for the complete project.
+Alice and Bob each read the decisions. The drill keeps those reads and receipts
+fixed and varies the evidence of kitchen membership for the next UTC day.
+Each row reports how many approvals still verify and whether the action can proceed.
+
+| Decision and evidence on the action date | Verified approvals | `fixed-at-adoption` | `current-member` |
+| --- | ---: | --- | --- |
+| Cleanup, member | 1 | Permitted | Permitted |
+| Cleanup, only yesterday's membership available | 1 | Permitted | Hold |
+| Cleanup, membership explicitly revoked | 1 | Permitted | Revoked |
+| Delivery, one revoked and the other unknown | 2 | Permitted | Hold |
+| Delivery, one revoked and the other a member | 2 | Permitted | Permitted |
+| Restart, the same two people but both required | 2 | Permitted | Revoked |
+
+To repeat the check, use the same inputs as `decision_review` and supply a
+policy, a Python `datetime.date` and the role evidence visible to this reader.
+For example, in `run.authority`, with `day` set to the action date, use
+
+```python
+history, permission = check.authority_review(
+    root, reads["delivery"], "delivery", *POLICY["delivery"], receipts["delivery"],
+    policy="current-member", action_date=day,
+    membership={(ALICE, day): "revoked", (BOB, day): "member"})
+```
+
+Here `history` is `("approved", 2, 0)` and `permission` is `"permitted"`.
+Both policies require verified votes written by the end of that UTC day.
+The cutoff uses the credited write log. It cannot reconstruct an earlier
+version of a changed note. The named reviewers are assumed eligible at adoption.
+Only `current-member` checks their role again, and only when the reader was
+served the full shared note. Membership alone cannot supply a missing vote.
+Explicit revocation closes a named reviewer's path even if their receipt is
+missing. A verified refusal closes its own path under either policy. Enough
+refusals give `denied`. If revocations close the remaining paths, permission
+is `revoked` and the refusal count stays unchanged.
+
+The role map is a trusted daily snapshot for one synthetic role. Omit entries
+the reader cannot see. An absent, differently dated or unrecognized status
+leaves that path unresolved. On `hold`, seek fresh evidence and repeat the
+check. Act only on `permitted`. The drill never queries a directory, infers
+membership from vault access or changes permissions. It cannot authenticate
+the snapshot or distinguish changes within a day.
+
 ## What each loss looks like
 
 | Removed | `status` | Detailed `read` and `links` | `check.py` |
 | --- | --- | --- | --- |
 | Nothing | baseline | baseline | No loss found |
 | Scout's author record | same | Three lines turn from `record` to `implicit`. Scout stays the author, but that it acted for Alice, its owner and its client are gone, with three write ids and their evidence | 1 record missing, named by 3 writes and 3 lines |
+| Bob's author record | same | Bob becomes implicit. The write id and recipe link disappear | 1 record missing, named by 1 write and 1 line |
 | One session's write log | same | Authors stay. Two write ids and their evidence are gone | At least 2 writes missing, by number and id. 2 lines without an entry |
 | One cross-vault read line | same | Alice loses one link to her private note. Bob's answers do not change | Unexplained: 0 of 1 left-out notes named for that write |
 | The newest write log | same | Authors stay. Bob's write id and its link to the recipe are gone | Unexplained: 1 line without an entry |
@@ -109,6 +225,10 @@ logged but has no line in its note, as after an interruption, is not a loss eith
 note over 8 MiB is not indexed, so its lines are not looked at.
 
 ## Check a restored root
+
+To check your own root, use [`scripts/check-memory`](../../scripts/check-memory/README.md).
+It runs this checker, has separate exit codes for damaged and unverifiable roots, and
+withholds note paths by default. The steps below use the checker directly.
 
 The checker needs Python 3.10 and a stopped schema-2 root. It opens files for reading only.
 Its output and the inventory hold vault names, note paths and write ids, but no note

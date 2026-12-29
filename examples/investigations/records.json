@@ -1,0 +1,20 @@
+{
+  "complete": true,
+  "records": [
+    {"vault": "team/dock", "id": "d1", "kind": "decision", "current": true,
+     "adopted": "Retry on the latest checksum without checking for the decision.",
+     "depends_on": "retry_after_ack_loss"},
+    {"vault": "team/dock", "id": "c1", "kind": "claim", "current": true,
+     "decision_ref": "d1", "test_id": "retry_after_ack_loss",
+     "worker": "reed", "predicts": "one"},
+    {"vault": "team/dock", "id": "c2", "kind": "claim", "current": true,
+     "decision_ref": "d1", "test_id": "retry_after_ack_loss",
+     "worker": "wren", "predicts": "two"},
+    {"vault": "team/dock", "id": "e1", "kind": "observation", "current": true,
+     "decision_ref": "d1", "test_id": "retry_after_ack_loss",
+     "counts": [1, null, null]},
+    {"vault": "person/alice", "id": "private", "kind": "claim", "current": true,
+     "decision_ref": "d1", "test_id": "retry_after_ack_loss",
+     "worker": "private-worker", "predicts": "two"}
+  ]
+}
