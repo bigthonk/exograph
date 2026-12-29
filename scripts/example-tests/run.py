@@ -28,8 +28,10 @@ BINARY = ("EXOGRAPH", "EXOGRAPH_BIN", "EXOGRAPH_BINARY")
 # Starts one test file and records the result of its unittest runs.
 ONE = Path(__file__).with_name("one.py")
 # What the record counts in each run. "done" are the tests that were not skipped whole.
-# The last three fail the file.
-COUNTS = ("ran", "done", "skipped", "failures", "errors", "unexpected")
+# The last four fail the file. "unfinished" is a run that began and left no counts.
+COUNTS = ("ran", "done", "skipped", "failures", "errors", "unexpected", "unfinished")
+# The line that one.py writes when a run begins.
+BEGUN = {"begun": True}
 SHOWN = 60000
 # Set when the run is interrupted. Each running file is then ended and none starts.
 HALTED = threading.Event()
@@ -96,14 +98,25 @@ def command(name, entry, binary, record):
 
 
 def results(record):
-    """What one.py wrote: a line for each unittest run of the file. None if unreadable."""
+    """What one.py wrote: the counts of each unittest run of the file. None if unreadable.
+
+    A run that began and did not end is added as one that failed.
+    """
     try:
         found = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
-        return [{key: int(run[key]) for key in COUNTS} | {"ok": run["ok"] is True} for run in found]
+        ended = [run for run in found if run != BEGUN]
+        runs = [{key: int(run[key]) for key in COUNTS[:-1]} | {"unfinished": 0, "ok": run["ok"] is True}
+                for run in ended]
     except FileNotFoundError:
         return []
     except (OSError, ValueError, TypeError, KeyError):
         return None
+    unfinished = len(found) - 2 * len(ended)
+    if unfinished < 0:
+        return None
+    if unfinished:
+        runs.append(dict.fromkeys(COUNTS, 0) | {"unfinished": unfinished, "ok": False})
+    return runs
 
 
 def judge(code, runs, listed):

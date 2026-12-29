@@ -400,8 +400,61 @@ if __name__ == "__main__":
         self.listed = {name: dict(args=["-v"], why="run as a script")}
         self.fails(name, "exit 0: ran=2 failures=1")
 
+    def test_a_run_that_does_not_end_fails_the_file(self):
+        # The first run passes. The second fails a test and is then left by an exit with 0.
+        script = dict(args=["-v"], why="run as a script")
+        left = self.write("eval/a/left_test.py", PASS + """
+class Bad(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        raise SystemExit(0)
+    def test_one(self):
+        self.fail("planted")
+if __name__ == "__main__":
+    unittest.main(exit=False, argv=["x", "T"])
+    unittest.main(exit=False, argv=["x", "Bad"])
+""")
+        gone = self.write("eval/b/gone_test.py", """
+            import os, unittest
+            class T(unittest.TestCase):
+                def test_one(self):
+                    os._exit(0)
+        """)
+        self.listed = {left: script}
+        out = self.fails(left, "exit 0: ran=1 unfinished=1")
+        self.assertIn(f"\nFAIL {gone}: exit 0: ran=0 unfinished=1\n", out)
+
+    def test_what_a_forked_copy_runs_is_not_the_files_result(self):
+        name = self.write("eval/a/fork_test.py", PASS + """
+if __name__ == "__main__":
+    import os
+    child = os.fork()
+    if not child:
+        unittest.main(exit=False)
+        os._exit(0)
+    assert os.waitpid(child, 0)[1] == 0
+""")
+        self.listed = {name: dict(args=["-v"], why="run as a script")}
+        out = self.fails(name, "exit 0 without a unittest result")
+        self.assertEqual(out.count("Ran 1 test in"), 2)
+        # A copy forked inside a run that goes on to the end of that run, here with a
+        # failure of its own, leaves the result to the file's process.
+        on = self.write("eval/b/on_test.py", """
+            import os, unittest
+            class T(unittest.TestCase):
+                def test_one(self):
+                    child = os.fork()
+                    if child:
+                        self.assertEqual(os.waitpid(child, 0)[1] >> 8, 1)
+                    else:
+                        self.fail("in the copy")
+        """)
+        del self.listed[name]
+        (self.repo / name).unlink()
+        self.passes(on)
+
     def test_results(self):
-        ok = dict(ran=4, done=4, skipped=0, failures=0, errors=0, unexpected=0, ok=True)
+        ok = dict(ran=4, done=4, skipped=0, failures=0, errors=0, unexpected=0, unfinished=0, ok=True)
         self.assertIsNone(run.judge(0, [ok], 0))
         self.assertIsNone(run.judge(0, [dict(ok, skipped=2)], 2))
         self.assertIsNone(run.judge(0, [dict(ok, skipped=2), dict(ok, skipped=1)], 3))
@@ -423,6 +476,8 @@ if __name__ == "__main__":
         self.assertEqual(run.judge(0, [dict(ok, failures=2, unexpected=1, ok=False)], 0),
                          "exit 0: ran=4 failures=2 unexpected=1")
         self.assertEqual(run.judge(0, [dict(ok, ok=False)], 0), "exit 0: ran=4")
+        left = dict(ok, ran=0, done=0, unfinished=1, ok=False)
+        self.assertEqual(run.judge(0, [ok, left], 0), "exit 0: ran=4 unfinished=1")
         self.assertEqual(run.judge(2, [ok], 0), "exit 2: ran=4")
         self.assertEqual(run.judge(-9, [], 0), "exit -9 without a unittest result")
         self.assertEqual(run.judge(0, None, 0), "an unreadable result")
@@ -431,17 +486,32 @@ if __name__ == "__main__":
         record = self.repo / "record"
         self.assertEqual(run.results(record), [])
         line = dict(ran=4, done=3, skipped=1, failures=0, errors=0, unexpected=0, ok=True)
-        record.write_text(json.dumps(line) + "\n" + json.dumps(dict(line, ok=False)) + "\n")
-        self.assertEqual(run.results(record), [line, dict(line, ok=False)])
+        begun, ended = json.dumps(run.BEGUN) + "\n", json.dumps(line) + "\n"
+        read = dict(line, unfinished=0)
+        # Two runs at a time write their lines in any order.
+        for text in (begun + ended + begun + json.dumps(dict(line, ok=False)) + "\n",
+                     begun + begun + ended + json.dumps(dict(line, ok=False)) + "\n"):
+            record.write_text(text)
+            self.assertEqual(run.results(record), [read, dict(read, ok=False)])
         for text in ("{", "[]\n", "4\n", json.dumps(dict(line, ran="many")), "\xff",
                      json.dumps({key: value for key, value in line.items() if key != "skipped"}),
                      json.dumps({key: value for key, value in line.items() if key != "done"}),
                      json.dumps({key: value for key, value in line.items() if key != "ok"})):
-            record.write_text(json.dumps(line) + "\n" + text, encoding="latin-1")
+            record.write_text(begun + begun + ended + text, encoding="latin-1")
             self.assertIsNone(run.results(record), text)
+        # More results than runs that began.
+        for text in (ended, begun + ended + ended):
+            record.write_text(text)
+            self.assertIsNone(run.results(record), text)
+        # A run that began and left no counts is one that failed.
+        left = dict.fromkeys(read, 0) | dict(unfinished=1, ok=False)
+        record.write_text(begun)
+        self.assertEqual(run.results(record), [left])
+        record.write_text(begun + ended + begun + begun)
+        self.assertEqual(run.results(record), [read, dict(left, unfinished=2)])
         # Only true is a pass.
-        record.write_text(json.dumps(dict(line, ok="yes")))
-        self.assertEqual(run.results(record), [dict(line, ok=False)])
+        record.write_text(begun + json.dumps(dict(line, ok="yes")))
+        self.assertEqual(run.results(record), [dict(read, ok=False)])
 
     def test_what_a_file_leaves_running_ends_with_it(self):
         name = self.write("examples/a/test_leaves.py", """
@@ -634,7 +704,8 @@ class Interrupted(Tree):
             def submit(self, work, name):
                 if name == names[2]:
                     until = time.monotonic() + 30
-                    while not started.exists():
+                    # Until its process number is written whole, with the end of its line.
+                    while not (started.exists() and started.read_text().endswith("\n")):
                         test.assertLess(time.monotonic(), until, "the first file never started")
                         time.sleep(0.05)
                     raise KeyboardInterrupt

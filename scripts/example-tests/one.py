@@ -8,9 +8,10 @@ folder first on the import path and the present folder second, as unittest disco
 has them. No other file's tests are looked for. With arguments the file runs as a
 script that gets them.
 
-The record gets one JSON line for each unittest run the file's process makes that is
-not inside another run of the same thread. run.py judges by these lines, never by what
-the file printed.
+The record gets a line when a unittest run of the file's process begins and a line with
+its counts when it ends, unless the run is inside another of the same thread. A process
+that the file forks records nothing. run.py judges by these lines, never by what the
+file printed.
 """
 
 import importlib.util
@@ -29,28 +30,38 @@ def recording(record):
     """Make every text runner of this process write its result, unless a test started it.
 
     A run that a test starts is inside that test's run on the same thread. Runs on two
-    threads are apart, and each writes its own line.
+    threads are apart, and each writes its own lines. A run that begins and is left
+    without a result, by an exit for example, leaves its first line alone.
     """
     inner = unittest.TextTestRunner.run
     within = threading.local()
+    owner = os.getpid()
+
+    def note(found):
+        with open(record, "a", encoding="utf-8") as lines:
+            lines.write(json.dumps(found) + "\n")
 
     def run(self, test):
+        if os.getpid() != owner:
+            # A forked copy of the file's process. What it runs is not the file's result.
+            return inner(self, test)
         within.depth = getattr(within, "depth", 0) + 1
         try:
+            if within.depth == 1:
+                note(dict(begun=True))
             result = inner(self, test)
         finally:
             within.depth -= 1
-        if within.depth == 0:
+        # A copy that was forked during the run and came this far writes nothing either.
+        if within.depth == 0 and os.getpid() == owner:
             # The tests that were skipped whole. A skip inside a subtest, or of a class by
             # its setUpClass, is in the same list under something that is no test itself.
             whole = sum(isinstance(test, unittest.TestCase) and not isinstance(test, SUBTEST)
                         for test, _ in result.skipped)
-            found = dict(ran=result.testsRun, done=result.testsRun - whole,
-                         skipped=len(result.skipped),
-                         failures=len(result.failures), errors=len(result.errors),
-                         unexpected=len(result.unexpectedSuccesses), ok=result.wasSuccessful())
-            with open(record, "a", encoding="utf-8") as lines:
-                lines.write(json.dumps(found) + "\n")
+            note(dict(ran=result.testsRun, done=result.testsRun - whole,
+                      skipped=len(result.skipped),
+                      failures=len(result.failures), errors=len(result.errors),
+                      unexpected=len(result.unexpectedSuccesses), ok=result.wasSuccessful()))
         return result
 
     unittest.TextTestRunner.run = run

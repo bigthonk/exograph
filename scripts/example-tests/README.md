@@ -32,9 +32,9 @@ python3 -B scripts/example-tests/one.py <record> <file>
 with `-v`. The import path starts with the file's folder and the repository
 root, as it does under `python3 -m unittest discover -s <folder>`. No other
 file is searched for tests, also not one of the same name in a package
-below. It writes the counts of each unittest run of the file to `<record>`,
-which the runner keeps in a temporary folder of its own, apart from the
-test's home.
+below. For each unittest run of the file's process it writes a line to
+`<record>` when the run begins and its counts when it ends. The runner keeps
+the record in a temporary folder of its own, apart from the test's home.
 
 - Each file gets an empty temporary `HOME`, which is removed afterwards.
 - `EXOGRAPH`, `EXOGRAPH_BIN` and `EXOGRAPH_BINARY` hold the full path of the
@@ -52,15 +52,15 @@ test's home.
   killed, so a server that a test started and forgot does not stay. A
   process that moved to a session of its own is not found.
 
-A file passes when it exits 0, every unittest run it recorded passed, at
-least one test ran that was not skipped, and the number of skips is the
-number [listed](exceptions.json) for it, which is 0 for most. A test that
-skips for want of the build would otherwise pass unseen, and so would a
-file whose only tests left are its listed skips. What a file prints is
-shown when it fails and never read for the verdict: a report that a test
-prints for a child of its own counts for nothing. A unittest run that a
-test starts on its own thread is not counted either. Runs on two threads
-are each counted.
+A file passes when it exits 0, every unittest run that began in its process
+ended and passed, at least one test ran that was not skipped, and the number
+of skips is the number [listed](exceptions.json) for it, which is 0 for
+most. A test that skips for want of the build would otherwise pass unseen,
+and so would a file whose only tests left are its listed skips. What a file
+prints is shown when it fails and never read for the verdict: a report that
+a test prints for a child of its own counts for nothing. A unittest run that
+a test starts on its own thread is not counted either. Runs on two threads
+are each counted. What a forked copy of the file's process runs is not.
 
 A file that fails is run once more after all the others, with nothing
 beside it. Some tests depend on timing and fail when the processors are
