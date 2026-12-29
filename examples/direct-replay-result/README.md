@@ -28,6 +28,9 @@ handoff files out, deletes the executor directory completely, and runs
 its own isolated `HOME`. No account, remote, model, or Factory checkout is
 required.
 
+The [South replay evaluation](../../eval/south_replay/README.md) asks the
+same question of this reader and of the retry importer. The importer fails it.
+
 | Case | East, West, Tank | Claimed | Exit / Status | Classification | Berth recommendation | Safety clearance |
 | --- | --- | --- | --- | --- | --- | --- |
 | Complete `yes` (`both_pass`) | pass, pass, pass | `supported` | `0` / `settled` | `decisive_support` (`is_negative_result: false`) | `South` (cited) | Still open (`Birch` or `neither`) |
@@ -97,7 +100,12 @@ python3 -IB examples/direct-replay-result/consume.py \
      `limitations` list).
    - **`recommendations`**: cited before/after outcomes per pinned decision,
      whether the measurement changes the proposed route, any
-     `open_other_premises` / `blocked_by_other_premises`, and
+     `open_other_premises` / `blocked_by_other_premises`,
+     `citations.resolved_premises` naming every other premise of that
+     decision with an answer in force (its `state`, the effective
+     `answer_ref` after any correction and the `checksum` of the note it was
+     read at, joined in `answer_pin`), so two reports that differ only in a
+     width answer never carry the same citations, and
      `caller_supplied_action_mapping` showing the caller's `--choice ALL_YES
      ANY_NO` labels alongside `verified_by_request: false` (since `#1308`
      requests pin decision references, not action labels) and per-decision
