@@ -25,10 +25,12 @@ the same commands, such as the Rust rewrite (`cargo build --release -p exograph`
 2. **Two uncertain writes** in a race like that. One lands, but its writer never sees the
    answer. The other times out against a stopped server, and does not land. Neither writer
    can tell which happened to it. These seven writers report on the same machine guard.
+   A new set of processes repeats the race on another note.
 3. **Seven notes, one writer each**, at once. All land on the first try.
 4. **Restart and rebuild.** Bob, another member of the floor team, reads every note above.
    Then `index/` is deleted and rebuilt, and he reads them again through a new server.
-   Both the notes and the evidence below must give the same answers.
+   Both the guard comparisons and the [recovery checks](#did-recovering-the-lost-reply-add-another-measurement)
+   run each time. The notes and both sets of evidence must give the same answers.
 5. **The control.** The writer whose answer was lost rereads for the new checksum, but
    sends again without looking whether its line is already there. The server accepts the
    line a second time, and the checks must report that and nothing else. (A repeat on the
@@ -86,6 +88,40 @@ python3 examples/reproduction-check/check.py --binary "$EXOGRAPH" --root target/
 These synthetic IDs stand for separate executions. The exercise trusts those IDs and
 the recorded links. It cannot detect unreported copying, authenticate a runner or show
 statistical independence. Both jobs share a fixture and an assumption.
+
+## Did recovering the lost reply add another measurement?
+
+Use the same portable run above. The two `recovery` entries in `report.json` answer a
+different question from `independence`. How many welding lines survived each lost reply?
+The guard jobs in the text stay the same. To repeat the **write experiment**, the runner
+starts seven new processes, drops another successful reply and stalls another write on
+`repeat-count.md`. Each race must independently pass the retry and write-log checks.
+
+In [recovery.py](recovery.py), each fresh race note names one execution within this
+temporary root. The writer at welding finds its line after losing the reply. Bob reads
+the saved observations and counts welding's lines. He then recovers the first result
+twice through fresh stdio servers, without writing. The evaluation represents the landed
+author as the original reporter and the reading actor as the recovery reporter. These
+reports are constructed in memory from detailed reads. Follow `again` → `recovered` →
+`original` via `record.copy_of`. All three cite the same `write_id` and `loc`. The
+`repeat` has its own write ID even when its result is also one line.
+
+| Case | Independent runs | Evidence for the first race |
+|---|---:|---|
+| `normal` | 2 | One saved line, recovered twice |
+| `missing` | 1 | Withhold the first receipt. Its three reports have null execution and reason `unknown execution`. |
+| `conflict` | 1 | Add [reused.md](reused.md), which claims two lines for the same ID. Both claims remain under `receipts`. |
+
+Compare `executions` and `comparisons` with the table before and after rebuilding.
+Only the repeat contributes in either control. A missing or incomplete observation
+cannot establish zero lines or a failed write. Bob uses only his team access. The
+existing [checker](../../examples/reproduction-check/) resolves the links and excludes
+conflicting receipts. Its standalone command above inspects the guard sources only.
+
+This measures local writes on two fresh notes with shared inputs. Note names are unique
+only within one evaluation. The exercise models a replacement reporter and trusts local
+identities. It does not run a factory dispatcher, authenticate recovery or test changing
+permissions between reads.
 
 ## The writer's rule
 

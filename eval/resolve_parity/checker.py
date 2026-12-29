@@ -30,7 +30,7 @@ def complete(reply, tool):
         require(reply.get("truncated") is False, "truncated")
 
 
-def check_read(case, note, reply):
+def check_read(case, note, reply, expected_vaults=None):
     complete(reply, "read")
     issues = []
 
@@ -41,7 +41,7 @@ def check_read(case, note, reply):
 
     compare(reply, "loc", note.loc())
     compare(reply, "text", note.text)
-    compare(reply, "vaults", [note.vault])
+    compare(reply, "vaults", [note.vault] if expected_vaults is None else expected_vaults)
     rows = reply.get("lines", [] if not note.lines else None)
     require(isinstance(rows, list) and len(rows) == len(note.lines), "lines")
     lines = {line.name: (n, line) for n in case.notes for line in n.lines}
@@ -79,20 +79,32 @@ def check_read(case, note, reply):
     return issues
 
 
-def check_links(case, note, reply, visible):
+def check_links(case, note, reply, visible, direction="out"):
+    if direction not in ("out", "in"):
+        raise ValueError(f"unsupported direction: {direction}")
     complete(reply, "links")
     require("vaults" in reply, "vaults")
     issues = [] if reply["vaults"] == visible else ["vaults"]
     # Only translate known, in-scope locations. An unexpected location is
     # counted, never printed. A multiset comparison catches duplicates too.
     names = {}
+    lines = {}
     for n in case.notes:
         names[key(n.loc())] = f"{n.vault}/{n.path}"
         for line in n.lines:
             names[key(n.loc(line))] = line.name
+            lines[line.name] = (n, line)
     here = {line.name for line in note.lines}
-    expected = [f"{a} supersedes {b}" for a, b in case.edges if a in here]
-    expected += [f"{a} src {note.vault}/{b}" for a, b in case.citations if a in here]
+    if direction == "out":
+        expected = [f"{a} supersedes {b}" for a, b in case.edges if a in here]
+        expected += [f"{a} src {note.vault}/{b}" for a, b in case.citations if a in here]
+    else:
+        expected = [f"{a} supersedes {b}" for a, b in case.edges if b in here]
+        expected += [
+            f"{a} src {note.vault}/{note.path}"
+            for a, b in case.citations
+            if b == note.path and a in lines and lines[a][0].vault == note.vault
+        ]
     actual = []
     for edge in reply["edges"]:
         for field in ("from", "to", "kind", "name", "depth"):
@@ -106,4 +118,34 @@ def check_links(case, note, reply, visible):
         actual.append(f"{a} {edge['name']} {b}")
     if sorted(expected) != sorted(actual):
         issues.append(f"expected {sorted(expected)}, got {sorted(actual)}")
+    return issues
+
+
+def _error(reply, code, *extra):
+    require(isinstance(reply, dict) and set(reply) == {"error"}, "expected " + code)
+    error = reply["error"]
+    require(isinstance(error, dict) and error.get("code") == code, "expected " + code)
+    require(set(error) == {"code", "message", *extra} and isinstance(error["message"], str),
+            "incomplete or unexpected error fields")
+    return error
+
+
+def check_not_found(reply):
+    _error(reply, "not_found")
+
+
+def check_ambiguous(reply, expected_notes):
+    error = _error(reply, "ambiguous", "candidates")
+    candidates = error.get("candidates")
+    require(isinstance(candidates, list) and len(candidates) >= 2, "ambiguous.candidates")
+    expected = [note.loc() for note in expected_notes]
+    return [] if key(candidates) == key(expected) else ["ambiguous.candidates"]
+
+
+def check_no_leak(text, forbidden):
+    """Report labels of any hidden tokens found in `text` without quoting them."""
+    issues = []
+    for label, token in sorted(forbidden.items()):
+        if token and token in text:
+            issues.append(f"leaked hidden {label}")
     return issues

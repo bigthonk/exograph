@@ -41,7 +41,8 @@ hypothesis in that test only. A single save cannot prove a display bug.
    audience. Use stable opaque references you can resolve back to the
    observations. Supply only readable records. Set `complete` to false
    on a missing source, a partial search or an incomplete history.
-3. Review the ranked hypotheses. Only if someone elects to schedule one,
+3. Review the ranked hypotheses. A [premise review](#check-whether-the-trial-still-applies)
+   has no request to send. For a request, only if someone elects to schedule it,
    check scope, test registration, budget and approval again and pass
    just its `request` to an executor. The retry case uses the test ID from
    [Factory issue 110](https://github.com/bigthonk/factory/issues/110)
@@ -159,7 +160,8 @@ readable receipt. `recovery` gives the request and closure lines, original
 result ID and counts. For example, `[1, 2, 2]` supports a duplicate
 surviving rebuild. `[1, 1, 1]` refutes it for this fixture. Neither a new
 question wording nor a linked copy spends another attempt. A fresh
-independent failure after closure can justify a new proposal. Review its
+independent failure after closure can justify a new proposal unless the
+closure has the explicit conditions below. Review its
 new evidence and seek separate approval.
 
 No local state is needed. A scope-only register explicitly reports no
@@ -170,10 +172,67 @@ these cases. This cannot recover an unshared trial, detect deletion of
 all traces, authenticate the writer or restore the executor's reservation.
 Do not rerun the handoff with an empty state directory to recover it.
 
+### Check whether the trial still applies
+
+The [retry fixture](../investigations/retry.py) retries once on a refreshed
+checksum and checks the durable count after rebuilding the index. To track
+these two conditions, keep their sources in the selected project notes.
+For example, put the first line in Quill and the second in Atlas. This
+example records the two premises after the sample's eight events and
+closes the trial at event 11. Use the actual order for an existing trial.
+
+```md
+- [premise] 9 retry_policy refresh_once #stated (2026-03-20)
+- [premise] 10 measurement_point after_rebuild #stated (2026-03-20)
+```
+
+After verifying both lines against the original trial, append one
+`[premises]` entry to `history.md` after its recovered `[closed]` entry.
+Use the same dated format with the single-line JSON from
+`json.dumps({"closed_ref": closed_ref, "retry_policy": policy_ref, "measurement_point": point_ref})`.
+Use full references to the closure and both original lines, including
+the vault. Keep the request, receipt and closure intact. Without this
+entry the collector retains the original fresh-failure rule. Counts
+alone cannot establish which policy applies today.
+
+When a condition changes, append a replacement in a selected project.
+For example, to check for the saved decision before retrying, point at
+the exact Quill line above.
+
+```md
+- [supersedes] 12 retry_policy check_first [[exploration/Quill.md#^13ba7e8c882d]] #stated (2026-03-21)
+```
+
+Sync and run the same `collect.py` command. Read
+`prior[].recovery.conditions` alongside the original result and counts.
+`recovery.premises_ref` cites the register entry that binds them.
+
+| Status | What the reader verified |
+| --- | --- |
+| `holds` | The current value matches the original, even after a new revision or a reversal. |
+| `changed` | The replacement chain ends in a different value. Both lines and values are shown. |
+| `unverified` | The pinned source is missing or its current value is `revoked`. Coverage is incomplete. No proposals are returned, even for other topics. |
+
+Only a changed condition on the latest pinned trial can produce a
+`review` candidate for that trial. It cites the closure and the new evidence.
+It carries no executable `request`. Another report, even a later failure,
+cannot change a pinned policy. The usual topic, project, time, pending
+request and proposal limits still apply. Review whether a different
+procedure is needed. The original executor only tests its fixed procedure.
+
+Use `refresh_once` or `check_first` for retry policy and `after_rebuild`
+or `before_rebuild` for measurement point. Use `revoked` to withdraw
+either source. Point each replacement at its direct predecessor.
+The original must hold at closure, and replacements must follow closure
+in strictly increasing event order with nondecreasing dates. A fork,
+unresolved pointer, mismatched condition, out-of-scope correction or
+ambiguous latest closure stops collection. The reader only checks visible
+records. It cannot detect a deleted replacement with no trace left.
+
 ### Limits of collection
 
 - Two passes check the caller's `status`, search each exact path,
-  compare every hit to a detailed `read` and check copy edges both
+  compare every hit to a detailed `read` and check copy and replacement edges both
   ways with `links`. The collector checks note checksums and line IDs
   against the text. The two passes must agree. There is no atomic
   snapshot across calls. Recheck before scheduling.
@@ -184,8 +243,8 @@ Do not rerun the handoff with an empty state directory to recover it.
   at most 56 calls with a ten-second timeout each. A failed command also
   prints a diagnostic on stderr without quoting its arguments or output.
 - Missing history, a skipped file, a cut or unfinished reply, an
-  unresolved copy, a revision mismatch or **any supersession** of
-  a collected line stops the whole report with `coverage: incomplete`
+  unresolved copy, a revision mismatch or a supersession outside the
+  premise convention stops the whole report with `coverage: incomplete`
   and exit 1. This includes a correction in a different note. Review
   the correction and reconcile the inputs before asking again. Other
   relations, including disputes, also stop collection. A complete
@@ -194,7 +253,7 @@ Do not rerun the handoff with an empty state directory to recover it.
   vaults. Even a skip elsewhere stops collection because that count
   cannot rule out a missing correction here.
 - This narrow format takes direct dated statements, including retry
-  receipts, and explicit copies.
+  receipts, explicit copies and the premise replacements above.
   A date after today on the local machine stops collection.
   It does not interpret prose, author stamps, sources, code anchors or
   effective intervals. Handwritten statements without evidence can

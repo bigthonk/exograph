@@ -10,10 +10,11 @@ Python standard library only. No model, no network, no key. One new root and a t
    and identity, read the note, meet at a barrier and write on the one checksum. One must
    land and six must be told `stale_checksum`; the six then reread and reapply (`writer.py`).
 2. The same race with two of the writes made uncertain: one lands and its answer is lost,
-   one times out without landing. Each report must survive once, with its own evidence.
+   one times out without landing. Repeat on a fresh note with fresh processes.
 3. Seven writers at once on seven notes: nobody shares a checksum, so all land first time.
 4. Bob, a new participant, reads every note through a fresh server before and after the
-   index rebuild. The independence grade checks which executions the reports in step 2 cite.
+   index rebuild. Check both the executions cited in step 2 and the number of independent
+   measurements of the lost-reply write itself.
 5. The control: the writer whose answer was lost reads the note again for its checksum, but
    sends without looking whether its line is there. The checks must find that line twice,
    and nothing else wrong.
@@ -38,6 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import checks  # noqa: E402
 import origins  # noqa: E402
+import recovery  # noqa: E402
 import writer  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -73,6 +75,7 @@ def make_root(binary, root):
         f.write("---\ntitle: %s\ntype: source\n---\n# %s\n\nm1 Alice: the shift starts.\n" % (SOURCE, SOURCE))
         f.writelines("m%d %s: my count is in.\n" % (i, s.capitalize()) for i, s in enumerate(STATIONS, 2))
     origins.seed(root, sources)
+    shutil.copyfile(os.path.join(HERE, "reused.md"), os.path.join(sources, "reused.md"))
     sync(binary, root)
 
 
@@ -242,10 +245,9 @@ class Evaluation:
         self.parts.append(part)
         show(part)
 
-    def uncertain(self):
+    def uncertain(self, title="Uncertain count"):
         """Two uncertain writes, one that landed and one that did not. The writer must have
         looked and not sent the first again, and sent the second again."""
-        title = "Uncertain count"
         reports, problems = self.race(title, False, {
             "welding": {"fault": "reply lost"}, "packing": {"fault": "stalled"}},
             ws=origins.assign(workers(title)))
@@ -254,7 +256,7 @@ class Evaluation:
             problems.append(("welding", "it was to find its line after the lost answer, and %s" % by["welding"]["end"]))
         if [t["outcome"] for t in by["packing"]["tries"]][:1] != ["uncertain"] or by["packing"]["end"] != "landed":
             problems.append(("packing", "it was to land after the timeout, and %s" % by["packing"]["end"]))
-        self.part("two uncertain writes", problems, reports)
+        self.part("two uncertain writes" if title == "Uncertain count" else "independent repeat", problems, reports)
 
     def apart(self):
         """Seven at once, each on its own note."""
@@ -281,6 +283,7 @@ class Evaluation:
         vault = checks.Vault(self.directory)
         answers = []
         evidence = []
+        recovered = []
         for when in ("after a restart", "after a rebuild"):
             if when == "after a rebuild":
                 index = os.path.join(self.root, "index")
@@ -293,6 +296,7 @@ class Evaluation:
                 bodies = {path: memory.call("read", {"vault": VAULT, "note": path, "verbosity": "detailed",
                                                      "max_lines": writer.MAX_LINES}) for path, _ in self.notes}
                 self.step("independence " + when, self.independence, memory, bodies, when, evidence)
+                self.step("recovery " + when, self.recovery, memory, bodies, when, recovered)
             finally:
                 memory.close()
             for path, everyone in self.notes:
@@ -312,6 +316,14 @@ class Evaluation:
             problems.append((None, "the evidence changed when the index was rebuilt"))
         evidence.append(result)
         self.part("independence " + when, problems, independence=result)
+
+    def recovery(self, memory, bodies, when, recovered):
+        result = recovery.observe(memory, VAULT, bodies)
+        problems = recovery.grade(result)
+        if recovered and result != recovered[0]:
+            problems.append((None, "the recovered measurements changed on rebuild"))
+        recovered.append(result)
+        self.part("recovery " + when, problems, recovery=result)
 
     def control(self):
         """A writer that repeats an uncertain write without looking. This must go wrong."""
@@ -333,6 +345,10 @@ class Evaluation:
 
 def show(part):
     print("%-5s %s" % ("FAIL" if part["problems"] else "ok", part["part"]))
+    if "recovery" in part:
+        for case, result in part["recovery"].items():
+            print("      %s: %d independent runs, %d unresolved reports" % (
+                case, len(result["executions"]), sum(not r["execution"] for r in result["reports"])))
     if "independence" in part:
         result = part["independence"]
         print("      %d authors (%d with receipts), %d distinct executions, %d unresolved reports" % (
@@ -380,6 +396,7 @@ def main():
             for i in range(1, args.notes + 1):
                 e.step("race %d" % i, e.races, "Parts count %d" % i)
             e.step("two uncertain writes", e.uncertain)
+            e.step("independent repeat", e.uncertain, "Repeat count")
             e.step("seven notes, one writer each", e.apart)
             e.step("restart and rebuild", e.read_back)
             e.step("control: a blind repeat", e.control)

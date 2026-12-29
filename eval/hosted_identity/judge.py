@@ -82,6 +82,31 @@ def words_problems(label, caller, text, readable=None, sent=""):
     return problems
 
 
+def page_problems(label, key, ok, body, want, more, readable, identifiers):
+    """Check the decoded answer as well as the run's check of the wire. None means
+    the cursor must expire. An empty list means a successful page with no entries."""
+    text = json.dumps(body)
+    problems = words_problems(label, "the reader", text, readable)
+    for vault, values in identifiers.items():
+        if vault not in readable and any(value in text for value in values):
+            problems.append(label + ": restricted identifier from " + vault)
+    if not isinstance(body, dict):
+        return problems + [label + ": missing page"]
+    if want is None:
+        error = body.get("error")
+        if ok or set(body) != {"error"} or not isinstance(error, dict) or set(error) != {"code", "message"} \
+                or error["code"] != "cursor_expired" or not isinstance(error["message"], str):
+            problems.append(label + ": expected cursor_expired")
+    elif not ok or "error" in body or body.get(key) != want:
+        problems.append(label + ": missing or unexpected entries")
+    else:
+        cursor = body.get("cursor")
+        valid = (isinstance(cursor, str) and bool(cursor)) if more else "cursor" not in body
+        if body.get("more") is not more or not valid:
+            problems.append(label + ": wrong more or cursor")
+    return problems
+
+
 def cut(event, readable, covered):
     """What somebody who reads only `readable` is shown of another's call (contract 7.8,
     row 100, and `args_summary` in api-v1.json): no place out of reach, counts of what is
