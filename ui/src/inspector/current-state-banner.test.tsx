@@ -2139,6 +2139,99 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(ending).toHaveTextContent('This decision is current.');
   });
 
+  it.each(['supersedes', 'contradicts'])(
+    'distinguishes an ID-less %s edge beside a scheduled replacement in the drawer',
+    async (name) => {
+      setViewportWidth(390);
+      const user = userEvent.setup();
+      const scheduled = makeV3Note('2027-01-10');
+      renderApp(
+        makeClient({
+          read: (args) => (args['note'] === POLICY_V3_NOTE ? scheduled : makeTwoHopNote()),
+          links: (args) =>
+            args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID
+              ? {
+                  more: false,
+                  edges: [
+                    {
+                      kind: 'relation',
+                      name,
+                      from: { vault: VAULT, note: 'decisions/unnamed.md', checksum: CHECKSUM },
+                      to: LOC_DISPUTED,
+                      depth: 1,
+                    },
+                    {
+                      kind: 'relation',
+                      name: 'supersedes',
+                      from: LOC_C,
+                      to: LOC_DISPUTED,
+                      depth: 1,
+                    },
+                  ],
+                }
+              : NONE,
+        }),
+        policyHref(LINE_DISPUTED_ID),
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Why this line' }));
+      const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+      const replacement = within(drawer).getByRole('region', { name: 'Replacement' });
+      const preview = await within(replacement).findByRole('link', {
+        name: 'Preview scheduled replacement',
+      });
+      expect(preview).toHaveAttribute('href', expect.stringContaining('as_of=2027-01-10'));
+      const warning = within(replacement).queryByText(
+        'A replacement is recorded, but its details could not be verified.',
+      );
+      if (name === 'supersedes') expect(warning).toBeInTheDocument();
+      else expect(warning).toBeNull();
+    },
+  );
+
+  it('shows both access and verification notices alongside the replacement chain in the drawer', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const base = noteWithTerminalB();
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === POLICY_V3_NOTE) return new ApiError(403, 'refused', 'Forbidden');
+          if (args['note'] === CONFLICT_NOTE) return new ApiError(503, 'internal', 'Busy');
+          return base;
+        },
+        links: (args) =>
+          args['direction'] === 'in' && args['line_id'] === LINE_B_ID
+            ? {
+                more: false,
+                edges: [LOC_C, LOC_CONFLICT].map((from) => ({
+                  kind: 'relation',
+                  name: 'supersedes',
+                  from,
+                  to: LOC_B,
+                  depth: 1,
+                })),
+              }
+            : NONE,
+      }),
+      policyHref(LINE_B_ID),
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Why this line' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    const chain = await within(drawer).findByRole('list', { name: /Replacement chain/ });
+    expect(await within(chain).findByRole('link', { name: new RegExp(A_TEXT) })).toHaveAttribute(
+      'href',
+      expect.stringContaining(LINE_A_ID),
+    );
+    expect(drawer).toHaveTextContent(
+      'A replacement cannot be viewed with your current access, so its details are withheld.',
+    );
+    expect(drawer).toHaveTextContent(
+      'A replacement is recorded, but its details could not be verified.',
+    );
+  });
+
   it('keeps what a line replaced and adds a replacement only its incoming links name, with no “no end” for the line (S5)', async () => {
     const base = noteWithTerminalB();
     const linked: Link = {

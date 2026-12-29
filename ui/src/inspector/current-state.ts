@@ -81,6 +81,8 @@ export interface IncomingLinkSummary {
   accessDenied?: boolean | undefined;
   /** Count of incoming supersedes/contradicts edges missing a note location or line id. */
   malformedEdges?: number | undefined;
+  /** At least one malformed edge records a replacement, even without a usable origin. */
+  hasMalformedSupersedes?: boolean | undefined;
   error?: ApiError | undefined;
   /** Incoming `supersedes` edge origins (deduplicated with `superseded_by`). */
   supersedes: readonly NoteLoc[];
@@ -951,6 +953,8 @@ function evaluateStanding(
 
   withheldSuccessors += rootDirectHidden;
   unverifiedBranches += rootDirectUnverified - rootMalformed;
+  const hasUnverifiedDirectReplacement =
+    rootDirectUnverified > 0 || Boolean(incoming.hasMalformedSupersedes);
 
   // A hidden replacement can still be confirmed as active on `day` when `valid.to` on
   // the selected line is server-derived (not the line's own `@effective` end) and <= `day`.
@@ -1338,7 +1342,7 @@ function evaluateStanding(
       evalTruncated;
 
     const hasUnverifiedReplacement =
-      rootDirectUnverified > 0 ||
+      hasUnverifiedDirectReplacement ||
       anyUnverifiedReplacementNode ||
       successors.some((s) => !verifiedReadableKeys.has(lineLocKey(s.loc))) ||
       cycleDetected ||
@@ -1390,7 +1394,7 @@ function evaluateStanding(
     cycleDetected ||
     Boolean(walkTruncated);
   const rootHasUnverifiedReplacement =
-    rootDirectUnverified > 0 || cycleDetected || Boolean(walkTruncated);
+    hasUnverifiedDirectReplacement || cycleDetected || Boolean(walkTruncated);
 
   // ---- 3a. Apply effective-start guards (undated or future) BEFORE withdrawal or disputes ----
   const rootStart = startDayOf(line);

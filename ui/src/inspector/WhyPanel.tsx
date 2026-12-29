@@ -534,20 +534,26 @@ function VerifiedLineage({
   // A line with a chain of its own keeps it (what it replaced stays listed), with the
   // linked replacements added to it, and a word on what the chain cannot show.
   const ownChain = replaces || replaced;
-  const chainNote =
-    useFilteredReplacement || !ownChain || ready === undefined
-      ? undefined
-      : ready.withheldSuccessors > 0
-        ? 'A replacement cannot be viewed with your current access, so its details are withheld.'
-        : ready.hasUnverifiedReplacement
-          ? 'A replacement is recorded, but its details could not be verified.'
-          : (chainLine.superseded_by?.length ?? 0) > 0
-            ? undefined
-            : hasRawSupersededBy
-              ? 'A replacement is recorded, but its details could not be verified.'
-              : ready.replacementChecksIncomplete
-                ? 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'
-                : undefined;
+  const chainNotes: string[] = [];
+  if (ownChain && ready) {
+    if (ready.withheldSuccessors > 0) {
+      chainNotes.push(
+        'A replacement cannot be viewed with your current access, so its details are withheld.',
+      );
+    }
+    if (ready.hasUnverifiedReplacement) {
+      chainNotes.push('A replacement is recorded, but its details could not be verified.');
+    }
+    if (chainNotes.length === 0 && !chainLine.superseded_by?.length) {
+      if (hasRawSupersededBy) {
+        chainNotes.push('A replacement is recorded, but its details could not be verified.');
+      } else if (ready.replacementChecksIncomplete) {
+        chainNotes.push(
+          'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.',
+        );
+      }
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -578,11 +584,11 @@ function VerifiedLineage({
             asOf={asOf}
             startOf={startOf}
           />
-          {chainNote ? (
-            <p data-replacement-note className="text-md text-fg-muted">
-              {chainNote}
+          {chainNotes.map((note) => (
+            <p key={note} data-replacement-note className="text-md text-fg-muted">
+              {note}
             </p>
-          ) : null}
+          ))}
         </div>
       )}
       <CitedBySection citedBy={safeCitedBy} asOf={asOf} />
