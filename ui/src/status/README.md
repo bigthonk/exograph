@@ -41,8 +41,7 @@ is absent, or the index has no note yet, as in a new memory. A memory that `exog
 just made for one person shows all three tasks that way. A fault in the same task
 takes the verdict, and the entry stays in the list. One case differs: with no shared
 vault in reach there is nowhere to save a shared decision, so that task stays **Not
-set up**, and a failed commit or a write reach that changed since sign-in is listed as
-a warning.
+set up**, and whatever else was found, such as a failed commit, is listed as a warning.
 
 | Verdict          | Task                     | When                                                                                                                                                                                                                                                                                     |
 | ---------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

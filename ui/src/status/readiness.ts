@@ -1053,8 +1053,8 @@ function evaluateSaveSharedDecision(
   }
 
   // With no shared vault in reach there is nowhere to save a shared decision: "ready with
-  // caveats" would claim the task. What else was found is listed, and each entry says what
-  // it is about: a failed commit, or a write reach that changed since sign-in.
+  // caveats" would claim the task. Whatever else was found is listed, and each entry says
+  // what it is about.
   const listedFaults = notSetUp === 'no-shared-vault' && warnings.some(isFault);
   const state: ReadinessState = blockReason
     ? 'blocked'
