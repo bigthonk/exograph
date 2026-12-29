@@ -67,6 +67,9 @@ class Shelf:
     def note(self, vault, path):
         return None
 
+    def must(self, tool):
+        return dict(vault=dict(skipped=dict(oversize=0, unreadable=0)))
+
 
 class Windows(unittest.TestCase):
     def test_every_second_against_a_count(self):
@@ -491,7 +494,9 @@ class Reports(unittest.TestCase):
         self.assertEqual([c["kind"] for c in answer["citations"] if c["note"] == b[1]],
                          ["withdrawn coverage", "withdrawn absent"])
         # Another complete inspection of that hour can stand in for the withdrawn one.
-        again = self.write("again", *scan(at(11), at(12)))
+        full, negative = scan(at(11), at(12))
+        again = self.write("again", dict(full, pages=3, read=[1, 2, 3]), negative)
+        self.assertNotEqual(self.name(again)["checksum"], self.name(b)["checksum"])
         self.assertEqual(self.ask(a, b, c, again)["status"], "supported")
         (self.root / "vaults" / TEAM / again[1]).unlink()
         shutil.rmtree(self.root / "index")
@@ -686,6 +691,56 @@ class Reports(unittest.TestCase):
                          ("sources/scan-12.md", [4, 4], at(11, 40)))
         self.assertEqual([r["note"] for r in conflict["inside"]], ["sources/scan-11.md"])
         self.assertEqual(late["uncovered"], [])
+
+    def test_line_break_in_the_ledger_cannot_hide_a_withdrawal(self):
+        a, b, c = self.three()
+        saved = self.record(b)
+        note = self.root / "vaults" / TEAM / coverage.NOTE
+        text = note.read_text()
+        for mark in ("\u2028", "\r", "\x0c", "\x85"):
+            with self.subTest(mark=mark):
+                # The client numbers lines by every Unicode line break, the server by
+                # line feeds. The review that follows would carry the wrong words.
+                with note.open("w", newline="") as stream:
+                    stream.write(text + "- context" + mark + "continued\n")
+                self.sync()
+                self.review(saved)
+                answer = self.ask(a, b, c)
+                self.assertEqual((answer["status"], answer["covered"]), ("unknown", []))
+                self.assertEqual({r["reason"] for r in answer["reports"]},
+                                 {"withdrawals could not be checked"})
+        note.write_text(text)
+        self.sync()
+        self.assertEqual(self.ask(a, b, c)["status"], "supported")
+
+    def test_skipped_ledger_is_not_an_absent_ledger(self):
+        a, b, c = self.three()
+        self.review(self.record(b))
+        withdrawn = self.ask(a, b, c)
+        self.assertEqual(self.uses(withdrawn)[1], ("b", "excluded", "withdrawn"))
+        note = self.root / "vaults" / TEAM / coverage.NOTE
+        kept = self.root / "kept.md"
+        note.rename(kept)
+        self.sync()
+        # No ledger and nothing skipped: nothing was withdrawn.
+        self.assertEqual(self.ask(a, b, c)["status"], "supported")
+        # The server serves neither a link nor a note over its size limit, and says
+        # `not_found` for both. The withdrawal may be in there.
+        note.symlink_to(kept)
+        cases = [("link", lambda: None),
+                 ("size", lambda: (note.unlink(), note.write_text(kept.read_text() + "x" * (9 << 20))))]
+        for name, change in cases:
+            with self.subTest(case=name):
+                change()
+                self.sync()
+                answer = self.ask(a, b, c)
+                self.assertEqual((answer["status"], answer["covered"]), ("unknown", []))
+                self.assertEqual({r["reason"] for r in answer["reports"]},
+                                 {"withdrawals could not be checked"})
+        note.unlink()
+        kept.rename(note)
+        self.sync()
+        self.assertEqual(self.ask(a, b, c), withdrawn)
 
     def test_invalid_request(self):
         a = self.write("a", *scan(at(10), at(13)))

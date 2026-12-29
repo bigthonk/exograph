@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -107,9 +108,20 @@ def measurements(session, vault, paths):
     measurement that cites it, with the current withdrawals of that measurement."""
     note = session.note(vault, NOTE)
     if note is None:
+        # A note the server skipped, such as one over its size limit, reads as absent
+        # too. Only a walk that skipped nothing shows that there is no ledger.
+        status = session.must("status")
+        if status.get("cut") or any(status["vault"]["skipped"].values()):
+            raise Stop("A skipped file could be the ledger.")
         return {}
     if note["path"] != NOTE:
         raise Stop("The result note resolved to a different path.")
+    for line in note["lines"]:
+        # The shared client splits the text at every Unicode line break. A line that got
+        # the words of another line would hide its review from the checks below.
+        words = line["text"].strip().removeprefix("- ")
+        if hashlib.sha256(words.encode()).hexdigest()[:12] != line["loc"]["line_id"]:
+            raise Stop("A ledger line and its text disagree.")
     # Every review must decode, also one of a measurement that cites none of these reports.
     corrections_by_run(note["lines"])
     cited, seen = {}, set()
@@ -140,7 +152,8 @@ def withdraw(session, reports, citations):
         mine = [r for r in reports if r["vault"] == vault and r["use"] != "unavailable"]
         try:
             cited = measurements(session, vault, {r["note"] for r in mine})
-        except (Stop, ValueError, RecursionError):
+        except (Stop, ValueError, RecursionError, LookupError, TypeError):
+            # However the ledger fails to decode, it cannot say that nothing was withdrawn.
             cited = None
         for entry in mine:
             if cited is None:

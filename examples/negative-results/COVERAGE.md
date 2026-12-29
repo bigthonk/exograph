@@ -136,7 +136,7 @@ that ledger in the report's own vault through `lookup` and changes nothing.
 | No current measurement cites it, or none has a current withdrawal | counts | count |
 | Every current measurement that cites it is `invalidated`, and was recorded at the checksum read now (`withdrawn`) | excluded | excluded, cited as `withdrawn event` |
 | Any other current withdrawal (`withdrawal not settled`) | excluded | count |
-| The ledger cannot be read or decoded (`withdrawals could not be checked`) | excluded | count |
+| The ledger cannot be read or decoded, one of its lines does not match its line ID, or no ledger is served while `status` counts a skipped file (`withdrawals could not be checked`) | excluded | count |
 
 Nothing in a `withdrawn` report counts, a malformed line included. A
 withdrawn hour is a gap until another complete inspection covers it. A
@@ -144,6 +144,14 @@ withdrawal reaches every report its measurement cites, so record one
 measurement for each inspection. Superseded measurements and superseded
 reviews are history, as they are for `lookup`. `withdrawals` gives the
 measurement, its assessment, its pinned revision and the review line IDs.
+
+The server skips a note over 8 MiB and a symbolic link, and answers for
+them as for an absent note. A vault without a ledger therefore counts only
+while `status` reports no skipped file in the vaults this identity reads.
+
+The ledger knows a report by its path. A copy of a withdrawn report under
+another name counts again, so list a report only when it records an
+inspection of its own.
 
 ## Limitations
 
