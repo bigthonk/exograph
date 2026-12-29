@@ -2,7 +2,16 @@
 // incomplete, unavailable or left something out.
 
 import { timeOf } from './records';
-import type { FeedName, Gap, Miss, Reason, Role, Unread, ValueId } from './types';
+import type {
+  FeedName,
+  Gap,
+  Miss,
+  Reason,
+  Role,
+  UnclassifiedReason,
+  Unread,
+  ValueId,
+} from './types';
 
 interface Words {
   title: string;
@@ -122,6 +131,8 @@ export function reasonText(reason: Reason): string {
       return 'The relations were read after this window ended, so a relation may be newer than the window.';
     case 'undecided':
       return 'The records do not settle some cases. They are listed, and not counted.';
+    case 'unclassified':
+      return 'Some citation destinations could not be classified as decisions or non-decisions.';
     case 'no-basis':
       return 'Nobody confirmed one in this window, and there is no checked comparison to estimate from.';
     case 'not-validated':
@@ -159,3 +170,14 @@ export const ROLES: Record<Role, string> = {
   to: 'Links to',
   write: 'Written in',
 };
+
+export const UNCLASSIFIED_REASONS: Record<UnclassifiedReason, string> = {
+  'missing-identity': 'Destination has no visible observation line identity.',
+  'missing-line': 'Destination observation line was not read, so its category is unknown.',
+  'missing-category': 'Destination observation line has no category.',
+  'cut-destination': 'Destination observation line was shortened by the server.',
+};
+
+export function citationCountText(count: number): string {
+  return `${String(count)} ${count === 1 ? 'citation' : 'citations'}`;
+}

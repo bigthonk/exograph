@@ -17,7 +17,7 @@ export const LISTED = 10;
 /** Records listed for one item before "Show more". */
 export const CITED = 6;
 
-function PlaceLink({ place, wordsOf }: { place: PlaceRef; wordsOf?: WordsOf | undefined }) {
+export function PlaceLink({ place, wordsOf }: { place: PlaceRef; wordsOf?: WordsOf | undefined }) {
   const { vault, note, line_id } = place;
   const words = wordsOf?.(place) || undefined;
   const where = `${note}${line_id === undefined ? '' : `, line ${line_id}`} in ${vault}`;
@@ -79,7 +79,7 @@ function CitedRecord({ record, wordsOf }: { record: Cited; wordsOf?: WordsOf | u
 }
 
 /** A list shown in parts. A press of "Show more" moves the focus to what it brought. */
-function Parted<T>({
+export function Parted<T>({
   items,
   size,
   what,

@@ -164,6 +164,8 @@ export type Reason =
   | { kind: 'relations-late' }
   /** Something in the window could not be decided; `undecided` lists it. */
   | { kind: 'undecided' }
+  /** Some citation destinations could not be classified as decisions or non-decisions. */
+  | { kind: 'unclassified' }
   | { kind: 'no-basis' }
   | { kind: 'not-validated' }
   | { kind: 'bad-study' };
@@ -213,6 +215,64 @@ export interface Item {
   cited: readonly Cited[];
 }
 
+/** Why a citation destination could not be classified as a decision or non-decision. */
+export type UnclassifiedReason =
+  'missing-identity' | 'missing-line' | 'missing-category' | 'cut-destination';
+
+/** One underlying cross-session citation link from a downstream observation. */
+export interface DownstreamCitation {
+  /** The relation name on the outgoing edge (e.g. `mentions`, `depends_on`, `endorses`). */
+  relation: string;
+  /** The cited earlier source note or observation line. */
+  target: PlaceRef;
+  /** True when the cited source line has a visible replacement. */
+  replaced?: boolean;
+  /** Write id of the cited source line, when the target is a read line. */
+  write_id?: string;
+  /** Exact RFC 3339 write time or stamp day of the cited source line, when known. */
+  t?: string;
+}
+
+/** One distinct downstream observation (or unclassified destination) grouped with its citations. */
+export interface DownstreamGroup {
+  /** Keyed by visible observation identity (`vault\0note\0line_id`), or destination fallback when absent. */
+  key: string;
+  /** The downstream observation line, or its note when observation identity is absent. */
+  place: PlaceRef;
+  /** The observation category when classified (e.g. `decision`, `fact`, `endorsed`, `supersedes`). */
+  category?: string;
+  /** Set only for unclassified destinations. */
+  unclassifiedReason?: UnclassifiedReason;
+  /** True when the downstream observation has a visible replacement. */
+  replaced?: boolean;
+  write_id?: string;
+  t?: string;
+  /** Every distinct cross-session citation link out of this destination. */
+  citations: readonly DownstreamCitation[];
+}
+
+/**
+ * Downstream decision breakdown alongside cross-session citation counts.
+ * Separates repeated citations in one observation from distinct downstream decisions,
+ * non-decision lines, and records whose destination cannot be classified.
+ */
+export interface DownstreamBreakdown {
+  /** Total distinct cross-session citation links across all groups. */
+  citations: number;
+  /** Distinct downstream observations with category `decision`. */
+  decisions: readonly DownstreamGroup[];
+  /** Citations originating from `decisions`. */
+  decisionCitations: number;
+  /** Distinct downstream observations with a known non-decision category. */
+  nonDecisions: readonly DownstreamGroup[];
+  /** Citations originating from `nonDecisions`. */
+  nonDecisionCitations: number;
+  /** Records whose destination observation could not be classified. */
+  unclassified: readonly DownstreamGroup[];
+  /** Citations originating from `unclassified`. */
+  unclassifiedCitations: number;
+}
+
 export type Value =
   | { id: ValueId; state: 'unavailable'; reasons: readonly Reason[] }
   | {
@@ -226,6 +286,8 @@ export type Value =
       /** In neither number: the records do not say. */
       undecided: readonly Item[];
       reasons: readonly Reason[];
+      /** Present on `reused`: separates raw citation counts from distinct downstream decisions. */
+      breakdown?: DownstreamBreakdown;
     }
   | {
       id: 'avoided';

@@ -5,6 +5,7 @@
 import type { GraphEdge } from '../../api/generated';
 import { isOwnCall } from '../../live/own';
 import { isPerson } from '../../provenance';
+import { buildDownstreamBreakdown } from './breakdown';
 import {
   citeLine,
   coverageOf,
@@ -189,7 +190,7 @@ function recalled(ctx: Context): Value {
  * had written the note's line before. Serving alone and naming alone are not enough.
  */
 function reused(ctx: Context): Value {
-  const { window, lines, edges } = ctx;
+  const { input, window, can, lines, edges } = ctx;
   const { blocked, reasons } = cover(ctx, ['lines', 'links'], ['writes']);
   if (blocked) return unavailable('reused', blocked);
   const tally = new Tally();
@@ -249,7 +250,13 @@ function reused(ctx: Context): Value {
       }
     }
   }
-  return tally.value('reused', reasons);
+  const breakdown = buildDownstreamBreakdown(input, window, can, lines, edges);
+  const extraReasons: Reason[] =
+    breakdown.unclassified.length > 0 ? [...reasons, { kind: 'unclassified' }] : reasons;
+  const result = tally.value('reused', extraReasons);
+  return result.state === 'unavailable' || result.state === 'estimate'
+    ? result
+    : { ...result, breakdown };
 }
 
 // ---- replacements ----

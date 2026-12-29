@@ -86,7 +86,7 @@ describe('Inspect recall and citations in the write log', () => {
     await user.tab({ shift: true });
     await user.keyboard('{Enter}');
     await user.tab();
-    expect(within(reuse).getByRole('button')).toHaveFocus();
+    expect(within(reuse).getByRole('button', { name: /Show the records/ })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(reuse).toHaveTextContent('Replaced');
     for (const [note, id] of [
@@ -98,6 +98,15 @@ describe('Inspect recall and citations in the write log', () => {
         `/inspect?vault=org&note=${note}.md&line=${id}`,
       );
     }
+    expect(reuse).toHaveTextContent('Downstream breakdown');
+    const breakdownButton = within(reuse).getByRole('button', {
+      name: /Show downstream breakdown/,
+    });
+    await user.click(breakdownButton);
+    expect(
+      within(reuse).getByRole('heading', { name: 'Distinct downstream decisions (1)' }),
+    ).toBeVisible();
+    expect(within(reuse).getByRole('heading', { name: 'Non-decision lines (3)' })).toBeVisible();
     await user.selectOptions(screen.getByLabelText('Provenance'), 'hunch');
     expect(region).not.toBeInTheDocument();
     expect(button()).toHaveAttribute('aria-expanded', 'false');
@@ -188,7 +197,8 @@ describe('Inspect recall and citations in the write log', () => {
     const reuse = screen.getByRole('article', { name: 'Reused across sessions' });
     expect(reuse).toHaveTextContent('2 of 2');
     expect(reuse).toHaveTextContent('Incomplete');
-    await user.click(within(reuse).getByRole('button'));
+    await user.click(within(reuse).getByRole('button', { name: /Show the records/ }));
+    await user.click(within(reuse).getByRole('button', { name: /Show downstream breakdown/ }));
     expect(reuse).not.toHaveTextContent(/berths.md|private detail/);
   });
 
@@ -255,5 +265,260 @@ describe('Inspect recall and citations in the write log', () => {
     expect(api.calls.filter((c) => c.tool === 'read')).toHaveLength(24);
     expect(JSON.stringify(api.calls)).not.toContain('person/bo');
     expect(api.calls).toHaveLength(39);
+  });
+
+  it('separates repeated links in one decision, identical wording in two decisions, replaced lines, and incomplete logs', async () => {
+    const user = userEvent.setup();
+    const baseWrite = answers.activity.writes[0];
+    const baseRead = answers.reads.find((r) => r.loc.note === 'berths.md');
+    const craneRead = answers.reads.find((r) => r.loc.note === 'crane.md');
+    if (!baseWrite || !baseRead || !craneRead) throw new Error('missing captured fixtures');
+    const berthLine1 = baseRead.lines[0];
+    const craneLine = craneRead.lines[0];
+    if (!berthLine1 || !craneLine) throw new Error('missing captured lines');
+
+    const berthLine2 = {
+      ...berthLine1,
+      loc: { ...berthLine1.loc, line_id: '5a20de75421e', lines: [13, 13] },
+      write_id: 'ff83a7d384a9.2',
+    };
+    const decision1Id = '875d751574ed';
+    const decision2Id = '875d751574ee';
+    const correctionId = '875d751574ef';
+    const unclassifiedId = '875d751574f0';
+    const sameWording = 'Use the north berth';
+
+    const api = server((route, args) => {
+      const { agent, note, line_id } = args as { agent?: string; note?: string; line_id?: string };
+      if (route === 'activity' && agent) {
+        return {
+          more: true,
+          writes: [
+            {
+              ...baseWrite,
+              note: 'crane.md',
+              write_id: 'b6a299afd7b6.1',
+              lines: [
+                {
+                  line_id: decision1Id,
+                  category: 'decision',
+                  provenance: 'stated',
+                  text: `- [decision] ${sameWording} #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)`,
+                },
+              ],
+            },
+            {
+              ...baseWrite,
+              note: 'dock.md',
+              write_id: 'b6a299afd7b6.2',
+              lines: [
+                {
+                  line_id: decision2Id,
+                  category: 'decision',
+                  provenance: 'stated',
+                  text: `- [decision] ${sameWording} #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)`,
+                },
+              ],
+            },
+            {
+              ...baseWrite,
+              note: 'crane.md',
+              write_id: 'b6a299afd7b6.3',
+              lines: [
+                {
+                  line_id: correctionId,
+                  category: 'supersedes',
+                  provenance: 'stated',
+                  text: `- [supersedes] Update berth choice #stated (by:relay@3ade172e 2026-12-25) (2026-12-25)`,
+                },
+              ],
+            },
+            {
+              ...baseWrite,
+              note: 'misc.md',
+              write_id: 'b6a299afd7b6.4',
+              lines: [
+                {
+                  line_id: unclassifiedId,
+                  category: '',
+                  provenance: 'stated',
+                  text: 'Unlabelled note line',
+                },
+              ],
+            },
+          ],
+        };
+      }
+      if (route === 'activity' && !agent) {
+        return {
+          more: false,
+          writes: [
+            {
+              vault: 'org',
+              note: 'berths.md',
+              author: berthLine1.author,
+              write_id: berthLine1.write_id,
+              lines: [],
+              t: '2026-12-25T06:21:41Z',
+            },
+            {
+              vault: 'org',
+              note: 'berths.md',
+              author: berthLine2.author,
+              write_id: berthLine2.write_id,
+              lines: [],
+              t: '2026-12-25T06:21:42Z',
+            },
+          ],
+        };
+      }
+      if (route === 'links') {
+        const from = { vault: 'org', note: note ?? '', line_id };
+        const evidence = {
+          from,
+          to: { vault: 'org', note: 'berths.md' },
+          kind: 'evidence',
+          depth: 1,
+        };
+        if (line_id === decision1Id) {
+          return {
+            more: false,
+            edges: [
+              evidence,
+              { from, to: berthLine1.loc, kind: 'relation', name: 'mentions', depth: 1 },
+              { from, to: berthLine1.loc, kind: 'relation', name: 'depends_on', depth: 1 },
+              { from, to: berthLine2.loc, kind: 'relation', name: 'mentions', depth: 1 },
+            ],
+          };
+        }
+        return {
+          more: false,
+          edges: [
+            evidence,
+            { from, to: berthLine1.loc, kind: 'relation', name: 'mentions', depth: 1 },
+          ],
+        };
+      }
+      if (route === 'read') {
+        if (note === 'berths.md') {
+          return { loc: { vault: 'org', note }, truncated: false, lines: [berthLine1, berthLine2] };
+        }
+        if (note === 'crane.md') {
+          return {
+            loc: { vault: 'org', note },
+            truncated: false,
+            lines: [
+              {
+                ...craneLine,
+                loc: { vault: 'org', note, line_id: decision1Id },
+                category: 'decision',
+                write_id: 'b6a299afd7b6.1',
+                superseded_by: [{ vault: 'org', note, line_id: correctionId }],
+              },
+              {
+                ...craneLine,
+                loc: { vault: 'org', note, line_id: correctionId },
+                category: 'supersedes',
+                write_id: 'b6a299afd7b6.3',
+              },
+            ],
+          };
+        }
+        if (note === 'dock.md') {
+          return {
+            loc: { vault: 'org', note },
+            truncated: false,
+            lines: [
+              {
+                ...craneLine,
+                loc: { vault: 'org', note, line_id: decision2Id },
+                category: 'decision',
+                write_id: 'b6a299afd7b6.2',
+              },
+            ],
+          };
+        }
+        if (note === 'misc.md') {
+          return {
+            loc: { vault: 'org', note },
+            truncated: false,
+            lines: [
+              {
+                ...craneLine,
+                loc: { vault: 'org', note, line_id: unclassifiedId },
+                category: '',
+                write_id: 'b6a299afd7b6.4',
+              },
+            ],
+          };
+        }
+      }
+      return undefined;
+    });
+
+    render(signedIn(<ActivityPage />, { api, path }));
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+
+    const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
+    expect(reuse).toHaveAttribute('data-state', 'partial');
+    expect(reuse).toHaveTextContent('Incomplete');
+    expect(reuse).toHaveTextContent('The agents’ writes were not read to the end.');
+    expect(reuse).toHaveTextContent(
+      'Some citation destinations could not be classified as decisions or non-decisions.',
+    );
+    expect(reuse).toHaveTextContent(
+      'A recorded decision line does not show that the decision was executed.',
+    );
+    expect(reuse).toHaveTextContent('Counts cover only the checked visible records.');
+
+    const summary = within(reuse).getByRole('region', { name: 'Downstream breakdown' });
+    expect(summary).toHaveTextContent('Cross-session citations6');
+    expect(summary).toHaveTextContent('Distinct downstream decisions2(4 citations)');
+    expect(summary).toHaveTextContent('Non-decision lines1(1 citation)');
+    expect(summary).toHaveTextContent('Unclassified destinations1(1 citation)');
+
+    await user.click(within(reuse).getByRole('button', { name: /Show downstream breakdown/ }));
+
+    expect(
+      within(reuse).getByRole('heading', { name: 'Distinct downstream decisions (2)' }),
+    ).toBeVisible();
+    expect(within(reuse).getByRole('heading', { name: 'Non-decision lines (1)' })).toBeVisible();
+    expect(
+      within(reuse).getByRole('heading', { name: 'Unclassified destinations (1)' }),
+    ).toBeVisible();
+
+    const firstDecision = within(reuse).getByRole('link', {
+      name: `${sameWording} (Replaced line), crane.md, line ${decision1Id} in org`,
+    });
+    expect(firstDecision).toHaveAttribute(
+      'href',
+      `/inspect?vault=org&note=crane.md&line=${decision1Id}`,
+    );
+    const secondDecision = within(reuse).getByRole('link', {
+      name: `${sameWording}, dock.md, line ${decision2Id} in org`,
+    });
+    expect(secondDecision).toHaveAttribute(
+      'href',
+      `/inspect?vault=org&note=dock.md&line=${decision2Id}`,
+    );
+    expect(
+      within(reuse).getByRole('link', {
+        name: `Update berth choice, crane.md, line ${correctionId} in org`,
+      }),
+    ).toHaveAttribute('href', `/inspect?vault=org&note=crane.md&line=${correctionId}`);
+    expect(
+      within(reuse).getByRole('link', {
+        name: `Unlabelled note line, misc.md, line ${unclassifiedId} in org`,
+      }),
+    ).toHaveAttribute('href', `/inspect?vault=org&note=misc.md&line=${unclassifiedId}`);
+
+    const firstDecisionItem = firstDecision.closest('li');
+    if (!firstDecisionItem) throw new Error('missing decision list item');
+    expect(firstDecisionItem).toHaveTextContent('(3 citations)');
+    expect(within(firstDecisionItem).getAllByRole('link')).toHaveLength(4);
+    expect(within(firstDecisionItem).getByRole('link', { name: /5a20de75421e/ })).toHaveAttribute(
+      'href',
+      '/inspect?vault=org&note=berths.md&line=5a20de75421e',
+    );
   });
 });

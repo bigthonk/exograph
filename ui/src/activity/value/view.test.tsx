@@ -125,4 +125,69 @@ describe('the value view', () => {
       new RegExp(`^Call [0-9]+: read in session session-${String(CITED - 1)}`),
     );
   });
+
+  it('shows the downstream decision breakdown beside reused counts and distinguishes empty, partial and unavailable states', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Example />, { wrapper: MemoryRouter });
+    const reused = card('Reused across sessions');
+    const summary = within(reused).getByRole('region', { name: 'Downstream breakdown' });
+    expect(summary).toHaveTextContent('Cross-session citations4');
+    expect(summary).toHaveTextContent('Distinct downstream decisions1(1 citation)');
+    expect(summary).toHaveTextContent('Non-decision lines3(3 citations)');
+    expect(summary).toHaveTextContent('Unclassified destinations0');
+    expect(summary).toHaveTextContent(
+      'A recorded decision line does not show that the decision was executed.',
+    );
+
+    const toggle = within(reused).getByRole('button', { name: /Show downstream breakdown/ });
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      within(reused).getByRole('heading', { name: 'Distinct downstream decisions (1)' }),
+    ).toBeVisible();
+    expect(
+      within(reused).getByRole('link', { name: /^The new crane stands clear/ }),
+    ).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fharbor&note=plans%2Fcrane.md&line=444444444444',
+    );
+    expect(
+      within(reused).getByRole('link', { name: /^Tankers berth at the north quay/ }),
+    ).toHaveAttribute(
+      'href',
+      `/inspect?vault=team%2Fharbor&note=rules%2Fberths.md&line=${BERTH.line_id}`,
+    );
+    expect(within(reused).getByRole('heading', { name: 'Non-decision lines (3)' })).toBeVisible();
+    expect(within(reused).getAllByText('Replaced line')).toHaveLength(2);
+    unmount();
+
+    const empty = emptyInput();
+    const { unmount: unmountEmpty } = show(empty);
+    const emptyReused = card('Reused across sessions');
+    expect(
+      within(emptyReused).getByRole('region', { name: 'Downstream breakdown' }),
+    ).toHaveTextContent('None in this window: 0 cross-session citations');
+    unmountEmpty();
+
+    const { unmount: unmountPartial } = show({
+      ...empty,
+      writes: { ...empty.writes, gaps: ['more'] } as ValueInput['writes'],
+    });
+    const partialReused = card('Reused across sessions');
+    expect(
+      within(partialReused).getByRole('region', { name: 'Downstream breakdown' }),
+    ).toHaveTextContent(
+      'None found so far: no cross-session citations in the checked visible records.',
+    );
+    unmountPartial();
+
+    show({ ...HARBOR, links: { state: 'unread', why: 'failed' } });
+    const unavailableReused = card('Reused across sessions');
+    expect(unavailableReused).toHaveTextContent('Not known');
+    expect(unavailableReused).not.toHaveTextContent('0');
+    expect(
+      within(unavailableReused).queryByRole('region', { name: 'Downstream breakdown' }),
+    ).toBeNull();
+  });
 });

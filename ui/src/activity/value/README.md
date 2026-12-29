@@ -6,11 +6,21 @@
    then select **Inspect recall and citations**. Without **Since**, the snapshot covers
    the last 24 hours ending at **Until** or now and extends back to include older
    loaded writes. Dates include the whole UTC day up to now.
-2. Open **Show the records** on either card. Tab to a note or line and press Enter
-   to inspect it. Recall shows calls and notes. Reuse links the earlier source and
-   the later line that cites it. A **Replaced line** is historical. Check its correction
-   in the Inspector before relying on it.
-3. Change a filter to close the snapshot. Close and reopen it to pick up new records.
+2. In **Reused across sessions**, the **Downstream breakdown** separates total
+   cross-session citation links from **Distinct downstream decisions** (lines with
+   category `decision`), **Non-decision lines** (any other non-empty category such as
+   `fact`, `endorsed`, `contradiction` or `supersedes`) and **Unclassified destinations**
+   (records whose destination has no observation line identity, was not read, was
+   shortened by the server or has no category). Each grouped item is keyed by its
+   visible observation identity (`vault`, `note`, `line_id`), not by its wording.
+3. Open **Show the records** on either card for the source-note view, or **Show
+   downstream breakdown** on **Reused across sessions** for the grouped destination view.
+   Tab to a note or line and press Enter to inspect it. Recall shows calls and notes.
+   Reuse links the earlier source and the later line that cites it; the downstream
+   breakdown links each grouped destination to every underlying cross-session citation.
+   A **Replaced line** is historical. Check its correction in the Inspector before
+   relying on it.
+4. Change a filter to close the snapshot. Close and reopen it to pick up new records.
    Opening the log alone makes no requests for these measures.
 
 The trace only covers calls visible to you. The agent filter matches the caller, and
@@ -18,18 +28,28 @@ the vault filter applies to both ends of a citation and to recall. Provenance fi
 the receiving lines. Calls have no provenance, so recall is unavailable with that filter.
 The source can predate the window or have a different author or provenance.
 
-For example, if the second session opens two earlier notes, then writes a line naming
-one of them with both in its read-set, recall is 2 of 2 and reuse is 1 of 2 (assuming
-no other results). Before the write there is no citation denominator. A correction
-can itself cite the old line. Neither measure establishes an action, time saved or
-a better outcome.
+For example, if the second session opens two earlier notes, then writes a decision line
+naming one of them through several links (such as two lines of the same note, or
+`mentions` and `depends_on`) with both notes in its read-set, recall is 2 of 2, reuse is
+1 of 2, raw cross-session citations reflect each distinct link, and distinct downstream
+decisions is 1. Two separate decisions with the same wording still count as 2 when their
+visible observation identities differ. Before the write there is no citation denominator.
+A correction written as `supersedes` can itself cite the old line and appears under
+**Non-decision lines**, while the earlier decision stays visible and marked **Replaced
+line**. Neither measure establishes that a decision was executed, nor shows actions, time
+saved or a better outcome.
 
 Each opening checks at most the newest 100 visible calls, outgoing links for 12 lines
 of the loaded writes (one page per line), 24 distinct notes and one page of 200
-writes to date sources. That is at most 38 extra requests. A missing or shortened page
-can leave a result **Incomplete**. **Unavailable** means the records cannot answer the
-question. Neither state rules out further citations. The trace can expire, and the
-notes and links are read as they stand now, even for a past window.
+writes to date sources. That is at most 38 extra requests. A missing, truncated or
+shortened page, or any unclassified destination, leaves the result **Incomplete** and
+qualifies counts as covering only the checked visible records. **Unavailable** shows
+**Not known** (never `0`), distinguishing missing data from a complete negative result
+(**None in this window**) and from an incomplete empty reading (**None found so far**).
+Neither incomplete nor unavailable rules out further citations or decisions. The trace
+can expire, and the notes and links are read as they stand now, even for a past window.
+Records touching any vault outside `session.vaults.read`, including replacements in
+unreadable vaults, are dropped silently.
 
 ## Component
 
@@ -108,6 +128,13 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   to the same note in the window, and a write of relations alone has no line to cite.
 - A source can repeat another without citing it. Separate origins on record do not prove
   independence, and nothing here says that a claim is true.
+- The downstream breakdown groups only by category `decision` on visible observation
+  lines. Corrections written with category `supersedes` and other categories are kept
+  under **Non-decision lines** rather than merged into or counted as extra decisions, and
+  a recorded decision line never proves that the decision was executed.
+- Identical observation lines within the same note share a computed `line_id` under the
+  contract, so they share one observation identity; identical wording in different notes
+  or with different `line_id`s stays distinct.
 
 ## Check it
 

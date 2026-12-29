@@ -1,0 +1,284 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Link, ObsLine } from '../../api/generated';
+import {
+  BERTH,
+  DISPUTE,
+  ENDORSED,
+  FEE,
+  HARBOR,
+  HIDDEN,
+  NEW_FEE,
+  PLAN,
+  S1,
+  S2,
+  S3,
+  TIDE,
+  UNTIL,
+  VAULT,
+  at,
+  emptyInput,
+  inputOf,
+  link,
+  loc,
+  written,
+} from './fixture';
+import { measureValue } from './measure';
+import type { DownstreamBreakdown, Value, ValueInput } from './types';
+
+function reusedOf(input: ValueInput): Value {
+  const value = measureValue(input).values.find((v) => v.id === 'reused');
+  if (!value) throw new Error('missing reused value');
+  return value;
+}
+
+function breakdownOf(input: ValueInput): DownstreamBreakdown {
+  const value = reusedOf(input);
+  if (value.state === 'unavailable' || value.state === 'estimate' || !value.breakdown) {
+    throw new Error(`expected breakdown, got ${value.state}`);
+  }
+  return value.breakdown;
+}
+
+describe('downstream decision breakdown', () => {
+  it('separates decisions from non-decision lines in the harbour fixture', () => {
+    const breakdown = breakdownOf(HARBOR);
+    expect(breakdown.citations).toBe(4);
+    expect(breakdown.decisions).toHaveLength(1);
+    expect(breakdown.decisionCitations).toBe(1);
+    expect(breakdown.decisions[0]).toMatchObject({
+      place: PLAN,
+      category: 'decision',
+      citations: [{ relation: 'mentions', target: BERTH }],
+    });
+    expect(breakdown.nonDecisions.map((g) => [g.place.line_id, g.category])).toEqual([
+      [ENDORSED.line_id, 'endorsed'],
+      [DISPUTE.line_id, 'contradiction'],
+      [NEW_FEE.line_id, 'supersedes'],
+    ]);
+    expect(breakdown.nonDecisionCitations).toBe(3);
+    expect(breakdown.unclassified).toEqual([]);
+    expect(breakdown.unclassifiedCitations).toBe(0);
+  });
+
+  it('keeps repeated links within one decision as 1 distinct decision with all underlying citations', () => {
+    const berthTwo = at(BERTH.note, '111111111112');
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        written(berthTwo, `${S1}.2`, '2026-02-20T10:05:00Z', { category: 'rule' }),
+        written(TIDE, `${S1}.3`, '2026-02-20T10:10:00Z', { category: 'fact' }),
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', { category: 'decision' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('evidence', PLAN, { vault: VAULT, note: TIDE.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+        link('relation', PLAN, BERTH, 'depends_on'),
+        link('relation', PLAN, berthTwo, 'mentions'),
+        link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+        link('relation', PLAN, TIDE, 'mentions'),
+        // Exact duplicate record must not inflate counts.
+        link('relation', PLAN, BERTH, 'mentions'),
+      ],
+    });
+    const value = reusedOf(input);
+    expect(value.state).toBe('complete');
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(5);
+    expect(breakdown.decisions).toHaveLength(1);
+    expect(breakdown.decisionCitations).toBe(5);
+    expect(breakdown.nonDecisions).toHaveLength(0);
+    expect(breakdown.unclassified).toHaveLength(0);
+    expect(
+      breakdown.decisions[0]?.citations.map((c) => [c.relation, c.target.note, c.target.line_id]),
+    ).toEqual([
+      ['mentions', BERTH.note, BERTH.line_id],
+      ['depends_on', BERTH.note, BERTH.line_id],
+      ['mentions', berthTwo.note, berthTwo.line_id],
+      ['mentions', BERTH.note, undefined],
+      ['mentions', TIDE.note, TIDE.line_id],
+    ]);
+  });
+
+  it('keys distinct decisions by visible observation identity even when wording matches', () => {
+    const sameNoteSecond = at(PLAN.note, '444444444445');
+    const otherNote = at('plans/dock.md', '444444444444');
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', { category: 'decision' }),
+        written(sameNoteSecond, `${S2}.2`, '2026-03-05T09:10:00Z', { category: 'decision' }),
+        written(otherNote, `${S3}.1`, '2026-03-06T09:10:00Z', { category: 'decision' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+        link('evidence', sameNoteSecond, { vault: VAULT, note: BERTH.note }),
+        link('relation', sameNoteSecond, BERTH, 'mentions'),
+        link('evidence', otherNote, { vault: VAULT, note: BERTH.note }),
+        link('relation', otherNote, BERTH, 'mentions'),
+      ],
+    });
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(3);
+    expect(breakdown.decisions).toHaveLength(3);
+    expect(breakdown.decisions.map((d) => d.place)).toEqual([PLAN, sameNoteSecond, otherNote]);
+  });
+
+  it('marks replaced lines only when a replacement is in a readable vault', () => {
+    const correction = at(PLAN.note, '888888888888');
+    const hiddenReplacement = at('secret.md', '999999999999', HIDDEN);
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', {
+          category: 'rule',
+          superseded_by: [loc(hiddenReplacement)],
+        }),
+        written(FEE, `${S1}.2`, '2026-02-20T10:05:00Z', {
+          category: 'fact',
+          superseded_by: [loc(NEW_FEE)],
+        }),
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', {
+          category: 'decision',
+          superseded_by: [loc(correction)],
+        }),
+        written(correction, `${S2}.2`, '2026-03-04T10:00:00Z', { category: 'supersedes' }),
+        written(NEW_FEE, `${S2}.3`, '2026-03-05T09:00:00Z', { category: 'supersedes' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('evidence', PLAN, { vault: VAULT, note: FEE.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+        link('relation', PLAN, FEE, 'mentions'),
+        link('evidence', correction, { vault: VAULT, note: BERTH.note }),
+        link('relation', correction, BERTH, 'mentions'),
+      ],
+    });
+    const breakdown = breakdownOf(input);
+    expect(breakdown.decisions).toHaveLength(1);
+    expect(breakdown.decisions[0]?.replaced).toBe(true);
+    expect(breakdown.decisions[0]?.citations[0]?.replaced).toBeUndefined();
+    expect(breakdown.decisions[0]?.citations[1]?.replaced).toBe(true);
+    expect(breakdown.nonDecisions).toHaveLength(1);
+    expect(breakdown.nonDecisions[0]).toMatchObject({
+      place: correction,
+      category: 'supersedes',
+    });
+  });
+
+  it('separates all four unclassified destination causes and marks reused partial', () => {
+    const noCat = at('plans/no-cat.md', 'a11111111111');
+    const cutLine = at('plans/cut.md', 'a22222222222');
+    const missingLine = at('plans/unread.md', 'a33333333333');
+    const noteOnly = { vault: VAULT, note: 'plans/note-only.md' };
+
+    const missingWrite = written(missingLine, `${S2}.3`, '2026-03-04T10:00:00Z', {
+      category: 'decision',
+    });
+    const cutObs: ObsLine = {
+      ...written(cutLine, `${S2}.2`, '2026-03-04T09:30:00Z', { category: 'decision' }).obs,
+      cut: true,
+    };
+
+    const base = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        written(noCat, `${S2}.1`, '2026-03-04T09:00:00Z', { category: '   ' }),
+        cutObs,
+      ],
+      links: [
+        link('evidence', noCat, { vault: VAULT, note: BERTH.note }),
+        link('relation', noCat, BERTH, 'mentions'),
+        link('evidence', cutLine, { vault: VAULT, note: BERTH.note }),
+        link('relation', cutLine, BERTH, 'mentions'),
+        link('evidence', missingLine, { vault: VAULT, note: BERTH.note }),
+        link('relation', missingLine, BERTH, 'mentions'),
+        link('relation', noteOnly, BERTH, 'mentions'),
+      ],
+    });
+    const input: ValueInput = {
+      ...base,
+      writes:
+        base.writes.state === 'read'
+          ? { ...base.writes, records: [...base.writes.records, missingWrite.write] }
+          : base.writes,
+    };
+
+    const value = reusedOf(input);
+    expect(value.state).toBe('partial');
+    expect(value.reasons.map((r) => r.kind)).toContain('unclassified');
+
+    const breakdown = breakdownOf(input);
+    expect(breakdown.decisions).toHaveLength(0);
+    expect(breakdown.nonDecisions).toHaveLength(0);
+    expect(breakdown.unclassified.map((g) => [g.place.note, g.unclassifiedReason])).toEqual([
+      ['plans/no-cat.md', 'missing-category'],
+      ['plans/cut.md', 'cut-destination'],
+      ['plans/unread.md', 'missing-line'],
+      ['plans/note-only.md', 'missing-identity'],
+    ]);
+    expect(breakdown.unclassifiedCitations).toBe(4);
+    expect(breakdown.citations).toBe(4);
+  });
+
+  it('ignores same-session, future, unserved, and unreadable-vault citations', () => {
+    const own = at('plans/own.md', 'c11111111111');
+    const laterSource = at('rules/later.md', 'c22222222222');
+    const unservedSource = at('rules/unserved.md', 'c33333333333');
+    const hiddenSource = at('secret.md', 'c44444444444', HIDDEN);
+    const hiddenDecision = at('secret-plan.md', 'c55555555555', HIDDEN);
+
+    const links: Link[] = [
+      link('evidence', PLAN, { vault: VAULT, note: own.note }),
+      link('relation', PLAN, own, 'mentions'),
+      link('evidence', PLAN, { vault: VAULT, note: laterSource.note }),
+      link('relation', PLAN, laterSource, 'mentions'),
+      link('relation', PLAN, unservedSource, 'mentions'),
+      link('evidence', PLAN, { vault: HIDDEN, note: hiddenSource.note }),
+      link('relation', PLAN, hiddenSource, 'mentions'),
+      link('evidence', hiddenDecision, { vault: VAULT, note: BERTH.note }),
+      link('relation', hiddenDecision, BERTH, 'mentions'),
+    ];
+    const input = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        written(own, `${S2}.1`, '2026-03-04T08:00:00Z', { category: 'fact' }),
+        written(PLAN, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'decision' }),
+        written(laterSource, `${S1}.2`, '2026-03-05T09:00:00Z', { category: 'rule' }),
+        written(unservedSource, `${S1}.3`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        written(hiddenSource, `${S1}.4`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        written(hiddenDecision, `${S3}.1`, '2026-03-04T10:00:00Z', { category: 'decision' }),
+      ],
+      links,
+    });
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.decisions).toHaveLength(0);
+    expect(breakdown.nonDecisions).toHaveLength(0);
+    expect(breakdown.unclassified).toHaveLength(0);
+  });
+
+  it('distinguishes missing data from a complete negative result and an incomplete empty reading', () => {
+    const unavailable = reusedOf({ ...emptyInput(), links: { state: 'unread', why: 'failed' } });
+    expect(unavailable.state).toBe('unavailable');
+
+    const negative = reusedOf(emptyInput());
+    expect(negative.state).toBe('complete');
+    expect(breakdownOf(emptyInput()).citations).toBe(0);
+
+    const base = emptyInput();
+    const partial = reusedOf({
+      ...base,
+      writes: {
+        state: 'read',
+        records: [],
+        since: base.window.since,
+        until: UNTIL,
+        gaps: ['more'],
+      },
+    });
+    expect(partial.state).toBe('partial');
+    expect(partial.state === 'partial' && partial.breakdown?.citations).toBe(0);
+  });
+});
