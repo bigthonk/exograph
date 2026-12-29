@@ -167,16 +167,38 @@ function orderInSession(writeId: string | undefined): number {
 }
 
 /** Whether `a` was written before `b`; the writes of one session are numbered. */
-export function precedes(a: Line, b: Line): Answer {
+export function precedesWrite(
+  a: { session?: string | undefined; write_id?: string | undefined; when: Moment },
+  b: { session?: string | undefined; write_id?: string | undefined; when: Moment },
+): Answer {
   if (a.session !== undefined && a.session === b.session) {
-    return orderInSession(a.obs.write_id) < orderInSession(b.obs.write_id) ? 'yes' : 'no';
+    const ao = orderInSession(a.write_id);
+    const bo = orderInSession(b.write_id);
+    if (Number.isFinite(ao) && Number.isFinite(bo)) return ao < bo ? 'yes' : 'no';
   }
   return isBefore(a.when, b.when);
+}
+
+/** Whether `a` was written before `b`; the writes of one session are numbered. */
+export function precedes(a: Line, b: Line): Answer {
+  return precedesWrite(
+    { session: a.session, write_id: a.obs.write_id, when: a.when },
+    { session: b.session, write_id: b.obs.write_id, when: b.when },
+  );
+}
+
+/** One visible session write to a note, preserved before line deduplication. */
+export interface NoteWrite {
+  session: string;
+  write_id: string;
+  when: Moment;
 }
 
 export interface Lines {
   get: (place: PlaceRef) => Line | undefined;
   of: (note: NoteRef) => readonly Line[];
+  /** Every visible session write to `note`, including repeated observations sharing a `line_id`. */
+  writesOf: (note: NoteRef) => readonly NoteWrite[];
   all: readonly Line[];
 }
 
@@ -197,8 +219,29 @@ function wholeSpan(feed: Span<unknown>): Window | undefined {
 export function linesOf(input: ValueInput): Lines {
   const byKey = new Map<string, Line>();
   const byNote = new Map<string, Line[]>();
+  const writesByNote = new Map<string, Map<string, NoteWrite>>();
+  const addNoteWrite = (note: NoteRef, entry: NoteWrite) => {
+    const key = noteKey(note);
+    const map = writesByNote.get(key) ?? new Map<string, NoteWrite>();
+    const existing = map.get(entry.write_id);
+    if (!existing || entry.when.to < existing.when.to) map.set(entry.write_id, entry);
+    writesByNote.set(key, map);
+  };
+  const can = reads(input);
+  if (input.writes.state === 'read') {
+    for (const write of input.writes.records) {
+      if (!can(write.vault)) continue;
+      const session = sessionOf(write.write_id);
+      const t = timeOf(write.t);
+      if (session !== undefined && t !== undefined) {
+        addNoteWrite(
+          { vault: write.vault, note: write.note },
+          { session, write_id: write.write_id, when: { from: t, to: t + 999 } },
+        );
+      }
+    }
+  }
   if (input.lines.state === 'read') {
-    const can = reads(input);
     const at = timeOf(input.lines.at) ?? Infinity;
     const times = new Map<string, number>();
     if (input.writes.state === 'read') {
@@ -227,11 +270,15 @@ export function linesOf(input: ValueInput): Lines {
       }
       const when = { from: span.from, to: Math.max(span.from, to) };
       const place = { vault, note, line_id };
+      const session = sessionOf(obs.write_id);
+      if (session !== undefined && obs.write_id !== undefined) {
+        addNoteWrite({ vault, note }, { session, write_id: obs.write_id, when });
+      }
       const line = {
         key: placeKey(place),
         place,
         obs,
-        session: sessionOf(obs.write_id),
+        session,
         when,
         exact: exact !== undefined,
       };
@@ -250,6 +297,7 @@ export function linesOf(input: ValueInput): Lines {
   return {
     get: (place) => byKey.get(placeKey(place)),
     of: (note) => byNote.get(noteKey(note)) ?? [],
+    writesOf: (note) => [...(writesByNote.get(noteKey(note))?.values() ?? [])],
     all: [...byKey.values()],
   };
 }

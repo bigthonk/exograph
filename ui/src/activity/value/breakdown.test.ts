@@ -187,18 +187,18 @@ describe('downstream decision breakdown', () => {
     });
   });
 
-  it('separates confirmed unclassified destinations from unresolved candidates without inflating confirmed totals', () => {
+  it('separates confirmed unclassified destinations from unresolved candidates and stays consistent with reused counts', () => {
     const noCat = at('plans/no-cat.md', 'a11111111111');
     const cutConfirmed = at('plans/cut-ok.md', 'a22222222222');
-    const missingConfirmed = at('plans/unread-with-write.md', 'a33333333333');
-    const missingUnverified = at('plans/unread-no-write.md', 'a44444444444');
+    const missingWithWrite = at('plans/unread-with-write.md', 'a33333333333');
+    const missingNoWrite = at('plans/unread-no-write.md', 'a44444444444');
     const noteOnly = { vault: VAULT, note: 'plans/note-only.md' };
 
     const cutConfirmedWritten = written(cutConfirmed, `${S2}.2`, '2026-03-04T09:30:00Z', {
       category: 'decision',
     });
     const cutConfirmedObs: ObsLine = { ...cutConfirmedWritten.obs, cut: true };
-    const missingConfirmedWrite = written(missingConfirmed, `${S2}.3`, '2026-03-04T10:00:00Z', {
+    const missingWrite = written(missingWithWrite, `${S2}.3`, '2026-03-04T10:00:00Z', {
       category: 'decision',
     });
 
@@ -213,12 +213,10 @@ describe('downstream decision breakdown', () => {
         link('relation', noCat, BERTH, 'mentions'),
         link('evidence', cutConfirmed, { vault: VAULT, note: BERTH.note }),
         link('relation', cutConfirmed, BERTH, 'mentions'),
-        link('evidence', missingConfirmed, { vault: VAULT, note: BERTH.note }),
-        link('relation', missingConfirmed, BERTH, 'mentions'),
-        // Missing write metadata -> eligibility cannot be confirmed.
-        link('evidence', missingUnverified, { vault: VAULT, note: BERTH.note }),
-        link('relation', missingUnverified, BERTH, 'mentions'),
-        // Note-only relation without line_id or evidence -> never counts as confirmed.
+        link('evidence', missingWithWrite, { vault: VAULT, note: BERTH.note }),
+        link('relation', missingWithWrite, BERTH, 'mentions'),
+        link('evidence', missingNoWrite, { vault: VAULT, note: BERTH.note }),
+        link('relation', missingNoWrite, BERTH, 'mentions'),
         link('relation', noteOnly, BERTH, 'mentions'),
       ],
     });
@@ -228,17 +226,14 @@ describe('downstream decision breakdown', () => {
         base.writes.state === 'read'
           ? {
               ...base.writes,
-              records: [
-                ...base.writes.records,
-                cutConfirmedWritten.write,
-                missingConfirmedWrite.write,
-              ],
+              records: [...base.writes.records, cutConfirmedWritten.write, missingWrite.write],
             }
           : base.writes,
     };
 
     const value = reusedOf(input);
     expect(value.state).toBe('partial');
+    expect(value.state === 'partial' && value.count).toBe(1);
     expect(value.reasons.map((r) => r.kind)).toContain('unclassified');
 
     const breakdown = breakdownOf(input);
@@ -247,15 +242,88 @@ describe('downstream decision breakdown', () => {
     expect(breakdown.unclassified.map((g) => [g.place.note, g.unclassifiedReason])).toEqual([
       ['plans/no-cat.md', 'missing-category'],
       ['plans/cut-ok.md', 'cut-destination'],
-      ['plans/unread-with-write.md', 'missing-line'],
     ]);
-    expect(breakdown.unclassifiedCitations).toBe(3);
-    expect(breakdown.citations).toBe(3);
+    expect(breakdown.unclassifiedCitations).toBe(2);
+    expect(breakdown.citations).toBe(2);
 
-    expect(breakdown.unresolved.map((g) => [g.place.note, g.unresolvedReason])).toEqual([
-      ['plans/unread-no-write.md', 'missing-line'],
-      ['plans/note-only.md', 'missing-identity'],
+    // Missing destinations never produce confirmed citations when `reused` has no observed destination.
+    expect(breakdown.unresolved.map((g) => [g.place.note, g.unresolvedReasons])).toEqual([
+      ['plans/unread-with-write.md', ['missing-line']],
+      ['plans/unread-no-write.md', ['missing-line']],
+      ['plans/note-only.md', ['missing-identity']],
     ]);
+  });
+
+  it('never confirms a missing-only destination while reused reports zero source notes', () => {
+    const missingDest = at('plans/missing-only.md', 'a55555555555');
+    const missingWrite = written(missingDest, `${S2}.1`, '2026-03-04T10:00:00Z', {
+      category: 'decision',
+    });
+    const base = inputOf({
+      lines: [written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' })],
+      links: [
+        link('evidence', missingDest, { vault: VAULT, note: BERTH.note }),
+        link('relation', missingDest, BERTH, 'mentions'),
+      ],
+    });
+    const input: ValueInput = {
+      ...base,
+      writes:
+        base.writes.state === 'read'
+          ? { ...base.writes, records: [...base.writes.records, missingWrite.write] }
+          : base.writes,
+    };
+    const value = reusedOf(input);
+    expect(value.state).toBe('partial');
+    expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.unclassified).toHaveLength(0);
+    expect(breakdown.unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+      [missingDest, ['missing-line']],
+    ]);
+  });
+
+  it('never combines metadata from different writes on a cut destination', () => {
+    const berth = written(BERTH, `${S1}.1`, '2026-02-10T10:00:00Z', { category: 'rule' });
+    const oldPlan = written(PLAN, `${S2}.1`, '2026-02-20T10:00:00Z', { category: 'decision' });
+    const marchSameSession = written(PLAN, `${S1}.2`, '2026-03-04T10:00:00Z', {
+      category: 'decision',
+    });
+    const base = inputOf({
+      lines: [berth, { ...oldPlan.obs, cut: true }, marchSameSession],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+      ],
+    });
+    const value = reusedOf(base);
+    expect(value.state).toBe('complete');
+    const breakdown = breakdownOf(base);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.decisions).toEqual([]);
+    expect(breakdown.unclassified).toEqual([]);
+    expect(breakdown.unresolved).toEqual([]);
+  });
+
+  it('enforces whole-note ownership even when a repeated source observation shares a line_id', () => {
+    const s1Rule = written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' });
+    const s2RepeatedRule = written(BERTH, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'rule' });
+    const s2Decision = written(PLAN, `${S2}.2`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    const input = inputOf({
+      lines: [s1Rule, s2RepeatedRule, s2Decision],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+      ],
+    });
+    const value = reusedOf(input);
+    expect(value.state).toBe('complete');
+    expect(value.state === 'complete' && [value.count, value.of]).toEqual([0, 1]);
+    const breakdown = breakdownOf(input);
+    expect(breakdown.citations).toBe(0);
+    expect(breakdown.decisions).toEqual([]);
+    expect(breakdown.unresolved).toEqual([]);
   });
 
   it('keeps unserved note-only links and uncertain cut-destination timing out of confirmed citations', () => {
@@ -285,9 +353,53 @@ describe('downstream decision breakdown', () => {
     const breakdown = breakdownOf(input);
     expect(breakdown.citations).toBe(0);
     expect(breakdown.unclassified).toHaveLength(0);
-    expect(breakdown.unresolved.map((g) => [g.place.note, g.unresolvedReason])).toEqual([
-      ['plans/cut-same-sec.md', 'time-unknown'],
-      ['plans/note-only.md', 'missing-identity'],
+    expect(breakdown.unresolved.map((g) => [g.place.note, g.unresolvedReasons])).toEqual([
+      ['plans/cut-same-sec.md', ['time-unknown']],
+      ['plans/note-only.md', ['missing-identity']],
+    ]);
+  });
+
+  it('treats missing write_id on a served in-window decision or AI source as unresolved rather than a complete negative', () => {
+    const noSessionDest = written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', {
+      category: 'decision',
+    }).obs;
+    delete noSessionDest.write_id;
+    const inputDest = inputOf({
+      lines: [
+        written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }),
+        noSessionDest,
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+      ],
+    });
+    const destValue = reusedOf(inputDest);
+    expect(destValue.state).toBe('partial');
+    expect(breakdownOf(inputDest).citations).toBe(0);
+    expect(breakdownOf(inputDest).unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+      [PLAN, ['session-unknown']],
+    ]);
+
+    const noSessionSource = written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', {
+      category: 'rule',
+    }).obs;
+    delete noSessionSource.write_id;
+    const inputSource = inputOf({
+      lines: [
+        noSessionSource,
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', { category: 'decision' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+      ],
+    });
+    const sourceValue = reusedOf(inputSource);
+    expect(sourceValue.state).toBe('partial');
+    expect(breakdownOf(inputSource).citations).toBe(0);
+    expect(breakdownOf(inputSource).unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+      [PLAN, ['session-unknown']],
     ]);
   });
 
@@ -309,45 +421,131 @@ describe('downstream decision breakdown', () => {
     });
     const value = reusedOf(input);
     expect(value.state).toBe('partial');
-    expect(value.reasons.map((r) => r.kind)).toContain('undecided');
+    expect(value.reasons.filter((r) => r.kind === 'undecided')).toHaveLength(1);
     const breakdown = breakdownOf(input);
     expect(breakdown.citations).toBe(1);
     expect(breakdown.decisions.map((d) => d.place)).toEqual([decisionA]);
-    expect(breakdown.unresolved.map((u) => [u.place, u.unresolvedReason])).toEqual([
-      [decisionB, 'time-unknown'],
+    expect(breakdown.unresolved.map((u) => [u.place, u.unresolvedReasons])).toEqual([
+      [decisionB, ['time-unknown']],
     ]);
   });
 
-  it('enforces the whole-note ownership rule even when the destination observation is missing', () => {
-    const s1Rule = at('rules/shared.md', 'e11111111111');
-    const s2Rule = at('rules/shared.md', 'e22222222222');
-    const missingDest = at('plans/missing.md', 'e33333333333');
-    const missingWrite = written(missingDest, `${S2}.2`, '2026-03-04T10:00:00Z', {
-      category: 'decision',
-    });
-    const base = inputOf({
+  it('groups multiple unresolved reasons for one observation into a single destination entry and deduplicates undecided reasons', () => {
+    const missingSource = at(TIDE.note, '999999999999');
+    const input = inputOf({
       lines: [
-        written(s1Rule, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' }),
-        written(s2Rule, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'rule' }),
+        written(BERTH, `${S1}.1`, '2026-03-04T09:00:00Z', { category: 'rule' }),
+        written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }),
       ],
       links: [
-        link('evidence', missingDest, { vault: VAULT, note: s1Rule.note }),
-        link('relation', missingDest, { vault: VAULT, note: s1Rule.note }, 'mentions'),
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('evidence', PLAN, { vault: VAULT, note: TIDE.note }),
+        link('relation', PLAN, BERTH, 'mentions'),
+        link('relation', PLAN, missingSource, 'mentions'),
       ],
     });
-    const input: ValueInput = {
-      ...base,
-      writes:
-        base.writes.state === 'read'
-          ? { ...base.writes, records: [...base.writes.records, missingWrite.write] }
-          : base.writes,
-    };
     const value = reusedOf(input);
-    expect(value.state).toBe('complete');
+    expect(value.state).toBe('partial');
+    expect(value.reasons.filter((r) => r.kind === 'undecided')).toHaveLength(1);
+    const breakdown = breakdownOf(input);
+    expect(breakdown.unresolved).toHaveLength(1);
+    expect(breakdown.unresolved[0]?.place).toEqual(PLAN);
+    expect(breakdown.unresolved[0]?.unresolvedReasons).toEqual(['time-unknown', 'line-missing']);
+    expect(breakdown.unresolved[0]?.citations.map((c) => c.unresolvedReason)).toEqual([
+      'time-unknown',
+      'line-missing',
+    ]);
+  });
+
+  it('keeps a cut-only whole-note source in undecided rather than recording a not-named miss', () => {
+    const cutSource: ObsLine = {
+      ...written(BERTH, `${S1}.1`, '2026-02-20T10:00:00Z', { category: 'rule' }).obs,
+      cut: true,
+    };
+    const input = inputOf({
+      lines: [
+        cutSource,
+        written(PLAN, `${S2}.1`, '2026-03-04T09:10:00Z', { category: 'decision' }),
+      ],
+      links: [
+        link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+        link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+      ],
+    });
+    const value = reusedOf(input);
+    expect(value.state).toBe('partial');
+    expect(value.state === 'partial' && value.missed).toEqual([]);
+    expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+      'line-missing',
+    ]);
     const breakdown = breakdownOf(input);
     expect(breakdown.citations).toBe(0);
-    expect(breakdown.unclassified).toEqual([]);
-    expect(breakdown.unresolved).toEqual([]);
+    expect(breakdown.unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+      [PLAN, ['line-missing']],
+    ]);
+  });
+
+  it('enforces whole-note ownership and same-session write sequence on missing destinations', () => {
+    const s1Rule = at('rules/shared.md', 'e11111111111');
+    const s2EarlierRule = at('rules/shared.md', 'e22222222222');
+    const s2LaterRule = at('rules/later-shared.md', 'e22222222223');
+    const missingExcluded = at('plans/missing-own.md', 'e33333333333');
+    const missingLaterSameSec = at('plans/missing-seq.md', 'e44444444444');
+    const excludedWrite = written(missingExcluded, `${S2}.2`, '2026-03-04T10:00:00Z', {
+      category: 'decision',
+    });
+    const seqWrite = written(missingLaterSameSec, `${S2}.2`, '2026-03-04T10:00:00Z', {
+      category: 'decision',
+    });
+
+    // Case 1: S2 wrote to shared.md before S2.2 -> excluded completely.
+    const baseExcluded = inputOf({
+      lines: [
+        written(s1Rule, `${S1}.1`, '2026-03-04T08:00:00Z', { category: 'rule' }),
+        written(s2EarlierRule, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'rule' }),
+      ],
+      links: [
+        link('evidence', missingExcluded, { vault: VAULT, note: s1Rule.note }),
+        link('relation', missingExcluded, { vault: VAULT, note: s1Rule.note }, 'mentions'),
+      ],
+    });
+    const inputExcluded: ValueInput = {
+      ...baseExcluded,
+      writes:
+        baseExcluded.writes.state === 'read'
+          ? {
+              ...baseExcluded.writes,
+              records: [...baseExcluded.writes.records, excludedWrite.write],
+            }
+          : baseExcluded.writes,
+    };
+    expect(reusedOf(inputExcluded).state).toBe('complete');
+    expect(breakdownOf(inputExcluded).unresolved).toEqual([]);
+
+    // Case 2: S1 wrote yesterday, S2 wrote missing S2.2 and then S2.3 in the same second ->
+    // S2.3 is after S2.2 by write sequence, so the reason is `missing-line` (not `time-unknown`).
+    const s1Yesterday = at(s2LaterRule.note, 'e11111111112');
+    const baseSeq = inputOf({
+      lines: [
+        written(s1Yesterday, `${S1}.1`, '2026-03-03T10:00:00Z', { category: 'rule' }),
+        written(s2LaterRule, `${S2}.3`, '2026-03-04T10:00:00Z', { category: 'rule' }),
+      ],
+      links: [
+        link('evidence', missingLaterSameSec, { vault: VAULT, note: s2LaterRule.note }),
+        link('relation', missingLaterSameSec, { vault: VAULT, note: s2LaterRule.note }, 'mentions'),
+      ],
+    });
+    const inputSeq: ValueInput = {
+      ...baseSeq,
+      writes:
+        baseSeq.writes.state === 'read'
+          ? { ...baseSeq.writes, records: [...baseSeq.writes.records, seqWrite.write] }
+          : baseSeq.writes,
+    };
+    expect(breakdownOf(inputSeq).citations).toBe(0);
+    expect(breakdownOf(inputSeq).unresolved.map((g) => [g.place, g.unresolvedReasons])).toEqual([
+      [missingLaterSameSec, ['missing-line']],
+    ]);
   });
 
   it('ignores same-session, future, unserved, and unreadable-vault citations', () => {

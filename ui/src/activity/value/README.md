@@ -10,13 +10,14 @@
    cross-session citation links from **Distinct downstream decisions** (lines with exact
    category `decision`), **Non-decision lines** (any other non-empty category such as
    `fact`, `endorsed`, `contradiction` or `supersedes`) and **Unclassified destinations**
-   (confirmed cross-session citations whose destination line has no category, was
-   shortened by the server or was not read despite confirmed write metadata). Candidate
-   records whose cross-session eligibility cannot be settled (such as a link with no
-   observation `line_id`, uncertain ordering or missing write metadata) stay under **Not
-   settled by the records** and are never added to confirmed counts. Each grouped item is
-   keyed by its visible observation identity (`vault`, `note`, `line_id`), not by its
-   wording.
+   (confirmed cross-session citations from a read destination line whose category is empty
+   or whose observation was shortened by the server while retaining coherent session and
+   timing). Candidate records whose cross-session eligibility or destination observation
+   cannot be verified (such as a link with no observation `line_id`, an unread destination
+   line, missing session identity, uncertain ordering or a cut/missing source line) stay
+   under **Not settled by the records** (grouped once per destination identity) and are
+   never added to confirmed counts. Each grouped item is keyed by its visible observation
+   identity (`vault`, `note`, `line_id`), not by its wording.
 3. Open **Show the records** on either card for the source-note view, or **Show
    downstream breakdown** on **Reused across sessions** for the grouped destination view.
    Tab to a note or line and press Enter to inspect it. Recall shows calls and notes.
@@ -137,13 +138,15 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   Corrections written with category `supersedes` and other categories are kept under
   **Non-decision lines** rather than merged into or counted as extra decisions, and a
   recorded decision line never proves that the decision was executed.
-- In the Activity write-log snapshot, `Unclassified destinations` can display verified
+- In the Activity write-log snapshot, **Unclassified destinations** can display verified
   lines with an empty category or a line shortened by the server (`cut: true`). A failed
   or whole-note truncated `read` drops unverified lines to preserve write-id and access
-  checks and marks the card **Incomplete** instead; note-level links without a `line_id`
-  do not enter the write-log snapshot (which queries per selected line), whereas direct
-  callers of `measureValue(input)` see both `missing-line` and `missing-identity` records
-  explicitly under **Unclassified destinations** or **Not settled by the records**.
+  checks and marks the card **Incomplete** when other lines verified, or **Unavailable**
+  (**Not known**) if every selected line failed `links` or verification. Note-level links
+  without a `line_id` do not enter the write-log snapshot (which queries per selected
+  line), whereas direct callers of `measureValue(input)` see both unread destinations
+  (`missing-line`) and note-level links (`missing-identity`) under **Not settled by the
+  records**.
 - Identical observation lines within the same note share a computed `line_id` under the
   contract, so they share one observation identity; identical wording in different notes
   or with different `line_id`s stays distinct.

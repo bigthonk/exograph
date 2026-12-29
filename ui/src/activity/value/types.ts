@@ -216,11 +216,16 @@ export interface Item {
 }
 
 /** Why a confirmed cross-session citation's destination could not be classified. */
-export type UnclassifiedReason = 'missing-line' | 'missing-category' | 'cut-destination';
+export type UnclassifiedReason = 'missing-category' | 'cut-destination';
 
 /** Why a candidate citation could not be confirmed as a cross-session citation in this window. */
 export type UnresolvedReason =
-  'missing-identity' | 'missing-line' | 'cut-destination' | 'line-missing' | 'time-unknown';
+  | 'missing-identity'
+  | 'missing-line'
+  | 'cut-destination'
+  | 'line-missing'
+  | 'time-unknown'
+  | 'session-unknown';
 
 /** One underlying cross-session citation link from a downstream observation. */
 export interface DownstreamCitation {
@@ -234,6 +239,8 @@ export interface DownstreamCitation {
   write_id?: string;
   /** Exact RFC 3339 write time or stamp day of the cited source line, when known. */
   t?: string;
+  /** Set on citations inside `unresolved` groups to explain why this citation is not settled. */
+  unresolvedReason?: UnresolvedReason;
 }
 
 /** One distinct downstream observation (or unclassified/unresolved destination) with its citations. */
@@ -246,8 +253,8 @@ export interface DownstreamGroup {
   category?: string;
   /** Set only for unclassified destinations with confirmed cross-session citations. */
   unclassifiedReason?: UnclassifiedReason;
-  /** Set only for unresolved candidates whose citation eligibility could not be confirmed. */
-  unresolvedReason?: UnresolvedReason;
+  /** Set only for unresolved destinations: distinct reasons across its unresolved citations. */
+  unresolvedReasons?: readonly UnresolvedReason[];
   /** True when the downstream observation has a visible replacement. */
   replaced?: boolean;
   write_id?: string;

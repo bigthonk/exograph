@@ -16,6 +16,7 @@ import {
   noteKey,
   placeKey,
   precedes,
+  precedesWrite,
   reads,
   timeOf,
   type Answer,
@@ -89,7 +90,17 @@ class Tally {
       Item[],
     ];
     const undecided = [...open, ...aside];
-    const all: Reason[] = undecided.length > 0 ? [...reasons, { kind: 'undecided' }] : [...reasons];
+    const seenReasons = new Set<string>();
+    const all: Reason[] = [];
+    for (const reason of undecided.length > 0
+      ? [...reasons, { kind: 'undecided' as const }]
+      : reasons) {
+      const key = JSON.stringify(reason);
+      if (!seenReasons.has(key)) {
+        seenReasons.add(key);
+        all.push(reason);
+      }
+    }
     return {
       id,
       state: all.length > 0 ? 'partial' : 'complete',
@@ -213,12 +224,29 @@ function reused(ctx: Context): Value {
       const others = written.filter((l) => l.session !== session);
       const earlier = anyOf(others.map((l) => precedes(l, line)));
       const targets = named.filter(({ to }) => noteKey(to) === key);
+      const sameSessionOnNote = lines
+        .writesOf(place)
+        .filter((w) => w.session === session && w.write_id !== line.obs.write_id);
+      const ownsNote = sameSessionOnNote.some(
+        (w) =>
+          precedesWrite(w, {
+            session: line.session,
+            write_id: line.obs.write_id,
+            when: line.when,
+          }) !== 'no',
+      );
+      const wholeCut =
+        targets.some(({ to }) => to.line_id === undefined) &&
+        !ownsNote &&
+        others.some((l) => Boolean(l.obs.cut || l.obs.loc.cut));
       // It names a line that was not read or was shortened, so whose line it is stays open.
-      const unread = targets.some(({ to }) => {
-        if (to.line_id === undefined) return false;
-        const target = lines.get(to);
-        return !target || Boolean(target.obs.cut || target.obs.loc.cut);
-      });
+      const unread =
+        wholeCut ||
+        targets.some(({ to }) => {
+          if (to.line_id === undefined) return false;
+          const target = lines.get(to);
+          return !target || Boolean(target.obs.cut || target.obs.loc.cut);
+        });
       if (earlier === 'no' && !unread) continue;
       const pointed = targets.flatMap(({ to }) => {
         const target = to.line_id === undefined ? undefined : lines.get(to);
@@ -233,8 +261,7 @@ function reused(ctx: Context): Value {
       // A link to the whole note is a use of the other session's work only when this
       // session had not written to the note itself.
       const whole =
-        targets.some(({ to }) => to.line_id === undefined) &&
-        !written.some((l) => l.session === session && precedes(l, line) !== 'no')
+        targets.some(({ to }) => to.line_id === undefined) && !ownsNote
           ? others.filter((l) => !l.obs.cut && !l.obs.loc.cut)
           : [];
       const sources = [...pointed, ...whole];
@@ -262,20 +289,18 @@ function reused(ctx: Context): Value {
   }
   const breakdown = buildDownstreamBreakdown(input, window, can, lines, edges);
   const extraReasons: Reason[] = [...reasons];
+  const unresolvedReasons = breakdown.unresolved.flatMap((g) => g.unresolvedReasons ?? []);
   if (
     breakdown.unclassified.length > 0 ||
-    breakdown.unresolved.some(
-      (g) =>
-        g.unresolvedReason === 'missing-identity' ||
-        g.unresolvedReason === 'missing-line' ||
-        g.unresolvedReason === 'cut-destination',
+    unresolvedReasons.some(
+      (r) => r === 'missing-identity' || r === 'missing-line' || r === 'cut-destination',
     )
   ) {
     extraReasons.push({ kind: 'unclassified' });
   }
   if (
-    breakdown.unresolved.some(
-      (g) => g.unresolvedReason === 'time-unknown' || g.unresolvedReason === 'line-missing',
+    unresolvedReasons.some(
+      (r) => r === 'time-unknown' || r === 'line-missing' || r === 'session-unknown',
     )
   ) {
     extraReasons.push({ kind: 'undecided' });

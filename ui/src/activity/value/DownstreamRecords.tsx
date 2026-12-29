@@ -58,8 +58,10 @@ function Groups({
                 {UNCLASSIFIED_REASONS[group.unclassifiedReason]}
               </p>
             ) : null}
-            {group.unresolvedReason ? (
-              <p className="text-sm text-fg-muted">{UNRESOLVED_REASONS[group.unresolvedReason]}</p>
+            {group.unresolvedReasons && group.unresolvedReasons.length > 0 ? (
+              <p className="text-sm text-fg-muted">
+                {group.unresolvedReasons.map((reason) => UNRESOLVED_REASONS[reason]).join(' ')}
+              </p>
             ) : null}
             <Parted
               items={group.citations}
@@ -94,6 +96,9 @@ function Groups({
                       , <time dateTime={citation.t}>{timeText(citation.t)}</time>
                     </>
                   )}
+                  {citation.unresolvedReason && (group.unresolvedReasons?.length ?? 0) > 1 ? (
+                    <> — {UNRESOLVED_REASONS[citation.unresolvedReason]}</>
+                  ) : null}
                 </>
               )}
             </Parted>
