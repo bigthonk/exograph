@@ -85,11 +85,19 @@ export interface Evidence extends LineRef {
   role: string;
 }
 
+/** Where the disagreement stands at this cutoff, separate from the original settlement. */
+export interface ConflictStatus {
+  state: 'settled' | 'open' | 'unknown';
+  asOf: string;
+  evidence: Evidence[];
+}
+
 /** One dated thing that happened to this memory. Plain data: it can be kept or compared. */
 export interface Milestone {
   /** `handoff`, `connection`, `conflict`, `years:<n>` or `size:<n>`. Holds no date. */
   id: string;
   kind: Kind;
+  current?: ConflictStatus;
   /** Years or notes; 0 for a first. */
   level: number;
   /** `YYYY-MM-DD`: the day of a stamp, or the UTC day of an instant. */

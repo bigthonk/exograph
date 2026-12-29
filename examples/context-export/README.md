@@ -6,8 +6,9 @@ one decision in it, that you paste or attach there. You see the exact text first
 what the next tool will and will not be able to see, and nothing is written until you say
 so.
 
-**This is a local prototype.** It writes one file on your machine and sends nothing
-anywhere. Whether Exograph should offer exports at all, and to whom, is not decided:
+**This is a local prototype.** It writes one Markdown file by default, optionally a
+revision manifest too, and sends nothing anywhere. Whether Exograph should offer exports
+at all, and to whom, is not decided:
 see [Before this is offered to anyone](#before-this-is-offered-to-anyone).
 
 Try it on recorded responses. It needs Python 3.9 or later and nothing else:
@@ -35,7 +36,8 @@ about another day, and `--budget` sets the most bytes the copy may be. The binar
 
 ## What the next client will see
 
-Only the file. The preview lists what is in it, from the copy itself:
+The Markdown file and, if you share it, the optional revision manifest described
+below. The preview lists what is in the Markdown copy.
 
 | In the copy | Not in the copy |
 |---|---|
@@ -64,6 +66,285 @@ The preview says this before every write, and each copy says it in its second pa
 `access_change.py` plays this on a real server: Jonas copies the note, is taken out of
 the team, and the action is corrected. The server then answers him as if the note did
 not exist and gives Mira the new action; his file still says what it said.
+
+## Recheck a copy when someone brings back an answer
+
+Add `--manifest` when making the copy. Review both files, keep **Digest of the pair**
+separately and type `export`. Give the recipient the Markdown and its
+`.revisions.json` file. When they return, check those two files against the original
+digest, using your own root, identity and note. For this example, set `ROOT` to a
+disposable copy of the fixture directory. Export starts a server that can write
+an index and event log there. Run the first command from the repository root,
+then set `APPROVED` to the saved value including `sha256:` before the second.
+
+```sh
+python3 examples/context-export/context_export.py --root "$ROOT" --as person:mira \
+  Tern --manifest --out context.md
+python3 -B examples/context-export/compare.py --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED"
+```
+
+To try this offline, replace `--root "$ROOT" --as person:...` in both commands
+with `--replay --on 2026-12-01`. The fixed recording gives seven unchanged lines.
+For a live check, use a trusted portable Exograph binary on PATH or give `--binary`.
+`--vault` disambiguates a title. `--on` defaults to today, even for an old copy.
+
+The report gives the **original** line numbers in copy order. For each answer, check
+the lines it relied on.
+
+| Result | What the check established |
+|---|---|
+| `unchanged` | The same observation words still hold under the same export kind, even if they moved. A dispute or a guess stays one. |
+| `replaced` | A stated correction in this note has taken effect. Reopen the note to review it. |
+| `withdrawn` | The line reached its own end date, or a complete read of a different revision of the same note has no observation with these words. A hand edit can remove the observation too. |
+| `unverifiable` | The check cannot tell. Examples include a missing or inaccessible note, a different vault, a partial read, duplicate matches, a changed kind or an unconfirmed replacement. |
+
+An unconfirmed replacement stays unverifiable even if it was already there at
+export. A month or year in an end date means its first day. When a correction
+is in another note, the check cannot use that end date to infer when the
+correction starts. Even a freshly copied line can then be unverifiable.
+
+Exit status is 0 when all lines are unchanged, 1 for changes and 2 if anything is
+unverifiable. A damaged or mismatched pair gives `Packet unverifiable` before any
+lookup. Treat that as a reason to get a fresh copy. The digest checks the manifest,
+which in turn checks the exact Markdown bytes. It is **not a signature**. Never take
+the approval digest from the returned packet. For scripted export with `--manifest`,
+pass the pair digest to `--approve`. A plain copy approval covers only the Markdown.
+
+The manifest contains a version, hashes of the copy and vault/path pair, the note
+checksum and each included item's original number, fixed kind label and full SHA-256
+of the words. Keep it private too. Hashes let a holder test guesses. It has its own
+0600 file outside the Markdown byte budget. Use a private output directory. A crash
+between the two writes can leave the manifest alone.
+
+Comparison uses only `exograph call ... read` on the note you select and its pages.
+A read that times out after 30 seconds makes the items unverifiable.
+It starts no server, sync or event log. It never opens a path or URL from either
+file. Choose the original root yourself and bring it up to date first. Another root
+can have the same vault and path, and checksums alone cannot tell which revision
+is newer. The check covers copied observations only. It does not verify cited
+documents, code, author records, new decisions elsewhere or the recipient's answer.
+An unchanged report cannot establish that the answer is complete. The original
+access and redistribution warnings still apply.
+
+## Check what a recipient can use
+
+Start with the same `--manifest` preview and approval above. Give the recipient
+the approved pair only if they may see **everything already in it**, including
+any source names in the Markdown. Give them the saved pair digest separately
+through a trusted channel. The report cannot redact a copy they already have.
+
+As the recipient, choose your own up-to-date root, identity and note. Run the
+first command to preview the report. To ask about one item, set `ITEM` to its
+ID and run the second. Repeat `--refresh` for more IDs.
+
+```sh
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED"
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --refresh "$ITEM" --out request.txt
+```
+
+Each row gives an opaque ID and a result in **copy order**. With the Tern
+recording (`--replay --on 2026-12-01` in place of the root and caller), the
+first and sixth references verify. The other five need confirmation.
+
+| Result | What to do |
+|---|---|
+| `verified` | The original words and kind hold. Sources and pointers resolve and code has no reported drift. An explicit owner decision can stand on its own. Check the substance yourself. |
+| `outdated` | Reopen the decision. It was replaced, expired or disappeared from a complete new revision, or the referenced code changed or went away. |
+| `withheld` | The scoped read found no note, or a source did not resolve. This says nothing about whether it exists or why it was unavailable. |
+| `missing_confirmation` | Ask for confirmation. This includes open questions, disputes, guesses, missing evidence, unresolved code, ambiguous matches, a different note or a failed or incomplete read. |
+
+Only the approved items get IDs. The check uses the current note's detailed
+reference metadata. It never follows a link, checks a source's text or verifies
+the truth of a statement. A source can change while its name still resolves.
+While an open question, dispute, guess or other unresolved kind still holds
+as such, it stays `missing_confirmation` even if its sources or code change.
+For an agent acting for a person, supply both `--as agent:...` and `--for person:...`.
+Repeat `--for` for each intervening agent in chain order.
+The local binary trusts the caller you supply. Replay only illustrates the
+recorded scope.
+
+Both commands preview only. Adding `--out` asks you to type `export` after
+seeing the exact rows. This writes a new owner-only file and sends nothing.
+A request contains only `refresh` and the selected IDs. The check runs again
+and rejects verified, unknown or repeated IDs. Share just the request with
+the sender. They can run the first command as themselves with the same pair
+and match IDs by position to the original copy, even if their results differ.
+An ID grants no access. Review any reply as a new export, including related
+lines that `--decision` may bring in. Never send an expanded copy automatically.
+
+Report exit codes are 0 if all verify, 1 for outdated items and 2 for any
+withheld or missing confirmation. A request succeeds with 0. Cancellation
+returns 1 and a bad packet, invalid selection or write failure returns 2.
+An exported report can therefore exist with exit status 1 or 2.
+
+## Return a request for one exchange
+
+For a return the sender can check, start with the approved pair above. The
+sender makes a **new invitation per recipient and packet** in a private
+directory. Keep the original and give a copy to the intended recipient
+through a confidential, authenticated channel. Keep the trusted pair digest
+separately as before.
+
+```sh
+python3 -B examples/context-export/exchange.py --approved "$APPROVED" --out invite
+```
+
+As the recipient, run the `--recipient` report above. Pick an ID that needs
+confirmation. The following command repeats the scoped check before showing
+the return. Repeat `--refresh` to include several IDs in this one request.
+Use `--retain` to keep a private receipt for the [repair check](#check-a-repair-as-the-original-recipient)
+below. Omit both `--retain` and `--out` for a dry run. Type `export` to write,
+keep the original request and give the sender **only a copy of request.txt**.
+The request contains the selected IDs in copy order
+and one opaque authentication tag. The sender can infer which items you
+asked about. They get no results, reasons, paths, identities or new text.
+
+```sh
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --exchange invite --refresh "$ITEM" --retain --out request.txt
+```
+
+Back in the issuing home, choose your own current root and caller. Use
+**your retained invitation** for this recipient, never one from a return.
+
+```sh
+python3 -B examples/context-export/compare.py --root "$ROOT" --as person:mira \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --exchange invite --resolve request.txt
+```
+
+The sender sees the original line number and comparison for each requested
+ID, plus a **private local preview** per claim where possible. Each preview
+contains the Markdown and manifest for just the current line or its single
+direct stated correction. If the line disappeared, the match is ambiguous,
+the default budget is too small or `--decision` would include another item,
+review the note yourself. Exit 2 means at least one preview was unavailable
+or the command failed. Exit 0 means all previews were made. Neither establishes
+that evidence is available to the recipient. A missing read tells you nothing
+about why it failed or whether the claim is false.
+
+Nothing sends or writes a reply. A preview can include new words, names and
+source locations. Check redistribution rights again. To make a new pair,
+set `LINE` and `NEW` from **one** preview's `--decision` and digest, and use
+the same caller and date. Another change or a different copy day will fail
+approval. The exporter supports only one `--for`, so skip this step for
+longer chains. Never shorten a chain to make a copy.
+
+```sh
+python3 -B examples/context-export/context_export.py --root "$ROOT" --as person:mira \
+  Tern --decision "$LINE" --manifest --approve "$NEW" --out revised.md
+```
+
+Share separately only if permitted. The recipient must run `--recipient`
+again on the revised pair with the new trusted digest and current access.
+No check follows a source to compare its contents.
+
+To try a correction offline, make the original Tern pair with
+`--replay --on 2026-11-11 --decision af4ef2ae67c7 --manifest` and save
+its digest. Make the invitation as above. In both recipient commands,
+the sender's `--resolve` and the revised export, replace `--root "$ROOT"
+--as person:...` with `--replay --on 2026-12-01`. The load test now shows
+as outdated. Request its ID to preview the rehearsal that replaced it.
+
+The invitation holds a random secret and the pair digest. HMAC-SHA256 binds
+the exact request to both. Anyone with the invitation and packet can request
+any original item. The tag cannot prove who ran the check or what they saw,
+and grants no vault access. A plain `--refresh` list cannot be resolved this
+way. The sender keeps one empty pending file per invitation under
+`~/.context-export/`. A valid return consumes it before reading, even if the
+read fails. A replay, different exchange, changed pair or forged entry fails
+before lookup. Keep this directory private and local. On POSIX the tools
+require it to belong to you with no group or other access. Restoring or cloning
+pending state can enable reuse. Discard retired invitations. Clear the directory
+only when all invitations have been retired and no receipts are needed.
+
+## Check a repair as the original recipient
+
+The sender needs to use the original exporting identity and caller chain.
+For each separately approved pair they may share, have them include the
+`Reply tag` from that same preview. Obtain the new digest separately through
+the trusted channel. Review the new copy independently. Set `NEW` to its
+trusted digest and `TAG` to the complete tag, including the ID and dot.
+
+From the requesting home, use the same root and caller chain. Repeat the
+exact note argument and vault selection, even if a title and path would
+open the same note. Give `--copy`, `--manifest` and `--approved` the **original**
+pair and digest. Put each revised pair, its digest and its tag after `--reply`.
+Use your own retained request. Supply at least one `--reply`. Repeat it for
+more requested items. Any other requested IDs stay unknown.
+The live command checks today by default. For the offline Tern example
+replace `--root "$ROOT" --as person:jonas` with `--replay --on 2026-12-01`.
+
+```sh
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --recheck request.txt --reply revised.md revised.md.revisions.json "$NEW" "$TAG"
+```
+
+This writes and sends nothing. The command checks the pairs twice, each time
+reading your chosen note in full under your original scope. Each pass checks
+the note revision across pages and verifies its checksum against the text.
+If the revision changes between pages on the first pass, the command discards
+that read and starts it over once. A failed restart or incomplete final pass
+leaves every checked ID unknown.
+
+Each pass keeps an in-memory result and up to two evidence digests per
+relevant position, for the original and reply. It compares the exact approved
+claims, source and pointer metadata, code anchors and compared heads when
+available, and visible replacements. Both passes must confirm the same support.
+An unrelated edit between complete passes can change the note checksum
+without invalidating a claim.
+
+For a multi-page final pass the command also keeps each page's read arguments,
+location and text digest in memory, up to the existing 2,000-page limit.
+After reaching the end it reopens each page supporting a positive result once
+under the same scope. A changed observation leaves the affected positions
+unknown. An inaccessible page or a changed note revision at this stage
+leaves all checked positions unknown, even for an unrelated edit.
+The output uses the original IDs in copy order. It includes every requested ID
+and any previously verified item that no longer verifies.
+
+| Result | Meaning |
+|---|---|
+| `addressed` | The same claim or its unique direct stated correction verifies now. A correction must retain the original source targets and positions and code anchors. The original line's own pointers must still resolve. |
+| `still_unknown` | Confirmation is missing. Examples include a missing reply, a local note without the correction, a dropped or substituted citation, ambiguous lineage, a change of supporting revision between checks, a failed read or loss of note access. |
+| `newly_changed` | A reply line is present but already outdated, or a previously verified item has changed or lost confirmation, including a source that no longer resolves. This describes the check, without diagnosing access or asserting the claim is false. |
+
+Exit 0 means all reported items are addressed. Exit 1 signals changes with
+no unknowns. A rejected input or any unknown gives 2, even alongside changes.
+A different exchange or sender, a damaged pair,
+a duplicate reply or a reply for an unrelated claim in the same note gives
+`Packet unverifiable`. No result grants acceptance.
+Check different supporting material manually. The check cannot establish
+what a source says, whether a rewrite means the same thing or which revision
+is newer. In the offline example, the rehearsal verifies by itself but leaves
+the load test's source out, so the repair stays `still_unknown`.
+
+For example, a second stated correction replacing the reply during the first
+pass can leave that ID `newly_changed` while a separate repair stays
+`addressed`. Run the same command again once changes settle. It needs no
+invitation and makes no new request. A new exchange requires a fresh invitation.
+The reads are separate calls. A change after the final read of a reference
+can still escape detection. The check never follows links. A source whose
+contents change while its name still resolves has no visible content revision
+in this note's metadata.
+
+`--retain` creates a private `received-*` file under `~/.context-export/`.
+It records which positions were requested or verified and a key derived
+from the invitation and exact request for checking replies. The filename
+binds the request, original digest and local scope. The reply tag binds the
+requested ID and new digest to this exchange. Neither side needs the invitation
+again. Keep receipts private and delete them when finished. Anyone with the
+receipt, or with the invitation and the exact request, can generate reply
+tags. The sender label comes from the approved Markdown and the local
+binary trusts the supplied identity. Use an
+authenticated channel even with matching tags. For old requests without a
+receipt, use the standalone recipient check or start a new exchange.
 
 ## What is copied
 
@@ -129,6 +410,9 @@ A budget never changes what a line is. A decision with an objection is `Disputed
 when the objection itself did not fit.
 
 ## Confirming and cancelling
+
+With `--manifest`, the preview shows both files and `--approve` takes the digest
+of the pair. The table below describes the default Markdown export.
 
 | You run | It does |
 |---|---|
@@ -202,7 +486,27 @@ real server answered, and `sample/tern.md` the copy made from it.
 python3 examples/context-export/test_context_export.py                                 # offline
 python3 examples/context-export/record.py --binary target/release/exograph --check     # a real server
 python3 examples/context-export/access_change.py --binary target/release/exograph      # access and corrections
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+EXOGRAPH=rattle/rust/target/debug/exograph python3 -B examples/context-export/test_compare.py
 ```
+
+Without `EXOGRAPH` the comparison tests skip the live round trip. With it, two
+temporary client homes exchange copies from two vaults. The test corrects an action,
+removes a question and team access, and checks the output, file bytes and modification
+times before and after each comparison. Offline cases also alter a reference and the
+Markdown itself. The recipient test also changes a decision, removes a question
+and a cited source, and compares the same IDs after access is revoked and the
+note is deleted. It checks the entire report against the allowed output format.
+The repair test takes access away between checks, removes a source, exchanges
+one request, changes the decision and approves a new pair separately.
+It checks the new pair before and after restoring access. The recipient also
+rechecks a repair after restoring a source, adding a competing correction and
+losing a separate reference, and rejects another sender. On a two-page note
+the test removes a source during either walk, appends another correction or
+unrelated prose, and revokes access during the final checks. Offline checks
+replay source loss and a revision change between pages and change the code
+head between passes while both report no drift. Offline tests also try
+forgeries, a second invitation, a different packet and repeated returns.
 
 The tests find what a copy must hold in the fixture's files, by counting lines and
 hashing them, and read every copy back through `reader.py`, which shares no code with
