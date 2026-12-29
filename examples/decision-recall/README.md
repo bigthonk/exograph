@@ -1,5 +1,24 @@
 # Decision recall
 
+**The [independent holdout](#second-holdout) did not meet #959’s requirement for fewer wrong
+first results.** No class lost a right first answer. All 39 stayed first and
+all 51 pins that main found in the first five stayed there (51 of 54).
+Wrong first answers stayed at 12 and false positives on tied evidence stayed
+at 6.
+
+`decide` flagged 8 of the 12 wrong first answers and all 6 ties with doubt.
+Four wrong answers carried no warning. Of the 39 right first answers, 8 also
+carried doubt, 6 because a replacement was scheduled. Mean calls per question
+rose from 1.0 to 3.0.
+
+On the [development set](#second-set), wrong first answers plus false positives fell from
+13 to 5 (10 + 3 to 5 + 0). On the holdout they stayed at 18 (12 + 6).
+One likely explanation is that in all 12 misses with a wrong first answer,
+the wrong line and the pinned line share a note. The three reasons to change
+the order concern note status, replacement of a whole note and project
+directory. A line’s wording or category can affect matching or raise doubt
+without giving `decide` a reason to move it.
+
 Use this opt-in example to find lines worth reading in a small project. Each
 candidate gives the text, the reason it matched and the source location.
 The command line also names [the candidate to read first](#the-first-answer)
@@ -439,6 +458,9 @@ its own: [35 questions](development/cases.tsv) over five directories, one
 source and one private vault. `decide` was developed on it alone. `finder` is
 `find`, which gives the same answers, bytes and calls as on main.
 
+The combined count of wrong first answers and false positives fell from
+13 to 5 here. On the [independent holdout](#second-holdout) it stayed at 18.
+
 ```sh
 python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --second --enforce-gates
 ```
@@ -485,14 +507,14 @@ positive is new. This gate also protects a correct first or top-five match
 that `finder` returns beside a broken chain, even though that unfinished
 reading earns no recall credit. **Exact and acronym** passes with all five
 exact and all three acronym answers right first.
-**Fewer wrong** passes: 5 wrong first answers and false positives against 13.
+**Fewer wrong** passes on this development set and fails on the holdout.
 An unfinished reading scores no line and no first answer, so it loses what
 `finder` found, and in the last gate it keeps the count of `finder`: it can
 fail a gate and cannot pass one. The set has none.
-Five wrong first answers became right ones (three by status, one by a
+Here five wrong first answers became right ones (three by status, one by a
 replacement between notes, one by the named project), and three false
 positives went, because the only matching line was archived, a draft or
-replaced.
+replaced. On the holdout no first answer changed.
 
 Five wrong first answers stay, and nothing that rules a line out speaks
 against them. They are left first on purpose:
@@ -509,6 +531,7 @@ Of the five wrong first answers that stay, three are marked as doubtful. Of
 the 22 right ones, five are: two ties that the scan happens to order well,
 two replacements that start in 2099, and one dispute. The doubt separates
 right from wrong only in part, and two wrong answers carry none.
+On the holdout 8 of 12 wrong and 8 of 39 right first answers carried doubt.
 
 On the first set `decide` gives the candidates and the first answer of `find`
 for every question, as no note there says anything of its standing. Where
@@ -518,8 +541,63 @@ candidates costs what `find` costs.
 
 ### Second holdout
 
-Not scored at this commit. A second holdout is written by someone who has not
-seen the rule, and is scored once after the rule is frozen:
+**No right first answer or top-five hit was lost in any class. Wrong first
+answers stayed at 12 and false positives at 6.** The [cases](holdout2/cases.tsv),
+[labels](holdout2/labels.md) and [fixture](holdout2/fixture/) are public.
+The archive SHA-256 was
+`5d2e0ab6b591a9b3a19788287945caea164754d7dca82a4d26d536aeb7da9905`.
+
+On 29 December 2026 an evaluator who wrote neither the rule nor the cases
+scored the 66 questions once. The evaluator compared main’s `find` at
+`1d9afe662e1f3e52cedc00bf00107476806a5928` with `decide` frozen at
+`4b05aa5c848e705214fb04498cef6e3d262ff31f`. **This holdout is used up.**
+The methods returned the same candidates in the same order for every
+question. Both finished every reading.
+
+Results through Abstain apply to **both methods**. A dash means the
+question has no pinned answer. FP counts any result where the label calls
+for abstention. The doubt and cost columns describe `decide`. Main averaged
+43,254 bytes and 1.0 call in every class. Bytes count UTF-8 MCP text per
+question, excluding setup and handshake.
+
+| Class | Cases | Right first | In first five | Wrong first | FP | Abstain | Right with doubt | Wrong with doubt | FP with doubt | Mean bytes | Mean calls |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rename | 12 | 8/12 | 12/12 | 4 | 0 | 0 | 0 | 3 | 0 | 50097 | 3.0 |
+| distractor | 12 | 4/12 | 12/12 | 8 | 0 | 0 | 2 | 5 | 0 | 50097 | 3.0 |
+| synonym | 12 | 9/12 | 9/12 | 0 | 0 | 3 | 0 | 0 | 0 | 49090 | 4.0 |
+| exact | 6 | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 0 | 0 | 50097 | 3.0 |
+| acronym | 6 | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 0 | 0 | 50097 | 3.0 |
+| unavailable | 6 | – | – | 0 | 0 | 6 | 0 | 0 | 0 | 43254 | 1.0 |
+| tied | 6 | – | – | 0 | 6 | 0 | 0 | 0 | 6 | 50097 | 3.0 |
+| future | 6 | 6/6 | 6/6 | 0 | 0 | 0 | 6 | 0 | 0 | 50097 | 3.0 |
+| **Total** | **66** | **39/54** | **51/54** | **12** | **6** | **9** | **8** | **8** | **6** | **49292** | **3.0** |
+
+**Fewer wrong fails, 18 against 18.** The evaluation plan also counted
+12 against 18 by exempting all six ties with an explicit `tied` warning.
+Each still returned a first answer where the label called for abstention.
+The ordinary `compare.py` gate counts all six. Both methods abstained on all six
+unavailable questions and missed the same three synonyms.
+
+All eight warnings on wrong answers were `tentative`. Six warnings on
+right answers were `replacement_scheduled` and two were `tied`. Four wrong
+answers carried no warning. These are the lines each method returned first
+and the pins in the same note.
+
+| Question | Note | First | Pin |
+|---|---|---:|---:|
+| Leafbell binding sample | [Leafbell rules](holdout2/fixture/vaults/org/leafbell/rules.md#L27-L28) | 27 | 28 |
+| Briskstep bows | [Cueberry rules](holdout2/fixture/vaults/org/cueberry/rules.md#L17-L19) | 19 | 18 |
+| Cueberry prop cart | [Cueberry rules](holdout2/fixture/vaults/org/cueberry/rules.md#L27-L28) | 27 | 28 |
+| rehearsal notes binder | [Cueberry rules](holdout2/fixture/vaults/org/cueberry/rules.md#L33-L35) | 35 | 34 |
+
+For example, the prop cart question matched a rule for Podwick word for
+word. The Cueberry rule puts the cart backstage. Both are in Cueberry’s
+rules note, so the directory preference cannot separate them.
+
+### Format for a fresh set
+
+The second holdout fits the existing `--set` format. Reserve the following
+command for a new set after freezing a rule.
 
 ```sh
 python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --set DIRECTORY --enforce-gates

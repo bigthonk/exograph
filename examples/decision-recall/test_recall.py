@@ -1980,6 +1980,15 @@ class Gates(unittest.TestCase):
         self.assertIn("Nothing lost gate PASS", printed)
         self.assertIn("Fewer wrong gate (0 wrong first or false positive, finder 0) FAIL", printed)
         self.assertEqual(run()[0], 0)
+        # A warning changes neither a wrong first answer nor a false positive on a tie.
+        # Use synthetic rows here, never another run of the independent holdout.
+        fp = (False, False, False, True, False, 1, 1, 1.0, False, False, False)
+        unchanged = {("tied", method): [fp] for method in compare.METHODS}
+        unchanged["rename", "finder"] = [bad]
+        unchanged["rename", "decide"] = [bad[:-1] + (True,)]
+        code, printed, _ = run("--enforce-gates", "--set", "d", changed=unchanged)
+        self.assertEqual(code, 1)
+        self.assertIn("Fewer wrong gate (2 wrong first or false positive, finder 2) FAIL", printed)
         fewer = {("rename", "finder"): [bad]}
         code, printed, args = run("--enforce-gates", "--second", changed=fewer)
         self.assertEqual((code, args), (0, ("x", False, False, compare.SECOND, None)))
