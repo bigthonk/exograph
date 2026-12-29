@@ -29,6 +29,14 @@ NOTES = (HERE / "README.md").read_text(encoding="utf-8")
 BINARY = Path(os.environ.get("EXOGRAPH") or REPO / "rattle/rust/target/debug/exograph").resolve()
 FOLDERS = ("examples/action-check", "examples/hosted-smoke")
 STOP = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
+# Written out here, not taken from the smoke: what it must do, name and refuse.
+STEPS = ("service", "empty", "discover", "capture", "proceed", "review", "unavailable", "absent", "guide",
+         "cleanup")
+BLOCKS = ["call", "config", "found", "handoff", "line", "proceed", "read", "review", "search", "source",
+          "source-loc", "status", "tools", "unavailable"]
+URL = "https://memory.example.org/mcp"
+CHECKOUT = "/path/to/exograph-checkout"
+CUT = ("partial", "unindexed", "cut", "more", "truncated", "next", "cursor")
 
 
 def fences(text, language):
@@ -64,6 +72,11 @@ class Runs(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             env=dict(os.environ, HOME=self.temporary, TMPDIR=self.temporary))
         self.addCleanup(self.end, command)
+        # No run may outlive this, whatever it waits for: a test then fails instead of hanging.
+        watchdog = threading.Timer(240, command.kill)
+        watchdog.daemon = True
+        watchdog.start()
+        self.addCleanup(watchdog.cancel)
         return command
 
     def end(self, command):
@@ -94,7 +107,7 @@ class Runs(unittest.TestCase):
         self.assertNotRegex(self.output, r"exg_[0-9a-f]")
         verdict = json.loads(out)
         self.assertEqual(command.returncode, verdict["exit_code"], self.output)
-        self.assertEqual(verdict["schema"], smoke.SCHEMA)
+        self.assertEqual(verdict["schema"], "exograph-fresh-client-smoke/1")
         self.nothing_left()
         return verdict
 
@@ -106,7 +119,7 @@ class Runs(unittest.TestCase):
         self.assertEqual((verdict["verdict"], verdict["exit_code"]), ("fail", 1), self.output)
         *before, last = verdict["steps"]
         self.assertEqual([(step["step"], step["result"]) for step in before],
-                         [(step, "pass") for step in smoke.STEPS[:smoke.STEPS.index(name)]], self.output)
+                         [(step, "pass") for step in STEPS[:STEPS.index(name)]], self.output)
         self.assertEqual((last["step"], last["result"], last["failure"]["reason"]), (name, "fail", reason),
                          self.output)
 
@@ -127,7 +140,7 @@ class Runs(unittest.TestCase):
         verdict = self.smoke()
         self.assertEqual((verdict["verdict"], verdict["exit_code"]), ("pass", 0), self.output)
         self.assertEqual([(step["step"], step["result"]) for step in verdict["steps"]],
-                         [(name, "pass") for name in smoke.STEPS])
+                         [(name, "pass") for name in STEPS])
         self.assertEqual(self.shows(verdict, "empty"), {"mcpServers": {}, "offered": {}})
         discover = self.shows(verdict, "discover")
         self.assertEqual(discover["provides"], {"status": "exograph", "search": "exograph", "read": "exograph",
@@ -160,7 +173,9 @@ class Runs(unittest.TestCase):
             self.assertEqual(list(stop["offered"]), ["exograph"])
             self.assertIn("did not run", stop["say"])
             self.assertIn("do not act", stop["say"])
-        self.assertEqual(self.shows(verdict, "guide")["blocks"], sorted(blocks(GUIDE)))
+        self.assertEqual(self.shows(verdict, "guide")["blocks"], BLOCKS)
+        self.assertEqual(sorted(blocks(GUIDE)), BLOCKS)
+        self.assertEqual(GUIDE.count("```json\n"), len(BLOCKS))
 
     def test_the_companion_runs_from_two_folders_of_a_checkout(self):
         verdict = self.smoke("--checkout", self.checkout(*FOLDERS))
@@ -247,51 +262,97 @@ class Runs(unittest.TestCase):
         self.assertEqual(command.returncode, 1)
         self.nothing_left()
 
-    def test_a_stopped_run_removes_its_root_and_its_processes(self):
-        root = self.checkout(*FOLDERS)
-        with open(os.path.join(root, FOLDERS[0], "server.py"), "w") as silent:
-            silent.write("import sys\nsys.stdin.read()\n")      # started, and never answers
-        command = self.command("--checkout", root)
+    def slow(self, when, do):
+        """A binary that does `do` in the shell when its command is `when`, and is the real one otherwise."""
+        path = os.path.join(self.work, "slow-exograph")
+        with open(path, "w") as script:
+            script.write('#!/bin/sh\n[ "$1" = %s ] || exec "%s" "$@"\n%s\n' % (when, BINARY, do % {"binary": BINARY}))
+        os.chmod(path, 0o700)
+        return path
+
+    def until(self, command, words):
+        """Reads the run's lines up to the one with `words`."""
         lines = []
-        while "pass  empty" not in "".join(lines):      # the service is up and the companion starting
+        while words not in "".join(lines):
             line = command.stderr.readline()
             self.assertTrue(line, lines)
             lines.append(line)
-        time.sleep(0.5)
-        self.assertEqual(len(os.listdir(self.temporary)), 1)
-        command.send_signal(signal.SIGTERM)
-        out, err = command.communicate(timeout=60)
-        self.assertEqual((command.returncode, out), (128 + signal.SIGTERM, ""))
+
+    def stopped(self, command, code):
+        out, err = command.communicate(timeout=120)
+        self.output = out + err
         self.assertNotIn("Traceback", err)
+        verdict = json.loads(out)
+        self.assertEqual((command.returncode, verdict["exit_code"]), (code, code), self.output)
         self.nothing_left()
+        return verdict
 
+    def test_a_stop_is_acted_on_after_the_step_and_the_root_is_removed(self):
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=number):
+                # The index takes two seconds, so the signal comes while the service is being started.
+                marker = os.path.join(self.work, "indexing")
+                binary = self.slow("sync", ': > "%s"; sleep 2; exec "%%(binary)s" "$@"' % marker)
+                command = self.command("--binary", binary)
+                while not os.path.exists(marker):
+                    self.assertIsNone(command.poll())
+                    time.sleep(0.05)
+                os.unlink(marker)
+                self.assertEqual(len(os.listdir(self.temporary)), 1)
+                command.send_signal(number)
+                command.send_signal(number)
+                verdict = self.stopped(command, 128 + number)
+                # The step in progress was finished, with the service up, and no other was begun.
+                self.assertEqual((verdict["verdict"], [(step["step"], step["result"]) for step in verdict["steps"]]),
+                                 ("stopped", [("service", "pass")]))
 
-    def test_a_run_stopped_while_it_cleans_up_still_removes_its_root(self):
+    def test_a_stop_during_the_removal_does_not_cut_it_short(self):
         # A service that takes two seconds to stop, so that the signal comes while the smoke waits for it.
-        slow = os.path.join(self.work, "slow-exograph")
-        with open(slow, "w") as script:
-            script.write("""#!/bin/sh
-[ "$1" = serve ] || exec "%s" "$@"
-"%s" "$@" &
+        binary = self.slow("serve", """"%(binary)s" "$@" &
 trap 'sleep 2; kill $!; wait $!; exit 0' TERM
-wait $!
-""" % (BINARY, BINARY))
-        os.chmod(slow, 0o700)
-        command = self.command("--binary", slow)
-        lines = []
-        while "pass  guide" not in "".join(lines):      # every step but the cleanup is done
-            line = command.stderr.readline()
-            self.assertTrue(line, lines)
-            lines.append(line)
+wait $!""")
+        command = self.command("--binary", binary)
+        self.until(command, "pass  guide")      # every step but the cleanup is done
         time.sleep(0.5)
         self.assertEqual(len(os.listdir(self.temporary)), 1)
         command.send_signal(signal.SIGTERM)
         time.sleep(0.2)
-        command.send_signal(signal.SIGTERM)     # a second one must not stop the removal either
-        out, err = command.communicate(timeout=60)
-        self.assertEqual((command.returncode, out), (128 + signal.SIGTERM, ""))
-        self.assertNotIn("Traceback", err)
-        self.nothing_left()
+        command.send_signal(signal.SIGINT)
+        verdict = self.stopped(command, 0)      # the walk was through: its verdict stands
+        self.assertEqual((verdict["verdict"], len(verdict["steps"])), ("pass", len(STEPS)))
+
+        # The same after a step that failed, when the removal is not a step of the walk.
+        extra = '\n<!-- block: extra -->\n```json\n{"status": "proceed"}\n```\n'
+        command = self.command("--binary", binary, "--guide", self.guide(lambda text: text + extra))
+        self.until(command, "FAIL  guide")
+        time.sleep(0.5)
+        self.assertEqual(len(os.listdir(self.temporary)), 1)
+        command.send_signal(signal.SIGTERM)
+        verdict = self.stopped(command, 128 + signal.SIGTERM)
+        self.assertEqual(verdict["verdict"], "stopped")
+        self.assertEqual((verdict["steps"][-1]["step"], verdict["steps"][-1]["result"]), ("guide", "fail"))
+
+    def test_a_companion_that_never_answers_ends_the_walk_in_time(self):
+        root = self.checkout(*FOLDERS)
+        with open(os.path.join(root, FOLDERS[0], "server.py"), "w") as silent:
+            silent.write("import sys\nsys.stdout.write('{')\nsys.stdout.flush()\nsys.stdin.read()\n")
+        started = time.monotonic()
+        verdict = self.smoke("--checkout", root)
+        self.assertFailed(verdict, "discover", "server_down")
+        self.assertLess(time.monotonic() - started, 120)
+
+    def test_ctrl_c_in_a_terminal_reaches_the_service_too_and_nothing_is_left(self):
+        # A terminal sends SIGINT to every process of the foreground group: the smoke and its service.
+        command = subprocess.Popen(
+            [sys.executable, HERE / "fresh_client_smoke.py", "--binary", BINARY], start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=dict(os.environ, HOME=self.temporary, TMPDIR=self.temporary))
+        self.addCleanup(self.end, command)
+        self.until(command, "pass  discover")
+        os.killpg(command.pid, signal.SIGINT)
+        verdict = self.stopped(command, 128 + signal.SIGINT)
+        self.assertEqual(verdict["verdict"], "stopped")
+        self.assertLess(len(verdict["steps"]), len(STEPS))
 
 
 class Guide(unittest.TestCase):
@@ -321,11 +382,12 @@ class Guide(unittest.TestCase):
 
     def test_the_first_commands_work_on_this_checkout(self):
         clone, help_ = fences(GUIDE, "sh")[0].split("\n")
-        self.assertEqual(clone, "git clone https://github.com/bigthonk/exograph.git " + smoke.CHECKOUT)
+        self.assertEqual(clone, "git clone https://github.com/bigthonk/exograph.git " + CHECKOUT)
         script = blocks(GUIDE)["config"]["mcpServers"]["action-check"]["args"][0]
+        self.assertEqual(script, CHECKOUT + "/examples/action-check/server.py")
         self.assertEqual(help_, "python3 %s --help" % script)
-        self.assertTrue(script.startswith(smoke.CHECKOUT + "/"))
-        shown = subprocess.run([sys.executable, script.replace(smoke.CHECKOUT, str(REPO)), "--help"],
+        self.assertEqual((smoke.URL, smoke.CHECKOUT), (URL, CHECKOUT))
+        shown = subprocess.run([sys.executable, script.replace(CHECKOUT, str(REPO)), "--help"],
                                capture_output=True, text=True, timeout=30)
         self.assertEqual((shown.returncode, shown.stderr), (0, ""))
         flags = blocks(GUIDE)["config"]["mcpServers"]["action-check"]["args"][1::2]
@@ -339,7 +401,7 @@ class Guide(unittest.TestCase):
             self.assertNotRegex(text, r"/(home|Users)/")
         for text in (GUIDE, NOTES):
             self.assertLessEqual(set(re.findall(r"https?://[^\s\"'`)>]+", text)),
-                                 {smoke.URL, "https://github.com/bigthonk/exograph.git"})
+                                 {URL, "https://github.com/bigthonk/exograph.git"})
 
     def test_the_instruction_text_names_no_server_person_or_secret(self):
         text, = fences(GUIDE, "markdown")
@@ -381,8 +443,8 @@ class Guide(unittest.TestCase):
             for option in re.findall(r"(?<![\w-])--[a-z-]+", line):
                 if "fresh_client_smoke.py" in line:
                     self.assertIn("\n  %s " % option, shown, line)
-        for step in smoke.STEPS:
-            self.assertIn("| `%s` |" % step, NOTES)
+        self.assertEqual(smoke.STEPS, STEPS)
+        self.assertEqual(re.findall(r"^\| `([a-z]+)` \|", NOTES, re.M), list(STEPS))
 
 
 def page_links(text):
@@ -429,6 +491,8 @@ class Parts(unittest.TestCase):
 
     def test_block_marks_are_read_strictly(self):
         self.assertEqual(blocks('<!-- block: a -->\n```json\n{"b": 1}\n```\n'), {"a": {"b": 1}})
+        others = "```sh\nls\n```\n```toml\na = 1\n```\n\n```markdown\n# a\n```\n"
+        self.assertEqual(blocks(others + '<!-- block: a -->\n```json\n{"b": 1}\n```\n' + others), {"a": {"b": 1}})
         for text, reason in (('<!-- block: a -->\n```json\n{"b": 1}\n```\n' * 2, "guide_block_twice"),
                              ('<!-- block: a -->\n```json\n{"b": }\n```\n', "guide_block_not_json"),
                              ('<!-- block: a -->\n\n```json\n{}\n```\n', "guide_block_unread"),
@@ -436,7 +500,33 @@ class Parts(unittest.TestCase):
                              ('<!-- block: A -->\n```json\n{}\n```\n', "guide_block_unread"),
                              ('<!-- block: a -->\n```json\n{}\n```\n\n```json\n{"status": "proceed"}\n```\n',
                               "guide_block_unnamed"),
-                             ('```json\n{}\n```\n', "guide_block_unnamed")):
+                             ('```json\n{}\n```\n', "guide_block_unnamed"),
+                             *((named + fence, "guide_fence") for named in ("", '<!-- block: a -->\n```json\n{}\n```\n')
+                               for fence in ('  ```json\n  {"status": "proceed"}\n  ```\n',
+                                             '```json \n{"status": "proceed"}\n```\n',
+                                             '```json\n{"status": "proceed"}\n``` \n',
+                                             '~~~json\n{"status": "proceed"}\n~~~\n',
+                                             '````json\n{"status": "proceed"}\n````\n',
+                                             '```JSON\n{"status": "proceed"}\n```\n',
+                                             '``` json\n{"status": "proceed"}\n```\n',
+                                             '```jsonc\n{"status": "proceed"}\n```\n',
+                                             '```\n{"status": "proceed"}\n```\n',
+                                             '> ```json\n> {"status": "proceed"}\n> ```\n',
+                                             '1. step\n\n   ```json\n   {"status": "proceed"}\n   ```\n',
+                                             '\t```json\n{"status": "proceed"}\n```\n',
+                                             '```json\n{"status": "proceed"}\n',
+                                             '- ```json\n  {"status": "proceed"}\n',
+                                             '- ```json\n  {"status": "proceed"}\n  ```\n',
+                                             '1. ~~~\n   {"status": "proceed"}\n',
+                                             '```json\n```\n',
+                                             'Then:\n\n    {"status": "proceed"}\n',
+                                             'Then:\n\n\t{"status": "proceed"}\n',
+                                             '- step\n\n      {"status": "proceed"}\n',
+                                             '-     {"status": "proceed"}\n',
+                                             '>     {"status": "proceed"}\n',
+                                             '<pre>{"status": "proceed"}</pre>\n',
+                                             '<PRE lang="json">\n{"status": "proceed"}\n</PRE>\n',
+                                             '<code>{"status": "proceed"}</code>\n'))):
             with self.assertRaises(Failure) as raised:
                 blocks(text)
             self.assertEqual((raised.exception.kind, raised.exception.reason), ("configuration", reason))
@@ -445,7 +535,8 @@ class Parts(unittest.TestCase):
         answer = {"hits": [{"loc": {"note": "a.md"}, "line": {"sources": [{"resolved": True}]}}],
                   "more": False, "truncated": False, "vaults": ["org"]}
         self.assertIs(complete(answer), answer)
-        for key in smoke.CUT:
+        self.assertEqual(sorted(smoke.CUT), sorted(CUT))
+        for key in CUT:
             for cut in (dict(answer, **{key: True}), dict(answer, hits=[dict(answer["hits"][0], **{key: True})]),
                         dict(answer, hits=[{"loc": {"note": "a.md"}, "line": {"sources": [{key: [5, 5]}]}}])):
                 with self.assertRaises(Failure) as raised:
@@ -456,16 +547,19 @@ class Parts(unittest.TestCase):
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home)
         env = {"HOME": home, "PATH": os.defpath}
+        # The child ends by itself after its last part, so a reader without a time limit fails here too.
         slow = ("import sys, time\nsys.stdin.readline()\nfor part in %r:\n"
-                "    sys.stdout.write(part)\n    sys.stdout.flush()\n    time.sleep(%s)\nsys.stdin.read()\n")
+                "    sys.stdout.write(part)\n    sys.stdout.flush()\n    time.sleep(%s)\n")
         reply = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}) + "\n"
         with patch.object(smoke, "SECONDS", 2):
             # In pieces, but whole in time: the answer counts.
             server = Stdio(sys.executable, ["-c", slow % ([reply[:5], reply[5:20], reply[20:]], 0.2)], env)
             self.addCleanup(server.close)
+            # Ctrl-C goes to the terminal's session, which is not the one of this process.
+            self.assertNotEqual(os.getsid(server.process.pid), os.getsid(0))
             self.assertEqual(server.tools(), [])
             # A first byte and then nothing: the wait ends, and so does one with a byte now and then.
-            for parts, pause in (([reply[:1]], 30), (list(reply[:-1]) * 9, 0.4)):
+            for parts, pause in (([reply[:1]], 8), (list(reply[:20]), 0.4)):
                 server = Stdio(sys.executable, ["-c", slow % (parts, pause)], env)
                 self.addCleanup(server.close)
                 self.addCleanup(server.process.kill)
@@ -474,6 +568,16 @@ class Parts(unittest.TestCase):
                     server.tools()
                 self.assertEqual(raised.exception.reason, "not_running")
                 self.assertLess(time.monotonic() - started, 4)
+        for limit, reason in ((len(reply), None), (len(reply) - 1, "line_too_long"), (8, "line_too_long")):
+            with patch.object(smoke, "MAX_LINE", limit):
+                server = Stdio(sys.executable, ["-c", slow % ([reply], 0)], env)
+                self.addCleanup(server.close)
+                if reason is None:
+                    self.assertEqual(server.tools(), [])
+                else:
+                    with self.assertRaises(Failure) as raised:
+                        server.tools()
+                    self.assertEqual(raised.exception.reason, reason)
 
     def client(self):
         home = tempfile.mkdtemp()
@@ -521,18 +625,23 @@ class Parts(unittest.TestCase):
         script = str(REPO / "examples/action-check/server.py")
         # A loopback port that takes a connection and says nothing: no service, and no name is resolved.
         listener = socket.create_server(("127.0.0.1", 0))
-        self.addCleanup(listener.close)
-        asked = []
+        listener.settimeout(0.1)
+        asked, done = [], threading.Event()
 
         def hang_up():
-            while True:
+            while not done.is_set():
                 try:
                     connection, _ = listener.accept()
-                except OSError:
-                    return
-                asked.append(connection.recv(65536))
-                connection.close()
-        threading.Thread(target=hang_up, daemon=True).start()
+                except OSError:     # nobody within the time limit
+                    continue
+                connection.settimeout(5)
+                with connection:
+                    asked.append(connection.recv(65536))
+        thread = threading.Thread(target=hang_up)
+        thread.start()
+        self.addCleanup(listener.close)
+        self.addCleanup(thread.join)
+        self.addCleanup(done.set)
         url = "http://127.0.0.1:%d/mcp" % listener.getsockname()[1]
         args = [script, "--server", url, "--expect", "person:bob", "--vault", "org", "--scope", "act"]
         client.write({"action-check": {"command": "python3", "args": args,

@@ -226,6 +226,9 @@ it, for example a file that only its owner can read.
 }
 ```
 
+The handoff may also hold `expires`, a day from which the handoff as a whole asks for
+review, whatever its references say.
+
 These are the original references. Do not read them again at check time and save the
 new ones: the check compares what you relied on then with what the service says now. With
 references taken at check time, a file that changed in between would go unnoticed. The
@@ -316,8 +319,8 @@ a stop, but the stops do not mean the same.
 
 | What you see | What it is | What it is not |
 | --- | --- | --- |
-| `proceed` | A result. Each reference you supplied still matches, is in effect and has no direct replacement | Permission, or a search for decisions you did not pin |
-| `review` | A result. The service answered completely, and a reference no longer stands as you saved it or is not in effect today. `changes` lists why | A verdict that the action is wrong, or proof that a note was edited. Reopen the evidence |
+| `proceed` | A result. The service answered completely and none of the [reasons](#reasons-for-review) applies to what you supplied | Permission, or a search for decisions you did not pin |
+| `review` | A result. The service answered completely and at least one of the [reasons](#reasons-for-review) applies, to a reference or to the handoff as a whole. `changes` lists them | A verdict that the action is wrong, or proof that a note was edited. Reopen the evidence |
 | `unavailable` | Missing data. The check could not finish | A result. It does not say that a correction exists, and it does not say that none does |
 | No `action_check` among the tools | The check did not run | `proceed` |
 | A tool error, or no answer | Unknown. The check may have run, and its outcome did not reach you | `proceed`, or a reason to act on what you remember |
@@ -337,6 +340,28 @@ withholds every partial result. In the walk above, one more reference to a file 
 not there turns the `review` into `unavailable`: the correction that was visible a moment
 ago is no longer shown. Check the references, the access and the entry's `env`, then ask
 again.
+
+### Reasons for review
+
+Each entry of `changes` has `reasons`, and `ref` when it is about one reference. The walk
+above shows `superseded` and `expired`. The
+[companion's tests](../../examples/action-check/README.md#reproduce) hold the others. A
+reference without a line id, like the one of the source above, can only give `revision`.
+When the file changed and the saved line is no longer where it was, `revision` is all the
+entry says.
+
+| Reason | When |
+| --- | --- |
+| `revision` | The file's checksum is no longer the saved one, even after an edit elsewhere in the file |
+| `superseded` | The fresh detailed `read` of the line gives a `superseded_by` |
+| `withdrawn` | The line's `valid.to` is before its `valid.from` |
+| `not_yet_valid` | Today is before the line's `valid.from`, and the line is not `withdrawn` |
+| `expired` | Today is on or after the line's `valid.to`, and the line is not `withdrawn` |
+| `unresolved` | A source or a pointer of the line does not resolve |
+| `drift` | A code anchor of the line reports drift |
+| `handoff_expired` | Today is on or after the handoff's `expires`. This entry has no `ref` |
+
+### Without the companion
 
 **When the companion is absent**, the client lists the hosted tools and no `action_check`.
 That happens when the second entry is missing, and when it is there but `python3` cannot
@@ -374,7 +399,7 @@ the project's instruction file. It names no server, no person and no secret.
 3. Call `action_check` with the action and the saved handoff, unchanged.
    - `proceed`: the saved evidence stands. This is not permission. Compare `action`
      and `revisions` with what you saved, then ask for the action's own approval.
-   - `review`: stop. Say what changed, read the replacements and decide again.
+   - `review`: stop. Say which reasons it gives, reopen the evidence and decide again.
    - `unavailable`, an error or no answer: stop. Say that the check could not finish
      and that nothing is known. Do not say that nothing changed.
 ```

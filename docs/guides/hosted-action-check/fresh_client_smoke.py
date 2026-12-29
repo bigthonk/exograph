@@ -10,9 +10,11 @@ after it, and when the check cannot finish. Then the companion is taken away. Ev
 block of the guide must be what this run sent or got.
 
 One JSON verdict goes to standard output and a line for each step to standard error. The
-exit status is 0 when every step did what the guide says and 1 when one did not. Neither
-output holds a token. Everything is invented and nothing outside the temporary folder is
-read or written, apart from this checkout.
+exit status is 0 when every step did what the guide says and 1 when one did not. SIGTERM
+or Ctrl-C is acted on after the step in progress: the root is removed, the verdict says
+`stopped` and the status is 128 plus the signal. Neither output holds a token. Everything
+is invented and nothing outside the temporary folder is read or written, apart from this
+checkout.
 
 Python 3.9 or later, standard library only.
 """
@@ -67,7 +69,14 @@ WAIT = 10           # for the index to hold a line just written, as the workflow
 MAX_LINE = 1 << 20
 BLOCK = re.compile(r"^<!-- block: ([a-z-]+) -->\n```json\n(.*?)\n```$", re.M | re.S)
 MARK = re.compile(r"^<!-- block:", re.M)
-FENCE = re.compile(r"^```json$", re.M)
+# The only code blocks the page may have: an exact opening of one of four kinds at the start
+# of a line, ended by ``` alone. OTHER_CODE finds what else Markdown shows as a block of code
+# in the rest of the page: any other fence (indented, quoted, in a list, with tildes, more
+# backticks, another language, trailing text, or never closed), a line indented by four
+# spaces or a tab, and an HTML element for code.
+FENCED = re.compile(r"^```(json|sh|toml|markdown)\n.*?\n```$", re.M | re.S)
+OTHER_CODE = re.compile(r"```|~~~|^(?:[ \t>]|[-*+] |\d+[.)] )*(?: {4}|\t)|<\s*(?:pre|code|script|textarea)\b",
+                        re.M | re.I)
 NAME = re.compile(r"(<[a-z-]+>)")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
@@ -93,7 +102,9 @@ def blocks(text):
     """The guide's JSON blocks by name: a `<!-- block: name -->` line, then a json fence.
 
     Every mark needs its fence and every json fence its mark, so that no JSON of the page
-    stays out of the replay.
+    stays out of the replay. So that no block is missed, the page may hold code blocks of
+    four exact forms only: ```json, ```sh, ```toml and ```markdown at the start of a line,
+    each ended by ``` alone.
     """
     found = {}
     for name, body in BLOCK.findall(text):
@@ -105,7 +116,10 @@ def blocks(text):
             raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON" % name) from None
     if len(found) != len(MARK.findall(text)):
         raise misconfigured("guide_block_unread", "a block mark of the guide has no json fence under it")
-    if len(found) != len(FENCE.findall(text)):
+    if OTHER_CODE.search(FENCED.sub("", text)):
+        raise misconfigured("guide_fence", "the guide has a block of code that is not fenced by ```json, ```sh, "
+                            "```toml or ```markdown at the start of a line and ended by ``` alone")
+    if len(found) != FENCED.findall(text).count("json"):
         raise misconfigured("guide_block_unnamed", "a json fence of the guide has no block mark above it")
     return found
 
@@ -251,8 +265,11 @@ class Stdio:
 
     def __init__(self, command, args, env):
         self.last_id, self.unread = 0, b""
+        # In a session of its own, so that Ctrl-C reaches this script only. The process ends
+        # when its input closes, which also happens if this script is killed.
         self.process = subprocess.Popen([command, *args], env=env, cwd=env["HOME"], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+                                        start_new_session=True)
 
     def line(self):
         """The next line of the process, whole and within SECONDS, however it is sent."""
@@ -265,6 +282,7 @@ class Stdio:
                 raise Failure("unavailable", "not_running", "the process ended or gave no answer in time")
             self.unread += data
         line, _, self.unread = self.unread.partition(b"\n")
+        expect(len(line) < MAX_LINE, "line_too_long", "the process answered with a line that is too long")
         return line
 
     def send(self, message):
@@ -366,7 +384,7 @@ class FreshClient:
         try:
             server.initialize()
             return server, server.tools()
-        except BaseException:
+        except Exception:
             self.stop(server)
             raise
 
@@ -385,19 +403,14 @@ class FreshClient:
         return self.offered
 
     def disconnect(self):
-        """Stops every server, also when one of them does not end as it should.
-
-        A server leaves `servers` only once it was stopped, so a call that was interrupted
-        can be made again.
-        """
-        self.offered, self.down = {}, {}
+        """Stops every server, also when one of them does not end as it should."""
+        servers, self.servers, self.offered, self.down = self.servers, {}, {}, {}
         failures = []
-        for name in list(self.servers):
+        for server in servers.values():
             try:
-                self.stop(self.servers[name])
+                self.stop(server)
             except Failure as failure:
                 failures.append(failure)
-            del self.servers[name]
         if failures:
             raise failures[0]
 
@@ -444,6 +457,18 @@ def preflight(client, action, handoff):
 
 
 # ---- the walk ----
+
+class Stop:
+    """SIGTERM or Ctrl-C. It is only noted, and acted on between two steps.
+
+    So no step, and no removal of the root, is ever cut short: whatever a step started is
+    known when the run ends. Every wait of a step has a time limit of its own.
+    """
+    signal = None
+
+    def note(self, number, _frame):
+        self.signal = self.signal or number
+
 
 class Walk:
     def __init__(self, guide, checkout):
@@ -658,23 +683,25 @@ class Walk:
         return {"temporary_folder": "removed"}
 
     def close(self):
-        """Stops what runs and removes the root. Whatever a call did not finish, the next one does."""
+        """Stops what runs and removes the root, also when a server does not end as it should."""
+        client, self.client = self.client, None
+        service, self.service = self.service, None
         try:
-            if self.client:
-                self.client.disconnect()
-                self.client = None
+            if client:
+                client.disconnect()
         finally:
-            if self.service:
-                self.service.remove()
-                self.service = None
+            if service:
+                service.remove()
 
 
-def run(binary, guide_text, checkout):
-    """The verdict of one walk."""
+def run(binary, guide_text, checkout, stop):
+    """The verdict of one walk. `stop.signal` ends it before the next step."""
     steps, walk = [], None
     try:
         walk = Walk(blocks(guide_text), checkout)
         for name in STEPS:
+            if stop.signal:
+                break
             shows = walk.step_service(binary) if name == "service" else getattr(walk, "step_" + name)()
             steps.append({"step": name, "result": "pass", "shows": shows})
             print("pass  " + name, file=sys.stderr)
@@ -693,6 +720,8 @@ def run(binary, guide_text, checkout):
                 if not steps or steps[-1]["result"] == "pass":
                     steps.append({"step": "cleanup", "result": "fail", "failure": {
                         "kind": failure.kind, "reason": failure.reason, "detail": failure.detail}})
+    if stop.signal and len(steps) < len(STEPS):     # told to stop before the walk was through
+        return {"schema": SCHEMA, "verdict": "stopped", "exit_code": 128 + stop.signal, "steps": steps}
     passed = len(steps) == len(STEPS) and all(step["result"] == "pass" for step in steps)
     return {"schema": SCHEMA, "verdict": "pass" if passed else "fail", "exit_code": 0 if passed else 1,
             "steps": steps}
@@ -708,19 +737,14 @@ def main(argv):
     parser.add_argument("--checkout", default=str(REPO),
                         help="start the companion of this source checkout (default: the one this script is in)")
     options = parser.parse_args(argv)
-    def stopped(*_):
-        # Once, so that the root is removed. A second signal must not stop the removal.
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        sys.exit(128 + signal.SIGTERM)
-    signal.signal(signal.SIGTERM, stopped)
     try:
         guide = Path(options.guide).read_text(encoding="utf-8")
     except (OSError, ValueError):
         parser.error("--guide names no readable text file")
-    try:
-        verdict = run(options.binary, guide, Path(options.checkout).resolve())
-    except KeyboardInterrupt:       # the root is removed by now
-        return 128 + signal.SIGINT
+    stop = Stop()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, stop.note)
+    verdict = run(options.binary, guide, Path(options.checkout).resolve(), stop)
     text = json.dumps(verdict, indent=2)
     if LIKE_A_TOKEN.search(text):       # nothing above puts one there; never print one
         verdict = {"schema": SCHEMA, "verdict": "fail", "exit_code": 1, "steps": []}
