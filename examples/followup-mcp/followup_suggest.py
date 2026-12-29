@@ -22,11 +22,12 @@ MAX_QUERY_BYTES = 256
 MAX_EVIDENCE = 32
 MAX_SEARCH_HITS = 32
 MAX_SOURCES_PER_LINE = 8
+MAX_LINK_EDGES = 32
 MAX_LINE_NUMBER = 100_000
 MAX_NOTE_PATH_BYTES = 256
 TIMEOUT_SECONDS = 15.0
 
-READ_ONLY_TOOLS = frozenset({"status", "search", "read"})
+READ_ONLY_TOOLS = frozenset({"status", "search", "read", "links"})
 PROVENANCES = frozenset({"stated", "inferred", "hunch"})
 RESERVED_PLAN_NAMES = frozenset({"neither", "abstain", "unsettled"})
 ARG_KEYS = frozenset({"choice", "query", "evidence", "vault"})
@@ -579,14 +580,17 @@ def _extract_review_pointers(obs, category, textual_line_pointer_ids):
     return tuple(supersedes_entries), tuple(endorses_entries)
 
 
-def _resolve_endorsed_note(command, vault, target, note_checksums, source_resolutions, deadline):
-    """Return the canonical note path that a pointer's note name means in its own vault.
+def _named_endorsed_note(command, vault, target, note_checksums, source_resolutions, deadline):
+    """Return the note that `read` answers for a pointer's note name in its own vault.
 
-    Exograph's line_id is a digest of the line body alone, so equal text has an
-    equal id in every vault and note, and a pointer answers with a note name
-    and a line_id only. Exograph resolves a pointer inside the vault of the
-    line that carries it; the same name is resolved here with `read` in that
-    vault. A name that `read` cannot resolve to exactly one note fails closed.
+    This lookup never chooses the target of an endorsement. That is taken from
+    the server's index (`_indexed_endorsement_target`). `read` matches a name by
+    path, by exact title and then by a title ignoring case, and the index by
+    path, by exact title and then by file name, so the two can answer with
+    different notes that hold the same line. The answer of `read` is kept so
+    that such a name is refused: an endorsement counts only where both answers
+    are one note. A name that `read` cannot resolve to exactly one note fails
+    closed.
     """
     # Exograph's pointer resolver drops a leading "./" or "/" and `read` does not.
     if target != target.strip() or target.startswith(("./", "/")):
@@ -617,6 +621,93 @@ def _resolve_endorsed_note(command, vault, target, note_checksums, source_resolu
         raise BackendError("pointer target resolution changed during call")
     source_resolutions[res_key] = res_val
     return loc["note"]
+
+
+def _valid_edge_end(end, vault):
+    """A line of a note of `vault` as one end of a `links` edge."""
+    return (isinstance(end, dict)
+            and end.get("vault") == vault
+            and _valid_note_path(end.get("note"))
+            and isinstance(end.get("lines"), list)
+            and len(end["lines"]) == 2
+            and type(end["lines"][0]) is int
+            and type(end["lines"][1]) is int
+            and 1 <= end["lines"][0] == end["lines"][1] <= MAX_LINE_NUMBER
+            and isinstance(end.get("line_id"), str)
+            and LINE_ID_RE.fullmatch(end["line_id"]) is not None
+            and isinstance(end.get("checksum"), str)
+            and CHECKSUM_RE.fullmatch(end["checksum"]) is not None)
+
+
+def _indexed_endorsement_target(
+    command, readable_vaults, obs_loc, target_line_id, note_checksums, deadline
+):
+    """Return (note, line) of the line the server's index resolved an endorsement to.
+
+    A pointer is written as a note name and a line_id. Which note of the vault
+    that name means is decided by Exograph's index and by nothing here: the
+    answer is the `endorses` edge that `links` gives for exactly this line, with
+    the canonical vault, note, line and line_id of its far end. No such edge,
+    more than one, an incomplete answer, or an end that is not a line of this
+    vault with the line_id of the pointer means the server gave no resolved
+    target, and the call fails closed.
+    """
+    vault = obs_loc["vault"]
+    ok, body = _call_exograph(
+        command,
+        "links",
+        {
+            "vault": vault,
+            "note": obs_loc["note"],
+            "line_id": obs_loc["line_id"],
+            "direction": "out",
+            "kind": ["relation"],
+            "depth": 1,
+            "limit": MAX_LINK_EDGES,
+        },
+        deadline,
+    )
+    if not ok:
+        raise BackendError("links failed")
+    if body.get("more") is not False or "cursor" in body:
+        raise BackendError("incomplete links answer")
+    answer_vaults = body.get("vaults")
+    if (not isinstance(answer_vaults, list)
+            or not all(isinstance(v, str) for v in answer_vaults)
+            or set(answer_vaults) != readable_vaults):
+        raise BackendError("links answered for other vaults than the caller reads")
+    edges = body.get("edges", [])
+    if not isinstance(edges, list) or len(edges) > MAX_LINK_EDGES:
+        raise BackendError("malformed links edges")
+    targets = []
+    for edge in edges:
+        if not isinstance(edge, dict) or edge.get("kind") != "relation" or edge.get("depth") != 1:
+            raise BackendError("unexpected links edge")
+        start = edge.get("from")
+        # The answer is for one note and one line_id: every edge starts there.
+        if (not _valid_edge_end(start, vault)
+                or start["note"] != obs_loc["note"]
+                or start["line_id"] != obs_loc["line_id"]):
+            raise BackendError("links edge does not start at the line asked for")
+        if start["lines"] != obs_loc["lines"]:
+            # The same text on another line of the note has the same line_id.
+            continue
+        if start["checksum"] != obs_loc["checksum"]:
+            raise BackendError("links answered for another text of the note than read")
+        if edge.get("name") != "endorses":
+            continue
+        end = edge.get("to")
+        if not _valid_edge_end(end, vault) or end["line_id"] != target_line_id:
+            raise BackendError("endorses edge does not end at a line of the pointer")
+        targets.append(end)
+    if len(targets) != 1:
+        raise BackendError("the index holds no single resolved target for the endorsement")
+    (end,) = targets
+    # The note of the target is the text that was indexed: a later read of the
+    # proposal with another checksum fails closed. Both read passes look the
+    # link up, and a target that differs between them fails their comparison.
+    _record_note_checksum(note_checksums, vault, end["note"], end["checksum"])
+    return end["note"], end["lines"][0]
 
 
 def _read_verified_ref(
@@ -748,9 +839,10 @@ def _read_verified_ref(
         obs, category, textual_line_pointer_ids
     )
 
-    # Tie each resolved endorsement pointer of the Dispatch log to the note it
-    # names in this vault: (resolved, line_id, vault, note). Only a lone
-    # pointer can count for a proposal, so only that one is looked up.
+    # Tie each resolved endorsement pointer of the Dispatch log to the line the
+    # server's index resolved it to: (resolved, line_id, vault, indexed note,
+    # indexed line, note that `read` answers for the name). Only a lone pointer
+    # can count for a proposal, so only that one is looked up.
     resolve_target = (
         category == "endorsed"
         and _is_dispatch_log(ref["vault"], ref["note"])
@@ -758,12 +850,17 @@ def _read_verified_ref(
     )
     endorses_pointers = []
     for resolved, target_line_id, target in endorses_entries:
-        target_note = None
+        indexed_note = indexed_line = named_note = None
         if resolve_target and resolved:
-            target_note = _resolve_endorsed_note(
+            indexed_note, indexed_line = _indexed_endorsement_target(
+                command, readable_vaults, obs_loc, target_line_id, note_checksums, deadline
+            )
+            named_note = _named_endorsed_note(
                 command, ref["vault"], target, note_checksums, source_resolutions, deadline
             )
-        endorses_pointers.append((resolved, target_line_id, ref["vault"], target_note))
+        endorses_pointers.append(
+            (resolved, target_line_id, ref["vault"], indexed_note, indexed_line, named_note)
+        )
     endorses_pointers = tuple(endorses_pointers)
 
     canonical_loc = {
@@ -1271,12 +1368,15 @@ def _validate_supersessions(official_items):
 
 
 def _validate_endorsements(plans, dispatch_lines):
-    """Tie each endorsement to one proposal by vault, note and line_id.
+    """Tie each endorsement to one proposal by vault, note, line and line_id.
 
     A line_id alone is equal for equal text, so a copy of an endorsed proposal
-    in another vault or note would pass for the original. The pointer must
-    resolve, in the vault of the endorsement, to the note that holds the
-    proposal, and the proposal must be the line of that id in that note.
+    in another vault or note would pass for the original. The target of a
+    pointer is the line that the server's index resolved it to, as `links`
+    gives it, and the proposal must be that line. Where `read` answers the
+    note name of the pointer with another note than the index did, the two
+    answers of the server disagree about what the name means: nothing here
+    settles that, so no proposal is cleared.
     """
     plan_by_name = {plan: item for item, plan, _ in plans}
     plan_ids = {item.loc["line_id"] for item, _, _ in plans}
@@ -1290,17 +1390,21 @@ def _validate_endorsements(plans, dispatch_lines):
             if row.endorses_pointers:
                 if len(row.endorses_pointers) != 1:
                     return "incomplete_retrieval"
-                ((resolved, target_id, target_vault, target_note),) = row.endorses_pointers
-                if not resolved or target_note is None:
+                ((resolved, target_id, target_vault, indexed_note, indexed_line, named_note),) = (
+                    row.endorses_pointers
+                )
+                if not resolved or indexed_note is None or indexed_line is None or named_note is None:
                     return "incomplete_retrieval"
-                if ((target_vault, target_note, target_id)
-                        != (proposal.vault, proposal.note, proposal.loc["line_id"])):
+                if named_note != indexed_note:
+                    return "ambiguous_alternatives"
+                if ((target_vault, indexed_note, indexed_line, target_id)
+                        != (proposal.vault, proposal.note, proposal.line, proposal.loc["line_id"])):
                     return "ambiguous_alternatives"
             elif proposal.vault != "org":
                 # An endorsement without a pointer names a plan and no line: it
                 # is matched by name to an organizational proposal only.
                 return "ambiguous_alternatives"
-        elif any(target_id in plan_ids for _, target_id, _, _ in row.endorses_pointers):
+        elif any(entry[1] in plan_ids for entry in row.endorses_pointers):
             return "ambiguous_alternatives"
     return None
 

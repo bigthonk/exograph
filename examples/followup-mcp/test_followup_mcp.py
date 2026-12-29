@@ -1971,6 +1971,241 @@ sys.stdout.write(json.dumps(data))
                     self.assertEqual(res["alternatives"], [])
             self.assertEqual(snapshot_tree(root), before)
 
+    def test_endorsement_target_is_the_indexed_link_and_never_what_read_names(self):
+        # `read` matches a note name by path, by exact title and then by a title
+        # ignoring case. Exograph's index resolves a pointer by path, by exact
+        # title and then by file name. So a pointer [[Plans#^id]] can be indexed
+        # to archive/Plans.md while read("Plans") answers with a note titled
+        # "plans" that holds a verbatim copy of the line. The companion takes the
+        # target from the indexed link only, and where the two answers of the
+        # server name different notes it clears nothing.
+        header = "---\ntitle: {}\ntype: decision\nauthor: pilot\n---\n## Observations\n"
+        rule_ref = {"vault": "org", "note": "rules.md", "lines": [7, 7]}
+        dispatch_ref = {"vault": "org", "note": "dispatch.md", "lines": [8, 8]}
+        safety_ref = {"vault": "org", "note": "safety.md", "lines": [8, 8]}
+        original_ref = {"vault": "org", "note": "archive/Plans.md", "lines": [8, 8]}
+        pilot = ("--as", "person:pilot")
+
+        def copy_ref(copy_line):
+            return {"vault": "org", "note": "other.md", "lines": [copy_line, copy_line]}
+
+        def evidence(*plan_refs):
+            return {"evidence": [rule_ref, *plan_refs, dispatch_ref, safety_ref]}
+
+        def backend(root, home, tool, tool_args):
+            proc = subprocess.run(
+                [self.binary, "call", "--root", str(root), *pilot, tool, json.dumps(tool_args)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                env=isolated_env(home),
+            )
+            return proc.returncode, json.loads(proc.stdout)
+
+        def make_root(directory, archive_title, other_title, copy_line):
+            # `first`, with org/plans.md moved to org/archive/Plans.md under
+            # another title, and Birch copied verbatim to org/other.md:7, as in
+            # the verdict, or to line 8 below a copy of Alder, where it also has
+            # the line number of the original.
+            root, public = make_kestrel_root(directory, "first")
+            org = root / "vaults" / "org"
+            plans = org / "plans.md"
+            text = plans.read_text(encoding="utf-8")
+            self.assertEqual(text.count("title: Plans\n"), 1)
+            (org / "archive").mkdir()
+            (org / "archive" / "Plans.md").write_text(
+                text.replace("title: Plans\n", f"title: {archive_title}\n"), encoding="utf-8"
+            )
+            plans.unlink()
+            birch = public["org/plans.md:8"]
+            self.assertIn("Kestrel Birch proposes South berth.", birch)
+            copied = [birch] if copy_line == 7 else [public["org/plans.md:7"], birch]
+            self.assertEqual(copy_line, 6 + len(copied))
+            (org / "other.md").write_text(
+                header.format(other_title) + "\n".join(copied) + "\n", encoding="utf-8"
+            )
+            sync_root(self.binary, root)
+            return root
+
+        def indexed_target(root, home):
+            # What the server itself resolved for the pointer of org/dispatch.md:8.
+            dispatch_loc = read_canonical_loc(self.binary, root, "org", "dispatch.md", 8, who=pilot)
+            code, body = backend(
+                root, home, "links",
+                {"vault": "org", "note": "dispatch.md", "line_id": dispatch_loc["line_id"],
+                 "direction": "out", "kind": ["relation"], "depth": 1},
+            )
+            self.assertEqual(code, 0)
+            (edge,) = [e for e in body["edges"] if e["name"] == "endorses"]
+            self.assertEqual(edge["from"], dispatch_loc)
+            return edge["to"]
+
+        def assert_not_cleared(res, reason):
+            self.assertEqual(res["status"], "unavailable")
+            self.assertEqual(res["reason"], reason)
+            self.assertFalse(res["settled"])
+            self.assertIsNone(res["suggestion"])
+            self.assertEqual(res["alternatives"], [])
+
+        def assert_original_cleared(res, original_loc):
+            self.assertEqual(res["status"], "no_useful_question")
+            self.assertTrue(res["settled"])
+            (alt,) = res["alternatives"]
+            self.assertEqual(
+                (alt["name"], alt["status"], alt["unresolved_prerequisites"]),
+                ("Birch", "prerequisites_met", []),
+            )
+            self.assertEqual(alt["ref"], original_loc)
+
+        # (title of archive/Plans.md, title of other.md, what read("Plans")
+        # answers, reason for the original; None when the original clears).
+        layouts = (
+            # Control: the copy in other.md beside archive/Plans.md. Index and
+            # read both name archive/Plans.md, by its exact title.
+            ("Plans", "Other", "archive/Plans.md", None),
+            # The verdict's layout: titles that differ from the name in case
+            # only. The index names archive/Plans.md by its file name, read
+            # names other.md by its title ignoring case.
+            ("Archive", "plans", "other.md", "ambiguous_alternatives"),
+            # Control for the case: with the exact title on archive/Plans.md,
+            # read does not ignore case, and the title "plans" changes nothing.
+            ("Plans", "plans", "archive/Plans.md", None),
+            # Indexed by file name alone: read knows no note of that name, so
+            # the two answers cannot be held against each other.
+            ("Archive", "Other", None, "incomplete_retrieval"),
+        )
+        for (archive_title, other_title, read_names, original_reason), copy_line in (
+            (layout, copy_line) for layout in layouts for copy_line in (7, 8)
+        ):
+            with self.subTest(archive=archive_title, other=other_title, copy_line=copy_line), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    tempfile.TemporaryDirectory() as home:
+                root = make_root(directory, archive_title, other_title, copy_line)
+                before = snapshot_tree(root)
+                original_loc = read_canonical_loc(
+                    self.binary, root, "org", "archive/Plans.md", 8, who=pilot
+                )
+                copy_loc = read_canonical_loc(
+                    self.binary, root, "org", "other.md", copy_line, who=pilot
+                )
+                self.assertEqual(copy_loc["line_id"], original_loc["line_id"])
+
+                # In every layout the server's index resolved the endorsement
+                # to archive/Plans.md:8, the original.
+                self.assertEqual(indexed_target(root, home), original_loc)
+                code, body = backend(
+                    root, home, "read",
+                    {"vault": "org", "note": "Plans", "lines": [1, 1], "verbosity": "detailed"},
+                )
+                if read_names is None:
+                    self.assertEqual((code, body["error"]["code"]), (1, "not_found"))
+                else:
+                    self.assertEqual((code, body["loc"]["note"]), (0, read_names))
+
+                with StdioClient(self.binary, root, pilot) as client:
+                    client.initialize()
+                    # The copy never clears, whatever read answers for the name.
+                    assert_not_cleared(
+                        client.call(evidence(copy_ref(copy_line))),
+                        original_reason or "ambiguous_alternatives",
+                    )
+                    res = client.call(evidence(original_ref))
+                    if original_reason is None:
+                        assert_original_cleared(res, original_loc)
+                    else:
+                        assert_not_cleared(res, original_reason)
+                    # Both at once are two proposals of one name.
+                    for args in (evidence(original_ref, copy_ref(copy_line)), {"query": "Kestrel"}):
+                        res = client.call(args)
+                        self.assertEqual(res["status"], "unavailable")
+                        self.assertFalse(res["settled"])
+                        self.assertEqual(res["alternatives"], [])
+                self.assertEqual(snapshot_tree(root), before)
+
+        # The indexed link is asked for live and decides. On the control layout
+        # the original clears through a proxy that changes nothing. It does not
+        # when the server gives no resolved target, gives another line than the
+        # proposal, or gives an answer that is not complete, not for this line
+        # or not the same in both passes.
+        zero = "sha256:" + "0" * 64
+        mutations = (
+            ("pass", None),
+            ('data["edges"] = []', "incomplete_retrieval"),
+            ('del data["edges"]', "incomplete_retrieval"),
+            ('data["edges"][0]["name"] = "supersedes"', "incomplete_retrieval"),
+            ('del data["edges"][0]["to"]["lines"]', "incomplete_retrieval"),
+            ('data["edges"][0]["to"]["line_id"] = "0" * 12', "incomplete_retrieval"),
+            ('data["edges"][0]["to"]["vault"] = "team/pilots"', "incomplete_retrieval"),
+            ('data["edges"][0]["to"]["checksum"] = "' + zero + '"', "incomplete_retrieval"),
+            ('data["edges"].append(json.loads(json.dumps(data["edges"][0])))', "incomplete_retrieval"),
+            ('data["edges"][0]["from"]["lines"] = [9, 9]', "incomplete_retrieval"),
+            ('data["edges"][0]["from"]["note"] = "safety.md"', "incomplete_retrieval"),
+            ('data["edges"][0]["from"]["checksum"] = "' + zero + '"', "incomplete_retrieval"),
+            ('data["edges"][0]["depth"] = 2', "incomplete_retrieval"),
+            ('data["more"] = True', "incomplete_retrieval"),
+            ('data["cursor"] = "c"', "incomplete_retrieval"),
+            ('data["vaults"] = ["org"]', "incomplete_retrieval"),
+            (
+                'sys.stdout.write(json.dumps({"error": {"code": "not_found", "message": "gone"}})); sys.exit(1)',
+                "incomplete_retrieval",
+            ),
+            ('data["edges"][0]["to"]["lines"] = [7, 7] if n >= 2 else [8, 8]', "incomplete_retrieval"),
+            # Another line of the note of the original, another note, and the
+            # copy itself: read still names archive/Plans.md, so for the last
+            # two the answers of the server disagree about the note.
+            ('data["edges"][0]["to"]["lines"] = [7, 7]', "ambiguous_alternatives"),
+            ('data["edges"][0]["to"]["note"] = "other.md"', "ambiguous_alternatives"),
+            (
+                'data["edges"][0]["to"].update(note="other.md", lines=[7, 7], checksum=COPY)',
+                "ambiguous_alternatives",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root = make_root(directory, "Plans", "Other", 7)
+            before = snapshot_tree(root)
+            original_loc = read_canonical_loc(self.binary, root, "org", "archive/Plans.md", 8, who=pilot)
+            copy_loc = read_canonical_loc(self.binary, root, "org", "other.md", 7, who=pilot)
+            links_count = Path(mock_dir) / "links.count"
+            for mutation, expected_reason in mutations:
+                links_count.write_text("0", encoding="utf-8")
+                links_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, pathlib, subprocess, sys
+COPY = {copy_loc["checksum"]!r}
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if sys.argv[-2] == "links":
+    state = pathlib.Path({str(links_count)!r})
+    n = int(state.read_text()) + 1
+    state.write_text(str(n))
+    {mutation}
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with self.subTest(mutation=mutation):
+                    with StdioClient(links_bin, root, pilot) as client:
+                        client.initialize()
+                        res = client.call(evidence(original_ref))
+                        if expected_reason is None:
+                            assert_original_cleared(res, original_loc)
+                        else:
+                            assert_not_cleared(res, expected_reason)
+                        # The copy clears under none of them, not even when the
+                        # changed answer names the copy itself.
+                        res = client.call(evidence(copy_ref(7)))
+                        self.assertEqual(res["status"], "unavailable")
+                        self.assertFalse(res["settled"])
+                        self.assertEqual(res["alternatives"], [])
+                    # One lookup of the link in each read pass of the first call.
+                    self.assertGreaterEqual(int(links_count.read_text(encoding="utf-8")), 1)
+                    if expected_reason is None:
+                        self.assertEqual(int(links_count.read_text(encoding="utf-8")), 4)
+            self.assertEqual(snapshot_tree(root), before)
+
     def test_indented_observations_are_classified_like_their_line_id(self):
         # Exograph reads an observation at any indentation and leaves the
         # indentation out of its line_id: an indented line has no defect and is
@@ -2174,6 +2409,7 @@ sys.stdout.write(json.dumps(data))
     def test_readonly_tool_guard(self):
         with self.assertRaises(ValueError):
             engine._call_exograph([self.binary, "call"], "note_append", {}, 10**12)
+        self.assertEqual(engine.READ_ONLY_TOOLS, {"status", "search", "read", "links"})
 
 
 if __name__ == "__main__":

@@ -133,8 +133,10 @@ Follow [the existing memory workflow](../memory-workflow/WORKFLOW.md) first:
     `defects: 0`, `rejected_authors: 0`, and
     `skipped: {oversize: 0, unreadable: 0}`), two consistent passes of read-only
     `exograph call read` sharing per-note checksum and canonical source
-    resolution tracking (plus repeated `search` before and after reads in query
-    mode), and a matching post-call `status` check under the configured identity
+    resolution tracking (with a read-only `exograph call links` in each pass
+    for every endorsement pointer, plus repeated `search` before and after
+    reads in query mode), and a matching post-call `status` check under the
+    configured identity
     — zero cached permissions and zero mutations to the root tree.
   - Each verified observation's text is bound to its canonical `line_id`
     (matching Exograph's SHA-256 line-body digest), its textual category and
@@ -150,14 +152,22 @@ Follow [the existing memory workflow](../memory-workflow/WORKFLOW.md) first:
     team vaults cannot override organizational Dispatch or Safety authority,
     while team-scoped alternative plans are included only for callers with live
     access to that team vault. An endorsement with a proposal pointer counts
-    only for the proposal at the vault, note and `line_id` the pointer resolves
-    to. A `line_id` is a digest of the line body alone, so the note name of the
-    pointer is resolved with `read` in the endorsement's own vault, where
-    Exograph resolves the pointer: a verbatim copy of an endorsed proposal in
-    another vault or note does not take the endorsement
-    (`ambiguous_alternatives`), and a name that `read` cannot resolve to exactly
-    one note fails closed (`incomplete_retrieval`). An endorsement without a
-    pointer is matched by plan name, to an organizational proposal only.
+    only for the proposal that is the line Exograph itself resolved the pointer
+    to. A `line_id` is a digest of the line body alone, and a pointer is written
+    as a note name and a `line_id`, so the companion does not work out which
+    note the name means. It asks `links` for the `endorses` edge of exactly that
+    endorsement line (one hop, outgoing, in both read passes) and takes the
+    vault, note, line and `line_id` of its far end, the target in Exograph's
+    index: a verbatim copy of an endorsed proposal in another vault, note or
+    line does not take the endorsement (`ambiguous_alternatives`). When `links`
+    gives no single resolved target for the line, or an answer that is not
+    complete, the call fails closed (`incomplete_retrieval`). The note name is
+    also looked up with `read`, only to refuse: when `read` answers with another
+    note than the index did, the two disagree about what the name means and no
+    proposal is cleared (`ambiguous_alternatives`), and a name that `read`
+    cannot resolve to exactly one note fails closed (`incomplete_retrieval`).
+    An endorsement without a pointer is matched by plan name, to an
+    organizational proposal only.
   - Any caller-supplied citation or declared `src:[[...]]` source that Exograph
     confirms is absent or inaccessible is omitted (`omitted_unavailable_count`),
     without revealing whether it was restricted or nonexistent. Unexpected
@@ -203,13 +213,20 @@ execute tools or receive replies.
 - In `evidence` mode, withdrawals are validated bidirectionally against their
   superseded endorsement (`org/dispatch.md`); include both lines when supplying
   explicit evidence.
-- A proposal pointer answers with a note name and a `line_id`, not with a
-  location. The companion resolves the name with `read` (a path, then an exact
-  title, then a title ignoring case; a title that two notes share is refused).
-  Exograph's index resolves a pointer by path, then exact title, then file
-  name, and takes the first such note that holds the line. Where no note has
-  the exact title, the two rules can name different notes of one vault that
-  both hold the same line; the companion does not detect this.
+- The target of a proposal pointer is taken from Exograph's index (`links`),
+  which resolves the note name by path, then exact title, then file name, and
+  takes the first such note that holds the line. `read` resolves a name by
+  path, then exact title, then a title ignoring case, and refuses a title that
+  two notes share. An endorsement clears a proposal only where both name the
+  same note. So the companion cannot tell, and clears nothing, for a pointer
+  that the index resolves by file name alone (`read` finds no note of that
+  name), for a name that matches another note's title when case is ignored
+  (the two answers differ), and for a title that two notes of the vault share.
+- An endorsement without a pointer names a plan and no line, so there is no
+  indexed target to hold it to. As in the `#1253` evaluator it is matched by
+  plan name alone: of two organizational proposals with that name in different
+  notes, either one clears when it is the only one supplied in `evidence`.
+  Both together, and a team copy, are refused (`ambiguous_alternatives`).
 - Suggests at most **one** next prerequisite per call (deterministic order from
   the `#1253` evaluator). When several prerequisites remain open, re-run after
   obtaining the first record.
