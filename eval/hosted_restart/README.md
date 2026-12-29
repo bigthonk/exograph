@@ -92,8 +92,12 @@ For a successful write, the harness compares the reader's cited line, author,
 checksum and write ID with the first receipt and the log. It stops the server,
 deletes the disposable index, runs `sync --no-fetch`, starts a new server and
 repeats the checks in a fresh reader session. Missing, incomplete or
-conflicting evidence fails the case. Only the known, fully readable changed
-fixture supports the zero result. A refusal alone cannot settle a lost reply.
+conflicting evidence fails the case. If the note, the write log, one of its
+month folders or one of its files cannot be listed or read, the harness
+prints `physical count unknown` in place of the counts and the case fails.
+Only a log that is not there at all counts as zero entries. Only the known,
+fully readable changed fixture supports the zero result. A refusal alone
+cannot settle a lost reply.
 
 This tests sequential session-based MCP over HTTP with SSE responses.
 It does not cover TLS, deployed intermediaries, power loss, overlapping

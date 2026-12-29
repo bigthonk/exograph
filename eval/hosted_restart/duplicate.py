@@ -105,12 +105,26 @@ def duplicate(wire, writer, args, case):
     return first, second
 
 
+def logs(vault):
+    """The files of the write log. Path.glob would skip a folder it cannot list."""
+    try:
+        months = sorted((vault / ".exograph/writes").iterdir())
+    except FileNotFoundError:
+        return []  # nothing was ever written, as in the stale control
+    return [path for month in months for path in sorted(month.iterdir()) if path.name.endswith(".jsonl")]
+
+
 def physical(vault, stage):
     """Count the note bytes and write records without relying on MCP or the index."""
-    data = (vault / run.NOTE["note"]).read_bytes()
+    try:
+        data = (vault / run.NOTE["note"]).read_bytes()
+        lines = [line for path in logs(vault) for line in path.read_bytes().splitlines()]
+    except OSError:
+        # What cannot be listed or read may hold a record. That is no count, not zero.
+        print(f"  {stage} physical count unknown")
+        raise
     rows = [line for line in data.decode().splitlines() if run.DECISION in line]
-    records = [json.loads(line) for path in (vault / ".exograph/writes").glob("*/*.jsonl")
-               for line in path.read_bytes().splitlines()]
+    records = [json.loads(line) for line in lines]
     print(f"  {stage} physical copies={len(rows)} log entries={len(records)}")
     return data, rows, records
 

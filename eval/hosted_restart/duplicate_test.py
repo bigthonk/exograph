@@ -144,6 +144,56 @@ class Duplicate(unittest.TestCase):
             with self.subTest(fault=fault), patch.object(duplicate, "physical", changed):
                 self.reject("after-ack/new", "physical evidence changed")
 
+    def test_unlisted_write_log_is_unknown_not_zero(self):
+        physical = duplicate.physical
+        with tempfile.TemporaryDirectory() as probe:
+            os.chmod(probe, 0)
+            try:
+                os.listdir(probe)
+            except PermissionError:
+                pass
+            else:
+                self.skipTest("this user lists a folder whatever its mode")  # root
+            finally:
+                os.chmod(probe, 0o700)
+        # The stale control has no log, so a synthetic record is hidden there.
+        # A real write is hidden in the other.
+        for scenario in ("already-stale/existing", "after-ack/new"):
+            for when in ("live", "rebuilt"):
+                for depth in range(5):
+                    def denied(vault, stage):
+                        if stage != when:
+                            return physical(vault, stage)
+                        writes = vault / ".exograph/writes"
+                        if scenario.startswith("already-stale"):
+                            month = writes / "2026-12"
+                            month.mkdir(parents=True)
+                            (month / "synthetic.jsonl").write_text('{"synthetic": true}\n', encoding="utf-8")
+                        else:
+                            month, = writes.iterdir()
+                        log, = month.iterdir()
+                        closed = (vault / run.NOTE["note"], writes.parent, writes, month, log)[depth]
+                        mode = closed.stat().st_mode
+                        closed.chmod(0)
+                        try:
+                            return physical(vault, stage)
+                        finally:
+                            closed.chmod(mode)  # the disposable root must still be removable
+
+                    with self.subTest(scenario=scenario, when=when, depth=depth), \
+                            patch.object(duplicate, "physical", denied), \
+                            contextlib.redirect_stdout(io.StringIO()) as output:
+                        self.assertFalse(run.check(BINARY, scenario, duplicate.exercise), output.getvalue())
+                        text = output.getvalue()
+                        self.assertNotIn("PASS", text)
+                        self.assertIn(f"  {when} physical count unknown\n  FAIL unknown outcome PermissionError\n",
+                                      text)
+                        self.assertNotIn(when + " physical copies", text)
+                        self.assertEqual(text.count("log entries="), when == "rebuilt")
+                        if when == "rebuilt":
+                            entries = int(scenario == "after-ack/new")
+                            self.assertIn(f"live physical copies={entries} log entries={entries}", text)
+
 
 if __name__ == "__main__":
     unittest.main()
