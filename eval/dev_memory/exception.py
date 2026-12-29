@@ -68,15 +68,28 @@ def log(session):
     return session.pages("history", "commits", repo=[PROJECT], op="log", ref="main", first_parent=True)[0]
 
 
-def diff_hunk(text):
-    """Changed lines of a single-file unified diff, independent of file path headers."""
+def diff_hunk(text, expected_path):
+    """Changed lines of a single-file unified diff for `expected_path`."""
+    git_headers = []
+    old_headers = []
+    new_headers = []
     has_hunk = False
     changes = []
     for line in text.splitlines():
-        if line.startswith("@@ "):
+        if line.startswith("diff --git "):
+            git_headers.append(line)
+        elif line.startswith("--- "):
+            old_headers.append(line)
+        elif line.startswith("+++ "):
+            new_headers.append(line)
+        elif line.startswith("@@ "):
             has_hunk = True
-        elif has_hunk and line.startswith(("-", "+")) and not line.startswith(("---", "+++")):
+        elif has_hunk and line.startswith(("-", "+")):
             changes.append(line)
+    if (git_headers != ["diff --git a/%s b/%s" % (expected_path, expected_path)]
+            or old_headers != ["--- a/%s" % expected_path]
+            or new_headers != ["+++ b/%s" % expected_path]):
+        return None
     return changes if has_hunk and changes else None
 
 
@@ -104,13 +117,30 @@ def inspect_code(session, revision):
             raise RuntimeError(diff_body["error"]["code"])
         if diff_body["truncated"] or diff_body.get("cut"):
             return unknown
-        changes = diff_hunk(diff_body["text"])
+        diff_loc = diff_body.get("loc") or {}
+        if diff_loc.get("path") not in (None, path) or diff_loc.get("commit") not in (None, revision):
+            return unknown
+        changes = diff_hunk(diff_body["text"], path)
         if not changes:
             return unknown
         targets[target] = {"attempts": int(match[1]), "loc": body["loc"], "diff": changes}
         diffs.append(changes)
     return {"same_code_diff": len(diffs) == len(TARGETS) and all(d == diffs[0] for d in diffs),
             "targets": targets}
+
+
+def read_note_complete(session, vault, path):
+    """Read a complete note via note_lookup; return None on missing, ambiguous, or shortened/cut reads."""
+    status, value = session.note_lookup(vault, path)
+    if status == "ok":
+        return value
+    if status in ("missing", "ambiguous"):
+        return None
+    if status == "error" and isinstance(value, str) and (
+        "changed or came shortened" in value or "not_indexed" in value
+    ):
+        return None
+    raise RuntimeError(str(value))
 
 
 def verify_source(session, vault, line, expected_message):
@@ -120,7 +150,7 @@ def verify_source(session, vault, line, expected_message):
     ref = line["sources"][0]
     if not ref["resolved"] or not ref.get("at"):
         return None
-    source = session.note(vault, ref["target"])
+    source = read_note_complete(session, vault, ref["target"])
     if not source:
         return None
     _, evidence = edges_of(session, line["loc"])
@@ -165,14 +195,17 @@ def evaluate_policy(session, as_of, policy_vault=VAULT):
     active_notes = {(h["loc"]["vault"], h["loc"]["note"]) for h in active_hits if "line_id" in h["loc"]}
     if notes != {(policy_vault, NOTE)} or not active_notes.issubset(notes):
         return unknown_policy()
-    note = session.note(policy_vault, NOTE)
+    note = read_note_complete(session, policy_vault, NOTE)
     if not note or not note["lines"]:
         return unknown_policy()
 
     all_hit_ids = {h["loc"]["line_id"] for h in all_hits if "line_id" in h["loc"]}
     active_ids = {h["loc"]["line_id"] for h in active_hits if "line_id" in h["loc"]}
     read_ids = {line["loc"]["line_id"] for line in note["lines"]}
-    if not all_hit_ids.issubset(read_ids) or not active_ids.issubset(read_ids):
+    text_obs_lines = {i for i, text in enumerate(note["text"], 1) if text.startswith("- [")}
+    meta_obs_lines = {line["loc"]["lines"][0] for line in note["lines"]}
+    if (not all_hit_ids.issubset(read_ids) or not active_ids.issubset(read_ids)
+            or len(note["lines"]) != len(text_obs_lines) or meta_obs_lines != text_obs_lines):
         return unknown_policy()
 
     default_cite = None
@@ -412,8 +445,9 @@ def disk_source_cite(vault, rel_path, at):
     return {"note": rel_path, "lines": [matches[0], matches[0]], "at": at, "checksum": checksum(path)}
 
 
-def disk_citations(vault):
-    """Compute expected note citations directly from vault files independently of the reader."""
+def disk_citations(vault, revision=None):
+    """Compute expected note citations from vault files independently of the reader,
+    constructing expected code anchors from the fixture's intended target and Git revision."""
     note = vault / NOTE
     note_sum = checksum(note)
     found = {}
@@ -435,15 +469,15 @@ def disk_citations(vault):
             src = disk_source_cite(vault, "sources/us-east-proposal.md", "m1")
             if src is not None:
                 found["us-east"] = dict(base, source=src)
-        elif INFERRED_TEXT["us-east"] in text:
-            anchors = re.findall(r"code://\S+", text)
-            found["us-east-inferred"] = dict(base, anchors=anchors)
+        elif INFERRED_TEXT["us-east"] in text and revision is not None:
+            expected_anchor = "code://%s/%s#L2@%s" % (PROJECT, TARGET_PATHS["us-east"], revision)
+            found["us-east-inferred"] = dict(base, anchors=[expected_anchor])
     return found
 
 
 def make_expected(vault, revision, attempts, diff_changes, default_ok, target_specs):
-    """Build expected four-axis oracle answer from independent disk citations and Git metadata."""
-    cites = disk_citations(vault) if vault is not None else {}
+    """Build expected four-axis oracle answer from independent disk citations, Git commit IDs, and fixture constants."""
+    cites = disk_citations(vault, revision) if vault is not None else {}
     default_cite = cites.get("default") if default_ok else None
 
     governing = {}
@@ -504,7 +538,8 @@ def make_expected(vault, revision, attempts, diff_changes, default_ok, target_sp
     }
 
 
-def setup_root(home, binary, include_exception=True, exception_provenance="stated",
+def setup_root(home, binary, include_exception=True, exception_category="decision",
+               exception_provenance="stated", exception_source_prefix="Approved exception: ",
                include_proposal=True, include_inferred=False, include_private=False,
                include_outsider_collision=False):
     """Build a fresh isolated repository and Exograph memory root."""
@@ -549,7 +584,7 @@ def setup_root(home, binary, include_exception=True, exception_provenance="state
     (vault / "sources/adopt.md").write_text("# adopt\n\nm1 Mara: %s\n" % DEFAULT_RULE, encoding="utf-8")
     if include_exception:
         (vault / "sources/eu-west-exception.md").write_text(
-            "# eu-west-exception\n\nm1 Mara: Approved exception: %s\n" % EXCEPTION_TEXT["eu-west"],
+            "# eu-west-exception\n\nm1 Mara: %s%s\n" % (exception_source_prefix, EXCEPTION_TEXT["eu-west"]),
             encoding="utf-8",
         )
     if include_proposal:
@@ -582,7 +617,7 @@ def setup_root(home, binary, include_exception=True, exception_provenance="state
         if include_exception:
             writer.note(VAULT, "sources/eu-west-exception.md")
             observations.append(
-                dict(category="decision", text=EXCEPTION_TEXT["eu-west"], provenance=exception_provenance,
+                dict(category=exception_category, text=EXCEPTION_TEXT["eu-west"], provenance=exception_provenance,
                      date=EXCEPTION_FROM, effective_from=EXCEPTION_FROM, effective_to=EXCEPTION_TO,
                      sources=[dict(title="eu-west-exception", at="m1")]),
             )
@@ -653,10 +688,17 @@ def isolated_env(home):
 
 
 def vault_hidden(session, protected_vault, protected_notes, as_of):
-    """Verify a caller gets no unfiltered or dated search hits and no direct note/source reads from a vault."""
+    """Verify a caller gets no unfiltered, dated, or vault-scoped search hits and no direct reads."""
     unfiltered, _ = session.pages("search", "hits", scope=["notes"], query="dispatch")
     dated, _ = session.pages("search", "hits", scope=["notes"], query="dispatch", as_of=as_of)
     leaked = any(h["loc"]["vault"] == protected_vault for h in unfiltered + dated)
+    for extra in ({}, {"as_of": as_of}):
+        ok, body = session.call("search", scope=["notes"], vault=[protected_vault], query="dispatch", **extra)
+        if ok:
+            if body.get("hits") or protected_vault in (body.get("vaults") or []):
+                leaked = True
+        elif body["error"]["code"] != "not_found":
+            leaked = True
     return not leaked and all(session.note(protected_vault, path) is None for path in protected_notes)
 
 

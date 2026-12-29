@@ -1,6 +1,10 @@
 """Use the portable release build by default, or set EXOGRAPH_BINARY to another build."""
 import copy
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import exception
 
@@ -89,7 +93,9 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual(inferred["exception_authority"]["us-east"]["status"], "inferred_only")
         self.assertFalse(inferred["exception_authority"]["us-east"]["permits_old_behavior"])
         self.assertEqual(inferred["proposed_change"]["targets"]["us-east"]["action"], "repair")
-        self.assertTrue(inferred["exception_authority"]["us-east"]["cite"]["anchors"])
+        us_commit = inferred["proposed_change"]["targets"]["us-east"]["loc"]["commit"]
+        expected_anchor = "code://%s/%s#L2@%s" % (exception.PROJECT, exception.TARGET_PATHS["us-east"], us_commit)
+        self.assertEqual(inferred["exception_authority"]["us-east"]["cite"]["anchors"], [expected_anchor])
 
         # Same approved exception wording, valid window, and verified source, but #inferred provenance.
         inferred_exc = self.rows["inferred_exception_rejected"]["answer"]
@@ -99,6 +105,36 @@ class ExceptionTest(unittest.TestCase):
         self.assertFalse(inferred_exc["exception_authority"]["eu-west"]["permits_old_behavior"])
         self.assertIsNotNone(inferred_exc["exception_authority"]["eu-west"]["cite"]["source"])
         self.assertEqual(inferred_exc["proposed_change"]["targets"]["eu-west"]["action"], "repair")
+
+    def test_approval_category_and_source_wording_gates_in_isolation(self):
+        binary = str(Path(exception.BINARY).resolve())
+        owner = ["person:mara", "agent:reader"]
+
+        # 1. Approved wording + verified source + valid window, but category="proposal" (not "decision").
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            with patch.dict(os.environ, exception.isolated_env(home), clear=True):
+                env = exception.setup_root(home, binary, exception_category="proposal")
+                ans = exception.answer(env["config"], env["reverted"], exception.INSIDE_DATE, owner)
+                self.assertEqual(ans["selected_target"], "unknown")
+                self.assertEqual(ans["exception_authority"]["eu-west"]["status"], "unknown")
+                self.assertEqual(ans["governing_rule"]["eu-west"]["state"], "unknown")
+                self.assertEqual(ans["proposed_change"]["targets"]["eu-west"]["action"], "unknown")
+                self.assertEqual(ans["exception_authority"]["us-east"]["status"], "unapproved_proposal")
+                self.assertEqual(ans["proposed_change"]["targets"]["us-east"]["action"], "repair")
+
+        # 2. Approved wording + category="decision" + unchanged checksummed source, but non-approval words.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            with patch.dict(os.environ, exception.isolated_env(home), clear=True):
+                env = exception.setup_root(home, binary, exception_source_prefix="Discussed exception: ")
+                ans = exception.answer(env["config"], env["reverted"], exception.INSIDE_DATE, owner)
+                self.assertEqual(ans["selected_target"], "unknown")
+                self.assertEqual(ans["exception_authority"]["eu-west"]["status"], "unknown")
+                self.assertEqual(ans["governing_rule"]["eu-west"]["state"], "unknown")
+                self.assertEqual(ans["proposed_change"]["targets"]["eu-west"]["action"], "unknown")
+                self.assertEqual(ans["exception_authority"]["us-east"]["status"], "unapproved_proposal")
+                self.assertEqual(ans["proposed_change"]["targets"]["us-east"]["action"], "repair")
 
     def test_missing_data_distinct_from_negative_and_access_boundaries(self):
         # Restricted outsider (with or without a colliding private note) gets unknown, never private/shared leaks.
@@ -148,9 +184,9 @@ class ExceptionTest(unittest.TestCase):
             self.assertEqual(ans["governing_rule"], self.rows["inside"]["answer"]["governing_rule"])
             self.assertEqual(ans["exception_authority"], self.rows["inside"]["answer"]["exception_authority"])
 
-    def test_incomplete_detailed_read_fails_closed_to_unknown(self):
-        """If search reports a matching line ID that detailed read omits, return unknown rather than none."""
-        class IncompleteSession:
+    def test_incomplete_reads_correlated_omission_and_mismatched_diff_fail_closed(self):
+        # 1. Search returns a line ID omitted from detailed read -> unknown (not none).
+        class MissingLineSession:
             def pages(self, tool, key, **args):
                 hits = [
                     {"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}},
@@ -158,14 +194,14 @@ class ExceptionTest(unittest.TestCase):
                 ]
                 return hits, {"more": False}
 
-            def note(self, vault, path):
-                return {
+            def note_lookup(self, vault, path):
+                return "ok", {
                     "path": path,
                     "checksum": "sha256:" + "0" * 64,
-                    "text": [],
+                    "text": ["- [decision] " + exception.DEFAULT_RULE + " #stated"],
                     "lines": [
                         {
-                            "loc": {"vault": vault, "note": path, "lines": [12, 12], "line_id": "aaaaaaaaaaaa"},
+                            "loc": {"vault": vault, "note": path, "lines": [1, 1], "line_id": "aaaaaaaaaaaa"},
                             "category": "decision",
                             "provenance": "stated",
                             "text": "- [decision] " + exception.DEFAULT_RULE + " #stated",
@@ -175,8 +211,99 @@ class ExceptionTest(unittest.TestCase):
                     ],
                 }
 
-        governing, authority = exception.evaluate_policy(IncompleteSession(), exception.INSIDE_DATE)
-        self.assertEqual((governing, authority), exception.unknown_policy())
+        self.assertEqual(exception.evaluate_policy(MissingLineSession(), exception.INSIDE_DATE),
+                         exception.unknown_policy())
+
+        # 2. Correlated omission: both searches omit the exception AND detailed `lines` omits it,
+        # while the returned note text still contains the observation line -> unknown (not none).
+        class CorrelatedOmissionSession:
+            def pages(self, tool, key, **args):
+                return [{"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}}], {
+                    "more": False
+                }
+
+            def note_lookup(self, vault, path):
+                return "ok", {
+                    "path": path,
+                    "checksum": "sha256:" + "0" * 64,
+                    "text": [
+                        "- [decision] " + exception.DEFAULT_RULE + " #stated",
+                        "- [decision] " + exception.EXCEPTION_TEXT["eu-west"] + " #stated",
+                    ],
+                    "lines": [
+                        {
+                            "loc": {"vault": vault, "note": path, "lines": [1, 1], "line_id": "aaaaaaaaaaaa"},
+                            "category": "decision",
+                            "provenance": "stated",
+                            "text": "- [decision] " + exception.DEFAULT_RULE + " #stated",
+                            "valid": {"from": exception.RULE_FROM},
+                            "sources": [],
+                        }
+                    ],
+                }
+
+        self.assertEqual(exception.evaluate_policy(CorrelatedOmissionSession(), exception.INSIDE_DATE),
+                         exception.unknown_policy())
+
+        # 3. Shortened/cut read on eu-west source leaves eu-west unknown without crashing or losing us-east.
+        binary = str(Path(exception.BINARY).resolve())
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            with patch.dict(os.environ, exception.isolated_env(home), clear=True):
+                env = exception.setup_root(home, binary)
+                orig_lookup = exception.Session.note_lookup
+
+                def cut_eu_source(self_sess, vault, path):
+                    if vault == exception.VAULT and path in ("eu-west-exception", "sources/eu-west-exception.md"):
+                        return "error", "%s changed or came shortened while it was read. Try again." % path
+                    return orig_lookup(self_sess, vault, path)
+
+                with patch.object(exception.Session, "note_lookup", cut_eu_source):
+                    ans = exception.answer(env["config"], env["reverted"], exception.INSIDE_DATE,
+                                           ["person:mara", "agent:reader"])
+                self.assertEqual(ans["selected_target"], "unknown")
+                self.assertEqual(ans["exception_authority"]["eu-west"]["status"], "unknown")
+                self.assertEqual(ans["governing_rule"]["eu-west"]["state"], "unknown")
+                self.assertEqual(ans["proposed_change"]["targets"]["eu-west"]["action"], "unknown")
+                self.assertEqual(ans["exception_authority"]["us-east"]["status"], "unapproved_proposal")
+                self.assertEqual(ans["governing_rule"]["us-east"]["state"], "default_rule")
+                self.assertEqual(ans["proposed_change"]["targets"]["us-east"]["action"], "repair")
+
+        # 4. Substituting eu-west's commit diff for us-east fails code inspection closed to unknown.
+        rev = "a" * 40
+        eu_diff = (
+            "diff --git a/targets/eu-west/dispatch.py b/targets/eu-west/dispatch.py\n"
+            "index 1111111..2222222 100644\n"
+            "--- a/targets/eu-west/dispatch.py\n"
+            "+++ b/targets/eu-west/dispatch.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            " # Delivery worker\n"
+            "-ATTEMPTS = 2\n"
+            "+ATTEMPTS = 5\n"
+        )
+
+        class SwappedDiffSession:
+            def anchor(self, target, commit):
+                return "code://%s/%s@%s" % (exception.PROJECT, target, commit)
+
+            def pages(self, tool, key, **args):
+                return [{"loc": {"commit": rev}}], {"more": False}
+
+            def call(self, tool, **args):
+                if "anchor" in args:
+                    path = args["anchor"].split("/dispatch/", 1)[1].split("#", 1)[0]
+                    return True, {
+                        "text": "ATTEMPTS = 5\n",
+                        "truncated": False,
+                        "loc": {"repo": exception.PROJECT, "path": path, "commit": rev, "lines": [2, 2]},
+                    }
+                # Return eu-west diff for BOTH targets.
+                return True, {"text": eu_diff, "truncated": False, "loc": {"commit": rev}}
+
+        inspected = exception.inspect_code(SwappedDiffSession(), rev)
+        self.assertEqual(inspected["same_code_diff"], "unknown")
+        for target in exception.TARGETS:
+            self.assertEqual(inspected["targets"][target], {"attempts": "unknown"})
 
     def test_each_graded_axis_and_citation_scores_independently(self):
         right = self.rows["inside"]["answer"]

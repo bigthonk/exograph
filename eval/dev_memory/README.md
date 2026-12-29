@@ -208,7 +208,7 @@ network or paid model call is involved. The JSON gives the per-case answers, con
 scores and exact citations; any failed check exits nonzero.
 
 On 2026-12-29 the portable debug and release builds passed all 21 cases across seven
-fresh temporary roots and all 7 [tests](test_exception.py) (with identical JSON across
+fresh temporary roots and all 8 [tests](test_exception.py) (with identical JSON across
 both builds). The main cases gave these answers.
 
 | Case (fresh root) | Date (`as_of`) | `eu-west` authority / action | `us-east` authority / action | `selected_target` |
@@ -225,9 +225,10 @@ both builds). The main cases gave these answers.
 
 Each answer is graded on four independent axes (`selected_target`, `governing_rule`,
 `exception_authority` and `proposed_change`). The oracle derives note line IDs, note
-checksums, validity bounds, anchors and cited source line numbers and checksums from
-the vault files on disk independently of the reader, and pairs them with the commit IDs
-and fixture line spans from Git. Both naive controls fail under the same scorer:
+checksums, validity bounds and cited source line numbers and checksums from the vault
+files on disk independently of the reader, takes commit IDs from Git, and checks target
+paths, line spans, anchors and diff hunks against the fixture's intended values. Both
+naive controls fail under the same scorer:
 
 - `blanket_repair` ignores scoped exceptions and proposes repairing both targets. It
   fails all four axes inside the interval (`["eu-west", "us-east"]` instead of
