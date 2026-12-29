@@ -18,6 +18,7 @@ from evaluate import Hold, directory, load, require, route_case, valid_name
 from mcp import check as violations
 from mcp_http import Client, Endpoint, Failure, TOKEN, ToolError
 from recheck import checked, complete, note_path, read
+from session import author_id
 from smoke import IDENTITY, STATUS_VAULT, Parser
 from verify import caller, check_index
 
@@ -66,6 +67,9 @@ EXPLANATIONS = {
         "Restore a complete authorized view and repeat. Never join another reader's view."),
 }
 STAMP = re.compile(r"\(by:([^@\s()]+)@([0-9a-f]{8}) \d{4}-\d{2}-\d{2}\)")
+# The shape checker reads vault ids in lowercase. A name may hold capitals after its first
+# character (contract 7.8 row 65), which the smoke client's pattern allows for.
+CAPITALS = re.compile(r".*: not a vault id: '([^']*)'")
 OTHER = ("The inputs or this view cannot establish a result.",
          "Check the input or access that the reason names, then repeat.")
 
@@ -98,22 +102,24 @@ def recorded(author, quote, actor, kind):
     owner = actor if kind == "human" else owners.get(actor) if isinstance(owners, dict) else None
     # Only one shape is evidence: a person alone, or one agent alone or acting for its person owner.
     # A chain given on a command line (`local`) or implied is a claim. A team's agent and a longer
-    # chain have several people behind them. A record at odds with the line's own stamp or with the
-    # policy's kind is nobody's.
+    # chain have several people behind them. A record of another kind than the policy's, or one
+    # that is not the record the line is stamped with, is nobody's. The stamp names the record by
+    # the hash of its fields (contract 7.5), so no other chain or owner can stand under that id.
     plain = (author["identity_trust"] == "credential" and author["origin"] == "record"
              and author["kind"] == kind and person(owner)
              and owners == ({} if kind == "human" else {actor: owner})
              and author["chain"] in ([[actor]] if kind == "human" else [[actor], [owner, actor]])
+             and author_id(author) == author["id"]
              and STAMP.findall(quote) == [(actor.split(":")[1], author["id"])])
     return owner if plain else None
 
 
-def cited(session, policy, case, aliases, paths):
+def cited(service, policy, case, aliases, paths):
     """The owner recorded for every cited line, or None, by canonical participant."""
     notes, lines = {}, {aliases[name]: [] for name in case["participants"]}
     try:
         for key, path in sorted(paths.items()):
-            note = read(session, policy["vault"], path, notes)
+            note = read(service, policy["vault"], path, notes)
             actor = aliases[case["claims"][key]["by"]]
             kind = policy["principals"][actor]["kind"]
             lines[actor].append(recorded(*cited_line(note, key), actor, kind))
@@ -175,7 +181,8 @@ class Whole:
 
     def tool(self, name, arguments):
         body = self.client.tool(name, arguments)
-        require(complete(body) and not violations(name, arguments, True, body),
+        problems = [CAPITALS.fullmatch(problem) for problem in violations(name, arguments, True, body)]
+        require(complete(body) and all(known and STATUS_VAULT.fullmatch(known[1]) for known in problems),
                 "unavailable" if name == "status" else "unverifiable_evidence")
         return body
 
@@ -210,15 +217,15 @@ def explain(policy, case, paths, port, organisation):
     client = Client("reviewer-independence", Endpoint(host, port, "/mcp", None), token, 5)
     try:
         client.initialize()
-        session = Whole(client)
-        status = session.tool("status", {"verbosity": "detailed"})
+        service = Whole(client)
+        status = service.tool("status", {"verbosity": "detailed"})
         author = caller(status, organisation, policy["vault"])
         stop = reviewer_chain(policy, route, author)
         if stop:
             return stop
         check_index(status)
-        lines = cited(session, policy, case, aliases, paths)
-        status = session.tool("status", {"verbosity": "detailed"})
+        lines = cited(service, policy, case, aliases, paths)
+        status = service.tool("status", {"verbosity": "detailed"})
         require(caller(status, organisation, policy["vault"]) == author, "unverified_caller")
         check_index(status)
         return conclude(policy, route, author, lines)

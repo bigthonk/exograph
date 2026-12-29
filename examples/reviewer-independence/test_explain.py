@@ -22,6 +22,7 @@ import explain
 from evaluate import digest, directory, evaluate, route_case
 from local_root import LocalRoot
 from mcp_http import Client, ToolError, until
+from session import author_id
 
 BINARY = os.environ.get("EXOGRAPH_BINARY", HERE.parents[1] / "rattle/rust/target/debug/exograph")
 CONFIG = """schema = 2
@@ -47,6 +48,8 @@ owner = "person:cy"
 owner = "person:dee"
 [agents.shared]
 owner = "team:desk"
+[agents.spareA]
+owner = "person:dee"
 """
 # actor: (option, the actor's words, the radio message they rest on)
 POSITIONS = {
@@ -576,6 +579,11 @@ class Rule(Replay):
         def other_record(body):
             body["lines"][0]["author"]["id"] = "0a0b0c0d"
 
+        def other_owner(body):
+            # The same stamp and id, with another person behind it than the record was hashed for.
+            author = body["lines"][0]["author"]
+            author["chain"], author["owners"] = [author["actor"]], {author["actor"]: "person:dee"}
+
         def totals_cut(body):
             body["totals"]["cut"] = True
 
@@ -590,6 +598,7 @@ class Rule(Replay):
                 (3, repeated, "unverifiable_claim"),
                 (4, lambda body: body["lines"].clear(), "unverifiable_claim"),
                 (2, local, "missing_identity_evidence"), (3, other_record, "missing_identity_evidence"),
+                (3, other_owner, "missing_identity_evidence"),
                 (1, totals_cut, "unavailable"), (5, totals_cut, "unavailable"),
                 (1, lambda body: body.update(extra=1), "unavailable"),
                 (4, lambda body: body["lines"][0].update(extra=1), "unverifiable_evidence")):
@@ -643,12 +652,18 @@ def replaced(value, path, junk):
     return value
 
 
-def record(actor, owner, trust="credential", origin="record", delegated=True, id="0a0b0c0d"):
+def named(author, **changes):
+    """The record with these fields, under the id that contract 7.5 gives exactly those fields."""
+    author = dict(author, **changes)
+    return dict(author, id=author_id(author))
+
+
+def record(actor, owner, trust="credential", origin="record", delegated=True):
     """An author record as the contract gives it: a person, or an agent with a person owner."""
     human = actor.startswith("person:")
-    return dict(id=id, kind="human" if human else "ai", actor=actor, origin=origin,
-                chain=[actor] if human or not delegated else [owner, actor],
-                owners={} if human else {actor: owner}, identity_trust=trust)
+    return named(dict(kind="human" if human else "ai", actor=actor, origin=origin,
+                      chain=[actor] if human or not delegated else [owner, actor],
+                      owners={} if human else {actor: owner}, identity_trust=trust))
 
 
 def stamped(author, text="Use the 13:00 report."):
@@ -657,9 +672,9 @@ def stamped(author, text="Use the 13:00 report."):
     return f"- [decision] {text} #stated {stamp} (unsourced - owner fiat, radio log) ({DAY})"
 
 
-def written(author, text):
+def written(author, text, name=None):
     """A complete detailed read of a note with one line of that author."""
-    name, row = author["actor"].split(":")[1], stamped(author, text)
+    name, row = name or author["actor"].split(":")[1], stamped(author, text)
     key = hashlib.sha256(row[2:].encode()).hexdigest()[:12]
     body = f"---\ntitle: {name}\ntype: note\n---\n# {name}\n\n## Observations\n\n{row}\n"
     checksum = "sha256:" + hashlib.sha256(body.encode()).hexdigest()
@@ -718,8 +733,8 @@ class Offline(unittest.TestCase):
             server=dict(chain=chain, principal="ferries", agent="reader", identity_trust="credential",
                         vaults=["agent/reader", "org", "person/dee"], write_vaults=["person/dee", "org"],
                         version="0.2.0", schema=1, role="indexer"),
-            author=dict(record("agent:reader", "person:dee", id="0e0f0a0b"),
-                        harness="invented 1", harness_trust="client-reported"),
+            author=named(record("agent:reader", "person:dee"),
+                         harness="invented 1", harness_trust="client-reported"),
             totals=dict(repos=0, behind=0, max_lag_seconds=0), repos=[],
             vault=dict(lines=3, notes=3, defects=0, drifted=0, rejected_authors=0,
                        skipped=dict(oversize=0, unreadable=0)))
@@ -765,6 +780,41 @@ class Offline(unittest.TestCase):
         result, calls = self.command(notes={})
         self.assertEqual((result["status"], result["reason"]), ("hold", "unverifiable_evidence"))
         self.assertNotIn("participants", result)
+
+    def test_two_records_under_one_stamp_are_not_both_evidence(self):
+        # Reed has a second line. Both lines carry one stamp, and the two answers disagree about
+        # the owner behind it. At most one of them is the record that the stamp names.
+        first = record("agent:reed", "person:ana", delegated=False)
+        other = dict(first, owners={"agent:reed": "person:dee"})
+        for authors, reason, found in (
+                ((first, first), "separate_owners", counts(separate=3)),
+                ((first, other), "missing_identity_evidence", counts(separate=2, unverified=1)),
+                ((other, first), "missing_identity_evidence", counts(separate=2, unverified=1)),
+                ((other, other), "missing_identity_evidence", counts(separate=2, unverified=1)),
+                ((named(other), named(other)), "common_owner", counts(same_owner=1, separate=2))):
+            case, paths, notes = copy.deepcopy((self.case, self.paths, self.notes))
+            for key in [key for key, claim in case["claims"].items() if claim["by"] == "agent:reed"]:
+                del case["claims"][key], notes[paths.pop(key)]
+            for name, text, author in zip(("one", "two"), ("Use the 13:00 report.", "Keep it."), authors):
+                key, note = written(author, text, name)
+                case["claims"][key] = dict(by="agent:reed", option="13:00", text=text, depends_on=[],
+                                           sources=["sources/radio.md@m5"])
+                paths[key], notes[name + ".md"] = name + ".md", note
+            with self.subTest(owners=[author["owners"] for author in authors]):
+                result, _ = self.command(case=case, paths=paths, notes=notes)
+                self.assertEqual((result["reason"], result["participants"]), (reason, found))
+
+    def test_a_vault_name_with_capitals_is_the_one_allowed_difference(self):
+        def reach(*more):
+            server = dict(self.status["server"], vaults=sorted(self.status["server"]["vaults"] + [*more]))
+            return dict(self.status, server=server)
+
+        self.assertEqual(self.answer(status=reach("agent/spareA", "team/deskB"))[:2],
+                         ("eligible", "separate_owners"))
+        for vault in ("agent/Spare", "agent/spare_a", "agent/spare a", "other/spareA", "agent/", "Org",
+                      "agent/spareA'", "agent/spare/A"):
+            with self.subTest(vault=vault):
+                self.assertEqual(self.answer(status=reach(vault)), ("hold", "unavailable", ["status"]))
 
     def test_names_the_service_could_not_hold_stop_before_connecting(self):
         owner = dict(self.policy["principals"], **{"agent:reed": dict(
@@ -812,8 +862,6 @@ class Offline(unittest.TestCase):
                 inner = at(value, path)
                 if not isinstance(inner, dict) or (name == "notes" and path[:1] != (note,)):
                     continue
-                if path[-1:] in (("owners",), ("valid",)) and extra != "cut":
-                    continue    # objects with open keys or checked by what uses them
                 with self.subTest(name=name, path=path, extra=extra):
                     damaged = replaced(value, path, dict(inner, **{extra: True}))
                     self.assertEqual(self.command(**{name: damaged})[0]["status"], "hold")
@@ -843,7 +891,7 @@ class Offline(unittest.TestCase):
         # Another actor's session is an answer about the caller, not about evidence.
         other = ["person:ana", "agent:second"]
         status = dict(self.status, server=dict(self.status["server"], chain=other, agent="second"),
-                      author=dict(record("agent:second", "person:ana"), id="0e0f0a0b"))
+                      author=record("agent:second", "person:ana"))
         self.assertEqual(self.answer(status=status), ("ineligible", "different_caller", ["status"]))
 
     def test_cited_line_is_located_by_id_position_and_text(self):
@@ -869,32 +917,45 @@ class Offline(unittest.TestCase):
         self.assertEqual(owner(plain), "person:p1")
         self.assertEqual(owner(record("agent:a", "person:p1", delegated=False)), "person:p1")
         self.assertEqual(owner(person, actor="person:p1", kind="human"), "person:p1")
-        relayed = dict(plain, chain=["person:p1", "agent:relay", "agent:a"],
+        self.assertEqual(owner(named(plain, model="invented/model", model_trust="client-reported",
+                                     harness="invented 1", harness_trust="client-reported")), "person:p1")
+        # Each of these is a whole record under its own right id. Only its shape is not plain.
+        relayed = dict(chain=["person:p1", "agent:relay", "agent:a"],
                        owners={"agent:relay": "team:desk", "agent:a": "person:p1"})
-        for author in (
-                record("agent:a", "person:p1", trust="local"),
-                record("agent:a", "person:p1", origin="implicit"),
-                dict(plain, owners={"agent:a": "team:desk"}), dict(plain, owners={"agent:a": "agent:b"}),
-                dict(plain, chain=["agent:a"], owners={"agent:a": "team:desk"}), relayed,
+        for changes in (
+                dict(identity_trust="local"), dict(origin="implicit"),
+                dict(owners={"agent:a": "team:desk"}), dict(owners={"agent:a": "agent:b"}),
+                dict(chain=["agent:a"], owners={"agent:a": "team:desk"}), relayed,
                 # A chain and an owner that no config allows together: evidence for neither person.
-                dict(plain, chain=["person:p2", "agent:a"]), dict(plain, owners={"agent:a": "person:p2"}),
-                dict(plain, owners={"agent:a": "person:p1", "agent:b": "person:p2"}),
-                dict(plain, owners={}), dict(plain, owners=[]), dict(plain, owners={"agent:a": 1}),
-                dict(plain, chain=[]), dict(plain, chain="person:p1"), dict(plain, kind="human"),
-                dict(plain, chain=["agent:b", "agent:a"],
+                dict(chain=["person:p2", "agent:a"]), dict(owners={"agent:a": "person:p2"}),
+                dict(owners={"agent:a": "person:p1", "agent:b": "person:p2"}),
+                dict(owners={}), dict(owners=[]), dict(owners={"agent:a": 1}),
+                dict(chain=[]), dict(chain="person:p1"), dict(kind="human"),
+                dict(chain=["agent:b", "agent:a"],
                      owners={"agent:b": "person:p2", "agent:a": "person:p1"})):
+            with self.subTest(changes=changes):
+                self.assertIsNone(owner(named(plain, **changes)))
+        for changes in (dict(kind="ai"), dict(owners={"agent:a": "person:p2"}),
+                        dict(chain=["person:p2", "person:p1"]), dict(chain=[])):
+            with self.subTest(changes=changes):
+                self.assertIsNone(owner(named(person, **changes), actor="person:p1", kind="human"))
+        # Each of these has a plain shape, under an id that its fields do not give. Two records
+        # that disagree can so never both stand under one stamp.
+        alone = record("agent:a", "person:p1", delegated=False)
+        for author in (dict(alone, owners={"agent:a": "person:p2"}), dict(plain, chain=["agent:a"]),
+                       dict(alone, chain=["person:p1", "agent:a"]), dict(plain, harness="invented 1"),
+                       dict(plain, model="invented/model", model_trust="client-reported"),
+                       dict(plain, id="0a0b0c0d"), dict(person, id=plain["id"])):
             with self.subTest(author=author):
-                self.assertIsNone(owner(author))
-        for author in (dict(person, kind="ai"), dict(person, owners={"agent:a": "person:p2"}),
-                       dict(person, chain=["person:p2", "person:p1"]), dict(person, chain=[])):
-            with self.subTest(author=author):
-                self.assertIsNone(owner(author, actor="person:p1", kind="human"))
+                self.assertIsNone(owner(author, kind=author["kind"], actor=author["actor"]))
         # The record must be the one the line itself is stamped with, once.
         good = stamped(plain)
-        for quote in (stamped(dict(plain, id="0a0b0c0e")), good.replace("by:a@", "by:b@"),
+        self.assertNotEqual(plain["id"], plain["id"].upper())
+        for quote in (stamped(dict(plain, id="0a0b0c0d")), good.replace("by:a@", "by:b@"),
                       good.replace(f" {DAY})", ")", 1), good.replace("(by:", "(by "),
                       "- [decision] No stamp.",
-                      good + " " + good[good.index("(by:"):], good.replace("0a0b0c0d", "0A0B0C0D")):
+                      good + " " + good[good.index("(by:"):],
+                      good.replace(plain["id"], plain["id"].upper())):
             with self.subTest(quote=quote):
                 self.assertIsNone(owner(plain, quote))
         with self.assertRaisesRegex(explain.Hold, "^unverifiable_claim$"):

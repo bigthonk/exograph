@@ -106,7 +106,9 @@ the policy vault's name and the note paths, and nothing else from the case.
 It writes no vote, line, review or credential. Every answer must be uncut
 and have exactly the shape the [contract](../../docs/CONTRACT.md#76-responses-and-tools)
 gives it, as [the evaluation's checker](../../eval/mcp.py) reads it.
-Anything else holds the result.
+Anything else holds the result. One difference from that checker is
+allowed: a vault named after a person, agent or team may hold capital
+letters after its first character, as such names may.
 
 ## Read the explanation
 
@@ -118,7 +120,7 @@ relation to the reviewer.
 | `same_actor` | The reviewer is this participant. A second session, credential or tool does not make a second reviewer. |
 | `same_owner` | Another name with the reviewer's owner. Either the directory lists that owner for both, or a plain credential record shows that owner behind a cited line, now or before a transfer. A person and their own agent count here too. |
 | `separate` | Every cited line of this participant has a plain credential record: a person alone, or one agent alone or acting for its person owner. Neither a recorded owner nor the directory's is the reviewer's. |
-| `unverified` | Nothing above is shown. The participant has no cited line, or a cited line without a plain record: `local`, implied, through more than one agent, owned by a team, at odds with the policy's kind for its author, or not the record the line itself is stamped with. |
+| `unverified` | Nothing above is shown. The participant has no cited line, or a cited line without a plain record: `local`, implied, through more than one agent, owned by a team, at odds with the policy's kind for its author, or not the record the line itself is stamped with. The directory can still show the reviewer's owner for such a participant, which counts as `same_owner`. |
 
 `caller` is `verified_delegation` for an agent acting for its owner and
 `verified_caller` for a person or agent acting directly. The tool a client
@@ -179,19 +181,26 @@ about the ferry.
   compared with the reviewer's owner. An owner who appears in neither
   stays hidden, and so does a participant left off the roster.
 - Ownership by a team and chains through more than one agent are not
-  settled here, whoever is first in the chain. They give `unverified` for
-  a participant and `hold` for the reviewer.
-- A participant known only by name has no chain to compare. Unless the
-  roster or the directory already shows the reviewer or the reviewer's
-  owner there, that holds the result. Add the line that records their
-  part as a claim. The existing reviewer check accepts the directory
-  alone for other participants.
+  settled here, whoever is first in the chain. For the reviewer they
+  give `hold`. For a participant such lines are evidence for nobody. The
+  participant is `unverified`, unless it is the reviewer or the directory
+  lists the reviewer's owner for it.
+- A participant known only by name has no chain to compare and is
+  `unverified`, with the same two exceptions. An `unverified` participant
+  holds the result only where the [order above](#read-the-explanation)
+  has not already settled it: the human gate, a shown common owner and a
+  missing role come first. Add the line that records their part as a
+  claim. The existing reviewer check accepts the directory alone for
+  other participants.
 - A claim's `by` must be the identity that wrote the line. A line written
   under a former name of its author, or by a person's agent where the case
   names the person, holds the result as `unverifiable_claim`.
 - Only a plain record counts, and only as the record of the line that is
-  stamped with it. Any other record is evidence for nobody, whoever it
-  names. The record's own hash is not recomputed.
+  stamped with it: its fields must hash to the id in the stamp, as the
+  [contract](../../docs/CONTRACT.md#75-author-records) sets out.
+  Any other record is evidence for nobody, whoever it names. That includes
+  a salted record, which a server writes when another record already held
+  the id. Its salt is in no answer, so it cannot be recomputed here.
 - Only authorship is read. Check the cited text, sources and relations
   with the [evidence recheck](../decision-policy/README.md#recheck-the-evidence).
   Notes over 2,000 lines, files the index skipped, cut answers and
