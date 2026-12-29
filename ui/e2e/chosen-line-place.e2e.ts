@@ -129,6 +129,20 @@ async function expectStatus(page: Page, holder: Locator, state: string, what: st
   await expectInSight(status.locator('[data-status-badge]'), `${what}: the status badge`);
 }
 
+/** A short banner takes only its own space, including the gap before the note. */
+async function expectFittedStatus(page: Page) {
+  const extra = await statuses(page).evaluate((status) => {
+    const box = status.parentElement;
+    if (!box) throw new Error('missing status container');
+    return (
+      box.getBoundingClientRect().height -
+      status.getBoundingClientRect().height -
+      parseFloat(getComputedStyle(status).marginBottom)
+    );
+  });
+  expect(Math.abs(extra), 'no clipping or empty area below the status').toBeLessThan(1);
+}
+
 test.describe('choosing a line leaves it where it is', () => {
   let root = '';
   let alice: UiServer | null = null;
@@ -227,6 +241,40 @@ test.describe('choosing a line leaves it where it is', () => {
       });
       await expectInSight(action(name), name);
     }
+
+    // Step from a short bookmark to the fork and away. Back must open the
+    // whole warning again, even though the step used the shorter height.
+    const tuesday = await line(page, TUESDAY).getAttribute('data-line-id');
+    if (!tuesday) throw new Error('missing Tuesday');
+    await page.setViewportSize(NARROW[1]);
+    await open(page, server(), href('fork.md', tuesday));
+    await statusIs(page, 'current', 'short bookmark');
+    await expectFittedStatus(page);
+    await lines(page).focus();
+    await page.keyboard.press('ArrowUp');
+    await statusIs(page, 'replaced', 'stepping to the fork');
+    await page.keyboard.press('ArrowDown');
+    await statusIs(page, 'current', 'leaving the fork');
+    await page.goBack();
+    await statusIs(page, 'replaced', 'returning to the fork');
+    await page.getByRole('main').evaluate((main) => {
+      main.scrollTop = 0;
+    });
+    await expectInSight(action('Follow branch 2'), 'after Back');
+
+    // A sticky refusal must not leave a transparent overlay the height of the fork.
+    await page.route('**/api/links', async (route) => {
+      const args = route.request().postDataJSON() as Record<string, unknown>;
+      if (args['line_id'] !== tuesday) return route.continue();
+      await route.fulfill({
+        status: 403,
+        json: { error: { code: 'refused', message: 'Forbidden' } },
+      });
+    });
+    await lines(page).focus();
+    await page.keyboard.press('ArrowDown');
+    await statusIs(page, 'unverifiable', 'refusal after the fork');
+    await expectFittedStatus(page);
   });
 
   test('Back from a successor in another note restores the warning and its link on a phone', async ({
@@ -503,6 +551,14 @@ test.describe('choosing a line leaves it where it is', () => {
         await expect(drawer(page)).toHaveCount(0);
         await expectInSight(row, what);
         expectUnmoved(await stop(), before, what);
+        const space = () => statuses(page).evaluate((el) => el.parentElement?.clientHeight);
+        const reserved = await space();
+        await page.keyboard.press('n');
+        const composer = page.getByRole('dialog', { name: 'New observation' });
+        await composer.getByRole('button', { name: 'Cancel' }).click();
+        await expect(composer).toHaveCount(0);
+        expect(await space(), 'space above the note after cancelling').toBe(reserved);
+        expect(await topOf(row), 'after cancelling the composer').toBe(before);
       });
     }
     await page.setViewportSize({ width: 800, height: 1400 });

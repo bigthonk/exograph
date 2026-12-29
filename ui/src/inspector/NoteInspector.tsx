@@ -69,6 +69,7 @@ export const INDEX_WAIT_MS = 15_000;
 export const INDEX_POLL_MS = 1_000;
 
 type Observation = Extract<NoteRow, { kind: 'observation' }>;
+type BookmarkStep = { list: string; height: number };
 
 interface Pending {
   ids: string[];
@@ -325,6 +326,11 @@ function WatchedNote({
     setDrawerEntries(new Set(drawerEntries).add(location.key));
   }
   const fromList = location.state === listState || drawerEntries.has(location.key);
+  // A narrow bookmark grows with its warning. Keep its measured height only
+  // while stepping through this list or opening and closing the composer.
+  // A new link or Back opens the warning at its natural height again.
+  const step = location.state as BookmarkStep | null;
+  const bookmarkStep = navigation !== NavigationType.Pop && step?.list === listState ? step : null;
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -339,7 +345,7 @@ function WatchedNote({
     (
       change: (next: URLSearchParams) => void,
       replace = false,
-      state: string | { list: string; height: number } | null = fromList ? listState : null,
+      state: string | BookmarkStep | null = fromList ? listState : bookmarkStep,
     ) => {
       setParams(
         (current) => {
@@ -350,7 +356,7 @@ function WatchedNote({
         { replace, state },
       );
     },
-    [setParams, fromList, listState],
+    [setParams, fromList, listState, bookmarkStep],
   );
 
   // ---- writes ----
@@ -612,12 +618,8 @@ function WatchedNote({
   // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
   if (drawer === 'open' && lineAccessDenied) setDrawer('closed');
   const effectiveDrawerShown = drawerShown && !lineAccessDenied;
-  // Let a narrow bookmark grow with its warning. Only a step through this list
-  // keeps the previous height while the next line is checked and shown. A link
-  // or Back opens the warning at its natural height again.
-  const step = location.state as { list?: string; height?: number } | null;
-  const bookmarkHeight =
-    navigation === NavigationType.Push && step?.list === listState ? step.height : undefined;
+  // A sticky refusal must never cover rows with empty space from the previous warning.
+  const stickyRefusal = lineAccessDenied || noteRefused;
   // With no bookmark, selecting a row never adds anything before the list. A refused
   // or date-hidden row has no opener, so its explanation must be on the page.
   const missing =
@@ -919,11 +921,15 @@ function WatchedNote({
   }, []);
 
   const setAsOf = (next: string | undefined) => {
-    update((params) => {
-      if (next) params.set('as_of', next);
-      else params.delete('as_of');
-      params.delete('compose');
-    });
+    update(
+      (params) => {
+        if (next) params.set('as_of', next);
+        else params.delete('as_of');
+        params.delete('compose');
+      },
+      false,
+      fromList ? listState : null,
+    );
   };
 
   // ---- render ----
@@ -1109,8 +1115,8 @@ function WatchedNote({
         <div
           ref={bookmarkRef}
           aria-hidden={effectiveDrawerShown || undefined}
-          style={{ height: bookmarkHeight }}
-          className={`overflow-y-auto ${lineAccessDenied || noteRefused ? 'sticky top-1 z-10 max-h-[40dvh]' : ''}`}
+          style={{ height: stickyRefusal ? undefined : bookmarkStep?.height }}
+          className={`overflow-y-auto ${stickyRefusal ? 'sticky top-1 z-10 max-h-[40dvh]' : ''}`}
         >
           {status}
         </div>
