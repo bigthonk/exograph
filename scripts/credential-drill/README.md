@@ -8,6 +8,10 @@ It never connects to a real service and never prints tokens or private canaries.
 Requires Python 3.9+, `git`, and the release `exograph` binary (0.2.0 or later).
 No third-party Python packages and no model calls are used.
 
+Only a trusted release executable run directly is supported: `--binary` (or
+`$EXOGRAPH`) must name the `exograph` program itself, not a wrapper script or
+launcher around it. See [Limitations](#limitations).
+
 ## Run the drill
 
 From the repository root:
@@ -48,62 +52,15 @@ Use this drill alongside the [self-hosted quickstart](../../docs/GUIDE.md#self-h
    is `true`.
 2. **When rotating on the real host**, mirror the exact overlap order rehearsed
    here:
-   1. Issue the replacement credential with `--expires`, write and `fsync` only
-      the token into a staged `0600` file, publish it atomically to a new
-      destination path without overwriting an existing file, and delete the raw
-      issuance JSON only after persistence succeeds (if persistence fails, the
-      protected `0600` staging response is kept so you can inspect its ID or
-      recover the token without losing it):
-      ```sh
-      (
-        set -eu
-        umask 077
-        token_file="/run/secrets/exograph-builder-new.token"   # replace with a NEW private 0600 path
-        if [ -e "$token_file" ]; then
-          echo "refusing to overwrite existing $token_file; pick a new path first" >&2
-          exit 1
-        fi
-        tmp=$(mktemp)
-        exograph credential issue --root <root> --as agent:<name> --for person:<owner> --expires <duration> > "$tmp"
-        if python3 - "$tmp" "$token_file" <<'PY'
-      import json, os, re, sys, tempfile
-      src, dest = sys.argv[1], sys.argv[2]
-      with open(src, "r", encoding="utf-8") as f:
-          data = json.load(f)
-      token = data.get("token")
-      match = re.fullmatch(r"exg_([0-9a-f]{12})_([0-9a-f]{64})", token) if isinstance(token, str) else None
-      if match is None or match.group(1) != data.get("id"):
-          sys.exit("invalid token or id mismatch in issuance response")
-      safe = {k: data.get(k) for k in ("id", "ref", "chain", "state", "created", "expires")}
-      safe_json = json.dumps(safe, indent=2)
-      if token in safe_json or match.group(2) in safe_json:
-          sys.exit("refusing to print metadata containing token material")
-      dest_dir = os.path.dirname(os.path.abspath(dest))
-      fd, stage = tempfile.mkstemp(prefix=".exograph-token-", dir=dest_dir)
-      try:
-          os.fchmod(fd, 0o600)
-          with os.fdopen(fd, "w", encoding="ascii") as out:
-              fd = -1
-              out.write(token + "\n")
-              out.flush()
-              os.fsync(out.fileno())
-          os.link(stage, dest)
-      finally:
-          if fd >= 0:
-              os.close(fd)
-          if os.path.lexists(stage):
-              os.unlink(stage)
-      print(safe_json)
-      PY
-        then
-          rm -f "$tmp"
-        else
-          echo "token persistence failed; protected 0600 issuance response kept at $tmp" >&2
-          echo "inspect its id (without printing token) or revoke it, then shred/remove $tmp" >&2
-          exit 1
-        fi
-      )
-      ```
+   1. Issue the replacement credential with `--expires` while the previous one
+      is still live, so that both work during the overlap. Keep the issuance
+      output out of the terminal and out of logs: it holds the token. Write
+      only the token into a staged `0600` file in the destination directory,
+      `fsync` it, and publish it atomically to a new destination path without
+      overwriting an existing file. Delete the raw issuance output only after
+      that has succeeded; if it fails, keep the output in a private `0600`
+      file so that the credential's `id` can still be read and revoked. This
+      drill does not run or test these host steps.
    2. Verify the replacement client over authenticated MCP `status`
       (`{"verbosity": "detailed"}`): check `server.identity_trust == "credential"`,
       `server.version`, `server.chain`, `author.owners`, `server.vaults`, and
@@ -136,11 +93,11 @@ phases:
 | `setup` | Creates a `0700` temp workspace and `0600` config; issues baseline credentials via `exograph credential issue --expires` (verifying token-to-ID binding, requested chain, `state == "live"`, strict future RFC 3339 expiry, `0700` `credentials/` dir and `0600` regular root metadata file `<= 64 KiB` without raw tokens, and no secret/suffix leaks in diagnostics); stores every token in an inode- and exact-byte SHA-256-bound `0600` temp file; starts loopback `exograph serve --http`; verifies unauthenticated `/mcp` returns a complete Exograph `401` Bearer refusal before sending any token |
 | `baseline` | Seeds a private canary in `person/dana` (confirmed indexed by `person:dana`); opens MCP sessions for `builder_old` and `reviewer`; verifies consistent `server.version`, writes to `team/engineering`, and confirms `reviewer` finds and reads the line |
 | `issue_replacement` | Issues `builder_new` via `exograph credential issue --expires`; verifies ID uniqueness across every role, strict future RFC 3339 expiry, and that `exograph credential list` has no duplicate IDs, matches issuance metadata, has consistent state/expiry/revoked fields, and reports `builder_old`, `builder_new`, and `reviewer` as `live` without leaking tokens |
-| `verify_replacement` | Opens a fresh session for `builder_new` before retiring `builder_old`; checks complete `status(verbosity="detailed")` for `server.version`, `identity_trust`, chain, `author.owners`, and vault scope; reads the pre-rotation team note; verifies complete `person/dana` `not_found` refusals disclose no private canary and match a nonexistent note, and that unscoped and explicitly vault-scoped searches return 0 hits and well-formed `vaults` excluding `person/dana`; verifies `builder_new` gets HTTP `404` on `builder_old`'s and `reviewer`'s session IDs; confirms `builder_old` is still active during overlap |
+| `verify_replacement` | Opens a fresh session for `builder_new` before retiring `builder_old`; checks complete `status(verbosity="detailed")` for `server.version`, `identity_trust`, chain, `author.owners`, and vault scope; reads the pre-rotation team note; verifies complete `person/dana` `not_found` refusals disclose no private canary and match a nonexistent note, and that unscoped and explicitly vault-scoped searches return 0 hits; the unscoped search must list exactly the vaults the client can read (a vault outside that set is a `boundary_breach`, a readable vault left out is `search_scope_incomplete`, which is missing data) and the search scoped to `person/dana` must list none; verifies `builder_new` gets HTTP `404` on `builder_old`'s and `reviewer`'s session IDs; confirms `builder_old` is still active during overlap |
 | `cross_client_lookup` | `builder_new` appends an observation to `team/engineering`; `reviewer` (on its existing session) searches (verifying every returned hit belongs to `team/engineering` and that the matched `line_id` lives in the expected note with matching author) and reads the exact line ID, checksum, text hash, and author/owner; `reviewer` replies and `builder_new` performs the same search, note-path, author, checksum, and text-hash verification in reverse |
-| `revoke_previous` | Runs only if every prior phase passed. Confirms `builder_old` has sufficient remaining lifetime both before and after an immediate open-session ping, keeps that session open, runs `exograph credential revoke` (validating strict RFC 3339 `revoked` timestamp), and checks `exograph credential list` reports `builder_old` `revoked` while `builder_new`, `reviewer`, and `seed_owner` remain cleanly `live` |
-| `verify_post_revocation` | Verifies the inode- and exact-byte SHA-256-bound `builder_old` token file is unchanged, then sends a request on `builder_old`'s still-open session and a fresh `initialize` — both must get a complete Exograph `401` Bearer refusal before natural expiry without restarting the server; confirms `reviewer` stays on the same `Mcp-Session-Id`, preserves private boundaries, and appends a post-revocation observation; opens distinct fresh independent sessions for both `builder_new` and `reviewer`, closes them cleanly, and re-verifies both original sessions still answer; confirms `builder_new` reads both the historical `builder_old` line (author preserved) and `reviewer`'s new observation |
-| `cleanup` | Always runs in `finally:` (including on exceptions and `SIGINT`/`SIGTERM`/`SIGHUP`): refreshes and validates final on-disk credential states without suppressing contradictions or security failures, runs a final live ping on `builder_old` before closing sessions when the drill failed pre-revocation, closes live sessions only if the spawned server is still alive, stops the server (`SIGTERM` then `SIGKILL` fallback), independently performs non-blocking shreds of original single-link `0600` token files (never overwriting substituted, hard-linked, or non-regular targets, and flagging incomplete cleanup if any external hard link retains the token), removes the temp workspace, and verifies nothing remains |
+| `revoke_previous` | Runs only if every prior phase passed. Confirms `builder_old`, `builder_new`, `reviewer` and `seed_owner` all have sufficient remaining lifetime both before and after an immediate open-session ping of `builder_old` (if any of them is within 5 seconds of expiry, nothing is revoked), keeps that session open, runs `exograph credential revoke` (validating strict RFC 3339 `revoked` timestamp), and checks `exograph credential list` reports `builder_old` `revoked` while `builder_new`, `reviewer`, and `seed_owner` remain cleanly `live` |
+| `verify_post_revocation` | Verifies the inode- and exact-byte SHA-256-bound `builder_old` token file is unchanged, then sends a request on `builder_old`'s still-open session and a fresh `initialize` — both must get a complete Exograph `401` Bearer refusal before natural expiry without restarting the server (an HTTP `200` counts as "still accepted" only when it is a complete, well-formed answer; a partial or malformed one is missing data); confirms `reviewer` stays on the same `Mcp-Session-Id`, preserves private boundaries, and appends a post-revocation observation; opens distinct fresh independent sessions for both `builder_new` and `reviewer`, closes them cleanly, and re-verifies both original sessions still answer; repeats the private boundary check for `builder_new`; confirms `builder_new` reads both the historical `builder_old` line (author preserved) and `reviewer`'s new observation; last of all, after both fresh sessions are closed, requires `reviewer`'s original session to answer once more |
+| `cleanup` | Always runs in `finally:` (including on exceptions and `SIGINT`/`SIGTERM`/`SIGHUP`): refreshes and validates final on-disk credential states without suppressing contradictions or security failures (a revocation the drill confirmed is held against the final listing even when a later phase was inconclusive), runs a final live ping on `builder_old` before closing sessions when the drill failed pre-revocation, closes live sessions only if the spawned server is still alive, stops the server (`SIGTERM` then `SIGKILL` fallback), independently performs non-blocking shreds of original single-link `0600` token files through a descriptor of the directory they were created in (never overwriting substituted, hard-linked, or non-regular targets, never touching a directory that was put in that directory's place, and flagging incomplete cleanup if any external hard link retains the token), removes the temp workspace, and verifies nothing remains |
 
 ## Exit codes, missing data vs. negative results, and recovery
 
@@ -163,8 +120,19 @@ sanitized empty `credentials: {}` and `phases: []`, plus a `failure` object.
 Missing or incomplete data is never treated as a pass and never triggers
 revocation of the previous credential. Confirmed security failures (such as a
 detected secret leak or access-boundary breach) take precedence over earlier
-missing-data outcomes. Every tool response received by an agent client is
-scanned for registered private canaries and tokens. Recovery advice recommends
+missing-data outcomes. Every HTTP answer received by an agent client is
+scanned for registered private canaries and tokens before its shape or
+completeness is checked, and so is every decoded tool result, including members
+such as `_meta`; a disclosure in a partial or malformed answer is still a
+`boundary_breach`. A `401` counts as a refusal only with the release's own
+challenge, one `WWW-Authenticate: Bearer` header and nothing after the scheme;
+any other challenge is missing data. If the final credential listing
+contradicts a revocation the drill had confirmed, the verdict is `fail`
+(`contradictory_final_state`) and `recovery.previous_credential_retired` is
+`null`: the report then gives no assurance that the credential was retired.
+When a cleanup check fails, `recovery.steps` names what was left behind (a
+token file and its inode, the server's pid, or the temporary path) and what to
+do about each. Recovery advice recommends
 retiring an unverified replacement only when a fresh final listing and a final
 authenticated check of the previous session both confirm it is still live and
 unexpired, and always instructs operators to verify live continuity on the real
@@ -178,10 +146,15 @@ the report if any match is ever detected.
   reverse-proxy `Host`/`Authorization`/`Mcp-Session-Id` forwarding, proxy
   response caching, or external secret managers. Use `examples/hosted-smoke/smoke.py`
   for live proxy verification.
-- **Local loopback trust model.** The drill binds HTTP requests to the spawned
-  `exograph serve --http` child process and refuses requests once that child's
-  exit is observed, but loopback HTTP on a shared host still relies on OS
-  isolation of the local machine.
+- **Local loopback trust model, release binary only.** The drill starts
+  `--binary` itself, takes the loopback address from the first serving line
+  in that process's output, and stops sending requests once it sees that
+  process exit. It does not check that the listening socket is owned by that process,
+  so a wrapper that prints an address before or instead of its child's, or
+  another local process on that port, is not detected. Run the trusted release
+  executable directly; wrappers and launchers are unsupported and untested.
+  Loopback HTTP on a shared host still relies on OS isolation of the local
+  machine.
 - **No real-service rotation.** By design the drill never modifies a real root,
   real credentials, or production config. Disposable IDs in recovery text are
   placeholders for real IDs from `exograph credential list --root <root>`.
@@ -201,19 +174,49 @@ the report if any match is ever detected.
 python3 scripts/credential-drill/drill_test.py -v
 ```
 
-The colocated suite exercises the real `exograph` binary in isolated temporary
-homes across: successful rotation and revocation (including surviving fresh
-authentication), replacement refused (HTTP 401), wrong agent owner, wrong
-identity chain, still-open old session detection, token-file substitution
-detection, malformed revocation responses and incomplete 401 refusals,
-unaffected reviewer interruption detection, private access boundary breaches
-(widened ceiling, canary-contaminated refusals, mixed-vault search disclosure,
-wrong note path), missing-data vs. negative-result classification (incomplete or
-non-boolean completeness flags on `status`, missing `server.version`, incomplete
-`not_found` error body, malformed `vaults`, unreadable credential file, stale
-index, missing binary), strict RFC 3339 and expiry validation, `0600`/`0700`
-token file modes with hard-link and FIFO protection, secret canary absence,
-cleanup on mid-drill exceptions and server shutdown timeouts, between-phase
-interrupts, peer duplicate-ID and unconfirmed-continuity recovery safety,
-unsuppressed cleanup stderr secret leaks, contradictory peer state detection,
-and CLI rejection of real-service or oversized flags.
+The colocated suite runs the real `exograph` binary in isolated temporary
+homes. It covers these cases and no others:
+
+- **Pass:** a full rotation through the command line, all eight phases.
+- **Replacement:** refused with `401`; an incomplete `401`; wrong agent owner;
+  wrong identity chain; reported `revoked` at issuance; expired during the last
+  ping of the previous session, with no revoke run.
+- **Previous credential after revocation:** still-open session accepted; token
+  file contents swapped; revoke and list timestamps that disagree; refusals
+  with a malformed challenge; a `200` that is partial, lacks its text or has
+  text that differs; a final listing that shows it live again after a lookup
+  timeout.
+- **Reviewer:** its credential revoked by mistake; a fresh session given the
+  same session id; its original session dropped when the fresh reviewer
+  session, or the fresh builder session, is closed.
+- **Access boundary:** a ceiling widened to `person`; the canary in a team
+  search answer, in a `not_found` refusal, in `_meta`, in a partial answer and
+  beside the JSON-RPC result; an unscoped search that lists no vault, too few
+  vaults or a foreign vault; a private read served to the replacement after
+  revocation.
+- **Missing data:** a partial tool error on `status`; `status` without
+  `server.version`; a credential metadata file over 64 KiB; a search that
+  never becomes ready.
+- **Credential metadata:** the file replaced by a symbolic link, which is a
+  negative result.
+- **Token files:** an appended byte; a hard link to the token; an unrelated
+  file linked at the token's path; a FIFO at the token's path; the token
+  directory replaced by a symbolic link to a directory with same-name files.
+- **Cleanup and recovery:** the server killed before verification; a secret in
+  the output of the final listing after an inconclusive phase; an exception in
+  the middle of a phase; a retained hard link, with the step that finds it; the
+  remediation text for a server that did not stop and a workspace that was not
+  removed (text only, no such run).
+- **Command line:** `--url`, `--root` and `--token` refused; invalid
+  `--expires`, `--timeout` and `--index-wait` values.
+- **Timestamps:** strict RFC 3339 parsing.
+
+Every drill that the suite runs inside the test process also asserts that no
+token, token suffix or private canary appears in the report or on standard
+error; the run through the command line asserts that no token pattern appears
+in its output.
+
+Not covered by a test: interrupts (`SIGINT`, `SIGTERM`, `SIGHUP`), a server
+that will not stop, a missing binary, a credential file that
+`credential list` skips, duplicate credential ids, and non-boolean
+completeness flags. The code handles each, but nothing here proves it.

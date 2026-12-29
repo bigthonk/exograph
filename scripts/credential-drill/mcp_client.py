@@ -31,7 +31,9 @@ TOKEN_RE = re.compile(r"exg_([0-9a-f]{12})_([0-9a-f]{64})")
 ANY_TOKEN_RE = re.compile(r"exg_[0-9a-fA-F]{12}_[0-9a-fA-F]{16,}")
 SESSION_ID_RE = re.compile(r"[\x21-\x7e]{1,256}")
 SERVING_RE = re.compile(r"over HTTP at http://127\.0\.0\.1:(\d+)(/\S*)\n")
-BEARER_CHALLENGE_RE = re.compile(r"^\s*bearer(?:\s|,|$)", re.IGNORECASE)
+# The release answers every refused request with exactly `WWW-Authenticate: Bearer`
+# (docs/CONTRACT.md §7.4): one header, the bare scheme, no parameters.
+RELEASE_BEARER_CHALLENGE = "Bearer"
 RFC3339_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$"
 )
@@ -49,6 +51,7 @@ KNOWN_TOOL_ERRORS = frozenset({
 
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 
 
 class DrillFailure(Exception):
@@ -142,6 +145,65 @@ def has_incomplete_flag(body):
     return False
 
 
+def decoded_leak(scanner, value, nested=2):
+    """True if `scanner` matches any string (key or value) anywhere in decoded JSON `value`.
+
+    A string that itself holds JSON (the text content of a tool result) is decoded and
+    walked too, so an escape inside it cannot hide a secret. Iterative: depth is no limit.
+    """
+    stack = [(value, nested)]
+    while stack:
+        item, left = stack.pop()
+        if isinstance(item, str):
+            if scanner(item):
+                return True
+            if left > 0 and item[:1] in ("{", "[", '"'):
+                try:
+                    stack.append((json.loads(item), left - 1))
+                except (ValueError, RecursionError):
+                    pass
+        elif isinstance(item, dict):
+            for key, member in item.items():
+                stack.append((key, left))
+                stack.append((member, left))
+        elif isinstance(item, list):
+            stack.extend((member, left) for member in item)
+    return False
+
+
+def parse_tool_result(result, client_role=None):
+    """Validate the shape and completeness of one decoded `tools/call` result.
+
+    Returns `(body, is_error)`. Raises a missing_data DrillFailure when the result is not
+    a complete tool answer, so that no caller classifies a malformed or partial one.
+    """
+    body = result.get("structuredContent") if isinstance(result, dict) else None
+    content = result.get("content") if isinstance(result, dict) else None
+    if not isinstance(body, dict) or not isinstance(content, list) or len(content) != 1:
+        raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                           "tool response did not carry structuredContent and one content item",
+                           client=client_role)
+    text = dig(content[0], "text")
+    if not isinstance(text, str):
+        raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                           "tool content item was not text", client=client_role)
+    try:
+        parsed_text = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                           "tool text content was not valid JSON", client=client_role) from exc
+    if parsed_text != body:
+        raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                           "tool structuredContent and text content differed", client=client_role)
+    is_error = result.get("isError", False)
+    if not isinstance(is_error, bool):
+        raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                           "tool response carried a non-boolean isError", client=client_role)
+    # Validate completeness BEFORE classifying either success or tool error bodies.
+    check_complete_body(body, client_role)
+    return body, is_error
+
+
 def parse_rfc3339(text):
     """Strictly parse an RFC 3339 timestamp string into a UTC datetime, or None."""
     if not isinstance(text, str) or not text:
@@ -181,13 +243,21 @@ def expires_in_seconds(expires_text, now=None):
 
 
 class PrivateTokenFile:
-    """A private 0600 temporary file storing one bearer token, bound by inode and exact-file SHA-256."""
+    """A private 0600 temporary file storing one bearer token, bound by inode and exact-file SHA-256.
 
-    def __init__(self, path, expected_raw_sha256, dev, ino):
+    Every later operation goes through a descriptor of the directory the file was created
+    in, never through the directory's path again: if that path is later replaced (for
+    example by a symbolic link to another directory), reading and cleanup still reach the
+    original directory and touch nothing in the substitute.
+    """
+
+    def __init__(self, path, expected_raw_sha256, dev, ino, dir_fd):
         self.path = path
+        self.name = os.path.basename(path)
         self.expected_raw_sha256 = expected_raw_sha256
         self.dev = dev
         self.ino = ino
+        self.dir_fd = dir_fd
         self.shredded = False
         self.removed = False
 
@@ -201,15 +271,31 @@ class PrivateTokenFile:
         if len(raw_bytes) > MAX_TOKEN_FILE_BYTES:
             raise DrillFailure("missing_data", "internal", "invalid_token_value",
                                "token exceeded maximum private token file size")
+        if (not isinstance(filename, str) or filename in ("", ".", "..")
+                or os.sep in filename or (os.altsep and os.altsep in filename) or "\x00" in filename):
+            raise DrillFailure("missing_data", "internal", "token_file_create_failed",
+                               "private temporary token file name was not a single path component")
         digest = hashlib.sha256(raw_bytes).hexdigest()
         path = os.path.join(directory, filename)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW
         try:
-            fd = os.open(path, flags, 0o600)
+            dir_fd = os.open(directory, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         except OSError as exc:
             raise DrillFailure("missing_data", "internal", "token_file_create_failed",
-                               "could not create private temporary token file") from exc
+                               "could not open the private token directory") from exc
+        fd = -1
+        created = False
         try:
+            dir_st = os.fstat(dir_fd)
+            if not stat.S_ISDIR(dir_st.st_mode) or dir_st.st_uid != os.geteuid():
+                raise DrillFailure("negative", "permission", "insecure_token_file",
+                                   "private token directory was not a directory owned by the current user")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW
+            try:
+                fd = os.open(filename, flags, 0o600, dir_fd=dir_fd)
+            except (OSError, NotImplementedError) as exc:
+                raise DrillFailure("missing_data", "internal", "token_file_create_failed",
+                                   "could not create private temporary token file") from exc
+            created = True
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or (st.st_mode & 0o077):
                 raise DrillFailure("negative", "permission", "insecure_token_file",
@@ -223,18 +309,23 @@ class PrivateTokenFile:
         except BaseException:
             if fd >= 0:
                 os.close(fd)
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+            if created:
+                try:
+                    os.unlink(filename, dir_fd=dir_fd)
+                except OSError:
+                    pass
+            os.close(dir_fd)
             raise
-        return cls(path, digest, dev, ino)
+        return cls(path, digest, dev, ino, dir_fd)
 
     def read(self):
         """Read and return the token after non-blocking open and exact-bytes SHA-256 verification."""
+        if self.dir_fd is None:
+            raise DrillFailure("missing_data", "internal", "token_file_unreadable",
+                               "private temporary token file was already cleaned up")
         flags = os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK
         try:
-            fd = os.open(self.path, flags)
+            fd = os.open(self.name, flags, dir_fd=self.dir_fd)
         except OSError as exc:
             raise DrillFailure("missing_data", "internal", "token_file_unreadable",
                                "private temporary token file could not be opened") from exc
@@ -277,36 +368,54 @@ class PrivateTokenFile:
                                "token file did not contain one single-line bearer token")
         return text
 
+    def _entry_exists(self):
+        try:
+            os.stat(self.name, dir_fd=self.dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return True
+
     def shred_and_unlink(self):
         """Non-blocking shred of the original single-link regular token file, then unlink.
 
-        Sets `removed = True` ONLY when the pathname is gone AND the original single-link
-        file was shredded (so an external hard link retaining the secret flags incomplete cleanup).
+        Works only inside the directory the file was created in, through its descriptor.
+        Sets `removed = True` ONLY when that directory no longer has the entry AND the
+        original single-link file was shredded (so an external hard link retaining the
+        secret, or a directory that was taken away, flags incomplete cleanup).
         """
-        if not os.path.lexists(self.path):
-            self.removed = self.shredded
+        if self.dir_fd is None:
+            # Cleaned up by an earlier call: the outcome recorded then stands.
             return
         try:
-            # O_NONBLOCK prevents hanging if the path was replaced by a readerless FIFO.
-            fd = os.open(self.path, os.O_WRONLY | O_NOFOLLOW | O_NONBLOCK)
             try:
-                st = os.fstat(fd)
-                # Never overwrite a non-regular file, substituted inode, or hard-linked file.
-                if (stat.S_ISREG(st.st_mode) and st.st_dev == self.dev
-                        and st.st_ino == self.ino and st.st_nlink == 1):
-                    if st.st_size > 0:
-                        os.write(fd, b"\x00" * st.st_size)
-                        os.fsync(fd)
-                    self.shredded = True
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
-        try:
-            os.unlink(self.path)
-        except OSError:
-            pass
-        self.removed = (not os.path.lexists(self.path)) and self.shredded
+                # O_NONBLOCK prevents hanging if the entry was replaced by a readerless FIFO.
+                fd = os.open(self.name, os.O_WRONLY | O_NOFOLLOW | O_NONBLOCK, dir_fd=self.dir_fd)
+                try:
+                    st = os.fstat(fd)
+                    # Never overwrite a non-regular file, substituted inode, or hard-linked file.
+                    if (stat.S_ISREG(st.st_mode) and st.st_dev == self.dev
+                            and st.st_ino == self.ino and st.st_nlink == 1):
+                        if st.st_size > 0:
+                            os.write(fd, b"\x00" * st.st_size)
+                            os.fsync(fd)
+                        self.shredded = True
+                finally:
+                    os.close(fd)
+            except OSError:
+                pass
+            try:
+                os.unlink(self.name, dir_fd=self.dir_fd)
+            except OSError:
+                pass
+            self.removed = (not self._entry_exists()) and self.shredded
+        finally:
+            try:
+                os.close(self.dir_fd)
+            except OSError:
+                pass
+            self.dir_fd = None
 
 
 class HttpResponse:
@@ -314,11 +423,17 @@ class HttpResponse:
 
     def __init__(self, status, headers, body_bytes):
         self.status = status
-        self.headers = {k.lower(): v for k, v in headers}
+        self.header_items = [(k.lower(), v) for k, v in headers]
+        self.headers = dict(self.header_items)
         self.body_bytes = body_bytes
 
     def header(self, name):
         return self.headers.get(name.lower(), "")
+
+    def header_values(self, name):
+        """Every value sent for header `name`, one per header line."""
+        wanted = name.lower()
+        return [value for key, value in self.header_items if key == wanted]
 
     def media_type(self):
         return self.header("content-type").split(";")[0].strip().lower()
@@ -356,7 +471,10 @@ class HttpResponse:
         """True iff this is a complete Exograph 401 Bearer refusal per docs/CONTRACT.md §7.4."""
         if self.status != 401:
             return False
-        if not BEARER_CHALLENGE_RE.match(self.header("www-authenticate")):
+        # Exactly the release challenge: a second header, parameters or other text after the
+        # scheme are not what the release sends, so such an answer proves no refusal.
+        challenges = self.header_values("www-authenticate")
+        if len(challenges) != 1 or challenges[0].strip(" \t") != RELEASE_BEARER_CHALLENGE:
             return False
         try:
             parsed = self.parse_json()
@@ -368,7 +486,11 @@ class HttpResponse:
 
 
 class LoopbackEndpoint:
-    """Loopback-only HTTP endpoint bound to the spawned disposable server process."""
+    """Loopback-only HTTP endpoint at the address the spawned disposable server printed.
+
+    Requests stop once that process is seen to have exited. Nothing here checks that the
+    listening socket belongs to the process (see README, Limitations).
+    """
 
     def __init__(self, host, port, path, process=None):
         if host != "127.0.0.1":
@@ -489,10 +611,38 @@ class McpClient:
 
     def raw_post(self, message, timeout=None, session_override=None, include_session=True):
         session = session_override if session_override is not None else (self.session if include_session else None)
-        return self.endpoint.request(
+        answer = self.endpoint.request(
             "POST", timeout or self.timeout, token_file=self.token_file,
             session=session, version=self.version if session else None, message=message,
         )
+        self._guard_answer(answer)
+        return answer
+
+    def _breach(self):
+        return DrillFailure("negative", "boundary", "boundary_breach",
+                            "unauthorized client received a response containing private canary or secret material",
+                            client=self.role)
+
+    def _guard_answer(self, answer):
+        """Scan one whole HTTP answer for secret/canary disclosure before anything reads it.
+
+        Runs on every status and before any shape or completeness check: a disclosure is a
+        confirmed negative result whatever else is wrong with the answer that carries it.
+        """
+        if self.secret_scanner is None:
+            return
+        texts = [answer.body_bytes.decode("utf-8", errors="replace")]
+        texts.extend(value for _name, value in answer.header_items)
+        if any(self.secret_scanner(text) for text in texts):
+            raise self._breach()
+        payloads = list(answer.sse_events()) if answer.media_type() == EVENTS_CT else [answer.body_bytes]
+        for payload in payloads:
+            try:
+                decoded = json.loads(payload.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                continue
+            if decoded_leak(self.secret_scanner, decoded):
+                raise self._breach()
 
     def _http_error(self, answer, default_refused_reason="token_refused"):
         status = answer.status
@@ -612,32 +762,14 @@ class McpClient:
             timeout=timeout,
             refused_reason=refused_reason,
         )
-        body = result.get("structuredContent")
-        content = result.get("content")
-        if not isinstance(body, dict) or not isinstance(content, list) or len(content) != 1:
-            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
-                               "tool response did not carry structuredContent and one content item",
-                               client=self.role)
-        text = dig(content[0], "text")
-        if not isinstance(text, str):
-            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
-                               "tool content item was not text", client=self.role)
-        try:
-            parsed_text = json.loads(text)
-        except (ValueError, RecursionError) as exc:
-            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
-                               "tool text content was not valid JSON", client=self.role) from exc
-        if parsed_text != body:
-            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
-                               "tool structuredContent and text content differed", client=self.role)
-        # Validate completeness BEFORE classifying either success or tool error bodies.
-        check_complete_body(body, self.role)
-        # Scan every response delivered to an unauthorized client for secret/canary disclosure.
-        if self.secret_scanner is not None and self.secret_scanner(text):
-            raise DrillFailure("negative", "boundary", "boundary_breach",
-                               "unauthorized client received a tool response containing private canary or secret material",
-                               client=self.role)
-        if result.get("isError"):
+        # Scan the whole decoded result (structuredContent, content, `_meta` and any other
+        # member) BEFORE validating it: a malformed or partial answer that discloses the
+        # canary is a breach, not missing data, and a member outside the checked shape
+        # must not carry it past the scan.
+        if self.secret_scanner is not None and decoded_leak(self.secret_scanner, result):
+            raise self._breach()
+        body, is_error = parse_tool_result(result, self.role)
+        if is_error:
             code = dig(body, "error", "code")
             raise ToolCallError(code if isinstance(code, str) else "", body, client=self.role)
         return body
@@ -984,6 +1116,7 @@ class DisposableRoot:
                 server_stopped = False
 
         removed_tokens = 0
+        retained_tokens = []
         for tf in self.token_files:
             try:
                 tf.shred_and_unlink()
@@ -991,6 +1124,8 @@ class DisposableRoot:
                 pass
             if tf.removed:
                 removed_tokens += 1
+            else:
+                retained_tokens.append({"file": tf.name, "inode": tf.ino})
 
         try:
             if os.path.lexists(self.workspace):
@@ -999,10 +1134,17 @@ class DisposableRoot:
             pass
         temp_removed = not os.path.lexists(self.workspace)
         self.cleaned = server_stopped and temp_removed and (removed_tokens == len(self.token_files))
-        return {
+        info = {
             "server_stopped": server_stopped,
             "server_exit_code": server_exit_code,
             "token_files_removed": removed_tokens,
             "token_files_total": len(self.token_files),
+            "token_files_retained": retained_tokens,
             "temp_removed": temp_removed,
         }
+        # What an operator needs to finish a cleanup that failed, and only then.
+        if not server_stopped and self.process is not None:
+            info["server_pid"] = self.process.pid
+        if not temp_removed:
+            info["temp_path"] = self.workspace
+        return info
