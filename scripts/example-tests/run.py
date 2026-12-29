@@ -8,6 +8,7 @@ Exit 0: every file ran and passed. Exit 1: a file failed twice. Exit 2: nothing 
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import html
 import json
 import os
 from pathlib import Path
@@ -264,13 +265,19 @@ def main(argv=None, repo=REPO, listed=EXCEPTIONS):
         (failed if second else alone).append((name, second or problem))
     for name in waived:
         print(f"not run: {name}: {entries[name]['why']}")
-    print(f"\n{len(tests) - len(failed)} of {len(tests)} test files passed, "
-          f"{len(alone)} of them only on a second run alone, "
-          f"{len(waived)} not run by {listed.name}.")
-    for name, problem in alone:
-        print(f"ok only alone: {name}: first {problem}")
-    for name, problem in failed:
-        print(f"FAIL {name}: {problem}")
+    lines = [f"{len(tests) - len(failed)} of {len(tests)} test files passed, "
+             f"{len(alone)} of them only on a second run alone, "
+             f"{len(waived)} not run by {listed.name}."]
+    lines.extend(f"ok only alone: {name}: first {problem}" for name, problem in alone)
+    lines.extend(f"FAIL {name}: {problem}" for name, problem in failed)
+    result = "\n".join(lines)
+    print("\n" + result)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        try:
+            with open(summary, "a", encoding="utf-8", errors="backslashreplace") as step:
+                print(f"\n### Examples and evaluations\n\n<pre>{html.escape(result)}\n</pre>", file=step)
+        except OSError as error:
+            print(f"example-tests: could not write job summary: {error}", file=sys.stderr)
     return 1 if failed else 0
 
 

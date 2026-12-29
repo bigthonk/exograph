@@ -38,6 +38,10 @@ class Tree(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        self.summary = Path(folder.name, "summary.md")
+        summary = patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary))
+        summary.start()
+        self.addCleanup(summary.stop)
         self.repo = Path(folder.name, "repo")
         self.binary = Path(folder.name, "build", "exograph")
         self.binary.parent.mkdir()
@@ -577,6 +581,7 @@ class Again(Tree):
     """
 
     def test_a_file_that_passes_alone_counts_and_is_named(self):
+        self.summary.write_text("Earlier result\n")
         slow = self.write("examples/a/test_slow.py", """
             import pathlib, time, unittest
             class T(unittest.TestCase):
@@ -594,11 +599,30 @@ class Again(Tree):
         self.assertEqual(self.runs(out)[2:], [(slow, True), (a, True), (b, True)])
         self.assertEqual(out.count("AssertionError: 1 == 1 : first run"), 2)
         self.assertNotIn(".busy", out)
-        self.assertTrue(out.endswith(
-            "\n3 of 3 test files passed, 2 of them only on a second run alone, "
+        result = (
+            "3 of 3 test files passed, 2 of them only on a second run alone, "
             "0 not run by exceptions.json.\n"
             f"ok only alone: {a}: first exit 1: ran=1 failures=1\n"
-            f"ok only alone: {b}: first exit 1: ran=1 failures=1\n"), out)
+            f"ok only alone: {b}: first exit 1: ran=1 failures=1\n")
+        self.assertTrue(out.endswith("\n" + result), out)
+        self.assertEqual(self.summary.read_text(), "Earlier result\n\n### Examples and evaluations\n\n<pre>"
+                         + result + "</pre>\n")
+
+    def test_summary_quotes_file_names_and_omits_test_output(self):
+        name = self.write("examples/a/test_<tag>&.py", FAIL)
+        self.fails(name, "exit 1: ran=1 failures=1")
+        summary = self.summary.read_text()
+        self.assertIn("0 of 1 test files passed", summary)
+        self.assertIn("FAIL examples/a/test_&lt;tag&gt;&amp;.py: exit 1: ran=1 failures=1", summary)
+        self.assertNotIn("planted", summary)
+
+    def test_an_unwritable_summary_does_not_change_the_result(self):
+        self.write("examples/test_ok.py", PASS)
+        self.summary.mkdir()
+        code, out, err = self.go()
+        self.assertEqual(code, 0)
+        self.assertIn("1 of 1 test files passed", out)
+        self.assertIn("could not write job summary", err)
 
     def test_a_file_that_fails_twice_fails_and_gets_no_third_run(self):
         ok = self.write("examples/a/test_ok.py", PASS)

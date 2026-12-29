@@ -9,7 +9,7 @@ import hashlib
 import io
 import json
 import os
-from contextlib import redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from pathlib import Path
 import re
 import secrets
@@ -1935,7 +1935,21 @@ class DevMemory(unittest.TestCase):
         (mem_a / "vaults/person/mara/sources/issue-7.md").write_text(ISSUE + "m2 theo: Stale in A.\n")
         opt = self.root / "temp-opt.json"
         opt.write_text(json.dumps(cfg_a))
-        orig_enter, orig_call = Session.__enter__, Session.call
+        orig_call = Session.call
+
+        @contextmanager
+        def swap_during_session(config, chain):
+            # Session starts the server in __init__. Keep B in place from before
+            # launch through the handshake, then restore A even if startup fails.
+            with ExitStack() as stack:
+                mem_a.rename(aside)
+                mem_b.rename(mem_a)
+                try:
+                    session = stack.enter_context(Session(config, chain))
+                finally:
+                    mem_a.rename(mem_b)
+                    aside.rename(mem_a)
+                yield session
 
         for mode, argv in (
             ("preview", ["check.py", "--config", str(opt)]),
@@ -1945,28 +1959,19 @@ class DevMemory(unittest.TestCase):
             reads = []
 
             def spy_call(session, tool, **args):
-                ok, body = orig_call(session, tool, **args)
                 if tool == "read":
-                    reads.append((ok, body))
-                return ok, body
+                    reads.append(args)
+                return orig_call(session, tool, **args)
 
-            def swap_during_session(session):
-                mem_a.rename(aside)
-                mem_b.rename(mem_a)
-                try:
-                    return orig_enter(session)
-                finally:
-                    mem_a.rename(mem_b)
-                    aside.rename(mem_a)
-
-            with (mock.patch.object(Session, "__enter__", swap_during_session),
+            with (mock.patch.object(check, "Session", side_effect=swap_during_session) as start,
                   mock.patch.object(Session, "call", spy_call),
                   mock.patch.multiple(sys, argv=argv, stdin=io.StringIO(json.dumps(proposal)))):
                 with self.assertRaises(SystemExit) as exc:
                     check.main()
+            start.assert_called_once()
             self.assertNotEqual(exc.exception.code, 0, mode)
             self.assertIn("Not saved.", str(exc.exception), mode)
-            self.assertEqual(reads, [], "zero read calls succeeded against swapped memory B during %s" % mode)
+            self.assertEqual(reads, [], "no read attempted against swapped memory B during %s" % mode)
         self.assertFalse(bind_out.exists(), "no bound file written on swapped preview")
 
     def test_second_pass_classification_and_replacement_retries_and_final_head_check(self):
@@ -2079,19 +2084,23 @@ class DevMemory(unittest.TestCase):
         before_a = self.files(mem_a)
         opt_a = self.root / "copy-opt.json"
         opt_a.write_text(json.dumps(cfg_a))
-        orig_approved = save.approved
 
-        def copy_with_marker(*args, **kwargs):
-            res = orig_approved(*args, **kwargs)
+        @contextmanager
+        def copy_with_marker(config, chain):
+            # Wait for the approval server to exit so its index is stable.
+            # The outer pinned() still holds the marker until after the check.
+            with Session(config, chain) as session:
+                yield session
+            self.assertEqual(session.server.proc.returncode, 0)
             mem_copy = self.root / "copy-b"
-            shutil.copytree(mem_a, mem_copy)      # includes the live .save-... marker directory!
+            shutil.copytree(mem_a, mem_copy)
             mem_a.rename(aside)
             mem_copy.rename(mem_a)
-            return res
+            self.assertTrue(Path(config["root"]).samefile(mem_a), "the copy includes the live marker")
 
         before_appends = calls("note_append")
         given_a = {"argv": ["save.py", code_a, "--config", str(opt_a)], "stdin": io.StringIO(json.dumps(prop_a))}
-        with mock.patch.object(save, "approved", copy_with_marker), mock.patch.multiple(sys, **given_a):
+        with mock.patch.object(save, "Session", copy_with_marker), mock.patch.multiple(sys, **given_a):
             with self.assertRaisesRegex(SystemExit, "directory at root was replaced"):
                 save.main()
         self.assertEqual(calls("note_append"), before_appends, "zero note_append sent to copy")
