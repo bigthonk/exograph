@@ -9,6 +9,8 @@ import type { Link, NoteLoc, ReadResult, Validity } from '../api/generated';
 import { SessionProvider } from '../app/session';
 import { buildNote } from '../provenance';
 import {
+  ADA,
+  CURSOR,
   NOTE,
   NOTE_READ,
   VAULT,
@@ -98,6 +100,233 @@ if (!note) throw new Error('Missing fixture note');
 
 const copy = () => screen.getByRole('button', { name: 'Copy Markdown' });
 const confirm = () => screen.getByRole('button', { name: 'Confirm copy' });
+
+function repeated(writes = ['first', 'second'], checksum = 'original'): ReadResult {
+  return {
+    loc: { vault: VAULT, note: NOTE, checksum },
+    text: writes.map(() => '- [decision] Friday #stated').join('\n'),
+    truncated: false,
+    lines: writes.map((write_id, index) =>
+      obsLine({
+        loc: { ...noteLoc(index + 1, 'a'), checksum },
+        category: 'decision',
+        valid: { from: '2026-01-01' },
+        author: write_id === 'first' ? ADA : CURSOR,
+        write_id,
+      }),
+    ),
+  };
+}
+
+it('keeps the second identical observation through preview, shared correction and copy', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  let corrected = false;
+  const read = repeated();
+  inspect(
+    read,
+    () => read,
+    (tool, args) => {
+      if (tool === 'read') return correction(change, 'a', 'Saturday', { from: '2026-12-09' });
+      return {
+        more: false,
+        edges: corrected && args.line_id === 'a' ? [incoming(change, original)] : [],
+      };
+    },
+  );
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const picker = screen.getByRole('combobox', { name: 'Repeated observation' });
+  await user.selectOptions(picker, screen.getByRole('option', { name: /L2.*cursor-ada.*Friday/ }));
+  const editor = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown');
+  const preview = editor.value;
+  expect(preview).toMatch(/Friday.*\n.*L2 #\^a.*cursor-ada/);
+  expect(preview).not.toContain('L1 #^a');
+  expect(preview).toContain('1 not selected');
+  const budget = screen.getByLabelText('Budget in bytes');
+  fireEvent.change(budget, { target: { value: String(bytes(preview) - 1) } });
+  expect(copy()).toBeDisabled();
+  expect(screen.getByText(/1 over budget/)).toBeVisible();
+  fireEvent.change(budget, { target: { value: String(bytes(preview)) } });
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe(preview);
+
+  await navigator.clipboard.writeText('untouched');
+  corrected = true;
+  await user.click(copy());
+  expect(screen.getByRole('alert')).toHaveTextContent(/L2 #\^a.*Saturday/);
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+  await user.click(confirm());
+  expect(await navigator.clipboard.readText()).toBe(preview);
+});
+
+it.each([
+  { writes: ['first'] },
+  { writes: ['first', 'new'] },
+  { writes: ['second', 'first'] },
+  { writes: ['second', 'second'] },
+])(
+  'requires reselection if the selected second write disappears or changes ($writes)',
+  async ({ writes }) => {
+    const user = userEvent.setup();
+    await navigator.clipboard.writeText('untouched');
+    let current = repeated();
+    inspect(current, () => current);
+    await user.click(await screen.findByRole('button', { name: 'Resume' }));
+    await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
+    const editor = screen.getByLabelText('Handoff Markdown');
+    fireEvent.change(editor, { target: { value: 'Keep my edit' } });
+    current = repeated(['first', 'second'], 'footer');
+    await user.click(copy());
+    await screen.findByRole('button', { name: 'Confirm copy' });
+    current = repeated(writes, 'changed');
+    await user.click(confirm());
+    expect(screen.getByText(/select again/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Confirm copy' })).toBeNull();
+    expect(editor).toHaveValue('Keep my edit');
+    expect(await navigator.clipboard.readText()).toBe('untouched');
+  },
+);
+
+it('never confirms the surviving twin when both copies were in the original draft', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  inspect(repeated(), () => repeated(['first'], 'changed'));
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.click(copy());
+  expect(screen.queryByRole('button', { name: 'Confirm copy' })).toBeNull();
+  expect(screen.getByText(/select again/i)).toBeVisible();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it('requires a fresh selection when the inferred twin is deleted before copy', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const read = repeated();
+  const first = read.lines?.[0];
+  if (!first) throw new Error('Missing decision');
+  const second = obsLine({
+    ...first,
+    loc: { ...noteLoc(2, 'b'), checksum: 'original' },
+    provenance: 'inferred',
+    write_id: 'second',
+  });
+  let current: ReadResult = {
+    ...read,
+    text: '- [decision] Friday #stated\n- [decision] Friday #inferred',
+    lines: [first, second],
+  };
+  inspect(current, () => current);
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
+  const preview = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
+  expect(preview).toMatch(/Unconfirmed.*inferred.*Friday.*\n.*L2 #\^b/);
+  expect(preview).not.toContain('L1 #^a');
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe(preview);
+
+  current = repeated(['first'], 'changed');
+  await navigator.clipboard.writeText('untouched');
+  await user.click(copy());
+  expect(screen.getByText(/select again/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Confirm copy' })).toBeNull();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it('filters the choices without substituting another line or promoting a disputed decision', async () => {
+  const user = userEvent.setup();
+  const project = repeated();
+  const objection = obsLine({
+    loc: { ...noteLoc(3, 'c'), checksum: 'original' },
+    category: 'contradiction',
+    valid: { from: '2026-01-01' },
+    pointers: [{ type: 'contradicts', target: NOTE, line_id: 'a', resolved: true }],
+  });
+  inspect({
+    ...project,
+    text: project.text + '\n- [contradiction] Venue closed #stated',
+    lines: [...(project.lines ?? []), objection],
+  });
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const filter = screen.getByLabelText('Limit to text (optional)');
+  fireEvent.change(filter, { target: { value: 'closed' } });
+  expect(screen.queryByLabelText('Repeated observation')).toBeNull();
+  fireEvent.change(filter, { target: { value: 'Friday' } });
+  await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
+  fireEvent.change(filter, { target: { value: 'closed' } });
+  expect(screen.getByLabelText('Repeated observation')).toHaveDisplayValue(/L2.*outside/i);
+  expect(copy()).toBeDisabled();
+  fireEvent.change(filter, { target: { value: '' } });
+  await user.click(copy());
+  const text = await navigator.clipboard.readText();
+  expect(text).toMatch(/Disputed.*Friday.*\n.*L2 #\^a/);
+  expect(text).not.toMatch(/Venue closed|L1 #\^a/);
+});
+
+it('keeps the explicit end of an objection when narrowing to one occurrence', async () => {
+  const user = userEvent.setup();
+  const project = repeated();
+  const loc = (n: number, id: string) => ({ ...noteLoc(n, id), checksum: 'original' });
+  const read = {
+    ...project,
+    text: [
+      project.text,
+      '- [contradiction] @effective[2026-01-01,2026-02-01) Closed #stated',
+      '- [supersedes] Maybe open #hunch',
+    ].join('\n'),
+    lines: [
+      ...(project.lines ?? []),
+      obsLine({
+        loc: loc(3, 'c'),
+        category: 'contradiction',
+        valid: { from: '2026-01-01', to: '2026-02-01' },
+        superseded_by: [loc(4, 'd')],
+        pointers: [{ type: 'contradicts', target: NOTE, line_id: 'a', resolved: true }],
+      }),
+      obsLine({
+        loc: loc(4, 'd'),
+        category: 'supersedes',
+        valid: { from: '2026-02-01' },
+        provenance: 'hunch',
+        pointers: [{ type: 'supersedes', target: NOTE, line_id: 'c', resolved: true }],
+      }),
+    ],
+  };
+  inspect(read);
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
+  await user.click(copy());
+  const text = await navigator.clipboard.readText();
+  expect(text).toMatch(/Decision.*Friday.*\n.*L2 #\^a/);
+  expect(text).not.toMatch(/Disputed|Closed|Maybe open/);
+});
+
+it('keeps decision links when choosing between repeated questions with distinct ids', async () => {
+  const user = userEvent.setup();
+  const valid = { from: '2026-01-01' };
+  const project: ReadResult = {
+    ...NOTE_READ,
+    text: [
+      '- [question] Which day? #stated',
+      '- [question] Which day? #inferred',
+      '- [decision] Friday [[refund-window#^a]] #stated',
+    ].join('\n'),
+    lines: [
+      obsLine({ loc: noteLoc(1, 'a'), category: 'question', valid }),
+      obsLine({ loc: noteLoc(2, 'b'), category: 'question', provenance: 'inferred', valid }),
+      obsLine({ loc: noteLoc(3, 'c'), category: 'decision', valid }),
+    ],
+  };
+  const client = inspect(project);
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.selectOptions(screen.getByLabelText('Repeated observation'), '1');
+  await user.click(copy());
+  const text = await navigator.clipboard.readText();
+  expect(text).toMatch(/Question cited by a decision.*Which day.*\n.*L1 #\^a/);
+  expect(text).not.toMatch(/Friday|L2 #\^b/);
+  expect(
+    client.calls.filter(({ tool }) => tool === 'links').map(({ args }) => args.line_id),
+  ).toEqual(['a']);
+});
 
 function decision(replacement?: string): ReadResult {
   const checksum = replacement ?? 'original';
