@@ -99,6 +99,9 @@ count of hidden notes.
 - Apart from a later line that replaces a decision, the check does not say whether it still holds.
 - An answer that does not have the shape in [the contract](../../docs/CONTRACT.md) of this
   checkout counts as not read. Use a binary of the same version.
+- Each session is held to the vaults that its own `status` answer lists for the person. An
+  answer that names a note or a vault outside them counts as not read. If that `status` answer
+  was cut, nothing of the session counts as read.
 - These are ordinary server sessions. They may fetch the repositories in `exograph.toml` and
   update `index/`. Hosted servers are not supported.
 

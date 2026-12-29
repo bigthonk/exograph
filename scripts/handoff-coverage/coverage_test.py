@@ -92,6 +92,34 @@ def shut():
     return fake
 
 
+def says(fake, without=(), cut=None):
+    """The same server, whose `status` leaves vaults out, or says that it was cut: as a whole
+    ("answer") or in the one object that is named."""
+    plain = fake.answer
+
+    def answer(tool, args):
+        body = plain(tool, args)
+        if tool == "status":
+            vaults = [vault for vault in body["server"]["vaults"] if vault not in without]
+            body = dict(body, server=dict(body["server"], vaults=vaults, write_vaults=vaults))
+            if cut:
+                body.update({"cut": True} if cut == "answer" else {cut: dict(body[cut], cut=True)})
+        return body
+    fake.answer = answer
+    return fake
+
+
+def looked(fake, vaults, when):
+    """The same server, whose answers to some calls say that these vaults were looked in."""
+    plain = fake.answer
+
+    def answer(tool, args):
+        body = plain(tool, args)
+        return dict(body, vaults=vaults) if isinstance(body, dict) and when(tool, args) else body
+    fake.answer = answer
+    return fake
+
+
 def at(vault, note, checksum=SUM):
     return dict(vault=vault, note=note, checksum=checksum)
 
@@ -176,6 +204,41 @@ class References(unittest.TestCase):
             given, _, status = reports(fake, fake)
             self.assertEqual("matches more than one note" in given, want == coverage.REVIEW)
             self.assertEqual(status, want)
+
+    def test_a_name_that_several_notes_share_comes_with_two_of_them(self):
+        other = "sha256:" + "1" * 64
+        for resolved, vault in ((True, ITEM[0]), (False, None)):
+            one = at(vault or "org", "sources/1.md")
+            for twins in ([], [one], [one, one], [one, dict(one, checksum=other)]):
+                with self.subTest(resolved=resolved, twins=len(twins)):
+                    fake = Fake(observation([cite("Twin", resolved)]), {(vault, "Twin"): "ambiguous"},
+                                twins=twins)
+                    given, kept, status = reports(fake, fake)
+                    self.assertIn("source 1: not established", given)
+                    self.assertIn("source 1: not established", kept)
+                    for claim in ("more than one", "several", "neither reader", "both readers"):
+                        self.assertNotIn(claim, given + kept)
+                    self.assertEqual(status, coverage.INCOMPLETE)
+
+    def test_a_line_without_sources_is_not_judged_when_links_failed(self):
+        """With no source to call unknown, the verdict has to say it."""
+        anchor = "code://h/o/r/p@0000000"
+        code = {anchor: {"repo": "h/o/r", "path": "p", "commit": "0" * 40}}
+        for obs in (observation(), observation(unsourced="a meeting"),
+                    observation(anchors=[{"anchor": anchor, "drift": "none"}])):
+            for links in ("internal", {"edges": [], "more": False, "vaults": BOTH, "cut": True}):
+                with self.subTest(anchors=len(obs["anchors"]), unsourced="unsourced" in obs, links=links):
+                    fake = Fake(obs, code=code)
+                    plain = fake.answer
+                    fake.answer = lambda tool, args: links if tool == "links" else plain(tool, args)
+                    given, kept, status = reports(fake, Fake(obs, code=code))
+                    self.assertEqual("code reference 1: opens\n" in given, bool(obs["anchors"]))
+                    for text in (given, kept):
+                        self.assertIn("Not established. A reading failed", text)
+                        self.assertNotIn("an be checked", text)
+                        self.assertNotIn("an't be checked", text)
+                    self.assertIn("Next: Ask for the check to be run again.", given)
+                    self.assertEqual(status, coverage.INCOMPLETE)
 
     def test_only_decisions(self):
         fake = Fake(dict(observation([cite("Review")]), category="endorsed"), REVIEW)
@@ -343,6 +406,127 @@ class Finding(unittest.TestCase):
             self.assertEqual(self.state(broken(change)), "unknown", change)
         for answer in (None, [], "internal", "refused"):
             self.assertEqual(self.state(lambda body, args: answer), "unknown", answer)
+
+
+    def test_the_first_read_has_to_find_the_note_that_was_asked_for(self):
+        """The note is away for one read, and another note has its path as a title."""
+        other = "sha256:" + "1" * 64
+        for loc in (at(ITEM[0], "other.md", other), at("org", ITEM[1], other)):
+            def made():
+                fake = Fake(observation([cite("Review")]), REVIEW)
+                plain = fake.answer
+
+                def answer(tool, args):
+                    body = plain(tool, args)
+                    first = args.get("note") == ITEM[1] and "verbosity" not in args
+                    return dict(body, loc=loc, vaults=[loc["vault"]]) if first else body
+                fake.answer = answer
+                return fake
+            right = Fake(observation([cite("Review")]), REVIEW)
+            for label, departing in (("the same", made()), ("right", right)):
+                with self.subTest(found=loc["vault"] + ": " + loc["note"], departing=label):
+                    given, kept, status = reports(made(), departing)
+                    self.assertEqual(status, coverage.INCOMPLETE)
+                    for part in (other, "Note version", ITEM[2]):
+                        self.assertNotIn(part, given)
+                    self.assertIn("A reading failed", given)
+                    self.assertIn("Not established for the successor", kept)
+
+
+class Reach(unittest.TestCase):
+    """A session's answers are held to the vaults that its own `status` gives the reader."""
+
+    EVERY = ["org", "person/alice", "person/bob", "team/platform"]
+
+    def full(self):
+        return Fake(observation([cite("Review")]), REVIEW)
+
+    def test_a_decision_from_a_vault_that_status_does_not_list(self):
+        def decision(tool, args):
+            return args.get("note") == ITEM[1]
+        for label, made in (("its vault", lambda: says(self.full(), without=[ITEM[0]])),
+                            ("no vault", lambda: says(self.full(), without=self.EVERY)),
+                            ("looked in", lambda: looked(self.full(), [ITEM[0], "team/secret"], decision))):
+            with self.subTest(label):
+                given, kept, status = reports(made(), self.full())
+                self.assertEqual(status, coverage.INCOMPLETE)
+                for part in (ITEM[1], ITEM[2], SUM, "source 1", "be checked", "team/"):
+                    self.assertNotIn(part, given)
+                self.assertIn("A reading failed", given)
+                self.assertIn("Not established for the successor", kept)
+                self.assertNotIn("for the departing member", kept)
+                _, kept, status = reports(self.full(), made())
+                self.assertEqual(status, coverage.INCOMPLETE)
+                self.assertIn("The departing member's reading failed", kept)
+                self.assertNotIn("can't open this decision", kept)
+
+    def test_a_name_found_outside_the_vaults_that_status_lists(self):
+        """Neither that it opens somewhere nor how many notes have it is said."""
+        obs = observation([cite("Diary", False)])
+        hers, mine, both = (at(vault, "sources/d.md") for vault in ("person/alice", "person/bob", "org"))
+
+        def made(found, vaults=None):
+            fake = Fake(obs, {(None, "Diary"): found[0] if len(found) == 1 else "ambiguous"}, twins=found)
+            return looked(fake, vaults, lambda tool, args: args == dict(note="Diary", max_lines=1)) if vaults else fake
+        for label, ours, theirs in (
+                ("a location", made([hers], self.EVERY), made([])),
+                ("a vault looked in", made([both], self.EVERY), made([both])),
+                ("a candidate", made([both, hers]), made([both, hers])),
+                ("every candidate", made([hers, dict(hers, note="b.md")]), made([]))):
+            with self.subTest(label):
+                given, kept, status = reports(ours, theirs)
+                self.assertEqual(status, coverage.INCOMPLETE)
+                self.assertIn("source 1: not established, a reading failed", given)
+                for claim in ("another vault", "other vaults", "more than one", "several", "person/"):
+                    self.assertNotIn(claim, given)
+                for claim in ("for the successor only", "both readers", "neither reader"):
+                    self.assertNotIn(claim, kept)
+
+    def test_links_from_outside_the_vaults_that_status_lists(self):
+        hers = at("person/alice", "sources/d.md")
+
+        def links(tool, args):
+            return tool == "links"
+        given, kept, status = reports(looked(self.full(), self.EVERY, links), self.full())
+        self.assertIn("Not established. A reading failed", given)
+        self.assertEqual(status, coverage.INCOMPLETE)
+        seen = Fake(observation([cite("Review")]), REVIEW, [hers])
+        given, kept, status = reports(looked(seen, self.EVERY, links), seen)
+        self.assertIn("Not established. A reading failed", given)
+        self.assertEqual(status, coverage.INCOMPLETE)
+
+    def test_a_gap_is_claimed_only_from_answers_within_the_vaults_of_the_departing_member(self):
+        obs, hers = observation(unsourced="a meeting"), at("person/alice", "sources/d.md")
+        _, kept, status = reports(Fake(obs), Fake(obs, served=[hers]))
+        self.assertIn("only the departing member can see on record", kept)
+        self.assertEqual(status, coverage.REVIEW)
+        _, kept, status = reports(Fake(obs), says(Fake(obs, served=[hers]), without=["person/alice"]))
+        self.assertNotIn("only the departing member", kept)
+        self.assertEqual(status, coverage.INCOMPLETE)
+
+    def test_a_cut_status_does_not_say_what_a_person_cannot_read(self):
+        """A vault that a cut list leaves out may be one that both people read."""
+        log, shared = at("agent/scout", "sources/log.md"), ["agent/scout", *BOTH]
+
+        def made(vaults, served=(), cut=None):
+            fake = Fake(observation(unsourced="a meeting"), served=served)
+            fake.vaults = vaults
+            return says(fake, cut=cut)
+        _, kept, status = reports(made(BOTH), made(shared, [log]))  # a whole list is a finding
+        self.assertIn("only the departing member can see on record", kept)
+        self.assertEqual(status, coverage.REVIEW)
+        for cut in ("answer", "server", "vault"):
+            for label, ours, theirs in (("successor", made(BOTH, cut=cut), made(shared, [log])),
+                                        ("departing", made(shared, [log]), made(BOTH, cut=cut)),
+                                        ("nothing left out", made(shared, [log], cut), made(shared, [log]))):
+                with self.subTest(cut=cut, of=label):
+                    given, kept, status = reports(ours, theirs)
+                    self.assertEqual(status, coverage.INCOMPLETE)
+                    self.assertNotIn("only the departing member", kept)
+                    if label != "departing":  # else the successor's own answers give a verdict
+                        self.assertIn("A reading failed", given)
+                        self.assertNotIn("an't be checked", given + kept)
+                        self.assertNotIn(ITEM[2], given)
 
 
 class Reports(unittest.TestCase):

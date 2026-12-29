@@ -73,16 +73,27 @@ class Reading:
 
 
 class Checked:
-    """A server whose every answer has the contract's shape. One session serves one version of
-    a note, or the note changed under it."""
+    """A server whose every answer has the contract's shape, and names only vaults that its own
+    `status` gave this reader. One session serves one version of a note, or the note changed
+    under it."""
 
-    def __init__(self, server):
-        self.server, self.versions = server, {}
+    def __init__(self, server, reader):
+        self.server, self.versions, self.vaults = server, {}, None
+        caller = self.call("status", {})[1]
+        # Only a whole answer says which vaults this person does not read.
+        if why.was_cut(caller) or caller["server"]["chain"] != [reader]:
+            raise why.CannotInspect("not known who is calling, or what they read")
+        self.vaults = frozenset(caller["server"]["vaults"])
 
     def call(self, tool, args):
         ok, body, took = self.server.call(tool, args)
         if mcp.check(tool, args, ok, body):
             raise why.CannotInspect("not the contract's shape")
+        if tool != "status":
+            # A found note, a candidate, an edge, or a vault that the call looked in.
+            named = {loc["vault"] for loc in mcp.note_locs(body)} | set(body.get("vaults", ()))
+            if not named <= self.vaults:
+                raise why.CannotInspect("outside this reader's vaults")
         if ok and tool == "read" and "note" in args:
             vault, note, checksum = place(body["loc"])
             if self.versions.setdefault((vault, note), checksum) != checksum:
@@ -91,14 +102,17 @@ class Checked:
 
 
 def ask(server, **args):
-    """The answer of `read`, or None for `not_found`, or the notes a name could mean."""
+    """The answer of `read`, or None for `not_found`, or the two or more notes a name could mean."""
     ok, body, _ = server.call("read", dict(args, max_lines=1))
     if ok:
         return body
     if body["error"]["code"] == "not_found":
         return None
     if body["error"]["code"] == "ambiguous":
-        return [place(loc) for loc in body["error"]["candidates"]]
+        found = {place(loc) for loc in body["error"]["candidates"]}
+        if len(found) < 2 or len({loc[:2] for loc in found}) < len(found):
+            raise why.CannotInspect("not several notes")
+        return sorted(found)
     raise why.CannotInspect("read failed")
 
 
@@ -108,7 +122,9 @@ def find(server, vault, note, line_id):
     body = ask(server, vault=vault, note=note)
     if body is None:
         return None, None
-    checksum = place(body["loc"])[2]
+    *found, checksum = place(body["loc"])
+    if found != [vault, note]:  # a path can be another note's title
+        raise why.CannotInspect("another note")
     try:
         return checksum, why.observation(server, dict(vault=vault, note=note), line_id)[0]
     except why.CannotInspect as error:
@@ -165,7 +181,7 @@ def open_code(server, anchor):
 
 def open_sources(server, vault, obs):
     """Every citation of the line. `read` and `links` have to lead to the same notes."""
-    targets, served = why.links(server, obs)
+    targets, served, _ = why.links(server, obs)  # the last is what the line mentions
     sources = []
     for source in obs["sources"]:
         try:
@@ -226,11 +242,8 @@ def read_as(binary, root, reader, selection):
     try:
         with session(binary, root, reader) as server:
             reading.started = True
-            server = Checked(server)
-            caller = server.call("status", {})[1]["server"]
-            if caller["chain"] != [reader]:
-                raise why.CannotInspect("another caller")
-            reading.vaults = frozenset(caller["vaults"])
+            server = Checked(server, reader)
+            reading.vaults = server.vaults
             for item in selection:
                 try:
                     reading.decisions[item] = examine(server, *item)
@@ -246,7 +259,7 @@ def read_as(binary, root, reader, selection):
 def coverage(decision):
     """One word for a decision that was read, from this reader's answers alone."""
     states = [ref.state for ref in decision.references]
-    if "unknown" in states:
+    if "unknown" in states or decision.served is None:  # `links` says what the line cites, too
         return "unknown"
     if not states:
         return "statement" if decision.unsourced else "none"
