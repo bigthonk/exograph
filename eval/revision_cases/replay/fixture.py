@@ -480,6 +480,29 @@ def _run_project_service(
                 else:
                     raise RuntimeError(f"unknown review mode {mode!r}")
 
+    auth_file = _write_auth_file(
+        work / f"export-auth-{project}.json",
+        project=project,
+        scope=scope,
+        exporters=["person:bea"],
+    )
+
+    # If this project has a post-review backdated edit, export BEFORE the edit so we can
+    # verify exact historical immutability of every original case after rebuild.
+    has_later_edit = any("later_edit" in ev for ev in event_specs_in_order)
+    pre_edit_bundle: dict | None = None
+    if has_later_edit:
+        with live_read.api_server(binary, root) as addr:
+            pre_edit_bundle = export.export_cases(
+                base_url=f"http://{addr}",
+                auth_file=auth_file,
+                token=bea_cred["token"],
+                salt=FIXED_SALT,
+                page_limit=2,
+                synthetic=True,
+                now_fn=lambda: export_now,
+            )
+
     # Apply any post-review backdated edit + index deletion + rebuild before export.
     rebuilt_after_later_edit = False
     for ev_spec in event_specs_in_order:
@@ -490,13 +513,8 @@ def _run_project_service(
             probe.sync(binary, root)
             rebuilt_after_later_edit = True
 
-    auth_file = _write_auth_file(
-        work / f"export-auth-{project}.json",
-        project=project,
-        scope=scope,
-        exporters=["person:bea"],
-    )
     revocation_checks: dict[str, bool] = {}
+    pre_edit_matches_post_rebuild = False
 
     with live_read.api_server(binary, root) as addr:
         base_url = f"http://{addr}"
@@ -507,7 +525,8 @@ def _run_project_service(
             token=bea_cred["token"],
             salt=FIXED_SALT,
             page_limit=2,
-            now=export_now,
+            synthetic=True,
+            now_fn=lambda: export_now,
         )
         # Deterministic re-export with same salt and clock must match byte-for-byte.
         bundle2 = export.export_cases(
@@ -516,10 +535,21 @@ def _run_project_service(
             token=bea_cred["token"],
             salt=FIXED_SALT,
             page_limit=5,
-            now=export_now,
+            synthetic=True,
+            now_fn=lambda: export_now,
         )
         if json.dumps(bundle1, sort_keys=True) != json.dumps(bundle2, sort_keys=True):
             raise RuntimeError(f"{project}: non-deterministic export across page sizes")
+
+        if pre_edit_bundle is not None:
+            post_by_id = {c["case_id"]: c for c in bundle1["cases"]}
+            for orig_case in pre_edit_bundle["cases"]:
+                cid = orig_case["case_id"]
+                if cid not in post_by_id:
+                    raise RuntimeError(f"{project}: pre-edit case {cid} missing after rebuild")
+                if post_by_id[cid] != orig_case:
+                    raise RuntimeError(f"{project}: pre-edit case {cid} mutated after backdated edit and rebuild")
+            pre_edit_matches_post_rebuild = True
 
         # Verify zero hidden-vault or raw-text leaks.
         raw_json = json.dumps(bundle1, sort_keys=True)
@@ -546,7 +576,8 @@ def _run_project_service(
                     auth_file=auth_file,
                     token=alex_cred["token"],
                     salt=FIXED_SALT,
-                    now=export_now,
+                    synthetic=True,
+                    now_fn=lambda: export_now,
                 )
                 raise RuntimeError("expected alex to be denied without export authorization")
             except export.ExportAuthorizationError:
@@ -559,7 +590,8 @@ def _run_project_service(
                     auth_file=auth_file,
                     token=cora_cred["token"],
                     salt=FIXED_SALT,
-                    now=export_now,
+                    synthetic=True,
+                    now_fn=lambda: export_now,
                 )
                 raise RuntimeError("expected cora to be denied")
             except export.ExportAuthorizationError:
@@ -581,7 +613,8 @@ def _run_project_service(
                     auth_file=auth_file,
                     token=bea_cred["token"],
                     salt=FIXED_SALT,
-                    now=export_now,
+                    synthetic=True,
+                    now_fn=lambda: export_now,
                     recheck_hook=revoke_export_grant,
                 )
                 raise RuntimeError("expected mid-export auth revocation to abort export")
@@ -600,7 +633,8 @@ def _run_project_service(
                     auth_file=auth_file,
                     token=bea_cred["token"],
                     salt=FIXED_SALT,
-                    now=export_now,
+                    synthetic=True,
+                    now_fn=lambda: export_now,
                     recheck_hook=revoke_service_reader,
                 )
                 raise RuntimeError("expected mid-export reader revocation to abort export")
@@ -616,7 +650,8 @@ def _run_project_service(
                     auth_file=auth_file,
                     token=bea_cred["token"],
                     salt=FIXED_SALT,
-                    now=export_now,
+                    synthetic=True,
+                    now_fn=lambda: export_now,
                 )
                 raise RuntimeError("expected revoked credential to abort export")
             except export.ExportAuthorizationError:
@@ -625,6 +660,7 @@ def _run_project_service(
     return bundle1, {
         "project": project,
         "rebuilt_after_later_edit": rebuilt_after_later_edit,
+        "pre_edit_matches_post_rebuild": pre_edit_matches_post_rebuild,
         "revocation_checks": revocation_checks,
     }
 
@@ -715,10 +751,10 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
                 bundles.append(bundle)
                 project_notes.append(note)
 
-            # Advance past the train projects' RFC3339 second so eval projects have
-            # strictly later real server recorded_at timestamps (forward-in-time split).
+            # Advance past BOTH train corrections AND train review timestamps so
+            # eval cases begin strictly after all train labels became available.
             train_max_dt = max(
-                export.parse_utc(c["timeline"]["recorded_at"])
+                export.parse_utc(benchmark._case_label_available_at(c))
                 for b in bundles
                 for c in b["cases"]
             )
@@ -739,15 +775,16 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
             for spec, bundle in zip(train_specs + eval_specs, bundles):
                 export.write_private_json(out_dir / f"{spec['project']}.replay.json", bundle)
 
-        report_a = benchmark.run_benchmark(bundles, budget=budget, synthetic_fixture=True)
-        report_b = benchmark.run_benchmark(bundles, budget=budget, synthetic_fixture=True)
+        eval_clock = datetime.now(timezone.utc).replace(microsecond=0)
+        report_a = benchmark.run_benchmark(bundles, budget=budget, now=eval_clock)
+        report_b = benchmark.run_benchmark(bundles, budget=budget, now=eval_clock)
         if json.dumps(report_a, sort_keys=True) != json.dumps(report_b, sort_keys=True):
             raise RuntimeError("offline replay benchmark was not deterministic")
 
         rejected_mutations = _check_future_data_mutations(bundles)
 
         # Single-project insufficiency check.
-        single_report = benchmark.run_benchmark([bundles[0]], budget=budget, synthetic_fixture=True)
+        single_report = benchmark.run_benchmark([bundles[0]], budget=budget, now=eval_clock)
         if (
             single_report["sample_sufficiency"]["label"] != "insufficient"
             or "single_project" not in single_report["sample_sufficiency"]["reasons"]
@@ -760,6 +797,9 @@ def run_end_to_end(binary: Path, *, budget: int = 3, out_dir: Path | None = None
             "single_project_sufficiency": single_report["sample_sufficiency"],
             "revocation_checks": project_notes[0]["revocation_checks"],
             "rebuilt_after_later_edit": any(n["rebuilt_after_later_edit"] for n in project_notes),
+            "pre_edit_matches_post_rebuild": any(
+                n["pre_edit_matches_post_rebuild"] for n in project_notes
+            ),
             "rejected_mutations": rejected_mutations,
         }
 

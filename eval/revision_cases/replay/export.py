@@ -32,11 +32,16 @@ MAX_PAGE_LIMIT = 200
 MAX_PAGES = 1000
 RFC3339_UTC = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 ALLOWED_EDGE_KINDS = frozenset({"mentions", "src", "served"})
 ALLOWED_VERDICTS = frozenset({"revise", "retain", "uncertain"})
 ALLOWED_PROVENANCE = frozenset({"human", "agent_reported", "independently_verified"})
 ALLOWED_TRUST = frozenset({"credential", "local"})
 ALLOWED_NODE_KINDS = frozenset({"line", "note"})
+ALLOWED_STORE_INCOMPLETE_REASONS = frozenset({"store_gap", "missing_or_damaged_boundary"})
+ALLOWED_DETAIL_INCOMPLETE_REASONS = frozenset(
+    {"incomplete_capture", "graph_limit", "path_limit", "response_cut"}
+)
 AUTH_KEYS = frozenset(
     {
         "version",
@@ -275,12 +280,17 @@ class ServiceClient:
 
 
 class Pseudonymizer:
-    """Project-scoped keyed opaque identifier generator (HMAC-SHA256)."""
+    """Keyed opaque identifier generator (HMAC-SHA256) with study-level identity namespace."""
 
     def __init__(self, salt: bytes, project: str, scope: str):
         self._salt = salt
         self._project = project
         self._scope = scope
+
+    def namespace_id(self) -> str:
+        """Non-secret fingerprint of the study salt so multi-bundle runs enforce comparability."""
+        mac = hmac.new(self._salt, b"exograph-replay-namespace-v1", hashlib.sha256)
+        return f"ns_{mac.hexdigest()[:16]}"
 
     def _tag(self, prefix: str, *parts: str) -> str:
         mac = hmac.new(self._salt, digestmod=hashlib.sha256)
@@ -299,6 +309,10 @@ class Pseudonymizer:
     def source_lineage_id(self, note_path: str) -> str:
         return self._tag("src", self._project, self._scope, note_path)
 
+    def content_lineage_id(self, note_checksum: str) -> str:
+        """Project-independent content lineage under the shared study salt."""
+        return self._tag("csrc", note_checksum)
+
     def case_id(self, event_id: str) -> str:
         return self._tag("case", self._project, self._scope, event_id)
 
@@ -310,6 +324,9 @@ class Pseudonymizer:
 
     def doc_id(self, note_path: str) -> str:
         return self._tag("doc", self._project, self._scope, note_path)
+
+    def doc_rev_id(self, note_path: str, checksum: str) -> str:
+        return self._tag("drev", self._project, self._scope, note_path, checksum)
 
     def reviewer_id(self, reviewer_chain: str, identity_trust: str) -> str:
         return self._tag("rev", self._project, reviewer_chain, identity_trust)
@@ -325,6 +342,39 @@ def _check_status_or_raise(status: int, body: object, context: str) -> dict:
         code = body.get("error", {}).get("code") if isinstance(body, dict) else None
         raise ExportProtocolError(f"{context}: unexpected HTTP {status} ({code or 'error'})")
     return body
+
+
+def _validate_in_scope_revision(
+    rev: object, scope: str, label: str, *, require_kind: str | None = None
+) -> dict:
+    """Validate that an individual service revision belongs strictly to the authorized scope."""
+    if not isinstance(rev, dict):
+        raise ExportProtocolError(f"{label}: expected revision object")
+    kind = rev.get("kind")
+    if kind not in ALLOWED_NODE_KINDS or (require_kind is not None and kind != require_kind):
+        raise ExportProtocolError(f"{label}: invalid revision kind {kind!r}")
+    if rev.get("vault") != scope:
+        raise ExportAuthorizationError(
+            f"{label}: out-of-scope vault reference rejected before export"
+        )
+    handle = rev.get("handle")
+    note = rev.get("note")
+    checksum = rev.get("checksum")
+    if (
+        not isinstance(handle, str)
+        or not HEX64.fullmatch(handle)
+        or not isinstance(note, str)
+        or not note
+        or not isinstance(checksum, str)
+        or not CHECKSUM_RE.fullmatch(checksum)
+    ):
+        raise ExportProtocolError(f"{label}: malformed revision handle, note, or checksum")
+    if kind == "line":
+        line_no = rev.get("line")
+        line_id = rev.get("line_id")
+        if type(line_no) is not int or line_no < 1 or (line_id is not None and not isinstance(line_id, str)):
+            raise ExportProtocolError(f"{label}: malformed line revision metadata")
+    return rev
 
 
 def verify_live_session(
@@ -391,8 +441,13 @@ def _fetch_all_case_list(
             raise ExportAuthorizationError("service case list scope or reader mismatch")
         if page.get("complete") is not True:
             store_complete = False
-        for reason in page.get("incomplete_reasons") or []:
-            if isinstance(reason, str):
+        raw_reasons = page.get("incomplete_reasons")
+        if raw_reasons is not None:
+            if not isinstance(raw_reasons, list):
+                raise ExportProtocolError("malformed store incomplete_reasons")
+            for reason in raw_reasons:
+                if reason not in ALLOWED_STORE_INCOMPLETE_REASONS:
+                    raise ExportProtocolError(f"unsupported store incomplete reason: {reason!r}")
                 reasons.add(reason)
         page_cases = page.get("cases")
         if not isinstance(page_cases, list):
@@ -407,6 +462,10 @@ def _fetch_all_case_list(
         if more is False:
             if "cursor" in page:
                 raise ExportProtocolError("terminal list page unexpectedly included a cursor")
+            if store_complete and reasons:
+                raise ExportProtocolError("complete case list carried incomplete_reasons")
+            if not store_complete and not reasons:
+                raise ExportProtocolError("incomplete case list missing incomplete_reasons")
             return cases, store_complete, sorted(reasons)
         if more is not True:
             raise ExportProtocolError("invalid 'more' flag in case list")
@@ -457,8 +516,13 @@ def _fetch_case_detail(
             first_meta = page_meta
         elif page_meta != first_meta:
             raise ExportProtocolError("inconsistent case boundary metadata across pages")
-        for reason in page.get("incomplete_reasons") or []:
-            if isinstance(reason, str):
+        raw_reasons = page.get("incomplete_reasons")
+        if raw_reasons is not None:
+            if not isinstance(raw_reasons, list):
+                raise ExportProtocolError("malformed detail incomplete_reasons")
+            for reason in raw_reasons:
+                if reason not in ALLOWED_DETAIL_INCOMPLETE_REASONS:
+                    raise ExportProtocolError(f"unsupported detail incomplete reason: {reason!r}")
                 reasons.add(reason)
         page_items = page.get("items")
         if not isinstance(page_items, list):
@@ -471,6 +535,10 @@ def _fetch_case_detail(
             page_status = page.get("status")
             if page_status not in ("complete", "incomplete"):
                 raise ExportProtocolError(f"invalid terminal detail page status: {page_status!r}")
+            if page_status == "complete" and (reasons or before.get("complete") is not True):
+                raise ExportProtocolError("complete detail page carried incomplete_reasons or incomplete capture")
+            if page_status == "incomplete" and not reasons:
+                raise ExportProtocolError("incomplete detail page missing incomplete_reasons")
             return first_meta, items, page_status, sorted(reasons)
         if more is not True:
             raise ExportProtocolError("invalid 'more' flag in case detail")
@@ -492,6 +560,8 @@ def _fetch_reviews(client: ServiceClient, event_id: str) -> list[dict]:
 
 def _sanitize_outcomes(
     pseudo: Pseudonymizer,
+    scope: str,
+    event_id: str,
     candidates: list[dict],
     raw_reviews: list[dict],
     correction_handle: str,
@@ -500,14 +570,22 @@ def _sanitize_outcomes(
 ) -> dict:
     """Summarize review history into privacy-scoped per-candidate outcomes and coverage.
 
+    Enforces exact scope, event, and same-candidate independent verification checks.
     Missing, uncertain, disputed, and single-reviewer unverified cases are all
     preserved explicitly. Missing reviews are NEVER turned into negatives.
     """
-    handle_to_cand = {item["candidate"]["revision"]["handle"]: pseudo.candidate_id(item["candidate"]["revision"]["handle"]) for item in candidates}
+    handle_to_cand = {
+        item["candidate"]["revision"]["handle"]: pseudo.candidate_id(item["candidate"]["revision"]["handle"])
+        for item in candidates
+    }
     by_cand_all: dict[str, list[dict]] = {cid: [] for cid in handle_to_cand.values()}
-    review_id_to_reviewer: dict[str, str] = {}
+    latest_review_ts: str | None = None
 
     for rec in raw_reviews:
+        if not isinstance(rec, dict):
+            raise ExportProtocolError("malformed review record from service")
+        if rec.get("event") != event_id:
+            raise ExportAuthorizationError("review record event does not match requested case event")
         cand_handle = rec.get("candidate")
         if cand_handle not in handle_to_cand:
             raise ExportProtocolError("review references unknown candidate handle")
@@ -517,21 +595,20 @@ def _sanitize_outcomes(
         reviewer = rec.get("reviewer")
         rec_id = rec.get("id")
         recorded_at = rec.get("recorded_at")
-        evidence = rec.get("evidence")
+        evidence = _validate_in_scope_revision(rec.get("evidence"), scope, "review.evidence")
         if (
             verdict not in ALLOWED_VERDICTS
             or prov not in ALLOWED_PROVENANCE
             or trust not in ALLOWED_TRUST
             or not isinstance(reviewer, str)
+            or not reviewer
             or not isinstance(rec_id, str)
             or not HEX64.fullmatch(rec_id)
-            or not isinstance(evidence, dict)
-            or evidence.get("kind") not in ALLOWED_NODE_KINDS
         ):
             raise ExportProtocolError("malformed review record from service")
         parse_utc(recorded_at)
-        rev_opaque = pseudo.reviewer_id(reviewer, trust)
-        review_id_to_reviewer[rec_id] = rev_opaque
+        if latest_review_ts is None or parse_utc(recorded_at) > parse_utc(latest_review_ts):
+            latest_review_ts = recorded_at
         by_cand_all[handle_to_cand[cand_handle]].append(rec)
 
     cand_outcomes: dict[str, dict] = {}
@@ -554,26 +631,49 @@ def _sanitize_outcomes(
             actor_key = (rec["reviewer"], rec["identity_trust"])
             latest_by_actor.setdefault(actor_key, []).append(rec)
 
+        # Build same-candidate current-review lookup to validate `verifies` strictly.
+        current_by_id: dict[str, dict] = {
+            chain_recs[-1]["id"]: chain_recs[-1] for chain_recs in latest_by_actor.values()
+        }
+
         current_entries = []
         for actor_key in sorted(latest_by_actor):
             chain_recs = latest_by_actor[actor_key]
             latest = chain_recs[-1]
             rev_opaque = pseudo.reviewer_id(latest["reviewer"], latest["identity_trust"])
-            verifies_id = latest.get("verifies")
+            ev_rev = latest["evidence"]
             entry = {
                 "reviewer_id": rev_opaque,
                 "identity_trust": latest["identity_trust"],
                 "provenance": latest["provenance"],
                 "verdict": latest["verdict"],
-                "evidence_kind": latest["evidence"]["kind"],
-                "evidence_is_correction": latest["evidence"].get("handle") == correction_handle,
+                "evidence_id": pseudo.node_id(ev_rev["handle"]),
+                "evidence_kind": ev_rev["kind"],
+                "evidence_is_correction": ev_rev["handle"] == correction_handle,
                 "recorded_at": latest["recorded_at"],
                 "amendment_count": len(chain_recs) - 1,
             }
-            if verifies_id is not None:
-                if verifies_id not in review_id_to_reviewer:
-                    raise ExportProtocolError("review verifies unknown review ID")
-                entry["verifies_reviewer_id"] = review_id_to_reviewer[verifies_id]
+            verifies_id = latest.get("verifies")
+            if latest["provenance"] == "independently_verified":
+                if not isinstance(verifies_id, str) or verifies_id not in current_by_id:
+                    raise ExportProtocolError(
+                        "independently_verified review must reference a current same-candidate review"
+                    )
+                target = current_by_id[verifies_id]
+                if (
+                    latest["identity_trust"] != "credential"
+                    or target["identity_trust"] != "credential"
+                    or target["reviewer"] == latest["reviewer"]
+                    or target["verdict"] != latest["verdict"]
+                    or target["evidence"] != latest["evidence"]
+                    or parse_utc(target["recorded_at"]) > parse_utc(latest["recorded_at"])
+                ):
+                    raise ExportProtocolError("invalid same-candidate independent verification proof")
+                entry["verifies_reviewer_id"] = pseudo.reviewer_id(
+                    target["reviewer"], target["identity_trust"]
+                )
+            elif verifies_id is not None:
+                raise ExportProtocolError("non-verified review unexpectedly included 'verifies'")
             current_entries.append(entry)
         current_entries.sort(key=lambda e: (e["recorded_at"], e["reviewer_id"]))
 
@@ -626,6 +726,7 @@ def _sanitize_outcomes(
     counts["exhaustive_independent_review"] = exhaustive
     return {
         "review_count": len(raw_reviews),
+        "latest_review_recorded_at": latest_review_ts,
         "candidates": cand_outcomes,
         "coverage": counts,
     }
@@ -633,6 +734,7 @@ def _sanitize_outcomes(
 
 def _sanitize_case(
     pseudo: Pseudonymizer,
+    scope: str,
     meta: dict,
     items: list[dict],
     page_status: str,
@@ -642,16 +744,17 @@ def _sanitize_case(
     case_meta = meta["case"]
     before = meta["before"]
     correction = meta["correction"]
-    prior = before["prior"]
-    corr_rev = correction["revision"]
-    if prior.get("kind") != "line" or corr_rev.get("kind") != "line":
-        raise ExportProtocolError("expected line revisions for prior and correction")
+    event_id = case_meta["event"]
+    prior = _validate_in_scope_revision(before.get("prior"), scope, "before.prior", require_kind="line")
+    corr_rev = _validate_in_scope_revision(
+        correction.get("revision"), scope, "correction.revision", require_kind="line"
+    )
 
     expires_dt = parse_utc(case_meta["expires_at"])
     parse_utc(correction["recorded_at"])
 
     raw_secrets: set[str] = {
-        case_meta["event"],
+        event_id,
         prior["note"],
         prior["checksum"],
         prior["handle"],
@@ -666,11 +769,11 @@ def _sanitize_case(
 
     sanitized_candidates = []
     seen_cands: set[str] = set()
+    any_paths_truncated = False
+
     for item in items:
         cand = item["candidate"]
-        rev = cand["revision"]
-        if rev.get("kind") != "line":
-            raise ExportProtocolError("candidate revision must be a line")
+        rev = _validate_in_scope_revision(cand.get("revision"), scope, "candidate.revision", require_kind="line")
         handle = rev["handle"]
         raw_secrets.update((rev["note"], rev["checksum"], handle))
         if rev.get("line_id"):
@@ -679,6 +782,8 @@ def _sanitize_case(
         if cid in seen_cands:
             raise ExportProtocolError("duplicate candidate handle in case detail")
         seen_cands.add(cid)
+        if bool(item["paths_truncated"]):
+            any_paths_truncated = True
 
         sanitized_paths = []
         for path in item["paths"]:
@@ -687,10 +792,8 @@ def _sanitize_case(
                 edge_kind = hop["kind"]
                 if edge_kind not in ALLOWED_EDGE_KINDS:
                     raise ExportProtocolError(f"unsupported pre-correction edge kind: {edge_kind!r}")
-                src_rev = hop["from"]
-                dst_rev = hop["to"]
-                if src_rev.get("kind") not in ALLOWED_NODE_KINDS or dst_rev.get("kind") not in ALLOWED_NODE_KINDS:
-                    raise ExportProtocolError("invalid hop node kind")
+                src_rev = _validate_in_scope_revision(hop.get("from"), scope, "hop.from", require_kind="line")
+                dst_rev = _validate_in_scope_revision(hop.get("to"), scope, "hop.to")
                 raw_secrets.update(
                     (
                         src_rev["note"],
@@ -705,10 +808,12 @@ def _sanitize_case(
                     {
                         "from_id": pseudo.node_id(src_rev["handle"]),
                         "from_doc_id": pseudo.doc_id(src_rev["note"]),
+                        "from_doc_rev_id": pseudo.doc_rev_id(src_rev["note"], src_rev["checksum"]),
                         "from_kind": src_rev["kind"],
                         "edge_kind": edge_kind,
                         "to_id": pseudo.node_id(dst_rev["handle"]),
                         "to_doc_id": pseudo.doc_id(dst_rev["note"]),
+                        "to_doc_rev_id": pseudo.doc_rev_id(dst_rev["note"], dst_rev["checksum"]),
                         "to_kind": dst_rev["kind"],
                     }
                 )
@@ -719,10 +824,10 @@ def _sanitize_case(
                 "candidate_id": cid,
                 "node_id": pseudo.node_id(handle),
                 "doc_id": pseudo.doc_id(rev["note"]),
+                "doc_rev_id": pseudo.doc_rev_id(rev["note"], rev["checksum"]),
                 "reason": cand["reason"],
                 "observed": cand["observed"],
                 "valid": list(cand["valid"]),
-                "paths_truncated": bool(item["paths_truncated"]),
                 "paths": sanitized_paths,
             }
         )
@@ -743,6 +848,8 @@ def _sanitize_case(
 
     outcomes = _sanitize_outcomes(
         pseudo,
+        scope,
+        event_id,
         items,
         raw_reviews,
         corr_rev["handle"],
@@ -751,27 +858,30 @@ def _sanitize_case(
     )
 
     exported_case = {
-        "case_id": pseudo.case_id(case_meta["event"]),
+        "case_id": pseudo.case_id(event_id),
         "project_id": pseudo.project_id(),
         "scope_id": pseudo.scope_id(),
         "source_lineage_id": pseudo.source_lineage_id(prior["note"]),
+        "content_lineage_id": pseudo.content_lineage_id(prior["checksum"]),
         "timeline": {
             "recorded_at": correction["recorded_at"],
             "commit_order": correction["commit"],
             "before_through": before["through"],
+            "correction_observed": correction["observed"],
+            "correction_valid": list(correction["valid"]),
         },
-        "pre_correction": {
-            "complete": bool(before["complete"]),
+        "delivery": {
+            "before_complete": bool(before["complete"]),
             "page_status": page_status,
             "incomplete_reasons": list(incomplete_reasons),
+            "any_paths_truncated": any_paths_truncated,
+        },
+        "pre_correction": {
             "prior_node": {
                 "node_id": pseudo.node_id(prior["handle"]),
                 "doc_id": pseudo.doc_id(prior["note"]),
+                "doc_rev_id": pseudo.doc_rev_id(prior["note"], prior["checksum"]),
                 "kind": prior["kind"],
-            },
-            "correction_meta": {
-                "observed": correction["observed"],
-                "valid": list(correction["valid"]),
             },
             "candidates": sanitized_candidates,
         },
@@ -813,14 +923,19 @@ def export_cases(
     salt: bytes,
     page_limit: int = 50,
     allow_local: bool = False,
-    now: datetime | None = None,
+    synthetic: bool = False,
+    now_fn=None,
     recheck_hook=None,
 ) -> dict:
     """Export privacy-scoped replay cases from one authorized Exograph service."""
     if not (1 <= page_limit <= MAX_PAGE_LIMIT):
         raise ExportAuthorizationError(f"page_limit must be in 1..={MAX_PAGE_LIMIT}")
 
-    start_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    def current_utc() -> datetime:
+        dt = now_fn() if now_fn is not None else datetime.now(timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    start_now = current_utc()
     auth_doc, auth_digest = load_export_authorization(auth_file, start_now)
     project = auth_doc["project"]
     scope = auth_doc["scope"]
@@ -847,7 +962,7 @@ def export_cases(
         )
         raw_reviews = _fetch_reviews(client, event_id)
         exported_case, case_exp, case_secrets = _sanitize_case(
-            pseudo, meta, items, page_status, detail_reasons, raw_reviews
+            pseudo, scope, meta, items, page_status, detail_reasons, raw_reviews
         )
         exported_cases.append(exported_case)
         raw_secrets.update(case_secrets)
@@ -858,7 +973,7 @@ def export_cases(
 
     # Recheck export authorization, live session scope, and service case access
     # AFTER fetching all pages and reviews, before returning or writing anything.
-    recheck_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    recheck_now = current_utc()
     rechecked_doc, rechecked_digest = load_export_authorization(auth_file, recheck_now)
     if (
         rechecked_doc["project"] != project
@@ -879,9 +994,6 @@ def export_cases(
         raise ExportAuthorizationError("service scope changed during export; aborting")
 
     effective_expiry = min(expiry_candidates)
-    if effective_expiry <= recheck_now:
-        raise ExportProtocolError("effective export expiry elapsed during export")
-
     exported_cases.sort(
         key=lambda c: (
             c["timeline"]["recorded_at"],
@@ -897,6 +1009,8 @@ def export_cases(
             "exported_at": format_utc(start_now),
             "expires_at": format_utc(effective_expiry),
             "export_policy_digest": auth_digest,
+            "identity_namespace": pseudo.namespace_id(),
+            "synthetic": bool(synthetic),
             "case_count": len(exported_cases),
             "projects": [pseudo.project_id()],
             "store_complete": store_complete,
@@ -908,6 +1022,13 @@ def export_cases(
         bundle,
         forbidden_substrings=tuple(sorted(raw_secrets)),
     )
+
+    # Check current time again immediately before committing output so network or
+    # validation latency cannot emit an already-expired bundle.
+    commit_now = current_utc()
+    if effective_expiry <= commit_now or parse_utc(rechecked_doc["expires_at"]) <= commit_now:
+        raise ExportProtocolError("effective export expiry elapsed before commit")
+
     return bundle
 
 
@@ -941,13 +1062,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--auth-file", type=Path, required=True, help="Explicit export authorization JSON file")
     parser.add_argument("--token-file", type=Path, help="Private 0600 file containing the bearer token")
     parser.add_argument("--token-env", help="Environment variable containing the bearer token (default: EXOGRAPH_TOKEN)")
-    parser.add_argument("--salt-file", type=Path, help="Optional private 0600 salt file for reproducible opaque IDs")
+    parser.add_argument(
+        "--salt-file",
+        type=Path,
+        help="Private 0600 study salt file (required across bundles combined in one benchmark study)",
+    )
     parser.add_argument("--page-limit", type=int, default=50, help="Cases/candidates per page (1..200)")
     parser.add_argument("--out", type=Path, help="Write the 0600 replay bundle JSON here (requires --confirm-export)")
     parser.add_argument(
         "--confirm-export",
         action="store_true",
         help="Explicitly confirm writing the privacy-scoped export bundle (required with --out)",
+    )
+    parser.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="Persist synthetic fixture provenance inside export_metadata",
     )
     parser.add_argument(
         "--allow-local",
@@ -973,20 +1103,21 @@ def main(argv: list[str] | None = None) -> int:
             salt=salt,
             page_limit=args.page_limit,
             allow_local=args.allow_local,
+            synthetic=args.synthetic,
         )
         if args.out is not None:
             write_private_json(args.out, bundle)
             meta = bundle["export_metadata"]
             print(
                 f"EXPORTED {meta['case_count']} cases (expires_at={meta['expires_at']}, "
-                f"store_complete={meta['store_complete']})"
+                f"namespace={meta['identity_namespace']}, store_complete={meta['store_complete']})"
             )
         else:
             meta = bundle["export_metadata"]
             print(
                 f"PREVIEW ONLY (nothing written; pass --out FILE --confirm-export to write): "
                 f"{meta['case_count']} cases, expires_at={meta['expires_at']}, "
-                f"store_complete={meta['store_complete']}"
+                f"namespace={meta['identity_namespace']}, store_complete={meta['store_complete']}"
             )
         return 0
     except ExportError as exc:

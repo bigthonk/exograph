@@ -4,13 +4,14 @@
 Compares typed traversal, a simple heuristic, a deterministic non-neural
 ranker, and optional external scorers (such as a future GNN scorer) under the
 same inspection budget (default K=3) on exhaustively independently reviewed
-cases split strictly forward in time without shared project or source lineage.
+cases split strictly forward in time (including training-label availability)
+without shared project, source lineage, or graph identity crossing boundaries.
 """
 
 from __future__ import annotations
 
 import argparse
-from datetime import date
+from datetime import date, datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -24,9 +25,11 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from export import (  # noqa: E402
+    ALLOWED_DETAIL_INCOMPLETE_REASONS,
     ALLOWED_EDGE_KINDS,
     ALLOWED_NODE_KINDS,
     ALLOWED_PROVENANCE,
+    ALLOWED_STORE_INCOMPLETE_REASONS,
     ALLOWED_TRUST,
     ALLOWED_VERDICTS,
     FORMAT_NAME,
@@ -44,13 +47,16 @@ MIN_SUFFICIENT_EVAL_PROJECTS = 2
 MIN_SUFFICIENT_VERIFIED_REVISIONS = 10
 
 ID_PATTERNS = {
+    "identity_namespace": re.compile(r"^ns_[0-9a-f]{16}$"),
     "case_id": re.compile(r"^case_[0-9a-f]{16}$"),
     "project_id": re.compile(r"^proj_[0-9a-f]{16}$"),
     "scope_id": re.compile(r"^scope_[0-9a-f]{16}$"),
     "source_lineage_id": re.compile(r"^src_[0-9a-f]{16}$"),
+    "content_lineage_id": re.compile(r"^csrc_[0-9a-f]{16}$"),
     "candidate_id": re.compile(r"^cand_[0-9a-f]{16}$"),
     "node_id": re.compile(r"^node_[0-9a-f]{16}$"),
     "doc_id": re.compile(r"^doc_[0-9a-f]{16}$"),
+    "doc_rev_id": re.compile(r"^drev_[0-9a-f]{16}$"),
     "reviewer_id": re.compile(r"^rev_[0-9a-f]{16}$"),
 }
 ISO_DATE = re.compile(r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?$")
@@ -71,6 +77,8 @@ EXPORT_META_KEYS = frozenset(
         "exported_at",
         "expires_at",
         "export_policy_digest",
+        "identity_namespace",
+        "synthetic",
         "case_count",
         "projects",
         "store_complete",
@@ -83,33 +91,30 @@ CASE_KEYS = frozenset(
         "project_id",
         "scope_id",
         "source_lineage_id",
+        "content_lineage_id",
         "timeline",
+        "delivery",
         "pre_correction",
         "outcomes",
     }
 )
-TIMELINE_KEYS = frozenset({"recorded_at", "commit_order", "before_through"})
-PRE_CORRECTION_KEYS = frozenset(
-    {
-        "complete",
-        "page_status",
-        "incomplete_reasons",
-        "prior_node",
-        "correction_meta",
-        "candidates",
-    }
+TIMELINE_KEYS = frozenset(
+    {"recorded_at", "commit_order", "before_through", "correction_observed", "correction_valid"}
 )
-PRIOR_NODE_KEYS = frozenset({"node_id", "doc_id", "kind"})
-CORRECTION_META_KEYS = frozenset({"observed", "valid"})
+DELIVERY_KEYS = frozenset(
+    {"before_complete", "page_status", "incomplete_reasons", "any_paths_truncated"}
+)
+PRE_CORRECTION_KEYS = frozenset({"prior_node", "candidates"})
+PRIOR_NODE_KEYS = frozenset({"node_id", "doc_id", "doc_rev_id", "kind"})
 CANDIDATE_KEYS = frozenset(
     {
         "candidate_id",
         "node_id",
         "doc_id",
+        "doc_rev_id",
         "reason",
         "observed",
         "valid",
-        "paths_truncated",
         "paths",
     }
 )
@@ -117,14 +122,16 @@ HOP_KEYS = frozenset(
     {
         "from_id",
         "from_doc_id",
+        "from_doc_rev_id",
         "from_kind",
         "edge_kind",
         "to_id",
         "to_doc_id",
+        "to_doc_rev_id",
         "to_kind",
     }
 )
-OUTCOMES_KEYS = frozenset({"review_count", "candidates", "coverage"})
+OUTCOMES_KEYS = frozenset({"review_count", "latest_review_recorded_at", "candidates", "coverage"})
 CAND_OUTCOME_KEYS = frozenset(
     {
         "status",
@@ -148,6 +155,7 @@ COVERAGE_KEYS = frozenset(
         "exhaustive_independent_review",
     }
 )
+# Strictly pre-correction features (no correction metadata, no delivery metadata, no outcomes).
 FEATURE_NAMES = (
     "has_path",
     "inv_min_hops",
@@ -163,7 +171,7 @@ FEATURE_NAMES = (
     "mentions_path_ratio",
     "served_path_ratio",
     "distinct_edge_kinds",
-    "valid_overlaps_correction",
+    "valid_active_at_boundary",
     "shared_doc_with_prior",
 )
 
@@ -173,7 +181,7 @@ class BenchmarkError(Exception):
 
 
 class LeakageError(BenchmarkError):
-    """Raised when future data, outcome encoding, or split leakage is detected."""
+    """Raised when future data, outcome encoding, expiry, or split leakage is detected."""
 
 
 class ExternalScorerError(BenchmarkError):
@@ -226,8 +234,29 @@ def _parse_valid_interval(value: object, where: str) -> tuple[date | None, date 
     return start, end
 
 
-def validate_replay_bundle(bundle: object) -> dict:
-    """Strictly validate bundle schema, privacy invariants, and absence of future leakage."""
+def _is_empty_interval(interval: tuple[date | None, date | None]) -> bool:
+    start, end = interval
+    return start is not None and end is not None and end <= start
+
+
+def intervals_overlap(
+    a: tuple[date | None, date | None], b: tuple[date | None, date | None]
+) -> bool:
+    """Half-open [from, to) overlap check matching Exograph CONTRACT.md §4.2."""
+    if _is_empty_interval(a) or _is_empty_interval(b):
+        return False
+    a_start, a_end = a
+    b_start, b_end = b
+    if a_end is not None and b_start is not None and a_end <= b_start:
+        return False
+    if b_end is not None and a_start is not None and b_end <= a_start:
+        return False
+    return True
+
+
+def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> dict:
+    """Strictly validate bundle schema, expiry, privacy invariants, and absence of future leakage."""
+    eval_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     doc = _require_keys(bundle, BUNDLE_KEYS, "bundle")
     if doc["format"] != FORMAT_NAME or type(doc["version"]) is not int or doc["version"] != FORMAT_VERSION:
         raise LeakageError("unsupported replay bundle format or version")
@@ -244,8 +273,15 @@ def validate_replay_bundle(bundle: object) -> dict:
         raise LeakageError(f"export_metadata timestamp error: {exc}") from None
     if expires_dt <= exported_dt:
         raise LeakageError("export_metadata.expires_at must be strictly after exported_at")
+    if expires_dt <= eval_now:
+        raise LeakageError(
+            f"replay bundle expired at {meta['expires_at']}; delete and re-export under current authorization"
+        )
     if not isinstance(meta["export_policy_digest"], str) or not meta["export_policy_digest"].startswith("sha256:"):
         raise LeakageError("export_metadata.export_policy_digest must be sha256:...")
+    _require_id(meta["identity_namespace"], "identity_namespace", "export_metadata.identity_namespace")
+    if not isinstance(meta["synthetic"], bool):
+        raise LeakageError("export_metadata.synthetic must be bool")
     if type(meta["case_count"]) is not int or meta["case_count"] < 0:
         raise LeakageError("export_metadata.case_count must be a non-negative integer")
     if not isinstance(meta["projects"], list):
@@ -254,6 +290,13 @@ def validate_replay_bundle(bundle: object) -> dict:
         _require_id(pid, "project_id", f"export_metadata.projects[{idx}]")
     if not isinstance(meta["store_complete"], bool) or not isinstance(meta["store_incomplete_reasons"], list):
         raise LeakageError("invalid store completeness metadata")
+    for ridx, reason in enumerate(meta["store_incomplete_reasons"]):
+        if reason not in ALLOWED_STORE_INCOMPLETE_REASONS:
+            raise LeakageError(f"export_metadata.store_incomplete_reasons[{ridx}] invalid: {reason!r}")
+    if meta["store_complete"] and meta["store_incomplete_reasons"]:
+        raise LeakageError("store_complete=true cannot carry store_incomplete_reasons")
+    if not meta["store_complete"] and not meta["store_incomplete_reasons"]:
+        raise LeakageError("store_complete=false must carry store_incomplete_reasons")
 
     cases = doc["cases"]
     if not isinstance(cases, list) or len(cases) != meta["case_count"]:
@@ -273,6 +316,7 @@ def validate_replay_bundle(bundle: object) -> dict:
             raise LeakageError(f"{prefix}.project_id ({pid}) not listed in export_metadata.projects")
         _require_id(case["scope_id"], "scope_id", f"{prefix}.scope_id")
         _require_id(case["source_lineage_id"], "source_lineage_id", f"{prefix}.source_lineage_id")
+        _require_id(case["content_lineage_id"], "content_lineage_id", f"{prefix}.content_lineage_id")
 
         timeline = _require_keys(case["timeline"], TIMELINE_KEYS, f"{prefix}.timeline")
         try:
@@ -287,30 +331,45 @@ def validate_replay_bundle(bundle: object) -> dict:
             raise LeakageError(
                 f"{prefix}.timeline leakage: before_through ({before_through}) >= commit_order ({commit_order})"
             )
+        recorded_day = recorded_dt.date()
+        corr_obs = _parse_optional_date(timeline["correction_observed"], f"{prefix}.timeline.correction_observed")
+        if corr_obs is not None and corr_obs > recorded_day:
+            raise LeakageError(
+                f"{prefix}.timeline.correction_observed ({corr_obs}) is strictly after recorded_at ({recorded_day})"
+            )
+        _parse_valid_interval(timeline["correction_valid"], f"{prefix}.timeline.correction_valid")
+
+        delivery = _require_keys(case["delivery"], DELIVERY_KEYS, f"{prefix}.delivery")
+        if (
+            not isinstance(delivery["before_complete"], bool)
+            or delivery["page_status"] not in ("complete", "incomplete")
+            or not isinstance(delivery["any_paths_truncated"], bool)
+            or not isinstance(delivery["incomplete_reasons"], list)
+        ):
+            raise LeakageError(f"{prefix}.delivery invalid fields")
+        for ridx, reason in enumerate(delivery["incomplete_reasons"]):
+            if reason not in ALLOWED_DETAIL_INCOMPLETE_REASONS:
+                raise LeakageError(f"{prefix}.delivery.incomplete_reasons[{ridx}] invalid: {reason!r}")
+        if delivery["page_status"] == "complete":
+            if not delivery["before_complete"] or delivery["any_paths_truncated"] or delivery["incomplete_reasons"]:
+                raise LeakageError(
+                    f"{prefix}.delivery complete page_status inconsistent with completeness/truncation/reasons"
+                )
+        elif not delivery["incomplete_reasons"]:
+            raise LeakageError(f"{prefix}.delivery incomplete page_status must list incomplete_reasons")
 
         pre = _require_keys(case["pre_correction"], PRE_CORRECTION_KEYS, f"{prefix}.pre_correction")
-        if not isinstance(pre["complete"], bool) or pre["page_status"] not in ("complete", "incomplete"):
-            raise LeakageError(f"{prefix}.pre_correction invalid completeness fields")
-        if not isinstance(pre["incomplete_reasons"], list) or not all(
-            isinstance(r, str) for r in pre["incomplete_reasons"]
-        ):
-            raise LeakageError(f"{prefix}.pre_correction.incomplete_reasons must be strings")
-
         prior = _require_keys(pre["prior_node"], PRIOR_NODE_KEYS, f"{prefix}.pre_correction.prior_node")
         prior_node_id = _require_id(prior["node_id"], "node_id", f"{prefix}.prior_node.node_id")
-        _require_id(prior["doc_id"], "doc_id", f"{prefix}.prior_node.doc_id")
+        prior_doc_id = _require_id(prior["doc_id"], "doc_id", f"{prefix}.prior_node.doc_id")
+        prior_doc_rev_id = _require_id(prior["doc_rev_id"], "doc_rev_id", f"{prefix}.prior_node.doc_rev_id")
         if prior["kind"] != "line":
             raise LeakageError(f"{prefix}.prior_node.kind must be 'line'")
-
-        cmeta = _require_keys(pre["correction_meta"], CORRECTION_META_KEYS, f"{prefix}.pre_correction.correction_meta")
-        _parse_optional_date(cmeta["observed"], f"{prefix}.correction_meta.observed")
-        _parse_valid_interval(cmeta["valid"], f"{prefix}.correction_meta.valid")
 
         candidates = pre["candidates"]
         if not isinstance(candidates, list):
             raise LeakageError(f"{prefix}.pre_correction.candidates must be a list")
 
-        recorded_day = recorded_dt.date()
         seen_cands: set[str] = set()
         for cidx, raw_cand in enumerate(candidates):
             cprefix = f"{prefix}.pre_correction.candidates[{cidx}]"
@@ -322,7 +381,8 @@ def validate_replay_bundle(bundle: object) -> dict:
             cand_node_id = _require_id(cand["node_id"], "node_id", f"{cprefix}.node_id")
             if cand_node_id == prior_node_id:
                 raise LeakageError(f"{cprefix} candidate cannot equal corrected prior_node")
-            _require_id(cand["doc_id"], "doc_id", f"{cprefix}.doc_id")
+            cand_doc_id = _require_id(cand["doc_id"], "doc_id", f"{cprefix}.doc_id")
+            cand_doc_rev_id = _require_id(cand["doc_rev_id"], "doc_rev_id", f"{cprefix}.doc_rev_id")
             if cand["reason"] != "decision":
                 raise LeakageError(f"{cprefix}.reason must be 'decision'")
             obs_day = _parse_optional_date(cand["observed"], f"{cprefix}.observed")
@@ -331,35 +391,87 @@ def validate_replay_bundle(bundle: object) -> dict:
                     f"{cprefix}.observed ({obs_day}) is strictly after correction recorded_at ({recorded_day})"
                 )
             _parse_valid_interval(cand["valid"], f"{cprefix}.valid")
-            if not isinstance(cand["paths_truncated"], bool):
-                raise LeakageError(f"{cprefix}.paths_truncated must be bool")
             paths = cand["paths"]
             if not isinstance(paths, list):
                 raise LeakageError(f"{cprefix}.paths must be a list")
             for pidx, path in enumerate(paths):
                 if not isinstance(path, list) or not path:
                     raise LeakageError(f"{cprefix}.paths[{pidx}] must be a non-empty list")
+                prev_hop: dict | None = None
                 for hidx, raw_hop in enumerate(path):
                     hprefix = f"{cprefix}.paths[{pidx}][{hidx}]"
                     hop = _require_keys(raw_hop, HOP_KEYS, hprefix)
                     _require_id(hop["from_id"], "node_id", f"{hprefix}.from_id")
                     _require_id(hop["from_doc_id"], "doc_id", f"{hprefix}.from_doc_id")
+                    _require_id(hop["from_doc_rev_id"], "doc_rev_id", f"{hprefix}.from_doc_rev_id")
                     _require_id(hop["to_id"], "node_id", f"{hprefix}.to_id")
                     _require_id(hop["to_doc_id"], "doc_id", f"{hprefix}.to_doc_id")
-                    if hop["from_kind"] not in ALLOWED_NODE_KINDS or hop["to_kind"] not in ALLOWED_NODE_KINDS:
-                        raise LeakageError(f"{hprefix} invalid node kind")
+                    _require_id(hop["to_doc_rev_id"], "doc_rev_id", f"{hprefix}.to_doc_rev_id")
+                    if hop["from_kind"] != "line":
+                        raise LeakageError(f"{hprefix}.from_kind must be 'line' per cases-v1 contract")
+                    if hop["to_kind"] not in ALLOWED_NODE_KINDS:
+                        raise LeakageError(f"{hprefix}.to_kind invalid")
                     if hop["edge_kind"] not in ALLOWED_EDGE_KINDS:
                         raise LeakageError(
                             f"{hprefix}.edge_kind {hop['edge_kind']!r} is forbidden in pre_correction features"
                         )
-                if path[0]["from_id"] != cand_node_id or path[0]["from_doc_id"] != cand["doc_id"]:
-                    raise LeakageError(f"{cprefix}.paths[{pidx}] must originate at candidate node")
-                if path[-1]["to_doc_id"] != prior["doc_id"]:
-                    raise LeakageError(f"{cprefix}.paths[{pidx}] must terminate at prior source document")
+                    if prev_hop is None:
+                        if (
+                            hop["from_id"] != cand_node_id
+                            or hop["from_doc_id"] != cand_doc_id
+                            or hop["from_doc_rev_id"] != cand_doc_rev_id
+                        ):
+                            raise LeakageError(f"{hprefix} must originate at exact candidate revision")
+                    else:
+                        if prev_hop["to_kind"] == "line":
+                            if (
+                                hop["from_id"] != prev_hop["to_id"]
+                                or hop["from_doc_rev_id"] != prev_hop["to_doc_rev_id"]
+                            ):
+                                raise LeakageError(f"{hprefix} disconnected from previous line hop")
+                        else:
+                            if (
+                                hop["from_doc_id"] != prev_hop["to_doc_id"]
+                                or hop["from_doc_rev_id"] != prev_hop["to_doc_rev_id"]
+                            ):
+                                raise LeakageError(
+                                    f"{hprefix} must continue from exact target note revision of previous hop"
+                                )
+                    prev_hop = hop
+
+                last_hop = path[-1]
+                if last_hop["to_kind"] == "line":
+                    if (
+                        last_hop["to_id"] != prior_node_id
+                        or last_hop["to_doc_rev_id"] != prior_doc_rev_id
+                    ):
+                        raise LeakageError(f"{cprefix}.paths[{pidx}] final line hop must target exact prior_node")
+                else:
+                    if (
+                        last_hop["to_doc_id"] != prior_doc_id
+                        or last_hop["to_doc_rev_id"] != prior_doc_rev_id
+                    ):
+                        raise LeakageError(
+                            f"{cprefix}.paths[{pidx}] final note hop must target exact prior note revision"
+                        )
 
         outcomes = _require_keys(case["outcomes"], OUTCOMES_KEYS, f"{prefix}.outcomes")
         if type(outcomes["review_count"]) is not int or outcomes["review_count"] < 0:
             raise LeakageError(f"{prefix}.outcomes.review_count must be non-negative int")
+        latest_rev_raw = outcomes["latest_review_recorded_at"]
+        latest_rev_dt: datetime | None = None
+        if latest_rev_raw is not None:
+            try:
+                latest_rev_dt = parse_utc(latest_rev_raw)
+            except ValueError as exc:
+                raise LeakageError(f"{prefix}.outcomes.latest_review_recorded_at: {exc}") from None
+            if latest_rev_dt < recorded_dt:
+                raise LeakageError(
+                    f"{prefix}.outcomes.latest_review_recorded_at precedes correction recorded_at"
+                )
+        elif outcomes["review_count"] > 0:
+            raise LeakageError(f"{prefix}.outcomes missing latest_review_recorded_at with non-zero reviews")
+
         out_cands = outcomes["candidates"]
         if not isinstance(out_cands, dict) or set(out_cands.keys()) != seen_cands:
             raise LeakageError(f"{prefix}.outcomes.candidates keys must exactly match pre_correction candidates")
@@ -374,6 +486,9 @@ def validate_replay_bundle(bundle: object) -> dict:
             "verified_retain_candidates": 0,
             "unverified_single_reviewer_candidates": 0,
         }
+        max_seen_review_dt: datetime | None = None
+        total_history_len = 0
+
         for cand_id, raw_out in out_cands.items():
             oprefix = f"{prefix}.outcomes.candidates[{cand_id}]"
             cout = _require_keys(raw_out, CAND_OUTCOME_KEYS, oprefix)
@@ -385,6 +500,9 @@ def validate_replay_bundle(bundle: object) -> dict:
                 raise LeakageError(f"{oprefix}.current_verdicts must be a list")
             if type(cout["history_length"]) is not int or cout["history_length"] < len(current):
                 raise LeakageError(f"{oprefix}.history_length invalid")
+            total_history_len += cout["history_length"]
+
+            by_reviewer: dict[str, dict] = {}
             for vidx, entry in enumerate(current):
                 vprefix = f"{oprefix}.current_verdicts[{vidx}]"
                 if not isinstance(entry, dict):
@@ -394,6 +512,7 @@ def validate_replay_bundle(bundle: object) -> dict:
                     "identity_trust",
                     "provenance",
                     "verdict",
+                    "evidence_id",
                     "evidence_kind",
                     "evidence_is_correction",
                     "recorded_at",
@@ -403,18 +522,11 @@ def validate_replay_bundle(bundle: object) -> dict:
                 req_vkeys = allowed_vkeys - {"verifies_reviewer_id"}
                 if not (req_vkeys <= set(entry.keys()) <= allowed_vkeys):
                     raise LeakageError(f"{vprefix} invalid fields")
-                _require_id(entry["reviewer_id"], "reviewer_id", f"{vprefix}.reviewer_id")
-                if "verifies_reviewer_id" in entry:
-                    vrev = _require_id(entry["verifies_reviewer_id"], "reviewer_id", f"{vprefix}.verifies_reviewer_id")
-                    if vrev == entry["reviewer_id"]:
-                        raise LeakageError(f"{vprefix} reviewer cannot independently verify themselves")
-                if entry["provenance"] == "independently_verified":
-                    if "verifies_reviewer_id" not in entry or entry["identity_trust"] != "credential":
-                        raise LeakageError(
-                            f"{vprefix} independently_verified requires credential trust and verifies_reviewer_id"
-                        )
-                elif "verifies_reviewer_id" in entry:
-                    raise LeakageError(f"{vprefix} verifies_reviewer_id only allowed on independently_verified")
+                rev_id = _require_id(entry["reviewer_id"], "reviewer_id", f"{vprefix}.reviewer_id")
+                _require_id(entry["evidence_id"], "node_id", f"{vprefix}.evidence_id")
+                if rev_id in by_reviewer:
+                    raise LeakageError(f"{vprefix} duplicate current verdict for reviewer {rev_id}")
+                by_reviewer[rev_id] = entry
                 if (
                     entry["identity_trust"] not in ALLOWED_TRUST
                     or entry["provenance"] not in ALLOWED_PROVENANCE
@@ -433,6 +545,38 @@ def validate_replay_bundle(bundle: object) -> dict:
                     raise LeakageError(
                         f"{vprefix}.recorded_at ({entry['recorded_at']}) precedes correction recorded_at ({timeline['recorded_at']})"
                     )
+                if max_seen_review_dt is None or rev_dt > max_seen_review_dt:
+                    max_seen_review_dt = rev_dt
+
+            # Validate same-candidate independent verification references against actual current judgments.
+            for vidx, entry in enumerate(current):
+                vprefix = f"{oprefix}.current_verdicts[{vidx}]"
+                if entry["provenance"] == "independently_verified":
+                    if "verifies_reviewer_id" not in entry or entry["identity_trust"] != "credential":
+                        raise LeakageError(
+                            f"{vprefix} independently_verified requires credential trust and verifies_reviewer_id"
+                        )
+                    vrev = _require_id(
+                        entry["verifies_reviewer_id"], "reviewer_id", f"{vprefix}.verifies_reviewer_id"
+                    )
+                    if vrev == entry["reviewer_id"]:
+                        raise LeakageError(f"{vprefix} reviewer cannot independently verify themselves")
+                    orig = by_reviewer.get(vrev)
+                    if orig is None:
+                        raise LeakageError(
+                            f"{vprefix} verifies_reviewer_id {vrev} has no current judgment on this candidate"
+                        )
+                    if (
+                        orig["identity_trust"] != "credential"
+                        or orig["verdict"] != entry["verdict"]
+                        or orig["evidence_id"] != entry["evidence_id"]
+                        or parse_utc(orig["recorded_at"]) > parse_utc(entry["recorded_at"])
+                    ):
+                        raise LeakageError(
+                            f"{vprefix} independent verification does not match referenced same-candidate judgment"
+                        )
+                elif "verifies_reviewer_id" in entry:
+                    raise LeakageError(f"{vprefix} verifies_reviewer_id only allowed on independently_verified")
 
             distinct_verdicts = {e["verdict"] for e in current}
             has_verified = any(e["provenance"] == "independently_verified" for e in current)
@@ -464,11 +608,17 @@ def validate_replay_bundle(bundle: object) -> dict:
                     f"disagrees with current_verdicts ({expected_status}, {expected_vv})"
                 )
 
-        any_trunc = any(c["paths_truncated"] for c in candidates)
+        if total_history_len != outcomes["review_count"]:
+            raise LeakageError(f"{prefix}.outcomes.review_count disagrees with candidate history lengths")
+        if max_seen_review_dt is not None and (latest_rev_dt is None or latest_rev_dt < max_seen_review_dt):
+            raise LeakageError(
+                f"{prefix}.outcomes.latest_review_recorded_at is earlier than a candidate review timestamp"
+            )
+
         recomputed["exhaustive_independent_review"] = (
-            pre["complete"]
-            and pre["page_status"] == "complete"
-            and not any_trunc
+            delivery["before_complete"]
+            and delivery["page_status"] == "complete"
+            and not delivery["any_paths_truncated"]
             and recomputed["total_candidates"] > 0
             and recomputed["missing_candidates"] == 0
             and recomputed["uncertain_candidates"] == 0
@@ -484,12 +634,12 @@ def validate_replay_bundle(bundle: object) -> dict:
 
 def case_exclusion_reasons(case: dict) -> list[str]:
     """Return exact reasons why a case is excluded from exhaustive yield scoring."""
-    pre = case["pre_correction"]
+    delivery = case["delivery"]
     cov = case["outcomes"]["coverage"]
     reasons = []
-    if not pre["complete"] or pre["page_status"] != "complete":
+    if not delivery["before_complete"] or delivery["page_status"] != "complete":
         reasons.append("incomplete_capture")
-    if any(c["paths_truncated"] for c in pre["candidates"]):
+    if delivery["any_paths_truncated"]:
         reasons.append("paths_truncated")
     if cov["total_candidates"] == 0:
         reasons.append("no_candidates")
@@ -504,14 +654,51 @@ def case_exclusion_reasons(case: dict) -> list[str]:
     return reasons
 
 
-def validate_split(train_cases: list[dict], eval_cases: list[dict]) -> dict:
-    """Enforce strict forward-in-time, project-disjoint, and source-lineage-disjoint boundaries."""
+def _case_graph_identities(case: dict) -> tuple[set[str], set[str], set[str]]:
+    """Collect ALL node_ids, doc_ids, and doc_rev_ids including every intermediate hop."""
+    pre = case["pre_correction"]
+    prior = pre["prior_node"]
+    nodes = {prior["node_id"]}
+    docs = {prior["doc_id"]}
+    drevs = {prior["doc_rev_id"]}
+    for cand in pre["candidates"]:
+        nodes.add(cand["node_id"])
+        docs.add(cand["doc_id"])
+        drevs.add(cand["doc_rev_id"])
+        for path in cand["paths"]:
+            for hop in path:
+                nodes.add(hop["from_id"])
+                nodes.add(hop["to_id"])
+                docs.add(hop["from_doc_id"])
+                docs.add(hop["to_doc_id"])
+                drevs.add(hop["from_doc_rev_id"])
+                drevs.add(hop["to_doc_rev_id"])
+    return nodes, docs, drevs
+
+
+def _case_label_available_at(case: dict) -> str:
+    """Earliest timestamp at which both the correction and all its reviews were available."""
+    rec = case["timeline"]["recorded_at"]
+    rev = case["outcomes"]["latest_review_recorded_at"]
+    if rev is None:
+        return rec
+    return rev if parse_utc(rev) >= parse_utc(rec) else rec
+
+
+def validate_split(
+    train_cases: list[dict], eval_cases: list[dict], *, total_scorable: int | None = None
+) -> dict:
+    """Enforce strict forward-in-time (including label availability) and full entity disjointness."""
     if not train_cases or not eval_cases:
         raise LeakageError("both train and eval splits must be non-empty")
 
-    train_case_ids = {c["case_id"] for c in train_cases}
-    eval_case_ids = {c["case_id"] for c in eval_cases}
-    if train_case_ids & eval_case_ids:
+    train_case_ids = [c["case_id"] for c in train_cases]
+    eval_case_ids = [c["case_id"] for c in eval_cases]
+    if len(set(train_case_ids)) != len(train_case_ids):
+        raise LeakageError("duplicate case_id within train split")
+    if len(set(eval_case_ids)) != len(eval_case_ids):
+        raise LeakageError("duplicate case_id within eval split")
+    if set(train_case_ids) & set(eval_case_ids):
         raise LeakageError("duplicate case_id crosses train/eval boundary")
 
     train_projects = {c["project_id"] for c in train_cases}
@@ -524,56 +711,71 @@ def validate_split(train_cases: list[dict], eval_cases: list[dict]) -> dict:
     if train_lineages & eval_lineages:
         raise LeakageError("shared source_lineage_id crosses train/eval boundary")
 
-    train_nodes = {
-        c["pre_correction"]["prior_node"]["node_id"] for c in train_cases
-    } | {
-        cand["node_id"] for c in train_cases for cand in c["pre_correction"]["candidates"]
-    }
-    eval_nodes = {
-        c["pre_correction"]["prior_node"]["node_id"] for c in eval_cases
-    } | {
-        cand["node_id"] for c in eval_cases for cand in c["pre_correction"]["candidates"]
-    }
+    train_content = {c["content_lineage_id"] for c in train_cases}
+    eval_content = {c["content_lineage_id"] for c in eval_cases}
+    if train_content & eval_content:
+        raise LeakageError("shared content_lineage_id crosses train/eval boundary")
+
+    train_nodes: set[str] = set()
+    train_docs: set[str] = set()
+    train_drevs: set[str] = set()
+    for c in train_cases:
+        n, d, r = _case_graph_identities(c)
+        train_nodes |= n
+        train_docs |= d
+        train_drevs |= r
+
+    eval_nodes: set[str] = set()
+    eval_docs: set[str] = set()
+    eval_drevs: set[str] = set()
+    for c in eval_cases:
+        n, d, r = _case_graph_identities(c)
+        eval_nodes |= n
+        eval_docs |= d
+        eval_drevs |= r
+
     if train_nodes & eval_nodes:
-        raise LeakageError("shared node_id crosses train/eval boundary")
-
-    train_docs = {
-        c["pre_correction"]["prior_node"]["doc_id"] for c in train_cases
-    } | {
-        cand["doc_id"] for c in train_cases for cand in c["pre_correction"]["candidates"]
-    }
-    eval_docs = {
-        c["pre_correction"]["prior_node"]["doc_id"] for c in eval_cases
-    } | {
-        cand["doc_id"] for c in eval_cases for cand in c["pre_correction"]["candidates"]
-    }
+        raise LeakageError("shared node_id (including intermediate hops) crosses train/eval boundary")
     if train_docs & eval_docs:
-        raise LeakageError("shared doc_id crosses train/eval boundary")
+        raise LeakageError("shared doc_id (including intermediate hops) crosses train/eval boundary")
+    if train_drevs & eval_drevs:
+        raise LeakageError("shared doc_rev_id crosses train/eval boundary")
 
-    train_max = max(c["timeline"]["recorded_at"] for c in train_cases)
-    eval_min = min(c["timeline"]["recorded_at"] for c in eval_cases)
-    if parse_utc(train_max) >= parse_utc(eval_min):
+    train_max_event = max(c["timeline"]["recorded_at"] for c in train_cases)
+    train_max_label = max(_case_label_available_at(c) for c in train_cases)
+    eval_min_event = min(c["timeline"]["recorded_at"] for c in eval_cases)
+    if parse_utc(train_max_event) >= parse_utc(eval_min_event):
         raise LeakageError(
-            f"temporal leakage: max train recorded_at ({train_max}) >= min eval recorded_at ({eval_min})"
+            f"temporal leakage: max train recorded_at ({train_max_event}) >= min eval recorded_at ({eval_min_event})"
+        )
+    if parse_utc(train_max_label) >= parse_utc(eval_min_event):
+        raise LeakageError(
+            f"label-availability temporal leakage: max train review recorded_at ({train_max_label}) "
+            f">= min eval recorded_at ({eval_min_event})"
         )
 
+    omitted = (total_scorable - len(train_cases) - len(eval_cases)) if total_scorable is not None else 0
     return {
         "forward_in_time": True,
+        "label_availability_before_eval": True,
         "disjoint_projects": True,
         "disjoint_source_lineage": True,
+        "disjoint_graph_entities": True,
         "train_cases": len(train_cases),
         "eval_cases": len(eval_cases),
+        "omitted_scorable_cases": omitted,
         "train_projects": len(train_projects),
         "eval_projects": len(eval_projects),
         "train_lineages": len(train_lineages),
         "eval_lineages": len(eval_lineages),
-        "train_max_recorded_at": train_max,
-        "eval_min_recorded_at": eval_min,
+        "train_max_recorded_at": train_max_event,
+        "train_max_label_available_at": train_max_label,
+        "eval_min_recorded_at": eval_min_event,
     }
 
 
 def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list[dict], dict | None, str | None]:
-    """Partition scorable cases into strictly forward, project- and lineage-disjoint train/eval."""
+    """Partition scorable cases into strictly forward, project-, lineage-, and graph-disjoint splits."""
     if not scorable_cases:
         return [], [], None, "no_scorable_cases"
 
@@ -581,7 +783,7 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
     if len(distinct_projects) < 2:
         return [], list(scorable_cases), None, "single_project"
 
-    # Union-find groups cases sharing a project_id OR source_lineage_id into one atomic component.
+    # Union-find groups cases sharing project, source lineage, content lineage, or any graph node/doc.
     parent = list(range(len(scorable_cases)))
 
     def find(i: int) -> int:
@@ -595,19 +797,26 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
         if ra != rb:
             parent[rb] = ra
 
-    by_project: dict[str, int] = {}
-    by_lineage: dict[str, int] = {}
+    seen_key: dict[tuple[str, str], int] = {}
+
+    def link(tag: str, val: str, idx: int) -> None:
+        k = (tag, val)
+        if k in seen_key:
+            union(idx, seen_key[k])
+        else:
+            seen_key[k] = idx
+
     for idx, case in enumerate(scorable_cases):
-        pid = case["project_id"]
-        lid = case["source_lineage_id"]
-        if pid in by_project:
-            union(idx, by_project[pid])
-        else:
-            by_project[pid] = idx
-        if lid in by_lineage:
-            union(idx, by_lineage[lid])
-        else:
-            by_lineage[lid] = idx
+        link("proj", case["project_id"], idx)
+        link("src", case["source_lineage_id"], idx)
+        link("csrc", case["content_lineage_id"], idx)
+        nodes, docs, drevs = _case_graph_identities(case)
+        for val in nodes:
+            link("node", val, idx)
+        for val in docs:
+            link("doc", val, idx)
+        for val in drevs:
+            link("drev", val, idx)
 
     comp_map: dict[int, list[dict]] = {}
     for idx, case in enumerate(scorable_cases):
@@ -619,9 +828,9 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
             group,
             key=lambda c: (c["timeline"]["recorded_at"], c["timeline"]["commit_order"], c["case_id"]),
         )
-        min_ts = min(c["timeline"]["recorded_at"] for c in group_sorted)
-        max_ts = max(c["timeline"]["recorded_at"] for c in group_sorted)
-        components.append((max_ts, min_ts, group_sorted[0]["project_id"], group_sorted))
+        min_event = min(c["timeline"]["recorded_at"] for c in group_sorted)
+        max_avail = max(_case_label_available_at(c) for c in group_sorted)
+        components.append((max_avail, min_event, group_sorted[0]["project_id"], group_sorted))
     components.sort(key=lambda item: (item[0], item[1], item[2]))
 
     if len(components) < 2:
@@ -631,11 +840,10 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
     best_score: tuple[float, int] | None = None
     total = len(scorable_cases)
     for cut in range(1, len(components)):
-        left_max = max(comp[0] for comp in components[:cut])
-        right_min = min(comp[1] for comp in components[cut:])
-        if parse_utc(left_max) < parse_utc(right_min):
+        left_max_avail = max(comp[0] for comp in components[:cut])
+        right_min_event = min(comp[1] for comp in components[cut:])
+        if parse_utc(left_max_avail) < parse_utc(right_min_event):
             train_n = sum(len(comp[3]) for comp in components[:cut])
-            # Prefer a balanced forward cut near 50-60% train.
             distance = abs((train_n / total) - 0.55)
             candidate_score = (distance, -train_n)
             if best_score is None or candidate_score < best_score:
@@ -647,25 +855,22 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
 
     train_cases = [c for comp in components[:best_cut] for c in comp[3]]
     eval_cases = [c for comp in components[best_cut:] for c in comp[3]]
-    verification = validate_split(train_cases, eval_cases)
+    verification = validate_split(train_cases, eval_cases, total_scorable=len(scorable_cases))
     return train_cases, eval_cases, verification, None
 
 
-def _intervals_overlap(
-    a: tuple[date | None, date | None], b: tuple[date | None, date | None]
-) -> bool:
-    """Half-open [from, to) overlap check matching Exograph CONTRACT.md §4.2."""
-    a_start, a_end = a
-    b_start, b_end = b
-    if a_end is not None and b_start is not None and a_end <= b_start:
-        return False
-    if b_end is not None and a_start is not None and b_end <= a_start:
-        return False
-    return True
+def _pre_change_boundary_day(pre_correction: dict) -> date | None:
+    """Latest candidate observation date present in the immutable pre-change projection."""
+    obs_days = [
+        _parse_optional_date(c["observed"], "candidate.observed")
+        for c in pre_correction["candidates"]
+    ]
+    present = [d for d in obs_days if d is not None]
+    return max(present) if present else None
 
 
 def extract_candidate_features(pre_correction: dict, candidate: dict) -> dict[str, float]:
-    """Compute strictly pre-correction numeric graph features for one candidate."""
+    """Compute strictly pre-correction numeric graph features (zero correction or outcome metadata)."""
     paths = candidate["paths"]
     path_count = len(paths)
     has_path = 1.0 if path_count > 0 else 0.0
@@ -709,8 +914,16 @@ def extract_candidate_features(pre_correction: dict, candidate: dict) -> dict[st
     denom = float(path_count) if path_count > 0 else 1.0
 
     cand_valid = _parse_valid_interval(candidate["valid"], "candidate.valid")
-    corr_valid = _parse_valid_interval(pre_correction["correction_meta"]["valid"], "correction_meta.valid")
-    overlaps = 1.0 if _intervals_overlap(cand_valid, corr_valid) else 0.0
+    boundary_day = _pre_change_boundary_day(pre_correction)
+    if _is_empty_interval(cand_valid):
+        active_at_boundary = 0.0
+    elif cand_valid[1] is None:
+        active_at_boundary = 1.0
+    elif boundary_day is not None:
+        active_at_boundary = 1.0 if cand_valid[1] > boundary_day else 0.0
+    else:
+        active_at_boundary = 0.0
+
     shared_doc = 1.0 if candidate["doc_id"] == pre_correction["prior_node"]["doc_id"] else 0.0
 
     return {
@@ -728,7 +941,7 @@ def extract_candidate_features(pre_correction: dict, candidate: dict) -> dict[st
         "mentions_path_ratio": mentions_paths / denom if path_count else 0.0,
         "served_path_ratio": served_paths / denom if path_count else 0.0,
         "distinct_edge_kinds": float(len(edge_kinds)),
-        "valid_overlaps_correction": overlaps,
+        "valid_active_at_boundary": active_at_boundary,
         "shared_doc_with_prior": shared_doc,
     }
 
@@ -743,8 +956,6 @@ def score_typed_traversal(pre_correction: dict) -> dict[str, float]:
     scores: dict[str, float] = {}
     for cand in pre_correction["candidates"]:
         f = extract_candidate_features(pre_correction, cand)
-        # Lexicographic rank encoded into a deterministic float score:
-        # explicit path > served-only > unlinked; shorter hops first; src > mentions > served.
         if f["pure_explicit_path"] > 0:
             tier = 200.0
         elif f["has_path"] > 0:
@@ -764,7 +975,7 @@ def score_typed_traversal(pre_correction: dict) -> dict[str, float]:
 
 
 def score_heuristic(pre_correction: dict) -> dict[str, float]:
-    """Zero-training hand-crafted heuristic combining typed links, line precision, and validity overlap."""
+    """Zero-training hand-crafted heuristic using only pre-change typed graph and boundary validity."""
     scores: dict[str, float] = {}
     for cand in pre_correction["candidates"]:
         f = extract_candidate_features(pre_correction, cand)
@@ -773,8 +984,8 @@ def score_heuristic(pre_correction: dict) -> dict[str, float]:
             + 2.5 * f["direct_mentions"]
             + 2.0 * (f["pure_explicit_path"] * f["inv_min_hops"])
             + 1.5 * f["line_target_hit"]
-            + 2.0 * f["valid_overlaps_correction"]
-            - 2.5 * (1.0 - f["valid_overlaps_correction"])
+            + 2.0 * f["valid_active_at_boundary"]
+            - 2.5 * (1.0 - f["valid_active_at_boundary"])
             + 0.4 * f["log_path_count"]
             - 1.8 * f["served_only"]
             - 1.5 * (1.0 - f["has_path"])
@@ -875,81 +1086,79 @@ class NonNeuralRanker:
 def run_external_scorer(
     command: str, train_cases: list[dict], eval_cases: list[dict], timeout: float = 60.0
 ) -> list[dict[str, float]]:
-    """Invoke an external scorer (e.g., future GNN) with a leak-proof stdin/stdout contract."""
-    # Construct strictly sanitized input: eval cases receive ONLY pre_correction.
-    payload = {
-        "format": SCORER_INPUT_FORMAT,
-        "version": 1,
-        "train": [
-            {
-                "case_index": idx,
-                "pre_correction": case["pre_correction"],
-                "labels": {
-                    cid: case["outcomes"]["candidates"][cid]["verified_verdict"]
-                    for cid in sorted(case["outcomes"]["candidates"])
-                },
-            }
-            for idx, case in enumerate(train_cases)
-        ],
-        "eval": [
-            {
-                "case_index": idx,
-                "pre_correction": case["pre_correction"],
-            }
-            for idx, case in enumerate(eval_cases)
-        ],
-    }
+    """Invoke an external scorer (e.g., future GNN) with per-case as-of isolation.
+
+    Each eval case is scored in its own isolated invocation receiving ONLY the
+    pre_correction graphs + binary verified labels of `train` and the SINGLE
+    `eval_case` pre_correction graph. No other eval graphs, delivery metadata,
+    correction metadata, timelines, or outcomes are ever exposed.
+    """
     argv = shlex.split(command)
     if not argv:
         raise ExternalScorerError("empty external scorer command")
-    try:
-        proc = subprocess.run(
-            argv,
-            input=json.dumps(payload, sort_keys=True),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise ExternalScorerError(f"external scorer failed to launch: {exc}") from None
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()[:400]
-        raise ExternalScorerError(f"external scorer exited {proc.returncode}: {detail}")
 
-    try:
-        out = parse_json_unique(proc.stdout)
-    except ValueError as exc:
-        raise ExternalScorerError(f"external scorer output is not valid JSON: {exc}") from None
-    if (
-        not isinstance(out, dict)
-        or set(out.keys()) != {"format", "version", "scores"}
-        or out["format"] != SCORER_OUTPUT_FORMAT
-        or type(out["version"]) is not int
-        or out["version"] != 1
-        or not isinstance(out["scores"], list)
-        or len(out["scores"]) != len(eval_cases)
-    ):
-        raise ExternalScorerError("external scorer output violated exograph-scorer-output-v1 schema")
+    train_payload = [
+        {
+            "case_index": idx,
+            "pre_correction": case["pre_correction"],
+            "labels": {
+                cid: case["outcomes"]["candidates"][cid]["verified_verdict"]
+                for cid in sorted(case["outcomes"]["candidates"])
+            },
+        }
+        for idx, case in enumerate(train_cases)
+    ]
 
-    by_index: dict[int, dict[str, float]] = {}
-    for entry in out["scores"]:
-        if not isinstance(entry, dict) or set(entry.keys()) != {"case_index", "candidates"}:
-            raise ExternalScorerError("external scorer score entry must have case_index and candidates")
-        cidx = entry["case_index"]
-        if type(cidx) is not int or not (0 <= cidx < len(eval_cases)) or cidx in by_index:
-            raise ExternalScorerError(f"invalid or duplicate external scorer case_index: {cidx!r}")
-        expected_cands = {c["candidate_id"] for c in eval_cases[cidx]["pre_correction"]["candidates"]}
-        raw_cands = entry["candidates"]
-        if not isinstance(raw_cands, dict) or set(raw_cands.keys()) != expected_cands:
-            raise ExternalScorerError(f"external scorer candidate keys mismatch for case_index={cidx}")
+    all_scores: list[dict[str, float]] = []
+    for eval_idx, eval_case in enumerate(eval_cases):
+        payload = {
+            "format": SCORER_INPUT_FORMAT,
+            "version": 1,
+            "train": train_payload,
+            "eval_case": {
+                "pre_correction": eval_case["pre_correction"],
+            },
+        }
+        try:
+            proc = subprocess.run(
+                argv,
+                input=json.dumps(payload, sort_keys=True),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ExternalScorerError(f"external scorer failed to launch: {exc}") from None
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()[:400]
+            raise ExternalScorerError(f"external scorer exited {proc.returncode}: {detail}")
+
+        try:
+            out = parse_json_unique(proc.stdout)
+        except ValueError as exc:
+            raise ExternalScorerError(f"external scorer output is not valid JSON: {exc}") from None
+        if (
+            not isinstance(out, dict)
+            or set(out.keys()) != {"format", "version", "candidates"}
+            or out["format"] != SCORER_OUTPUT_FORMAT
+            or type(out["version"]) is not int
+            or out["version"] != 1
+            or not isinstance(out["candidates"], dict)
+        ):
+            raise ExternalScorerError("external scorer output violated exograph-scorer-output-v1 schema")
+
+        expected_cands = {c["candidate_id"] for c in eval_case["pre_correction"]["candidates"]}
+        raw_cands = out["candidates"]
+        if set(raw_cands.keys()) != expected_cands:
+            raise ExternalScorerError(f"external scorer candidate keys mismatch for eval case {eval_idx}")
         parsed_scores: dict[str, float] = {}
         for cid, val in raw_cands.items():
             if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
-                raise ExternalScorerError(f"non-finite external score for {cid} in case_index={cidx}")
+                raise ExternalScorerError(f"non-finite external score for {cid} in eval case {eval_idx}")
             parsed_scores[cid] = float(val)
-        by_index[cidx] = parsed_scores
-    return [by_index[i] for i in range(len(eval_cases))]
+        all_scores.append(parsed_scores)
+    return all_scores
 
 
 def evaluate_strategy(
@@ -1044,6 +1253,7 @@ def assess_sufficiency(
     eval_cases: list[dict],
     split_reason: str | None,
     *,
+    store_complete: bool = True,
     synthetic_fixture: bool = False,
 ) -> dict:
     reasons = []
@@ -1058,6 +1268,8 @@ def assess_sufficiency(
         reasons.append("single_eval_project")
     if split_reason is not None and split_reason not in reasons:
         reasons.append(split_reason)
+    if not store_complete:
+        reasons.append("incomplete_store_history")
     if len(eval_cases) < MIN_SUFFICIENT_EVAL_CASES:
         reasons.append("small_eval_case_count")
     if eval_verified_revisions < MIN_SUFFICIENT_VERIFIED_REVISIONS:
@@ -1089,19 +1301,40 @@ def run_benchmark(
     explicit_split: dict[str, list[str]] | None = None,
     external_scorers: dict[str, str] | None = None,
     synthetic_fixture: bool = False,
+    now: datetime | None = None,
 ) -> dict:
-    """Validate bundles, split without leakage, and compare strategies under a fixed budget."""
+    """Validate bundles, enforce shared namespace and expiry, split without leakage, and score."""
     if not bundles:
         raise BenchmarkError("at least one replay bundle is required")
+    eval_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+
     all_cases: list[dict] = []
     seen_case_ids: set[str] = set()
+    namespaces: set[str] = set()
+    store_complete = True
+    store_reasons: set[str] = set()
+    any_synthetic = bool(synthetic_fixture)
+
     for bundle in bundles:
-        validated = validate_replay_bundle(bundle)
+        validated = validate_replay_bundle(bundle, now=eval_now)
+        meta = validated["export_metadata"]
+        namespaces.add(meta["identity_namespace"])
+        if not meta["store_complete"]:
+            store_complete = False
+        store_reasons.update(meta["store_incomplete_reasons"])
+        if meta["synthetic"]:
+            any_synthetic = True
         for case in validated["cases"]:
             if case["case_id"] in seen_case_ids:
                 raise LeakageError(f"duplicate case_id across input bundles: {case['case_id']}")
             seen_case_ids.add(case["case_id"])
             all_cases.append(case)
+
+    if len(namespaces) > 1:
+        raise LeakageError(
+            "input bundles have different identity_namespace values; export all bundles in a study "
+            "with a shared --salt-file so project, lineage, and graph disjointness can be verified"
+        )
 
     all_cases.sort(
         key=lambda c: (c["timeline"]["recorded_at"], c["timeline"]["commit_order"], c["case_id"])
@@ -1119,14 +1352,18 @@ def run_benchmark(
     split_verification: dict | None
     split_reason: str | None
     if explicit_split is not None:
+        if not isinstance(explicit_split, dict) or set(explicit_split.keys()) != {"train", "eval"}:
+            raise LeakageError("explicit split must be an object with exact keys 'train' and 'eval'")
+        train_ids = explicit_split["train"]
+        eval_ids = explicit_split["eval"]
+        if not isinstance(train_ids, list) or not isinstance(eval_ids, list):
+            raise LeakageError("explicit split 'train' and 'eval' must be lists")
         by_id = {c["case_id"]: c for c in scorable}
-        train_ids = explicit_split.get("train", [])
-        eval_ids = explicit_split.get("eval", [])
         if any(cid not in by_id for cid in train_ids) or any(cid not in by_id for cid in eval_ids):
             raise LeakageError("explicit split references an excluded or unknown case_id")
         train_cases = [by_id[cid] for cid in train_ids]
         eval_cases = [by_id[cid] for cid in eval_ids]
-        split_verification = validate_split(train_cases, eval_cases)
+        split_verification = validate_split(train_cases, eval_cases, total_scorable=len(scorable))
         split_reason = None
     else:
         train_cases, eval_cases, split_verification, split_reason = split_forward_disjoint(scorable)
@@ -1198,7 +1435,8 @@ def run_benchmark(
         all_cases,
         eval_cases,
         split_reason,
-        synthetic_fixture=synthetic_fixture,
+        store_complete=store_complete,
+        synthetic_fixture=any_synthetic,
     )
 
     return {
@@ -1206,6 +1444,10 @@ def run_benchmark(
         "version": 1,
         "budget": budget,
         "dataset": {
+            "identity_namespace": next(iter(namespaces)),
+            "synthetic": any_synthetic,
+            "store_complete": store_complete,
+            "store_incomplete_reasons": sorted(store_reasons),
             "total_exported_cases": len(all_cases),
             "scorable_cases": len(scorable),
             "excluded_cases": len(exclusions),
@@ -1216,12 +1458,15 @@ def run_benchmark(
         if split_verification is not None
         else {
             "forward_in_time": False,
+            "label_availability_before_eval": False,
             "disjoint_projects": False,
             "disjoint_source_lineage": False,
+            "disjoint_graph_entities": False,
             "status": "insufficient_for_split",
             "reason": split_reason,
             "train_cases": 0,
             "eval_cases": len(eval_cases),
+            "omitted_scorable_cases": 0,
         },
         "review_coverage": summarize_coverage(all_cases),
         "exclusions": exclusions,
@@ -1260,12 +1505,16 @@ def main(argv: list[str] | None = None) -> int:
         "--external-scorer",
         action="append",
         default=[],
-        help="Pluggable scorer command in NAME=COMMAND form (receives exograph-scorer-input-v1 on stdin)",
+        help="Pluggable scorer command in NAME=COMMAND form (isolated per-eval-case stdin/stdout JSON)",
     )
     parser.add_argument(
         "--synthetic",
         action="store_true",
         help="Mark input as constructed synthetic fixture data in sufficiency reporting",
+    )
+    parser.add_argument(
+        "--now",
+        help="Optional RFC3339 UTC evaluation clock for deterministic expiry checking",
     )
     parser.add_argument("--out", type=Path, help="Optional path to write canonical JSON report")
     args = parser.parse_args(argv)
@@ -1279,12 +1528,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.split_file is not None:
             explicit_split = parse_json_unique(args.split_file.read_text(encoding="utf-8"))
         external = dict(_parse_external_arg(spec) for spec in args.external_scorer)
+        eval_now = parse_utc(args.now) if args.now else None
         report = run_benchmark(
             bundles,
             budget=args.budget,
             explicit_split=explicit_split,
             external_scorers=external,
             synthetic_fixture=args.synthetic,
+            now=eval_now,
         )
         rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
         if args.out is not None:

@@ -27,7 +27,7 @@ To save the 0600 exported synthetic replay bundles to a disposable directory
 work=$(mktemp -d)
 python3 eval/revision_cases/replay/fixture.py \
   --binary rattle/rust/target/debug/exograph --export-dir "$work/exports"
-python3 eval/revision_cases/replay/benchmark.py --budget 3 --synthetic \
+python3 eval/revision_cases/replay/benchmark.py --budget 3 \
   --input "$work/exports/fair.replay.json" \
   --input "$work/exports/harbor.replay.json" \
   --input "$work/exports/library.replay.json" \
@@ -59,8 +59,9 @@ separately from vault read and case read grants:
 ```
 
 At export time [export.py](export.py) enforces all of the following before
-fetching and **rechecks them again after fetching every page and review
-history** before writing anything:
+fetching, validates every individual reference against `scope`, and **rechecks
+authorization, live scope, and expiry again after fetching and immediately
+before committing output**:
 
 - The authorization file is a regular file with exact closed v1 keys,
   `allow_export: true`, finite `retention_seconds` (`1..=31536000`), and an
@@ -71,44 +72,54 @@ history** before writing anything:
   `scope` is still in `vaults.read`.
 - Every page of `GET /api/cases` and `GET /api/cases?event=<id>` is consumed
   from `cursor=null` through `more=false` with matching `project`, `scope`, and
-  `reader`, followed by `GET /api/cases/reviews?event=<id>`.
+  `reader`, validating every individual revision (`prior`, `correction`,
+  candidates, path hops, and review evidence) against `vault == scope` before
+  pseudonymization.
+- Review histories (`GET /api/cases/reviews?event=<id>`) validate matching
+  `event` IDs, in-scope evidence, and same-candidate independent verification
+  proofs.
 - After fetching, the exporter re-reads the authorization file, re-verifies
-  `GET /api/session`, and probes `GET /api/cases?limit=1`. Any change or
-  revocation aborts the export and writes no output file.
+  `GET /api/session`, probes `GET /api/cases?limit=1`, runs privacy checks, and
+  checks the current UTC clock again before committing output. Any change,
+  revocation, or elapsed expiry aborts the export and writes nothing.
 
 ### 2. Run preview and confirmed export
 
-Keep bearer tokens and optional reproducible salts in owner-only (`0600`) files
-(or pass the token via `--token-env`):
+Keep bearer tokens and the study salt in owner-only (`0600`) files (or pass the
+token via `--token-env`). When exporting multiple bundles to be combined in one
+multi-project benchmark study, pass the **same private `--salt-file`** to each
+export so `export_metadata.identity_namespace` matches and project, lineage,
+and graph-entity disjointness can be enforced across bundles:
 
 ```sh
 # Dry-run preview (writes nothing):
 python3 eval/revision_cases/replay/export.py \
   --url "http://127.0.0.1:8080" \
   --auth-file /path/to/export-auth.json \
-  --token-file /path/to/exporter.token
+  --token-file /path/to/exporter.token \
+  --salt-file /path/to/study.salt
 
 # Explicit confirmed write (atomic 0600 JSON output):
 python3 eval/revision_cases/replay/export.py \
   --url "http://127.0.0.1:8080" \
   --auth-file /path/to/export-auth.json \
   --token-file /path/to/exporter.token \
+  --salt-file /path/to/study.salt \
   --out /path/to/fair.replay.json \
   --confirm-export
 ```
 
-Pass `--salt-file /path/to/study.salt` (`0600`, >= 16 bytes) only when you need
-deterministic opaque identifiers across repeated exports of the same project;
-otherwise a fresh 32-byte CSPRNG key is generated in memory and never written
-to disk.
+Omitting `--salt-file` generates a fresh 32-byte CSPRNG salt in memory for a
+single isolated export; [benchmark.py](benchmark.py) refuses to combine bundles
+with differing `identity_namespace` values.
 
 ### 3. What is included and what is excluded
 
 | Included (`exograph-replay-v1`) | Excluded and rejected |
 | --- | --- |
-| Project-scoped keyed HMAC-SHA256 opaque IDs (`proj_*`, `scope_*`, `src_*`, `case_*`, `cand_*`, `node_*`, `doc_*`, `rev_*`) | Raw note text, observation prose, prompts, transcripts |
-| Immutable pre-correction typed graph metadata (`mentions`, `src`, `served`, `line` vs `note` targets, observation dates, effective `[from, to)` intervals, completeness flags) | Personal identifiers (`person:*`, `agent:*`, `team:*`), caller chains, usernames |
-| Separate `outcomes` section with per-candidate status (`verified_revise`, `verified_retain`, `unverified_*`, `uncertain`, `disputed`, `missing`), provenance, amendment counts, and coverage totals | Filesystem paths, vault names, note paths (`*.md`), line IDs, note checksums, bearer tokens, hidden-vault records |
+| Keyed HMAC-SHA256 opaque IDs (`proj_*`, `scope_*`, `src_*`, `csrc_*`, `case_*`, `cand_*`, `node_*`, `doc_*`, `drev_*`, `rev_*`) and non-secret `identity_namespace` (`ns_*`) | Raw note text, observation prose, prompts, transcripts |
+| Strictly separated `pre_correction` typed graph metadata (`mentions`, `src`, `served`, `line` vs `note` targets, exact note-version continuity via `drev_*`, pre-change `observed`/`valid`) | Personal identifiers (`person:*`, `agent:*`, `team:*`), caller chains, usernames |
+| Separate `timeline`, `delivery`, and `outcomes` sections (per-candidate status, provenance, same-candidate verification links, amendment counts, coverage totals, and `synthetic` provenance flag) | Filesystem paths, vault names, note paths (`*.md`), line IDs, note checksums, bearer tokens, hidden-vault records |
 
 Every export runs `verify_export_privacy` before returning or writing, rejecting
 forbidden keys, sensitive path/identity/token patterns, and any raw note path,
@@ -119,7 +130,8 @@ checksum, handle, event ID, reviewer chain, or token collected from the service.
 - **Bounded retention:** `export_metadata.expires_at` is set to the earliest of
   the authorization file's `expires_at`, `exported_at + retention_seconds`, and
   the earliest `expires_at` of any exported case. An export never extends a
-  case's retention lifetime.
+  case's retention lifetime. [benchmark.py](benchmark.py) checks
+  `expires_at > now` at replay time and rejects expired bundles.
 - **Deletion:** Exports are local `0600` files owned by the operator. Delete
   expired bundles, temporary directories, and any private `--salt-file` when
   the retention window ends or when underlying notes or cases are purged:
@@ -141,37 +153,47 @@ checksum, handle, event ID, reviewer chain, or token collected from the service.
 [benchmark.py](benchmark.py) validates every bundle before splitting or scoring
 and exits non-zero on any `LeakageError`:
 
-- **Pre-correction vs. outcomes separation:** Closed schemas reject extra keys
-  (such as `verdict`, `reviews`, `inspected`, `later`, or `post_change`) inside
-  `pre_correction`.
-- **No post-change links or outcome-encoding IDs:** Only `mentions`, `src`, and
-  `served` edges are allowed in `pre_correction`; path hops must originate at
-  the candidate node and terminate at the prior source document; `case_id` and
-  `candidate_id` must match strict opaque hex patterns; `before_through < commit_order`;
-  candidate `observed` dates cannot follow `timeline.recorded_at`; review
-  `recorded_at` cannot precede `timeline.recorded_at`.
+- **Pre-correction vs. timeline, delivery, and outcomes separation:** Only
+  `pre_correction` (`prior_node` and `candidates`) is exposed to predictors.
+  Correction-derived metadata (`timeline.correction_observed`,
+  `timeline.correction_valid`), delivery/completeness metadata (`delivery`),
+  and `outcomes` never enter predictors.
+- **Strict graph & temporal validation:** Only `mentions`, `src`, and `served`
+  edges are allowed; every hop must originate from a `line` revision, chain
+  through exact target line or note revisions (`doc_rev_id`), and terminate at
+  the exact prior revision; `before_through < commit_order`; candidate and
+  correction `observed` dates cannot follow `timeline.recorded_at`; review
+  timestamps cannot precede `timeline.recorded_at`; `independently_verified`
+  entries must reference a matching same-candidate credentialed current verdict
+  from a distinct reviewer; `delivery.incomplete_reasons` and
+  `store_incomplete_reasons` are restricted to the cases-v1 enums.
 - **Missing, uncertain, disputed, unverified, and incomplete cases:** Never
   treated as negatives (`retain`). Every such case is preserved in
   `review_coverage` and listed under `exclusions` with exact reasons
   (`incomplete_capture`, `paths_truncated`, `missing_reviews`,
-  `uncertain_reviews`, `disputed_reviews`, `unverified_reviews`). Only complete,
-  exhaustively independently reviewed cases enter yield scoring.
-- **Forward-in-time disjoint splitting:** Cases are grouped by both
-  `project_id` and `source_lineage_id` so neither a shared project nor a shared
-  source lineage (nor any shared `node_id` or `doc_id`) can cross train/eval.
-  `max(train.recorded_at) < min(eval.recorded_at)` is strictly enforced.
+  `uncertain_reviews`, `disputed_reviews`, `unverified_reviews`). Store gaps
+  (`store_complete: false`) propagate into `dataset` and `sample_sufficiency`.
+  Only complete, exhaustively independently reviewed cases enter yield scoring.
+- **Forward-in-time disjoint splitting (including label availability):**
+  Requires a shared `identity_namespace` across combined bundles, groups cases
+  by `project_id`, `source_lineage_id`, `content_lineage_id`, and all graph
+  `node_id`/`doc_id`/`doc_rev_id` values (including intermediate hops), rejects
+  duplicate split IDs, and enforces BOTH `max(train.recorded_at) < min(eval.recorded_at)`
+  AND `max(train.latest_review_recorded_at) < min(eval.recorded_at)`.
 - **Sample sufficiency:** Single-project datasets, datasets without a valid
-  disjoint forward split, small samples (< 20 eval cases, < 2 eval projects, or
-  < 10 eval verified revisions), and constructed synthetic fixtures are labeled
-  `sample_sufficiency.label = "insufficient"` with explicit reasons and a
-  disclaimer.
+  disjoint forward split, datasets with `store_complete: false`, small samples
+  (< 20 eval cases, < 2 eval projects, or < 10 eval verified revisions), and
+  any dataset whose bundle carries `export_metadata.synthetic: true` are
+  labeled `sample_sufficiency.label = "insufficient"` with explicit reasons and
+  a disclaimer.
 
 ## Synthetic fixture results (budget K = 3)
 
 [fixture.py](fixture.py) runs four isolated synthetic projects through the real
 portable service with two credentialed clients (`person:alex` and `person:bea`)
-plus a denied outsider (`person:cora` with a hidden vault twin), including a
-backdated later edit + index rebuild on `orchard` and an incomplete-review case
+plus a denied outsider (`person:cora` with a hidden vault twin), verifying
+exact pre-edit vs. post-rebuild export equality on `orchard` across a backdated
+later edit and index rebuild, and preserving an incomplete-review case
 (`verified_revise`, `disputed`, `uncertain`, and inspected-only `missing`) on
 `library`.
 
@@ -198,29 +220,29 @@ real-world accuracy or review-yield gains.
 ## Plugging in a future GNN scorer
 
 [benchmark.py](benchmark.py) accepts any external scorer via
-`--external-scorer NAME=COMMAND` using a leak-proof stdin/stdout JSON contract:
+`--external-scorer NAME=COMMAND` using a per-eval-case isolated stdin/stdout
+JSON contract. Each evaluation case is scored in its own invocation so a scorer
+never sees later evaluation graphs, delivery metadata, correction metadata,
+timelines, or evaluation outcomes:
 
 1. **Input on stdin (`exograph-scorer-input-v1`):**
    - `train`: list of `{case_index, pre_correction, labels}` where `labels` maps
      each `candidate_id` to `"revise"` or `"retain"`.
-   - `eval`: list of `{case_index, pre_correction}` with **no** `outcomes`,
-     `labels`, `case_id`, `project_id`, or `timeline` fields. Each candidate's
-     typed heterogeneous graph (`node_id`, `doc_id`, `prior_node`, directed
-     `paths` with `edge_kind`, `from_kind`, `to_kind`, and pre-correction
-     `observed`/`valid` metadata) is provided directly inside `pre_correction`.
+   - `eval_case`: `{"pre_correction": {"prior_node": ..., "candidates": [...]}}`
+     for the single evaluation case being scored. Each candidate carries its
+     pre-change `node_id`, `doc_id`, `doc_rev_id`, `observed`, `valid`, and
+     directed typed `paths`.
 2. **Output on stdout (`exograph-scorer-output-v1`):**
    ```json
    {
      "format": "exograph-scorer-output-v1",
      "version": 1,
-     "scores": [
-       {"case_index": 0, "candidates": {"cand_0123456789abcdef": 0.91}}
-     ]
+     "candidates": {"cand_0123456789abcdef": 0.91}
    }
    ```
-   Every `eval` `case_index` and every `candidate_id` must be present with a
-   finite numeric score (higher = inspect sooner; ties break deterministically
-   by ascending `candidate_id`).
+   Every `candidate_id` in `eval_case.pre_correction.candidates` must be present
+   with a finite numeric score (higher = inspect sooner; ties break
+   deterministically by ascending `candidate_id`).
 
 ### Example commands
 
@@ -233,7 +255,7 @@ python3 eval/revision_cases/replay/fixture.py \
   --binary rattle/rust/target/debug/exograph --export-dir "$work/exports"
 
 python3 eval/revision_cases/replay/benchmark.py \
-  --budget 3 --synthetic \
+  --budget 3 \
   --input "$work/exports/fair.replay.json" \
   --input "$work/exports/harbor.replay.json" \
   --input "$work/exports/library.replay.json" \
@@ -242,8 +264,8 @@ python3 eval/revision_cases/replay/benchmark.py \
 ```
 
 Minimal external scorer skeleton (reads `exograph-scorer-input-v1` from stdin,
-trains only on `train`, scores `eval` from `pre_correction` alone, and writes
-`exograph-scorer-output-v1` to stdout):
+trains only on `train`, scores the single `eval_case` from `pre_correction`
+alone, and writes `exograph-scorer-output-v1` to stdout):
 
 ```python
 import json, sys
@@ -251,12 +273,10 @@ import json, sys
 payload = json.load(sys.stdin)
 assert payload["format"] == "exograph-scorer-input-v1"
 # Train a GNN on payload["train"] (pre_correction graphs + binary labels) here.
-scores = []
-for item in payload["eval"]:
-    cand_scores = {
-        c["candidate_id"]: float(len(c["paths"]))
-        for c in item["pre_correction"]["candidates"]
-    }
-    scores.append({"case_index": item["case_index"], "candidates": cand_scores})
-json.dump({"format": "exograph-scorer-output-v1", "version": 1, "scores": scores}, sys.stdout)
+pre = payload["eval_case"]["pre_correction"]
+cand_scores = {
+    c["candidate_id"]: float(len(c["paths"]))
+    for c in pre["candidates"]
+}
+json.dump({"format": "exograph-scorer-output-v1", "version": 1, "candidates": cand_scores}, sys.stdout)
 ```
