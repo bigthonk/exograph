@@ -7,7 +7,7 @@ import { parseTracePage } from '../../live/trace';
 import type { ActivityFilters, ActivityWrite } from '../data';
 import { callsFrom } from './feeds';
 import { isNote, noteKey, placeKey } from './records';
-import type { Gap, NoteRef, PlaceRef, Unread, ValueInput } from './types';
+import type { DestinationWriteRef, Gap, NoteRef, PlaceRef, Unread, ValueInput } from './types';
 
 export type Log = Pick<PagedList<ActivityWrite>, 'items' | 'more' | 'cut' | 'error'>;
 const FAILED: Unread = { state: 'unread', why: 'failed' };
@@ -38,7 +38,7 @@ async function recall(
   return { ...feed, records, gaps };
 }
 
-type Evidence = Pick<ValueInput, 'writes' | 'links' | 'lines'>;
+type Evidence = Pick<ValueInput, 'writes' | 'links' | 'lines' | 'destinationWrites'>;
 const NO_EVIDENCE = { writes: FAILED, links: FAILED, lines: FAILED };
 
 async function citations(
@@ -56,7 +56,7 @@ async function citations(
   const lineGaps = new Set<Gap>();
   if (log.cut) writeGaps.add('cut');
   if (log.more) writeGaps.add('more');
-  const selected = new Map<string, { place: Required<PlaceRef>; write_id: string; t: number }>();
+  const selected = new Map<string, { place: Required<PlaceRef>; writeIds: Set<string> }>();
   const notes = new Map<string, NoteRef>();
   const edges: Link[] = [];
   const writes = log.items.filter(
@@ -65,18 +65,18 @@ async function citations(
       Date.parse(w.t) > Date.parse(window.since) &&
       Date.parse(w.t) <= Date.parse(at),
   );
-  for (const { vault, note, write_id, lines, t } of writes) {
+  for (const { vault, note, write_id, lines } of writes) {
     if (!lines.length) writeGaps.add('failed');
-    const time = Date.parse(t);
     for (const { line_id } of lines) {
       const place = { vault, note, line_id };
       const key = placeKey(place);
       const existing = selected.get(key);
       if (!existing && selected.size >= MAX_LINES) {
         writeGaps.add('more');
-        break;
+        continue;
       }
-      if (!existing || time < existing.t) selected.set(key, { place, write_id, t: time });
+      if (existing) existing.writeIds.add(write_id);
+      else selected.set(key, { place, writeIds: new Set([write_id]) });
       notes.set(noteKey(place), { vault, note });
     }
   }
@@ -139,24 +139,35 @@ async function citations(
     for (const line of result.lines ?? []) {
       if (noteKey(line.loc) !== key) continue;
       if (line.cut) anyCut = true;
-      // Preserve the selected destination's verified write identity when repeated
-      // observations in the same note share a `line_id`.
-      const sel = selected.get(placeKey(line.loc));
-      if (sel && line.write_id !== sel.write_id) continue;
+      // Retain every observation so full source history stays intact; verified destination
+      // write identities are passed separately via `destinationWrites`.
       lines.push(line);
     }
     if (anyCut) lineGaps.add('cut');
   }
-  const verified = new Set(
-    lines
-      .filter(
-        (line) => line.write_id && line.write_id === selected.get(placeKey(line.loc))?.write_id,
-      )
-      .map((line) => placeKey(line.loc)),
+  const verifiedByKey = new Map<string, Set<string>>();
+  for (const line of lines) {
+    const key = placeKey(line.loc);
+    const sel = selected.get(key);
+    if (!sel || !line.write_id || !sel.writeIds.has(line.write_id)) continue;
+    const set = verifiedByKey.get(key) ?? new Set<string>();
+    set.add(line.write_id);
+    verifiedByKey.set(key, set);
+  }
+  const ready = new Set([...verifiedByKey.keys()].filter((key) => linked.has(key)));
+  const missingWrite = [...selected].some(
+    ([key, { writeIds }]) => (verifiedByKey.get(key)?.size ?? 0) < writeIds.size,
   );
-  const ready = new Set([...verified].filter((key) => linked.has(key)));
-  if (verified.size < selected.size) lineGaps.add('failed');
+  if (verifiedByKey.size < selected.size || missingWrite) lineGaps.add('failed');
   if (selected.size && !ready.size) return NO_EVIDENCE;
+
+  const destinationWrites: DestinationWriteRef[] = [];
+  for (const key of ready) {
+    const sel = selected.get(key);
+    const writeIds = verifiedByKey.get(key);
+    if (!sel || !writeIds) continue;
+    for (const write_id of writeIds) destinationWrites.push({ ...sel.place, write_id });
+  }
 
   // The filtered log cannot date a different agent's source. Look up timestamps
   // once, without adding any destinations or following another page.
@@ -180,6 +191,7 @@ async function citations(
   return {
     writes: { state: 'read', since: window.since, until: at, records: times, gaps: [...writeGaps] },
     lines: { state: 'read', at, records: lines, gaps: [...lineGaps] },
+    destinationWrites,
     links: {
       state: 'read',
       at,

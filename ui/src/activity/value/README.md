@@ -150,6 +150,9 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
 - Identical observation lines within the same note share a computed `line_id` under the
   contract, so they share one observation identity; identical wording in different notes
   or with different `line_id`s stays distinct.
+- Any observation carrying a `write_id` participates in cross-session checks by its
+  session ID regardless of author kind; a non-cut human line with no `write_id` (edited
+  outside any session) has no session and is excluded.
 
 ## Check it
 

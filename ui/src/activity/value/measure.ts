@@ -7,9 +7,8 @@ import { isOwnCall } from '../../live/own';
 import { isPerson } from '../../provenance';
 import {
   buildDownstreamBreakdown,
-  evaluateCitationEdge,
-  isCutObs,
-  type DestinationMeta,
+  destinationCandidatesFor,
+  evaluateDestinationCandidates,
 } from './breakdown';
 import {
   citeLine,
@@ -21,6 +20,7 @@ import {
   noteKey,
   placeKey,
   precedes,
+  precedesWrite,
   reads,
   timeOf,
   type Answer,
@@ -209,13 +209,16 @@ function reused(ctx: Context): Value {
   const { blocked, reasons } = cover(ctx, ['lines', 'links'], ['writes']);
   if (blocked) return unavailable('reused', blocked);
   const tally = new Tally();
-  for (const line of lines.all) {
-    const { session } = line;
-    const inside = isWithin(line.when, window);
+  for (const rep of lines.all) {
+    const candidates = destinationCandidatesFor(input, lines, rep.place);
+    if (candidates.length === 0) continue;
+    const primary = candidates[0] as Line;
+    const inside = anyOf(candidates.map((c) => isWithin(c.when, window)));
     if (inside === 'no') continue;
-    const served = edges.served(line);
-    const named = edges.relations(line).filter(({ name }) => name !== 'src');
-    if (session === undefined && (served.size === 0 || named.length === 0)) continue;
+    const served = edges.served(rep);
+    const named = edges.relations(rep).filter(({ name }) => name !== 'src');
+    const anySession = candidates.some((c) => c.session !== undefined);
+    if (!anySession && (served.size === 0 || named.length === 0)) continue;
     const about = new Map<string, NoteRef>();
     for (const key of served) {
       const [vault = '', note = ''] = key.split('\u0000');
@@ -223,27 +226,25 @@ function reused(ctx: Context): Value {
     }
     for (const { to } of named) about.set(noteKey(to), noteOf(to));
 
-    const dest: DestinationMeta = {
-      key: line.key,
-      place: line.place,
-      ...(session === undefined ? {} : { session }),
-      ...(line.obs.write_id === undefined ? {} : { write_id: line.obs.write_id }),
-      when: line.when,
-      isCut: isCutObs(line.obs),
-      hasLine: true,
-    };
-
     for (const [key, place] of about) {
       const targets = named.filter(({ to }) => noteKey(to) === key);
-      if (session === undefined && targets.length === 0) continue;
-      const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== line.key);
-      const others = session === undefined ? [] : written.filter((l) => l.session !== session);
-      const earlier = anyOf(others.map((l) => precedes(l, line)));
+      if (!anySession && targets.length === 0) continue;
+      const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== rep.key);
+      const noteOnly = lines.noteOnlyObsOf(place).filter((w) => !w.cut);
+      const earlierFor = (c: Line) => {
+        if (c.session === undefined) return 'no' as const;
+        const cWrite = { session: c.session, write_id: c.obs.write_id, when: c.when };
+        return anyOf([
+          ...written.filter((l) => l.session !== c.session).map((l) => precedes(l, c)),
+          ...noteOnly.filter((w) => w.session !== c.session).map((w) => precedesWrite(w, cWrite)),
+        ]);
+      };
+      const earlier = anyOf(candidates.map(earlierFor));
 
       // Use the shared eligibility evaluator so source-note counting and the downstream
       // breakdown agree on every confirmed, excluded, and unresolved edge.
       const outcomes = targets.map((edge) =>
-        evaluateCitationEdge(dest, edge, true, window, lines, can),
+        evaluateDestinationCandidates(candidates, edge, true, window, lines, can),
       );
       const confirmed = outcomes.filter(
         (o): o is Extract<(typeof outcomes)[number], { status: 'confirmed' }> =>
@@ -257,11 +258,15 @@ function reused(ctx: Context): Value {
 
       const confirmedSources = confirmed.flatMap((o) => o.sources);
       const unresolvedSources = unresolved.flatMap((o) => o.sources);
-      const hasUnresolvedLine = unresolved.some((o) => o.reason === 'line-missing');
+      const miss: Miss = unresolved.some((o) => o.reason === 'line-missing')
+        ? 'line-missing'
+        : unresolved.some((o) => o.reason === 'session-unknown')
+          ? 'session-unknown'
+          : 'time-unknown';
       const citedSources = confirmedSources.length > 0 ? confirmedSources : unresolvedSources;
       const cited = [
         ...citedSources.map((l) => citeLine('memory', l)),
-        citeLine(confirmed.length === 0 && unresolved.length === 0 ? 'served' : 'used-in', line),
+        citeLine(confirmed.length === 0 && unresolved.length === 0 ? 'served' : 'used-in', primary),
       ];
 
       if (!served.has(key)) {
@@ -271,13 +276,12 @@ function reused(ctx: Context): Value {
       } else if (confirmed.length > 0) {
         tally.add('counted', { key, place, cited });
       } else if (unresolved.length > 0) {
-        tally.add('undecided', {
-          key,
-          place,
-          miss: hasUnresolvedLine ? 'line-missing' : 'time-unknown',
-          cited,
-        });
-      } else if (inside === 'yes' && earlier === 'yes') {
+        tally.add('undecided', { key, place, miss, cited });
+      } else if (
+        candidates.length === 1 &&
+        isWithin(primary.when, window) === 'yes' &&
+        earlier === 'yes'
+      ) {
         tally.add('missed', { key, place, miss: 'not-named', cited });
       } else {
         tally.add('aside', { key, place, miss: 'time-unknown', cited });
@@ -285,6 +289,34 @@ function reused(ctx: Context): Value {
     }
   }
   const breakdown = buildDownstreamBreakdown(input, window, can, lines, edges);
+  // Propagate unresolved unread-destination candidate uses into the source-note tally so
+  // an unread destination cannot leave a cited note as a definite `not-named` miss.
+  for (const group of breakdown.unresolved) {
+    if (group.place.line_id === undefined || lines.get(group.place)) continue;
+    for (const citation of group.citations) {
+      const note = noteOf(citation.target);
+      const miss: Miss =
+        citation.unresolvedReason === 'session-unknown'
+          ? 'session-unknown'
+          : citation.unresolvedReason === 'time-unknown'
+            ? 'time-unknown'
+            : 'line-missing';
+      tally.add('undecided', {
+        key: noteKey(note),
+        place: note,
+        miss,
+        cited: [
+          {
+            kind: 'place',
+            role: 'used-in',
+            ...group.place,
+            ...(group.t === undefined ? {} : { t: group.t }),
+            ...(group.write_id === undefined ? {} : { write_id: group.write_id }),
+          },
+        ],
+      });
+    }
+  }
   const extraReasons: Reason[] = [...reasons];
   const unresolvedReasons = breakdown.unresolved.flatMap((g) => g.unresolvedReasons ?? []);
   if (

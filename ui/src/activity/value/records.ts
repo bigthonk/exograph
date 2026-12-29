@@ -192,16 +192,21 @@ export interface NoteWrite {
   session: string;
   write_id: string;
   when: Moment;
+  cut?: boolean;
 }
 
 export interface Lines {
   get: (place: PlaceRef) => Line | undefined;
-  /** All distinct observations tying for the earliest `when.to` at `place`. */
+  /** All distinct observations at `place` that could be its first writing (`from <= min(to)`), conditioned on `min(to)` and sorted deterministically. */
   earliestOf: (place: PlaceRef) => readonly Line[];
+  /** All distinct observations at `place` matching any `write_id` in `writeIds`, conditioned on their minimum upper bound and sorted deterministically. */
+  matchingWritesOf: (place: PlaceRef, writeIds: ReadonlySet<string>) => readonly Line[];
   of: (note: NoteRef) => readonly Line[];
   /** Every visible session write to `note`, including repeated observations and lines without `line_id`. */
   writesOf: (note: NoteRef) => readonly NoteWrite[];
-  /** Non-human observations on `note` with missing `write_id`, including lines without `line_id`. */
+  /** Visible session-stamped observations on `note` lacking `loc.line_id`. */
+  noteOnlyObsOf: (note: NoteRef) => readonly NoteWrite[];
+  /** Non-human or cut observations on `note` with missing `write_id`, including lines without `line_id`. */
   unidentifiedOf: (note: NoteRef) => readonly Moment[];
   all: readonly Line[];
 }
@@ -232,18 +237,53 @@ function lineSignature(line: Line): string {
   ].join(SEP);
 }
 
+function possibleFirst(all: readonly Line[]): Line[] {
+  if (all.length === 0) return [];
+  let minTo = Infinity;
+  for (const line of all) {
+    if (line.when.to < minTo) minTo = line.when.to;
+  }
+  // An observation `L` can be the first writing iff `L.when.from <= minTo`.
+  // Conditioned on being the first writing, its moment cannot exceed `minTo`.
+  const candidates: Line[] = [];
+  for (const line of all) {
+    if (line.when.from > minTo) continue;
+    const to = Math.min(line.when.to, minTo);
+    const conditioned: Line =
+      to === line.when.to
+        ? line
+        : { ...line, when: { from: line.when.from, to: Math.max(line.when.from, to) } };
+    candidates.push(conditioned);
+  }
+  return candidates.sort((a, b) =>
+    lineSignature(a) < lineSignature(b) ? -1 : lineSignature(a) > lineSignature(b) ? 1 : 0,
+  );
+}
+
 export function linesOf(input: ValueInput): Lines {
   const byKey = new Map<string, Line>();
-  const tiedByKey = new Map<string, Map<string, Line>>();
+  const allByKey = new Map<string, Map<string, Line>>();
   const byNote = new Map<string, Line[]>();
   const writesByNote = new Map<string, Map<string, NoteWrite>>();
+  const noteOnlyObsByNote = new Map<string, Map<string, NoteWrite>>();
   const unidentifiedByNote = new Map<string, Moment[]>();
-  const addNoteWrite = (note: NoteRef, entry: NoteWrite) => {
+  const addWriteTo = (
+    target: Map<string, Map<string, NoteWrite>>,
+    note: NoteRef,
+    entry: NoteWrite,
+  ) => {
     const key = noteKey(note);
-    const map = writesByNote.get(key) ?? new Map<string, NoteWrite>();
+    const map = target.get(key) ?? new Map<string, NoteWrite>();
     const existing = map.get(entry.write_id);
-    if (!existing || entry.when.to < existing.when.to) map.set(entry.write_id, entry);
-    writesByNote.set(key, map);
+    if (!existing || entry.when.to < existing.when.to) {
+      map.set(entry.write_id, {
+        ...entry,
+        ...(existing?.cut || entry.cut ? { cut: true } : {}),
+      });
+    } else if (entry.cut && !existing.cut) {
+      map.set(entry.write_id, { ...existing, cut: true });
+    }
+    target.set(key, map);
   };
   const can = reads(input);
   if (input.writes.state === 'read') {
@@ -252,7 +292,8 @@ export function linesOf(input: ValueInput): Lines {
       const session = sessionOf(write.write_id);
       const t = timeOf(write.t);
       if (session !== undefined && t !== undefined) {
-        addNoteWrite(
+        addWriteTo(
+          writesByNote,
           { vault: write.vault, note: write.note },
           { session, write_id: write.write_id, when: { from: t, to: t + 999 } },
         );
@@ -288,10 +329,18 @@ export function linesOf(input: ValueInput): Lines {
       }
       const when = { from: span.from, to: Math.max(span.from, to) };
       const session = sessionOf(obs.write_id);
+      const cut = Boolean(obs.cut || obs.loc.cut);
       // Record note-level ownership BEFORE filtering out observations without `line_id`.
       if (session !== undefined && obs.write_id !== undefined) {
-        addNoteWrite({ vault, note }, { session, write_id: obs.write_id, when });
-      } else if (obs.author.kind !== 'human' || obs.cut || obs.loc.cut) {
+        const entry: NoteWrite = {
+          session,
+          write_id: obs.write_id,
+          when,
+          ...(cut ? { cut: true } : {}),
+        };
+        addWriteTo(writesByNote, { vault, note }, entry);
+        if (line_id === undefined) addWriteTo(noteOnlyObsByNote, { vault, note }, entry);
+      } else if (obs.author.kind !== 'human' || cut) {
         const nKey = noteKey({ vault, note });
         const list = unidentifiedByNote.get(nKey) ?? [];
         list.push(when);
@@ -307,18 +356,19 @@ export function linesOf(input: ValueInput): Lines {
         when,
         exact: exact !== undefined,
       };
+      const bucket = allByKey.get(line.key) ?? new Map<string, Line>();
+      bucket.set(lineSignature(line), line);
+      allByKey.set(line.key, bucket);
       // The same words written again to a note share an id: the first writing stands, by
-      // the latest moment each can have been made. Tied earliest observations are all kept
-      // so eligibility checks remain permutation-invariant.
+      // the latest moment each can have been made. Overlapping possible first writings are
+      // all kept in `allByKey` / `earliestOf` so eligibility checks stay permutation-invariant.
       const known = byKey.get(line.key);
-      if (!known || when.to < known.when.to) {
+      if (
+        !known ||
+        when.to < known.when.to ||
+        (when.to === known.when.to && lineSignature(line) < lineSignature(known))
+      ) {
         byKey.set(line.key, line);
-        tiedByKey.set(line.key, new Map([[lineSignature(line), line]]));
-      } else if (when.to === known.when.to) {
-        const ties = tiedByKey.get(line.key) ?? new Map([[lineSignature(known), known]]);
-        ties.set(lineSignature(line), line);
-        tiedByKey.set(line.key, ties);
-        if (lineSignature(line) < lineSignature(known)) byKey.set(line.key, line);
       }
     }
     for (const line of byKey.values()) {
@@ -330,12 +380,16 @@ export function linesOf(input: ValueInput): Lines {
   }
   return {
     get: (place) => byKey.get(placeKey(place)),
-    earliestOf: (place) =>
-      [...(tiedByKey.get(placeKey(place))?.values() ?? [])].sort((a, b) =>
-        lineSignature(a) < lineSignature(b) ? -1 : lineSignature(a) > lineSignature(b) ? 1 : 0,
+    earliestOf: (place) => possibleFirst([...(allByKey.get(placeKey(place))?.values() ?? [])]),
+    matchingWritesOf: (place, writeIds) =>
+      possibleFirst(
+        [...(allByKey.get(placeKey(place))?.values() ?? [])].filter(
+          (l) => l.obs.write_id !== undefined && writeIds.has(l.obs.write_id),
+        ),
       ),
     of: (note) => byNote.get(noteKey(note)) ?? [],
     writesOf: (note) => [...(writesByNote.get(noteKey(note))?.values() ?? [])],
+    noteOnlyObsOf: (note) => [...(noteOnlyObsByNote.get(noteKey(note))?.values() ?? [])],
     unidentifiedOf: (note) => unidentifiedByNote.get(noteKey(note)) ?? [],
     all: [...byKey.values()],
   };

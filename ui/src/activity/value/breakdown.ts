@@ -1,6 +1,6 @@
 // Distinct downstream decision breakdown and shared cross-session citation eligibility.
 // Keyed by visible observation identity (vault, note, line_id), never by wording.
-// Both `reused` (measure.ts) and `buildDownstreamBreakdown` call `evaluateCitationEdge`
+// Both `reused` (measure.ts) and `buildDownstreamBreakdown` call `evaluateDestinationCandidates`
 // so source-note totals, confirmed citation totals, and unresolved items agree on every case.
 
 import type { ObsLine } from '../../api/generated';
@@ -158,9 +158,33 @@ function buildTargetCitation(
 }
 
 /**
+ * Resolve the candidate destination observations for `placeKey`, keeping full source
+ * history untouched. When `input.destinationWrites` is provided (write-log snapshot),
+ * only verified selected writes are eligible as destinations; otherwise all possible
+ * earliest observations at `place` are evaluated.
+ */
+export function destinationCandidatesFor(
+  input: ValueInput,
+  lines: Lines,
+  place: PlaceRef,
+): readonly Line[] {
+  if (input.destinationWrites !== undefined) {
+    const key = placeKey(place);
+    const ids = new Set<string>();
+    for (const ref of input.destinationWrites) {
+      if (placeKey(ref) === key) ids.add(ref.write_id);
+    }
+    if (ids.size === 0) return [];
+    return lines.matchingWritesOf(place, ids);
+  }
+  return lines.earliestOf(place);
+}
+
+/**
  * Evaluate one candidate earliest observation for a line-level citation edge.
- * Definitive exclusions (same session, human non-cut line, strictly later source) are
- * applied before shortened-content (`cut`) or missing-session fallbacks.
+ * Definitive exclusions (same session, non-cut hand-edited human line with no `write_id`,
+ * strictly later source) are applied before shortened-content (`cut`) or missing-session
+ * fallbacks. Any observation carrying a `write_id` participates by its session ID.
  */
 function evaluateLineCandidate(
   dest: DestinationMeta,
@@ -181,6 +205,7 @@ function evaluateLineCandidate(
   if (targetLine.session !== undefined && targetLine.session === dest.session) {
     return { status: 'excluded' };
   }
+  // A non-cut human line with no `write_id` was edited outside any session and has no session.
   if (targetLine.session === undefined && targetLine.obs.author.kind === 'human' && !cut) {
     return { status: 'excluded' };
   }
@@ -205,12 +230,42 @@ function evaluateLineCandidate(
     : { status: 'unresolved', reason: 'missing-line', citation, sources: [targetLine] };
 }
 
+/** Combine outcomes across multiple tied/overlapping candidates (permutation-invariant). */
+function combineOutcomes(
+  outcomes: readonly EdgeOutcome[],
+  fallbackCitation: DownstreamCitation,
+): EdgeOutcome {
+  if (outcomes.every((o) => o.status === 'excluded')) return { status: 'excluded' };
+  const confirmed = outcomes.filter(
+    (o): o is Extract<EdgeOutcome, { status: 'confirmed' }> => o.status === 'confirmed',
+  );
+  if (confirmed.length === outcomes.length && confirmed[0]) {
+    const uniqueSources = new Map<string, Line>();
+    for (const o of confirmed) {
+      for (const s of o.sources) uniqueSources.set(`${s.key}${SEP}${s.obs.write_id ?? ''}`, s);
+    }
+    return {
+      status: 'confirmed',
+      citation: confirmed[0].citation,
+      sources: [...uniqueSources.values()],
+    };
+  }
+  const firstUnresolved = outcomes.find(
+    (o): o is Extract<EdgeOutcome, { status: 'unresolved' }> => o.status === 'unresolved',
+  );
+  if (firstUnresolved) return firstUnresolved;
+  // Mixed `confirmed` and `excluded` across tied/overlapping candidates: ownership is ambiguous.
+  return {
+    status: 'unresolved',
+    reason: 'time-unknown',
+    citation: fallbackCitation,
+    sources: [],
+  };
+}
+
 /**
- * Shared cross-session citation eligibility rule for one outgoing non-`src` relation edge.
- * Applies identical rules (read-set evidence, in-window timing, coherent session identity,
- * definitive exclusions before cut fallbacks, permutation-invariant tied-source handling,
- * and whole-note ownership across all visible writes and unidentified observations) to
- * both `reused` (measure.ts) and `buildDownstreamBreakdown`.
+ * Shared cross-session citation eligibility rule for one outgoing non-`src` relation edge
+ * from one concrete destination metadata record.
  */
 export function evaluateCitationEdge(
   dest: DestinationMeta,
@@ -254,7 +309,7 @@ export function evaluateCitationEdge(
     when: Moment;
   }): Answer => precedesWrite(source, destWrite);
 
-  // Line-level link: evaluate all earliest-tied observations for permutation invariance.
+  // Line-level link: evaluate all overlapping possible-first observations (permutation-invariant).
   if (edge.to.line_id !== undefined) {
     const candidates = lines.earliestOf(edge.to);
     if (candidates.length === 0) {
@@ -263,23 +318,7 @@ export function evaluateCitationEdge(
     const outcomes = candidates.map((cand) =>
       evaluateLineCandidate(dest, inside, cand, compareOrder, edge.name, can),
     );
-    if (outcomes.every((o) => o.status === 'excluded')) return { status: 'excluded' };
-    const confirmed = outcomes.filter(
-      (o): o is Extract<EdgeOutcome, { status: 'confirmed' }> => o.status === 'confirmed',
-    );
-    if (confirmed.length === outcomes.length && confirmed[0]) {
-      return {
-        status: 'confirmed',
-        citation: confirmed[0].citation,
-        sources: confirmed.flatMap((o) => o.sources),
-      };
-    }
-    const firstUnresolved = outcomes.find(
-      (o): o is Extract<EdgeOutcome, { status: 'unresolved' }> => o.status === 'unresolved',
-    );
-    if (firstUnresolved) return firstUnresolved;
-    // Mixed `confirmed` and `excluded` across tied earliest observations: first writer is ambiguous.
-    return { status: 'unresolved', reason: 'time-unknown', citation: baseCitation, sources: [] };
+    return combineOutcomes(outcomes, baseCitation);
   }
 
   // Whole-note link: check same-session ownership across ALL visible writes (including
@@ -293,15 +332,21 @@ export function evaluateCitationEdge(
   if (sameSessionOrder === 'yes') return { status: 'excluded' };
 
   const allTargetLines = lines.of(targetNote);
-  // Only cut observations not definitively excluded (same session or strictly after dest)
-  // leave whole-note eligibility unresolved.
-  const anyRelevantCut = allTargetLines.some((l) => {
-    if (!isCutObs(l.obs) || l.key === dest.key) return false;
-    if (l.session !== undefined && l.session === dest.session) return false;
-    return compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when }) !== 'no';
-  });
-  // Unidentified non-human observations (including any lacking `line_id`) could belong to
-  // `dest.session` (disqualifying ownership) or to another session.
+  const noteOnlyObs = lines
+    .noteOnlyObsOf(targetNote)
+    .filter((w) => w.session !== dest.session && w.write_id !== dest.write_id);
+
+  // Cut observations not definitively excluded (same session or strictly after dest)
+  // leave whole-note eligibility unresolved — including observations lacking `line_id`.
+  const anyRelevantCut =
+    allTargetLines.some((l) => {
+      if (!isCutObs(l.obs) || l.key === dest.key) return false;
+      if (l.session !== undefined && l.session === dest.session) return false;
+      return compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when }) !== 'no';
+    }) || noteOnlyObs.some((w) => Boolean(w.cut) && compareOrder(w) !== 'no');
+
+  // Unidentified non-human or cut observations (including any lacking `line_id`) could belong
+  // to `dest.session` (disqualifying ownership) or to another session.
   const unknownSessionOwnership = lines
     .unidentifiedOf(targetNote)
     .some((when) => compareOrder({ when }) !== 'no');
@@ -316,7 +361,9 @@ export function evaluateCitationEdge(
   const otherOrders = others.map((l) =>
     compareOrder({ session: l.session, write_id: l.obs.write_id, when: l.when }),
   );
-  const otherOrder = anyOf(otherOrders);
+  const noteOnlyNonCut = noteOnlyObs.filter((w) => !w.cut);
+  const noteOnlyOrders = noteOnlyNonCut.map(compareOrder);
+  const otherOrder = anyOf([...otherOrders, ...noteOnlyOrders]);
   const earlierOthers = others.filter((_, i) => otherOrders[i] === 'yes');
   const unsureOthers = others.filter((_, i) => otherOrders[i] === 'unsure');
 
@@ -374,6 +421,37 @@ export function evaluateCitationEdge(
 }
 
 /**
+ * Evaluate an edge across all tied/overlapping destination candidates for one observation
+ * identity. If candidates disagree on eligibility (e.g. tied writes by different sessions),
+ * returns `unresolved` (`time-unknown`) — 100% permutation-invariant.
+ */
+export function evaluateDestinationCandidates(
+  candidates: readonly Line[],
+  edge: { name: string; to: PlaceRef },
+  served: boolean,
+  window: Window,
+  lines: Lines,
+  can: (vault: string | undefined) => boolean,
+): EdgeOutcome {
+  if (candidates.length === 0) return { status: 'excluded' };
+  const targetLine = edge.to.line_id === undefined ? undefined : lines.get(edge.to);
+  const fallbackCitation = buildTargetCitation(edge.name, edge.to, targetLine, can);
+  const outcomes = candidates.map((line) => {
+    const dest: DestinationMeta = {
+      key: line.key,
+      place: line.place,
+      ...(line.session === undefined ? {} : { session: line.session }),
+      ...(line.obs.write_id === undefined ? {} : { write_id: line.obs.write_id }),
+      when: line.when,
+      isCut: isCutObs(line.obs),
+      hasLine: true,
+    };
+    return evaluateCitationEdge(dest, edge, served, window, lines, can);
+  });
+  return combineOutcomes(outcomes, fallbackCitation);
+}
+
+/**
  * Computes the distinct downstream decision breakdown for cross-session citations in
  * `window`. Only vaults in `input.readable` are inspected; unreadable vaults and
  * replacements in unreadable vaults are ignored silently.
@@ -413,36 +491,34 @@ export function buildDownstreamBreakdown(
   }
 
   // Pass 1: Visible destination observations read in `input.lines`.
-  // Uses only the observation's own coherent `session`, `write_id`, and `when` from `linesOf`.
-  for (const line of lines.all) {
-    const served = edges.served(line);
-    const named = edges.relations(line).filter(({ name }) => name !== 'src');
+  // Evaluates all possible-first destination candidates (or verified snapshot writes) so
+  // tied destinations cannot manufacture a confirmed decision.
+  for (const rep of lines.all) {
+    const served = edges.served(rep);
+    const named = edges.relations(rep).filter(({ name }) => name !== 'src');
     if (named.length === 0) continue;
 
-    const isCut = isCutObs(line.obs);
-    const category = line.obs.category;
-    const replaced = hasVisibleReplacement(line.obs, can);
-    const lineTime = timeOfLine(line);
-    const dest: DestinationMeta = {
-      key: line.key,
-      place: line.place,
-      ...(line.session === undefined ? {} : { session: line.session }),
-      ...(line.obs.write_id === undefined ? {} : { write_id: line.obs.write_id }),
-      when: line.when,
-      isCut,
-      hasLine: true,
-    };
+    const candidates = destinationCandidatesFor(input, lines, rep.place);
+    if (candidates.length === 0) continue;
+    const primary = candidates[0] as Line;
+    const anyCut = candidates.some((c) => isCutObs(c.obs));
+    const categories = new Set(candidates.map((c) => c.obs.category));
+    const singleCategory = categories.size === 1 ? primary.obs.category : undefined;
+    const replaced = candidates.some((c) => hasVisibleReplacement(c.obs, can));
+    const lineTime = candidates.length === 1 ? timeOfLine(primary) : undefined;
+    const writeId = candidates.length === 1 ? primary.obs.write_id : undefined;
+
     const base = {
-      key: line.key,
-      place: line.place,
+      key: rep.key,
+      place: rep.place,
       ...(replaced ? { replaced: true } : {}),
-      ...(line.obs.write_id === undefined ? {} : { write_id: line.obs.write_id }),
+      ...(writeId === undefined ? {} : { write_id: writeId }),
       ...(lineTime === undefined ? {} : { t: lineTime }),
     };
 
     for (const edge of named) {
-      const outcome = evaluateCitationEdge(
-        dest,
+      const outcome = evaluateDestinationCandidates(
+        candidates,
         edge,
         served.has(noteKey(noteOf(edge.to))),
         window,
@@ -455,7 +531,9 @@ export function buildDownstreamBreakdown(
           unresolved,
           {
             ...base,
-            ...(!isCut && category.trim() !== '' ? { category } : {}),
+            ...(!anyCut && singleCategory !== undefined && singleCategory.trim() !== ''
+              ? { category: singleCategory }
+              : {}),
           },
           outcome.citation,
           outcome.reason,
@@ -463,22 +541,22 @@ export function buildDownstreamBreakdown(
         continue;
       }
 
-      if (isCut) {
+      if (anyCut) {
         addToBucket(
           unclassified,
           { ...base, unclassifiedReason: 'cut-destination' },
           outcome.citation,
         );
-      } else if (category.trim() === '') {
+      } else if (singleCategory === undefined || singleCategory.trim() === '') {
         addToBucket(
           unclassified,
           { ...base, unclassifiedReason: 'missing-category' },
           outcome.citation,
         );
-      } else if (category === 'decision') {
+      } else if (singleCategory === 'decision') {
         addToBucket(decisions, { ...base, category: 'decision' }, outcome.citation);
       } else {
-        addToBucket(nonDecisions, { ...base, category }, outcome.citation);
+        addToBucket(nonDecisions, { ...base, category: singleCategory }, outcome.citation);
       }
     }
   }

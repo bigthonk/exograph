@@ -11,6 +11,7 @@ export type {
   Confirmation,
   Counterfactual,
   CrossAgentRecord,
+  DestinationWriteRef,
   DownstreamBreakdown,
   DownstreamCitation,
   DownstreamGroup,

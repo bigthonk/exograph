@@ -725,4 +725,288 @@ describe('Inspect recall and citations in the write log', () => {
     expect(reuse).toHaveTextContent('Not known');
     expect(within(reuse).queryByRole('region', { name: 'Downstream breakdown' })).toBeNull();
   });
+
+  it('preserves earlier source history when a repeated observation is also a selected destination', async () => {
+    const user = userEvent.setup();
+    const baseWrite = answers.activity.writes[0];
+    const berthRead = answers.reads.find((r) => r.loc.note === 'berths.md');
+    const craneRead = answers.reads.find((r) => r.loc.note === 'crane.md');
+    if (!baseWrite || !berthRead || !craneRead) throw new Error('missing captured fixtures');
+    const berthLine = berthRead.lines[0];
+    const craneLine = craneRead.lines[0];
+    if (!berthLine || !craneLine) throw new Error('missing captured lines');
+
+    // S1 (scout) wrote A yesterday. S2 (relay) repeated A at 09:00 today.
+    // S1 (scout) wrote D at 10:00 today citing A. Both today's writes are selected.
+    // Full source history shows S1 wrote A first, so D is same-session (0 confirmed citations).
+    const api = server((route, args) => {
+      const { note, line_id } = args as { agent?: string; note?: string; line_id?: string };
+      if (route === 'activity' && (args as { since?: string }).since) {
+        return {
+          more: false,
+          writes: [
+            {
+              ...baseWrite,
+              author: berthLine.author,
+              note: 'crane.md',
+              write_id: 'ff83a7d384a9.2',
+              t: '2026-12-25T10:00:00Z',
+              lines: [
+                {
+                  line_id: craneLine.loc.line_id,
+                  category: 'decision',
+                  provenance: 'stated',
+                  text: '- [decision] Scout decision citing A #stated',
+                },
+              ],
+            },
+            {
+              ...baseWrite,
+              author: craneLine.author,
+              note: 'berths.md',
+              write_id: 'b6a299afd7b6.1',
+              t: '2026-12-25T09:00:00Z',
+              lines: [
+                {
+                  line_id: berthLine.loc.line_id,
+                  category: 'rule',
+                  provenance: 'stated',
+                  text: '- [rule] Repeated A by relay #stated',
+                },
+              ],
+            },
+          ],
+        };
+      }
+      if (route === 'activity') {
+        return {
+          more: false,
+          writes: [
+            {
+              vault: 'org',
+              note: 'berths.md',
+              author: berthLine.author,
+              write_id: 'ff83a7d384a9.1',
+              lines: [],
+              t: '2026-12-24T08:00:00Z',
+            },
+            {
+              vault: 'org',
+              note: 'berths.md',
+              author: craneLine.author,
+              write_id: 'b6a299afd7b6.1',
+              lines: [],
+              t: '2026-12-25T09:00:00Z',
+            },
+            {
+              vault: 'org',
+              note: 'crane.md',
+              author: berthLine.author,
+              write_id: 'ff83a7d384a9.2',
+              lines: [],
+              t: '2026-12-25T10:00:00Z',
+            },
+          ],
+        };
+      }
+      if (route === 'links') {
+        if (line_id === craneLine.loc.line_id) {
+          return {
+            more: false,
+            edges: [
+              {
+                from: craneLine.loc,
+                to: { vault: 'org', note: 'berths.md' },
+                kind: 'evidence',
+                depth: 1,
+              },
+              {
+                from: craneLine.loc,
+                to: berthLine.loc,
+                kind: 'relation',
+                name: 'mentions',
+                depth: 1,
+              },
+            ],
+          };
+        }
+        return { more: false, edges: [] };
+      }
+      if (route === 'read' && note === 'berths.md') {
+        return {
+          loc: { vault: 'org', note: 'berths.md' },
+          truncated: false,
+          lines: [
+            { ...berthLine, write_id: 'ff83a7d384a9.1', written: '2026-12-24' },
+            {
+              ...berthLine,
+              author: craneLine.author,
+              write_id: 'b6a299afd7b6.1',
+              written: '2026-12-25',
+            },
+          ],
+        };
+      }
+      if (route === 'read' && note === 'crane.md') {
+        return {
+          loc: { vault: 'org', note: 'crane.md' },
+          truncated: false,
+          lines: [{ ...craneLine, author: berthLine.author, write_id: 'ff83a7d384a9.2' }],
+        };
+      }
+      return undefined;
+    });
+
+    render(
+      signedIn(<ActivityPage />, {
+        api,
+        path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+    const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
+    expect(reuse).toHaveAttribute('data-state', 'complete');
+    expect(within(reuse).getByRole('region', { name: 'Downstream breakdown' })).toHaveTextContent(
+      'None in this window: 0 cross-session citations',
+    );
+  });
+
+  it('keeps scanning existing selected identities after hitting the 12-line cap so earlier writes are not missed', async () => {
+    const user = userEvent.setup();
+    const baseWrite = answers.activity.writes[0];
+    const berthRead = answers.reads.find((r) => r.loc.note === 'berths.md');
+    const craneRead = answers.reads.find((r) => r.loc.note === 'crane.md');
+    if (!baseWrite || !berthRead || !craneRead) throw new Error('missing captured fixtures');
+    const berthLine = berthRead.lines[0];
+    const craneLine = craneRead.lines[0];
+    if (!berthLine || !craneLine) throw new Error('missing captured lines');
+
+    // Newest 12 unique line IDs include D (written by relay at 10:00).
+    // An older write at 09:00 contains [13th line, D written by scout (source session)].
+    const extraIds = Array.from({ length: 11 }, (_, i) => String(i + 1).padStart(12, '0'));
+    const skippedId = '000000000099';
+    const dId = craneLine.loc.line_id;
+
+    const api = server((route, args) => {
+      const { note, line_id } = args as { note?: string; line_id?: string };
+      if (route === 'activity' && (args as { since?: string }).since) {
+        return {
+          more: false,
+          writes: [
+            {
+              ...baseWrite,
+              note: 'crane.md',
+              write_id: 'b6a299afd7b6.1',
+              t: '2026-12-25T10:00:00Z',
+              lines: [
+                { line_id: dId, category: 'decision', provenance: 'stated', text: 'D by relay' },
+                ...extraIds.map((id) => ({
+                  line_id: id,
+                  category: 'fact',
+                  provenance: 'stated',
+                  text: id,
+                })),
+              ],
+            },
+            {
+              ...baseWrite,
+              author: berthLine.author,
+              note: 'crane.md',
+              write_id: 'ff83a7d384a9.2',
+              t: '2026-12-25T09:00:00Z',
+              lines: [
+                { line_id: skippedId, category: 'fact', provenance: 'stated', text: 'skipped' },
+                { line_id: dId, category: 'decision', provenance: 'stated', text: 'D by scout' },
+              ],
+            },
+          ],
+        };
+      }
+      if (route === 'activity') {
+        return {
+          more: false,
+          writes: [
+            {
+              vault: 'org',
+              note: 'berths.md',
+              author: berthLine.author,
+              write_id: 'ff83a7d384a9.1',
+              lines: [],
+              t: '2026-12-25T08:00:00Z',
+            },
+            {
+              vault: 'org',
+              note: 'crane.md',
+              author: berthLine.author,
+              write_id: 'ff83a7d384a9.2',
+              lines: [],
+              t: '2026-12-25T09:00:00Z',
+            },
+            {
+              vault: 'org',
+              note: 'crane.md',
+              author: craneLine.author,
+              write_id: 'b6a299afd7b6.1',
+              lines: [],
+              t: '2026-12-25T10:00:00Z',
+            },
+          ],
+        };
+      }
+      if (route === 'links') {
+        if (line_id === dId) {
+          return {
+            more: false,
+            edges: [
+              {
+                from: craneLine.loc,
+                to: { vault: 'org', note: 'berths.md' },
+                kind: 'evidence',
+                depth: 1,
+              },
+              {
+                from: craneLine.loc,
+                to: berthLine.loc,
+                kind: 'relation',
+                name: 'mentions',
+                depth: 1,
+              },
+            ],
+          };
+        }
+        return { more: false, edges: [] };
+      }
+      if (route === 'read' && note === 'crane.md') {
+        return {
+          loc: { vault: 'org', note: 'crane.md' },
+          truncated: false,
+          lines: [
+            { ...craneLine, author: berthLine.author, write_id: 'ff83a7d384a9.2' },
+            { ...craneLine, write_id: 'b6a299afd7b6.1' },
+            ...extraIds.map((id) => ({
+              ...craneLine,
+              loc: { vault: 'org', note: 'crane.md', line_id: id },
+              category: 'fact',
+              write_id: 'b6a299afd7b6.1',
+            })),
+          ],
+        };
+      }
+      return undefined;
+    });
+
+    render(
+      signedIn(<ActivityPage />, {
+        api,
+        path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+    const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
+    expect(reuse).toHaveAttribute('data-state', 'partial');
+    expect(within(reuse).getByRole('region', { name: 'Downstream breakdown' })).toHaveTextContent(
+      'None found so far',
+    );
+    expect(api.calls.filter((c) => c.tool === 'links')).toHaveLength(12);
+  });
 });

@@ -104,6 +104,11 @@ export interface Counterfactual {
   perReuse: { low: number; high: number };
 }
 
+/** One verified destination `(vault, note, line_id, write_id)` selected by a snapshot. */
+export interface DestinationWriteRef extends Required<PlaceRef> {
+  write_id: string;
+}
+
 export interface ValueInput {
   /** After `since`, up to and including `until`: RFC 3339 times. */
   window: { since: string; until: string };
@@ -119,6 +124,8 @@ export interface ValueInput {
   lines: Snapshot<ObsLine> | Unread;
   /** Relation, anchor and evidence edges out of those lines: `links`. */
   links: Snapshot<Link> | Unread;
+  /** Optional: verified destination writes selected by the write-log snapshot, kept separate from full source history. */
+  destinationWrites?: readonly DestinationWriteRef[];
   /** What each cited note cites in turn. */
   origins: Snapshot<SourceTrace> | Unread;
   /** Relations between notes now: GET /api/graph. */
@@ -180,6 +187,7 @@ export type Miss =
   | 'no-write'
   | 'only-read'
   | 'time-unknown'
+  | 'session-unknown'
   | 'line-missing'
   | 'not-served'
   | 'not-in-baseline';

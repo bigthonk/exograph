@@ -152,6 +152,8 @@ export const MISSES: Record<Miss, string> = {
   'no-write': 'No write on record shows that its writer had been served the other note.',
   'only-read': 'Served to the other agent. No line of theirs uses it.',
   'time-unknown': 'The records do not say precisely enough when it was written.',
+  'session-unknown':
+    'The session identity of a line is missing, so cross-session reuse cannot be verified.',
   'line-missing': 'One of its lines was not read.',
   'not-served': 'A line names it, but no record shows that the writer was served it.',
   'not-in-baseline': 'Its vault was not read when the window began, so it may be older.',

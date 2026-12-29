@@ -238,7 +238,9 @@ describe('the value view', () => {
     const reused = card('Reused across sessions');
     const summary = within(reused).getByRole('region', { name: 'Downstream breakdown' });
     expect(summary).toHaveTextContent('Cross-session citations1');
-    expect(summary).toHaveTextContent('Not settled by the records: 1 destination');
+    expect(summary).toHaveTextContent(
+      'Not settled by the records: 1 citation across 1 destination (unresolved citations are excluded from confirmed counts).',
+    );
     await user.click(within(reused).getByRole('button', { name: /Show downstream breakdown/ }));
     const decisionLink = within(reused).getByRole('link', {
       name: /^Replaced line breaks with commas,/,

@@ -77,6 +77,7 @@ function BreakdownSummary({
   state: 'complete' | 'partial';
 }) {
   const headingId = useId();
+  const unresolvedCitations = breakdown.unresolved.reduce((sum, g) => sum + g.citations.length, 0);
   return (
     <section
       aria-labelledby={headingId}
@@ -134,9 +135,10 @@ function BreakdownSummary({
       )}
       {breakdown.unresolved.length > 0 ? (
         <p className="mt-2 text-xs text-fg-muted">
-          Not settled by the records: {breakdown.unresolved.length}{' '}
-          {breakdown.unresolved.length === 1 ? 'destination' : 'destinations'} (excluded from
-          confirmed counts).
+          Not settled by the records: {citationCountText(unresolvedCitations)} across{' '}
+          {breakdown.unresolved.length}{' '}
+          {breakdown.unresolved.length === 1 ? 'destination' : 'destinations'} (unresolved citations
+          are excluded from confirmed counts).
         </p>
       ) : null}
       <p className="mt-2 text-xs text-fg-muted">
