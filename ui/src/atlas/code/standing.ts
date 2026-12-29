@@ -4,8 +4,13 @@
 // Inspector's (`standing`), so both views say the same of one line. Nothing here says
 // that code does what a line asks: a link and its drift compare bytes, not behaviour.
 
+import type { ApiClient, ApiError } from '../../api/client';
 import type { NoteLoc, ObsLine, ReadArgs, ReadResult } from '../../api/generated';
-import { currentDay, rawLine, standing, type DriftState, type Standing } from '../../provenance';
+import { currentDay, rawLine, standing, type Standing } from '../../provenance';
+import { lineKey, type Compared } from './anchors';
+
+/** Lines that replace one line, read with it. */
+export const REPLACEMENTS = 3;
 
 /**
  * The `read` that gives one note line with its record. Null when the place cannot be
@@ -43,11 +48,66 @@ export function readInPart(read: ReadResult): boolean {
   return read.truncated || read.cut === true;
 }
 
+// ---- what was read for one row ----
+
+/** One `read`, answered or failed. */
+export type Answer =
+  { data: ReadResult; error?: undefined } | { data?: undefined; error: ApiError };
+
+/** What was read for one linked line: its note, then the first lines that replace it. */
+export interface RowReading {
+  line: Answer;
+  /** `answer` is null for a place that cannot be asked for (`lineRead`). */
+  by: Array<{ loc: NoteLoc; answer: Answer | null }>;
+}
+
+/**
+ * Reads the line at `loc`, then the first `REPLACEMENTS` lines its record says replace it,
+ * each as the caller. Never rejects: a failed read is an answer of its own, so that one
+ * line that cannot be read hides nothing but itself.
+ */
+export async function readRow(
+  api: Pick<ApiClient, 'call'>,
+  loc: NoteLoc,
+  signal?: AbortSignal,
+): Promise<RowReading> {
+  const ask = (args: ReadArgs): Promise<Answer> =>
+    api.call('read', args, signal ? { signal } : undefined).then(
+      (data) => ({ data }),
+      (error: unknown) => ({ error: error as ApiError }),
+    );
+  const args = lineRead(loc);
+  if (args === null) throw new Error('a line that cannot be asked for');
+  const line = await ask(args);
+  const found = line.data ? lineIn(line.data, loc) : undefined;
+  const first = (found?.line.superseded_by ?? []).slice(0, REPLACEMENTS);
+  const by = await Promise.all(
+    first.map(async (to) => {
+      const read = lineRead(to);
+      return { loc: to, answer: read === null ? null : await ask(read) };
+    }),
+  );
+  return { line, by };
+}
+
+/** Every failure in a reading, the line's first. */
+export function failuresOf(reading: RowReading): ApiError[] {
+  return [reading.line, ...reading.by.map((b) => b.answer)].flatMap((a) =>
+    a?.error ? [a.error] : [],
+  );
+}
+
+// ---- what a record says ----
+
 /** What a note's record says of one line on the reader's day. */
 export interface LineStanding {
-  state: Standing['state'];
-  /** The sentence the Inspector says of the line on the same day. */
-  text: string;
+  /**
+   * As the Inspector's `standing`. `unknown` when the byte cap shortened the record and
+   * what is left of it shows no replacement that has started: one may be missing.
+   */
+  state: Standing['state'] | 'unknown';
+  /** The sentence the Inspector says of the line on the same day; null when unknown. */
+  text: string | null;
   /** Whether a newer line has taken its place by that day. */
   replaced: boolean;
   /** The lines that replace it, those dated later too, as far as the server listed them. */
@@ -56,48 +116,127 @@ export interface LineStanding {
   shortened: boolean;
 }
 
+/**
+ * `startOf` gives the day a replacing line starts, where its own record was read. Without
+ * it, the end of `line` tells, unless that end is its own (`standing`).
+ */
 export function standingOf(
   line: ObsLine,
   raw: string | undefined,
   read: ReadResult,
+  startOf: (loc: NoteLoc) => string | undefined = () => undefined,
   now = new Date(),
 ): LineStanding {
   const lines = read.lines ?? [];
-  // A line that replaces it in the same span says itself when it starts.
-  const startOf = (loc: NoteLoc) => lineIn(read, loc)?.line.valid?.from;
   const day = currentDay(
     lines.map((l) => l.written),
     now,
   );
-  const { state, text } = standing(line, day, { raw, startOf });
+  // A line that replaces it in the same span says itself when it starts.
+  const start = (loc: NoteLoc) => startOf(loc) ?? lineIn(read, loc)?.line.valid?.from;
+  const { state, text } = standing(line, day, { raw, startOf: start });
   const by = [...(line.superseded_by ?? [])];
-  return {
-    state,
-    text,
-    replaced: state === 'replaced',
-    by,
-    shortened: line.cut === true,
-  };
+  const shortened = line.cut === true;
+  if (shortened && state !== 'replaced') {
+    return { state: 'unknown', text: null, replaced: false, by, shortened };
+  }
+  return { state, text, replaced: state === 'replaced', by, shortened };
 }
+
+/** A line that replaces the row's line, as far as it could be read. */
+export type ReplacementView =
+  /** Its place was shortened, so it was not asked for. */
+  | { kind: 'unasked' }
+  | { kind: 'failed'; error: ApiError }
+  /** Not in the answer: `inPart` when the answer left a part of the note out. */
+  | { kind: 'absent'; inPart: boolean }
+  | { kind: 'line'; loc: NoteLoc; raw: string | undefined; standing: LineStanding };
+
+/** What a row says of its line. */
+export type RowView =
+  | { kind: 'failed'; error: ApiError }
+  | { kind: 'absent'; inPart: boolean }
+  | {
+      kind: 'line';
+      standing: LineStanding;
+      /** The first replacements, in the server's order. */
+      by: ReplacementView[];
+      /** How many more replace it than were read. */
+      more: number;
+    };
+
+/**
+ * What a reading shows of the line at `loc`. The day a replacement starts is taken from
+ * its own record where that was read, so a line is not called replaced before the line
+ * that replaces it has started.
+ */
+export function rowView(reading: RowReading, loc: NoteLoc, now = new Date()): RowView {
+  if (reading.line.error) return { kind: 'failed', error: reading.line.error };
+  const read = reading.line.data;
+  const found = lineIn(read, loc);
+  if (!found) return { kind: 'absent', inPart: readInPart(read) };
+  const lineOf = (to: NoteLoc) => {
+    const answer = reading.by.find((b) => lineKey(b.loc) === lineKey(to))?.answer;
+    return answer?.data ? lineIn(answer.data, to) : undefined;
+  };
+  const view = standingOf(found.line, found.raw, read, (to) => lineOf(to)?.line.valid?.from, now);
+  const by = reading.by.map(({ loc: to, answer }): ReplacementView => {
+    if (answer === null) return { kind: 'unasked' };
+    if (answer.error) return { kind: 'failed', error: answer.error };
+    const line = lineIn(answer.data, to);
+    if (!line) return { kind: 'absent', inPart: readInPart(answer.data) };
+    return {
+      kind: 'line',
+      loc: to,
+      raw: line.raw,
+      standing: standingOf(line.line, line.raw, answer.data, undefined, now),
+    };
+  });
+  return { kind: 'line', standing: view, by, more: Math.max(0, view.by.length - by.length) };
+}
+
+// ---- what the comparison of the code allows one to say ----
+
+const AS_IT_WAS = {
+  symbol: 'The symbol is as it was',
+  lines: 'The cited lines are as they were',
+  blob: 'The file is as it was',
+};
+const CHANGED = {
+  symbol: 'The symbol has changed',
+  lines: 'The cited lines have changed',
+  blob: 'The file has changed',
+};
 
 /**
  * What the comparison of the cited code with the newest indexed version allows one to
- * say, and what it does not. `drift` is that of the anchor into the repository shown,
- * undefined when `links` did not give the anchor. Null when the chip says it all: the
- * bytes are the same and the line stands.
+ * say, and what it does not. It names what was compared (`basis`): for a symbol the server
+ * could not parse, and for an anchor to a whole file, that is the file, not the symbol.
+ * Null when the chip says it all: the bytes are the same and the line is not replaced.
  */
-export function codeText(drift: DriftState | undefined, replaced: boolean): string | null {
-  switch (drift) {
-    case undefined:
-      return 'How this code compares with what the line cited was not listed.';
+export function codeText(compared: Compared, replaced: boolean): string | null {
+  if (compared === undefined) {
+    return 'How this code compares with what the line cited is not known here.';
+  }
+  if (compared === 'mixed') {
+    return 'This line cites this file more than once, and the comparisons differ. Open the line to see each.';
+  }
+  const what = compared.basis === 'lines' ? 'them' : 'it';
+  const cited = `${replaced ? 'the replaced line' : 'this line'} cited ${what}`;
+  switch (compared.drift) {
     case 'none':
       return replaced
-        ? 'The code is as it was when the replaced line cited it. Nothing here shows that it follows the replacement.'
+        ? `${AS_IT_WAS[compared.basis]} when ${cited}. Nothing here shows that the code follows the replacement.`
         : null;
-    case 'changed':
-      return replaced
-        ? 'The code has changed since the replaced line cited it. Whether it follows the replacement is not shown here.'
-        : 'The code has changed since this line cited it. Whether it still does what the line says is not shown here.';
+    case 'changed': {
+      const whole =
+        compared.basis === 'blob'
+          ? ' Only the whole file was compared, so this symbol may be as it was.'
+          : '';
+      return `${CHANGED[compared.basis]} since ${cited}.${whole} Whether the code does what ${
+        replaced ? 'the replacement' : 'the line'
+      } says is not shown here.`;
+    }
     case 'gone':
       return 'The code this line cited is no longer in the newest version the server has indexed.';
     case 'unresolved':

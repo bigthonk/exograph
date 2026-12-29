@@ -3,11 +3,11 @@
 // notes lack is said here and never stands in the way of the code. Of a symbol, each
 // linked line also says whether a newer line has replaced it (README.md).
 
-import { useCallback, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { ApiClient } from '../../api/client';
-import type { CodeLoc, Drift, Link, NoteLoc, SymbolEdge, SymbolInfo } from '../../api/generated';
+import type { CodeLoc, Link, NoteLoc, SymbolEdge, SymbolInfo } from '../../api/generated';
 import { useToolQuery, type ToolQuery } from '../../api/hooks';
 import { useApi } from '../../app/session-context';
 import { usePagedList, type FetchPage } from '../../components/usePagedList';
@@ -33,22 +33,22 @@ import {
   lineKey,
   linesOfSymbol,
   openAnchors,
+  type Compared,
   type LinkedLine,
 } from './anchors';
 import { CodeText } from './CodeText';
 import { placeOfLoc, type CodePlace } from './place';
 import { RepositoryId } from './RepositoryId';
 import { Restarted } from './Restarted';
-import { codeText, lineIn, lineRead, readInPart, standingOf } from './standing';
+import { codeText, lineRead, rowView, type ReplacementView } from './standing';
+import { useRowReading } from './useRowReading';
 
 /** Lines of text the panel shows; the code reader has the rest. */
 const TEXT_LINES = 120;
 const REFERENCES = 30;
 const NOTES = 8;
-/** Linked lines whose note is read at once, one call each; the others wait to be asked. */
+/** Linked lines whose note is read at once; the others wait to be asked. */
 const CHECKED = NOTES;
-/** Lines that replace one line, read at once. */
-const REPLACEMENTS = 3;
 
 const LINK_TEXT =
   'rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover break-words';
@@ -92,93 +92,67 @@ function RowButton({ onClick, children }: { onClick: () => void; children: React
   );
 }
 
-/**
- * For a block whose button goes away when it is pressed: the focus moves to the block, and
- * from then on what the block comes to say is read out. Before anyone asked, it is not:
- * eight rows that load together would all speak at once.
- */
-function useAnswerInPlace<T extends HTMLElement>() {
-  const box = useRef<T>(null);
-  const [asked, setAsked] = useState(false);
-  const stay = useCallback(() => {
-    setAsked(true);
-    box.current?.focus();
-  }, []);
-  return [box, asked ? ('polite' as const) : undefined, stay] as const;
-}
+const RECORDED = 'A line that replaces it is recorded, but';
 
 /**
  * A line that replaces a linked one. It is named and linked only once it was read as the
  * caller: of one that cannot be read, nothing is shown but that it is recorded.
  */
-function Replacement({ loc }: { loc: NoteLoc }) {
-  const args = lineRead(loc);
-  const read = useToolQuery('read', args);
-  useMemoryRefresh(read.refresh);
-  const found = read.data ? lineIn(read.data, loc) : undefined;
-  const record = found && read.data ? standingOf(found.line, found.raw, read.data) : undefined;
-  const [box, live, stay] = useAnswerInPlace<HTMLLIElement>();
-  const again = () => {
-    read.reload();
-    stay();
-  };
+function Replacement({ view, onAgain }: { view: ReplacementView; onAgain: () => void }) {
+  if (view.kind === 'unasked') {
+    return <li>{RECORDED} the server shortened where it is, so it cannot be read from here.</li>;
+  }
+  if (view.kind === 'failed') {
+    return view.error.code === 'not_found' ? (
+      <li className="flex flex-col gap-1">
+        <span>
+          {RECORDED} it cannot be read here now. It may have moved, or it may be outside what you
+          can read.
+        </span>
+        <RowButton onClick={onAgain}>Try again</RowButton>
+      </li>
+    ) : (
+      <li className="flex flex-col gap-1">
+        <span>{RECORDED} reading it failed.</span>
+        <ServerError error={view.error} onRetry={onAgain} />
+      </li>
+    );
+  }
+  if (view.kind === 'absent') {
+    return (
+      <li>
+        {RECORDED} it is not{' '}
+        {view.inPart ? 'in the part of its note that was read' : 'where the index placed it'}.
+      </li>
+    );
+  }
+  const { loc, raw, standing } = view;
   return (
-    <li ref={box} tabIndex={-1} aria-live={live} className="flex flex-col gap-1">
-      {args === null ? (
-        <span>
-          A line that replaces it is recorded, but the server shortened where it is, so it cannot be
-          read from here.
+    <li className="flex flex-col gap-1">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <RouterLink
+          to={inspectHref({ vault: loc.vault, note: loc.note, line: loc.line_id })}
+          className={LINK_TEXT}
+        >
+          {noteName(loc.note)}
+          {/* The line it replaces is often in the same note, under the same name. */}
+          <span className="sr-only">: the line that replaces it</span>
+        </RouterLink>
+        <span>{loc.vault}</span>
+        {standing.replaced ? <SupersededMark /> : null}
+      </span>
+      {raw === undefined ? null : (
+        <span className="line-clamp-3 text-md text-fg">
+          <LineText text={wording(raw)} />
         </span>
-      ) : read.error?.code === 'not_found' ? (
-        <>
-          <span>
-            A line that replaces it is recorded, but it cannot be read here now. It may have moved,
-            or it may be outside what you can read.
-          </span>
-          <RowButton onClick={again}>Try again</RowButton>
-        </>
-      ) : read.error ? (
-        <>
-          <span>A line that replaces it is recorded, but reading it failed.</span>
-          <ServerError error={read.error} onRetry={again} />
-        </>
-      ) : !read.data ? (
-        <span>Reading the line that replaces it…</span>
-      ) : !found || !record ? (
-        <span>
-          A line that replaces it is recorded, but it is not{' '}
-          {readInPart(read.data)
-            ? 'in the part of its note that was read'
-            : 'where the index placed it'}
-          .
-        </span>
-      ) : (
-        <>
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <RouterLink
-              to={inspectHref({ vault: loc.vault, note: loc.note, line: loc.line_id })}
-              className={LINK_TEXT}
-            >
-              {noteName(loc.note)}
-              {/* The line it replaces is often in the same note, under the same name. */}
-              <span className="sr-only">: the line that replaces it</span>
-            </RouterLink>
-            <span>{loc.vault}</span>
-            {record.replaced ? <SupersededMark /> : null}
-          </span>
-          {found.raw === undefined ? null : (
-            <span className="line-clamp-3 text-md text-fg">
-              <LineText text={wording(found.raw)} />
-            </span>
-          )}
-          <span>
-            {record.text}
-            {record.by.length > 0
-              ? ' A newer line replaces this one too: open it to follow the chain.'
-              : null}
-          </span>
-        </>
       )}
+      <span>
+        {standing.text ??
+          'The server shortened this line’s record, so whether it was replaced too is not known.'}
+        {standing.by.length > 0
+          ? ' A newer line replaces this one too: open it to follow the chain.'
+          : null}
+      </span>
     </li>
   );
 }
@@ -189,36 +163,45 @@ function Replacement({ loc }: { loc: NoteLoc }) {
  */
 function Standing({
   loc,
-  drift,
+  compared,
   check,
 }: {
   loc: NoteLoc;
-  /** The drift of the anchor into the repository shown, when `links` gave that anchor. */
-  drift: Drift['drift'] | undefined;
+  /** How the code compares, by the line's anchors into the repository shown. */
+  compared: Compared;
   check: Check;
 }) {
-  const [wanted, setWanted] = useState(check === 'now');
-  const args = lineRead(loc);
-  const read = useToolQuery('read', wanted ? args : null);
-  useMemoryRefresh(read.refresh);
-  const found = read.data ? lineIn(read.data, loc) : undefined;
-  const record = found && read.data ? standingOf(found.line, found.raw, read.data) : undefined;
-  const code = codeText(drift, record?.replaced ?? false);
+  const [asked, setAsked] = useState(false);
+  // By the row's place now: a row that moves up into the first ones is read.
+  const wanted = check === 'now' || asked;
+  const row = useRowReading(loc, wanted);
+  useMemoryRefresh(row.refresh);
+  const view = row.reading ? rowView(row.reading, loc) : undefined;
+  const standing = view?.kind === 'line' ? view.standing : undefined;
+  const code = codeText(compared, standing?.replaced ?? false);
   const label = useId();
-  const [box, live, stay] = useAnswerInPlace<HTMLDivElement>();
+  // A button here goes away when it is pressed: the focus moves to the block, and from
+  // then on what the block comes to say is read out. Before anyone asked, it is not: eight
+  // rows that load together would all speak at once.
+  const box = useRef<HTMLDivElement>(null);
+  const [spoken, setSpoken] = useState(false);
+  const stay = () => {
+    setSpoken(true);
+    box.current?.focus();
+  };
   const again = () => {
-    read.reload();
+    row.reload();
     stay();
   };
   return (
     <div
       ref={box}
       tabIndex={-1}
-      aria-live={live}
+      aria-live={spoken ? 'polite' : undefined}
       className="flex flex-col gap-1 text-sm text-fg-muted"
-      data-standing={record?.state}
+      data-standing={standing?.state}
     >
-      {args === null ? (
+      {lineRead(loc) === null ? (
         <span>
           The server did not say in full where this line is, so its note was not read. {UNKNOWN}
         </span>
@@ -227,32 +210,34 @@ function Standing({
           <span>Not checked for a replacement yet.</span>
           <RowButton
             onClick={() => {
-              setWanted(true);
+              setAsked(true);
               stay();
             }}
           >
             Check this line
           </RowButton>
         </>
-      ) : read.error?.code === 'not_found' ? (
-        <>
-          <span>
-            Its note cannot be read here now: it may have moved, or it may be outside what you can
-            read. {UNKNOWN}
-          </span>
-          <RowButton onClick={again}>Try again</RowButton>
-        </>
-      ) : read.error ? (
-        <>
-          <span>Its note could not be read. {UNKNOWN}</span>
-          <ServerError error={read.error} onRetry={again} />
-        </>
-      ) : !read.data ? (
+      ) : view === undefined ? (
         <span>Checking for a replacement…</span>
-      ) : !record ? (
+      ) : view.kind === 'failed' ? (
+        view.error.code === 'not_found' ? (
+          <>
+            <span>
+              Its note cannot be read here now: it may have moved, or it may be outside what you can
+              read. {UNKNOWN}
+            </span>
+            <RowButton onClick={again}>Try again</RowButton>
+          </>
+        ) : (
+          <>
+            <span>Its note could not be read. {UNKNOWN}</span>
+            <ServerError error={view.error} onRetry={again} />
+          </>
+        )
+      ) : view.kind === 'absent' ? (
         <span>
           The line is not{' '}
-          {readInPart(read.data)
+          {view.inPart
             ? 'in the part of its note that was read'
             : 'where the index placed it in its note'}
           . {UNKNOWN}
@@ -260,38 +245,36 @@ function Standing({
       ) : (
         <>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {record.replaced ? <SupersededMark /> : null}
-            <span>{record.text}</span>
+            {view.standing.replaced ? <SupersededMark /> : null}
+            <span>
+              {view.standing.text ??
+                `The server shortened this line’s record, so a line that replaces it may be missing here. ${UNKNOWN}`}
+            </span>
           </span>
-          {record.by.length > 0 ? (
+          {view.standing.by.length > 0 ? (
             <div className="flex flex-col gap-1 border-l-2 border-line pl-3">
               <span id={label} className="text-xs text-fg-subtle uppercase">
                 Replacement
               </span>
               <ul role="list" aria-labelledby={label} className="flex flex-col gap-2">
-                {record.by.slice(0, REPLACEMENTS).map((by) => (
-                  <Replacement key={lineKey(by)} loc={by} />
+                {view.by.map((by, i) => (
+                  <Replacement key={i} view={by} onAgain={again} />
                 ))}
               </ul>
-              {record.by.length > REPLACEMENTS ? (
+              {view.more > 0 ? (
                 <span>
-                  And {String(record.by.length - REPLACEMENTS)} more: the Inspector lists every line
-                  that replaces it.
+                  And {String(view.more)} more: the Inspector lists every line that replaces it.
                 </span>
               ) : null}
-              {record.shortened ? (
+              {view.standing.shortened && view.standing.text !== null ? (
                 <span>
                   The server shortened this line’s record, so others that replace it may be missing
                   here.
                 </span>
               ) : null}
             </div>
-          ) : (
-            <span>
-              {record.shortened
-                ? 'The server shortened this line’s record, so a line that replaces it may be missing here.'
-                : 'No newer line replaces it, among the notes you can read.'}
-            </span>
+          ) : view.standing.text === null ? null : (
+            <span>No newer line replaces it, among the notes you can read.</span>
           )}
         </>
       )}
@@ -303,10 +286,13 @@ function Standing({
 function NoteLine({
   loc,
   link,
+  compared,
   check,
 }: {
   loc: NoteLoc;
   link: Link | null;
+  /** How the code compares, by the anchors that bring the line here. */
+  compared: Compared;
   /** Given for a line linked to a symbol: whether it still stands is said under it. */
   check?: Check | undefined;
 }) {
@@ -321,14 +307,14 @@ function NoteLine({
         </RouterLink>
         <span className="text-sm text-fg-muted">{loc.vault}</span>
         {link?.by ? <AuthorChip author={link.by} /> : null}
-        {link?.drift ? <DriftChip drift={link.drift.drift} /> : null}
+        {typeof compared === 'object' ? <DriftChip drift={compared.drift} /> : null}
       </span>
       {link?.text ? (
         <span className="line-clamp-3">
           <LineText text={wording(link.text)} />
         </span>
       ) : null}
-      {check === undefined ? null : <Standing loc={loc} drift={link?.drift?.drift} check={check} />}
+      {check === undefined ? null : <Standing loc={loc} compared={compared} check={check} />}
     </li>
   );
 }
@@ -345,11 +331,12 @@ function NoteLines({ lines, standing }: { lines: readonly LinkedLine[]; standing
         </p>
       ) : null}
       <ul role="list" className="flex flex-col divide-y divide-line">
-        {shown.map(({ loc, anchor }, i) => (
+        {shown.map(({ loc, anchor, compared }, i) => (
           <NoteLine
             key={lineKey(loc)}
             loc={loc}
             link={anchor?.link ?? null}
+            compared={compared}
             check={standing ? (i < CHECKED ? 'now' : 'on request') : undefined}
           />
         ))}
@@ -429,7 +416,7 @@ function ReadBefore({ place, symbol }: { place: CodePlace; symbol: CodeLoc | nul
   useMemoryRefresh(evidence.refresh);
   const [read, earlier] = useMemo(() => {
     let other = false;
-    const seen = new Map<string, LinkedLine & { anchor: null; link: Link }>();
+    const seen = new Map<string, { loc: NoteLoc; link: Link }>();
     for (const link of evidence.data?.edges ?? []) {
       if (!('note' in link.from) || !('path' in link.to)) continue;
       // Of a symbol: only what was served of its own lines, which can be told while the
@@ -442,7 +429,7 @@ function ReadBefore({ place, symbol }: { place: CodePlace; symbol: CodeLoc | nul
         }
         if (at[1] < symbol.lines[0] || at[0] > symbol.lines[1]) continue;
       }
-      seen.set(lineKey(link.from), { loc: link.from, anchor: null, link });
+      seen.set(lineKey(link.from), { loc: link.from, link });
     }
     return [[...seen.values()], other] as const;
   }, [evidence.data, symbol]);
@@ -469,7 +456,7 @@ function ReadBefore({ place, symbol }: { place: CodePlace; symbol: CodeLoc | nul
       ) : null}
       <ul role="list" className="flex flex-col divide-y divide-line empty:hidden">
         {read.slice(0, NOTES).map(({ loc, link }) => (
-          <NoteLine key={lineKey(loc)} loc={loc} link={link} />
+          <NoteLine key={lineKey(loc)} loc={loc} link={link} compared={link.drift} />
         ))}
       </ul>
       {read.length > NOTES || (read.length > 0 && evidence.data?.more) ? (
@@ -665,7 +652,9 @@ function useAnchoredLines(links: Links): LinkedLine[] {
     const lines = new Map<string, LinkedLine>();
     for (const anchor of anchorsOf(edges)) {
       const key = lineKey(anchor.from);
-      if (!lines.has(key)) lines.set(key, { loc: anchor.from, anchor });
+      if (!lines.has(key)) {
+        lines.set(key, { loc: anchor.from, anchor, compared: anchor.link.drift });
+      }
     }
     return [...lines.values()];
   }, [edges]);

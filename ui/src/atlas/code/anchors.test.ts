@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { anchorsOf, linesOfSymbol, notesOfSymbol, notesUnder, openAnchors } from './anchors';
+import {
+  anchorsOf,
+  comparedBy,
+  linesOfSymbol,
+  notesOfSymbol,
+  notesUnder,
+  openAnchors,
+} from './anchors';
 import { anchor, HEAD, REPO } from './test-server';
 
 const loc = (symbol: string, lines: [number, number], path = 'src/a.rs') => ({
@@ -70,5 +77,58 @@ describe('the notes of a symbol', () => {
     const lines = linesOfSymbol(anchorsOf(edges), run, [whole.from]);
     expect(lines.map((l) => l.anchor?.link ?? null)).toEqual([here, null]);
     expect(notesOfSymbol(anchorsOf(edges), run)).toBe(1);
+  });
+
+  it('take the comparison from the anchors that can be why they are there, in any order', () => {
+    // The server says the line cites lines of `run`: by its range that moved, and not by
+    // the one that has not moved and is outside it.
+    const moved = drifted(anchor('n.md', 'src/a.rs', [12, 13]));
+    const outside = anchor('n.md', 'src/a.rs', [50, 55]);
+    const whole = anchor('n.md', 'src/a.rs');
+    if (!('note' in moved.from)) throw new Error('a note line');
+    const cited = moved.from;
+    const of = (...edges: ReturnType<typeof anchor>[]) =>
+      linesOfSymbol(anchorsOf(edges), run, [cited]);
+    for (const edges of [
+      [moved, outside],
+      [outside, moved],
+    ]) {
+      const lines = of(...edges);
+      expect(lines.map((l) => [l.loc, l.anchor?.link, l.compared])).toEqual([
+        [cited, moved, moved.drift],
+      ]);
+    }
+    // Two that may be it, with two results: no single comparison is shown.
+    expect(of(moved, whole).map((l) => l.compared)).toEqual(['mixed']);
+    expect(of(whole, moved).map((l) => l.compared)).toEqual(['mixed']);
+    // Only the one outside: nothing tells how the cited lines compare.
+    expect(of(outside)).toEqual([{ loc: cited, anchor: null, compared: undefined }]);
+    expect(of()).toEqual([{ loc: cited, anchor: null, compared: undefined }]);
+  });
+
+  it('are one row with no single comparison when they cite it twice with two results', () => {
+    const then = anchor('n.md', 'src/a.rs', 'run');
+    const since = drifted(anchor('n.md', 'src/a.rs', 'run'));
+    for (const edges of [
+      [then, since],
+      [since, then],
+    ]) {
+      const lines = linesOfSymbol(anchorsOf(edges), run, []);
+      expect(lines.map((l) => l.compared)).toEqual(['mixed']);
+    }
+    const again = anchor('n.md', 'src/a.rs', 'run');
+    expect(linesOfSymbol(anchorsOf([then, again]), run, []).map((l) => l.compared)).toEqual([
+      then.drift,
+    ]);
+    // What was compared counts too: the symbol in one, the whole file in the other.
+    const blob = anchor('n.md', 'src/a.rs', 'run');
+    if (blob.drift) blob.drift.basis = 'blob';
+    expect(comparedBy(anchorsOf([then, blob]))).toBe('mixed');
+    expect(comparedBy([])).toBeUndefined();
+    // An anchor the server compared nothing for, beside one it did.
+    const bare = { ...anchor('n.md', 'src/a.rs', 'run') };
+    delete bare.drift;
+    expect(comparedBy(anchorsOf([bare]))).toBeUndefined();
+    expect(comparedBy(anchorsOf([bare, then]))).toBe('mixed');
   });
 });

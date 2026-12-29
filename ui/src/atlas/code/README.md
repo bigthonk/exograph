@@ -26,27 +26,37 @@ Under the words of each line the panel says two things, and keeps them apart.
 
 A link shows that a line refers to the code. No sentence in the panel says that the code
 does what a line asks, did so once, or stopped doing so: nothing the server answers can
-show that. A commit that is reverted leaves the code as an older line cited it, and the
-panel then says `anchor unchanged` beside a rule that was never put in place.
+show that. `anchor unchanged` says only that the bytes are those of the commit the line
+pinned. When a change was made and then reverted, the bytes can again be those of a line
+written before the change, and the panel shows `anchor unchanged` beside a rule the code
+may never have followed.
 
 ## What a row can say
 
 - **Replaced.** The `superseded` mark, the day (`Replaced on 2026-03-10.`), and the lines
   that replace it under **Replacement**, each with its note, vault, words and its own dates.
   When a replacement was replaced too, its row says so: open it to follow the chain.
-- **Replaced later.** A replacement dated after today is listed, and the line is not
-  marked: it holds until then.
+- **Replaced later.** A replacement that starts after today is listed, and the line is not
+  marked: it holds until then. The day comes from the replacement's own record where that
+  was read. When it could not be read and the line has an end of its own, the replacement
+  counts as started.
 - **Not replaced.** `No newer line replaces it, among the notes you can read.` The server
   lists only replacements in vaults you read.
 - **Not known.** The note could not be read, the line is not where the index placed it,
   the answer was cut short, or the server shortened the line's record. The row says which,
-  and never says that nothing replaces the line.
+  and says neither that nothing replaces the line nor that it is current. A shortened
+  record that shows a replacement still says `Replaced`.
 - **Not checked yet.** Past the first eight rows, **Check this line** asks.
 - **A replacement that cannot be read.** The row says that one is recorded. It shows no
-  name, no words and no link of it.
-- **The code.** One sentence when the cited code changed, is gone, could not be compared,
-  or when the line was replaced. When `links` did not give the line's anchor, the row says
-  that the comparison was not listed.
+  name, no words and no link of it. When a replacement that was shown can no longer be
+  read, the next reading takes it off the page.
+- **The code.** One sentence when what the line cited changed, is gone, could not be
+  compared, or when the line was replaced. It names what the server compared: the symbol,
+  the cited lines, or the whole file. Only the file is compared for an anchor to a file, and
+  for a symbol the server could not parse. When the file changed, the row then says that
+  the symbol may be as it was. A line that cites the place more than once with different results gets no chip,
+  and the row says that the comparisons differ. When no anchor tells, the row says that the
+  comparison is not known.
 
 The sentences about dates are the Inspector's (`standing` in `../../provenance`), so both
 views say the same of one line.
@@ -56,8 +66,10 @@ views say the same of one line.
 - Only the panel of a symbol asks. The lines linked to a file, a directory or a repository
   are listed as before.
 - One `read` for each row, eight rows at once, and one for each of the first three lines
-  that replace a row's line. The rows read again when the memory changes. A failed read has
-  **Try again**, and never hides the definition, its text or the references.
+  that replace a row's line. A row is read again when the memory changes, and its last
+  answer stays until the new one arrives. The new one then replaces it whole, also when it
+  is a failure. When reading the line itself failed, the row waits for **Try again**, which reads the
+  whole row again. No failed read hides the definition, its text or the references.
 - Only direct replacements are read. The panel does not follow a chain to its end.
 - A line is found by its vault, note and line id. Two notes of one path in two vaults are
   two rows, and every link carries the vault.

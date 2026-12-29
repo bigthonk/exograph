@@ -2,16 +2,27 @@
 // replaced is marked and its replacement linked, a reference is kept apart from what the
 // code does, and what could not be read is said to be unknown. The notes are invented.
 
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ApiError } from '../../api/client';
-import type { Link, NoteLoc, ReadResult } from '../../api/generated';
+import type { Drift, Link, NoteLoc, ReadArgs, ReadResult } from '../../api/generated';
 import { publishMemoryChange } from '../../live/changes';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 import type { Graph } from '../types';
-import { codeText, lineIn, lineRead, readInPart, standingOf } from './standing';
+import type { Compared } from './anchors';
+import {
+  codeText,
+  failuresOf,
+  lineIn,
+  lineRead,
+  readInPart,
+  readRow,
+  rowView,
+  standingOf,
+  type RowReading,
+} from './standing';
 import {
   anchor,
   codeServer,
@@ -36,7 +47,7 @@ const SYMBOL = `/atlas?${new URLSearchParams({ repo: REPO, path: DISCOUNT, symbo
 
 /** Words that would say the code does what a line asks: nothing shown may use them. */
 const COMPLIANCE =
-  /compl(y|ies|iant|iance)|conform|implement|enforce|satisf|violat|in force|still appl|obey/i;
+  /compl(y|ies|iant|iance)|conform|implement|enforce|satisf|violat|in force|still (appl|do)|obey/i;
 
 beforeAll(() => import('../AtlasPage'), 30_000);
 beforeEach(quietCanvas);
@@ -125,7 +136,7 @@ describe('a symbol with linked instructions', () => {
     expect(replacement).toHaveTextContent('Bulk discount starts at five items');
     expect(replacement).toHaveTextContent('Current since 2026-03-10.');
     expect(rule).toHaveTextContent(
-      'The code is as it was when the replaced line cited it. Nothing here shows that it follows the replacement.',
+      'The symbol is as it was when the replaced line cited it. Nothing here shows that the code follows the replacement.',
     );
 
     const limit = await row('limits');
@@ -135,7 +146,7 @@ describe('a symbol with linked instructions', () => {
     expect(within(limit).queryByRole('list', { name: 'Replacement' })).toBeNull();
     expect(limit).toHaveTextContent('No newer line replaces it, among the notes you can read.');
     expect(limit).toHaveTextContent(
-      'The code has changed since this line cited it. Whether it still does what the line says is not shown here.',
+      'The symbol has changed since this line cited it. Whether the code does what the line says is not shown here.',
     );
 
     const term = await row('terms');
@@ -180,7 +191,7 @@ describe('a symbol with linked instructions', () => {
     );
     expect(await row('mine')).toBeVisible();
     expect(within(linked).queryByRole('link', { name: 'theirs' })).toBeNull();
-    expect(linked).not.toHaveTextContent('The code has changed');
+    expect(linked).not.toHaveTextContent('has changed');
     const list = await screen.findByRole('list', { name: `Symbols in ${DISCOUNT}` });
     expect(within(list).getByRole('button', { name: /^bulk_discount/ })).toHaveTextContent(
       '2 linked notes',
@@ -367,7 +378,9 @@ describe('when a note cannot be read', () => {
       'Its note could not be read. Whether a newer line replaces this one is not known.',
     );
     // What `links` said of the code is still said.
-    expect(await row('limits')).toHaveTextContent('The code has changed since this line cited it.');
+    expect(await row('limits')).toHaveTextContent(
+      'The symbol has changed since this line cited it.',
+    );
     expect(await within(panel).findByRole('rowheader', { name: '7' })).toBeVisible();
     expect(within(panel).getByRole('link', { name: 'Open in the code reader' })).toHaveAttribute(
       'href',
@@ -403,9 +416,10 @@ describe('when a note cannot be read', () => {
 
     away = false;
     await user.click(within(replacement).getByRole('button', { name: 'Try again' }));
-    expect(within(replacement).getByRole('listitem')).toHaveFocus();
+    // The whole row is read again, so the focus goes to what stays of it.
+    expect(rule.querySelector('[tabindex="-1"]')).toHaveFocus();
     expect(
-      await within(replacement).findByRole('link', {
+      await within(rule).findByRole('link', {
         name: 'pricing-2027: the line that replaces it',
       }),
     ).toHaveAttribute(
@@ -485,10 +499,13 @@ describe('when only a part is covered', () => {
     const rule = await row('pricing');
     expect(
       await within(rule).findByText(
-        'The server shortened this line’s record, so a line that replaces it may be missing here.',
+        'The server shortened this line’s record, so a line that replaces it may be missing here. Whether a newer line replaces this one is not known.',
       ),
     ).toBeVisible();
     expect(rule).not.toHaveTextContent('No newer line replaces it');
+    // Nor that it is current: what would say otherwise may have been cut off.
+    expect(rule).not.toHaveTextContent('Current since');
+    expect(rule.querySelector('[data-standing]')).toHaveAttribute('data-standing', 'unknown');
   });
 
   it('checks a line the server says cites the symbol, and says its code was not compared', async () => {
@@ -516,7 +533,7 @@ describe('when only a part is covered', () => {
     expect(await within(line).findByText('Reviewed again')).toBeVisible();
     expect(line.querySelector('[data-drift]')).toBeNull();
     expect(line).toHaveTextContent(
-      'How this code compares with what the line cited was not listed.',
+      'How this code compares with what the line cited is not known here.',
     );
     expect(line.textContent).not.toMatch(COMPLIANCE);
   });
@@ -536,15 +553,227 @@ describe('when only a part is covered', () => {
   });
 });
 
+describe('what was read before does not outlast a later reading', () => {
+  it('takes a replacement off the page when it can no longer be read', async () => {
+    const server = codeServer();
+    const pricing = anchor('pricing.md', DISCOUNT, 'bulk_discount');
+    const by = lineLoc('later/pricing-2027.md', 5);
+    server.links = [pricing];
+    server.notes = [replaced(pricing, by), noteLine(by, 'The wording for 2027')];
+    const { noteReads } = open(server);
+    const rule = await row('pricing');
+    const replacement = await within(rule).findByRole('list', { name: 'Replacement' });
+    expect(await within(replacement).findByText('The wording for 2027')).toBeVisible();
+
+    // The line still says what replaces it, and that line is no longer served.
+    server.instead = (tool, args) =>
+      tool === 'read' && args['note'] === by.note
+        ? new ApiError(404, 'not_found', `no note ${by.note}`)
+        : undefined;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    expect(await within(rule).findByText(/it cannot be read here now/)).toBeVisible();
+    const panel = await details();
+    expect(panel).not.toHaveTextContent(/The wording for 2027|pricing-2027/);
+    expect(within(rule).getByRole('list', { name: 'Replacement' }).querySelector('a')).toBeNull();
+    expect(panel.innerHTML).not.toContain(by.line_id ?? 'none');
+    // That it was replaced is still known.
+    expect(rule.querySelectorAll('[data-mark="superseded"]')).toHaveLength(1);
+    expect(noteReads().length).toBeGreaterThan(2);
+  });
+
+  it('stops saying that nothing replaces a line once its note fails, and asks no more by itself', async () => {
+    const server = codeServer();
+    server.links = [anchor('pricing.md', DISCOUNT, 'bulk_discount')];
+    const { noteReads, user } = open(server);
+    const rule = await row('pricing');
+    expect(await within(rule).findByText(/No newer line replaces it/)).toBeVisible();
+
+    let away = true;
+    server.instead = (tool, args) =>
+      tool === 'read' && args['note'] && away ? new ApiError(500, 'internal', 'Away') : undefined;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    expect(await within(rule).findByRole('alert')).toHaveTextContent('Away');
+    expect(rule).not.toHaveTextContent('No newer line replaces it');
+    expect(rule).not.toHaveTextContent('Current since');
+    expect(rule).toHaveTextContent('Whether a newer line replaces this one is not known.');
+    // A failure that is shown waits for the person: a later change of the memory does not ask.
+    const asked = noteReads().length;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(noteReads()).toHaveLength(asked);
+
+    away = false;
+    await user.click(within(rule).getByRole('button', { name: 'Try again' }));
+    expect(await within(rule).findByText(/No newer line replaces it/)).toBeVisible();
+  });
+
+  it('keeps what it shows while it reads again, and shows nothing of it while the person waits', async () => {
+    const server = codeServer();
+    const pricing = anchor('pricing.md', DISCOUNT, 'bulk_discount');
+    server.links = [pricing];
+    const stands = lineOf(pricing);
+    const lateAnswer: ReadResult = {
+      loc: { vault: 'eng', note: 'pricing.md', checksum: 'sha256:0', lines: [3, 3] },
+      text: `${stands.raw}\n`,
+      truncated: false,
+      lines: [stands.line],
+    };
+    const { user } = open(server);
+    const rule = await row('pricing');
+    expect(await within(rule).findByText(/No newer line replaces it/)).toBeVisible();
+    let release = () => {};
+    const held = new Promise<undefined>((resolve) => {
+      release = () => {
+        resolve(undefined);
+      };
+    });
+    let hold = true;
+    server.instead = (tool, args) =>
+      tool === 'read' && args['note'] && hold
+        ? held.then(() => {
+            throw new ApiError(404, 'not_found', 'no note');
+          })
+        : undefined;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // The quiet reading is on its way: the last answer stays, without a loading line.
+    expect(rule).toHaveTextContent('No newer line replaces it');
+    expect(rule).not.toHaveTextContent('Checking for a replacement');
+    hold = false;
+    release();
+    await waitFor(() => expect(rule).not.toHaveTextContent('No newer line replaces it'));
+
+    // Asked for by the person: the failure is not left standing while the answer is on its way.
+    let answer = () => {};
+    const waiting = new Promise<undefined>((resolve) => {
+      answer = () => {
+        resolve(undefined);
+      };
+    });
+    server.instead = (tool, args) =>
+      tool === 'read' && args['note'] ? waiting.then(() => lateAnswer) : undefined;
+    await user.click(within(rule).getByRole('button', { name: 'Try again' }));
+    expect(await within(rule).findByText('Checking for a replacement…')).toBeVisible();
+    expect(rule).not.toHaveTextContent('Its note cannot be read here now');
+    answer();
+    expect(await within(rule).findByText(/No newer line replaces it/)).toBeVisible();
+  });
+});
+
+describe('a line whose replacement says itself when it starts', () => {
+  it('is not marked before then, though its own dates end later', async () => {
+    const server = codeServer();
+    const pricing = anchor('pricing.md', DISCOUNT, 'bulk_discount');
+    // In another note, so only its own record says when it starts.
+    const later = lineLoc('pricing-2099.md', 4);
+    server.links = [pricing];
+    server.notes = [
+      {
+        ...lineOf(pricing, {
+          valid: { from: '2026-03-01', to: '2100-01-01' },
+          superseded_by: [later],
+        }),
+        raw: '- [rule] What pricing.md says @effective[2026-03-01,2100-01-01) #stated (2026-03-01)',
+      },
+      noteLine(later, 'From 2099 on', { valid: { from: '2099-01-01' } }),
+    ];
+    open(server);
+    const rule = await row('pricing');
+    expect(await within(rule).findByText('From 2099 on')).toBeVisible();
+    expect(rule.querySelector('[data-mark="superseded"]')).toBeNull();
+    expect(rule.querySelector('[data-standing]')).toHaveAttribute('data-standing', 'current');
+    expect(rule).toHaveTextContent(
+      'Current since 2026-03-01. A newer line replaces it from 2099-01-01.',
+    );
+    expect(rule).toHaveTextContent('Not current yet. It starts on 2099-01-01.');
+  });
+});
+
+describe('what the comparison of the code is of', () => {
+  const based = (link: Link, drift: Drift['drift'], basis: Drift['basis']): Link => {
+    if (link.drift) Object.assign(link.drift, { drift, basis });
+    return link;
+  };
+
+  it('says that only the file was compared, when that is so', async () => {
+    const server = codeServer();
+    server.links = [based(anchor('parsed.md', DISCOUNT, 'bulk_discount'), 'changed', 'blob')];
+    open(server);
+    const line = await row('parsed');
+    expect(line).toHaveTextContent(
+      'The file has changed since this line cited it. Only the whole file was compared, so this symbol may be as it was. Whether the code does what the line says is not shown here.',
+    );
+    expect(line).not.toHaveTextContent('The symbol has changed');
+  });
+
+  it('shows no single comparison for a line that cites the symbol twice with two results', async () => {
+    const server = codeServer();
+    const twice = [
+      anchor('twice.md', DISCOUNT, 'bulk_discount'),
+      based(anchor('twice.md', DISCOUNT, 'bulk_discount'), 'changed', 'symbol'),
+    ];
+    for (const edges of [twice, [...twice].reverse()]) {
+      server.links = edges;
+      const { router } = open(server);
+      const line = await row('twice');
+      expect(line.querySelector('[data-drift]')).toBeNull();
+      expect(line).toHaveTextContent(
+        'This line cites this file more than once, and the comparisons differ. Open the line to see each.',
+      );
+      expect(within(await linkedNotes()).getAllByRole('link', { name: 'twice' })).toHaveLength(1);
+      router.dispose();
+      cleanup();
+    }
+  });
+});
+
+describe('a row that moves up', () => {
+  it('is read once it is among the first, without being asked', async () => {
+    const server = codeServer();
+    const names = Array.from({ length: 9 }, (_, i) => `rule-${'x'.repeat(i)}.md`);
+    server.links = names.map((name) => anchor(name, DISCOUNT, 'bulk_discount'));
+    const { noteReads, user } = open(server);
+    const linked = await linkedNotes();
+    await user.click(await within(linked).findByRole('button', { name: 'Show all 9' }));
+    const ninth = await row('rule-xxxxxxxx');
+    expect(ninth).toHaveTextContent('Not checked for a replacement yet.');
+    expect(noteReads().map((c) => c.args['note'])).not.toContain(names[8]);
+
+    // The first line goes: the ninth is now the eighth.
+    server.links = server.links.slice(1);
+    act(() => {
+      publishMemoryChange('write');
+    });
+    expect(await within(ninth).findByText(/No newer line replaces it/)).toBeVisible();
+    expect(within(ninth).queryByRole('button', { name: 'Check this line' })).toBeNull();
+  });
+});
+
 describe('what a record says of a line', () => {
   const loc = lineLoc('pricing.md', 3);
   const by = lineLoc('pricing.md', 9);
-  const read = (...lines: ReturnType<typeof noteLine>[]): ReadResult => ({
-    loc: { vault: 'eng', note: 'pricing.md', checksum: 'sha256:0' },
-    text: '',
-    truncated: false,
-    lines: lines.map((l) => l.line),
-  });
+  /** A whole note of these lines, each at its number. */
+  const read = (...lines: ReturnType<typeof noteLine>[]): ReadResult => {
+    const number = (l: (typeof lines)[number]) => l.line.loc.lines?.[0] ?? 0;
+    const text = Array.from(
+      { length: Math.max(0, ...lines.map(number)) },
+      (_, i) => lines.find((l) => number(l) === i + 1)?.raw ?? '',
+    );
+    return {
+      loc: { vault: 'eng', note: 'pricing.md', checksum: 'sha256:0' },
+      text: text.map((line) => `${line}\n`).join(''),
+      truncated: false,
+      lines: lines.map((l) => l.line),
+    };
+  };
   const NOW = new Date(2026, 5, 1);
 
   it('asks for a line by its vault, note and span, and not for one it cannot name', () => {
@@ -588,7 +817,7 @@ describe('what a record says of a line', () => {
       valid: { from: '2026-03-01', to: '2026-03-10' },
       superseded_by: [by],
     });
-    const on = (now: Date) => standingOf(line.line, line.raw, read(line), now);
+    const on = (now: Date) => standingOf(line.line, line.raw, read(line), undefined, now);
     expect(on(NOW)).toEqual({
       state: 'replaced',
       text: 'Replaced on 2026-03-10. It was current from 2026-03-01 until then.',
@@ -600,52 +829,208 @@ describe('what a record says of a line', () => {
     expect(on(new Date(2026, 2, 10))).toMatchObject({ state: 'replaced', replaced: true });
   });
 
-  it('takes the start of a replacement in the same span from that line', () => {
-    // The line has an end of its own, so only the replacement says when it starts.
-    const line = noteLine(loc, 'Old @effective[2026-03-01,2026-09-01)', {
-      valid: { from: '2026-03-01', to: '2026-09-01' },
-      superseded_by: [by],
-    });
-    const later = noteLine(by, 'New', { valid: { from: '2026-08-01' } });
-    expect(standingOf(line.line, line.raw, read(line, later), NOW)).toMatchObject({
-      state: 'current',
-      replaced: false,
-      text: 'Current since 2026-03-01. A newer line replaces it from 2026-08-01.',
-    });
-    // Without it, a replacement of unknown start counts as started.
-    expect(standingOf(line.line, line.raw, read(line), NOW)).toMatchObject({
+  // The line has an end of its own, so only the replacement says when it starts.
+  const ownEnd = noteLine(loc, 'Old @effective[2026-03-01,2026-09-01)', {
+    valid: { from: '2026-03-01', to: '2026-09-01' },
+    superseded_by: [by],
+  });
+  const later = noteLine(by, 'New', { valid: { from: '2026-08-01' } });
+  const notYet = {
+    state: 'current',
+    replaced: false,
+    text: 'Current since 2026-03-01. A newer line replaces it from 2026-08-01.',
+  };
+
+  it('takes the start of a replacement from that line, in the same span or read apart', () => {
+    expect(standingOf(ownEnd.line, ownEnd.raw, read(ownEnd, later), undefined, NOW)).toMatchObject(
+      notYet,
+    );
+    expect(
+      standingOf(ownEnd.line, ownEnd.raw, read(ownEnd), () => '2026-08-01', NOW),
+    ).toMatchObject(notYet);
+    // With nothing read of it, a replacement of unknown start counts as started.
+    expect(standingOf(ownEnd.line, ownEnd.raw, read(ownEnd), undefined, NOW)).toMatchObject({
       state: 'replaced',
       replaced: true,
     });
   });
 
-  it('is not replaced by an end of its own, and says when its record was shortened', () => {
+  it('is not replaced by an end of its own', () => {
     const ended = noteLine(loc, 'Old', { valid: { from: '2026-03-01', to: '2026-04-01' } });
-    expect(standingOf(ended.line, ended.raw, read(ended), NOW)).toMatchObject({
+    expect(standingOf(ended.line, ended.raw, read(ended), undefined, NOW)).toMatchObject({
       state: 'ended',
       replaced: false,
       by: [],
       shortened: false,
     });
+  });
+
+  it('says of a shortened record only that it was replaced, when it shows that', () => {
     const cut = noteLine(loc, 'Old', { cut: true });
-    expect(standingOf(cut.line, cut.raw, read(cut), NOW)).toMatchObject({
-      state: 'current',
+    expect(standingOf(cut.line, cut.raw, read(cut), undefined, NOW)).toEqual({
+      state: 'unknown',
+      text: null,
+      replaced: false,
       by: [],
       shortened: true,
+    });
+    // A replacement dated later is listed: an earlier one may have been cut off.
+    const cutLater = noteLine(loc, ownEnd.raw, { ...ownEnd.line, cut: true });
+    expect(
+      standingOf(cutLater.line, ownEnd.raw, read(cutLater, later), undefined, NOW),
+    ).toMatchObject({ state: 'unknown', text: null, replaced: false, by: [by] });
+    const cutReplaced = noteLine(loc, 'Old', {
+      valid: { from: '2026-03-01', to: '2026-03-10' },
+      superseded_by: [by],
+      cut: true,
+    });
+    expect(
+      standingOf(cutReplaced.line, cutReplaced.raw, read(cutReplaced), undefined, NOW),
+    ).toMatchObject({ state: 'replaced', replaced: true, shortened: true });
+  });
+
+  describe('read as one row', () => {
+    const failure = new ApiError(500, 'internal', 'Away');
+    const gone = new ApiError(404, 'not_found', 'no note');
+    /** A client that answers each `read` by the note it names. */
+    const client = (notes: Record<string, ReadResult | ApiError>) => {
+      const asked: ReadArgs[] = [];
+      const call = (_tool: string, args: ReadArgs) => {
+        asked.push(args);
+        const answer = notes[args.note ?? ''] ?? gone;
+        return answer instanceof ApiError ? Promise.reject(answer) : Promise.resolve(answer);
+      };
+      return { api: { call } as Parameters<typeof readRow>[0], asked };
+    };
+    const elsewhere = (n: number) => lineLoc(`other-${String(n)}.md`, 4);
+
+    it('reads the line, then the first three lines that replace it, and no more', async () => {
+      const others = [1, 2, 3, 4].map(elsewhere);
+      const line = noteLine(loc, 'Old', { superseded_by: others });
+      const { api, asked } = client({
+        'pricing.md': read(line),
+        'other-1.md': read(noteLine(others[0] ?? loc, 'First')),
+        'other-2.md': failure,
+      });
+      const reading = await readRow(api, loc);
+      expect(asked.map((a) => a.note)).toEqual([
+        'pricing.md',
+        'other-1.md',
+        'other-2.md',
+        'other-3.md',
+      ]);
+      for (const args of asked) expect(args).toMatchObject({ vault: 'eng', verbosity: 'detailed' });
+      expect(reading.by.map((b) => b.answer?.error?.code)).toEqual([
+        undefined,
+        'internal',
+        'not_found',
+      ]);
+      expect(failuresOf(reading)).toEqual([failure, gone]);
+      const view = rowView(reading, loc, NOW);
+      expect(view).toMatchObject({
+        kind: 'line',
+        more: 1,
+        by: [{ kind: 'line' }, { kind: 'failed' }, { kind: 'failed' }],
+      });
+    });
+
+    it('does not reject when the line cannot be read, and asks for nothing more', async () => {
+      const { api, asked } = client({ 'pricing.md': failure });
+      const reading = await readRow(api, loc);
+      expect(reading).toEqual({ line: { error: failure }, by: [] });
+      expect(asked).toHaveLength(1);
+      expect(rowView(reading, loc, NOW)).toEqual({ kind: 'failed', error: failure });
+      expect(failuresOf(reading)).toEqual([failure]);
+    });
+
+    it('says a line is absent, or was not asked for, without taking another for it', async () => {
+      const cutPlace: NoteLoc = { ...elsewhere(1), cut: true };
+      const moved = elsewhere(2);
+      const line = noteLine(loc, 'Old', { superseded_by: [cutPlace, moved] });
+      const { api, asked } = client({
+        'pricing.md': read(line),
+        'other-2.md': {
+          ...read(noteLine({ ...moved, line_id: 'ffff' }, 'Another')),
+          truncated: true,
+        },
+      });
+      const reading = await readRow(api, loc);
+      expect(asked.map((a) => a.note)).toEqual(['pricing.md', 'other-2.md']);
+      expect(rowView(reading, loc, NOW)).toMatchObject({
+        by: [{ kind: 'unasked' }, { kind: 'absent', inPart: true }],
+        more: 0,
+      });
+      const absent: RowReading = { line: { data: read() }, by: [] };
+      expect(rowView(absent, loc, NOW)).toEqual({ kind: 'absent', inPart: false });
+    });
+
+    it('does not call a line replaced before the line that replaces it has started', async () => {
+      const apart = { ...later, line: { ...later.line, loc: { ...by, note: 'apart.md' } } };
+      const line = noteLine(loc, ownEnd.raw, {
+        ...ownEnd.line,
+        superseded_by: [apart.line.loc],
+      });
+      const known = client({ 'pricing.md': read(line), 'apart.md': read(apart) });
+      expect(rowView(await readRow(known.api, loc), loc, NOW)).toMatchObject({
+        kind: 'line',
+        standing: notYet,
+        by: [{ kind: 'line', standing: { state: 'later' } }],
+      });
+      // When the replacement could not be read, its start is not known: it counts as started.
+      const unknown = client({ 'pricing.md': read(line), 'apart.md': failure });
+      expect(rowView(await readRow(unknown.api, loc), loc, NOW)).toMatchObject({
+        standing: { state: 'replaced', replaced: true },
+        by: [{ kind: 'failed' }],
+      });
     });
   });
 
   it('claims of the code only what the comparison of its bytes shows', () => {
-    const states = [undefined, 'none', 'changed', 'gone', 'unresolved'] as const;
-    const said = states.flatMap((drift) => [codeText(drift, false), codeText(drift, true)]);
-    expect(said.filter((text) => text === null)).toHaveLength(1);
-    expect(codeText('none', false)).toBeNull();
+    const drift = (state: Drift['drift'], basis: Drift['basis'] = 'symbol'): Drift => ({
+      anchor: 'code://x',
+      line: 1,
+      drift: state,
+      basis,
+    });
+    const all: Compared[] = [
+      undefined,
+      'mixed',
+      ...(['none', 'changed', 'gone', 'unresolved'] as const).flatMap((state) =>
+        (['symbol', 'lines', 'blob'] as const).map((basis) => drift(state, basis)),
+      ),
+    ];
+    const said = all.flatMap((c) => [codeText(c, false), codeText(c, true)]);
+    // Silent only where the chip says it all: unchanged, under a line that is not replaced.
+    expect(said.filter((text) => text === null)).toHaveLength(3);
+    for (const basis of ['symbol', 'lines', 'blob'] as const) {
+      expect(codeText(drift('none', basis), false)).toBeNull();
+    }
     for (const text of said) expect(text ?? '').not.toMatch(COMPLIANCE);
-    expect(codeText('none', true)).toMatch(/Nothing here shows that it follows the replacement/);
-    expect(codeText('changed', true)).toMatch(/Whether it follows the replacement is not shown/);
-    expect(codeText('changed', false)).toMatch(/Whether it still does what the line says is not/);
+
+    expect(codeText(drift('none'), true)).toBe(
+      'The symbol is as it was when the replaced line cited it. Nothing here shows that the code follows the replacement.',
+    );
+    expect(codeText(drift('none', 'lines'), true)).toBe(
+      'The cited lines are as they were when the replaced line cited them. Nothing here shows that the code follows the replacement.',
+    );
+    expect(codeText(drift('changed'), false)).toBe(
+      'The symbol has changed since this line cited it. Whether the code does what the line says is not shown here.',
+    );
+    expect(codeText(drift('changed'), true)).toBe(
+      'The symbol has changed since the replaced line cited it. Whether the code does what the replacement says is not shown here.',
+    );
+    expect(codeText(drift('changed', 'lines'), false)).toBe(
+      'The cited lines have changed since this line cited them. Whether the code does what the line says is not shown here.',
+    );
+    // Only the file was compared: that is said, and nothing of the symbol.
+    expect(codeText(drift('changed', 'blob'), false)).toBe(
+      'The file has changed since this line cited it. Only the whole file was compared, so this symbol may be as it was. Whether the code does what the line says is not shown here.',
+    );
+    expect(codeText(drift('none', 'blob'), true)).toMatch(/^The file is as it was when/);
     expect(codeText(undefined, true)).toBe(codeText(undefined, false));
-    expect(codeText('gone', false)).toMatch(/no longer in the newest version/);
-    expect(codeText('unresolved', false)).toMatch(/could not be compared/);
+    expect(codeText(undefined, false)).toMatch(/is not known here/);
+    expect(codeText('mixed', false)).toMatch(/the comparisons differ/);
+    expect(codeText(drift('gone'), false)).toMatch(/no longer in the newest version/);
+    expect(codeText(drift('unresolved'), false)).toMatch(/could not be compared/);
   });
 });

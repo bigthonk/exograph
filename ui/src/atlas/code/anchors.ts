@@ -2,7 +2,7 @@
 // `links` gives them. The server leaves out every line of a vault the caller cannot
 // read, so nothing here can count or name one.
 
-import type { CodeLoc, Link, NoteLoc, SymbolInfo } from '../../api/generated';
+import type { CodeLoc, Drift, Link, NoteLoc, SymbolInfo } from '../../api/generated';
 import type { CodePlace } from './place';
 
 /** An anchor edge with its ends told apart. */
@@ -61,35 +61,67 @@ export function lineKey(loc: NoteLoc): string {
   return `${loc.vault}\n${loc.note}\n${loc.line_id ?? String(loc.lines?.[0] ?? '')}`;
 }
 
-/** One note line that is linked: with its anchor edge, when `links` gave it. */
+/**
+ * How the code a line cites in one place compares with the newest indexed version: the one
+ * comparison its anchors there agree on, `mixed` when they do not, and undefined when no
+ * anchor tells.
+ */
+export type Compared = Drift | 'mixed' | undefined;
+
+/** What the anchors of one line say together, whatever order `links` gave them in. */
+export function comparedBy(anchors: readonly Anchor[]): Compared {
+  const said = anchors.map(({ link }) => link.drift);
+  const first = said[0];
+  const same = said.every((d) => d?.drift === first?.drift && d?.basis === first?.basis);
+  return same ? first : 'mixed';
+}
+
+/** One note line that is linked: with an anchor edge of it, when `links` gave one. */
 export interface LinkedLine {
   loc: NoteLoc;
+  /** For the line's words and writer, which every anchor of one line carries alike. */
   anchor: Anchor | null;
+  compared: Compared;
+}
+
+/** Whether the anchor is to lines that are known not to be those of the symbol at `loc`. */
+function elsewhere({ to, link }: Anchor, loc: CodeLoc): boolean {
+  if (!to.lines || !loc.lines || link.drift?.drift !== 'none') return false;
+  return to.lines[1] < loc.lines[0] || loc.lines[1] < to.lines[0];
 }
 
 /**
  * The lines linked to a symbol: those whose anchor points at it, then those the server
  * says cite its lines (`cited_by` of `read`, for the lines that were read: an anchor to a
- * range that moved, or to the whole file).
+ * range that moved, or to the whole file). A line that cites the symbol more than once is
+ * one row, and its comparisons count together.
  */
 export function linesOfSymbol(
   anchors: readonly Anchor[],
   loc: CodeLoc,
   citedBy: readonly NoteLoc[],
 ): LinkedLine[] {
+  const here = anchors.filter((a) => a.to.repo === loc.repo && a.to.path === loc.path);
+  const pointing = new Map<string, Anchor[]>();
+  for (const anchor of here) {
+    if (!pointsAt(anchor, loc)) continue;
+    const key = lineKey(anchor.from);
+    pointing.set(key, [...(pointing.get(key) ?? []), anchor]);
+  }
   const lines = new Map<string, LinkedLine>();
-  // Of a line with several anchors, one that names another symbol is not why it is here.
-  const byLine = new Map(
-    anchors
-      .filter((a) => a.to.symbol === undefined && a.to.repo === loc.repo && a.to.path === loc.path)
-      .map((a) => [lineKey(a.from), a]),
-  );
-  for (const anchor of anchors) {
-    if (pointsAt(anchor, loc)) lines.set(lineKey(anchor.from), { loc: anchor.from, anchor });
+  for (const [key, group] of pointing) {
+    const first = group[0];
+    if (first) lines.set(key, { loc: first.from, anchor: first, compared: comparedBy(group) });
   }
   for (const citing of citedBy) {
     const key = lineKey(citing);
-    if (!lines.has(key)) lines.set(key, { loc: citing, anchor: byLine.get(key) ?? null });
+    if (lines.has(key)) continue;
+    // What may be why the server lists the line: not an anchor that names another symbol,
+    // and not one to lines that have not moved and are outside this symbol.
+    const may = here.filter(
+      (a) => lineKey(a.from) === key && a.to.symbol === undefined && !elsewhere(a, loc),
+    );
+    lines.set(key, { loc: citing, anchor: may[0] ?? null, compared: comparedBy(may) });
   }
   return [...lines.values()];
 }
