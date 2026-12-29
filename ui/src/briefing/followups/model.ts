@@ -65,6 +65,8 @@ export interface Entry {
 // day here, and an earlier one when `./refresh` reads later writing for a fixed day.
 // A line without a day of its own starts on the day it was written down, as
 // `examples/current-answer` reads it. A stamp of a month does not say which day that was.
+// A line the server shortened may have a day that was left out, so nothing is read from
+// its absence.
 export function timing(
   line: ObsLine,
   day: string,
@@ -76,7 +78,7 @@ export function timing(
   if (
     (written && written.first > day) ||
     (observed && observed.first > day) ||
-    (line.valid ? line.valid.from > effective : written && written.first > effective)
+    (line.valid ? line.valid.from > effective : !line.cut && written && written.first > effective)
   ) {
     return 'future';
   }

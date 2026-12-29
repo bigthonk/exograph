@@ -67,6 +67,7 @@ export type Reason =
   | 'question'
   | 'answer'
   | 'replacement'
+  | 'question-replacement'
   | 'approval'
   /** No approval was found, and not every note of the vault was read. */
   | 'incomplete'
@@ -132,14 +133,26 @@ function readingOf({ project, asOf, recorded = asOf }: Omit<RefreshInput, 'kept'
       named.set(key, (named.get(key) ?? new Set()).add(path));
     }
   }
+  const entries = indexLines(project);
+  // A line the server shortened may be an endorsement whose pointer was left out, unless
+  // its stamp or its day puts it after the day asked about.
+  const shortened = [...entries.values()].some(
+    ({ line }) =>
+      (line.cut ||
+        line.loc.cut ||
+        line.author.cut ||
+        line.valid?.cut ||
+        line.pointers.some((p) => p.cut)) &&
+      timing(line, recorded, 'replacement', asOf) !== 'future',
+  );
   return {
-    entries: indexLines(project),
+    entries,
     named,
     asOf,
     recorded,
     // An endorsement can be in any note of the vault, and nothing on the endorsed line
     // names it. So only a whole vault read to its end shows that there is none.
-    incomplete: isIncomplete(project.gaps) || project.scope.folder !== null,
+    incomplete: isIncomplete(project.gaps) || project.scope.folder !== null || shortened,
   };
 }
 
@@ -165,10 +178,13 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
     if (!notes.includes(target.ref.note)) return 'no';
     return notes.length > 1 || p.cut || !p.resolved ? 'unsure' : 'yes';
   };
+  const names = new Set(kept.map(refKey));
   for (const entry of entries.values()) {
     const { line, ref } = entry;
     const aimed = line.pointers.map(aims);
-    if (!aimed.includes('yes') && !aimed.includes('unsure')) continue;
+    // A line the record names is judged whatever its pointers say: they may have been left
+    // out of a shortened line, and the day it was written down still rules it out or not.
+    if (!aimed.includes('yes') && !aimed.includes('unsure') && !names.has(refKey(ref))) continue;
     const when = timing(line, recorded, 'replacement', asOf);
     const whole = !line.cut && !line.author.cut;
     // What is surely no approval on the day, whatever else is not known of it: a line that
@@ -281,9 +297,10 @@ function refresh(reading: Reading, { records, kept }: Group): Refreshed {
   const answer: Trail = { ...passage(pick(kept.answer), cited), state: start };
   const own = endorsements(reading, cited, kept.approvals);
   const shown = { original, answer, replacements: replaced, approvals: own.found };
+  if (unchecked) return result('inaccessible', 'replacement', shown);
   // A line that replaces the question may answer it, too.
-  if (unchecked || fateOf(entries, source, asOf, recorded).unchecked) {
-    return result('inaccessible', 'replacement', shown);
+  if (fateOf(entries, source, asOf, recorded).unchecked) {
+    return result('inaccessible', 'question-replacement', shown);
   }
   const [tip, ...others] = standing;
   if (!tip) return result('unresolved', 'ended', shown);

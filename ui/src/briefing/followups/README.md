@@ -101,8 +101,9 @@ withdrawn, or no longer shows.
 and answer, in the order first given, for a presentation of your own. Records of the same
 two lines are read as one, with every endorsement that any of them names, so their order
 changes nothing. `records` holds their places in `kept`: use it to change them all, as
-above. Nothing else of a record comes back, so a result and the callbacks carry no id of
-a line that was not read.
+above. Nothing else of a record comes back: a result and the callbacks carry the lines
+that were read now, with their words as the notes have them, and no reference that only
+a record held.
 
 | Status         | Means                                                                                                                                                     |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -143,15 +144,20 @@ by its own date.
 `inaccessible` keeps missing data apart from a finding. Its reasons:
 
 - `question`, `answer`: the line is not among the lines the reading has for the day.
-- `replacement`: a line the server names as replacing the question, the answer or a line
-  that replaced the answer is outside the reading, was cut, belongs to another reading of
-  its note, or has a stamp of a month or year that is not over.
+- `replacement`: a line the server names as replacing the answer, or a line that replaced
+  it, is outside the reading, was cut, belongs to another reading of its note, or has a
+  stamp of a month or year that is not over.
+- `question-replacement`: the same of a line that replaces the question. It may answer the
+  question otherwise, so an answer that holds with its endorsement is not confirmed.
 - `approval`: an endorsement that a record names, or a line that may be one, cannot be read
   or placed, or two notes of one title hold the line it names. A line that is surely none
   on the day does not count here: one written down or starting later, one by an agent, one
-  that is not stated.
-- `incomplete`: no approval was found, and not every note of the vault was read. The
-  reading has a note or listing gap, or the project is one folder. An endorsement can be
+  that is not stated. A line the server shortened may lack its day, its author or its
+  pointers, so nothing is read from what it lacks: only a stamp after `recorded` or a
+  start after `asOf` rules it out.
+- `incomplete`: no approval was found, and not every line of the vault was read whole.
+  The reading has a note or listing gap, the project is one folder, or the server shortened
+  a line that is on record for the day. An endorsement can be
   in any note of the vault, and nothing on the endorsed line names it.
 
 What was found is never taken back by that: an answer with an endorsement that holds is

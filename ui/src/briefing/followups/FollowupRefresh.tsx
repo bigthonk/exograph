@@ -59,9 +59,11 @@ const WHY: Record<Exclude<Reason, 'dismissed' | 'question' | 'stated' | 'endorse
     'The cited answer is not among the lines this reading has for that day: it was not read, was cut short, or is not on record or in force by then. That is no finding about the answer.',
   replacement:
     'A replacement could not be checked: it is outside this reading, was cut short, or has no exact day. Whether the answer holds is not known.',
+  'question-replacement':
+    'A line that replaces the question could not be checked: it is outside this reading, was cut short, or has no exact day. It may answer the question otherwise, so nothing is concluded from the lines below.',
   approval: 'An endorsement could not be checked, so whether the answer is approved is not known.',
   incomplete:
-    'No approval was found here, but not every note of the vault was read, so one may exist in what was not read.',
+    'No approval was found here, but not every line of the vault was read whole, so one may exist in what was not read.',
 };
 
 function why({ status, reason }: Refreshed): string {
@@ -179,8 +181,18 @@ export function FollowupRefresh({ onReopen, onDismiss, ...input }: FollowupRefre
   const shown = ORDER.flatMap((status) =>
     items.filter((item) => item.status === status && item.original),
   );
-  const dismissed = items.filter((item) => item.status === 'dismissed').length;
-  const unread = items.filter((item) => item.reason === 'question').length;
+  // Counted by question: one dismissal of a follow-up makes a record for each line it showed.
+  const questions = (of: (item: Refreshed) => boolean) =>
+    new Set(
+      items.filter(of).flatMap(({ records }) =>
+        records.flatMap((at) => {
+          const one = input.kept[at];
+          return one ? [refKey(one.original)] : [];
+        }),
+      ),
+    ).size;
+  const dismissed = questions((item) => item.status === 'dismissed');
+  const unread = questions((item) => item.reason === 'question');
   return (
     <div>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>

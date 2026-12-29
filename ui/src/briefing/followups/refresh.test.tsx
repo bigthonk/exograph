@@ -115,6 +115,13 @@ it('keeps ids and no words: each answer set aside, every line of a dismissal', a
     { ...KEPT, answer: ref('cccccccccccc'), approvals: [], disposition: 'dismissed' },
   ]);
   expect(JSON.stringify(dismissed)).not.toMatch(/turnstile|Confirmed/i);
+  // The person dismissed one follow-up, and the card counts one.
+  const shown = view({ ...days, kept: dismissed });
+  await userEvent.setup().click(screen.getByText('Recheck answers set aside'));
+  expect(
+    screen.getByText('1 dismissed follow-up stays dismissed and was not checked.'),
+  ).toBeVisible();
+  shown.unmount();
   // An endorsement that was taken back by then is not kept with the answer.
   replace('aaaaaaaaaaaa', second);
   const [later] = buildFollowups({ project, asOf: ON, work });
@@ -467,6 +474,54 @@ it('leaves what was written down later out of an earlier record, whatever it lac
       { status: 'inaccessible', reason: 'approval' },
     ]);
   }
+  // Shortened by the server, with no day of its own left: that day may have been the one
+  // asked about, so its stamp alone does not put it after that day.
+  {
+    const { at, input } = await reading(CONFIRMED);
+    const confirmation = at(lines.confirmation);
+    confirmation.cut = true;
+    delete confirmation.valid;
+    delete confirmation.date;
+    expect(refreshFollowups(input())).toMatchObject([
+      { status: 'inaccessible', reason: 'approval' },
+    ]);
+    // Its stamp still says that it was not on record the day before.
+    expect(refreshFollowups({ ...input(), recorded: CORRECTED })).toMatchObject([
+      { status: 'unresolved', reason: 'unapproved-replacement' },
+    ]);
+    const correction = at(lines.correction);
+    correction.cut = true;
+    delete correction.valid;
+    delete correction.date;
+    expect(refreshFollowups({ ...input(), recorded: CORRECTED })).toMatchObject([
+      { status: 'inaccessible', reason: 'replacement' },
+    ]);
+    expect(refreshFollowups({ ...input(), recorded: BEFORE })).toMatchObject([
+      { status: 'answered', reason: 'endorsed' },
+    ]);
+  }
+  // An endorsement that the record names, shortened to no pointers at all: it is judged by
+  // its stamp all the same.
+  {
+    const { at, input } = await reading(CONFIRMED);
+    const approval = at(lines.approval);
+    approval.cut = true;
+    approval.pointers = [];
+    expect(refreshFollowups({ ...input(), recorded: '2026-01-10' })).toMatchObject([
+      { status: 'unresolved', reason: 'no-approval' },
+    ]);
+    expect(refreshFollowups({ ...input(), recorded: BEFORE })).toMatchObject([
+      { status: 'inaccessible', reason: 'approval' },
+    ]);
+    // A record that does not name it cannot tell either: a shortened line may be an
+    // endorsement whose pointer was left out. Missing data, though no gap was reported.
+    expect(
+      refreshFollowups({ ...input([{ ...KEPT, approvals: [] }]), recorded: BEFORE }),
+    ).toMatchObject([{ status: 'inaccessible', reason: 'incomplete' }]);
+    expect(
+      refreshFollowups({ ...input([{ ...KEPT, approvals: [] }]), recorded: '2026-01-10' }),
+    ).toMatchObject([{ status: 'unresolved', reason: 'no-approval' }]);
+  }
   // A line the server shortened may lack what would rule it out: nothing is known of it.
   for (const change of [
     (line: ObsLine) => (line.cut = true),
@@ -493,6 +548,41 @@ it('leaves what was written down later out of an earlier record, whatever it lac
   }
 });
 
+it('takes no shortened line for proof that nobody endorsed the answer', async () => {
+  const bare = [{ ...KEPT, approvals: [] }];
+  const changes: Array<[string, (line: ObsLine) => void]> = [
+    ['whole', () => undefined],
+    ['the line', (line) => (line.cut = true)],
+    ['its place', (line) => (line.loc = { ...line.loc, cut: true })],
+    ['its author', (line) => (line.author = { ...line.author, cut: true })],
+    ['its days', (line) => (line.valid = { from: '2026-01-11', cut: true })],
+    [
+      'a pointer',
+      (line) =>
+        (line.pointers = [
+          {
+            type: 'supersedes',
+            target: 'Entrance',
+            line_id: 'ffffffffffff',
+            resolved: true,
+            cut: true,
+          },
+        ]),
+    ],
+  ];
+  for (const [what, change] of changes) {
+    const { at, now } = await reading(BEFORE);
+    // Nothing on the line says that it endorses the report: the pointer was left out.
+    const approval = at(lines.approval);
+    approval.pointers = [];
+    change(approval);
+    expect([what, now(bare)]).toEqual([
+      what,
+      what === 'whole' ? 'unresolved/no-approval' : 'inaccessible/incomplete',
+    ]);
+  }
+});
+
 it('tells an approval that was taken back from one that never was', async () => {
   const { at, replace, input } = await reading(CONFIRMED);
   replace('aaaaaaaaaaaa', at(lines.confirmation));
@@ -513,7 +603,7 @@ it('tells an approval that was taken back from one that never was', async () => 
 });
 
 it('reads a line that replaces the question, too', async () => {
-  const { at, now } = await reading(BEFORE);
+  const { at, now, input } = await reading(BEFORE);
   expect(now()).toBe('answered/endorsed');
   // The report itself replaces the question: that is how an answer is often written.
   const question = at(lines.question);
@@ -521,6 +611,17 @@ it('reads a line that replaces the question, too', async () => {
   expect(now()).toBe('answered/endorsed');
   // Another line does, in a note that was not read: it may answer otherwise.
   question.superseded_by = [{ ...question.loc, note: 'projects/exit.md', line_id: 'ffffffffffff' }];
+  expect(now()).toBe('inaccessible/question-replacement');
+  // The card does not say that the answer may not hold while it shows that it does.
+  view(input());
+  await userEvent.setup().click(screen.getByText('Recheck answers set aside'));
+  const card = within(screen.getByRole('article'));
+  expect(card.getByText('Could not be checked')).toBeVisible();
+  expect(card.getByText(/A line that replaces the question could not be checked/)).toBeVisible();
+  expect(card.queryByText(/Whether the answer holds is not known/)).toBeNull();
+  expect(card.getByText('Cited answer · holds on this day')).toBeVisible();
+  // A replacement of the answer that could not be read comes first: less is known then.
+  at(lines.report).superseded_by = [{ ...question.loc, note: 'projects/exit.md' }];
   expect(now()).toBe('inaccessible/replacement');
 });
 
@@ -797,6 +898,8 @@ it('orders what needs a look first and offers no action where none is due', asyn
     // The correction as the answer that was cited: still answered.
     { ...KEPT, answer: ref(lines.correction), approvals: [] },
     { ...KEPT, original: ref('000000000000') },
+    // The same unread question with another answer: one question still.
+    { ...KEPT, original: ref('000000000000'), answer: ref(lines.correction) },
     { ...KEPT, answer: ref('111111111111') },
     KEPT,
     // Kept twice by the host: one card.
@@ -842,7 +945,7 @@ it('orders what needs a look first and offers no action where none is due', asyn
   );
   const card = within(screen.getByRole('article'));
   expect(card.getByText('Could not be checked')).toBeVisible();
-  expect(card.getByText(/not every note of the vault was read/)).toBeVisible();
+  expect(card.getByText(/not every line of the vault was read whole/)).toBeVisible();
   expect(card.getByText('Endorsement of the replacement · ended or replaced')).toBeVisible();
   expect(card.getByText('Replaces that endorsement')).toBeVisible();
   expect(card.getAllByRole('link').map((one) => one.getAttribute('href'))).toContain(
