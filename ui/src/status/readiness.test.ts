@@ -195,6 +195,27 @@ describe('readiness helpers', () => {
       ['code-pins-drifted', 'stale-data', undefined],
     ]);
     expect(pinned.warnings[0]?.nextCheck).toContain('server operator');
+    // Nothing shows that the code changed: the anchors cannot be resolved at all.
+    expect(pinned.warnings[1]?.detail).toBe(
+      '2 code anchors in readable vaults cannot be resolved, because no repository is configured to check them against.',
+    );
+    expect(pinned.warnings[1]?.nextCheck).toBe(
+      'Check Drifted anchors under Notes and find the affected code:// pins in Review. A pin can be checked once its repository is added.',
+    );
+    // With a repository, the count does not say which of the three it is.
+    const drifted = taskById(
+      evaluateReadiness({
+        session: READY_SESSION,
+        status: { ...READY_STATUS, vault: { ...READY_STATUS.vault, drifted: 1 } },
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'check-code-pins',
+    );
+    expect(drifted.state).toBe('caveats');
+    expect(drifted.warnings.map((w) => w.detail)).toEqual([
+      '1 code anchor has drifted across readable vaults: the pinned code changed, is gone, or could not be resolved.',
+    ]);
 
     // A count of 0 beside rows is no ground for "not set up".
     const rows = taskById(
@@ -483,7 +504,7 @@ describe('readiness helpers', () => {
     const aloneTask = alone('local');
     expect(aloneTask.state).toBe('not-set-up');
     expect(aloneTask.summary).toBe(
-      'No shared vault is set up for this connection, which is optional. What it saves stays in its own vaults.',
+      'No shared vault is in this connection’s reach, which is optional. What it saves stays in its own vaults.',
     );
     expect(aloneTask.scopeFact).toBe('Actual write reach: person/alice (no team/* or org vault)');
     expect(aloneTask.warnings).toEqual([
@@ -505,14 +526,70 @@ describe('readiness helpers', () => {
     expect(alone('hosted').warnings[0]?.nextCheck).toBe(
       'If you expected a team vault here, ask whoever runs this server to check your teams.',
     );
-    // A fault beside it takes the state, and the summary claims no shared write access.
+    // With nowhere to save a shared decision, a fault of its own vaults is listed and is no
+    // ground for "ready with caveats".
     const aloneFailing = alone('local', 3);
-    expect(aloneFailing.state).toBe('caveats');
+    expect(aloneFailing.state).toBe('not-set-up');
     expect(aloneFailing.summary).toBe(
-      'No shared vault is in this connection’s reach, and its own write access has caveats.',
+      'No shared vault is in this connection’s reach, so it has nowhere to save a shared decision. The warnings below are about what it saves to its own vaults.',
     );
     expect(aloneFailing.warnings.map((w) => [w.id, w.neutral])).toEqual([
       ['save-shared-none-in-reach', true],
+      ['save-shared-failed-commits', undefined],
+    ]);
+    // The same for a team vault the tab had when it signed in and live status no longer lists.
+    const lost = taskById(
+      evaluateReadiness({
+        session: {
+          ...READY_SESSION,
+          vaults: { read: ['person/alice'], write: ['person/alice', 'team/platform'] },
+        },
+        status: {
+          ...READY_STATUS,
+          server: {
+            ...READY_STATUS.server,
+            vaults: ['person/alice'],
+            write_vaults: ['person/alice'],
+          },
+        },
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'save-shared-decision',
+    );
+    expect(lost.state).toBe('not-set-up');
+    expect(lost.summary).toContain('nowhere to save a shared decision');
+    expect(lost.warnings.map((w) => [w.id, w.neutral])).toEqual([
+      ['save-shared-write-drift', undefined],
+      ['save-shared-none-in-reach', true],
+    ]);
+    // With org to save to, a fault is a caveat of a task that can be done.
+    const orgFailing = taskById(
+      evaluateReadiness({
+        session: {
+          ...READY_SESSION,
+          vaults: { read: ['person/alice', 'org'], write: ['person/alice', 'org'] },
+        },
+        status: {
+          ...READY_STATUS,
+          server: {
+            ...READY_STATUS.server,
+            vaults: ['person/alice', 'org'],
+            write_vaults: ['person/alice', 'org'],
+          },
+          vault: { ...READY_STATUS.vault, failed_commits: 3 },
+        },
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'save-shared-decision',
+    );
+    expect(orgFailing.state).toBe('caveats');
+    expect(orgFailing.summary).toBe(
+      'Shared write access exists on this connection, with scope or persistence caveats.',
+    );
+    expect(orgFailing.warnings.map((w) => [w.id, w.neutral])).toEqual([
+      ['save-shared-no-team-vault', true],
       ['save-shared-failed-commits', undefined],
     ]);
 
@@ -539,7 +616,7 @@ describe('readiness helpers', () => {
     );
     expect(orgTask.state).toBe('not-set-up');
     expect(orgTask.summary).toBe(
-      'No team vault is set up, which is optional. This connection can save a shared decision to org.',
+      'No team vault is in this connection’s reach, which is optional. It can save a shared decision to org.',
     );
     expect(orgTask.scopeFact).toContain('org only (no team/* vault)');
     expect(orgTask.warnings).toEqual([
@@ -737,7 +814,7 @@ describe('readiness helpers', () => {
     const empty = notes(INIT_SESSION, INIT_STATUS);
     expect(empty.state).toBe('no-notes');
     expect(empty.summary).toBe(
-      'No notes yet in the vaults this connection reads. The index left nothing out.',
+      'No notes are indexed yet for the vaults this connection reads, and no entry is reported as left out.',
     );
     expect(empty.scopeFact).toContain('0 indexed notes');
     expect(empty.warnings).toEqual([
@@ -747,15 +824,27 @@ describe('readiness helpers', () => {
         neutral: true,
         field: 'vault.notes',
         detail:
-          'No note is saved yet in the vaults this connection reads, and the index left nothing out. A new memory looks like this. A note in a vault outside this connection’s reach is not counted here.',
+          'The index holds 0 notes for the vaults this connection reads, and reports no entry left out. A new memory looks like this. A note saved a moment ago may not be indexed yet, and one in a vault outside this connection’s reach is not counted here.',
         nextCheck:
           'Ask an assistant to save a first note: the Atlas has a prompt to copy. If one was saved just now, choose Refresh.',
         links: [{ kind: 'route', to: '/atlas', label: 'Atlas' }],
       },
     ]);
 
-    // Without a vault to write, or without the tool, the prompt would lead nowhere.
+    // Without a vault to write, or without the tool, the prompt would lead nowhere. Nor does
+    // it help when the first note would land where this connection cannot read it: a write
+    // that names no vault goes to the first one.
+    const blind = (write: string[]) =>
+      notes(
+        { ...INIT_SESSION, vaults: { read: ['person/dana'], write } },
+        {
+          ...INIT_STATUS,
+          server: { ...INIT_STATUS.server, vaults: ['person/dana'], write_vaults: write },
+        },
+      );
     const readOnly = [
+      blind(['team/blind']),
+      blind(['team/blind', 'person/dana']),
       notes(
         { ...INIT_SESSION, vaults: { read: INIT_VAULTS, write: [] } },
         { ...INIT_STATUS, server: { ...INIT_STATUS.server, write_vaults: [] } },
@@ -765,10 +854,13 @@ describe('readiness helpers', () => {
         INIT_STATUS,
       ),
     ];
+    expect(blind(['person/dana', 'team/blind']).warnings[0]?.links).toEqual([
+      { kind: 'route', to: '/atlas', label: 'Atlas' },
+    ]);
     for (const task of readOnly) {
       expect(task.state).toBe('no-notes');
       expect(task.warnings[0]?.nextCheck).toBe(
-        'A note shows here once it is saved in a vault this connection reads. If one was saved just now, choose Refresh.',
+        'A note shows here once it is indexed in a vault this connection reads. If one was saved just now, choose Refresh.',
       );
       expect(task.warnings[0]?.links).toEqual([
         { kind: 'section', target: 'status-read-vaults', label: 'Vaults you read' },

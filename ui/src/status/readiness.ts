@@ -8,7 +8,9 @@ export type ReadinessTaskId = 'read-notes' | 'check-code-pins' | 'save-shared-de
 
 /**
  * `not-set-up` and `no-notes` are neither a fault nor a doubt: an optional part is absent,
- * or the memory is new. A fault in the same task takes the state instead.
+ * or the memory is new. A fault in the same task takes the state instead, where the task
+ * can be done at all: with no shared vault in reach, saving a shared decision stays
+ * `not-set-up` and lists the faults of the connection's own vaults.
  */
 export type ReadinessState =
   'ready' | 'caveats' | 'blocked' | 'unconfirmed' | 'not-set-up' | 'no-notes';
@@ -42,8 +44,8 @@ export interface ReadinessWarning {
   id: string;
   category: WarningCategory;
   /**
-   * Nothing is wrong: an optional part is not set up, or the memory is new. The task is
-   * `caveats` or `blocked` only for an entry without this.
+   * Nothing is wrong: an optional part is not set up, or the memory is new. Only an entry
+   * without this makes a task `caveats` or `blocked`.
    */
   neutral?: true;
   /** Underlying status or session field name(s) that triggered this warning. */
@@ -442,7 +444,13 @@ function evaluateReadNotes(
   const warnings: ReadinessWarning[] = [];
   const readVaults = status.server.vaults;
   const missingReadTools = ['read', 'search'].filter((tool) => !session.tools.includes(tool));
-  const canSave = session.tools.includes('note_append') && status.server.write_vaults.length > 0;
+  // A first note goes to the first vault the caller writes, unless the write names another.
+  // It shows here only if this connection reads that vault too.
+  const firstPlace = status.server.write_vaults[0];
+  const canSave =
+    session.tools.includes('note_append') &&
+    firstPlace !== undefined &&
+    readVaults.includes(firstPlace);
   const canPhraseCheck = session.vaults.read.some((vault) => readVaults.includes(vault));
 
   if (!sameSet(session.vaults.read, readVaults)) {
@@ -545,7 +553,8 @@ function evaluateReadNotes(
     }
 
     // No note, no source and nothing left out: what the Atlas takes for a memory without a
-    // first note (`countsOf`). With an entry left out, the count of 0 may hide a note.
+    // first note (`countsOf`). With an entry left out, the count of 0 may hide a note. The
+    // counts are the index's: a note saved a moment ago may not be in them yet.
     if (status.vault.notes === 0 && unreadable + oversize === 0) {
       warnings.push({
         id: 'read-notes-none-yet',
@@ -553,10 +562,10 @@ function evaluateReadNotes(
         neutral: true,
         field: 'vault.notes',
         detail:
-          'No note is saved yet in the vaults this connection reads, and the index left nothing out. A new memory looks like this. A note in a vault outside this connection’s reach is not counted here.',
+          'The index holds 0 notes for the vaults this connection reads, and reports no entry left out. A new memory looks like this. A note saved a moment ago may not be indexed yet, and one in a vault outside this connection’s reach is not counted here.',
         nextCheck: canSave
           ? 'Ask an assistant to save a first note: the Atlas has a prompt to copy. If one was saved just now, choose Refresh.'
-          : 'A note shows here once it is saved in a vault this connection reads. If one was saved just now, choose Refresh.',
+          : 'A note shows here once it is indexed in a vault this connection reads. If one was saved just now, choose Refresh.',
         links: canSave
           ? [{ kind: 'route', to: '/atlas', label: 'Atlas' }]
           : [{ kind: 'section', target: 'status-read-vaults', label: 'Vaults you read' }],
@@ -593,7 +602,7 @@ function evaluateReadNotes(
     state === 'ready'
       ? 'Readable vaults are indexed with no skipped records, defects, or rejected authors observed on this connection.'
       : state === 'no-notes'
-        ? 'No notes yet in the vaults this connection reads. The index left nothing out.'
+        ? 'No notes are indexed yet for the vaults this connection reads, and no entry is reported as left out.'
         : blockReason === 'tools'
           ? `Blocked: this connection does not expose ${missingReadTools.join(' and ')} needed to look up and read notes.`
           : blockReason === 'no-vaults'
@@ -802,9 +811,14 @@ function evaluateCodePins(
       id: 'code-pins-drifted',
       category: 'stale-data',
       field: 'vault.drifted',
-      detail: `${plural(status.vault.drifted, 'code anchor has', 'code anchors have')} drifted across readable vaults because the pinned code changed or moved.`,
-      nextCheck:
-        'Check Drifted anchors under Notes and compare affected code:// pins in Review or Inspector before citing them.',
+      // `drifted` counts every anchor whose drift is not `none`: changed, gone or unresolved.
+      // With no repository, none of them can be resolved.
+      detail: noRepository
+        ? `${plural(status.vault.drifted, 'code anchor', 'code anchors')} in readable vaults cannot be resolved, because no repository is configured to check ${status.vault.drifted === 1 ? 'it' : 'them'} against.`
+        : `${plural(status.vault.drifted, 'code anchor has', 'code anchors have')} drifted across readable vaults: the pinned code changed, is gone, or could not be resolved.`,
+      nextCheck: noRepository
+        ? 'Check Drifted anchors under Notes and find the affected code:// pins in Review. A pin can be checked once its repository is added.'
+        : 'Check Drifted anchors under Notes and compare affected code:// pins in Review or Inspector before citing them.',
       links: [
         { kind: 'section', target: 'status-notes', label: 'Notes' },
         { kind: 'route', to: '/review', label: 'Review' },
@@ -1038,29 +1052,34 @@ function evaluateSaveSharedDecision(
     });
   }
 
+  // With no shared vault in reach there is nowhere to save a shared decision: "ready with
+  // caveats" would claim the task for what is listed about the connection's own vaults.
+  const ownVaultFaults = notSetUp === 'no-shared-vault' && warnings.some(isFault);
   const state: ReadinessState = blockReason
     ? 'blocked'
-    : warnings.some(isFault)
-      ? 'caveats'
-      : warnings.length
-        ? 'not-set-up'
-        : 'ready';
+    : notSetUp === 'no-shared-vault'
+      ? 'not-set-up'
+      : warnings.some(isFault)
+        ? 'caveats'
+        : warnings.length
+          ? 'not-set-up'
+          : 'ready';
 
   const summary =
     state === 'ready'
       ? 'At least one team vault is readable and writable on this connection with no commit or author failures observed.'
       : state === 'not-set-up' && notSetUp === 'no-team-vault'
-        ? 'No team vault is set up, which is optional. This connection can save a shared decision to org.'
-        : state === 'not-set-up'
-          ? 'No shared vault is set up for this connection, which is optional. What it saves stays in its own vaults.'
-          : blockReason === 'tool'
-            ? 'Blocked: this connection does not expose note_append to save decisions.'
-            : blockReason === 'no-write'
-              ? 'Blocked: this connection has no write access to any vault.'
-              : blockReason === 'no-shared-write'
-                ? 'Blocked: this connection cannot write to any team or org vault.'
-                : notSetUp === 'no-shared-vault'
-                  ? 'No shared vault is in this connection’s reach, and its own write access has caveats.'
+        ? 'No team vault is in this connection’s reach, which is optional. It can save a shared decision to org.'
+        : ownVaultFaults
+          ? 'No shared vault is in this connection’s reach, so it has nowhere to save a shared decision. The warnings below are about what it saves to its own vaults.'
+          : state === 'not-set-up'
+            ? 'No shared vault is in this connection’s reach, which is optional. What it saves stays in its own vaults.'
+            : blockReason === 'tool'
+              ? 'Blocked: this connection does not expose note_append to save decisions.'
+              : blockReason === 'no-write'
+                ? 'Blocked: this connection has no write access to any vault.'
+                : blockReason === 'no-shared-write'
+                  ? 'Blocked: this connection cannot write to any team or org vault.'
                   : 'Shared write access exists on this connection, with scope or persistence caveats.';
 
   const defaultNote =

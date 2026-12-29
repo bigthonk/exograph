@@ -455,7 +455,10 @@ describe('the Readiness summary on the Status page', () => {
     expect(badge(pins)).toHaveTextContent(/^Blocked on this connection$/);
     expect(badge(pins)).toHaveClass('bg-danger-soft', 'text-danger');
     expect(pins).toHaveTextContent('Not configured');
-    expect(pins).toHaveTextContent('1 code anchor has drifted');
+    expect(pins).toHaveTextContent(
+      '1 code anchor in readable vaults cannot be resolved, because no repository is configured to check it against.',
+    );
+    expect(pins).not.toHaveTextContent(/changed|moved/);
     expect(pins).toHaveTextContent('Next check:');
     expect(pins).not.toHaveTextContent('Next step:');
   });
@@ -516,7 +519,7 @@ describe('the Readiness summary on the Status page', () => {
     expect(document.getElementById('status-repositories')).toHaveTextContent(
       'No repository is configured. To add one, run exograph repo add . inside it',
     );
-    expect(save).toHaveTextContent('This connection can save a shared decision to org.');
+    expect(save).toHaveTextContent('It can save a shared decision to org.');
     expect(save).toHaveTextContent('Writable shared vault: org only (no team/* vault)');
     expect(within(save).getByRole('link', { name: 'Vaults you write to' })).toHaveAttribute(
       'href',

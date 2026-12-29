@@ -36,20 +36,23 @@ caveats** means some results may be incomplete or stale. **Blocked** identifies
 a missing tool, resource or permission. **Unconfirmed** means the evidence is
 missing or inconsistent.
 
-**Not set up** and **No notes yet** are grey, and say that nothing is wrong: an
-optional part is absent, or the memory is new. A memory that `exograph init` has
+**Not set up** and **No notes yet** are grey, and report no fault: an optional part
+is absent, or the index has no note yet, as in a new memory. A memory that `exograph init` has
 just made for one person shows all three tasks that way. A fault in the same task
-takes the verdict, and the entry stays in the list.
+takes the verdict, and the entry stays in the list. One case differs: with no shared
+vault in reach there is nowhere to save a shared decision, so that task stays **Not
+set up**, and a failed commit or a changed write reach is listed as a warning about the
+connection’s own vaults.
 
-| Verdict          | Task                     | When                                                                                                                                                          |
-| ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **No notes yet** | Reading notes            | `vault.notes = 0` and nothing was left out of the index, which is how the Atlas tells a memory without a first note. The Atlas has the prompt for a first one |
-| **Not set up**   | Checking code pins       | No repository (`totals.repos = 0`, no refs) and `vault.drifted = 0`                                                                                           |
-| **Not set up**   | Saving a shared decision | The connection writes some vault, no `team/<name>` vault is in its reach, and `org` is writable or out of reach as well                                       |
+| Verdict          | Task                     | When                                                                                                                                                                                                                                                            |
+| ---------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **No notes yet** | Reading notes            | `vault.notes = 0` and no entry is reported as left out of the index, which is how the Atlas tells a memory without a first note. The entry links to the Atlas, which has the prompt for a first one, when the first vault the connection writes is one it reads |
+| **Not set up**   | Checking code pins       | No repository (`totals.repos = 0`, no refs) and `vault.drifted = 0`                                                                                                                                                                                             |
+| **Not set up**   | Saving a shared decision | The connection writes some vault, no `team/<name>` vault is in its reach, and `org` is writable or out of reach as well                                                                                                                                         |
 
 What this connection has and cannot use stays amber or red. With no repository,
 an anchor in a note counts as drifted (`unresolved`), so `vault.drifted > 0` means
-that notes hold code pins with nothing to check them against: **Blocked**. A team
+that notes hold code pins that cannot be resolved: **Blocked**. A team
 vault or `org` that is read and cannot be written is **Blocked** when no shared
 vault is writable, and a caveat when only `org` is. No notes beside an entry left
 out of the index stays a caveat, because the note that is missed may be that entry.
@@ -76,7 +79,8 @@ in local Setup uses a disposable shared note and requires a separate, explicit t
   (`cut: true`), affected tasks show **Unconfirmed**.
   Zero visible notes (`vault.notes = 0`) beside an entry left out of the index is also
   flagged as a caveat. With nothing left out it reads **No notes yet**, and the entry says
-  that a note in a vault outside this connection’s read reach is not counted.
+  that a note saved a moment ago may not be indexed yet, and that one in a vault outside
+  this connection’s read reach is not counted.
 - **Preserve access boundaries.** Never broaden vault permissions, share credentials
   or copy private notes into `team/*` or `org` vaults to clear a warning. On a hosted
   server ask the vault owner to check skipped entries. On a local root, when

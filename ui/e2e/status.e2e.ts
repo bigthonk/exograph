@@ -246,7 +246,10 @@ test('Status of a memory that init has just made shows no fault: no notes yet, a
     await page.getByRole('main').getByRole('button', { name: 'Refresh' }).click();
     await expect(verdict(pins)).toHaveText('Blocked on this connection');
     await expect(verdict(pins)).toHaveClass(/text-danger/);
-    await expect(task(pins)).toContainText('1 code anchor has drifted');
+    await expect(task(pins)).toContainText(
+      '1 code anchor in readable vaults cannot be resolved, because no repository is configured to check it against.',
+    );
+    await expect(task(pins)).not.toContainText(/changed|moved/);
     await expect(verdict(notes)).toHaveText('Ready on this connection');
     await expect(verdict(shared)).toHaveText('Not set up');
   } finally {
