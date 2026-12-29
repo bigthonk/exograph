@@ -175,6 +175,75 @@ function expectHumanLine(
 }
 
 test.describe('Review triage', () => {
+  const expectWithinBox = (
+    outer: { x: number; y: number; width: number; height: number },
+    inner: { x: number; y: number; width: number; height: number },
+    label: string,
+  ) => {
+    expect(inner.width, `${label} has width`).toBeGreaterThan(0);
+    expect(inner.height, `${label} has height`).toBeGreaterThan(0);
+    expect(inner.y, `${label} top`).toBeGreaterThanOrEqual(outer.y - 1);
+    expect(inner.y + inner.height, `${label} bottom`).toBeLessThanOrEqual(
+      outer.y + outer.height + 1,
+    );
+    expect(inner.x, `${label} left`).toBeGreaterThanOrEqual(outer.x - 1);
+    expect(inner.x + inner.width, `${label} right`).toBeLessThanOrEqual(outer.x + outer.width + 1);
+  };
+
+  const insideDialogAndViewport = async (page: Page, dialog: Locator, target: Locator) => {
+    const vp = page.viewportSize();
+    expect(vp).not.toBeNull();
+    const d = await dialog.boundingBox();
+    const b = await target.boundingBox();
+    expect(d, 'dialog has layout bounds').not.toBeNull();
+    expect(b, 'target has layout bounds').not.toBeNull();
+    if (!vp || !d || !b) return;
+    expectWithinBox(d, b, 'inside dialog');
+    expectWithinBox({ x: 0, y: 0, width: vp.width, height: vp.height }, b, 'inside viewport');
+    await expect(target).toBeInViewport({ ratio: 1 });
+  };
+
+  const insideContainerAndViewport = async (
+    page: Page,
+    container: Locator,
+    dialog: Locator,
+    target: Locator,
+  ) => {
+    const c = await container.boundingBox();
+    const b = await target.boundingBox();
+    expect(c, 'scroll container has layout bounds').not.toBeNull();
+    expect(b, 'target has layout bounds').not.toBeNull();
+    if (c && b) expectWithinBox(c, b, 'inside scroll container');
+    await insideDialogAndViewport(page, dialog, target);
+  };
+
+  const wheelUntilWithin = async (page: Page, container: Locator, target: Locator) => {
+    const box = await container.boundingBox();
+    expect(box, 'scroll container has layout bounds').not.toBeNull();
+    if (!box) return;
+    const step = Math.max(24, Math.min(180, Math.floor(box.height * 0.4)));
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 40; i += 1) {
+      const vp = page.viewportSize();
+      const c = await container.boundingBox();
+      const b = await target.boundingBox();
+      if (!vp || !c || !b || b.width <= 0 || b.height <= 0) return;
+      const above = b.y < Math.max(c.y - 1, 0);
+      const below = b.y + b.height > Math.min(c.y + c.height + 1, vp.height + 1);
+      if (!above && !below) return;
+      await page.mouse.wheel(0, above ? -step : step);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    }
+  };
+
+  const waitForDialogSettled = async (dialog: Locator) => {
+    await expect
+      .poll(() =>
+        dialog.evaluate((el) => el.getAnimations().every((a) => a.playState === 'finished')),
+      )
+      .toBe(true);
+  };
+
   test('lists defects and unreviewed inferences of readable vaults, by queue, with j/k and Enter', async ({
     page,
     world,
@@ -213,6 +282,298 @@ test.describe('Review triage', () => {
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(`${world.alice.origin}${first ?? ''}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
+  });
+
+  test('triage dialogs align margins with the title, scroll in short windows, and keep Append in sight', async ({
+    page,
+    world,
+  }) => {
+    const expectMarginsMatchTitle = async (dialog: Locator, targets: Locator[]) => {
+      await waitForDialogSettled(dialog);
+      const d = await dialog.boundingBox();
+      const titleInset = await dialog.getByRole('heading', { level: 2 }).evaluate((h2) => {
+        const dialogRect = h2.closest('[role="dialog"]')?.getBoundingClientRect();
+        const rect = h2.getBoundingClientRect();
+        const padLeft = Number.parseFloat(getComputedStyle(h2).paddingLeft);
+        return dialogRect ? rect.left + padLeft - dialogRect.left : 0;
+      });
+      expect(d).not.toBeNull();
+      if (!d) return;
+      expect(titleInset, 'title text has inner left margin').toBeGreaterThanOrEqual(20);
+      for (const target of targets) {
+        const b = await target.boundingBox();
+        expect(b).not.toBeNull();
+        if (!b) continue;
+        expect(Math.abs(b.x - d.x - titleInset), 'left margin matches title').toBeLessThanOrEqual(
+          1,
+        );
+        expect(d.x + d.width - (b.x + b.width), 'right margin is not flush').toBeGreaterThanOrEqual(
+          16,
+        );
+      }
+      const append = await dialog.getByRole('button', { name: 'Append' }).boundingBox();
+      expect(append).not.toBeNull();
+      if (!append) return;
+      expect(
+        d.x + d.width - (append.x + append.width),
+        'Append right margin matches padding',
+      ).toBeGreaterThanOrEqual(20);
+      expect(
+        d.y + d.height - (append.y + append.height),
+        'Append bottom margin is not flush',
+      ).toBeGreaterThanOrEqual(12);
+    };
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, world.alice, '/review');
+    await expect(card(page, AI_LINES.vendor)).toBeVisible();
+
+    // Desktop: inner margins match the title on all sides (not 1px from the border).
+    await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
+    const dialog = page.getByRole('dialog');
+    const text = dialog.getByRole('textbox', { name: /^Text/ });
+    await expect(text).toBeVisible();
+    await expectMarginsMatchTitle(dialog, [
+      dialog.getByText(/Writing as/),
+      text,
+      dialog.getByRole('group', { name: 'Evidence' }),
+    ]);
+    await insideDialogAndViewport(page, dialog, dialog.getByRole('button', { name: 'Append' }));
+    await insideDialogAndViewport(page, dialog, dialog.getByRole('button', { name: 'Cancel' }));
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // Every reported short window (laptop, portrait phones, landscape phone): Endorse,
+    // Supersede, Correct and Dismiss keep Append and Cancel completely in sight, and the
+    // form body scrolls by wheel to reveal its bottom field inside the scroll container.
+    const cases: Array<{
+      viewport: { width: number; height: number };
+      line: string;
+      action: 'Endorse' | 'Supersede' | 'Correct' | 'Dismiss';
+    }> = [
+      { viewport: { width: 1366, height: 650 }, line: AI_LINES.vendor, action: 'Supersede' },
+      { viewport: { width: 1280, height: 600 }, line: AI_LINES.train, action: 'Endorse' },
+      { viewport: { width: 390, height: 664 }, line: AI_LINES.train, action: 'Endorse' },
+      { viewport: { width: 375, height: 667 }, line: DEFECT.line, action: 'Correct' },
+      { viewport: { width: 844, height: 390 }, line: AI_LINES.rollbacks, action: 'Dismiss' },
+    ];
+
+    for (const c of cases) {
+      await page.setViewportSize(c.viewport);
+      const actionButton = card(page, c.line).getByRole('button', { name: c.action });
+      await actionButton.scrollIntoViewIfNeeded();
+      await actionButton.click();
+      await expect(text).toBeVisible();
+
+      const append = dialog.getByRole('button', { name: 'Append' });
+      const cancel = dialog.getByRole('button', { name: 'Cancel' });
+      await insideDialogAndViewport(page, dialog, append);
+      await insideDialogAndViewport(page, dialog, cancel);
+      await expectMarginsMatchTitle(dialog, [dialog.getByText(/Writing as/), text]);
+
+      const scroller = dialog.locator('.overflow-y-auto').first();
+      const before = await scroller.evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        scrollTop: el.scrollTop,
+      }));
+      expect(before.scrollHeight, `${c.action} body overflows and scrolls`).toBeGreaterThan(
+        before.clientHeight,
+      );
+      const where = dialog.getByRole('textbox', { name: 'Where the owner stated it' });
+      await wheelUntilWithin(page, scroller, where);
+      await expect
+        .poll(() => scroller.evaluate((el) => el.scrollTop), {
+          message: `${c.action} body scrolled past initial scrollTop`,
+        })
+        .toBeGreaterThan(before.scrollTop);
+      await insideContainerAndViewport(page, scroller, dialog, where);
+      // Append stays pinned in sight even after scrolling the body.
+      await insideDialogAndViewport(page, dialog, append);
+
+      await cancel.click();
+      await expect(dialog).toHaveCount(0);
+    }
+
+    // At 844x390, submitting by Ctrl+Enter from the Text field on a stale checksum moves
+    // keyboard focus to the save error and brings it inside the scroll container's bounds.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.route('**/api/review/accept', async (route) => {
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: { code: 'stale_checksum', message: 'the note changed' },
+        }),
+      });
+    });
+    try {
+      const endorseBtn = card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' });
+      await endorseBtn.scrollIntoViewIfNeeded();
+      await endorseBtn.click();
+      await expect(text).toBeVisible();
+      await waitForDialogSettled(dialog);
+      const scroller = dialog.locator('.overflow-y-auto').first();
+      const where = dialog.getByRole('textbox', { name: 'Where the owner stated it' });
+      await wheelUntilWithin(page, scroller, where);
+      await where.fill('release planning');
+      await text.focus();
+      await text.press('ControlOrMeta+Enter');
+      const alert = dialog.getByRole('alert');
+      await expect(alert).toContainText('Your text is kept; submit again.');
+      await expect(alert.locator('..')).toBeFocused();
+      await insideContainerAndViewport(page, scroller, dialog, alert);
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      await page.unroute('**/api/review/accept');
+    }
+
+    // At 844x390, a long draft failure error stays scrollable by keyboard alone (Tab + PageDown)
+    // without trapping focus on Cancel.
+    await page.route('**/api/review/draft', async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: {
+            code: 'internal',
+            message: Array.from(
+              { length: 24 },
+              (_, i) => `Diagnostic detail line ${String(i + 1)} about the failed review draft.`,
+            ).join(' '),
+          },
+        }),
+      });
+    });
+    try {
+      const endorseErr = card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' });
+      await endorseErr.scrollIntoViewIfNeeded();
+      await endorseErr.click();
+      const alert = dialog.getByRole('alert');
+      await expect(alert).toContainText('Diagnostic detail line 24');
+      await waitForDialogSettled(dialog);
+      const body = dialog.getByRole('region', { name: 'Review draft' });
+      await expect(body).toBeFocused();
+      const errBefore = await body.evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        scrollTop: el.scrollTop,
+      }));
+      expect(errBefore.scrollHeight, 'long draft error overflows body').toBeGreaterThan(
+        errBefore.clientHeight,
+      );
+      await page.keyboard.press('PageDown');
+      await expect
+        .poll(() => body.evaluate((el) => el.scrollTop), {
+          message: 'keyboard PageDown scrolls the draft error body',
+        })
+        .toBeGreaterThan(errBefore.scrollTop);
+      await page.keyboard.press('Tab');
+      const errCancel = dialog.getByRole('button', { name: 'Cancel' });
+      await expect(errCancel).toBeFocused();
+      await insideDialogAndViewport(page, dialog, errCancel);
+      await page.keyboard.press('Enter');
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      await page.unroute('**/api/review/draft');
+    }
+
+    // At high zoom (e.g. 1280x600 at 400% -> 320x150 CSS px), the entire dialog scrolls
+    // as one container so both form fields and Append stay reachable by wheel.
+    await page.setViewportSize({ width: 320, height: 150 });
+    const endorseZoom = card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' });
+    await endorseZoom.scrollIntoViewIfNeeded();
+    await endorseZoom.click();
+    await expect(text).toBeVisible();
+    await waitForDialogSettled(dialog);
+    const zoomBefore = await dialog.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollTop: el.scrollTop,
+    }));
+    expect(zoomBefore.scrollHeight, 'zoomed dialog overflows and scrolls').toBeGreaterThan(
+      zoomBefore.clientHeight,
+    );
+    const zoomWhere = dialog.getByRole('textbox', { name: 'Where the owner stated it' });
+    await wheelUntilWithin(page, dialog, zoomWhere);
+    await insideDialogAndViewport(page, dialog, zoomWhere);
+    const zoomAppend = dialog.getByRole('button', { name: 'Append' });
+    await wheelUntilWithin(page, dialog, zoomAppend);
+    await expect
+      .poll(() => dialog.evaluate((el) => el.scrollTop), {
+        message: 'zoomed dialog scrolled past initial scrollTop',
+      })
+      .toBeGreaterThan(zoomBefore.scrollTop);
+    await insideDialogAndViewport(page, dialog, zoomAppend);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('dialogs stay reachable by sight or wheel in a short window', async ({ page, world }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+
+    const reachButton = async (dialog: Locator, button: Locator) => {
+      await waitForDialogSettled(dialog);
+      const scroller = button.locator(
+        'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " overflow-y-auto ") and not(@role="dialog")][1]',
+      );
+      if ((await scroller.count()) > 0) {
+        const before = await scroller.evaluate((el) => ({
+          scrollTop: el.scrollTop,
+        }));
+        const vp = page.viewportSize();
+        const c = await scroller.boundingBox();
+        const b = await button.boundingBox();
+        const alreadyVisible =
+          vp !== null &&
+          c !== null &&
+          b !== null &&
+          b.width > 0 &&
+          b.height > 0 &&
+          b.y >= Math.max(c.y - 1, 0) &&
+          b.y + b.height <= Math.min(c.y + c.height + 1, vp.height + 1);
+        if (!alreadyVisible) {
+          await wheelUntilWithin(page, scroller, button);
+          await expect
+            .poll(() => scroller.evaluate((el) => el.scrollTop), {
+              message: 'overflowing dialog scrolled past initial scrollTop',
+            })
+            .not.toBe(before.scrollTop);
+        }
+        await insideContainerAndViewport(page, scroller, dialog, button);
+        return;
+      }
+      await insideDialogAndViewport(page, dialog, button);
+    };
+
+    // Add a memory (QuickCapture): Save stays in sight.
+    await open(page, world.alice, '/review');
+    await page.getByRole('banner').getByRole('button', { name: 'Add a memory' }).click();
+    const addDialog = page.getByRole('dialog', { name: 'Add a memory' });
+    await expect(addDialog).toBeVisible();
+    await reachButton(addDialog, addDialog.getByRole('button', { name: 'Save' }));
+    await addDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(addDialog).toHaveCount(0);
+
+    // Keyboard map: Close is reachable by wheel inside its scroll container.
+    await page.getByRole('banner').getByRole('button', { name: 'Keyboard map' }).click();
+    const mapDialog = page.getByRole('dialog', { name: 'Keyboard map' });
+    await expect(mapDialog).toBeVisible();
+    await reachButton(mapDialog, mapDialog.getByRole('button', { name: 'Close' }));
+    await mapDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(mapDialog).toHaveCount(0);
+
+    // New observation (Composer) from Inspector: Append stays in sight.
+    await open(page, world.alice, `/inspect?vault=org&note=${encodeURIComponent(DEFECT.path)}`);
+    await expect(page.getByRole('listbox').first()).toBeVisible();
+    await page.getByRole('heading', { level: 1, name: 'Inspector' }).focus();
+    await page.keyboard.press('n');
+    const composeDialog = page.getByRole('dialog', { name: 'New observation' });
+    await expect(composeDialog).toBeVisible();
+    await reachButton(composeDialog, composeDialog.getByRole('button', { name: 'Append' }));
+    await composeDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(composeDialog).toHaveCount(0);
   });
 });
 

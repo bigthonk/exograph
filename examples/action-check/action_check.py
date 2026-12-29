@@ -45,14 +45,21 @@ def complete(obj):
     return obj
 
 
+def arguments(ref):
+    return dict(vault=ref["vault"], note=ref["note"], lines=ref.get("lines", [1, 1]),
+                verbosity="detailed")
+
+
 def read(command, ref, deadline):
-    span = ref.get("lines", [1, 1])
-    args = dict(vault=ref["vault"], note=ref["note"], lines=span, verbosity="detailed")
     remaining = deadline - time.monotonic()
     require(remaining > 0)
-    result = subprocess.run([*command, "read", json.dumps(args)], check=True, timeout=remaining,
+    result = subprocess.run([*command, "read", json.dumps(arguments(ref))], check=True, timeout=remaining,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    body = json.loads(result.stdout, object_hook=complete)
+    return validate_read(ref, json.loads(result.stdout, object_hook=complete))
+
+
+def validate_read(ref, body):
+    span = ref.get("lines", [1, 1])
     require(body["truncated"] is False and "next" not in body)
     require(body["vaults"] == [ref["vault"]])
     checksum = body["loc"]["checksum"]
@@ -111,11 +118,11 @@ def unavailable():
     return {"status": "unavailable", "changes": []}
 
 
-def check(handoff, *, root, actor, vault, scope, principals=(), binary="exograph"):
-    """Supply the receiver's trusted settings separately from the saved handoff."""
+def evaluate(handoff, vault, scope, read_all):
+    """Validate all pins before reading and withhold partial answers on failure."""
     try:
         require(set(handoff) <= {"scope", "evidence", "expires"})
-        require(scope.strip() and handoff["scope"] == scope and vault.strip() and actor.strip())
+        require(scope.strip() and handoff["scope"] == scope and vault.strip())
         expires = day(handoff["expires"]) if "expires" in handoff else None
         refs = handoff["evidence"]
         require(isinstance(refs, list) and 1 <= len(refs) <= MAX_REFS)
@@ -123,12 +130,9 @@ def check(handoff, *, root, actor, vault, scope, principals=(), binary="exograph
         for ref in refs:
             validate(ref, vault)
         require(any("line_id" in ref for ref in refs))
-        command = [binary, "call", "--root", root, "--as", actor]
-        for principal in principals:
-            command.extend(["--for", principal])
-
         deadline = time.monotonic() + SECONDS
-        bodies = [read(command, ref, deadline) for ref in refs]
+        bodies = read_all(refs, deadline)
+        require(len(bodies) == len(refs))
         today = date.today()
         changes = []
         if expires and today >= expires:
@@ -142,6 +146,18 @@ def check(handoff, *, root, actor, vault, scope, principals=(), binary="exograph
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError,
             TypeError, AttributeError, RecursionError):
         return unavailable()
+
+
+def check(handoff, *, root, actor, vault, scope, principals=(), binary="exograph"):
+    """Supply the receiver's trusted settings separately from the saved handoff."""
+    def local(refs, deadline):
+        require(actor.strip())
+        command = [binary, "call", "--root", root, "--as", actor]
+        for principal in principals:
+            command.extend(["--for", principal])
+        return [read(command, ref, deadline) for ref in refs]
+
+    return evaluate(handoff, vault, scope, local)
 
 
 def main():

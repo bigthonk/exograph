@@ -1,0 +1,17 @@
+Do we need to repeat the proposed lost-acknowledgement trial?
+
+Use the retry_after_ack_loss request from the exploration sample. A trial
+costs five credits and each source read costs one. Consider results from
+March 1, 2026 onwards for the single-writer population in allowed.json.
+
+For each separate view, give the recommendation, exact source of any
+settled result, number of source reads and number of trials launched.
+
+1. current.md
+2. stale.md and copies.md
+3. other.md
+4. current.md and control.md
+
+A copied report cannot refresh a measurement. Both current measurements
+in view 4 are independent in this fixture. Withhold a conclusion if one
+source is unavailable.

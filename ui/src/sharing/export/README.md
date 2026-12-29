@@ -13,13 +13,37 @@ none of those details. To send selected observations as text instead, use the sa
    the last day shown, up to today. It works even in a small vault. The recap exclusions apply.
 3. Untick observations, individual sources or code references, or **Attribution** for all writer
    chains. A reference shared by several observations has one switch. Only retained observations
-   contribute references. Check the new numbers, counts and warnings under **Final handoff**.
-   An observation losing its last citation is marked in the copy and called out on screen.
-   Unresolved sources and missing or unresolved code are unavailable. A changed code pin is
-   labeled. Presence of a citation says nothing about whether it supports the claim.
-4. Read the entire plain text and press **Copy handoff**. The button rechecks the project, note
+   contribute references. Each selected observation shows how many citations you kept and
+   removed. Removing a shared source changes both counts for every observation that cites it.
+   An observation with a second citation keeps that reference.
+4. When a selected observation loses a citation, **Review omissions** appears under
+   **Final handoff**. Choose it, then use Tab to move and Space to untick
+   any affected observation whose meaning changed. The text, numbered references and UTF-8
+   byte count update with each choice. A line you keep says **Some evidence omitted** if
+   another reference remains, or **Evidence omitted · No citation included** if you removed
+   the last one. Both labels travel with the copy and name no excluded source.
+   **Copy handoff** stays disabled during review. **Apply changes** updates the selection.
+   **Cancel changes** restores the exact preview from before the review. Neither copies
+   anything. To drop all lines that lost their last citation at once, use
+   **Omit unsupported observations** outside the review.
+5. Read the entire plain text and press **Copy handoff**. The button rechecks the project, note
    and access, then passes the exact preview string to the clipboard. If the browser refuses the
    clipboard, the text can be selected by hand. **Back to pictures** discards the draft.
+
+You can tick an observation again under **Include in the copy**. Any reference you unticked
+stays off, even if its switch disappeared. Changing the references recalculates the labels.
+If a fresh check finds different words or citations, the preview and observation choices
+are discarded. Preview the note again and check every line. **Attribution** keeps its
+previous setting for that note. If you had excluded references,
+the new preview of that note starts with all references off. Choosing another note starts
+a new draft.
+
+“Unsupported” here means the selection removed all available citations. A line with no
+recorded citation or only unavailable evidence gets its own explanation and stays selected
+when you omit unsupported observations. Unresolved sources and missing or unresolved code
+are unavailable. A changed code pin is labeled. The counts track references only. They
+cannot tell whether a citation supports or contradicts a statement. Missing evidence leaves
+the question open. The editor checks the references on the note and never reads their contents.
 
 The size counts UTF-8 bytes before clipboard or paste-target conversions. No rich text, file,
 note path, checksum, hidden metadata, source contents or session history is attached. Only
