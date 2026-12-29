@@ -6,7 +6,7 @@ speaks against it.
 """
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import date
 import json
@@ -171,7 +171,11 @@ def parse_frontmatter(text, more=False):
 
 
 class Search:
-    """One bounded search, over a single MCP session. Count text payloads once."""
+    """One bounded question, over a single MCP session. Count text payloads once.
+
+    Make a new one for each question: calls, bytes and looks are counted over its life,
+    and when one of the limits is reached the reading is unfinished.
+    """
 
     def __init__(self, server, project=None):
         if project is not None and (not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)*", project)
@@ -208,7 +212,6 @@ class Search:
         self.vaults = None
         self.checksums = {}
         self.extent = {}
-        self.looks = 0
         while self.calls < MAX_CALLS:
             body = self.call("search", args)
             if any(body.get(k) for k in ("partial", "unindexed", "skipped")):
@@ -555,6 +558,8 @@ class Standing:
         self.scanned = {note_of(hit["loc"]) for hit in hits}
         self.unstarted = {location(hit["loc"]) for hit in hits
                           if "lines" in hit["loc"] and start(hit) > today}
+        self.started = {location(hit["loc"]) for hit in hits
+                        if "lines" in hit["loc"]} - self.unstarted
         self.ids = defaultdict(list)
         for key in lines:
             if key[3]:
@@ -584,9 +589,10 @@ class Standing:
         found = set()
         for edge in self.links(note):
             source, target = edge["from"], edge["to"]
-            # A relation between two lines has their ids. One between two notes has none.
-            if (edge["kind"] != "relation" or "line_id" in source or "line_id" in target
-                    or note_of(source) == note_of(target)):
+            # A relation between two notes runs from a line under Relations, which has no
+            # id, to a note as a whole. One that names a line or a span replaces no note.
+            if (edge["kind"] != "relation" or "lines" not in source or "line_id" in source
+                    or "lines" in target or note_of(source) == note_of(target)):
                 continue
             name = edge.get("name", "").casefold()
             if name in REPLACES and note_of(target) == note:
@@ -622,21 +628,27 @@ class Standing:
         if not mark:
             return []
         found, unsure = {}, {}
+        aimed_elsewhere = Counter()  # Pointers that `links` shows at a twin in another note.
         for edge in self.links(note_of(loc)):
-            target = edge["to"]
-            if (edge["kind"] == "relation" and edge.get("name") == "contradicts"
-                    and (note_of(target), target.get("line_id")) == (note_of(loc), mark)):
-                source = edge["from"]
-                found[note_of(source), tuple(source.get("lines", ()))] = source
+            source, target = edge["from"], edge["to"]
+            if (edge["kind"] != "relation" or edge.get("name") != "contradicts"
+                    or target.get("line_id") != mark):
+                continue
+            key = note_of(source), tuple(source.get("lines", ()))
+            if note_of(target) == note_of(loc):
+                found[key] = source
+            else:
+                aimed_elsewhere[key] += 1
         # Identical lines share an id, and a scan of one directory may not hold the twin.
         # Then only `links` says which line a pointer means, and the scan alone is a guess.
         twins = self.search.project is not None or len(self.ids[loc["vault"], mark]) > 1
         for hit in self.lines.values():
             pointers = hit.get("line", {}).get("pointers", ())
             key = note_of(hit["loc"]), tuple(hit["loc"]["lines"])
-            if key not in found and hit["loc"]["vault"] == loc["vault"] and any(
-                    p.get("type") == "contradicts" and p.get("resolved")
-                    and p.get("line_id") == mark for p in pointers):
+            aimed = sum(p.get("type") == "contradicts" and bool(p.get("resolved"))
+                        and p.get("line_id") == mark for p in pointers)
+            if (key not in found and hit["loc"]["vault"] == loc["vault"]
+                    and aimed > aimed_elsewhere[key]):
                 found[key] = hit["loc"]
                 if twins:
                     unsure[key] = "another line may share this id, and `links` did not say"
@@ -645,8 +657,14 @@ class Standing:
             known = self.lines.get(location(source)) if "lines" in source else None
             entry = {"loc": source}
             if known:
-                if expired(known, self.today) or known.get("superseded_by"):
+                later = [location(x) if "lines" in x else None
+                         for x in known.get("superseded_by", ())]
+                if expired(known, self.today) or any(x in self.started for x in later):
                     continue
+                if later:
+                    # What is left names no line of the scan that has started. A line that
+                    # has not started was taken out of the list before.
+                    unsure[key] = "whether a line that replaces it has started is not shown"
                 entry["text"] = claim(known)
             elif "lines" in source and location(source) in self.unstarted:
                 continue
@@ -675,8 +693,9 @@ def doubts(first, others, named, standing, raw, today):
         found.append({"kind": "tied", "with": level, "why": (
             f"{len(level)} more line(s) match the question in the same way "
             f"({candidate['reason']['kind']}), and only vault, path and line order them"
-            + (f"; they lie in {', '.join(places)}, and the question names none of these"
-               if len(places) > 1 else ""))})
+            + (f"; they lie in {', '.join(places)}, and the question does not name one "
+               "of these alone" if len(places) > 1 and (not named or elsewhere(loc, named))
+               else ""))})
     against = standing.disputes(loc)
     if against:
         found.append({"kind": "disputed", "disputed_by": [e["loc"] for e in against],
@@ -733,10 +752,16 @@ def decide(search, question, *, include_context=True):
     raw = {location(hit["loc"]): hit for hit in hits if "lines" in hit["loc"]}
     lines, aliases = read_scan(hits, today)
     plain, broken = rank(query, capitals, lines, aliases, today, include_context)
-    if broken:
+    # A detailed hit says twice which lines replace it. `find` reads the outer list. If
+    # the two differ, which of them holds is not known.
+    mixed = any(hit["line"].get("superseded_by", []) != hit.get("superseded_by", [])
+                for hit in hits if "line" in hit)
+    if broken or mixed:
+        missing = ("a replacement chain in this scan could not be followed" if broken else
+                   "a line of this scan gives two different lists of what replaces it")
         if not plain:
-            raise Incomplete("a replacement chain could not be followed")
-        return unread(plain, "a replacement chain in this scan could not be followed")
+            raise Incomplete(missing)
+        return unread(plain, missing)
     standing = Standing(search, hits, lines, today)
     retired = {}  # Notes whose vocabulary no longer counts, and why.
     try:

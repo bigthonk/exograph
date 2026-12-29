@@ -23,14 +23,17 @@ SECOND = HERE / "development"  # The second public set, on which `decide` was de
 
 
 def read_cases(path):
-    """Class, question, directory and pinned place of each row. `note` and `vault` are optional."""
+    """Class, question, directory and pinned place of each row. The column `note` is
+    optional. Every pin is a line of the vault `org`, the only vault that is scored."""
     with path.open(encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f, delimiter="\t"):
+            if "vault" in row:
+                raise RuntimeError("a set pins lines of the vault `org` and has no column `vault`")
             project = None if row["project"] == "-" else row["project"]
             pin = None
             if row["line"] != "-":
                 note = row.get("note") or project + "/rules.md"
-                pin = (row.get("vault") or "org", note, int(row["line"]))
+                pin = ("org", note, int(row["line"]))
             yield row["class"], row["query"], project, pin
 
 
@@ -51,7 +54,8 @@ def reader_of(root):
 @contextmanager
 def corpus(binary, holdout=False, where=None, reader=None):
     """A synced copy of one set: the first public one, #393's holdout, or a directory
-    laid out as `development/` (`cases.tsv`, `exograph.toml`, `vaults/`)."""
+    laid out as `development/` (`cases.tsv`, `exograph.toml`, `vaults/`) or as this
+    directory (`cases.tsv`, `fixture/exograph.toml`, `fixture/vaults/`)."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         if holdout:
@@ -62,8 +66,9 @@ def corpus(binary, holdout=False, where=None, reader=None):
             cases = [(q["class"], q["query"], None, pin) for q, pin in run.cases()]
             flags = ["--as", "agent:scout", "--for", "person:lee"]
         elif where:
-            shutil.copy2(where / "exograph.toml", root / "exograph.toml")
-            shutil.copytree(where / "vaults", root / "vaults")
+            notes = where / "fixture" if (where / "fixture").is_dir() else where
+            shutil.copy2(notes / "exograph.toml", root / "exograph.toml")
+            shutil.copytree(notes / "vaults", root / "vaults")
             cases = list(read_cases(where / "cases.tsv"))
             flags = reader or reader_of(root)
         else:
@@ -82,8 +87,10 @@ def measure(server, question, project, method):
     """Locations in order, bytes, calls, milliseconds, and what the method puts first.
 
     The last member tells an unfinished reading and a doubted first answer apart from
-    a plain one. Only `decide` names a first answer of its own and can doubt it. For the
-    other methods an unfinished reading raises `Incomplete`, as it leaves nothing to score.
+    a plain one. Only `decide` names a first answer of its own and can doubt it. An
+    unfinished reading leaves nothing to score: `decide` gives no location then, and the
+    other methods raise `Incomplete`. The exception carries what the question cost so far
+    in `cost`, as bytes, calls and milliseconds.
     """
     if method == "#874":
         # The unmodified module exported from git, see README.
@@ -92,31 +99,43 @@ def measure(server, question, project, method):
     start = perf_counter()
     search = (finder874.Search if method == "#874" else Search)(server, project)
     state = {"incomplete": False, "doubtful": False}
-    if method == "decide":
-        answer = decide(search, question)
-        hits = answer["candidates"]
-        first = answer["first"]
-        state["incomplete"] = answer["outcome"] == "incomplete"
-        state["doubtful"] = bool(first) and answer["first_choice"]["doubtful"]
-    else:
-        if method == "finder":
-            answer = find(search, question)
-            if answer.get("incomplete"):
-                raise Incomplete
-            hits = answer["candidates"]
-        elif method == "#874":
-            hits = finder874.find(search, question)["candidates"]
+    try:
+        if method == "decide":
+            answer = decide(search, question)
+            first = answer["first"]
+            state["incomplete"] = answer["outcome"] == "incomplete"
+            state["doubtful"] = bool(first) and answer["first_choice"]["doubtful"]
+            # The candidates of an unfinished reading are unchecked and are not scored.
+            hits = [] if state["incomplete"] else answer["candidates"]
         else:
-            hits = search.hits(question, method)
-        first = hits[0] if hits else None
+            if method == "finder":
+                answer = find(search, question)
+                if answer.get("incomplete"):
+                    raise Incomplete
+                hits = answer["candidates"]
+            elif method == "#874":
+                hits = finder874.find(search, question)["candidates"]
+            else:
+                hits = search.hits(question, method)
+            first = hits[0] if hits else None
+    except Incomplete as unfinished:
+        unfinished.cost = search.size, search.calls, 1000 * (perf_counter() - start)
+        raise
     elapsed = 1000 * (perf_counter() - start)
     return ([hit["loc"] for hit in hits], search.size, search.calls, elapsed,
             first and first["loc"], state)
 
 
+def methods_of(holdout=False, with_874=False):
+    """The methods that a set is scored with. #393's holdout is used up: `decide` was not
+    developed on it, is not run on it, and no gate of `decide` is printed for it."""
+    methods = tuple(name for name in METHODS if not (holdout and name == "decide"))
+    return (*methods, "#874") if with_874 else methods
+
+
 def compare(binary, holdout=False, with_874=False, where=None, reader=None):
     groups = defaultdict(list)
-    methods = (*METHODS, "#874") if with_874 else METHODS
+    methods = methods_of(holdout, with_874)
     with (corpus(binary, holdout, where, reader) as (root, flags, cases),
           session(binary, root, flags) as server):
         if holdout:
@@ -129,10 +148,11 @@ def compare(binary, holdout=False, with_874=False, where=None, reader=None):
             for method in methods:
                 try:
                     locs, size, calls, ms, first, state = measure(server, question, project, method)
-                except Incomplete:
-                    # No list to score. It is counted as an unfinished reading, with no
-                    # bytes or calls, so that one question cannot void a set scored once.
-                    locs, size, calls, ms, first = [], 0, 0, 0.0, None
+                except Incomplete as unfinished:
+                    # No list to score. It is counted as an unfinished reading with what
+                    # it cost, so that one question cannot void a set scored once.
+                    size, calls, ms = unfinished.cost
+                    locs, first = [], None
                     state = {"incomplete": True, "doubtful": False}
                 if any(loc["vault"] != "org" for loc in [*locs, *([first] if first else [])]):
                     raise RuntimeError("unexpected private result")
@@ -163,19 +183,38 @@ def report(groups):
     results = [("Recall gate", passes(groups))]
     if ("rename", "#874") in groups:
         results.append(("Rename gate", rename_passes(groups)))
-    results.append(("Nothing lost gate", nothing_lost(groups)))
-    before, after = (sum(row[k] for (_, name), rows in groups.items() if name == method
-                         for row in rows for k in (2, 3)) for method in ("finder", "decide"))
-    results.append((f"Fewer wrong gate ({after} wrong first or false positive, finder {before})",
-                    after < before))
+    if any(method == "decide" for _, method in groups):
+        results.append(("Nothing lost gate", nothing_lost(groups)))
+        plain = [row for kind in ("exact", "acronym") for row in groups.get((kind, "decide"), ())]
+        got = sum(row[0] for row in plain)
+        results.append((f"Exact and acronym gate ({got}/{len(plain)} right first)",
+                        got == len(plain)))
+        before, after = still_wrong(groups)
+        results.append((f"Fewer wrong gate ({after} wrong first or false positive, "
+                        f"finder {before})", after < before))
     for name, ok in results:
         print(name, "PASS" if ok else "FAIL")
     return all(ok for _, ok in results)
 
 
+def still_wrong(groups):
+    """Wrong first answers and false positives of `finder` and of `decide`. A question
+    that `decide` did not finish reading keeps what `finder` made of it, so an unfinished
+    reading never counts as one wrong answer fewer."""
+    before = after = 0
+    for (kind, method), rows in groups.items():
+        if method != "decide":
+            continue
+        for old, new in zip(groups[kind, "finder"], rows, strict=True):
+            before += old[2] + old[3]
+            after += old[2] + old[3] if new[8] else new[2] + new[3]
+    return before, after
+
+
 def nothing_lost(groups):
     """Question by question against `finder`: no right first answer is lost in any class,
-    no line leaves the first five, and no wrong first answer or false positive is new."""
+    no line leaves the first five, and no wrong first answer or false positive is new.
+    An unfinished reading of `decide` scores no line, so it loses what `finder` found."""
     for (kind, method), rows in groups.items():
         if method != "decide":
             continue

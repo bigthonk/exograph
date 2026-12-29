@@ -129,8 +129,8 @@ the path as incomplete.
 
 `recall.py` prints the answer of `decide`. It makes the same scan as `find`,
 which is the finder described above and is unchanged. Then it reads what the
-notes of the candidates say about their own standing, and adds four members to
-the answer.
+notes of the candidates say about their own standing, and adds five members to
+the answer: `outcome`, `first`, `first_choice`, `competing` and `ruled_out`.
 
 ```sh
 root=$(mktemp -d)
@@ -175,15 +175,17 @@ with a `kind` and a sentence in `why`:
 | `kind` | What the reader can see |
 |---|---|
 | `tied` | Other candidates match in the same way, and only vault, path and line put this one first. `with` lists them. |
-| `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. Such a line is a candidate only if it matches the question itself. |
+| `disputed` | A `[contradiction]` line in force points at it. `disputed_by` gives the places and `dispute_evidence` the text. `decide` adds no such line to the candidates. It is one only where `find` lists it: it matches the question, or it stands in the same note and holds half of the question's words. |
 | `tentative` | The line is marked `#hunch` or has a category such as `[proposal]`, `[idea]` or `[question]`. |
 | `path` | A word of the path reads as not current (`archive`, `drafts`, `legacy`, `old`), and the frontmatter does not say so. |
 | `replacement_unclear` | A note is named as replacing this one and is itself a draft or out of force. |
 | `replacement_scheduled` | A line that replaces this one starts on a later day. `from` gives the day. |
 
-A dispute is dropped only when its line has ended or was replaced, or when its
-note is out of force by the two rules above. If that cannot be checked, the
-dispute is kept and its entry says why under `unchecked`.
+A dispute is dropped only when its line has ended, when a line of the scan
+that has started replaced it, when its note is out of force by the two rules
+above, or when `links` shows its pointer at an identical line of another note.
+If one of these cannot be checked, the dispute is kept and its entry says why
+under `unchecked`.
 
 **No first answer is given in two cases, and `outcome` says which.**
 
@@ -194,7 +196,8 @@ dispute is kept and its entry says why under `unchecked`.
   where. The frontmatter of a candidate's note is not plain `key: value` lines,
   a read ended before a line that the scan returned, the note that replaces a
   candidate or its alias lies outside a scan narrowed with `--project`, a
-  replacement chain broke, or an answer changed, was cut or went over a limit.
+  replacement chain broke, a line of the scan gives two different lists of
+  what replaces it, or an answer changed, was cut or went over a limit.
   `candidates` then holds what the scan found, unchecked, and `incomplete` is
   true. This is missing data and not a negative result.
 
@@ -219,21 +222,25 @@ dispute is kept and its entry says why under `unchecked`.
 Python callers choose. `find(search, question)` gives the candidates of one
 scan and makes no other call, as [project vocabulary](../project-vocabulary/)
 needs it. `decide(search, question)` gives the answer above. Both take
-`include_context=False`.
+`include_context=False`. Make a new `Search` for each question: its limits
+count over its life.
 
 ### What it reads, and its limits
 
 - For each candidate, in order, until five stand: the first 20 lines of its
   note for the frontmatter (more in pieces of 20, up to 100, if the frontmatter
-  is longer) and one `links` call for the relations of the note. A source has
-  no frontmatter of its own and costs the `links` call alone. A note that its
-  status rules out costs no `links` call. The note that declares an alias, a
-  note named as a replacement and the note of a contradicting line are read in
-  the same way. A question without candidates makes no further call.
+  is longer) and one `links` call for the relations of the note, with one more
+  for every further 50 relations. A note is read once, however many candidates
+  it holds. A source has no frontmatter of its own and costs the `links` call
+  alone. A note that its status rules out costs no `links` call. The note that
+  declares an alias, a note named as a replacement and the note of a
+  contradicting line are read in the same way. A question without candidates
+  makes no further call.
 - At most 16 such calls follow the scan, within the same 1 MiB of answers.
   Beyond that the outcome is `incomplete`.
-- Every answer is held to the scan: the same list of vaults, the same checksum
-  for each note, and the shape of the contract. The scan holds only the vaults
+- Every answer is held to the scan and to the shape of the contract: `links`
+  names the same vaults as the scan, `read` the one vault it was asked for,
+  and each note keeps the checksum that the scan saw. The scan holds only the vaults
   that the reader may read, and a relation does not cross from one vault into
   another. So a line in someone else's private vault cannot rule anything out,
   dispute anything or be named, and the answer is the same with it and without
@@ -249,11 +256,16 @@ needs it. `decide(search, question)` gives the answer above. Both take
 - A category is part of what a line says and rules nothing out: a
   `[rejected]` line is the record of a rejection. Only the frontmatter of the
   note and a relation between notes do.
+- A relation that names one line (`replaces [[Old#^id]]`) replaces no note and
+  is not read. A line is replaced by a `[supersedes]` line, which the scan
+  follows. The server gives a relation to a heading as a relation to its note,
+  and it is read as one.
 - An unfinished reading costs a first answer that `find` would have given. The
   second set has no such case. The tests show each of them.
 - `status` is no key of the [contract](../../docs/CONTRACT.md#41-notes), which
-  reads `title`, `type` and `author`. It is a convention of the notes, and a
-  vault that does not use it gets no help from the first rule.
+  reads `title`, `type` and `author`. It is a convention of the notes. A vault
+  that uses neither it nor `type: archive` or `draft` gets no help from the
+  first rule.
 
 ## Measurements
 
@@ -274,7 +286,8 @@ scores, bytes and call counts at `a0d77afa9` with context on by default.
 To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
-test home.
+test home. `--holdout` runs literal, words, the finder and #874. It does not
+run `decide`, which was not developed on that set and is not scored on it.
 
 ```sh
 mkdir -p target/review
@@ -438,10 +451,14 @@ ones apart. One Linux run on the debug portable binary. Timing varies.
 | unavailable | finder | - | - | 0 | 3 | 4 | 0 | - | - | 10252 | 1.0 | 5.13 |
 | unavailable | decide | - | - | 0 | 0 | 7 | 0 | 0 | 0 | 10587 | 1.7 | 6.40 |
 
-Two gates compare `decide` with `finder`, question by question. **Nothing
-lost** passes: no right first answer is lost in any class, no pinned line
-leaves the first five, and no wrong first answer or false positive is new.
+Three gates are about `decide`. **Nothing lost** compares it with `finder`
+question by question and passes: no right first answer is lost in any class,
+no pinned line leaves the first five, and no wrong first answer or false
+positive is new. **Exact and acronym** passes: all 8 are right first.
 **Fewer wrong** passes: 5 wrong first answers and false positives against 13.
+An unfinished reading scores no line and no first answer, so it loses what
+`finder` found, and in the last gate it keeps the count of `finder`: it can
+fail a gate and cannot pass one. The set has none.
 Five wrong first answers became right ones (three by status, one by a
 replacement between notes, one by the named project), and three false
 positives went, because the only matching line was archived, a draft or
@@ -464,10 +481,23 @@ two replacements that start in 2099, and one dispute. The doubt separates
 right from wrong only in part, and two wrong answers carry none.
 
 On the first set `decide` gives the candidates and the first answer of `find`
-for every question, as no note there says anything of its standing. It costs
-3.0 to 5.0 calls where `find` costs 1.0, and 1,600 to 3,000 bytes more.
+for every question, as no note there says anything of its standing. Where
+there is a candidate it costs 3.0 to 5.0 calls by class, against 1.0 for
+`find`, and 1,600 to 3,000 bytes more. A question without candidates costs
+what `find` costs.
 
 ### Second holdout
 
 Not scored at this commit. A second holdout is written by someone who has not
-seen the rule, and is scored once after the rule is frozen.
+seen the rule, and is scored once after the rule is frozen:
+
+```sh
+python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --set DIRECTORY --enforce-gates
+```
+
+`DIRECTORY` holds `cases.tsv`, `exograph.toml` and `vaults/` as
+[`development/`](development/) does, or `cases.tsv` and `fixture/` as this
+directory does. `cases.tsv` has the columns `class`, `project`, `query` and
+`line`, and may have `note` for a pin outside `rules.md`. Every pin is a line
+of the vault `org`. The reader is the one agent of `exograph.toml` acting for
+its owner, or the one named with `--as` and `--for`.

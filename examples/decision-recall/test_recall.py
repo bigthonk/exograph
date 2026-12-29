@@ -60,6 +60,11 @@ def observation(path, number, mark, text, category="decision", pointers=(), **li
                      "pointers": list(pointers), "anchors": [], **line}}
 
 
+def replaced(hit, *by):
+    """The hit as the server gives a replaced line: both lists name what replaces it."""
+    return dict(hit, superseded_by=list(by), line=dict(hit["line"], superseded_by=list(by)))
+
+
 def scan(*hits):
     return {"vaults": ["org"], "more": False, "hits": list(hits)}
 
@@ -654,9 +659,7 @@ class First(unittest.TestCase):
             self.assertTrue(compare.report(groups))
         self.assertIn("Fewer wrong gate (5 wrong first or false positive, finder 13) PASS",
                       printed.getvalue())
-        # Every private line stays out: a first answer or candidate of another vault raises.
-        self.assertTrue(all(len(rows) == len(groups[kind, "finder"])
-                            for (kind, _), rows in groups.items()))
+        self.assertIn("Exact and acronym gate (8/8 right first) PASS", printed.getvalue())
 
     def test_a_tie_is_doubt_and_names_the_projects(self):
         answer = self.ask("DRP sign-off")
@@ -665,7 +668,7 @@ class First(unittest.TestCase):
         tied, = answer["first_choice"]["doubts"]
         self.assertEqual((tied["kind"], [x["note"] for x in tied["with"]]),
                          ("tied", ["tansy/rules.md"]))
-        self.assertIn("they lie in quince, tansy, and the question names none of these",
+        self.assertIn("they lie in quince, tansy, and the question does not name one of these alone",
                       tied["why"])
         self.assertEqual([spot(c) for c in answer["competing"]], ["tansy/rules.md:12"])
         # A weaker kind of match is no tie: a phrase leads all words without doubt.
@@ -720,7 +723,11 @@ class First(unittest.TestCase):
                 self.assertEqual(answer["first_choice"]["reason"], "kept")
                 self.assertEqual(spot(answer["first"]), "medlar/more.md:12")
                 self.assertIn("sorrel/more.md", [c["loc"]["note"] for c in answer["competing"]])
-                self.assertEqual(answer["first_choice"]["doubts"][0]["kind"], "tied")
+                tied = answer["first_choice"]["doubts"][0]
+                self.assertEqual(tied["kind"], "tied")
+                # Whether the question names both or neither, it names no one of them alone.
+                self.assertTrue(tied["why"].endswith(
+                    "they lie in medlar, sorrel, and the question does not name one of these alone"))
         # A known limit: a word that is also the name of a directory is read as that
         # project, whatever the question meant by it.
         server = self.grown({
@@ -740,6 +747,17 @@ class First(unittest.TestCase):
                          ["sorrel/gate/rules.md:12", "sources/badges.md:2",
                           "sorrel/rules.md:20", "medlar/rules.md:18"])
         self.assertEqual([x["loc"]["note"] for x in answer["first_choice"]["passed_over"]], [])
+        # Two lines of the named project that tie lie in it, and the doubt does not say
+        # that the question names none of their directories.
+        server = self.grown({
+            "sorrel/gate/rules.md": note("Gate", f"- [decision] Sorrel hatch opens at nine {STAMP}"),
+            "sorrel/hatch.md": note("Hatch", f"- [decision] Sorrel hatch opens at ten {STAMP}"),
+            "medlar/hatch.md": note("Hatch too", f"- [decision] Sorrel hatch opens at eleven {STAMP}"),
+        })
+        answer = self.ask("Sorrel hatch opens", server=server)
+        tied, = answer["first_choice"]["doubts"]
+        self.assertEqual([x["note"] for x in tied["with"]], ["sorrel/hatch.md"])
+        self.assertTrue(tied["why"].endswith("only vault, path and line order them"))
         # Context of the named project fills a spare place behind every match, as in `find`,
         # and context of a note that is ruled out is not listed with it.
         server = self.grown({
@@ -781,7 +799,10 @@ class First(unittest.TestCase):
         old = f"- [decision] Yard lamps go off at midnight {STAMP}"
         for name, relations in (("names its successor", {"a": ["superseded_by [[Lamps new]]"]}),
                                 ("is named by its successor", {"b": ["replaces [[Lamps old]]"]}),
-                                ("another word", {"b": ["see_also [[Lamps old]]"]})):
+                                ("another word", {"b": ["see_also [[Lamps old]]"]}),
+                                # A relation that names one line replaces no note. A line
+                                # is replaced by a `[supersedes]` line, which the scan follows.
+                                ("one line", {"b": [f"replaces [[Lamps old#^{line_id(old)}]]"]})):
             with self.subTest(case=name):
                 server = self.grown({
                     "damson/lamps-a.md": note("Lamps old", old, relations=relations.get("a", ())),
@@ -790,7 +811,7 @@ class First(unittest.TestCase):
                         relations=relations.get("b", ())),
                 })
                 answer = self.ask("yard lamps go off", "damson", server)
-                if name == "another word":
+                if name in ("another word", "one line"):
                     self.assertEqual(spot(answer["first"]), "damson/lamps-a.md:12")
                     self.assertEqual([d["kind"] for d in answer["first_choice"]["doubts"]], ["tied"])
                     continue
@@ -1036,6 +1057,11 @@ class First(unittest.TestCase):
 
 
 class FirstSet(unittest.TestCase):
+    def test_a_set_laid_out_as_the_first_one_is_read_from_its_fixture(self):
+        with compare.corpus(BINARY, where=compare.HERE, reader=compare.READER) as (root, flags, cases):
+            self.assertEqual((flags, cases), (compare.READER, list(compare.development())))
+            self.assertTrue((root / "vaults/org").is_dir())
+
     def test_decide_gives_the_candidates_of_find_on_the_first_set(self):
         """No note of the first set says anything of its standing, so nothing may change."""
         with (compare.corpus(BINARY) as (root, reader, cases),
@@ -1223,11 +1249,19 @@ class Reading(unittest.TestCase):
                          edges(), query="overnight")
         self.assertEqual(found["first"]["loc"], target["loc"])
         self.assertIn("unchecked", found["first_choice"]["doubts"][1]["dispute_evidence"][0])
-        # What `links` says of the twin in the other note is no dispute of this line.
-        silent = observation(self.PATH, 5, "bbbbbbbbbbbb", "Daytime kiln watch", category="contradiction")
-        found = self.ask(scan(target, silent, twin), front, edges(dict(edge, to=twin["loc"])),
+        # `links` shows the pointer of that line at the twin in the other note. Then it is
+        # no dispute of this line, although the scan alone could not tell.
+        elsewhere = edges(dict(edge, to=twin["loc"]))
+        found = self.ask(scan(target, contra, twin), front, elsewhere,
                          plain_page("q/rules.md", 4), edges(), query="overnight")
         self.assertEqual([d["kind"] for d in found["first_choice"]["doubts"]], ["tied"])
+        # A second pointer of the same line that `links` does not place is still shown.
+        twice = observation(self.PATH, 5, "bbbbbbbbbbbb", "Daytime kiln watch", category="contradiction",
+                            pointers=contra["line"]["pointers"] * 2)
+        found = self.ask(scan(target, twice, twin), front, elsewhere,
+                         plain_page("q/rules.md", 4), edges(), query="overnight")
+        self.assertEqual([d["kind"] for d in found["first_choice"]["doubts"]], ["tied", "disputed"])
+        self.assertIn("unchecked", found["first_choice"]["doubts"][1]["dispute_evidence"][0])
         # A contradiction that has not started, has ended or was replaced is none, in
         # either view. One that `links` alone knows of, from outside the scan, is shown.
         for name, change in (("not started", {"valid": {"from": "2099-01-01"}}),
@@ -1238,15 +1272,111 @@ class Reading(unittest.TestCase):
                                     pointers=contra["line"]["pointers"], **change)
                 quiet = self.ask(scan(target, later), front, edges(edge), query="overnight")
                 self.assertEqual((quiet["outcome"], quiet["first_choice"]["doubts"]), ("found", []))
-        replaced = dict(contra, superseded_by=[target["loc"]])
-        quiet = self.ask(scan(target, replaced), front, edges(edge), query="overnight")
+        # Replaced by a line of the scan that has started: no dispute any more.
+        newer = observation(self.PATH, 6, "cccccccccccc", "Dusk kiln watch", category="supersedes")
+        longer = plain_page(self.PATH, 6)
+        quiet = self.ask(scan(target, replaced(contra, newer["loc"]), newer), longer, edges(edge),
+                         query="overnight")
         self.assertEqual(quiet["first_choice"]["doubts"], [])
+        # Replaced from a day that has not come: it still disputes, and nothing is unsure.
+        coming = observation(self.PATH, 6, "cccccccccccc", "Dusk kiln watch", category="supersedes",
+                             valid={"from": "2099-01-01"})
+        for links in (edges(edge), edges()):
+            found = self.ask(scan(target, replaced(contra, coming["loc"]), coming), longer, links,
+                             query="overnight")
+            doubt, = found["first_choice"]["doubts"]
+            self.assertEqual(doubt["dispute_evidence"],
+                             [{"loc": contra["loc"], "text": "Daytime kiln watch"}])
+        # Replaced by a line that a scan of one directory does not hold: whether that
+        # line has started is not known, so the dispute stays and says so.
+        away = dict(newer["loc"], note="q/review.md")
+        found = self.ask(scan(target, replaced(contra, away)), front, edges(edge),
+                         query="overnight", project="p")
+        doubt, = found["first_choice"]["doubts"]
+        self.assertEqual(doubt["dispute_evidence"], [{
+            "loc": contra["loc"], "text": "Daytime kiln watch",
+            "unchecked": "whether a line that replaces it has started is not shown"}])
         outside = dict(edge, **{"from": dict(contra["loc"], note="elsewhere/x.md")})
         found = self.ask(scan(target), front, edges(outside), plain_page("elsewhere/x.md"),
                          edges(), query="overnight")
         doubt, = found["first_choice"]["doubts"]
         self.assertEqual(doubt["dispute_evidence"],
                          [{"loc": outside["from"], "unchecked": "the line lies outside this scan"}])
+
+    def test_two_accounts_of_a_replacement_are_an_unfinished_reading(self):
+        old = observation(self.PATH, 4, "aaaaaaaaaaaa", "Kiln temperature is 900")
+        new = observation(self.PATH, 5, "bbbbbbbbbbbb", "Kiln temperature is 950", "supersedes")
+        front = plain_page(self.PATH, 5)
+        # Control: the server names the replacement in both places, and the new line leads.
+        answer = self.ask(scan(replaced(old, new["loc"]), new), front, edges(), query="kiln temperature")
+        self.assertEqual((answer["outcome"], [c["loc"] for c in answer["candidates"]]),
+                         ("found", [new["loc"]]))
+        inner = dict(old, line=dict(old["line"], superseded_by=[new["loc"]]))
+        outer = dict(old, superseded_by=[new["loc"]])
+        other = dict(replaced(old, new["loc"]), line=dict(old["line"], superseded_by=[
+            new["loc"], dict(new["loc"], lines=[6, 6], line_id="cccccccccccc")]))
+        for name, hit in (("only in the line", inner), ("only on the hit", outer), ("two lists", other)):
+            with self.subTest(replacement=name):
+                self.assertEqual(recall.mcp.check(
+                    "search", {"scope": ["notes"], "query": ".", "mode": "regex", "limit": 50,
+                               "verbosity": "detailed"}, True, scan(hit, new)), [])
+                answer = self.ask(scan(hit, new), query="kiln temperature")
+                self.assertEqual((answer["outcome"], answer["first"]), ("incomplete", None))
+                self.assertIn("two different lists of what replaces it",
+                              answer["first_choice"]["missing"])
+                self.assertEqual(self.search.calls, 1)
+        # With no candidate to list, it is the scan that is unfinished.
+        with self.assertRaisesRegex(recall.Incomplete, "two different lists"):
+            self.ask(scan(inner, new), query="basalt vents")
+
+    def test_only_a_relation_from_a_line_to_a_whole_note_replaces_a_note(self):
+        self.line["loc"]["lines"] = self.line["line"]["loc"]["lines"] = [3, 3]
+        new = observation("p/new.md", 3, "bbbbbbbbbbbb", "Kiln shelves use thick firebrick")
+        whole = {"vault": "org", "note": self.PATH, "checksum": CHK}
+        relation = {"vault": "org", "note": "p/new.md", "lines": [9, 9], "checksum": CHK}
+        edge = {"kind": "relation", "name": "supersedes", "depth": 1, "from": relation, "to": whole}
+        by = {"actor": "person:noa", "kind": "human"}
+
+        def ask(found):
+            return self.ask(scan(new, self.line), plain_page("p/new.md"), edges(found),
+                            plain_page(self.PATH), edges(found), query="kiln shelves firebrick")
+
+        # Control: a line under Relations of the new note names the old note as a whole.
+        answer = self.ask(scan(new, self.line), plain_page("p/new.md"), edges(edge),
+                          plain_page(self.PATH), edges(edge), query="kiln shelves firebrick")
+        self.assertEqual([spot(c) for c in answer["candidates"]], ["p/new.md:3"])
+        self.assertEqual(answer["ruled_out"][0]["ruled_out"]["by"], "replacement")
+        for name, found in (
+            ("a span of the old note", dict(edge, to=dict(whole, lines=[15, 15]))),
+            ("a line of the old note", dict(edge, to=self.line["loc"])),
+            ("no line in the new note", dict(edge, **{"from": {k: v for k, v in relation.items()
+                                                                if k != "lines"}})),
+            ("an observation of the new note", dict(edge, by=by, **{"from": new["loc"]})),
+            ("the old note about itself", dict(edge, **{"from": dict(relation, note=self.PATH)})),
+        ):
+            with self.subTest(relation=name):
+                answer = ask(found)
+                self.assertEqual([spot(c) for c in answer["candidates"]],
+                                 ["p/new.md:3", self.PATH + ":3"])
+                self.assertEqual(answer["ruled_out"], [])
+
+    def test_a_contradiction_is_a_candidate_only_where_find_lists_it(self):
+        target = observation(self.PATH, 4, "aaaaaaaaaaaa", "Overnight kiln watch")
+        contra = observation(
+            self.PATH, 5, "bbbbbbbbbbbb", "Daytime kiln watch", category="contradiction",
+            pointers=[{"type": "contradicts", "target": "T", "line_id": "aaaaaaaaaaaa",
+                       "resolved": True}])
+        bodies = scan(target, contra), plain_page(self.PATH, 5), edges()
+        # It holds two of the three words, which `find` lists as context of the same note.
+        # `decide` shows it as evidence of the dispute and adds no candidate of its own.
+        for context, kinds in ((True, ["phrase", "same note"]), (False, ["phrase"])):
+            with self.subTest(include_context=context):
+                found = recall.find(served(bodies[0]), "overnight kiln watch", include_context=context)
+                answer = self.ask(*bodies, query="overnight kiln watch", include_context=context)
+                self.assertEqual(answer["candidates"], found["candidates"])
+                self.assertEqual([c["reason"]["kind"] for c in answer["candidates"]], kinds)
+                doubt, = answer["first_choice"]["doubts"]
+                self.assertEqual(doubt["disputed_by"], [contra["loc"]])
 
     def test_a_broken_chain_beside_a_candidate_is_an_unfinished_reading(self):
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
@@ -1310,11 +1440,19 @@ class Reading(unittest.TestCase):
         self.assertEqual(self.search.calls, 3)
         with patch.object(recall, "MAX_BYTES", len(json.dumps(hits)) + 10):
             self.assertEqual(self.ask(hits, front, edges())["outcome"], "incomplete")
-        # A new scan starts a new count, so one search can serve a second question.
+        # A `Search` is one question. A second one on it goes on counting, and when a
+        # limit is reached that is an unfinished reading, or no scan at all.
         self.search = served(hits, front, edges(), hits, front, edges())
-        for _ in range(2):
-            with patch.object(recall, "MAX_LOOKS", 2):
-                self.assertEqual(recall.decide(self.search, "thin firebrick")["outcome"], "found")
+        with patch.object(recall, "MAX_LOOKS", 3):
+            self.assertEqual(recall.decide(self.search, "thin firebrick")["outcome"], "found")
+            again = recall.decide(self.search, "thin firebrick")
+        self.assertEqual((again["outcome"], self.search.looks, self.search.calls), ("incomplete", 3, 5))
+        self.search = served(hits, front, edges())
+        with patch.object(recall, "MAX_CALLS", 3):
+            self.assertEqual(recall.decide(self.search, "thin firebrick")["outcome"], "found")
+            with self.assertRaisesRegex(recall.Incomplete, "more calls than one question"):
+                recall.decide(self.search, "thin firebrick")
+        self.assertEqual(self.search.server.request.call_count, 3)
 
     def test_a_line_that_still_matches_without_its_retired_alias_goes_behind(self):
         words = observation("p/words.md", 5, "111111111111", 'Alias: "BT" = "blue tin"', "fact")
@@ -1419,19 +1557,115 @@ class Gates(unittest.TestCase):
             self.assertEqual(list(compare.read_cases(root / "cases.tsv")),
                              [("exact", "q", "p", ("org", "p/rules.md", 3)), ("exact", "q", None, None)])
             (root / "cases.tsv").write_text(
-                "class\tvault\tproject\tnote\tquery\tline\nrename\tteam\t-\ta/b.md\tq r\t7\n",
-                encoding="utf-8")
+                "class\tproject\tnote\tquery\tline\nrename\t-\ta/b.md\tq r\t7\n", encoding="utf-8")
             self.assertEqual(list(compare.read_cases(root / "cases.tsv")),
-                             [("rename", "q r", None, ("team", "a/b.md", 7))])
+                             [("rename", "q r", None, ("org", "a/b.md", 7))])
+            # Only `org` is scored, so a set cannot pin a line of another vault.
+            (root / "cases.tsv").write_text(
+                "class\tvault\tproject\tnote\tquery\tline\nrename\tperson/a\t-\ta/b.md\tq r\t7\n",
+                encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "no column `vault`"):
+                list(compare.read_cases(root / "cases.tsv"))
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
         fork = {"loc": dict(loc, note="other/b.md"), "text": ["Kiln proof is free"],
                 "superseded_by": [dict(loc, lines=[i, i]) for i in (2, 3)]}
         search = Mock(size=7, calls=1)
         search.hits.return_value = [fork, {"loc": loc, "text": ["Photo proof"]}]
         with patch.object(compare, "Search", return_value=search):
+            # The unchecked candidates of an unfinished reading are not scored.
+            self.assertEqual(recall.decide(search, "photo proof")["candidates"][0]["loc"], loc)
             locs, size, calls, _, first, state = compare.measure(Mock(), "photo proof", None, "decide")
-        self.assertEqual((locs, size, calls, first, state),
-                         ([loc], 7, 1, None, {"incomplete": True, "doubtful": False}))
+            self.assertEqual((locs, size, calls, first, state),
+                             ([], 7, 1, None, {"incomplete": True, "doubtful": False}))
+            # The other methods raise, and the exception says what the question cost.
+            for method, failure in (("finder", None), ("words", recall.Incomplete("cut"))):
+                search.hits.side_effect = failure
+                with self.assertRaises(recall.Incomplete) as raised:
+                    compare.measure(Mock(), "photo proof", None, method)
+                self.assertEqual(raised.exception.cost[:2], (7, 1))
+                self.assertGreater(raised.exception.cost[2], 0)
+
+    def test_an_unfinished_reading_is_no_gain_and_keeps_its_cost(self):
+        right = (True, True, False, False, False, 5, 1, 1.0, False, False, False)
+        wrong = (False, True, True, False, False, 5, 1, 1.0, False, False, False)
+        unread = (False, False, False, False, True, 9, 3, 1.0, True, False, False)
+        groups = {(kind, method): [right] for kind in ("exact", "synonym", "distractor")
+                  for method in compare.METHODS}
+        groups["synonym", "words"] = [(False,) * 4 + (True, 5, 1, 1.0, False, False, False)]
+        groups["distractor", "words"] = groups["distractor", "finder"] = [wrong]
+
+        def gates(**changed):
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                ok = compare.report({**groups, **{("distractor", k): v for k, v in changed.items()}})
+            return ok, [line for line in printed.getvalue().splitlines() if " gate" in line]
+
+        self.assertEqual(gates(), (True, [
+            "Recall gate PASS", "Nothing lost gate PASS",
+            "Exact and acronym gate (1/1 right first) PASS",
+            "Fewer wrong gate (0 wrong first or false positive, finder 1) PASS"]))
+        # A wrong first answer that became an unfinished reading is not one wrong answer
+        # fewer, and the line that left the first five is lost.
+        self.assertEqual(gates(decide=[unread]), (False, [
+            "Recall gate PASS", "Nothing lost gate FAIL",
+            "Exact and acronym gate (1/1 right first) PASS",
+            "Fewer wrong gate (1 wrong first or false positive, finder 1) FAIL"]))
+        self.assertEqual(compare.still_wrong({**groups, ("distractor", "decide"): [unread]}), (1, 1))
+        # An exact question that is not right first fails its gate, whatever `finder` did.
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            ok = compare.report({**groups, ("exact", "finder"): [wrong], ("exact", "decide"): [wrong]})
+        self.assertFalse(ok)
+        self.assertIn("Exact and acronym gate (0/1 right first) FAIL", printed.getvalue())
+
+    def test_the_used_up_holdout_is_not_scored_with_decide(self):
+        self.assertEqual(compare.methods_of(), ("literal", "words", "finder", "decide"))
+        self.assertEqual(compare.methods_of(with_874=True)[-2:], ("decide", "#874"))
+        self.assertEqual(compare.methods_of(holdout=True), ("literal", "words", "finder"))
+        self.assertEqual(compare.methods_of(True, True), ("literal", "words", "finder", "#874"))
+        row = (True, True, False, False, False, 5, 1, 1.0, False, False, False)
+        miss = (False, False, False, False, True, 5, 1, 1.0, False, False, False)
+        groups = {(kind, method): [row] for kind in ("exact", "synonym")
+                  for method in compare.methods_of(holdout=True)}
+        groups["synonym", "words"] = [miss]
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertTrue(compare.report(groups))
+        self.assertEqual([line for line in printed.getvalue().splitlines() if " gate" in line],
+                         ["Recall gate PASS"])
+        seen = []
+
+        def measured(server, question, project, method):
+            seen.append(method)
+            unfinished = recall.Incomplete("cut")
+            unfinished.cost = 9, 3, 2.0
+            raise unfinished
+
+        with (patch.object(compare, "corpus") as corpus, patch.object(compare, "session"),
+              patch.object(compare, "measure", measured),
+              patch.dict(sys.modules, {"paraphrase": Mock()})):
+            corpus.return_value.__enter__.return_value = (Path("."), [], [("exact", "q", None, None)])
+            groups = compare.compare("x", holdout=True)
+        self.assertEqual(seen, ["literal", "words", "finder"])
+        # A question that was not finished keeps the bytes, calls and time it took.
+        self.assertEqual(groups["exact", "finder"],
+                         [(False, False, False, False, True, 9, 3, 2.0, True, False, False)])
+
+    def test_a_result_of_another_vault_stops_the_run(self):
+        org = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": CHK}
+        private = dict(org, vault="person/teo")
+        state = {"incomplete": False, "doubtful": False}
+        for name, locs, first in (("a candidate", [org, private], org), ("the first", [], private)):
+            with (self.subTest(private=name), patch.object(compare, "corpus") as corpus,
+                  patch.object(compare, "session"),
+                  patch.object(compare, "measure", return_value=(locs, 1, 1, 1.0, first, state))):
+                corpus.return_value.__enter__.return_value = (
+                    Path("."), [], [("exact", "q", None, ("org", "a.md", 1))])
+                with self.assertRaisesRegex(RuntimeError, "unexpected private result"):
+                    compare.compare("x")
+        with (patch.object(compare, "corpus") as corpus, patch.object(compare, "session"),
+              patch.object(compare, "measure", return_value=([org], 1, 1, 1.0, org, state))):
+            corpus.return_value.__enter__.return_value = (
+                Path("."), [], [("exact", "q", None, ("org", "a.md", 1))])
+            self.assertEqual(compare.compare("x")["exact", "decide"][0][:5],
+                             (True, True, False, False, False))
 
 if __name__ == "__main__":
     unittest.main()
