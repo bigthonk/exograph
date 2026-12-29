@@ -12,9 +12,10 @@ block of the guide must be what this run sent or got.
 One JSON verdict goes to standard output and a line for each step to standard error. The
 exit status is 0 when every step did what the guide says and 1 when one did not. SIGTERM
 or Ctrl-C is acted on after the step in progress: the root is removed, the verdict says
-`stopped` and the status is 128 plus the signal. Neither output holds a token. Everything
-is invented and nothing outside the temporary folder is read or written, apart from this
-checkout.
+`stopped` and the status is 128 plus the signal. In the last step, the cleanup, there is
+nothing left to stop, and the verdict and status are those of the walk. Neither output
+holds a token. Everything is invented and nothing outside the temporary folder is read or
+written, apart from this checkout.
 
 Python 3.9 or later, standard library only.
 """
@@ -67,16 +68,14 @@ owner = "person:bob"
 SECONDS = 30        # for one answer; the companion itself gives up after ten
 WAIT = 10           # for the index to hold a line just written, as the workflow waits
 MAX_LINE = 1 << 20
-BLOCK = re.compile(r"^<!-- block: ([a-z-]+) -->\n```json\n(.*?)\n```$", re.M | re.S)
-MARK = re.compile(r"^<!-- block:", re.M)
-# The only code blocks the page may have: an exact opening of one of four kinds at the start
-# of a line, ended by ``` alone. OTHER_CODE finds what else Markdown shows as a block of code
-# in the rest of the page: any other fence (indented, quoted, in a list, with tildes, more
-# backticks, another language, trailing text, or never closed), a line indented by four
-# spaces or a tab, and an HTML element for code.
-FENCED = re.compile(r"^```(json|sh|toml|markdown)\n.*?\n```$", re.M | re.S)
-OTHER_CODE = re.compile(r"```|~~~|^(?:[ \t>]|[-*+] |\d+[.)] )*(?: {4}|\t)|<\s*(?:pre|code|script|textarea)\b",
-                        re.M | re.I)
+# The only code blocks the page may have: one of these four lines opens a block and a line
+# of ``` alone ends it. A block of JSON has a line `<!-- block: name -->` right above it.
+OPENINGS = {"```" + language: language for language in ("json", "sh", "toml", "markdown")}
+MARK = re.compile(r"<!-- block: ([a-z-]+) -->")
+# What else Markdown shows as a block of code, by the line: a line indented by four spaces
+# or a tab, also in a quote or a list item, and an HTML element for code.
+INDENTED = re.compile(r"(?:[ \t>]|[-*+] |\d+[.)] )*(?: {4}|\t)")
+ELEMENT = re.compile(r"<\s*(?:pre|code|script|textarea)\b", re.I)
 NAME = re.compile(r"(<[a-z-]+>)")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
@@ -102,25 +101,45 @@ def blocks(text):
     """The guide's JSON blocks by name: a `<!-- block: name -->` line, then a json fence.
 
     Every mark needs its fence and every json fence its mark, so that no JSON of the page
-    stays out of the replay. So that no block is missed, the page may hold code blocks of
-    four exact forms only: ```json, ```sh, ```toml and ```markdown at the start of a line,
-    each ended by ``` alone.
+    stays out of the replay. So that no block is missed, the page is read line by line and
+    may hold code blocks of four exact forms only: a line ```json, ```sh, ```toml or
+    ```markdown opens one and the next line of ``` alone ends it. Three backticks or tildes
+    in any other line, inside a block or outside, are refused, and so is every other way to
+    show a block of code.
     """
-    found = {}
-    for name, body in BLOCK.findall(text):
-        if name in found:
-            raise misconfigured("guide_block_twice", "the guide has two blocks named '%s'" % name)
-        try:
-            found[name] = json.loads(body)
-        except ValueError:
-            raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON" % name) from None
-    if len(found) != len(MARK.findall(text)):
-        raise misconfigured("guide_block_unread", "a block mark of the guide has no json fence under it")
-    if OTHER_CODE.search(FENCED.sub("", text)):
-        raise misconfigured("guide_fence", "the guide has a block of code that is not fenced by ```json, ```sh, "
-                            "```toml or ```markdown at the start of a line and ended by ``` alone")
-    if len(found) != FENCED.findall(text).count("json"):
-        raise misconfigured("guide_block_unnamed", "a json fence of the guide has no block mark above it")
+    other = misconfigured("guide_fence", "the guide has a block of code that is not opened by a line ```json, "
+                          "```sh, ```toml or ```markdown and ended by a line ``` alone")
+    unread = misconfigured("guide_block_unread", "a block mark of the guide has no json fence under it")
+    found, lines, language = {}, text.split("\n"), None
+    for number, line in enumerate(lines):
+        fence = "```" in line or "~~~" in line
+        if language is None:                    # outside a block
+            if line in OPENINGS:
+                language, body = OPENINGS[line], []
+                mark = MARK.fullmatch(lines[number - 1]) if number else None
+            elif fence or INDENTED.match(line) or ELEMENT.search(line):
+                raise other
+            elif line.startswith("<!-- block:"):
+                if not MARK.fullmatch(line) or lines[number + 1:number + 2] != ["```json"]:
+                    raise unread
+        elif line != "```":                     # inside one
+            if fence:
+                raise other
+            body.append(line)
+        else:                                   # at its end
+            if language == "json":
+                if not mark:
+                    raise misconfigured("guide_block_unnamed", "a json fence of the guide has no block mark above it")
+                name = mark.group(1)
+                if name in found:
+                    raise misconfigured("guide_block_twice", "the guide has two blocks named '%s'" % name)
+                try:
+                    found[name] = json.loads("\n".join(body))
+                except ValueError:
+                    raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON" % name) from None
+            language = None
+    if language is not None:
+        raise other
     return found
 
 

@@ -67,6 +67,7 @@ class Runs(unittest.TestCase):
         os.mkdir(self.temporary)
 
     def command(self, *args):
+        """A run of the smoke. Every one is started here, so that every one has the watchdog."""
         command = subprocess.Popen(
             [sys.executable, HERE / "fresh_client_smoke.py", "--binary", BINARY, *args],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -175,7 +176,12 @@ class Runs(unittest.TestCase):
             self.assertIn("do not act", stop["say"])
         self.assertEqual(self.shows(verdict, "guide")["blocks"], BLOCKS)
         self.assertEqual(sorted(blocks(GUIDE)), BLOCKS)
-        self.assertEqual(GUIDE.count("```json\n"), len(BLOCKS))
+        # Counted by the line and without the smoke: no line with a fence but the exact ones.
+        lines = GUIDE.split("\n")
+        opened = {line: lines.count(line) for line in ("```json", "```sh", "```toml", "```markdown")}
+        self.assertEqual(opened, {"```json": len(BLOCKS), "```sh": 1, "```toml": 1, "```markdown": 1})
+        self.assertEqual(lines.count("```"), sum(opened.values()))
+        self.assertEqual(sum("```" in line or "~~~" in line for line in lines), 2 * sum(opened.values()))
 
     def test_the_companion_runs_from_two_folders_of_a_checkout(self):
         verdict = self.smoke("--checkout", self.checkout(*FOLDERS))
@@ -341,18 +347,36 @@ wait $!""")
         self.assertFailed(verdict, "discover", "server_down")
         self.assertLess(time.monotonic() - started, 120)
 
-    def test_ctrl_c_in_a_terminal_reaches_the_service_too_and_nothing_is_left(self):
-        # A terminal sends SIGINT to every process of the foreground group: the smoke and its service.
-        command = subprocess.Popen(
-            [sys.executable, HERE / "fresh_client_smoke.py", "--binary", BINARY], start_new_session=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env=dict(os.environ, HOME=self.temporary, TMPDIR=self.temporary))
-        self.addCleanup(self.end, command)
-        self.until(command, "pass  discover")
-        os.killpg(command.pid, signal.SIGINT)
-        verdict = self.stopped(command, 128 + signal.SIGINT)
-        self.assertEqual(verdict["verdict"], "stopped")
-        self.assertLess(len(verdict["steps"]), len(STEPS))
+    def test_a_service_that_dies_under_the_walk_fails_a_step_and_nothing_is_left(self):
+        pid = os.path.join(self.work, "service.pid")
+        binary = self.slow("serve", 'echo $$ > "%s"; exec "%%(binary)s" "$@"' % pid)
+        # A companion that takes three seconds to start: the service is killed while the walk waits for it.
+        root = self.checkout(*FOLDERS)
+        folder = os.path.join(root, FOLDERS[0])
+        os.rename(os.path.join(folder, "server.py"), os.path.join(folder, "real_server.py"))
+        with open(os.path.join(folder, "server.py"), "w") as late:
+            late.write("import os, runpy, time\ntime.sleep(3)\n"
+                       "runpy.run_path(os.path.join(os.path.dirname(__file__), 'real_server.py'), run_name='__main__')\n")
+        command = self.command("--binary", binary, "--checkout", root)
+        self.until(command, "pass  empty")
+        time.sleep(1)
+        with open(pid) as written:
+            service = int(written.read())
+        running = subprocess.run(["ps", "-o", "args=", "-p", str(service)], capture_output=True, text=True)
+        self.assertEqual(sum(" serve " in line and self.temporary in line for line in running.stdout.splitlines()), 1)
+        os.kill(service, signal.SIGKILL)
+        out, err = command.communicate(timeout=120)
+        self.output = out + err
+        self.assertNotIn("Traceback", err)
+        verdict = json.loads(out)
+        self.assertEqual((command.returncode, verdict["verdict"]), (1, "fail"), self.output)
+        last = verdict["steps"][-1]
+        self.assertEqual(last["result"], "fail", self.output)
+        # The companion needs no service to list its tool, so the first call for a note is what fails.
+        self.assertIn(last["step"], ("discover", "capture"))
+        if last["step"] == "capture":
+            self.assertEqual(last["failure"]["kind"], "transport", self.output)
+        self.nothing_left()
 
 
 class Guide(unittest.TestCase):
@@ -465,6 +489,40 @@ def headings(text):
     return found
 
 
+NAMED = '<!-- block: a -->\n```json\n{}\n```\n'
+OPEN = "```sh\ntrue\n```\n"
+# Ways to show a block of code that the guide may not use, since the reader of its blocks would miss them.
+OTHER_CODE = ('  ```json\n  {"status": "proceed"}\n  ```\n',
+              '```json \n{"status": "proceed"}\n```\n',
+              '```json\r\n{"status": "proceed"}\r\n```\r\n',
+              '~~~json\n{"status": "proceed"}\n~~~\n',
+              '````json\n{"status": "proceed"}\n````\n',
+              '```JSON\n{"status": "proceed"}\n```\n',
+              '``` json\n{"status": "proceed"}\n```\n',
+              '```jsonc\n{"status": "proceed"}\n```\n',
+              '```\n{"status": "proceed"}\n```\n',
+              '> ```json\n> {"status": "proceed"}\n> ```\n',
+              '1. step\n\n   ```json\n   {"status": "proceed"}\n   ```\n',
+              '\t```json\n{"status": "proceed"}\n```\n',
+              '\x0c```json\n{"status": "proceed"}\n```\n',
+              '```json\n{"status": "proceed"}\n',
+              '<!-- block: b -->\n```json\n{"status": "proceed"}\n',
+              '- ```json\n  {"status": "proceed"}\n',
+              '- ```json\n  {"status": "proceed"}\n  ```\n',
+              '1. ~~~\n   {"status": "proceed"}\n',
+              'Then `a` and ```{"status": "proceed"}``` in a line\n',
+              'Then:\n\n    {"status": "proceed"}\n',
+              'Then:\n\n\t{"status": "proceed"}\n',
+              '- step\n\n      {"status": "proceed"}\n',
+              '-     {"status": "proceed"}\n',
+              '>     {"status": "proceed"}\n',
+              '<pre>{"status": "proceed"}</pre>\n',
+              '<PRE lang="json">\n{"status": "proceed"}\n</PRE>\n',
+              'Then <code>{"status": "proceed"}</code>\n')
+# Lines that end a block for Markdown and are not the one line that ends it for the reader.
+OTHER_ENDS = ("````\n", "``` \n", " ```\n", "   ```\n", "```\r\n", "`````\n", "~~~\n", "```sh\n", "```json\n")
+
+
 class Parts(unittest.TestCase):
     def test_a_name_stands_for_one_value(self):
         bound = {}
@@ -501,35 +559,18 @@ class Parts(unittest.TestCase):
                              ('<!-- block: a -->\n```json\n{}\n```\n\n```json\n{"status": "proceed"}\n```\n',
                               "guide_block_unnamed"),
                              ('```json\n{}\n```\n', "guide_block_unnamed"),
-                             *((named + fence, "guide_fence") for named in ("", '<!-- block: a -->\n```json\n{}\n```\n')
-                               for fence in ('  ```json\n  {"status": "proceed"}\n  ```\n',
-                                             '```json \n{"status": "proceed"}\n```\n',
-                                             '```json\n{"status": "proceed"}\n``` \n',
-                                             '~~~json\n{"status": "proceed"}\n~~~\n',
-                                             '````json\n{"status": "proceed"}\n````\n',
-                                             '```JSON\n{"status": "proceed"}\n```\n',
-                                             '``` json\n{"status": "proceed"}\n```\n',
-                                             '```jsonc\n{"status": "proceed"}\n```\n',
-                                             '```\n{"status": "proceed"}\n```\n',
-                                             '> ```json\n> {"status": "proceed"}\n> ```\n',
-                                             '1. step\n\n   ```json\n   {"status": "proceed"}\n   ```\n',
-                                             '\t```json\n{"status": "proceed"}\n```\n',
-                                             '```json\n{"status": "proceed"}\n',
-                                             '- ```json\n  {"status": "proceed"}\n',
-                                             '- ```json\n  {"status": "proceed"}\n  ```\n',
-                                             '1. ~~~\n   {"status": "proceed"}\n',
-                                             '```json\n```\n',
-                                             'Then:\n\n    {"status": "proceed"}\n',
-                                             'Then:\n\n\t{"status": "proceed"}\n',
-                                             '- step\n\n      {"status": "proceed"}\n',
-                                             '-     {"status": "proceed"}\n',
-                                             '>     {"status": "proceed"}\n',
-                                             '<pre>{"status": "proceed"}</pre>\n',
-                                             '<PRE lang="json">\n{"status": "proceed"}\n</PRE>\n',
-                                             '<code>{"status": "proceed"}</code>\n'))):
-            with self.assertRaises(Failure) as raised:
-                blocks(text)
-            self.assertEqual((raised.exception.kind, raised.exception.reason), ("configuration", reason))
+                             ('```json\n```\n', "guide_block_unnamed"),
+                             ('<!-- block: a -->\n```json\n```\n', "guide_block_not_json"),
+                             ('text <!-- block: a -->\n```json\n{}\n```\n', "guide_block_unnamed"),
+                             ('<!-- block: a --> \n```json\n{}\n```\n', "guide_block_unread"),
+                             ('<!-- block: a -->', "guide_block_unread"),
+                             *((before + code, "guide_fence") for before in ("", NAMED, OPEN) for code in OTHER_CODE),
+                             *((NAMED + "```sh\ntrue\n" + end + after, "guide_fence") for end in OTHER_ENDS
+                               for after in ("", "```\n", '\n```json \n{"status": "proceed"}\n```\n'))):
+            with self.subTest(text=text):
+                with self.assertRaises(Failure) as raised:
+                    blocks(text)
+                self.assertEqual((raised.exception.kind, raised.exception.reason), ("configuration", reason))
 
     def test_an_answer_cut_anywhere_is_not_complete(self):
         answer = {"hits": [{"loc": {"note": "a.md"}, "line": {"sources": [{"resolved": True}]}}],

@@ -51,10 +51,12 @@ differ from run to run. No token is printed.
 ## How the guide is held to the run
 
 Every JSON block of the guide is under a line `<!-- block: name -->`. So that none is
-missed, the guide may hold code blocks of four exact forms only: fences of `json`, `sh`,
-`toml` and `markdown`, opened at the start of a line and closed by three backticks alone.
-A JSON fence without a block line is refused. So is any other fence, a line indented by
-four spaces or a tab, and an HTML element for code. A block is one of two things. The smoke either sends it (`config`,
+missed, the guide is read line by line and may hold code blocks of four exact forms only:
+a line of three backticks and `json`, `sh`, `toml` or `markdown` opens one, and the next
+line of three backticks alone ends it. A JSON block without a block line is refused. So
+are three backticks or tildes in any other line, inside a block or outside, a line
+indented by four spaces or a tab, and an HTML element for code. A block is one of two
+things. The smoke either sends it (`config`,
 `search`), or compares it with what it built or got.
 `status`, `found`, `line` and `source-loc` show part of an answer: every member they
 show must be in the answer with that value, and a list is shown whole. All other blocks
@@ -97,6 +99,6 @@ The tests run the smoke as a command, in a temporary folder of their own that mu
 empty afterwards. They replay copies of the guide with one block changed and expect the
 step that replays it to fail, run the companion from a copy of the two folders alone,
 stop a run with SIGTERM and with SIGINT while the service starts and while it is being
-removed, send SIGINT to the run and its service at once as a terminal does, give it a
-companion that never answers, and check the links, the two forms of
+removed, kill the service under the walk, give it a companion that never answers, and
+check the links, the two forms of
 the configuration and the instruction text of the guide.
