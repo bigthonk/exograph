@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .conformance import (
+    EXOGRAPH_915_PLAN,
     AttemptRecord,
     Receipt,
     check_exchange,
@@ -696,28 +697,33 @@ def build_vectors() -> list[ConformanceVector]:
         expected_source_digests=PINNED_SOURCES,
     ))
 
-    # 22. Factory-shaped trace vector: tampered sha256 receipt bytes + changed source digest
-    req = base_request(request_id="inv-factory-tampered")
-    att, _ = make_factory_trace_attempt(
-        req,
-        attempt_number=1,
-        subject="reconcile",
-        outcome="refuted",
-        trace=RECONCILE_SINGLE_TRACE,
-        saved=[SAMPLE_DECISION],
-        sources=CHANGED_SOURCES,
-        tamper_digest=True,
-    )
-    vectors.append(ConformanceVector(
-        name="factory_trace_tampered_and_changed_sources",
-        category="changed_test",
-        description="Tampered sha256 receipt bytes and altered source digests are both caught.",
-        request=req,
-        attempts=[att],
-        expect_conformant=False,
-        expected_codes=("receipt_digest_mismatch", "changed_test"),
-        expected_source_digests=PINNED_SOURCES,
-    ))
+    # 22. Verify digest and source checks independently. A bad digest stops
+    # verification before the checker can trust the source list.
+    for name, sources, tamper, code in (
+        ("factory_trace_tampered", PINNED_SOURCES, True, "receipt_digest_mismatch"),
+        ("factory_trace_changed_sources", CHANGED_SOURCES, False, "changed_test"),
+    ):
+        req = base_request(request_id="inv-factory-tampered")
+        att, _ = make_factory_trace_attempt(
+            req,
+            attempt_number=1,
+            subject="reconcile",
+            outcome="refuted",
+            trace=RECONCILE_SINGLE_TRACE,
+            saved=[SAMPLE_DECISION],
+            sources=sources,
+            tamper_digest=tamper,
+        )
+        vectors.append(ConformanceVector(
+            name=name,
+            category="changed_test",
+            description="Catch tampered receipt bytes." if tamper else "Catch altered source digests.",
+            request=req,
+            attempts=[att],
+            expect_conformant=False,
+            expected_codes=(code,),
+            expected_source_digests=PINNED_SOURCES,
+        ))
 
     # 23. Receipt omitting original request binding cannot certify reversed hypotheses
     req = base_request(request_id="inv-no-req-binding")
@@ -999,19 +1005,19 @@ def build_vectors() -> list[ConformanceVector]:
     ))
 
     # 30. Spoofed exograph_ledger_v1 format string without verified ledger bytes is rejected
-    req = base_request(request_id="inv-spoof-exo")
+    req = dict(EXOGRAPH_915_PLAN, id="a" * 64, decision_refs=["d1"], evidence_refs=["c1", "c2"])
     att_spoof = AttemptRecord(
         result={
             "version": 1,
             "request_id": req["id"],
             "attempt_id": f"{req['id']}:1",
             "outcome": "refuted",
-            "result_refs": ["rcpt-spoof-1"],
-            "limitations": ["synthetic_fixture: Disposable local note only."],
+            "result_refs": ["1" * 32],
+            "limitations": ["Synthetic local note and discarded reply only."],
         },
         receipt=Receipt(
             format="exograph_ledger_v1",
-            receipt_ref="rcpt-spoof-1",
+            receipt_ref="1" * 32,
             request_id=req["id"],
             attempt_id=f"{req['id']}:1",
             attempt_number=1,
@@ -1021,7 +1027,6 @@ def build_vectors() -> list[ConformanceVector]:
             evidence_kind="counts",
             raw_bytes=None,
             request=req,
-            test_digest=PINNED_TEST_DIGEST,
             scope="team/dock",
             counts=[1, 1, 1],
             conditions=None,
@@ -1134,6 +1139,8 @@ def run_fixture_suite() -> dict[str, Any]:
         got_codes = [f["code"] for f in report["findings"]]
         matched = report["conformant"] == vec.expect_conformant
         if matched and not vec.expect_conformant:
+            if any(row.get("recomputed_observation") is not None for row in report["attempts"]):
+                matched = False
             if report["hypothesis_mapping"] is not None:
                 matched = False
             for code in vec.expected_codes:
