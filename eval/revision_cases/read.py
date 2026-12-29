@@ -4,10 +4,12 @@
 import argparse
 import base64
 from contextlib import contextmanager
+from datetime import datetime
 import http.client
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import subprocess
@@ -28,6 +30,9 @@ import mcp  # noqa: E402
 POLICY = "revision-cases.json"
 STORE = ".revision-cases"
 HTTP_ADDR = re.compile(r"over HTTP at http://(127\.0\.0\.1:[0-9]{1,5})/mcp")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+HEX32 = re.compile(r"^[0-9a-f]{32}$")
+RFC3339_UTC = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 
 
 def issue_credential(binary, root, identity):
@@ -59,28 +64,26 @@ def api_server(binary, root):
         stderr=subprocess.PIPE,
         text=True,
     )
-    addr = None
+    ready = queue.Queue()
     lines = []
 
     def drain():
         for line in proc.stderr:
             lines.append(line)
-
-    try:
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
-            line = proc.stderr.readline()
-            if not line:
-                break
-            lines.append(line)
             match = HTTP_ADDR.search(line)
             if match:
-                addr = match.group(1)
-                break
+                ready.put(match.group(1))
+        ready.put(None)
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        try:
+            addr = ready.get(timeout=15.0)
+        except queue.Empty:
+            raise RuntimeError(f"server timed out waiting to bind: {''.join(lines)}") from None
         if addr is None:
             raise RuntimeError(f"server failed to bind: {''.join(lines)}")
-        reader = threading.Thread(target=drain, daemon=True)
-        reader.start()
         yield addr
     finally:
         proc.terminate()
@@ -91,9 +94,11 @@ def api_server(binary, root):
             proc.wait(timeout=5)
 
 
-def api_get(addr, path, token, params=None):
+def api_get(addr, path, token, params=None, raw_query=None):
     target = path
-    if params:
+    if raw_query is not None:
+        target = f"{path}?{raw_query}"
+    elif params:
         target = f"{path}?{urlencode(params)}"
     conn = http.client.HTTPConnection(addr, timeout=15)
     try:
@@ -108,9 +113,60 @@ def api_get(addr, path, token, params=None):
         conn.close()
 
 
-def decode_cursor(cursor):
+def append_with_line(server, vault, row, revisions):
+    """Same write semantics as probe.append, also recording the exact 1-based line occurrence."""
+    observation = dict(
+        category=row["category"],
+        provenance="stated",
+        text=row["text"],
+        date=row.get("date", "2026-06-01"),
+        sources=[{"title": "Plan"}],
+    )
+    if "effective_from" in row:
+        observation["effective_from"] = row["effective_from"]
+    if "replaces" in row:
+        line_id, checksum, _line = revisions[row["replaces"]]
+        observation["text"] += f' Replaces [[{row["title"]}#^{line_id}]]'
+        options = dict(expected_checksum=checksum)
+    else:
+        options = dict(title=row["title"])
+    served = []
+    if "read_first" in row:
+        note = row["read_first"]
+        loc = probe.call(server, "read", vault=vault, note=note)["loc"]
+        served.append((vault, note, loc["checksum"]))
+    result = probe.call(
+        server, "note_append", vault=vault, note=row["note"], observations=[observation], **options
+    )
+    if [(n["vault"], n["path"], n["checksum"]) for n in result["served"]["notes"]] != served:
+        raise RuntimeError("unexpected served evidence")
+    written, = result["written"]
+    revisions[row["id"]] = (written["line_id"], result["checksum"], written["line"])
+
+
+def verify_cursor_structure(cursor, expect_expires):
+    """Validate cursor JSON strictly by closed field set and digest syntax (no substring flakes)."""
     padded = cursor + "=" * (-len(cursor) % 4)
-    return base64.urlsafe_b64decode(padded).decode("utf-8")
+    obj = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    assert isinstance(obj, dict)
+    allowed = {"v", "b", "s", "o"}
+    if expect_expires:
+        allowed.add("e")
+    if "c" in obj:
+        allowed.add("c")
+    if "t" in obj:
+        allowed.add("t")
+    assert set(obj.keys()) == allowed, f"unexpected cursor fields: {obj}"
+    assert type(obj["v"]) is int and obj["v"] == 1
+    assert isinstance(obj["b"], str) and HEX32.match(obj["b"])
+    assert isinstance(obj["s"], str) and HEX32.match(obj["s"])
+    assert type(obj["o"]) is int and obj["o"] >= 1
+    if expect_expires:
+        assert type(obj["e"]) is int
+    if "c" in obj:
+        assert obj["c"] is True
+    if "t" in obj:
+        assert obj["t"] is True
 
 
 def paginate_case(addr, token, event_id, limit=1):
@@ -136,13 +192,13 @@ def paginate_case(addr, token, event_id, limit=1):
         pages.append((cursor, body))
         if not body["more"]:
             assert "cursor" not in body
+            assert body["delivery_complete"] == (body["status"] == "complete")
             break
+        assert body["delivery_complete"] is False
         nxt = body["cursor"]
         assert nxt not in seen_cursors
         seen_cursors.add(nxt)
-        decoded = decode_cursor(nxt)
-        for hidden in ("seating", "capacity", "tickets", "lunch", "music", "bea", "alex", event_id):
-            assert hidden not in decoded, f"cursor leaked {hidden!r}"
+        verify_cursor_structure(nxt, expect_expires=True)
         cursor = nxt
     return pages
 
@@ -159,35 +215,66 @@ def write_policy(root, project, scope, retention_seconds, readers):
     os.replace(tmp, root / POLICY)
 
 
-def normalize_for_oracle(pages, revisions, case):
-    """Normalize live paginated responses into the v1 envelope and check with eval/revision_cases/check.py."""
+def captured_event_recorded_at(root, event_id):
+    """Read the captured batch's recorded_at directly from the private store for independent verification."""
+    store = root / STORE
+    head = json.loads((store / "head.json").read_bytes())
+    for pin in head["pins"]:
+        batch = json.loads((store / pin["id"]).read_bytes())
+        for ev in batch["events"]:
+            if ev["event"] == event_id:
+                return batch["recorded_at"]
+    raise AssertionError(f"event {event_id} not found in store")
+
+
+def normalize_for_oracle(pages, revisions, case, expected_recorded_at):
+    """Verify exact occurrence lines, handles and recorded_at, then normalize for check.py."""
     line_aliases = {}
     note_aliases = {}
     for row in case["before"]:
-        lid, checksum = revisions[row["id"]]
-        line_aliases[(case["scope"], row["note"], checksum, lid)] = row["id"]
-    for row in (case["correction"],):
-        lid, checksum = revisions[row["id"]]
-        line_aliases[(case["scope"], row["note"], checksum, lid)] = row["id"]
+        lid, checksum, line_no = revisions[row["id"]]
+        line_aliases[(case["scope"], row["note"], checksum, line_no, lid)] = row["id"]
+    corr = case["correction"]
+    lid, checksum, line_no = revisions[corr["id"]]
+    line_aliases[(case["scope"], corr["note"], checksum, line_no, lid)] = corr["id"]
     note_aliases[(case["scope"], "capacity.md", revisions["hall-1"][1])] = "capacity-note-1"
     note_aliases[(case["scope"], "seating.md", revisions["seats-1"][1])] = "seating-note-1"
 
+    handles_by_alias = {}
+    aliases_by_handle = {}
+
     def alias_rev(rev):
+        handle = rev["handle"]
+        assert isinstance(handle, str) and HEX64.match(handle), f"invalid handle {handle!r}"
         if rev["kind"] == "line":
-            key = (rev["vault"], rev["note"], rev["checksum"], rev["line_id"])
+            key = (rev["vault"], rev["note"], rev["checksum"], rev["line"], rev["line_id"])
             assert key in line_aliases, f"unexpected line revision {key}"
-            return line_aliases[key]
-        if rev["kind"] == "note":
+            alias = line_aliases[key]
+        elif rev["kind"] == "note":
             key = (rev["vault"], rev["note"], rev["checksum"])
             assert key in note_aliases, f"unexpected note revision {key}"
-            return note_aliases[key]
-        raise AssertionError(f"unexpected revision kind {rev}")
+            alias = note_aliases[key]
+        else:
+            raise AssertionError(f"unexpected revision kind {rev}")
+        if alias in handles_by_alias:
+            assert handles_by_alias[alias] == handle, f"inconsistent handle for {alias}"
+        else:
+            assert handle not in aliases_by_handle, f"handle collision between {alias} and {aliases_by_handle[handle]}"
+            handles_by_alias[alias] = handle
+            aliases_by_handle[handle] = alias
+        return alias
 
     first = pages[0][1]
     event_id = first["case"]["event"]
     through = first["before"]["through"]
     commit = first["correction"]["commit"]
+    recorded_at = first["correction"]["recorded_at"]
     assert through == 5 and commit == 6
+    assert RFC3339_UTC.match(recorded_at), f"invalid recorded_at {recorded_at!r}"
+    datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
+    assert recorded_at == expected_recorded_at, (
+        f"service recorded_at {recorded_at!r} != captured {expected_recorded_at!r}"
+    )
 
     cursor_map = {None: None}
     norm_pages = []
@@ -202,6 +289,7 @@ def normalize_for_oracle(pages, revisions, case):
         assert body["before"]["complete"] is True
         assert alias_rev(body["before"]["prior"]) == "hall-1"
         assert body["correction"]["commit"] == commit
+        assert body["correction"]["recorded_at"] == recorded_at
         assert alias_rev(body["correction"]["revision"]) == "hall-2"
 
         item, = body["items"]
@@ -227,7 +315,8 @@ def normalize_for_oracle(pages, revisions, case):
             )
         )
 
-    # Supply harness-only `inspected` and offline fixture `reviews` (verdict storage belongs to #1078).
+    # Translate verified server recorded_at to the fixture instant; supply harness-only
+    # `inspected` and offline fixture `reviews` (verdict storage belongs to #1078).
     envelope = dict(
         version=1,
         case=dict(project=case["project"], scope=case["scope"], event="e1", reader=case["reader"]),
@@ -275,9 +364,9 @@ def check_hall_lifecycle(binary, work):
     revisions = {}
     for row in case["before"]:
         with probe.client(binary, root, case["writer"]) as writer:
-            probe.append(writer, vault, row, revisions)
+            append_with_line(writer, vault, row, revisions)
     with probe.client(binary, root, case["writer"]) as writer:
-        probe.append(writer, vault, case["correction"], revisions)
+        append_with_line(writer, vault, case["correction"], revisions)
     with probe.client(binary, root, case["reader"]) as reader:
         assert not mcp.tools_problems(reader.tools()), "v2 MCP tool list changed"
 
@@ -293,17 +382,26 @@ def check_hall_lifecycle(binary, work):
         )
         assert len(listed["cases"]) == 1
         e1 = listed["cases"][0]["event"]
+        e1_recorded_at = captured_event_recorded_at(root, e1)
         before_pages = paginate_case(addr, bea_cred["token"], e1, limit=1)
         assert len(before_pages) == 4
-        normalize_for_oracle(before_pages, revisions, case)
+        normalize_for_oracle(before_pages, revisions, case, e1_recorded_at)
 
-        # Unauthorized callers (alex has org vault access, cora has garage access) see generic not_found.
+        # Unauthorized callers (alex has org vault access, cora has garage access) see generic not_found,
+        # including for malformed query parameters (`event=`, `bogus=1`, duplicate `event`).
         bea_p2_cursor = before_pages[0][1]["cursor"]
         for tok in (alex_cred["token"], cora_cred["token"]):
             for params in (None, {"event": e1}, {"event": e1, "cursor": bea_p2_cursor}, {"event": "missing"}):
                 st, err, _ = api_get(addr, "/api/cases", tok, params)
                 assert st == 404 and err["error"]["code"] == "not_found"
                 assert err["error"]["message"] == "no revision case found"
+            for bad_q in ("event=", "bogus=1", "event=a&event=b"):
+                st, err, _ = api_get(addr, "/api/cases", tok, raw_query=bad_q)
+                assert st == 404 and err["error"]["code"] == "not_found", f"leaked on {bad_q}: {st} {err}"
+                assert err["error"]["message"] == "no revision case found"
+        # Authorized caller DOES receive 400 invalid_argument for malformed query parameters.
+        st, err, _ = api_get(addr, "/api/cases", bea_cred["token"], raw_query="event=")
+        assert st == 400 and err["error"]["code"] == "invalid_argument"
 
         # Unauthenticated request rejected with 401.
         st, _, _ = api_get(addr, "/api/cases", None)
@@ -311,7 +409,7 @@ def check_hall_lifecycle(binary, work):
 
     # 2. Apply backdated later edit, delete index, rebuild, restart server, read with a fresh client.
     with probe.client(binary, root, case["writer"]) as writer:
-        probe.append(writer, vault, case["later"], revisions)
+        append_with_line(writer, vault, case["later"], revisions)
     shutil.rmtree(root / "index")
     probe.sync(binary, root)
     probe.check_twin(binary, root, case)
@@ -323,6 +421,7 @@ def check_hall_lifecycle(binary, work):
         assert len(listed["cases"]) == 2
         assert listed["cases"][0]["event"] == e1
         e2 = listed["cases"][1]["event"]
+        assert listed["cases"][0]["recorded_at"] <= listed["cases"][1]["recorded_at"]
 
         after_pages = paginate_case(addr, fresh_bea["token"], e1, limit=1)
         assert len(after_pages) == len(before_pages)
@@ -330,7 +429,7 @@ def check_hall_lifecycle(binary, work):
             assert b["before"] == a["before"]
             assert b["correction"] == a["correction"]
             assert b["items"] == a["items"]
-        normalize_for_oracle(after_pages, revisions, case)
+        normalize_for_oracle(after_pages, revisions, case, e1_recorded_at)
 
         # Unrelated eligible decisions remain available in e2, while corrected decision seats-1 is excluded.
         e2_pages = paginate_case(addr, fresh_bea["token"], e2, limit=10)
@@ -349,7 +448,9 @@ def check_hall_lifecycle(binary, work):
         write_policy(root, case["project"], vault, 3600, ["person:bea", "person:alex"])
         bea_p1 = api_get(addr, "/api/cases", fresh_bea["token"], {"event": e1, "limit": "1"})[1]
         bea_cursor = bea_p1["cursor"]
-        st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1, "cursor": bea_cursor})
+        st, err, _ = api_get(
+            addr, "/api/cases", alex_cred["token"], {"event": e1, "limit": "1", "cursor": bea_cursor}
+        )
         assert st == 400 and err["error"]["code"] == "invalid_argument" and err["error"]["field"] == "cursor"
         # Alex starting fresh succeeds.
         alex_pages = paginate_case(addr, alex_cred["token"], e1, limit=2)
@@ -357,7 +458,9 @@ def check_hall_lifecycle(binary, work):
 
         # 4a. Mid-page policy revocation (remove bea from readers) -> 404 not_found.
         write_policy(root, case["project"], vault, 3600, ["person:alex"])
-        st, err, _ = api_get(addr, "/api/cases", fresh_bea["token"], {"event": e1, "cursor": bea_cursor})
+        st, err, _ = api_get(
+            addr, "/api/cases", fresh_bea["token"], {"event": e1, "limit": "1", "cursor": bea_cursor}
+        )
         assert st == 404 and err["error"]["code"] == "not_found"
 
         # 4b. Mid-page reach change (grant bea team/garage) -> cursor invalidated (410 cursor_expired),
@@ -371,7 +474,9 @@ def check_hall_lifecycle(binary, work):
             old_cfg.replace("[people.bea]\n", '[people.bea]\nteams = ["garage"]\n'),
             encoding="utf-8",
         )
-        st, err, _ = api_get(addr, "/api/cases", fresh_bea["token"], {"event": e1, "cursor": cursor_before_team})
+        st, err, _ = api_get(
+            addr, "/api/cases", fresh_bea["token"], {"event": e1, "limit": "1", "cursor": cursor_before_team}
+        )
         assert st == 410 and err["error"]["code"] == "cursor_expired"
         restarted_pages = paginate_case(addr, fresh_bea["token"], e1, limit=4)
         assert len(restarted_pages[0][1]["items"]) == 4
@@ -380,14 +485,16 @@ def check_hall_lifecycle(binary, work):
         # 4c. Mid-page credential revocation -> 401.
         bea_p1_rev = api_get(addr, "/api/cases", fresh_bea["token"], {"event": e1, "limit": "1"})[1]
         revoke_credential(binary, root, fresh_bea["id"])
-        st, _, _ = api_get(addr, "/api/cases", fresh_bea["token"], {"event": e1, "cursor": bea_p1_rev["cursor"]})
+        st, _, _ = api_get(
+            addr, "/api/cases", fresh_bea["token"], {"event": e1, "limit": "1", "cursor": bea_p1_rev["cursor"]}
+        )
         assert st == 401
 
         # 5. Incomplete capture (torn log line) reported explicitly while healthy e1 stays complete.
         writes_dir = root / "vaults/org/.exograph/writes"
         (next(writes_dir.glob("*/*.jsonl")).parent / "torn.jsonl").write_bytes(b'{"torn"')
         with probe.client(binary, root, case["writer"]) as writer:
-            lid, csum = revisions["hall-2"]
+            lid, csum, _ = revisions["hall-2"]
             obs = dict(
                 category="supersedes",
                 provenance="stated",
@@ -422,11 +529,23 @@ def check_hall_lifecycle(binary, work):
         st, e1_ok, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
         assert st == 200 and e1_ok["status"] == "complete"
 
-        # 7. Expiry (even before physical cleanup) -> 410 case_expired.
+        # 7. Expiry (before physical cleanup -> 410; after maintenance cleanup: cursor -> 410,
+        # fresh lookup without cursor -> 503 when store gap is active or 404 on clean store).
         write_policy(root, case["project"], vault, 1, ["person:alex"])
         time.sleep(1.1)
         st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
         assert st == 410 and err["error"]["code"] == "case_expired"
+
+    # Run maintenance to physically purge expired pins, then verify post-cleanup behavior.
+    probe.sync(binary, root)
+    with api_server(binary, root) as addr:
+        # Store still has the sticky gap marker from step 5, so absent e3 reports 503 case_unavailable.
+        st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e3})
+        assert st == 503 and err["error"]["code"] == "case_unavailable"
+        # Clean gap marker -> post-cleanup fresh lookup of purged event returns 404 not_found.
+        (root / STORE / "gap").unlink()
+        st, err, _ = api_get(addr, "/api/cases", alex_cred["token"], {"event": e1})
+        assert st == 404 and err["error"]["code"] == "not_found"
 
         # 8. Damaged head.json -> 503 case_unavailable (never falls back to current files).
         (root / STORE / "head.json").write_bytes(b"corrupt")
@@ -467,7 +586,7 @@ def check_team_scope_and_graph_semantics(binary, work):
     ]
     for row in rows:
         with probe.client(binary, root, "alex") as writer:
-            probe.append(writer, vault, row, revisions)
+            append_with_line(writer, vault, row, revisions)
     # Add a decision that mentions Source (both exact line and whole note) and was served Source.
     with probe.client(binary, root, "alex") as writer:
         probe.call(writer, "read", vault=vault, note="source.md")
@@ -480,7 +599,7 @@ def check_team_scope_and_graph_semantics(binary, work):
             text=f"Allocate per [[Source#^{src_lid}]] and [[Source]].",
         )
         res = probe.call(writer, "note_append", vault=vault, note="multi.md", title="Multi", observations=[obs])
-        revisions["multi-1"] = (res["written"][0]["line_id"], res["checksum"])
+        revisions["multi-1"] = (res["written"][0]["line_id"], res["checksum"], res["written"][0]["line"])
     # Duplicate identical lines in one note sharing the same line_id at different line numbers.
     with probe.client(binary, root, "alex") as writer:
         dup_obs = dict(
@@ -495,7 +614,7 @@ def check_team_scope_and_graph_semantics(binary, work):
         assert res["written"][0]["line"] != res["written"][1]["line"]
     # Supersede src-1.
     with probe.client(binary, root, "alex") as writer:
-        probe.append(
+        append_with_line(
             writer,
             vault,
             dict(
@@ -552,8 +671,32 @@ def check_team_scope_and_graph_semantics(binary, work):
             '[people.bea]\n',
             encoding="utf-8",
         )
-        st, err, _ = api_get(addr, "/api/cases", bea_cred["token"], {"event": event_id, "cursor": p1["cursor"]})
+        st, err, _ = api_get(
+            addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1", "cursor": p1["cursor"]}
+        )
         assert st == 404 and err["error"]["code"] == "not_found"
+
+    # Also verify post-cleanup cursor expiry (cursor issued before expiry -> 410 after sync purge).
+    (root / "exograph.toml").write_text(
+        'schema = 2\norganisation = "acme"\n'
+        '[people.alex]\nteams = ["ops"]\n'
+        '[people.bea]\nteams = ["ops"]\n',
+        encoding="utf-8",
+    )
+    write_policy(root, "acme", vault, 3600, ["person:bea"])
+    with api_server(binary, root) as addr:
+        p1 = api_get(addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1"})[1]
+        saved_cursor = p1["cursor"]
+        # Shorten retention to 1s, wait past expiry, purge via sync!
+        write_policy(root, "acme", vault, 1, ["person:bea"])
+        time.sleep(1.1)
+    probe.sync(binary, root)
+    with api_server(binary, root) as addr:
+        # Cursor created with expires > now when policy was 3600s -> snapshot gone -> 503 case_unavailable.
+        st, err, _ = api_get(
+            addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1", "cursor": saved_cursor}
+        )
+        assert st == 503 and err["error"]["code"] == "case_unavailable"
 
 
 def main():

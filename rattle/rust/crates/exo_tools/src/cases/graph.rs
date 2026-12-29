@@ -11,6 +11,8 @@ use exo_json::{ObjectBuilder, Value, parse_bytes};
 pub(super) const MAX_PATH_DEPTH: usize = 8;
 pub(super) const MAX_PATHS_PER_CANDIDATE: usize = 64;
 const MAX_PATH_WORK: usize = 8192;
+const MAX_REQUEST_WORK: usize = 32_768;
+const MAX_GRAPH_EDGES: usize = 65_536;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NoteVersion {
@@ -122,10 +124,25 @@ pub(super) struct CandidateItem {
     pub(super) paths_truncated: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ProjectedCase {
-    pub(super) candidates: Vec<CandidateItem>,
-    pub(super) any_paths_truncated: bool,
+/// Prepared pre-change graph for one event. Graph construction and reverse BFS
+/// run once in bounded work; paths are projected lazily per requested page slice.
+pub(super) struct CaseGraph<'a> {
+    batch: &'a Batch,
+    prior_note: u32,
+    prior_line: u32,
+    eligible_indices: Vec<usize>,
+    line_id_by_key: BTreeMap<(u32, u32), &'a str>,
+    outgoing: BTreeMap<(u32, u32), Vec<OutHop>>,
+    lines_with_edges: Vec<Vec<u32>>,
+    line_dist: BTreeMap<(u32, u32), usize>,
+    note_dist: Vec<Option<usize>>,
+    pub(super) graph_truncated: bool,
+    pub(super) any_min_dist_truncated: bool,
+}
+
+pub(super) struct ProjectedPage {
+    pub(super) items: Vec<CandidateItem>,
+    pub(super) any_truncated: bool,
 }
 
 fn valid_hex_64(text: &str) -> bool {
@@ -197,7 +214,8 @@ fn parse_event_line(v: &Value) -> Result<EventLine, ()> {
     })
 }
 
-/// Parses and validates an immutable batch JSON blob against the expected project and scope.
+/// Parses and validates an immutable batch JSON blob against the expected project,
+/// scope, and pre-change commit-ordering invariants (`before.through < commit`).
 pub(super) fn parse_batch(
     bytes: &[u8],
     expected_project: &str,
@@ -216,6 +234,9 @@ pub(super) fn parse_batch(
         return Err(());
     }
     let commit = v.get("commit").and_then(Value::as_u64).ok_or(())?;
+    if commit == 0 {
+        return Err(());
+    }
     let recorded_at = req_str(&v, "recorded_at")?;
     if recorded_at.is_empty() {
         return Err(());
@@ -230,6 +251,10 @@ pub(super) fn parse_batch(
         .get("through")
         .and_then(Value::as_u64)
         .ok_or(())?;
+    // Pre-change boundary must strictly precede the correction commit.
+    if through >= commit {
+        return Err(());
+    }
 
     let raw_notes = before_val
         .get("notes")
@@ -361,7 +386,14 @@ pub(super) fn parse_batch(
         }
         let order = match item.get("order") {
             None | Some(Value::Null) => None,
-            Some(val) => Some(val.as_u64().ok_or(())?),
+            Some(val) => {
+                let ord = val.as_u64().ok_or(())?;
+                // Every logged pre-change write must lie within [1, through].
+                if ord == 0 || ord > through {
+                    return Err(());
+                }
+                Some(ord)
+            }
         };
         write_orders.insert(write.to_string(), order);
     }
@@ -511,238 +543,318 @@ pub(super) fn valid_interval_json(from: Option<&str>, to: Option<&str>) -> Value
     ])
 }
 
-/// Projects eligible pre-change decision candidates and directed typed paths
-/// towards `event`'s corrected source line. Reuses `Reach` for authorization.
-pub(super) fn project_case(
-    batch: &Batch,
-    event: &BatchEvent,
-    scope: &VaultId,
-    reach: &Reach,
-) -> ProjectedCase {
-    if !reach.can_read(scope) {
-        return ProjectedCase {
-            candidates: Vec::new(),
-            any_paths_truncated: false,
-        };
-    }
-    let before = &batch.before;
-    let prior_note = event.prior_note;
-    let prior_line = event.prior.line;
-    let prior_key = (prior_note, prior_line);
+impl<'a> CaseGraph<'a> {
+    /// Builds the bounded pre-change graph, computes reverse-BFS distances to `event`'s
+    /// corrected source, and freezes the ordered list of eligible decision candidates.
+    pub(super) fn build(
+        batch: &'a Batch,
+        event: &'a BatchEvent,
+        scope: &VaultId,
+        reach: &Reach,
+    ) -> Self {
+        let before = &batch.before;
+        let prior_note = event.prior_note;
+        let prior_line = event.prior.line;
+        let prior_key = (prior_note, prior_line);
 
-    let mut note_by_ver: BTreeMap<(&str, &str), u32> = BTreeMap::new();
-    for (idx, note) in before.notes.iter().enumerate() {
-        note_by_ver.insert((note.path.as_str(), note.checksum.as_str()), idx as u32);
-    }
+        if !reach.can_read(scope) {
+            return Self {
+                batch,
+                prior_note,
+                prior_line,
+                eligible_indices: Vec::new(),
+                line_id_by_key: BTreeMap::new(),
+                outgoing: BTreeMap::new(),
+                lines_with_edges: Vec::new(),
+                line_dist: BTreeMap::new(),
+                note_dist: Vec::new(),
+                graph_truncated: false,
+                any_min_dist_truncated: false,
+            };
+        }
 
-    let mut line_id_by_key: BTreeMap<(u32, u32), &str> = BTreeMap::new();
-    let mut lines_by_note_id: BTreeMap<(u32, &str), Vec<u32>> = BTreeMap::new();
-    for obs in &before.lines {
-        line_id_by_key.insert((obs.note, obs.line), obs.line_id.as_str());
-        lines_by_note_id
-            .entry((obs.note, obs.line_id.as_str()))
-            .or_default()
-            .push(obs.line);
-    }
-    for list in lines_by_note_id.values_mut() {
-        list.sort();
-        list.dedup();
-    }
+        let mut note_by_ver: BTreeMap<(&str, &str), u32> = BTreeMap::new();
+        for (idx, note) in before.notes.iter().enumerate() {
+            note_by_ver.insert((note.path.as_str(), note.checksum.as_str()), idx as u32);
+        }
 
-    let mut served_by_write: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
-    for row in &before.served {
-        if let Some(checksum) = &row.checksum {
-            if let Some(&to_note) = note_by_ver.get(&(row.path.as_str(), checksum.as_str())) {
-                served_by_write
-                    .entry(row.write.as_str())
-                    .or_default()
-                    .push(to_note);
+        let mut line_id_by_key: BTreeMap<(u32, u32), &str> = BTreeMap::new();
+        let mut lines_by_note_id: BTreeMap<(u32, &str), Vec<u32>> = BTreeMap::new();
+        for obs in &before.lines {
+            line_id_by_key.insert((obs.note, obs.line), obs.line_id.as_str());
+            lines_by_note_id
+                .entry((obs.note, obs.line_id.as_str()))
+                .or_default()
+                .push(obs.line);
+        }
+        for list in lines_by_note_id.values_mut() {
+            list.sort();
+            list.dedup();
+        }
+
+        let mut served_by_write: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+        for row in &before.served {
+            if let Some(checksum) = &row.checksum {
+                if let Some(&to_note) = note_by_ver.get(&(row.path.as_str(), checksum.as_str())) {
+                    served_by_write
+                        .entry(row.write.as_str())
+                        .or_default()
+                        .push(to_note);
+                }
             }
         }
-    }
-    for list in served_by_write.values_mut() {
-        list.sort();
-        list.dedup();
-    }
+        for list in served_by_write.values_mut() {
+            list.sort();
+            list.dedup();
+        }
 
-    let mut outgoing: BTreeMap<(u32, u32), Vec<OutHop>> = BTreeMap::new();
-    for rel in &before.relations {
-        let Some(to_note) = rel.to_note else {
-            continue;
-        };
-        let origin = (rel.note, rel.line);
-        match &rel.to_line_id {
-            None => {
-                outgoing.entry(origin).or_default().push(OutHop {
-                    kind: rel.kind.clone(),
-                    target: Target::Note(to_note),
-                });
-            }
-            Some(target_id) => {
-                if !rel.line_found {
-                    continue;
-                }
-                if let Some(target_lines) = lines_by_note_id.get(&(to_note, target_id.as_str())) {
-                    let entry = outgoing.entry(origin).or_default();
-                    for &tl in target_lines {
-                        entry.push(OutHop {
-                            kind: rel.kind.clone(),
-                            target: Target::Line(to_note, tl),
-                        });
+        let mut outgoing: BTreeMap<(u32, u32), Vec<OutHop>> = BTreeMap::new();
+        let mut edge_budget = MAX_GRAPH_EDGES;
+        let mut graph_truncated = false;
+
+        for rel in &before.relations {
+            let Some(to_note) = rel.to_note else {
+                continue;
+            };
+            let origin = (rel.note, rel.line);
+            match &rel.to_line_id {
+                None => {
+                    if edge_budget == 0 {
+                        graph_truncated = true;
+                        break;
                     }
-                }
-            }
-        }
-    }
-    for obs in &before.lines {
-        if let Some(write_id) = &obs.write {
-            if let Some(targets) = served_by_write.get(write_id.as_str()) {
-                let entry = outgoing.entry((obs.note, obs.line)).or_default();
-                for &to_note in targets {
-                    entry.push(OutHop {
-                        kind: "served".to_string(),
+                    edge_budget -= 1;
+                    outgoing.entry(origin).or_default().push(OutHop {
+                        kind: rel.kind.clone(),
                         target: Target::Note(to_note),
                     });
                 }
-            }
-        }
-    }
-
-    let mut lines_with_edges: Vec<Vec<u32>> = vec![Vec::new(); before.notes.len()];
-    let mut rev_from_note: Vec<Vec<(u32, u32)>> = vec![Vec::new(); before.notes.len()];
-    let mut rev_from_line: BTreeMap<(u32, u32), Vec<(u32, u32)>> = BTreeMap::new();
-    for (&origin, hops) in outgoing.iter_mut() {
-        hops.sort();
-        hops.dedup();
-        if !hops.is_empty() {
-            lines_with_edges[origin.0 as usize].push(origin.1);
-            for hop in hops.iter() {
-                match hop.target {
-                    Target::Note(tn) => rev_from_note[tn as usize].push(origin),
-                    Target::Line(tn, tl) => {
-                        rev_from_line.entry((tn, tl)).or_default().push(origin);
+                Some(target_id) => {
+                    if !rel.line_found {
+                        continue;
+                    }
+                    if let Some(target_lines) = lines_by_note_id.get(&(to_note, target_id.as_str()))
+                    {
+                        let entry = outgoing.entry(origin).or_default();
+                        for &tl in target_lines {
+                            if edge_budget == 0 {
+                                graph_truncated = true;
+                                break;
+                            }
+                            edge_budget -= 1;
+                            entry.push(OutHop {
+                                kind: rel.kind.clone(),
+                                target: Target::Line(to_note, tl),
+                            });
+                        }
+                        if graph_truncated {
+                            break;
+                        }
                     }
                 }
             }
         }
-    }
-    for list in &mut lines_with_edges {
-        list.sort();
-        list.dedup();
-    }
-    for list in &mut rev_from_note {
-        list.sort();
-        list.dedup();
-    }
-    for list in rev_from_line.values_mut() {
-        list.sort();
-        list.dedup();
-    }
-
-    // Reverse BFS from source (exact prior line and its containing pre-change note version).
-    let mut line_dist: BTreeMap<(u32, u32), usize> = BTreeMap::new();
-    let mut note_dist: Vec<Option<usize>> = vec![None; before.notes.len()];
-    note_dist[prior_note as usize] = Some(0);
-    let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
-
-    for &origin in &rev_from_note[prior_note as usize] {
-        if let Entry::Vacant(e) = line_dist.entry(origin) {
-            e.insert(1);
-            queue.push_back(origin);
+        if !graph_truncated {
+            for obs in &before.lines {
+                if let Some(write_id) = &obs.write {
+                    if let Some(targets) = served_by_write.get(write_id.as_str()) {
+                        let entry = outgoing.entry((obs.note, obs.line)).or_default();
+                        for &to_note in targets {
+                            if edge_budget == 0 {
+                                graph_truncated = true;
+                                break;
+                            }
+                            edge_budget -= 1;
+                            entry.push(OutHop {
+                                kind: "served".to_string(),
+                                target: Target::Note(to_note),
+                            });
+                        }
+                        if graph_truncated {
+                            break;
+                        }
+                    }
+                }
+            }
         }
-    }
-    if let Some(origins) = rev_from_line.get(&prior_key) {
-        for &origin in origins {
+
+        let mut lines_with_edges: Vec<Vec<u32>> = vec![Vec::new(); before.notes.len()];
+        let mut rev_from_note: Vec<Vec<(u32, u32)>> = vec![Vec::new(); before.notes.len()];
+        let mut rev_from_line: BTreeMap<(u32, u32), Vec<(u32, u32)>> = BTreeMap::new();
+        for (&origin, hops) in outgoing.iter_mut() {
+            hops.sort();
+            hops.dedup();
+            if !hops.is_empty() {
+                lines_with_edges[origin.0 as usize].push(origin.1);
+                for hop in hops.iter() {
+                    match hop.target {
+                        Target::Note(tn) => rev_from_note[tn as usize].push(origin),
+                        Target::Line(tn, tl) => {
+                            rev_from_line.entry((tn, tl)).or_default().push(origin);
+                        }
+                    }
+                }
+            }
+        }
+        for list in &mut lines_with_edges {
+            list.sort();
+            list.dedup();
+        }
+        for list in &mut rev_from_note {
+            list.sort();
+            list.dedup();
+        }
+        for list in rev_from_line.values_mut() {
+            list.sort();
+            list.dedup();
+        }
+
+        // Reverse BFS from source (exact prior line and its containing pre-change note version).
+        let mut line_dist: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        let mut note_dist: Vec<Option<usize>> = vec![None; before.notes.len()];
+        note_dist[prior_note as usize] = Some(0);
+        let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
+
+        for &origin in &rev_from_note[prior_note as usize] {
             if let Entry::Vacant(e) = line_dist.entry(origin) {
                 e.insert(1);
                 queue.push_back(origin);
             }
         }
-    }
-
-    while let Some(cur) = queue.pop_front() {
-        let d = match line_dist.get(&cur) {
-            Some(&d) => d,
-            None => continue,
-        };
-        if let Some(origins) = rev_from_line.get(&cur) {
+        if let Some(origins) = rev_from_line.get(&prior_key) {
             for &origin in origins {
                 if let Entry::Vacant(e) = line_dist.entry(origin) {
-                    e.insert(d.saturating_add(1));
+                    e.insert(1);
                     queue.push_back(origin);
                 }
             }
         }
-        if cur.0 != prior_note && note_dist[cur.0 as usize].is_none() {
-            note_dist[cur.0 as usize] = Some(d);
-            for &origin in &rev_from_note[cur.0 as usize] {
-                if let Entry::Vacant(e) = line_dist.entry(origin) {
-                    e.insert(d.saturating_add(1));
-                    queue.push_back(origin);
+
+        while let Some(cur) = queue.pop_front() {
+            let d = match line_dist.get(&cur) {
+                Some(&d) => d,
+                None => continue,
+            };
+            if let Some(origins) = rev_from_line.get(&cur) {
+                for &origin in origins {
+                    if let Entry::Vacant(e) = line_dist.entry(origin) {
+                        e.insert(d.saturating_add(1));
+                        queue.push_back(origin);
+                    }
+                }
+            }
+            if cur.0 != prior_note && note_dist[cur.0 as usize].is_none() {
+                note_dist[cur.0 as usize] = Some(d);
+                for &origin in &rev_from_note[cur.0 as usize] {
+                    if let Entry::Vacant(e) = line_dist.entry(origin) {
+                        e.insert(d.saturating_add(1));
+                        queue.push_back(origin);
+                    }
                 }
             }
         }
-    }
 
-    // Eligible candidates: every visible decision line at the boundary except the corrected source.
-    let mut eligible: Vec<(bool, u64, &str, u32, &str, usize)> = Vec::new();
-    for (idx, obs) in before.lines.iter().enumerate() {
-        if obs.category.as_deref() != Some("decision") {
-            continue;
+        // Eligible candidates: every visible decision line at the boundary except the corrected source.
+        let mut eligible: Vec<(bool, u64, &str, u32, &str, usize)> = Vec::new();
+        for (idx, obs) in before.lines.iter().enumerate() {
+            if obs.category.as_deref() != Some("decision") {
+                continue;
+            }
+            if (obs.note, obs.line) == prior_key {
+                continue;
+            }
+            let order = match &obs.write {
+                Some(w) => before.write_orders.get(w).copied().flatten(),
+                None => None,
+            };
+            eligible.push((
+                order.is_none(),
+                order.unwrap_or(u64::MAX),
+                before.notes[obs.note as usize].path.as_str(),
+                obs.line,
+                obs.line_id.as_str(),
+                idx,
+            ));
         }
-        if (obs.note, obs.line) == prior_key {
-            continue;
-        }
-        let order = match &obs.write {
-            Some(w) => before.write_orders.get(w).copied().flatten(),
-            None => None,
-        };
-        eligible.push((
-            order.is_none(),
-            order.unwrap_or(u64::MAX),
-            before.notes[obs.note as usize].path.as_str(),
-            obs.line,
-            obs.line_id.as_str(),
-            idx,
-        ));
-    }
-    eligible.sort();
+        eligible.sort();
 
-    let mut candidates = Vec::with_capacity(eligible.len());
-    let mut any_paths_truncated = false;
-    for (_, _, _, _, _, idx) in eligible {
-        let obs = &before.lines[idx];
-        let origin = (obs.note, obs.line);
-        let (paths, truncated) = enumerate_paths(
-            origin,
+        let mut eligible_indices = Vec::with_capacity(eligible.len());
+        let mut any_min_dist_truncated = false;
+        for (_, _, _, _, _, idx) in eligible {
+            let obs = &before.lines[idx];
+            if let Some(&d) = line_dist.get(&(obs.note, obs.line)) {
+                if d > MAX_PATH_DEPTH {
+                    any_min_dist_truncated = true;
+                }
+            }
+            eligible_indices.push(idx);
+        }
+
+        Self {
+            batch,
             prior_note,
             prior_line,
-            &outgoing,
-            &lines_with_edges,
-            &line_dist,
-            &note_dist,
-            &line_id_by_key,
-            &before.notes,
-        );
-        if truncated {
-            any_paths_truncated = true;
+            eligible_indices,
+            line_id_by_key,
+            outgoing,
+            lines_with_edges,
+            line_dist,
+            note_dist,
+            graph_truncated,
+            any_min_dist_truncated,
         }
-        candidates.push(CandidateItem {
-            note: obs.note,
-            line: obs.line,
-            line_id: obs.line_id.clone(),
-            reason: "decision",
-            observed: obs.observed.clone(),
-            from: obs.from.clone(),
-            to: obs.to.clone(),
-            paths,
-            paths_truncated: truncated,
-        });
     }
 
-    ProjectedCase {
-        candidates,
-        any_paths_truncated,
+    pub(super) fn candidate_count(&self) -> usize {
+        self.eligible_indices.len()
+    }
+
+    /// Projects only the requested slice `start..end` under a bounded per-request work budget.
+    pub(super) fn project_slice(&self, start: usize, count: usize) -> ProjectedPage {
+        let end = start.saturating_add(count).min(self.eligible_indices.len());
+        let slice = &self.eligible_indices[start..end];
+        let mut items = Vec::with_capacity(slice.len());
+        let mut any_truncated = self.graph_truncated || self.any_min_dist_truncated;
+        let mut request_budget = MAX_REQUEST_WORK;
+
+        for &idx in slice {
+            let obs = &self.batch.before.lines[idx];
+            let origin = (obs.note, obs.line);
+            let per_cand_budget = request_budget.min(MAX_PATH_WORK);
+            let (paths, truncated, used) = enumerate_paths(
+                origin,
+                self.prior_note,
+                self.prior_line,
+                &self.outgoing,
+                &self.lines_with_edges,
+                &self.line_dist,
+                &self.note_dist,
+                &self.line_id_by_key,
+                &self.batch.before.notes,
+                per_cand_budget,
+            );
+            request_budget = request_budget.saturating_sub(used);
+            let item_truncated = truncated || self.graph_truncated;
+            if item_truncated {
+                any_truncated = true;
+            }
+            items.push(CandidateItem {
+                note: obs.note,
+                line: obs.line,
+                line_id: obs.line_id.clone(),
+                reason: "decision",
+                observed: obs.observed.clone(),
+                from: obs.from.clone(),
+                to: obs.to.clone(),
+                paths,
+                paths_truncated: item_truncated,
+            });
+        }
+
+        ProjectedPage {
+            items,
+            any_truncated,
+        }
     }
 }
 
@@ -774,12 +886,16 @@ fn enumerate_paths(
     note_dist: &[Option<usize>],
     line_id_by_key: &BTreeMap<(u32, u32), &str>,
     notes: &[NoteVersion],
-) -> (Vec<Vec<PathHop>>, bool) {
+    max_work: usize,
+) -> (Vec<Vec<PathHop>>, bool, usize) {
     let Some(&min_dist) = line_dist.get(&start) else {
-        return (Vec::new(), false);
+        return (Vec::new(), false, 0);
     };
     if min_dist > MAX_PATH_DEPTH {
-        return (Vec::new(), true);
+        return (Vec::new(), true, 0);
+    }
+    if max_work == 0 {
+        return (Vec::new(), true, 0);
     }
 
     let mut found: Vec<Vec<PathHop>> = Vec::new();
@@ -787,7 +903,7 @@ fn enumerate_paths(
     let mut work: usize = 0;
 
     for target_depth in min_dist..=MAX_PATH_DEPTH {
-        if truncated {
+        if work >= max_work || (truncated && found.len() >= MAX_PATHS_PER_CANDIDATE) {
             break;
         }
         let mut stack: Vec<SearchFrame> = vec![SearchFrame {
@@ -802,7 +918,7 @@ fn enumerate_paths(
         let mut visited_notes: Vec<u32> = Vec::new();
 
         while let Some(frame) = stack.last_mut() {
-            if work >= MAX_PATH_WORK {
+            if work >= max_work {
                 truncated = true;
                 break;
             }
@@ -826,20 +942,29 @@ fn enumerate_paths(
                 let mut next_frame: Option<(u32, u32)> = None;
                 let rem = target_depth.saturating_sub(current.len());
                 while frame.note_line_idx < candidates.len() {
+                    if work >= max_work {
+                        truncated = true;
+                        break;
+                    }
+                    work += 1;
                     let tl = candidates[frame.note_line_idx];
                     frame.note_line_idx += 1;
                     let next_line = (tn, tl);
                     if visited_lines.contains(&next_line) {
                         continue;
                     }
-                    let reachable = match line_dist.get(&next_line) {
-                        Some(&d) => d <= rem,
-                        None => false,
-                    };
-                    if !reachable {
-                        continue;
+                    match line_dist.get(&next_line) {
+                        Some(&d) if d <= rem => {
+                            next_frame = Some(next_line);
+                            break;
+                        }
+                        Some(_) if target_depth == MAX_PATH_DEPTH => {
+                            truncated = true;
+                        }
+                        _ => {}
                     }
-                    next_frame = Some(next_line);
+                }
+                if work >= max_work {
                     break;
                 }
                 if let Some(next_line) = next_frame {
@@ -913,13 +1038,10 @@ fn enumerate_paths(
                     let Some(&d) = line_dist.get(&next_line) else {
                         continue;
                     };
-                    if rem == 0 {
+                    if d > rem {
                         if target_depth == MAX_PATH_DEPTH {
                             truncated = true;
                         }
-                        continue;
-                    }
-                    if d > rem {
                         continue;
                     }
                     current.push(path_hop);
@@ -939,20 +1061,19 @@ fn enumerate_paths(
                     let Some(d) = note_dist[tn as usize] else {
                         continue;
                     };
-                    if rem == 0 {
+                    if d > rem {
                         if target_depth == MAX_PATH_DEPTH
                             && has_unvisited_reachable_line(
                                 &lines_with_edges[tn as usize],
                                 tn,
                                 &visited_lines,
                                 line_dist,
+                                &mut work,
+                                max_work,
                             )
                         {
                             truncated = true;
                         }
-                        continue;
-                    }
-                    if d > rem {
                         continue;
                     }
                     current.push(path_hop);
@@ -966,7 +1087,7 @@ fn enumerate_paths(
 
     found.sort_by(|a, b| compare_paths(a, b, notes));
     found.dedup();
-    (found, truncated)
+    (found, truncated, work)
 }
 
 fn has_unvisited_reachable_line(
@@ -974,8 +1095,14 @@ fn has_unvisited_reachable_line(
     note: u32,
     visited_lines: &[(u32, u32)],
     line_dist: &BTreeMap<(u32, u32), usize>,
+    work: &mut usize,
+    max_work: usize,
 ) -> bool {
     for &tl in lines {
+        if *work >= max_work {
+            return true;
+        }
+        *work += 1;
         let key = (note, tl);
         if !visited_lines.contains(&key) && line_dist.contains_key(&key) {
             return true;
@@ -1043,14 +1170,14 @@ mod tests {
         (VaultId::org(), exo_access::reach(&org, &chain).unwrap())
     }
 
-    fn sample_batch(before: Value, events: Value) -> Vec<u8> {
+    fn sample_batch_at(commit: u64, before: Value, events: Value) -> Vec<u8> {
         to_vec(
             &ObjectBuilder::new()
                 .field("version", 1)
                 .field("project", "fair")
                 .field("scope", "org")
-                .field("write", "w6")
-                .field("commit", 6)
+                .field("write", "w_corr")
+                .field("commit", commit)
                 .field("recorded_at", "2026-06-04T09:00:00Z")
                 .field("before", before)
                 .field("events", events)
@@ -1110,6 +1237,14 @@ mod tests {
             .build()
     }
 
+    fn write_val(id: &str, order: u64) -> Value {
+        ObjectBuilder::new()
+            .field("write", id)
+            .field("order", order)
+            .field("log_time", "2026-06-01T00:00:00Z")
+            .build()
+    }
+
     #[test]
     fn projects_cycles_duplicates_multiple_paths_distinct_kinds_and_controls() {
         let (scope, reach) = org_reach();
@@ -1130,40 +1265,27 @@ mod tests {
             .field(
                 "lines",
                 vec![
-                    // 0: source line in capacity.md (decision itself to verify self-exclusion)
                     line_val(0, 5, "src111111111", "decision", Some("w1")),
-                    // Another line in capacity.md that is NOT the corrected source
                     line_val(0, 6, "oth222222222", "fact", Some("w1")),
-                    // Duplicated origins in dup.md sharing the same line_id at lines 5 and 6
                     line_val(1, 5, "dup333333333", "decision", Some("w2")),
                     line_val(1, 6, "dup333333333", "decision", Some("w2")),
-                    // Cycle A <-> B, with B also mentioning Capacity
                     line_val(2, 5, "cya444444444", "decision", Some("w3")),
                     line_val(3, 5, "cyb555555555", "decision", Some("w4")),
-                    // Diamond pointing to dup#^dup333333333 (resolves to BOTH occurrences!)
-                    // AND pointing to capacity.md via mentions, src, and served
                     line_val(4, 5, "dia666666666", "decision", Some("w5")),
-                    // Unlinked control + pointer to non-source line in capacity.md
                     line_val(5, 5, "ctl777777777", "decision", Some("w6")),
                 ],
             )
             .field(
                 "relations",
                 vec![
-                    // dup line 5 mentions Capacity whole note
                     rel_val(1, 5, "mentions", 0, None, false),
-                    // dup line 6 cites Capacity exact source line
                     rel_val(1, 6, "src", 0, Some("src111111111"), true),
-                    // cycle A <-> B
                     rel_val(2, 5, "mentions", 3, None, false),
                     rel_val(3, 5, "mentions", 2, None, false),
                     rel_val(3, 5, "mentions", 0, None, false),
-                    // diamond mentions dup#^dup333333333 (hits both occurrences!)
-                    // and also directly mentions and cites capacity whole note
                     rel_val(4, 5, "mentions", 1, Some("dup333333333"), true),
                     rel_val(4, 5, "mentions", 0, None, false),
                     rel_val(4, 5, "src", 0, None, false),
-                    // control points only to oth222222222 (NOT the corrected source)
                     rel_val(5, 5, "mentions", 0, Some("oth222222222"), true),
                 ],
             )
@@ -1180,36 +1302,12 @@ mod tests {
             .field(
                 "writes",
                 vec![
-                    ObjectBuilder::new()
-                        .field("write", "w1")
-                        .field("order", 1)
-                        .field("log_time", "2026-06-01T00:00:00Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w2")
-                        .field("order", 2)
-                        .field("log_time", "2026-06-01T00:00:01Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w3")
-                        .field("order", 3)
-                        .field("log_time", "2026-06-01T00:00:02Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w4")
-                        .field("order", 4)
-                        .field("log_time", "2026-06-01T00:00:03Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w5")
-                        .field("order", 5)
-                        .field("log_time", "2026-06-01T00:00:04Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w6")
-                        .field("order", 6)
-                        .field("log_time", "2026-06-01T00:00:05Z")
-                        .build(),
+                    write_val("w1", 1),
+                    write_val("w2", 2),
+                    write_val("w3", 3),
+                    write_val("w4", 4),
+                    write_val("w5", 5),
+                    write_val("w6", 6),
                 ],
             )
             .build();
@@ -1227,13 +1325,13 @@ mod tests {
                 .build(),
         ]);
 
-        let raw = sample_batch(before, events);
+        let raw = sample_batch_at(7, before, events);
         let batch = parse_batch(&raw, "fair", "org").unwrap();
-        let projected = project_case(&batch, &batch.events[0], &scope, &reach);
-        assert!(!projected.any_paths_truncated);
-        // Corrected source (capacity.md line 5) is excluded; 6 other decisions remain.
+        let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+        let projected = graph.project_slice(0, graph.candidate_count());
+        assert!(!projected.any_truncated);
         let ids: Vec<(&str, u32)> = projected
-            .candidates
+            .items
             .iter()
             .map(|c| (batch.before.notes[c.note as usize].path.as_str(), c.line))
             .collect();
@@ -1248,37 +1346,30 @@ mod tests {
                 ("control.md", 5),
             ]
         );
-        // dup line 5 -> whole note capacity; dup line 6 -> exact line src111111111
-        assert_eq!(projected.candidates[0].paths.len(), 1);
-        assert_eq!(projected.candidates[0].paths[0][0].kind, "mentions");
-        assert_eq!(projected.candidates[0].paths[0][0].target, Target::Note(0));
-        assert_eq!(projected.candidates[1].paths.len(), 1);
-        assert_eq!(projected.candidates[1].paths[0][0].kind, "src");
-        assert_eq!(
-            projected.candidates[1].paths[0][0].target,
-            Target::Line(0, 5)
-        );
-        // cycle_a -> cycle_b -> capacity (terminates cleanly despite A <-> B cycle)
-        assert_eq!(projected.candidates[2].paths.len(), 1);
-        assert_eq!(projected.candidates[2].paths[0].len(), 2);
-        // diamond has 3 direct paths (mentions, served, src) + 2 indirect paths via dup lines 5 and 6
-        assert_eq!(projected.candidates[4].paths.len(), 5);
-        let direct_kinds: Vec<&str> = projected.candidates[4]
+        assert_eq!(projected.items[0].paths.len(), 1);
+        assert_eq!(projected.items[0].paths[0][0].kind, "mentions");
+        assert_eq!(projected.items[0].paths[0][0].target, Target::Note(0));
+        assert_eq!(projected.items[1].paths.len(), 1);
+        assert_eq!(projected.items[1].paths[0][0].kind, "src");
+        assert_eq!(projected.items[1].paths[0][0].target, Target::Line(0, 5));
+        assert_eq!(projected.items[2].paths.len(), 1);
+        assert_eq!(projected.items[2].paths[0].len(), 2);
+        assert_eq!(projected.items[4].paths.len(), 5);
+        let direct_kinds: Vec<&str> = projected.items[4]
             .paths
             .iter()
             .filter(|p| p.len() == 1)
             .map(|p| p[0].kind.as_str())
             .collect();
         assert_eq!(direct_kinds, vec!["mentions", "served", "src"]);
-        let indirect_origins: Vec<u32> = projected.candidates[4]
+        let indirect_origins: Vec<u32> = projected.items[4]
             .paths
             .iter()
             .filter(|p| p.len() == 2)
             .map(|p| p[1].from_line)
             .collect();
         assert_eq!(indirect_origins, vec![5, 6]);
-        // control points only to a different line in capacity.md, so no path reaches the source
-        assert!(projected.candidates[5].paths.is_empty());
+        assert!(projected.items[5].paths.is_empty());
     }
 
     #[test]
@@ -1300,12 +1391,9 @@ mod tests {
                 "lines",
                 vec![
                     line_val(0, 5, "src111111111", "fact", Some("w1")),
-                    // Two distinct origins in mid.md both linking to capacity.md
                     line_val(1, 5, "mid111111111", "decision", Some("w2")),
                     line_val(1, 6, "mid111111111", "decision", Some("w2")),
-                    // leaf.md mentions whole-note mid.md -> must yield BOTH 2-hop paths!
                     line_val(2, 5, "lef111111111", "decision", Some("w3")),
-                    // stale.md was served an older checksum of capacity.md -> must NOT connect!
                     line_val(3, 5, "stl111111111", "decision", Some("w4")),
                 ],
             )
@@ -1330,26 +1418,10 @@ mod tests {
             .field(
                 "writes",
                 vec![
-                    ObjectBuilder::new()
-                        .field("write", "w1")
-                        .field("order", 1)
-                        .field("log_time", "2026-06-01T00:00:00Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w2")
-                        .field("order", 2)
-                        .field("log_time", "2026-06-01T00:00:01Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w3")
-                        .field("order", 3)
-                        .field("log_time", "2026-06-01T00:00:02Z")
-                        .build(),
-                    ObjectBuilder::new()
-                        .field("write", "w4")
-                        .field("order", 4)
-                        .field("log_time", "2026-06-01T00:00:03Z")
-                        .build(),
+                    write_val("w1", 1),
+                    write_val("w2", 2),
+                    write_val("w3", 3),
+                    write_val("w4", 4),
                 ],
             )
             .build();
@@ -1366,57 +1438,56 @@ mod tests {
                 )
                 .build(),
         ]);
-        let batch = parse_batch(&sample_batch(before, events), "fair", "org").unwrap();
-        let projected = project_case(&batch, &batch.events[0], &scope, &reach);
-        assert!(!projected.any_paths_truncated);
-        // leaf.md (index 2) gets BOTH continuations through mid.md lines 5 and 6.
-        let leaf = &projected.candidates[2];
+        let batch = parse_batch(&sample_batch_at(5, before, events), "fair", "org").unwrap();
+        let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+        let projected = graph.project_slice(0, graph.candidate_count());
+        assert!(!projected.any_truncated);
+        let leaf = &projected.items[2];
         assert_eq!(leaf.paths.len(), 2);
         assert_eq!(leaf.paths[0][1].from_line, 5);
         assert_eq!(leaf.paths[0][1].kind, "mentions");
         assert_eq!(leaf.paths[1][1].from_line, 6);
         assert_eq!(leaf.paths[1][1].kind, "src");
-        // stale.md (index 3) has no path because its served checksum does not match cap1.
-        assert!(projected.candidates[3].paths.is_empty());
+        assert!(projected.items[3].paths.is_empty());
     }
 
     #[test]
-    fn reports_truncation_beyond_depth_limit_and_rejects_malformed_batch() {
+    fn reports_truncation_for_deep_and_mixed_length_paths_and_rejects_bad_boundaries() {
         let (scope, reach) = org_reach();
-        // Build a 10-hop chain (exceeds MAX_PATH_DEPTH = 8).
+        // Build a 10-hop chain (n10 -> ... -> n1 -> n0) PLUS a mixed-length decision
+        // with BOTH a direct 1-hop mention to n0 AND a 9-hop path via n8.
         let mut notes = vec![note_val("n0.md", "n0")];
         let mut lines = vec![line_val(0, 5, "l00000000000", "fact", Some("w0"))];
         let mut rels = Vec::new();
-        let mut writes = vec![
-            ObjectBuilder::new()
-                .field("write", "w0")
-                .field("order", 1)
-                .field("log_time", "2026-06-01T00:00:00Z")
-                .build(),
-        ];
+        let mut writes = vec![write_val("w0", 1)];
         for i in 1..=10u32 {
             let name = format!("n{i}.md");
             notes.push(note_val(&name, &name));
             let w = format!("w{i}");
             lines.push(line_val(i, 5, &format!("l{i:011}"), "decision", Some(&w)));
             rels.push(rel_val(i, 5, "mentions", i - 1, None, false));
-            writes.push(
-                ObjectBuilder::new()
-                    .field("write", &w)
-                    .field("order", u64::from(i) + 1)
-                    .field("log_time", "2026-06-01T00:00:00Z")
-                    .build(),
-            );
+            writes.push(write_val(&w, u64::from(i) + 1));
         }
-        let before = ObjectBuilder::new()
-            .field("complete", true)
-            .field("through", 11)
-            .field("notes", notes)
-            .field("lines", lines)
-            .field("relations", rels)
-            .field("served", Value::Array(Vec::new()))
-            .field("writes", writes)
-            .build();
+        // Mixed-length candidate (note 11): 1-hop to n0 AND 9-hop via n8 (1 + 8 = 9 hops).
+        notes.push(note_val("mixed.md", "mixed"));
+        lines.push(line_val(11, 5, "lmixed000000", "decision", Some("w11")));
+        rels.push(rel_val(11, 5, "mentions", 0, None, false));
+        rels.push(rel_val(11, 5, "mentions", 8, None, false));
+        writes.push(write_val("w11", 12));
+
+        let make_before = |through: u64, extra_writes: Vec<Value>| {
+            let mut all_writes = writes.clone();
+            all_writes.extend(extra_writes);
+            ObjectBuilder::new()
+                .field("complete", true)
+                .field("through", through)
+                .field("notes", notes.clone())
+                .field("lines", lines.clone())
+                .field("relations", rels.clone())
+                .field("served", Value::Array(Vec::new()))
+                .field("writes", all_writes)
+                .build()
+        };
         let events = Value::Array(vec![
             ObjectBuilder::new()
                 .field("event", hash("e-deep"))
@@ -1430,18 +1501,108 @@ mod tests {
                 )
                 .build(),
         ]);
-        let raw = sample_batch(before, events);
+
+        // Reject impossible pre-change boundaries: through == commit, through > commit, write order > through.
+        assert!(
+            parse_batch(
+                &sample_batch_at(12, make_before(12, vec![]), events.clone()),
+                "fair",
+                "org"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_batch(
+                &sample_batch_at(10, make_before(12, vec![]), events.clone()),
+                "fair",
+                "org"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_batch(
+                &sample_batch_at(
+                    14,
+                    make_before(12, vec![write_val("w_late", 13)]),
+                    events.clone()
+                ),
+                "fair",
+                "org",
+            )
+            .is_err()
+        );
+
+        let raw = sample_batch_at(13, make_before(12, vec![]), events);
         let batch = parse_batch(&raw, "fair", "org").unwrap();
-        let projected = project_case(&batch, &batch.events[0], &scope, &reach);
-        assert!(projected.any_paths_truncated);
-        // Hop 8 (index 7) fits, hop 9 (index 8) is truncated.
-        assert!(!projected.candidates[7].paths_truncated);
-        assert_eq!(projected.candidates[7].paths[0].len(), MAX_PATH_DEPTH);
-        assert!(projected.candidates[8].paths_truncated);
-        assert!(projected.candidates[8].paths.is_empty());
+        let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+        let projected = graph.project_slice(0, graph.candidate_count());
+        assert!(projected.any_truncated);
+        // Hop 8 (index 7) fits completely, hop 9 (index 8) is truncated.
+        assert!(!projected.items[7].paths_truncated);
+        assert_eq!(projected.items[7].paths[0].len(), MAX_PATH_DEPTH);
+        assert!(projected.items[8].paths_truncated);
+        assert!(projected.items[8].paths.is_empty());
+        // Mixed-length candidate (index 10) keeps its 1-hop path AND flags paths_truncated = true
+        // because its 9-hop path via n8 was omitted at MAX_PATH_DEPTH.
+        let mixed = &projected.items[10];
+        assert_eq!(mixed.paths.len(), 1);
+        assert_eq!(mixed.paths[0].len(), 1);
+        assert!(mixed.paths_truncated);
 
         // Mismatched project/scope is rejected.
         assert!(parse_batch(&raw, "other", "org").is_err());
         assert!(parse_batch(&raw, "fair", "team/ops").is_err());
+    }
+
+    #[test]
+    fn large_graph_slice_pagination_and_edge_budget_stay_bounded() {
+        let (scope, reach) = org_reach();
+        let mut notes = vec![note_val("source.md", "src")];
+        let mut lines = vec![line_val(0, 5, "src000000000", "fact", Some("w0"))];
+        let mut rels = Vec::new();
+        let mut writes = vec![write_val("w0", 1)];
+        for i in 1..=250u32 {
+            let name = format!("d{i:03}.md");
+            notes.push(note_val(&name, &name));
+            let w = format!("w{i}");
+            lines.push(line_val(i, 5, &format!("dec{i:09}"), "decision", Some(&w)));
+            rels.push(rel_val(i, 5, "mentions", 0, None, false));
+            writes.push(write_val(&w, u64::from(i) + 1));
+        }
+        let before = ObjectBuilder::new()
+            .field("complete", true)
+            .field("through", 251)
+            .field("notes", notes)
+            .field("lines", lines)
+            .field("relations", rels)
+            .field("served", Value::Array(Vec::new()))
+            .field("writes", writes)
+            .build();
+        let events = Value::Array(vec![
+            ObjectBuilder::new()
+                .field("event", hash("e-large"))
+                .field(
+                    "prior",
+                    event_line_val("source.md", "src", 5, "src000000000", "fact"),
+                )
+                .field(
+                    "revision",
+                    event_line_val("source.md", "src2", 6, "new000000000", "supersedes"),
+                )
+                .build(),
+        ]);
+        let batch = parse_batch(&sample_batch_at(252, before, events), "fair", "org").unwrap();
+        let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+        assert_eq!(graph.candidate_count(), 250);
+        assert!(!graph.graph_truncated);
+        // Project only a single-item slice at offset 120.
+        let slice = graph.project_slice(120, 1);
+        assert_eq!(slice.items.len(), 1);
+        assert!(!slice.any_truncated);
+        assert_eq!(
+            batch.before.notes[slice.items[0].note as usize].path,
+            "d121.md"
+        );
+        assert_eq!(slice.items[0].paths.len(), 1);
     }
 }

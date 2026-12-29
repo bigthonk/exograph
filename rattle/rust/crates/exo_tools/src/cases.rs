@@ -25,8 +25,8 @@ use crate::err::{Result, cursor_expired, internal, invalid, not_found};
 use crate::support::json_len;
 
 use self::graph::{
-    Batch, BatchEvent, CandidateItem, PathHop, Target, event_line_json, line_rev_json,
-    note_rev_json, parse_batch, project_case, valid_interval_json,
+    Batch, BatchEvent, CandidateItem, CaseGraph, PathHop, Target, event_line_json, line_rev_json,
+    note_rev_json, parse_batch, valid_interval_json,
 };
 
 const DEFAULT_LIMIT: usize = 50;
@@ -60,9 +60,16 @@ enum LoadedPin {
     Damaged,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum GapState {
+    None,
+    Present(String),
+    Damaged,
+}
+
 struct StoreState {
     pins: Vec<LoadedPin>,
-    gap: Option<String>,
+    gap: GapState,
 }
 
 fn open_store_dir(root_dir: &Path) -> std::result::Result<PathBuf, &'static str> {
@@ -83,16 +90,21 @@ fn open_store_dir(root_dir: &Path) -> std::result::Result<PathBuf, &'static str>
     }
 }
 
-fn read_gap(dir: &Path) -> Option<String> {
-    let Ok(Some(bytes)) = read_private(&dir.join(GAP), 256) else {
-        return None;
-    };
-    let text = String::from_utf8(bytes).ok()?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() || !trimmed.starts_with("revision case gap:") {
-        return None;
+fn read_gap(dir: &Path) -> GapState {
+    match read_private(&dir.join(GAP), 256) {
+        Ok(None) => GapState::None,
+        Ok(Some(bytes)) => {
+            let Ok(text) = String::from_utf8(bytes) else {
+                return GapState::Damaged;
+            };
+            let trimmed = text.trim();
+            if trimmed.is_empty() || !trimmed.starts_with("revision case gap:") {
+                return GapState::Damaged;
+            }
+            GapState::Present(trimmed.to_string())
+        }
+        Err(_) => GapState::Damaged,
     }
-    Some(trimmed.to_string())
 }
 
 fn load_store(
@@ -177,9 +189,18 @@ struct CaseCursor {
     state: String,
     offset: usize,
     expires: Option<i64>,
+    prior_cut: bool,
+    prior_truncated: bool,
 }
 
-fn cursor_binding(route: &str, project: &str, scope: &str, event: &str, caller: &Caller) -> String {
+fn cursor_binding(
+    route: &str,
+    project: &str,
+    scope: &str,
+    event: &str,
+    limit: usize,
+    caller: &Caller,
+) -> String {
     let mut buf = Vec::new();
     buf.extend_from_slice(b"exograph-case-cursor/1\0binding\0");
     buf.extend_from_slice(route.as_bytes());
@@ -189,6 +210,8 @@ fn cursor_binding(route: &str, project: &str, scope: &str, event: &str, caller: 
     buf.extend_from_slice(scope.as_bytes());
     buf.push(0);
     buf.extend_from_slice(event.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(limit.to_string().as_bytes());
     buf.push(0);
     buf.extend_from_slice(caller.chain.to_string().as_bytes());
     sha256_hex_prefix(&buf, 32)
@@ -220,7 +243,31 @@ fn cursor_state(snapshot_digest: &str, perms: &str) -> String {
     sha256_hex_prefix(&buf, 32)
 }
 
-fn encode_cursor(binding: &str, state: &str, offset: usize, expires: Option<i64>) -> String {
+fn cursor_chain_state(
+    snapshot_digest: &str,
+    perms: &str,
+    prior_cut: bool,
+    prior_truncated: bool,
+) -> String {
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"exograph-case-cursor/1\0chain\0");
+    buf.extend_from_slice(snapshot_digest.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(perms.as_bytes());
+    buf.push(0);
+    buf.push(if prior_cut { 1 } else { 0 });
+    buf.push(if prior_truncated { 1 } else { 0 });
+    sha256_hex_prefix(&buf, 32)
+}
+
+fn encode_cursor(
+    binding: &str,
+    state: &str,
+    offset: usize,
+    expires: Option<i64>,
+    prior_cut: bool,
+    prior_truncated: bool,
+) -> String {
     let mut builder = ObjectBuilder::new()
         .field("v", CURSOR_VERSION)
         .field("b", binding)
@@ -228,6 +275,12 @@ fn encode_cursor(binding: &str, state: &str, offset: usize, expires: Option<i64>
         .field("o", offset as u64);
     if let Some(exp) = expires {
         builder = builder.field("e", exp);
+    }
+    if prior_cut {
+        builder = builder.field("c", true);
+    }
+    if prior_truncated {
+        builder = builder.field("t", true);
     }
     let text = exo_json::to_string(&builder.build());
     base64url_encode(text.as_bytes())
@@ -239,7 +292,10 @@ fn decode_cursor(raw: &str) -> Result<CaseCursor> {
     let value = parse_bytes(&bytes).map_err(|_| invalid_cursor())?;
     let map = value.as_object().ok_or_else(invalid_cursor)?;
     let has_exp = map.get("e").is_some();
-    if map.len() != (if has_exp { 5 } else { 4 }) {
+    let has_cut = map.get("c").is_some();
+    let has_trunc = map.get("t").is_some();
+    let expected_len = 4 + usize::from(has_exp) + usize::from(has_cut) + usize::from(has_trunc);
+    if map.len() != expected_len {
         return Err(invalid_cursor());
     }
     if map.get("v").and_then(Value::as_u64) != Some(CURSOR_VERSION) {
@@ -267,11 +323,23 @@ fn decode_cursor(raw: &str) -> Result<CaseCursor> {
         None => None,
         Some(v) => Some(v.as_i64().ok_or_else(invalid_cursor)?),
     };
+    let prior_cut = match map.get("c") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        _ => return Err(invalid_cursor()),
+    };
+    let prior_truncated = match map.get("t") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        _ => return Err(invalid_cursor()),
+    };
     Ok(CaseCursor {
         binding: binding.to_string(),
         state: state.to_string(),
         offset,
         expires,
+        prior_cut,
+        prior_truncated,
     })
 }
 
@@ -291,7 +359,7 @@ pub fn answer(ctx: &mut Ctx<'_>, args: &Map) -> ToolResult {
 }
 
 pub(crate) fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
-    // Authorization FIRST, before validating query arguments or touching `.revision-cases/`.
+    // Authorization FIRST, before reporting query errors or touching `.revision-cases/`.
     // Unauthorized callers always receive the same generic `not_found`.
     let Some(caller) = ctx.caller else {
         return Err(absent());
@@ -304,6 +372,19 @@ pub(crate) fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
     let reach = ctx.reach();
     if !policy.allows_read(&caller.chain) || !reach.can_read(&policy.scope) {
         return Err(absent());
+    }
+
+    // Surface deferred HTTP query syntax errors only to authorized callers.
+    if let Some(msg) = args.get("_query_error_message").and_then(Value::as_str) {
+        let field = args
+            .get("_query_error_field")
+            .and_then(Value::as_str)
+            .unwrap_or("query");
+        let bare = msg
+            .strip_prefix(field)
+            .and_then(|rest| rest.strip_prefix(": "))
+            .unwrap_or(msg);
+        return Err(invalid(field, bare));
     }
 
     let limit = parse_limit(args)?;
@@ -321,7 +402,17 @@ pub(crate) fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
     let perms = perms_digest(&policy, &reach);
     match event {
         Some(event_id) => read_case(
-            project, &policy, &reach, caller, &perms, &store, event_id, cursor, limit, now,
+            project,
+            &policy,
+            &reach,
+            caller,
+            &perms,
+            &store,
+            event_id,
+            cursor,
+            limit,
+            now,
+            ANSWER_MAX_BYTES,
         ),
         None => list_cases(project, &policy, caller, &perms, &store, cursor, limit),
     }
@@ -366,8 +457,13 @@ fn list_cases(
             }
         }
     }
-    if damaged_pins > 0 && active_pins == 0 {
-        return Err(case_unavailable("missing or damaged boundary"));
+    if active_pins == 0 {
+        if damaged_pins > 0 {
+            return Err(case_unavailable("missing or damaged boundary"));
+        }
+        if store.gap == GapState::Damaged {
+            return Err(case_unavailable("damaged gap marker"));
+        }
     }
 
     items.sort_by(|a, b| {
@@ -379,8 +475,13 @@ fn list_cases(
 
     let mut snap_buf = Vec::new();
     snap_buf.extend_from_slice(b"list\0");
-    if let Some(gap) = &store.gap {
-        snap_buf.extend_from_slice(gap.as_bytes());
+    match &store.gap {
+        GapState::None => snap_buf.push(0),
+        GapState::Present(g) => {
+            snap_buf.push(1);
+            snap_buf.extend_from_slice(g.as_bytes());
+        }
+        GapState::Damaged => snap_buf.push(2),
     }
     snap_buf.push(0);
     snap_buf.extend_from_slice(damaged_pins.to_string().as_bytes());
@@ -389,16 +490,18 @@ fn list_cases(
         snap_buf.extend_from_slice(item.pin_id.as_bytes());
         snap_buf.push(0);
         snap_buf.extend_from_slice(item.event.event.as_bytes());
+        snap_buf.push(0);
+        snap_buf.extend_from_slice(item.expires.to_string().as_bytes());
         snap_buf.push(b'\n');
     }
     let snapshot_digest = sha256_hex_prefix(&snap_buf, 32);
-    let binding = cursor_binding("cases-list", project, &scope_text, "", caller);
+    let binding = cursor_binding("cases-list", project, &scope_text, "", limit, caller);
     let state = cursor_state(&snapshot_digest, perms);
 
     let start = match cursor {
         None => 0,
         Some(c) => {
-            if c.binding != binding || c.expires.is_some() {
+            if c.binding != binding || c.expires.is_some() || c.prior_cut || c.prior_truncated {
                 return Err(invalid("cursor", "does not match this request or caller"));
             }
             if c.state != state {
@@ -414,8 +517,10 @@ fn list_cases(
     };
 
     let mut reasons: Vec<&'static str> = Vec::new();
-    if store.gap.is_some() {
-        reasons.push("store_gap");
+    match &store.gap {
+        GapState::None => {}
+        GapState::Present(_) => reasons.push("store_gap"),
+        GapState::Damaged => reasons.push("damaged_gap_marker"),
     }
     if damaged_pins > 0 {
         reasons.push("missing_or_damaged_boundary");
@@ -463,6 +568,7 @@ fn list_cases(
             .field("version", 1u64)
             .field("status", if complete { "complete" } else { "incomplete" })
             .field("complete", complete)
+            .field("delivery_complete", complete && !more)
             .field("project", project)
             .field("scope", &scope_text)
             .field("reader", caller.chain.to_string())
@@ -474,11 +580,14 @@ fn list_cases(
                 Value::Array(reasons.iter().map(|r| Value::from(*r)).collect()),
             );
         }
-        if let Some(gap) = &store.gap {
+        if let GapState::Present(gap) = &store.gap {
             out = out.field("gap", gap.as_str());
         }
         if more {
-            out = out.field("cursor", encode_cursor(&binding, &state, end, None));
+            out = out.field(
+                "cursor",
+                encode_cursor(&binding, &state, end, None, false, false),
+            );
         }
         let mut answer = out.build();
         answer.sort_all_keys();
@@ -506,11 +615,12 @@ fn read_case(
     cursor: Option<CaseCursor>,
     limit: usize,
     now: i64,
+    max_bytes: usize,
 ) -> ToolResult {
     let scope_text = policy.scope.to_string();
-    let binding = cursor_binding("cases-read", project, &scope_text, event_id, caller);
+    let binding = cursor_binding("cases-read", project, &scope_text, event_id, limit, caller);
 
-    // Reject a cursor belonging to another caller or event before inspecting pins.
+    // Reject a cursor belonging to another caller, event, or page size before inspecting pins.
     if let Some(c) = &cursor {
         if c.binding != binding || c.expires.is_none() {
             return Err(invalid("cursor", "does not match this request or caller"));
@@ -569,14 +679,24 @@ fn read_case(
                     "the revision case snapshot is no longer available",
                 ));
             }
-            if any_damaged {
+            if any_damaged || store.gap == GapState::Damaged {
                 return Err(case_unavailable("missing or damaged boundary"));
+            }
+            if let GapState::Present(reason) = &store.gap {
+                if reason.contains("missing or damaged")
+                    || reason.contains("external change")
+                    || reason.contains("private storage")
+                {
+                    return Err(case_unavailable("missing or damaged boundary"));
+                }
             }
             return Err(absent());
         }
     };
 
-    let projected = project_case(batch, event, &policy.scope, reach);
+    let graph = CaseGraph::build(batch, event, &policy.scope, reach);
+    let total_candidates = graph.candidate_count();
+
     let mut snap_buf = Vec::new();
     snap_buf.extend_from_slice(b"case\0");
     snap_buf.extend_from_slice(meta.id.as_bytes());
@@ -589,37 +709,44 @@ fn read_case(
     snap_buf.push(0);
     snap_buf.extend_from_slice(meta.expires.to_string().as_bytes());
     let snapshot_digest = sha256_hex_prefix(&snap_buf, 32);
-    let state = cursor_state(&snapshot_digest, perms);
 
-    let start = match cursor {
-        None => 0,
+    let (start, prior_cut, prior_truncated) = match cursor {
+        None => (0usize, false, false),
         Some(c) => {
-            if c.state != state || c.expires != Some(meta.expires) {
+            let expected_state =
+                cursor_chain_state(&snapshot_digest, perms, c.prior_cut, c.prior_truncated);
+            if c.state != expected_state || c.expires != Some(meta.expires) {
                 return Err(cursor_expired(
                     "the case snapshot or caller permissions changed since this cursor was issued; start again without cursor",
                 ));
             }
-            if c.offset >= projected.candidates.len() {
+            if c.offset >= total_candidates {
                 return Err(invalid("cursor", "is not a valid cursor"));
             }
-            c.offset
+            (c.offset, c.prior_cut, c.prior_truncated)
         }
     };
+
+    let remaining = total_candidates.saturating_sub(start);
+    let page_proj = graph.project_slice(start, limit.min(remaining));
 
     let mut base_reasons: Vec<&'static str> = Vec::new();
     if !batch.before.complete {
         base_reasons.push("incomplete_capture");
     }
-    if projected.any_paths_truncated {
+    let any_truncated = prior_truncated || page_proj.any_truncated;
+    if any_truncated {
         base_reasons.push("path_limit");
     }
+    if prior_cut {
+        base_reasons.push("response_cut");
+    }
 
-    let rest = &projected.candidates[start..];
-    let mut take = limit.min(rest.len());
+    let mut take = page_proj.items.len();
     loop {
         let end = start.saturating_add(take);
         let mut items = Vec::with_capacity(take);
-        for cand in rest.iter().take(take) {
+        for cand in page_proj.items.iter().take(take) {
             items.push(candidate_json(
                 project,
                 &scope_text,
@@ -629,7 +756,20 @@ fn read_case(
                 cand.paths_truncated,
             ));
         }
-        let more = end < projected.candidates.len();
+        let more = end < total_candidates;
+        let next_cursor = if more {
+            let next_state = cursor_chain_state(&snapshot_digest, perms, prior_cut, any_truncated);
+            Some(encode_cursor(
+                &binding,
+                &next_state,
+                end,
+                Some(meta.expires),
+                prior_cut,
+                any_truncated,
+            ))
+        } else {
+            None
+        };
         let answer = build_case_page(
             project,
             &scope_text,
@@ -639,23 +779,20 @@ fn read_case(
             event,
             items,
             more,
-            if more {
-                Some(encode_cursor(&binding, &state, end, Some(meta.expires)))
-            } else {
-                None
-            },
+            next_cursor,
             &base_reasons,
             false,
+            prior_cut,
         );
-        if json_len(&answer) <= ANSWER_MAX_BYTES {
+        if json_len(&answer) <= max_bytes {
             return Ok(answer);
         }
         if take > 1 {
             take /= 2;
             continue;
         }
-        // Single item still exceeds 256 KiB: trim paths on this item and mark cut/incomplete.
-        if let Some(cand) = rest.first() {
+        // Single item exceeds byte cap: trim paths on this item, mark cut & propagate via cursor.
+        if let Some(cand) = page_proj.items.first() {
             let mut keep_paths = cand.paths.len();
             while keep_paths > 0 {
                 keep_paths /= 2;
@@ -664,6 +801,19 @@ fn read_case(
                 if !reasons.contains(&"response_cut") {
                     reasons.push("response_cut");
                 }
+                let next_cursor = if more {
+                    let next_state = cursor_chain_state(&snapshot_digest, perms, true, true);
+                    Some(encode_cursor(
+                        &binding,
+                        &next_state,
+                        end,
+                        Some(meta.expires),
+                        true,
+                        true,
+                    ))
+                } else {
+                    None
+                };
                 let answer = build_case_page(
                     project,
                     &scope_text,
@@ -673,15 +823,12 @@ fn read_case(
                     event,
                     vec![item],
                     more,
-                    if more {
-                        Some(encode_cursor(&binding, &state, end, Some(meta.expires)))
-                    } else {
-                        None
-                    },
+                    next_cursor,
                     &reasons,
                     true,
+                    true,
                 );
-                if json_len(&answer) <= ANSWER_MAX_BYTES {
+                if json_len(&answer) <= max_bytes {
                     return Ok(answer);
                 }
             }
@@ -704,8 +851,10 @@ fn build_case_page(
     next_cursor: Option<String>,
     reasons: &[&'static str],
     cut: bool,
+    chain_cut: bool,
 ) -> Value {
-    let complete = reasons.is_empty() && !cut;
+    let complete = reasons.is_empty() && !cut && !chain_cut;
+    let delivery_complete = complete && !more;
     let case_meta = ObjectBuilder::new()
         .field("project", project)
         .field("scope", scope)
@@ -731,6 +880,7 @@ fn build_case_page(
     let mut out = ObjectBuilder::new()
         .field("version", 1u64)
         .field("status", if complete { "complete" } else { "incomplete" })
+        .field("delivery_complete", delivery_complete)
         .field("case", case_meta)
         .field("before", before)
         .field("correction", correction)
@@ -1051,13 +1201,20 @@ mod tests {
         );
 
         let mut tools = crate::Tools::new();
-        // Unauthorized blake sees generic not_found on list, read, and bogus event.
+        // Unauthorized blake sees generic not_found on list, read, bogus event, and malformed query.
         {
             let mut ctx = test_ctx(&mut tools, &root, &config, &blake);
             for args in [
                 Map::new(),
                 ObjectBuilder::new().field("event", &event_id).into_map(),
                 ObjectBuilder::new().field("event", "bad").into_map(),
+                ObjectBuilder::new()
+                    .field("_query_error_field", "event")
+                    .field(
+                        "_query_error_message",
+                        "event: is empty; leave it out instead",
+                    )
+                    .into_map(),
             ] {
                 let err = answer_at(&mut ctx, &args, 1_000_100).unwrap_err();
                 assert_eq!(err.code, "not_found");
@@ -1070,6 +1227,7 @@ mod tests {
             let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
             let listed = answer_at(&mut ctx, &Map::new(), 1_000_100).unwrap();
             assert_eq!(listed["status"].as_str(), Some("complete"));
+            assert_eq!(listed["delivery_complete"].as_bool(), Some(true));
             assert_eq!(listed["cases"].as_array().unwrap().len(), 1);
 
             let args = ObjectBuilder::new()
@@ -1078,14 +1236,29 @@ mod tests {
                 .into_map();
             let p1 = answer_at(&mut ctx, &args, 1_000_100).unwrap();
             assert_eq!(p1["status"].as_str(), Some("complete"));
+            assert_eq!(p1["delivery_complete"].as_bool(), Some(false));
             assert_eq!(p1["more"].as_bool(), Some(true));
             let c1 = p1["cursor"].as_str().unwrap().to_string();
-            // Cursor contains no note paths, event ids, or caller names.
-            let decoded = String::from_utf8(base64url_decode(&c1).unwrap()).unwrap();
-            assert!(
-                !decoded.contains("seating")
-                    && !decoded.contains("alex")
-                    && !decoded.contains(&event_id)
+            let parsed = parse_bytes(&base64url_decode(&c1).unwrap()).unwrap();
+            let obj = parsed.as_object().unwrap();
+            assert_eq!(obj.len(), 5);
+            assert_eq!(obj.get("v").and_then(Value::as_u64), Some(1));
+            assert_eq!(obj.get("b").and_then(Value::as_str).unwrap().len(), 32);
+            assert_eq!(obj.get("s").and_then(Value::as_str).unwrap().len(), 32);
+            assert_eq!(obj.get("o").and_then(Value::as_u64), Some(1));
+            assert_eq!(obj.get("e").and_then(Value::as_i64), Some(1_003_600));
+
+            // Changing limit mid-page is rejected because cursors bind query parameters.
+            let changed_limit = ObjectBuilder::new()
+                .field("event", &event_id)
+                .field("limit", "2")
+                .field("cursor", &c1)
+                .into_map();
+            assert_eq!(
+                answer_at(&mut ctx, &changed_limit, 1_000_100)
+                    .unwrap_err()
+                    .field(),
+                Some("cursor")
             );
 
             let p2_args = ObjectBuilder::new()
@@ -1095,6 +1268,7 @@ mod tests {
                 .into_map();
             let p2 = answer_at(&mut ctx, &p2_args, 1_000_100).unwrap();
             assert_eq!(p2["more"].as_bool(), Some(false));
+            assert_eq!(p2["delivery_complete"].as_bool(), Some(true));
             assert!(p2.get("cursor").is_none());
             assert_eq!(
                 p2["items"][0]["candidate"]["revision"]["note"].as_str(),
@@ -1116,6 +1290,7 @@ mod tests {
             let mut ctx = test_ctx(&mut tools, &root, &config, &blake);
             let replay = ObjectBuilder::new()
                 .field("event", &event_id)
+                .field("limit", "1")
                 .field("cursor", &cursor)
                 .into_map();
             let err = answer_at(&mut ctx, &replay, 1_000_100).unwrap_err();
@@ -1142,7 +1317,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_incomplete_gap_partial_damage_and_permission_change_cursor_expiry() {
+    fn reports_damaged_gap_marker_cut_propagation_and_list_retention_change() {
         let root = testkit::root("cases-states");
         let config = exo_config::Config::load(&root.dir).unwrap();
         let alex = exo_access::caller_from_flags(&config.org, "person:alex", None).unwrap();
@@ -1154,96 +1329,197 @@ mod tests {
             1_003_600,
         );
         let mut tools = crate::Tools::new();
-
-        // Store gap makes list incomplete while leaving the healthy case complete.
         let store = root.dir.join(STORE);
-        write_private_file(
-            &store.join(GAP),
-            b"revision case gap: unresolved supersession",
-        );
+
+        // Damaged gap marker on a store with 1 pin reports incomplete, never complete.
+        write_private_file(&store.join(GAP), b"revision case");
         {
             let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
             let listed = answer_at(&mut ctx, &Map::new(), 1_000_100).unwrap();
             assert_eq!(listed["status"].as_str(), Some("incomplete"));
             assert_eq!(listed["complete"].as_bool(), Some(false));
             assert_eq!(
-                listed["gap"].as_str(),
-                Some("revision case gap: unresolved supersession")
+                listed["incomplete_reasons"][0].as_str(),
+                Some("damaged_gap_marker")
             );
-            let read = answer_at(
-                &mut ctx,
-                &ObjectBuilder::new().field("event", &event_id).into_map(),
-                1_000_100,
-            )
-            .unwrap();
-            assert_eq!(read["status"].as_str(), Some("complete"));
-        }
-
-        // Add a missing pin alongside the healthy pin: list stays partial/incomplete,
-        // healthy event stays readable, unknown event reports case_unavailable.
-        let head_bytes = fs::read(store.join(HEAD)).unwrap();
-        let mut head = parse_bytes(&head_bytes).unwrap();
-        head.get_mut("pins").unwrap().as_array_mut().unwrap().push(
-            ObjectBuilder::new()
-                .field("id", hash("missing-pin"))
-                .field("at", 1_000_000i64)
-                .field("expires", 1_003_600i64)
-                .field("bytes", 10u64)
-                .build(),
-        );
-        write_private_file(&store.join(HEAD), &to_vec(&head));
-        let cursor = {
-            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
-            let listed = answer_at(&mut ctx, &Map::new(), 1_000_100).unwrap();
-            assert_eq!(listed["status"].as_str(), Some("incomplete"));
-            assert_eq!(listed["cases"].as_array().unwrap().len(), 1);
-            let other_err = answer_at(
+            // Unknown event under damaged gap reports case_unavailable, not not_found.
+            let missing_err = answer_at(
                 &mut ctx,
                 &ObjectBuilder::new()
-                    .field("event", hash("event-in-missing-pin"))
+                    .field("event", hash("absent-event"))
                     .into_map(),
                 1_000_100,
             )
             .unwrap_err();
-            assert_eq!(other_err.code, "case_unavailable");
-            let p1 = answer_at(
-                &mut ctx,
-                &ObjectBuilder::new()
-                    .field("event", &event_id)
-                    .field("limit", "1")
-                    .into_map(),
+            assert_eq!(missing_err.code, "case_unavailable");
+        }
+
+        // Damaged gap marker on an empty store reports case_unavailable, never empty-complete.
+        let saved_head = fs::read(store.join(HEAD)).unwrap();
+        let mut empty_head = parse_bytes(&saved_head).unwrap();
+        empty_head
+            .get_mut("pins")
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .clear();
+        write_private_file(&store.join(HEAD), &to_vec(&empty_head));
+        {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let err = answer_at(&mut ctx, &Map::new(), 1_000_100).unwrap_err();
+            assert_eq!(err.code, "case_unavailable");
+        }
+        write_private_file(&store.join(HEAD), &saved_head);
+        fs::remove_file(store.join(GAP)).unwrap();
+
+        // Cut propagation: when page 1 cuts Candidate A's paths under a tight byte cap,
+        // page 2 (healthy control Candidate B) must STILL report incomplete + response_cut.
+        {
+            let policy = read_policy(&root.dir, &config.principal).unwrap().unwrap();
+            let reach = exo_access::reach(&config.org, &alex.chain).unwrap();
+            let loaded = load_store(&root.dir, &config.principal, &policy, 1_000_100).unwrap();
+            let perms = perms_digest(&policy, &reach);
+            let full_p1 = read_case(
+                &config.principal,
+                &policy,
+                &reach,
+                &alex,
+                &perms,
+                &loaded,
+                &event_id,
+                None,
+                1,
                 1_000_100,
+                ANSWER_MAX_BYTES,
             )
             .unwrap();
-            p1["cursor"].as_str().unwrap().to_string()
-        };
-
-        // Changing caller's reach (adding alex to a new team) invalidates cursor.
-        let mut expanded = config.clone();
-        let mut builder = exo_access::OrgBuilder::new();
-        builder.person("alex", &["ops"]).unwrap();
-        builder.person("blake", &[]).unwrap();
-        expanded.org = builder.finish().unwrap();
-        {
-            let mut ctx = test_ctx(&mut tools, &root, &expanded, &alex);
-            let err = answer_at(
-                &mut ctx,
-                &ObjectBuilder::new()
-                    .field("event", &event_id)
-                    .field("cursor", &cursor)
-                    .into_map(),
+            let full_size = json_len(&full_p1);
+            // Pick a cap smaller than full page 1 (with 1 path) so path trimming triggers cut=true.
+            let tight_cap = full_size - 40;
+            let cut_p1 = read_case(
+                &config.principal,
+                &policy,
+                &reach,
+                &alex,
+                &perms,
+                &loaded,
+                &event_id,
+                None,
+                1,
                 1_000_100,
+                tight_cap,
+            )
+            .unwrap();
+            assert_eq!(cut_p1["cut"].as_bool(), Some(true));
+            assert_eq!(cut_p1["status"].as_str(), Some("incomplete"));
+            assert_eq!(cut_p1["before"]["complete"].as_bool(), Some(false));
+            assert_eq!(cut_p1["delivery_complete"].as_bool(), Some(false));
+            let c1 = cut_p1["cursor"].as_str().unwrap().to_string();
+
+            // Page 2 contains healthy unlinked control music.md, yet MUST stay incomplete!
+            let p2 = read_case(
+                &config.principal,
+                &policy,
+                &reach,
+                &alex,
+                &perms,
+                &loaded,
+                &event_id,
+                Some(decode_cursor(&c1).unwrap()),
+                1,
+                1_000_100,
+                ANSWER_MAX_BYTES,
+            )
+            .unwrap();
+            assert_eq!(p2["more"].as_bool(), Some(false));
+            assert_eq!(p2["status"].as_str(), Some("incomplete"));
+            assert_eq!(p2["before"]["complete"].as_bool(), Some(false));
+            assert_eq!(p2["delivery_complete"].as_bool(), Some(false));
+            let reasons: Vec<&str> = p2["incomplete_reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            assert!(reasons.contains(&"response_cut"));
+
+            // Stripping the `c` flag from the cursor breaks state hash -> cursor_expired!
+            let mut tampered = decode_cursor(&c1).unwrap();
+            tampered.prior_cut = false;
+            let err = read_case(
+                &config.principal,
+                &policy,
+                &reach,
+                &alex,
+                &perms,
+                &loaded,
+                &event_id,
+                Some(tampered),
+                1,
+                1_000_100,
+                ANSWER_MAX_BYTES,
             )
             .unwrap_err();
             assert_eq!(err.code, "cursor_expired");
         }
 
-        // Uninitialized store reports case_unavailable for authorized caller.
-        fs::remove_dir_all(&store).unwrap();
+        // List cursor binds effective expiry: shortening retention invalidates the cursor.
+        // Add a second pin so list has 2 items and limit=1 yields a cursor.
+        let mut head = parse_bytes(&saved_head).unwrap();
+        let pin1_id = head["pins"][0]["id"].as_str().unwrap().to_string();
+        let pin1_bytes = fs::read(store.join(&pin1_id)).unwrap();
+        let mut batch2 = parse_bytes(&pin1_bytes).unwrap();
+        batch2.as_object_mut().unwrap().insert("commit", 5u64);
+        batch2.get_mut("events").unwrap().as_array_mut().unwrap()[0]
+            .as_object_mut()
+            .unwrap()
+            .insert("event", hash("event-2"));
+        let pin2_bytes = to_vec(&batch2);
+        let pin2_id = sha256_hex(&pin2_bytes);
+        write_private_file(&store.join(&pin2_id), &pin2_bytes);
+        head.get_mut("pins").unwrap().as_array_mut().unwrap().push(
+            ObjectBuilder::new()
+                .field("id", &pin2_id)
+                .field("at", 1_000_000i64)
+                .field("expires", 1_003_600i64)
+                .field("bytes", pin2_bytes.len() as u64)
+                .build(),
+        );
+        write_private_file(&store.join(HEAD), &to_vec(&head));
+
+        let list_cursor = {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let p1 = answer_at(
+                &mut ctx,
+                &ObjectBuilder::new().field("limit", "1").into_map(),
+                1_000_100,
+            )
+            .unwrap();
+            assert_eq!(p1["more"].as_bool(), Some(true));
+            assert_eq!(p1["delivery_complete"].as_bool(), Some(false));
+            p1["cursor"].as_str().unwrap().to_string()
+        };
+
+        // Shorten retention from 3600s to 1800s while both cases remain active -> cursor_expired.
+        let shorter = ObjectBuilder::new()
+            .field("project", &config.principal)
+            .field("scope", "org")
+            .field("retention_seconds", 1800)
+            .field("readers", vec!["person:alex"])
+            .build();
+        fs::write(root.dir.join("revision-cases.json"), to_vec(&shorter)).unwrap();
         {
             let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
-            let err = answer_at(&mut ctx, &Map::new(), 1_000_100).unwrap_err();
-            assert_eq!(err.code, "case_unavailable");
+            let err = answer_at(
+                &mut ctx,
+                &ObjectBuilder::new()
+                    .field("limit", "1")
+                    .field("cursor", &list_cursor)
+                    .into_map(),
+                1_000_100,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "cursor_expired");
         }
     }
 }

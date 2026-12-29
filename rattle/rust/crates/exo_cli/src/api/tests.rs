@@ -5,8 +5,8 @@ use exo_json::Value;
 
 use super::fixture::{Fixture, Seen, TAB};
 
-/// Every route of `docs/contract/api-v1.json` but `DELETE /api/session/{id}`: a method
-/// it takes, one it does not, and a body it accepts.
+/// Every route of `docs/contract/api-v1.json` (except `DELETE /api/session/{id}`)
+/// plus the opt-in `/api/cases` route: a method it takes, one it does not, and a body.
 const ROUTES: [(&str, &str, &str, &str); 21] = [
     ("GET", "/api/session", "POST", ""),
     ("HEAD", "/api/session", "DELETE", ""),

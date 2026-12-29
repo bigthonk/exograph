@@ -3,9 +3,10 @@
 The portable Rust service can retain the note graph just before an authorized
 `note_append` supersedes a line. Capture defaults off. It works across stdio
 and hosted MCP processes sharing a root and its write lock. The eight v2 tools
-and their answers stay the same. This is the capture step of the
+and their answers stay the same. This covers the capture and authorized case
+reader steps of the
 [correction case design](../decisions/2026-12-27-replayable-corrections.md).
-A client reader and review history are separate work.
+Review verdicts and export are separate work.
 
 ## Enable one vault
 
@@ -149,11 +150,18 @@ without changing the eight frozen v2 MCP tools:
   `"decision"`) and directed typed paths (`mentions`, `src`, `served`, etc.,
   keeping whole-note targets distinct from exact line occurrences).
 - Callers without both an explicit `readers` grant and current vault read access
-  receive a generic `404 not_found` without revealing store state, counts or
-  identifiers.
-- Cursors are opaque and bound to the route, event, caller chain, immutable
-  snapshot and caller permissions. Replaying another identity's cursor returns
-  `400 invalid_argument`; permission or snapshot changes return `410 cursor_expired`.
-- Expired cases return `410 case_expired` (even before physical cleanup). Missing
-  or damaged store boundaries return `503 case_unavailable` and never fall back
-  to current vault files. See the [live reader check](../../eval/revision_cases/README.md#live-case-reader).
+  receive a generic `404 not_found` without revealing store state, counts,
+  identifiers or query validation details.
+- Cursors are opaque and bound to the route, event, page size (`limit`), caller
+  chain, immutable snapshot (including effective expiry) and caller permissions.
+  Replaying another identity's cursor or changing `limit` returns
+  `400 invalid_argument`; permission, snapshot or retention changes return
+  `410 cursor_expired`. Earlier response cuts propagate through subsequent pages
+  so a terminal page never claims completeness after a cut.
+- Expired cases return `410 case_expired` before physical cleanup and when
+  resumed with a cursor whose expiry has passed. After maintenance physically
+  purges expired pins in accordance with the retention policy, a fresh lookup
+  without a cursor returns `404 not_found` (or `503 case_unavailable` if a store
+  gap is recorded). Missing or damaged store boundaries or damaged gap markers
+  return `503 case_unavailable` (or mark partial lists `incomplete`) and never
+  fall back to current vault files. See the [live reader check](../../eval/revision_cases/README.md#live-case-reader).

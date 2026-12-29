@@ -219,6 +219,20 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             if head.method != "GET" {
                 return not_allowed("GET");
             }
+            if name == "cases" {
+                return answer(host.api.read(name, || {
+                    let args = match query_args(head.query(), keys) {
+                        Ok(args) => args,
+                        Err(e) => {
+                            let mut deferred = Map::new();
+                            deferred.insert("_query_error_field", e.field().unwrap_or("query"));
+                            deferred.insert("_query_error_message", e.message);
+                            deferred
+                        }
+                    };
+                    run(&mut create(), name, Ok(&args), caller)
+                }));
+            }
             if name != "trace" && name != "events" {
                 return answer(host.api.read(name, || {
                     let args = query_args(head.query(), keys)?;
