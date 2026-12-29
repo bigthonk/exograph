@@ -66,12 +66,13 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
 
 - `shared_occurrences`: verified observations present on both copies, labeled
   `common_snapshot` (verified in `--base`, `--left`, and `--right`) or
-  `post_base_shared_write` (identical post-base `write_id`, author, ordered
-  batch, resolved review relations, and visible evidence on both copies).
-  Per-branch contextual metadata (`anchors`, `pointers`, `sources`,
-  `superseded_by`, and `anchor_status`) is stored under `locations.left` and
-  `locations.right` (and omitted at top level with `branch_metadata_differs: true`
-  when branches have different mirror heads or resolution state).
+  `post_base_shared_write` (identical post-base `write_id`, single consistent
+  author, ordered batch, resolved review relations, and visible evidence on
+  both copies). Per-branch contextual metadata (`text`, `anchors`, `pointers`,
+  `unresolved_pointers`, `sources`, `superseded_by`, `valid`, and
+  `anchor_status`) is stored under `locations.left` and `locations.right` (and
+  omitted at top level with `branch_metadata_differs: true` when branches have
+  different mirror heads, raw trailing whitespace, or resolution state).
 - `one_sided_changes`: post-base changes appearing on only one branch
   (`addition`, `correction`, `endorsement`, `contradiction`) that do not
   conflict with the other branch. If a one-sided correction replaces a line
@@ -89,7 +90,8 @@ When `conclusions_withheld` is `false`, the report partitions findings into:
     evidence differences under a shared `write_id`, or incompatible recorded
     authors on identical text.
 - `non_observation_changes`: post-base non-observation text, whitespace,
-  placement, or byte differences on a base note so differing files are never
+  placement, shared-write ordering, or byte differences on any compared note
+  (including newly created related notes) so differing files are never
   reported as `no_divergence`.
 - `proposed_reviews`: unified review list carrying full recorded provenance
   (`author`, `provenance`, `write_id`, `category`, `pointers`, `anchors`,
@@ -142,13 +144,14 @@ service.
 ## Limitations
 
 - Operates on stopped, self-contained local schema-2 copies on one filesystem
-  device using the same Exograph binary revision. Keep all three input trees
-  stable throughout with no nested mounts, bind aliases, linked Git worktrees,
-  or external object stores. Staging rejects symlinks, hard links, special
-  files, device changes, linked Git worktrees, Git alternates, and nested
-  mounts visible in Linux `/proc/self/mountinfo` (including same-device bind
-  mounts); it cannot detect concurrent filesystem replacements during staging
-  or mounts hidden on non-Linux hosts without `/proc/self/mountinfo`.
+  device on Linux using the same Exograph binary revision. Keep all three input
+  trees stable throughout with no nested mounts, bind aliases, linked Git
+  worktrees, or external object stores. Staging rejects symlinks, hard links,
+  special files, device changes, linked Git worktrees, Git alternates, and
+  nested mounts visible in Linux `/proc/self/mountinfo` (including same-device
+  bind mounts), failing closed (`invalid_input`) if `/proc/self/mountinfo` is
+  unreadable or empty; it cannot detect concurrent filesystem replacements
+  during staging.
 - Does not modify, merge, or replay writes, and does not perform hosted
   rollback or root-wide vault inventory checks.
 - Scope is the named `--vault`/`--note` plus same-vault notes with resolved
