@@ -1,0 +1,13 @@
+{
+  "version": "staffing-3",
+  "vault": "org",
+  "classes": {
+    "publication": {"role": "duty lead", "human_only": true}
+  },
+  "principals": {
+    "agent:reed": {"kind": "ai", "owner": "person:ana", "roles": [], "aliases": []},
+    "agent:wren": {"kind": "ai", "owner": "person:ben", "roles": [], "aliases": []},
+    "agent:lark": {"kind": "ai", "owner": "person:cy", "roles": [], "aliases": []},
+    "person:maya": {"kind": "human", "owner": "person:maya", "roles": ["duty lead"], "aliases": ["lead"]}
+  }
+}

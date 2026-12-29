@@ -273,6 +273,9 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--real-cli", action="store_true")
     args = parser.parse_args()
+    if not args.real_cli:
+        # Exercise only invented worksheets. A user's evidence is always opt-in.
+        subprocess.run([sys.executable, "-I", HERE / "grade_test.py"], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         binary = args.binary.resolve(strict=True)
         setup(binary, Path(tmp), args.real_cli)
