@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from hashlib import sha256
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import explore
 import preflight
@@ -208,6 +210,9 @@ class Preflight(RetryFixture):
                 ("receipt", "request_ref", "PRIVATE"),
                 ("closed", "receipt_ref", "PRIVATE"),
                 ("closed", "closed_seq", 2),
+                ("result", "request_id", "PRIVATE"),
+                ("result", "attempt_id", "PRIVATE"),
+                ("result", "result_refs", ["PRIVATE"]),
                 ("result", "limitations", ["PRIVATE"]),
                 ("result", "outcome", "refuted"),
                 ("result", "version", True)]:
@@ -215,7 +220,10 @@ class Preflight(RetryFixture):
                 proposal = deepcopy(self.proposal)
                 obj = proposal["closed"]["result"] if key == "result" else proposal[key]
                 obj[field] = value
-                self.assertNotIn("PRIVATE", json.dumps(self.check("conflict", proposal)))
+                report = self.check("conflict", proposal)
+                self.assertNotIn("PRIVATE", json.dumps(report))
+                if field in ("request_id", "attempt_id", "result_refs"):
+                    self.assertIn("result identity", report["reason"])
         scope = self.check("conflict", dict(self.proposal, scope_ref="PRIVATE"))
         self.assertNotIn("PRIVATE", json.dumps(scope))
         self.check("conflict", self.prepare(id="d" * 32))
@@ -266,6 +274,15 @@ class Preflight(RetryFixture):
         line = self.record()
         self.assertIn(line, self.check("already recorded")["citations"])
 
+    def test_inconclusive_replay_at_capacity(self):
+        self.proposal = self.prepare(outcome="inconclusive", counts=[1, 2, None])
+        self.proposal["closed"]["result"]["limitations"].append("Missing or inconsistent counts.")
+        line = self.record()
+        for i in range(97):
+            self.add("Atlas", "context", f"Item {i}")
+            self.add("history", "request", dict(self.request, id=f"other-{i}"))
+        self.assertIn(line, self.check("already recorded")["citations"])
+
     def test_missing_request_disputed_reservation_and_duplicate_keys(self):
         self.check("conflict", raw='{"project":"Atlas","project":"Quill"}')
         self.check("conflict", raw=json.dumps(self.proposal).ljust(65537))
@@ -289,6 +306,23 @@ class Preflight(RetryFixture):
             self.assertEqual(run.returncode, 1)
             self.assertEqual(json.loads(run.stdout), preflight.UNAVAILABLE)
             self.assertEqual(run.stderr, message + "\n")
+
+    def test_read_error_or_timeout_gives_no_verdict(self):
+        argv = ["preflight", "--root", str(self.vault.root), "--as", "person:bob",
+                "--vault", "org", "--request-id", self.request["id"], "--project", "Atlas"]
+        for broken in (True, False):
+            with patch.object(sys, "argv", argv), patch.object(sys, "stdin") as source, \
+                    patch.object(sys, "stdout", StringIO()) as out, \
+                    patch.object(sys, "stderr", StringIO()) as err, patch.object(subprocess, "run") as call:
+                if broken:
+                    source.buffer.read.side_effect = OSError("PRIVATE")
+                else:
+                    source.buffer.read.return_value = json.dumps(self.proposal).encode()
+                call.side_effect = subprocess.TimeoutExpired("PRIVATE", 10)
+                self.assertEqual(preflight.main(), 1)
+                self.assertEqual(json.loads(out.getvalue()), preflight.UNAVAILABLE)
+                self.assertNotIn("PRIVATE", err.getvalue())
+                self.assertEqual(call.call_count, 0 if broken else 1)
 
     def test_unreadable_copy_and_stale_event(self):
         pointer = "[[exploration/Quill.md]]"

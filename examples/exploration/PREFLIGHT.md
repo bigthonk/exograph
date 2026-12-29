@@ -52,7 +52,8 @@ print(json.dumps(dict(scope_ref=scope_ref, project="Atlas", date="2026-03-20",
 The receipt must cite the scheduled request line. The closure must cite
 the planned receipt line and carry `closed_seq` and the complete result.
 Use an event number after all visible findings, premises and closures
-for a new copy. For a replay keep the original number. The
+for a new copy. For replay keep that number, the original receipt date
+and the same JSON key order inside the receipt. The
 [Factory preview](https://github.com/bigthonk/factory/pull/342) uses
 Quill. Its exporter must check release and translate the three payloads
 outside the reader. Never send private approvals or executor state.
@@ -91,10 +92,12 @@ identity, actual execution, evidence authenticity and current approvals.
 Local identities are asserted. Reads cannot lock the register or predict
 all indexing limits after a copy.
 
-Replay in disposable test homes from the repository root.
+Replay in disposable test homes from the repository root. Export
+`EXOGRAPH` as the executable path or leave it unset for the default
+`rattle/rust/target/debug/exograph`. Without either build the live tests skip.
 
 ```sh
-EXOGRAPH="$EXOGRAPH" python3 -IB -m unittest discover -s examples/exploration -p test_preflight.py -v
+python3 -IB -m unittest discover -s examples/exploration -p test_preflight.py -v
 ```
 
 The [tests](test_preflight.py) compare Markdown checksums across each

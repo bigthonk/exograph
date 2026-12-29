@@ -121,6 +121,7 @@ def compare(view, request_id, proposal):
               or reserved["result_ref"] in result["result_refs"]):
             return answer("conflict", "Another closure uses the reserved attempt or result.", ref)
 
+    reason = "Malformed proposal. Check the required keys and input size."
     try:
         require(proposal.keys() == {"scope_ref", "project", "date", "request", "receipt", "closed"})
         if proposal["scope_ref"] != view["scope"] or reserved["scope_ref"] != view["scope"]:
@@ -131,12 +132,14 @@ def compare(view, request_id, proposal):
             return answer("conflict", "The proposed evidence differs from the scheduled evidence.")
         if investigate.canonical(proposal["request"]) != investigate.canonical(request):
             return answer("conflict", "The request differs from the scheduled request.")
+        reason = "Invalid receipt or attempt identity."
         receipt, closed = proposal["receipt"], proposal["closed"]
         if receipt["request_ref"] != request_ref:
             return answer("conflict", "The receipt cites a different request line.")
         attempt = receipt["attempt"]
         if attempt["id"] != reserved["attempt_id"] or attempt["ref"] != reserved["result_ref"]:
             return answer("conflict", "The attempt or result ID differs from the reservation.")
+        reason = "Invalid closure fields, event sequence or receipt date."
         require(closed.keys() == {"closed_seq", "receipt_ref", "result"})
         seq = explore.count(closed["closed_seq"])
         day = date.fromisoformat(proposal["date"])
@@ -144,6 +147,7 @@ def compare(view, request_id, proposal):
         if proposal["date"] < max(requested, reserved["date"]):
             return answer("conflict", "The receipt predates the request or reservation.")
         # A pointer inside free text would change how the note is indexed.
+        reason = "Invalid retry error text."
         if attempt["error"] is not None:
             require(re.fullmatch(r"[A-Za-z0-9 .,?!:_/-]{1,256}", attempt["error"]))
         line = f"[receipt] {json.dumps(receipt)} #stated ({day})"
@@ -151,9 +155,14 @@ def compare(view, request_id, proposal):
         path = f'{view["vault"]}/exploration/{reserved["project"]}.md'
         if closed["receipt_ref"] != f"{path}#^{digest}":
             return answer("conflict", "The closure does not cite the proposed dated receipt.")
-        collect.recover(request, request_ref, receipt, closed["result"])
+        result = closed["result"]
+        reason = "Invalid result identity or evidence reference."
+        require(result["request_id"] == request_id and result["attempt_id"] == attempt["id"])
+        require(result["result_refs"] == [attempt["ref"]])
+        reason = "The retry procedure, counts, outcome or limitations are inconsistent."
+        collect.recover(request, request_ref, receipt, result)
     except INVALID:
-        return answer("conflict", "Invalid closure or result inconsistent with the retry evidence.")
+        return answer("conflict", reason)
 
     if recorded is not None:
         if (investigate.canonical(recorded) == investigate.canonical(closed)
@@ -216,6 +225,9 @@ def main():
         raw = sys.stdin.buffer.read(65537)
         require(len(raw) <= 65536)
         proposal = parse(raw)
+    except OSError:
+        print(json.dumps(UNAVAILABLE, indent=2))
+        return 1
     except INVALID:
         proposal = None
     reservations = args.vault if args.reservation_vault is None else args.reservation_vault
