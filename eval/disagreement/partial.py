@@ -13,7 +13,7 @@ import tempfile
 
 from attribution import fixture
 from fixtures import author, seed
-from run import HERE, ask, check, environment
+from run import HERE, check, environment
 
 RENAMED = {
     "reed": "tern",
@@ -65,22 +65,69 @@ RESTRICTED_MARKERS = (
 )
 
 
+class Withheld(subprocess.SubprocessError):
+    """A child that could read the restricted vault failed. Nothing it wrote is repeated."""
+
+
+def scan_restricted(value, path, markers):
+    """Fail on a marker in any text or field name of a response.
+
+    A response's field names are its text too. The failure gives the marker's label and
+    a place by position, and repeats neither a value nor a name.
+    """
+    if isinstance(value, dict):
+        for n, (name, item) in enumerate(value.items()):
+            for label, marker in markers:
+                if isinstance(name, str) and marker in name:
+                    raise AssertionError(
+                        f"restricted marker {label!r} matched in the name of {path}.<field {n}>")
+            scan_restricted(item, f"{path}.<field {n}>", markers)
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            scan_restricted(item, f"{path}[{i}]", markers)
+    elif isinstance(value, str):
+        for label, marker in markers:
+            if marker in value:
+                raise AssertionError(f"restricted marker {label!r} matched at {path}")
+
+
 def check_no_restricted_leak(result, markers=RESTRICTED_MARKERS):
     """Verify no raw MCP response mentions the restricted vault or restricted note content."""
-    def scan(value, path):
-        if isinstance(value, dict):
-            for k, v in value.items():
-                scan(v, f"{path}.{k}")
-        elif isinstance(value, list):
-            for i, item in enumerate(value):
-                scan(item, f"{path}[{i}]")
-        elif isinstance(value, str):
-            for label, marker in markers:
-                if marker in value:
-                    raise AssertionError(f"restricted marker {label!r} matched at {path}")
-
     for i, call in enumerate(result["calls"]):
-        scan(call["body"], f"calls[{i}].body")
+        scan_restricted(call["body"], f"calls[{i}].body", markers)
+
+
+def check_denied(ok, body, markers=RESTRICTED_MARKERS[1:]):
+    """A refused read says `not_found` and nothing of the note it refused.
+
+    The caller named the vault itself, so its name is no marker here. A failure never
+    repeats the answer.
+    """
+    if ok is not False:
+        raise AssertionError("the restricted read was not refused; its answer is withheld")
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict) or error.get("code") != "not_found":
+        raise AssertionError("the refusal is not a not_found error; its answer is withheld")
+    scan_restricted(body, "refusal", markers)
+
+
+def run_withheld(step, command, home, markers=RESTRICTED_MARKERS, **options):
+    """Run a child that can read the restricted vault and return its standard output.
+
+    Its standard error stays out of this process's, and a failure gives the exit status,
+    a size and the labels of the markers found, never the child's words.
+    """
+    try:
+        done = subprocess.run(command, env=environment(home), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, **options)
+    except subprocess.TimeoutExpired:
+        raise Withheld(f"{step} timed out; its output is withheld") from None
+    if done.returncode:
+        found = [label for label, marker in markers if marker.encode() in done.stderr]
+        raise Withheld(f"{step} failed with exit status {done.returncode}; "
+                       f"{len(done.stderr)} bytes of its error output are withheld, "
+                       f"restricted markers in it: {', '.join(found) or 'none'}")
+    return done.stdout
 
 
 def evaluate_with_boundary(binary, root, names=None):
@@ -113,12 +160,13 @@ def evaluate_with_boundary(binary, root, names=None):
         if phase == "rebuilt":
             shutil.rmtree(root / "index")
         with tempfile.TemporaryDirectory() as home:
-            sync = subprocess.check_output(
-                [binary, "sync", "--root", root, "--no-fetch"],
-                timeout=60, env=environment(home),
-            )
+            sync = run_withheld("sync", [binary, "sync", "--root", root, "--no-fetch"],
+                                home, timeout=60)
         check(True, json.loads(sync)["ok"], "sync")
-        result = ask(binary, root, expected)
+        with tempfile.TemporaryDirectory() as home:
+            result = json.loads(run_withheld(
+                "retrieval", [sys.executable, HERE / "reader.py", binary, root], home,
+                input=json.dumps(list(expected)).encode(), timeout=90))
         check_no_restricted_leak(result)
         check(expected, result["answers"], phase)
         if phase == "initial":

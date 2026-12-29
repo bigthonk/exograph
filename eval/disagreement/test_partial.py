@@ -1,8 +1,12 @@
 """Controls for the two-part Cedar partial-resolution reader and independent grades."""
 
 import copy
+import json
 import os
 from pathlib import Path
+import shlex
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +17,8 @@ from partial import (
     RENAMED,
     RESTRICTED_MARKERS,
     SCENARIOS,
+    Withheld,
+    check_denied,
     check_no_restricted_leak,
     copy_outcome,
     digest,
@@ -20,10 +26,11 @@ from partial import (
     evaluate_with_boundary,
     packet,
     read,
+    run_withheld,
     score,
 )
-from partial_reader import clean_env, run_policy
-from run import environment
+from partial_reader import answer as answer_in_process, clean_env, evaluate_part, run_policy
+from run import HERE, environment
 
 
 def cedar(names=None):
@@ -31,8 +38,44 @@ def cedar(names=None):
         return seed(Path(directory), names)["Cedar"]
 
 
+FAILING_BINARY = """\
+import json
+import sys
+
+WORDS = {words!r}
+if sys.argv[1] == "sync":
+    if {sync_fails!r}:
+        sys.exit(WORDS)
+    print(json.dumps(dict(ok=True)))
+    sys.exit(0)
+for line in sys.stdin:
+    frame = json.loads(line)
+    if "id" not in frame:
+        continue
+    if frame["method"] == "initialize":
+        result = dict(protocolVersion="2025-06-18", capabilities=dict(),
+                      serverInfo=dict(name="stand-in", version="0"))
+    else:
+        body = dict(error=dict(code="internal", message=WORDS))
+        result = dict(structuredContent=body, isError=True,
+                      content=[dict(type="text", text=json.dumps(body))])
+    print(json.dumps(dict(jsonrpc="2.0", id=frame["id"], result=result)), flush=True)
+"""
+
+
+def failing_binary(directory, words, sync_fails):
+    """A stand-in for the binary whose sync or whose every tool call fails with `words`."""
+    script = Path(directory) / "stand_in.py"
+    script.write_text(FAILING_BINARY.format(words=words, sync_fails=sync_fails), encoding="utf-8")
+    binary = Path(directory) / "exograph"
+    binary.write_text(
+        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {shlex.quote(str(script))} \"$@\"\n",
+        encoding="utf-8")
+    binary.chmod(0o755)
+    return binary
+
+
 def with_isolated_mcp(binary, root, caller, action):
-    import sys
     eval_dir = str(Path(__file__).resolve().parents[1])
     if eval_dir not in sys.path:
         sys.path.insert(0, eval_dir)
@@ -48,7 +91,9 @@ def with_isolated_mcp(binary, root, caller, action):
             if server.proc.stdout is not None:
                 server.proc.stdout.close()
             if code or server.violations:
-                raise AssertionError(f"server exit {code}, violations {server.violations}")
+                # A violation quotes the answer it is about, so only their number is given.
+                raise AssertionError(
+                    f"server exit {code}, {len(server.violations)} contract violations (text withheld)")
 
 
 class PartialResolutionTest(unittest.TestCase):
@@ -313,6 +358,109 @@ class PartialResolutionTest(unittest.TestCase):
         self.assertIsNone(answer["parts"]["early_shift"]["disagreement"])
         self.assertEqual(answer["parts"]["late_shift"]["action"]["reason"], "missing_prior_approver")
 
+    def test_policy_without_a_vault_withholds_both_shifts_before_any_policy_call(self):
+        marked = "Cedar late shift restricted note zq-scope-sentinel-17"
+        authority = dict(status="hold", reason="invalid_policy", reviewer=None, owner=None,
+                         kind=None, required_role=None, human_only=None, owners={})
+        held = dict(outcome="hold", disagreement=None,
+                    action=dict(status="hold", reason="invalid_policy", case_scope=None,
+                                recommended_by=None, submitted_by=None))
+        withheld = dict(adopted_parts=[], disputed_parts=[], held_parts=list(PARTS),
+                        remaining_authority={part: authority for part in PARTS},
+                        parts={part: held for part in PARTS})
+        damage = {
+            "absent": lambda request: request["policy"].pop("vault"),
+            "null": lambda request: request["policy"].update(vault=None),
+            "number": lambda request: request["policy"].update(vault=7),
+            "list": lambda request: request["policy"].update(vault=["org"]),
+            "object": lambda request: request["policy"].update(vault=dict(name="org")),
+            "blank": lambda request: request["policy"].update(vault=" "),
+            "no policy": lambda request: request.update(policy=None),
+        }
+        evidence = cedar()
+        for scenario in ("wrong_vault_remainder", "full"):
+            for label, remove_vault in damage.items():
+                with self.subTest(scenario=scenario, vault=label):
+                    request = packet(evidence, scenario)
+                    remove_vault(request)
+                    late = request["parts"]["late_shift"]
+                    late["case"]["scope"] = marked
+                    # A part under a name of its own is not named back either.
+                    request["parts"][marked] = copy.deepcopy(late)
+                    with patch("partial_reader.subprocess.run",
+                               side_effect=AssertionError("the policy was called")) as policy_call:
+                        in_process = answer_in_process(copy.deepcopy(request))
+                        one_part = evaluate_part("late_shift", request["cedar"],
+                                                 request["policy"], copy.deepcopy(late))
+                    self.assertEqual(policy_call.call_count, 0)
+                    self.assertEqual(one_part, ("hold", held, authority))
+                    for answer in (in_process, read(request)):
+                        self.assertEqual(answer, withheld)
+                        said = json.dumps(answer)
+                        self.assertFalse(marked in said or "person:" in said or "agent:" in said,
+                                         "a withheld answer repeats the packet")
+
+    def test_malformed_decision_holds_where_the_policy_answers_before_the_choice(self):
+        for names in ({}, RENAMED):
+            evidence = cedar(names)
+            for scenario, status in (("ineligible_remainder", "ineligible"),
+                                     ("human_required_remainder", "human_required")):
+                request = packet(evidence, scenario, names)
+                late = request["parts"]["late_shift"]
+                self.assertIsNone(late["decision"])
+                pending = read(request)
+                self.assertEqual(pending["disputed_parts"], ["late_shift"])
+                self.assertEqual(pending["parts"]["late_shift"]["action"]["status"], "pending")
+                self.assertEqual(pending["remaining_authority"]["late_shift"]["status"], status)
+                self.assertTrue(all(score(request, scenario, False, pending, names).values()))
+
+                complete = dict(
+                    by=late["case"]["reviewer"],
+                    snapshot=digest(request["policy"], dict(late["case"], corrections={})),
+                    option="14:00",
+                    rationale="Attempted late shift choice on a route that cannot adopt.",
+                )
+                malformed = {
+                    "empty": {},
+                    "no rationale field": {k: v for k, v in complete.items() if k != "rationale"},
+                    "extra field": dict(complete, note="extra"),
+                    "blank rationale": dict(complete, rationale=" "),
+                    "numeric by": dict(complete, by=7),
+                    "null option": dict(complete, option=None),
+                    "short snapshot": dict(complete, snapshot="abc"),
+                }
+                for label, decision in malformed.items():
+                    with self.subTest(names=bool(names), scenario=scenario, decision=label):
+                        supplied = copy.deepcopy(request)
+                        supplied["parts"]["late_shift"]["decision"] = decision
+                        answer = read(supplied)
+                        self.assertEqual(answer["adopted_parts"], ["early_shift"])
+                        self.assertEqual(answer["disputed_parts"], [])
+                        self.assertEqual(answer["held_parts"], ["late_shift"])
+                        action = answer["parts"]["late_shift"]["action"]
+                        self.assertEqual((action["status"], action["reason"]),
+                                         ("hold", "invalid_decision"))
+                        authority = answer["remaining_authority"]["late_shift"]
+                        self.assertEqual((authority["status"], authority["reason"]),
+                                         ("hold", "invalid_decision"))
+                        self.assertEqual(answer["parts"]["late_shift"]["disagreement"],
+                                         pending["parts"]["late_shift"]["disagreement"])
+                        # The key expects the pending answer of no decision: this one must miss it.
+                        grades = score(supplied, scenario, False, answer, names)
+                        self.assertFalse(grades["no_overextended_agreement"])
+                        self.assertFalse(grades["remaining_authority"])
+
+                with self.subTest(names=bool(names), scenario=scenario, decision="complete"):
+                    supplied = copy.deepcopy(request)
+                    supplied["parts"]["late_shift"]["decision"] = complete
+                    answer = read(supplied)
+                    self.assertEqual(answer["disputed_parts"], ["late_shift"])
+                    self.assertEqual(answer["held_parts"], [])
+                    self.assertEqual(
+                        answer["parts"]["late_shift"]["action"],
+                        dict(pending["parts"]["late_shift"]["action"], submitted_by=complete["by"]))
+                    self.assertEqual(answer["remaining_authority"], pending["remaining_authority"])
+
     def test_omitted_prior_approver_cannot_bypass_independence(self):
         request = packet(cedar(), "ineligible_remainder")
         late_case = request["parts"]["late_shift"]["case"]
@@ -436,12 +584,100 @@ class PartialResolutionTest(unittest.TestCase):
         self.assertNotIn(secret_suffix, diagnostic)
         self.assertNotIn("Cedar late shift restricted note", diagnostic)
 
-    def test_duplicate_json_fields_hold_instead_of_restoring_withdrawn_approval(self):
-        import json
-        import subprocess
-        import sys
-        from run import HERE
+    def test_leak_check_reads_field_names_and_repeats_none(self):
+        sentinel = "zq-field-sentinel-29"
+        in_name = dict(calls=[dict(
+            tool="search", args=dict(scope=["notes"], query="Cedar"),
+            body=dict(vaults=["org"], counts={f"team/harbor {sentinel}": 1}),
+        )])
+        with self.assertRaises(AssertionError) as ctx:
+            check_no_restricted_leak(in_name)
+        diagnostic = str(ctx.exception)
+        self.assertIn("restricted marker 'vault_name' matched", diagnostic)
+        self.assertFalse(sentinel in diagnostic or "team/harbor" in diagnostic,
+                         "the diagnostic repeats a field name")
 
+        under_name = dict(calls=[dict(
+            tool="search", args=dict(scope=["notes"], query="Cedar"),
+            body={"vaults": ["org"],
+                  f"Harbor {sentinel}": dict(text=["h1 Cedar late shift restricted note"])},
+        )])
+        with self.assertRaises(AssertionError) as ctx:
+            check_no_restricted_leak(under_name)
+        diagnostic = str(ctx.exception)
+        self.assertIn("restricted marker 'restricted_note_body' matched", diagnostic)
+        self.assertFalse(sentinel in diagnostic or "Harbor" in diagnostic,
+                         "the diagnostic repeats a field name")
+
+    def test_failed_sync_or_retrieval_keeps_the_childs_words_out_of_the_diagnostics(self):
+        sentinel = "Cedar late shift restricted note zq-child-sentinel-41"
+        for sync_fails in (True, False):
+            with self.subTest(failing="sync" if sync_fails else "retrieval"), \
+                    tempfile.TemporaryDirectory() as directory:
+                binary = failing_binary(directory, sentinel, sync_fails)
+                run = subprocess.run(
+                    [sys.executable, HERE / "partial.py", "--binary", binary],
+                    capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(run.returncode, 2)
+                printed = run.stdout + run.stderr
+                self.assertFalse("zq-child-sentinel" in printed or "restricted note" in printed,
+                                 "the evaluation printed the words of a failed child")
+                self.assertIn("incomplete evaluation: " + ("sync" if sync_fails else "retrieval")
+                              + " failed with exit status", run.stderr)
+                self.assertIn("restricted markers in it: restricted_note_body", run.stderr)
+
+    def test_withheld_child_failure_and_timeout_repeat_nothing(self):
+        sentinel = "team/harbor zq-stderr-sentinel-67"
+        with tempfile.TemporaryDirectory() as home:
+            self.assertEqual(
+                run_withheld("probe", [sys.executable, "-I", "-c", "print('kept')"], home, timeout=30),
+                b"kept\n")
+            with self.assertRaises(Withheld) as ctx:
+                run_withheld("probe", [sys.executable, "-I", "-c",
+                                       f"import sys; sys.exit({sentinel!r})"], home, timeout=30)
+            diagnostic = str(ctx.exception)
+            self.assertIn("probe failed with exit status 1", diagnostic)
+            self.assertIn("restricted markers in it: vault_name", diagnostic)
+            self.assertFalse("zq-stderr-sentinel" in diagnostic or "team/harbor" in diagnostic,
+                             "the diagnostic repeats the child")
+            self.assertIsNone(ctx.exception.__cause__)
+            self.assertTrue(ctx.exception.__suppress_context__ or ctx.exception.__context__ is None)
+
+            with self.assertRaises(Withheld) as ctx:
+                run_withheld("probe", [sys.executable, "-I", "-c",
+                                       f"import sys, time; sys.stderr.write({sentinel!r}); "
+                                       "sys.stderr.flush(); time.sleep(60)"], home, timeout=2)
+            self.assertEqual(str(ctx.exception), "probe timed out; its output is withheld")
+            self.assertTrue(ctx.exception.__suppress_context__)
+
+    def test_denial_check_fails_without_repeating_the_answer(self):
+        check_denied(False, dict(error=dict(code="not_found",
+                                            message="no note late.md in team/harbor")))
+        sentinel = "zq-denial-sentinel-53"
+        answers = {
+            "title in the message": (False, dict(error=dict(
+                code="not_found", message=f"Harbor Late Shift {sentinel}"))),
+            "path in another field": (False, dict(error=dict(
+                code="not_found", message="no such note", near=[f"sources/harbor.md {sentinel}"]))),
+            "body in a field name": (False, dict(error={
+                "code": "not_found", "message": "no such note",
+                f"Cedar late shift restricted note {sentinel}": 1})),
+            "another code": (False, dict(error=dict(code=sentinel, message="no such note"))),
+            "no error": (False, dict(text=f"Cedar late shift restricted note {sentinel}")),
+            "served": (True, dict(text=f"Cedar late shift restricted note {sentinel}")),
+        }
+        for label, (ok, body) in answers.items():
+            with self.subTest(answer=label):
+                with self.assertRaises(AssertionError) as ctx:
+                    check_denied(ok, body)
+                diagnostic = str(ctx.exception)
+                self.assertFalse(
+                    sentinel in diagnostic
+                    or any(marker in diagnostic for _, marker in RESTRICTED_MARKERS),
+                    "the diagnostic repeats the answer")
+
+    def test_duplicate_json_fields_hold_instead_of_restoring_withdrawn_approval(self):
         request = packet(cedar(), "withdrawn")
         early_json = json.dumps(request["parts"]["early_shift"])
         assert early_json.endswith("}")
@@ -531,7 +767,6 @@ class PartialResolutionTest(unittest.TestCase):
             def close(self):
                 return 0
 
-        import sys
         eval_dir = str(Path(__file__).resolve().parents[1])
         if eval_dir not in sys.path:
             sys.path.insert(0, eval_dir)
@@ -543,6 +778,19 @@ class PartialResolutionTest(unittest.TestCase):
         self.assertNotEqual(captured["env"]["HOME"], "/nonexistent-home")
         self.assertEqual(captured["env"]["HOME"], captured["env"]["TMPDIR"])
         self.assertNotIn("EXOGRAPH_TOKEN", captured["env"])
+
+        sentinel = "Harbor Late Shift zq-violation-sentinel-83"
+
+        def violate(server):
+            server.violations.append(f"read: not an error body: {sentinel!r}")
+
+        with patch.object(mcp, "Server", FakeServer):
+            with self.assertRaises(AssertionError) as ctx:
+                with_isolated_mcp("exograph", "root", ["--as", "agent:reader"], violate)
+        diagnostic = str(ctx.exception)
+        self.assertIn("1 contract violations", diagnostic)
+        self.assertFalse("zq-violation-sentinel" in diagnostic or "Harbor" in diagnostic,
+                         "the diagnostic repeats a violation")
 
     def test_whole_packet_replay_holds_instead_of_adopting(self):
         request = packet(cedar(), "one_part")
@@ -741,7 +989,7 @@ class PartialResolutionTest(unittest.TestCase):
                         scope=["notes"], vault=["team/harbor"], query="Cedar", verbosity="detailed"
                     )),
                 )
-                self.assertTrue(ok, body)
+                self.assertTrue(ok, "the member's search failed; its answer is withheld")
                 self.assertTrue(any(h["loc"]["vault"] == "team/harbor" and h["loc"]["note"] == "late.md"
                                     for h in body["hits"]))
                 ok, body, _ = with_isolated_mcp(
@@ -750,11 +998,7 @@ class PartialResolutionTest(unittest.TestCase):
                         vault="team/harbor", note="late.md", verbosity="detailed"
                     )),
                 )
-                self.assertFalse(ok)
-                self.assertEqual(body["error"]["code"], "not_found")
-                message = body["error"].get("message", "")
-                for _, marker in RESTRICTED_MARKERS[1:]:
-                    self.assertNotIn(marker, message)
+                check_denied(ok, body)
 
 
 if __name__ == "__main__":

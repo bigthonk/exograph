@@ -24,6 +24,7 @@ SHIFT_CONTRACTS = {
 
 PART_KEYS = frozenset({"case", "recommendation", "decision", "withdrawal"})
 RECOMMENDATION_KEYS = frozenset({"by", "option", "rationale"})
+DECISION_KEYS = frozenset({"by", "snapshot", "option", "rationale"})
 CEDAR_ROW_KEYS = frozenset({
     "loc", "category", "provenance", "author", "date", "written", "valid",
     "pointers", "anchors", "sources", "quote", "source", "message", "edges",
@@ -114,6 +115,14 @@ def aliases_from(policy):
     return mapping
 
 
+def policy_vault(policy):
+    """The one vault a request may read, or None when its policy names none."""
+    vault = policy.get("vault") if isinstance(policy, dict) else None
+    if isinstance(vault, str) and vault.strip() and not has_surrogate(vault):
+        return vault
+    return None
+
+
 def contains_foreign_vault(value, vault):
     if isinstance(value, dict):
         if "vault" in value and value["vault"] != vault:
@@ -131,8 +140,8 @@ def valid_note_path(path):
 
 def verify_cedar(cedar, policy, case):
     """Confirm the case stays inside the policy vault and matches the checked Cedar view."""
-    vault = policy.get("vault") if isinstance(policy, dict) else None
-    if not isinstance(vault, str) or has_surrogate(vault) or not isinstance(case, dict):
+    vault = policy_vault(policy)
+    if vault is None or not isinstance(case, dict):
         return None, "invalid_case"
     if case.get("vault") != vault:
         return None, "wrong_vault"
@@ -371,6 +380,16 @@ def valid_withdrawal(withdrawal):
             and bool(SHA256.fullmatch(withdrawal["proposal"])))
 
 
+def valid_decision(decision):
+    """The shape the policy asks of a choice. It checks it only on a route that may adopt."""
+    return (isinstance(decision, dict)
+            and decision.keys() == DECISION_KEYS
+            and all(isinstance(decision[k], str) and bool(decision[k].strip())
+                    for k in ("by", "option", "rationale"))
+            and isinstance(decision["snapshot"], str)
+            and bool(SHA256.fullmatch(decision["snapshot"])))
+
+
 def valid_recommendation(recommendation, policy, case):
     if (not isinstance(recommendation, dict)
             or recommendation.keys() != RECOMMENDATION_KEYS
@@ -424,8 +443,14 @@ def evaluate_part(part_name, cedar, policy, part, *, prior_approver=None):
                       recommended_by=None, submitted_by=None)
         return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("invalid_part")
 
-    vault = policy.get("vault") if isinstance(policy, dict) else None
-    if isinstance(vault, str) and contains_foreign_vault(part, vault):
+    # Without a vault there is no boundary to hold the part to: say nothing of it, ask no policy.
+    vault = policy_vault(policy)
+    if vault is None:
+        action = dict(status="hold", reason="invalid_policy", case_scope=None,
+                      recommended_by=None, submitted_by=None)
+        return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("invalid_policy")
+
+    if contains_foreign_vault(part, vault):
         action = dict(status="hold", reason="wrong_vault", case_scope=None,
                       recommended_by=None, submitted_by=None)
         return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("wrong_vault")
@@ -559,6 +584,13 @@ def evaluate_part(part_name, cedar, policy, part, *, prior_approver=None):
         return ("hold", dict(outcome="hold", action=action, disagreement=base_disagreement),
                 authority_view(policy, case, route, status="hold", reason=result["reason"]))
 
+    # The policy answers ineligible and human_required before it looks at the choice.
+    if not valid_decision(decision):
+        action = dict(status="hold", reason="invalid_decision", case_scope=scope,
+                      recommended_by=recommended_by, submitted_by=submitted_by)
+        return ("hold", dict(outcome="hold", action=action, disagreement=base_disagreement),
+                authority_view(policy, case, route, status="hold", reason="invalid_decision"))
+
     status = "reconsider" if result["status"] == "reconsider" else "pending"
     action = dict(status=status, case_scope=scope,
                   recommended_by=recommended_by, submitted_by=submitted_by)
@@ -584,7 +616,7 @@ def answer(request):
         return hold_all("invalid_request")
     cedar = request["cedar"]
     policy = request["policy"]
-    if has_surrogate(policy):
+    if has_surrogate(policy) or policy_vault(policy) is None:
         return hold_all("invalid_policy")
     raw_parts = request["parts"]
     early_part = raw_parts.get("early_shift") if isinstance(raw_parts, dict) else None

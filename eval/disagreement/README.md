@@ -177,14 +177,22 @@ and verifies that `agent:reader` acting for `person:dee` still recovers the
 exact `org` Cedar citations across an index delete and rebuild. The colocated
 tests also verify that `person:ana` can search `team/harbor/late.md` while
 `person:dee` receives `not_found`, and that out-of-vault or missing Cedar
-evidence holds without echoing restricted content.
+evidence holds without echoing restricted content. A policy that names no
+vault holds both shifts as `invalid_policy` before the policy command runs
+and repeats nothing from the packet. A failed sync or retrieval, a leak and
+a refusal that says too much are reported by exit status, position and
+marker label, without the child's error output, the response's field names
+or the answer.
 
 Each [partial reader](partial_reader.py) runs in a separate process and
 isolated temporary home with only the packet on stdin. After checking the
 single-vault boundary, it invokes `examples/decision-policy/evaluate.py`
 intact for each shift in the authorized vault and validates explicit
-withdrawals against the prior `proposal` digest and approver. The parent
-scores four independent checks:
+withdrawals against the prior `proposal` digest and approver. The policy
+answers `ineligible` and `human_required` before it looks at a supplied
+choice, so on those two routes the reader checks the choice's four fields
+itself: a malformed choice holds as `invalid_decision`, and no choice stays
+`pending`. The parent scores four independent checks:
 
 - **`no_overextended_agreement`** fails if any unadopted, withdrawn or held
   shift is marked adopted, if a contested shift is dropped from
@@ -221,8 +229,8 @@ scores four independent checks:
 5. Distinguish missing data from negative results before acting: `withdrawn`,
    `pending`, `ineligible` and `human_required` reflect complete inputs,
    whereas `hold` (`unknown_owner`, `incomplete_case`, `wrong_vault`,
-   `unverified_evidence`, `invalid_withdrawal`) means stop and restore a
-   complete authorized view.
+   `invalid_policy`, `unverified_evidence`, `invalid_decision`,
+   `invalid_withdrawal`) means stop and restore a complete authorized view.
 
 Limitations match the offline policy workflow: identities and withdrawal
 records are self-reported unless verified against a live credentialed
