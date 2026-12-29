@@ -492,7 +492,7 @@ describe('a refusal that answers a request made before the note was read again',
   // read again, without complaint. The refusal that then answers the old request is of the
   // note as it was before: what the new reading shows stays.
   it('control: withdraws nothing of the note as it is read now', async () => {
-    let refuse!: (error: ApiError) => void;
+    let refuse: ((error: ApiError) => void) | undefined;
     let wholeReads = 0;
     renderApp(
       {
@@ -527,7 +527,7 @@ describe('a refusal that answers a request made before the note was read again',
     await settle();
 
     act(() => {
-      refuse(REFUSALS[403]());
+      refuse?.(REFUSALS[403]());
     });
     await settle();
     await waitFor(() => {
