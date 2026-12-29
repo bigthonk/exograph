@@ -16,10 +16,14 @@ python3 eval/hosted_upgrade/run.py --old "$old" --new "$new"
 python3 eval/hosted_upgrade/run.py --interrupt --old "$old" --new "$old"
 python3 eval/hosted_upgrade/run.py --interrupt --old "$new" --new "$new"
 python3 eval/hosted_upgrade/run.py --interrupt --old "$old" --new "$new"
+python3 eval/hosted_upgrade/run.py --stale-rollback --old "$old" --new "$old"
+python3 eval/hosted_upgrade/run.py --stale-rollback --old "$new" --new "$new"
+python3 eval/hosted_upgrade/run.py --stale-rollback --old "$old" --new "$new"
 EXOGRAPH="$new" python3 eval/hosted_upgrade/run_test.py -v
 ```
 
-Only exit 0 and `PASS` mean all starts passed. `CONTROL` means
+Only exit 0 and `PASS` mean the drill saw every expected outcome, including
+the pause on an older snapshot in `--stale-rollback` mode. `CONTROL` means
 both binaries report the same version. Only `UPGRADE` exercises a
 version change. Exit 1 means the drill failed, including any inconclusive
 read or failed restore. Exit 2 covers missing arguments or executables.
@@ -96,6 +100,45 @@ one matching write log entry. The drill checks its credential reference,
 author, write ID and before/after checksums. A log entry alone cannot establish
 that a write landed. Both same-version controls and the cross-version
 run gave these counts at all four checkpoints on Linux x86-64 musl.
+
+## Roll back past an acknowledged correction
+
+Run the three `--stale-rollback` commands above separately from `--interrupt`.
+This time the writer gets the reply. The drill stops and backs up the old
+service **before** the correction, restarts it on the original root and
+records the correction there. The assistant and reviewer must agree on the
+corrected decision and its source. The harness keeps their verified detailed
+read in memory alongside the original read. This receipt includes the vault,
+path, checksums, line and write IDs, authors, replacement links and citation.
+Neither disposable copy supplies the receipt.
+
+Start the replacement on a copy of the corrected root, the old release on a
+separate restore of the backup, then the replacement again on its newer copy.
+At each start, after authenticated `status`, the reviewer reads the known
+team path once before any search. The drill sends no repair writes. Expect
+these lines among the results of the upgrade run:
+
+```text
+replacement matches receipt
+rollback status OK 0.1.0
+rollback PAUSE historical decision, acknowledged correction missing
+rollback restricted reader PAUSE denied
+recovery matches receipt
+PASS
+```
+
+The historical answer is valid for the snapshot. **Pause any action based
+on it.** Only an exact match to the newer observation and source verifies
+recovery. Changed authority, an unavailable read or incomplete search fails
+the drill. The restricted reader's denial is expected from the fixture's
+known access rules. Its `not_found` must match an absent vault and its
+complete search must be empty. A missing answer never counts as an empty
+search or evidence that a decision was withdrawn.
+
+The receipt lasts one run and covers one observed decision. It cannot detect
+a correction nobody observed or establish the newest state of another
+service. The servers may maintain their own indexes and logs during startup
+and shutdown.
 
 ## Limits
 

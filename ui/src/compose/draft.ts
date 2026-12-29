@@ -402,6 +402,22 @@ export function checkDraft(draft: Draft, target?: Target): DraftProblem[] {
  * the signed-in person, and the server stamps who that is.
  */
 export function appendArgs(draft: Draft): NoteAppendArgs {
+  const args: NoteAppendArgs = {
+    vault: draft.vault,
+    note: draft.note.trim(),
+    observations: [draftObservation(draft)],
+    verbosity: 'detailed',
+  };
+  if (draft.noteMode === 'create') {
+    args.title = draft.title.trim();
+    if (draft.type.trim() !== '') args.type = draft.type.trim();
+  } else {
+    args.expected_checksum = draft.checksum;
+  }
+  return args;
+}
+
+function draftObservation(draft: Draft) {
   const sources = chosenSources(draft).map((s) => {
     const at = s.at.trim();
     return at === '' ? { title: s.title.trim() } : { title: s.title.trim(), at };
@@ -417,19 +433,7 @@ export function appendArgs(draft: Draft): NoteAppendArgs {
   if (draft.effectiveFrom.trim() !== '') observation.effective_from = draft.effectiveFrom.trim();
   if (draft.effectiveTo.trim() !== '') observation.effective_to = draft.effectiveTo.trim();
 
-  const args: NoteAppendArgs = {
-    vault: draft.vault,
-    note: draft.note.trim(),
-    observations: [observation],
-    verbosity: 'detailed',
-  };
-  if (draft.noteMode === 'create') {
-    args.title = draft.title.trim();
-    if (draft.type.trim() !== '') args.type = draft.type.trim();
-  } else {
-    args.expected_checksum = draft.checksum;
-  }
-  return args;
+  return observation;
 }
 
 /**
@@ -438,22 +442,30 @@ export function appendArgs(draft: Draft): NoteAppendArgs {
  * when the person gave none.
  */
 export function previewLine(draft: Draft): string {
-  const parts = [`- [${draft.category.trim() || '…'}]`];
-  const from = draft.effectiveFrom.trim();
-  const to = draft.effectiveTo.trim();
+  return observationLine(draftObservation(draft), '(by:you today)', 'today');
+}
+
+/** Use the sent fields and the recorded stamp to check a lost reply. */
+export function observationLine(
+  observation: NonNullable<NoteAppendArgs['observations']>[number],
+  stamp: string,
+  today: string,
+): string {
+  const { category, effective_from: from, effective_to: to } = observation;
+  const parts = [`- [${category || '…'}]`];
   if (from && to) parts.push(`@effective[${from},${to})`);
   else if (from) parts.push(`@effective:${from}`);
-  parts.push(draft.text.trim() || '…');
-  parts.push('#stated', '(by:you today)');
-  for (const s of chosenSources(draft)) {
-    const at = s.at.trim();
+  parts.push(observation.text || '…');
+  parts.push(`#${observation.provenance}`, stamp);
+  for (const s of observation.sources ?? []) {
+    const at = s.at ?? '';
     parts.push(
       `src:[[${s.title.trim()}]]${at === '' ? '' : at.startsWith('p.') ? ` ${at}` : ` @${at}`}`,
     );
   }
-  if (draft.evidence === 'unsourced' && draft.unsourced.trim() !== '') {
-    parts.push(`(unsourced - owner fiat, ${draft.unsourced.trim()})`);
+  if (observation.unsourced) {
+    parts.push(`(unsourced - owner fiat, ${observation.unsourced})`);
   }
-  parts.push(`(${draft.date.trim() || 'today'})`);
+  parts.push(`(${observation.date ?? today})`);
   return parts.join(' ');
 }

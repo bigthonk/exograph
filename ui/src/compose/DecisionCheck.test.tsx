@@ -815,6 +815,19 @@ it('shows an intervening correction before allowing one save against the new rev
   });
 });
 
+it('returns from a comparison when only the concise destination fits', async () => {
+  const { transport, save, back } = await compareInCapture();
+  const read = transport.read.bind(transport);
+  transport.read = async (args, id, signal) => {
+    const page = await read(args, id, signal);
+    return args.verbosity === 'detailed' ? { ...page, cut: true } : page;
+  };
+  fireEvent.click(back);
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
+  expect(transport.calls.at(-1)).toMatchObject({ op: 'read', args: { verbosity: 'concise' } });
+  expect(transport.appends()).toHaveLength(0);
+});
+
 it.each(['write', 'read', 'missing', 'network', 'redirect', 'cut'])(
   'keeps save off after a failed return check (%s)',
   async (failure) => {
