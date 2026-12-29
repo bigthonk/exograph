@@ -35,11 +35,12 @@ def find_binary(given):
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
         sys.exit("viz: --binary %s is not an executable file." % given)
-    for cand in [given, os.environ.get("EXOGRAPH_BINARY"), os.path.join(REPO, "target", "release", "exograph"),
-                 shutil.which("exograph")]:
+    portable = os.path.join(REPO, "rattle", "rust", "target", "release", "exograph")
+    for cand in [os.environ.get("EXOGRAPH_BINARY"), portable, shutil.which("exograph")]:
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return os.path.abspath(cand)
-    sys.exit("viz: no exograph binary. Build one with `cargo build --release`, or pass --binary or set EXOGRAPH_BINARY.")
+    sys.exit("viz: no exograph binary. Build one with `cargo build --release --locked "
+             "--manifest-path rattle/rust/Cargo.toml -p exograph`, or pass --binary or set EXOGRAPH_BINARY.")
 
 
 def free(port):
