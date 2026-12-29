@@ -26,6 +26,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -66,10 +67,11 @@ WAIT = 10           # for the index to hold a line just written, as the workflow
 MAX_LINE = 1 << 20
 BLOCK = re.compile(r"^<!-- block: ([a-z-]+) -->\n```json\n(.*?)\n```$", re.M | re.S)
 MARK = re.compile(r"^<!-- block:", re.M)
+FENCE = re.compile(r"^```json$", re.M)
 NAME = re.compile(r"(<[a-z-]+>)")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
-CUT = ("partial", "unindexed", "cut", "next", "cursor")
+CUT = ("partial", "unindexed", "cut", "more", "truncated", "next", "cursor")
 
 
 def wrong(reason, detail):
@@ -88,7 +90,11 @@ def misconfigured(reason, detail):
 # ---- the guide ----
 
 def blocks(text):
-    """The guide's named JSON blocks: a `<!-- block: name -->` line, then a json fence."""
+    """The guide's JSON blocks by name: a `<!-- block: name -->` line, then a json fence.
+
+    Every mark needs its fence and every json fence its mark, so that no JSON of the page
+    stays out of the replay.
+    """
     found = {}
     for name, body in BLOCK.findall(text):
         if name in found:
@@ -99,6 +105,8 @@ def blocks(text):
             raise misconfigured("guide_block_not_json", "the guide's block '%s' is not JSON" % name) from None
     if len(found) != len(MARK.findall(text)):
         raise misconfigured("guide_block_unread", "a block mark of the guide has no json fence under it")
+    if len(found) != len(FENCE.findall(text)):
+        raise misconfigured("guide_block_unnamed", "a json fence of the guide has no block mark above it")
     return found
 
 
@@ -115,9 +123,28 @@ def replaced(value, names):
     return value
 
 
+def transport(entry):
+    """`http` for an entry of that type with a url, `stdio` for one with a command, or None."""
+    if entry.get("type") == "http" and "url" in entry and "command" not in entry:
+        return "http"
+    if entry.get("type", "stdio") == "stdio" and "command" in entry and "url" not in entry:
+        return "stdio"
+    return None
+
+
 def flag(entry, name):
     """The value of the companion's flag `name` in a configuration entry."""
     return entry["args"][entry["args"].index(name) + 1]
+
+
+def complete(answer):
+    """`answer`, which must not be cut short or have more to come, in any object of it."""
+    def whole(value):
+        if isinstance(value, dict):
+            return not any(value.get(key) for key in CUT) and all(whole(item) for item in value.values())
+        return not isinstance(value, list) or all(whole(item) for item in value)
+    expect(whole(answer), "incomplete", "an answer of the walk is cut or has more")
+    return answer
 
 
 def unify(shown, live, bound, part=False):
@@ -223,9 +250,22 @@ class Stdio:
     """An entry with a `command`: a process the client starts and talks to in JSON lines."""
 
     def __init__(self, command, args, env):
-        self.last_id = 0
+        self.last_id, self.unread = 0, b""
         self.process = subprocess.Popen([command, *args], env=env, cwd=env["HOME"], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+    def line(self):
+        """The next line of the process, whole and within SECONDS, however it is sent."""
+        end, output = time.monotonic() + SECONDS, self.process.stdout.fileno()
+        while b"\n" not in self.unread:
+            left = end - time.monotonic()
+            data = os.read(output, 65536) if left > 0 and len(self.unread) < MAX_LINE \
+                and select.select([output], [], [], left)[0] else b""
+            if not data:
+                raise Failure("unavailable", "not_running", "the process ended or gave no answer in time")
+            self.unread += data
+        line, _, self.unread = self.unread.partition(b"\n")
+        return line
 
     def send(self, message):
         try:
@@ -237,12 +277,8 @@ class Stdio:
     def request(self, method, params=None):
         self.last_id += 1
         self.send(dict(id=self.last_id, method=method, **({} if params is None else {"params": params})))
-        ready = select.select([self.process.stdout], [], [], SECONDS)[0]
-        line = self.process.stdout.readline(MAX_LINE) if ready else b""
-        if not line.endswith(b"\n"):
-            raise Failure("unavailable", "not_running", "the process ended or gave no answer in time")
         try:
-            reply = json.loads(line)
+            reply = json.loads(self.line())
         except ValueError:
             raise wrong("not_json", "the process answered with something that is not JSON") from None
         expect(isinstance(reply, dict) and reply.get("id") == self.last_id
@@ -307,7 +343,10 @@ class FreshClient:
         return VARIABLE.sub(variable, value)
 
     def start(self, entry):
-        if "url" in entry:
+        kind = transport(entry)
+        if kind is None:
+            raise misconfigured("entry_type", "an entry is neither type http with a url nor a command")
+        if kind == "http":
             scheme, _, token = self.expanded(entry["headers"]["Authorization"]).partition(" ")
             if scheme != "Bearer" or not TOKEN.fullmatch(token):
                 raise misconfigured("no_bearer_token", "the entry's Authorization header is not one bearer token")
@@ -346,14 +385,19 @@ class FreshClient:
         return self.offered
 
     def disconnect(self):
-        """Stops every server, also when one of them does not end as it should."""
-        servers, self.servers, self.offered, self.down = self.servers, {}, {}, {}
+        """Stops every server, also when one of them does not end as it should.
+
+        A server leaves `servers` only once it was stopped, so a call that was interrupted
+        can be made again.
+        """
+        self.offered, self.down = {}, {}
         failures = []
-        for server in servers.values():
+        for name in list(self.servers):
             try:
-                self.stop(server)
+                self.stop(self.servers[name])
             except Failure as failure:
                 failures.append(failure)
+            del self.servers[name]
         if failures:
             raise failures[0]
 
@@ -423,25 +467,27 @@ class Walk:
         return flag(self.companion, name)
 
     def step_service(self, binary):
-        self.service = Service(binary)
         config = self.block("config")["mcpServers"]
-        hosted = [name for name, entry in config.items() if "url" in entry]
-        local = [name for name, entry in config.items() if "command" in entry]
+        hosted = [name for name, entry in config.items() if transport(entry) == "http"]
+        local = [name for name, entry in config.items() if transport(entry) == "stdio"]
         if len(hosted) != 1 or len(local) != 1 or len(config) != 2:
-            raise misconfigured("guide_config", "the guide's configuration is not one url entry and one command entry")
+            raise misconfigured("guide_config", "the guide's configuration is not one entry of type http "
+                                "with a url and one entry with a command")
         self.hosted_name, self.companion_name = hosted[0], local[0]
         self.chain = flag(config[local[0]], "--expect")
+        # Before anything starts: no address but the invented one, which becomes the loopback
+        # service, and no token. This run must not reach a real service or pass a secret on.
+        addresses = [config[hosted[0]]["url"], flag(config[local[0]], "--server")]
+        text = json.dumps(config)
+        if addresses != [URL] * 2 or text.count("://") != 2 or LIKE_A_TOKEN.search(text):
+            raise misconfigured("guide_config", "the guide's configuration names another address than "
+                                + URL + ", or holds a token")
+        self.service = Service(binary)
         self.url, token = self.service.start(self.chain)
         # From here on the guide's invented address and path are this run's own, in every block.
         self.guide = replaced(self.guide, {URL: self.url, CHECKOUT: str(self.checkout)})
         self.config = self.guide["config"]["mcpServers"]
         self.companion = self.config[self.companion_name]
-        # Nothing but the loopback service may be named: this run must not reach a real one.
-        addresses = [self.config[self.hosted_name]["url"], self.flag("--server")]
-        text = json.dumps(self.config)
-        if addresses != [self.url] * 2 or text.count("://") != 2 or LIKE_A_TOKEN.search(text):
-            raise misconfigured("guide_config", "the guide's configuration names another address than "
-                                + URL + ", or holds a token")
         self.decided = self.service.decide()
         self.client = FreshClient(Path(self.service.local.folder) / "client", token)
         self.token = token
@@ -470,11 +516,6 @@ class Walk:
                "token_in_file", "the configuration file must hold the variable's name, not the token")
         return {"offered": offered, "provides": provides}
 
-    def complete(self, answer):
-        expect(not any(answer.get(key) for key in CUT) and not answer.get("more")
-               and not answer.get("truncated"), "incomplete", "an answer of the walk is cut or has more")
-        return answer
-
     def step_capture(self):
         client = self.client
         status = client.call("status", {})
@@ -485,7 +526,7 @@ class Walk:
                "the caller and vault of the companion's flags are not those of the hosted connection")
 
         def search():
-            answer = self.complete(client.call("search", self.block("search")))
+            answer = complete(client.call("search", self.block("search")))
             return answer if answer["hits"] else None
         found, _ = until(WAIT, search)
         expect(found is not None, "not_found", "the search of the guide found no line")
@@ -494,14 +535,14 @@ class Walk:
         hit = found["hits"][0]["loc"]
         self.read = self.same("read", dict(vault=hit["vault"], note=hit["note"], lines=hit["lines"],
                                            verbosity="detailed"))
-        answer = self.complete(client.call("read", self.read))
+        answer = complete(client.call("read", self.read))
         self.same("line", answer, part=True)
         line, = answer["lines"]
         expect("superseded_by" not in line and "to" not in line["valid"]
                and all(source["resolved"] is True for source in line["sources"]),
                "does_not_hold", "the line the walk relies on must hold today, with its source found")
         whole = self.same("source", dict(vault=hit["vault"], note=line["sources"][0]["target"]))
-        source = self.complete(client.call("read", whole))
+        source = complete(client.call("read", whole))
         self.same("source-loc", source, part=True)
         expect(set(source["loc"]) == {"vault", "note", "checksum"}, "not_whole",
                "a source is kept by the place of a complete read, which has no lines")
@@ -598,7 +639,7 @@ class Walk:
         expect(failed["status"] == "stopped" and failed["reason"] == "not_running"
                and failed["down"] == [self.companion_name], "no_stop",
                "a companion whose script is not there must be reported as not running")
-        expect(self.complete(client.call("search", self.block("search")))["hits"], "search_lost",
+        expect(complete(client.call("search", self.block("search")))["hits"], "search_lost",
                "search must go on working beside a companion that is absent")
         return {"no_entry": missing, "asking_the_service": asked, "no_checkout": failed, "search": "works"}
 
@@ -617,14 +658,15 @@ class Walk:
         return {"temporary_folder": "removed"}
 
     def close(self):
-        client, self.client = self.client, None
-        service, self.service = self.service, None
+        """Stops what runs and removes the root. Whatever a call did not finish, the next one does."""
         try:
-            if client:
-                client.disconnect()
+            if self.client:
+                self.client.disconnect()
+                self.client = None
         finally:
-            if service:
-                service.remove()
+            if self.service:
+                self.service.remove()
+                self.service = None
 
 
 def run(binary, guide_text, checkout):
@@ -666,7 +708,11 @@ def main(argv):
     parser.add_argument("--checkout", default=str(REPO),
                         help="start the companion of this source checkout (default: the one this script is in)")
     options = parser.parse_args(argv)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))   # so that the root is removed
+    def stopped(*_):
+        # Once, so that the root is removed. A second signal must not stop the removal.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        sys.exit(128 + signal.SIGTERM)
+    signal.signal(signal.SIGTERM, stopped)
     try:
         guide = Path(options.guide).read_text(encoding="utf-8")
     except (OSError, ValueError):

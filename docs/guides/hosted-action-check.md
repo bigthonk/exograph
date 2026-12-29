@@ -317,9 +317,10 @@ a stop, but the stops do not mean the same.
 | What you see | What it is | What it is not |
 | --- | --- | --- |
 | `proceed` | A result. Each reference you supplied still matches, is in effect and has no direct replacement | Permission, or a search for decisions you did not pin |
-| `review` | A result. The service answered completely and something changed, listed in `changes` | A verdict that the action is wrong. Reopen the evidence |
+| `review` | A result. The service answered completely, and a reference no longer stands as you saved it or is not in effect today. `changes` lists why | A verdict that the action is wrong, or proof that a note was edited. Reopen the evidence |
 | `unavailable` | Missing data. The check could not finish | A result. It does not say that a correction exists, and it does not say that none does |
-| No `action_check` among the tools, a tool error, or no answer | The check did not run | `proceed` |
+| No `action_check` among the tools | The check did not run | `proceed` |
+| A tool error, or no answer | Unknown. The check may have run, and its outcome did not reach you | `proceed`, or a reason to act on what you remember |
 | `search` finds nothing | Not found in the vaults this caller searched | Proof that nothing exists |
 
 From the companion, `unavailable` always looks like this:
@@ -415,7 +416,7 @@ The [companion's own limits](../../examples/action-check/README.md#limits) apply
 The [smoke example](hosted-action-check/README.md) starts from an empty configuration,
 adds the two entries above, lists both servers' tools, walks steps 1 to 5 and gets
 `proceed`, then `review` after the correction, for the one saved handoff. It also gets
-`unavailable` both ways and the stop without the companion. It uses a client of its own
+`unavailable` all three ways and the stop without the companion. It uses a client of its own
 making and no model.
 
 Two real clients were also given the two entries in a fresh configuration folder of

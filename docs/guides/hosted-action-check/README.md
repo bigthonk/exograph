@@ -27,7 +27,7 @@ A wrong option gives 2.
 
 | Step | What must happen |
 | --- | --- |
-| `service` | The root is made from the invented [Juniper case](../../../eval/handoff/case.json), with Alice's assistant as the writer and Bob's as the reader. The guide's configuration names no address but its invented one and holds no token |
+| `service` | The guide's configuration is one entry of type `http` and one with a `command`, names no address but its invented one and holds no token. Only then the root is made from the invented [Juniper case](../../../eval/handoff/case.json), with Alice's assistant as the writer and Bob's as the reader |
 | `empty` | The client's configuration file has no servers. No tool is offered, and asked to check, the client stops |
 | `discover` | The file gets the guide's two entries, with the loopback URL and this checkout's path in place of the invented ones. `search` comes from the entry with a `url` and `action_check` from the entry with a `command`. The file holds `${EXOGRAPH_TOKEN}`, not the token |
 | `capture` | Steps 1 to 5 of the guide: `status`, `search`, a detailed `read` of the hit, a complete `read` of its source, and the handoff saved to a file that only its owner can read |
@@ -44,8 +44,9 @@ differ from run to run. No token is printed.
 
 ## How the guide is held to the run
 
-A JSON block of the guide under a line `<!-- block: name -->` is one of two things. The
-smoke either sends it (`config`, `search`), or compares it with what it built or got.
+Every JSON block of the guide is under a line `<!-- block: name -->`, and a JSON block
+without one is refused. A block is one of two things. The smoke either sends it (`config`,
+`search`), or compares it with what it built or got.
 `status`, `found`, `line` and `source-loc` show part of an answer: every member they
 show must be in the answer with that value, and a list is shown whole. All other blocks
 must be equal to what was sent or got. A name in angle brackets is bound to the value in
@@ -86,5 +87,6 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s docs/
 The tests run the smoke as a command, in a temporary folder of their own that must be
 empty afterwards. They replay copies of the guide with one block changed and expect the
 step that replays it to fail, run the companion from a copy of the two folders alone,
-stop a run with SIGTERM while the service is up, and check the links, the two forms of
+stop a run with SIGTERM while the service is up and again while it is being removed, and
+check the links, the two forms of
 the configuration and the instruction text of the guide.

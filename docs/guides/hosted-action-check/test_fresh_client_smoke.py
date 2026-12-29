@@ -10,14 +10,17 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import fresh_client_smoke as smoke
-from fresh_client_smoke import Failure, FreshClient, blocks, preflight, unify
+from fresh_client_smoke import Failure, FreshClient, Stdio, blocks, complete, preflight, unify
 
 HERE = Path(__file__).resolve().parent
 REPO = smoke.REPO
@@ -56,15 +59,31 @@ class Runs(unittest.TestCase):
         os.mkdir(self.temporary)
 
     def command(self, *args):
-        return subprocess.Popen(
+        command = subprocess.Popen(
             [sys.executable, HERE / "fresh_client_smoke.py", "--binary", BINARY, *args],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             env=dict(os.environ, HOME=self.temporary, TMPDIR=self.temporary))
+        self.addCleanup(self.end, command)
+        return command
+
+    def end(self, command):
+        """A run that a failed test left behind is told to stop, so that it removes its root."""
+        if command.poll() is None:
+            command.terminate()
+            try:
+                command.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                command.kill()
+                command.communicate()
+        for stream in (command.stdout, command.stderr):
+            stream.close()
 
     def nothing_left(self):
         self.assertEqual(os.listdir(self.temporary), [])
+        # Other people's commands are in this listing: it must not get into a failure message.
         running = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout
-        self.assertNotIn(self.temporary, running)
+        self.assertEqual(sum(self.temporary in line for line in running.splitlines()), 0,
+                         "a process still names the temporary folder")
 
     def smoke(self, *args):
         """Runs the smoke. Returns its verdict."""
@@ -195,6 +214,12 @@ class Runs(unittest.TestCase):
         self.assertFailed(self.smoke("--guide", self.guide(no_token)), "proceed", "guide_differs")
         other_chain = in_block("config", "person:bob > agent:codex", "person:alice > agent:codex")
         self.assertFailed(self.smoke("--guide", self.guide(other_chain)), "service", "no_credential")
+        for old, new in (('"type": "http"', '"type": "stdio"'), ('"type": "http"', '"type": "sse"'),
+                         ('"type": "http",\n', ""), ('"command": "python3",', '"command": "python3", "type": "http",'),
+                         ('"command": "python3",', '"command": "python3", "url": "https://memory.example.org/mcp",')):
+            with self.subTest(old=old, new=new):
+                verdict = self.smoke("--guide", self.guide(in_block("config", old, new)))
+                self.assertFailed(verdict, "service", "guide_config")
 
     def test_no_other_address_and_no_token_may_be_in_the_configuration(self):
         token = "exg_" + "0" * 12 + "_" + "0" * 64
@@ -205,7 +230,8 @@ class Runs(unittest.TestCase):
                       in_block("config", '"--vault", "team/juniper"', '"--vault", "https://memory.example.org/mcp"'),
                       in_block("config", "Bearer ${EXOGRAPH_TOKEN}", "Bearer " + token)):
             with self.subTest():
-                command = self.command("--guide", self.guide(plant))
+                # A binary that is not there: the refusal comes before anything is started or issued.
+                command = self.command("--guide", self.guide(plant), "--binary", os.path.join(self.work, "absent"))
                 out, err = command.communicate(timeout=60)
                 self.output = out + err
                 self.assertNotIn(token, self.output)
@@ -234,6 +260,34 @@ class Runs(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(len(os.listdir(self.temporary)), 1)
         command.send_signal(signal.SIGTERM)
+        out, err = command.communicate(timeout=60)
+        self.assertEqual((command.returncode, out), (128 + signal.SIGTERM, ""))
+        self.assertNotIn("Traceback", err)
+        self.nothing_left()
+
+
+    def test_a_run_stopped_while_it_cleans_up_still_removes_its_root(self):
+        # A service that takes two seconds to stop, so that the signal comes while the smoke waits for it.
+        slow = os.path.join(self.work, "slow-exograph")
+        with open(slow, "w") as script:
+            script.write("""#!/bin/sh
+[ "$1" = serve ] || exec "%s" "$@"
+"%s" "$@" &
+trap 'sleep 2; kill $!; wait $!; exit 0' TERM
+wait $!
+""" % (BINARY, BINARY))
+        os.chmod(slow, 0o700)
+        command = self.command("--binary", slow)
+        lines = []
+        while "pass  guide" not in "".join(lines):      # every step but the cleanup is done
+            line = command.stderr.readline()
+            self.assertTrue(line, lines)
+            lines.append(line)
+        time.sleep(0.5)
+        self.assertEqual(len(os.listdir(self.temporary)), 1)
+        command.send_signal(signal.SIGTERM)
+        time.sleep(0.2)
+        command.send_signal(signal.SIGTERM)     # a second one must not stop the removal either
         out, err = command.communicate(timeout=60)
         self.assertEqual((command.returncode, out), (128 + signal.SIGTERM, ""))
         self.assertNotIn("Traceback", err)
@@ -306,6 +360,16 @@ class Guide(unittest.TestCase):
                     if heading:
                         self.assertIn(heading, headings(file.read_text(encoding="utf-8")), target)
 
+    def test_the_link_reader_reads_what_the_pages_use(self):
+        text = ("[`code`](#a) and [words `code`](b.md#c), ![picture](d.png), [web](https://memory.example.org/mcp),"
+                " `[in a span](e.md)`, [two\nlines](f.md)\n```sh\n[in a fence](g.md)\n```\n")
+        self.assertEqual(page_links(text), ["#a", "b.md#c", "f.md"])
+        self.assertEqual(headings("# A `b` [c](d.md)\n```\n# not one\n```\n### 7.4 E, f: g-h\n"),
+                         {"a-b-c", "74-e-f-g-h"})
+        guide = page_links(GUIDE)
+        self.assertIn("#when-to-stop", guide)
+        self.assertEqual(len(guide), GUIDE.count("](") - GUIDE.count("](https://"))
+
     def test_the_usage_notes_name_the_script_and_its_options(self):
         commands = [line for body in fences(NOTES, "sh") for line in body.split("\n")]
         self.assertTrue(any("fresh_client_smoke.py" in line for line in commands))
@@ -324,7 +388,7 @@ class Guide(unittest.TestCase):
 def page_links(text):
     """The targets of a page's own links: code blocks and code spans left out, web links too."""
     text = re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S)
-    text = re.sub(r"`[^`\n]*`", "", text)
+    text = re.sub(r"`[^`\n]*`", "code", text)       # a label may be a code span and nothing else
     targets = re.findall(r"(?<!!)\[[^\]\[]+\]\(([^()\s]+)\)", text)
     return [target for target in targets if not re.match(r"[a-z]+:", target)]
 
@@ -369,10 +433,47 @@ class Parts(unittest.TestCase):
                              ('<!-- block: a -->\n```json\n{"b": }\n```\n', "guide_block_not_json"),
                              ('<!-- block: a -->\n\n```json\n{}\n```\n', "guide_block_unread"),
                              ('<!-- block: a -->\n```toml\nb = 1\n```\n', "guide_block_unread"),
-                             ('<!-- block: A -->\n```json\n{}\n```\n', "guide_block_unread")):
+                             ('<!-- block: A -->\n```json\n{}\n```\n', "guide_block_unread"),
+                             ('<!-- block: a -->\n```json\n{}\n```\n\n```json\n{"status": "proceed"}\n```\n',
+                              "guide_block_unnamed"),
+                             ('```json\n{}\n```\n', "guide_block_unnamed")):
             with self.assertRaises(Failure) as raised:
                 blocks(text)
             self.assertEqual((raised.exception.kind, raised.exception.reason), ("configuration", reason))
+
+    def test_an_answer_cut_anywhere_is_not_complete(self):
+        answer = {"hits": [{"loc": {"note": "a.md"}, "line": {"sources": [{"resolved": True}]}}],
+                  "more": False, "truncated": False, "vaults": ["org"]}
+        self.assertIs(complete(answer), answer)
+        for key in smoke.CUT:
+            for cut in (dict(answer, **{key: True}), dict(answer, hits=[dict(answer["hits"][0], **{key: True})]),
+                        dict(answer, hits=[{"loc": {"note": "a.md"}, "line": {"sources": [{key: [5, 5]}]}}])):
+                with self.assertRaises(Failure) as raised:
+                    complete(cut)
+                self.assertEqual(raised.exception.reason, "incomplete")
+
+    def test_a_process_has_one_time_limit_for_a_whole_line(self):
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home)
+        env = {"HOME": home, "PATH": os.defpath}
+        slow = ("import sys, time\nsys.stdin.readline()\nfor part in %r:\n"
+                "    sys.stdout.write(part)\n    sys.stdout.flush()\n    time.sleep(%s)\nsys.stdin.read()\n")
+        reply = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}) + "\n"
+        with patch.object(smoke, "SECONDS", 2):
+            # In pieces, but whole in time: the answer counts.
+            server = Stdio(sys.executable, ["-c", slow % ([reply[:5], reply[5:20], reply[20:]], 0.2)], env)
+            self.addCleanup(server.close)
+            self.assertEqual(server.tools(), [])
+            # A first byte and then nothing: the wait ends, and so does one with a byte now and then.
+            for parts, pause in (([reply[:1]], 30), (list(reply[:-1]) * 9, 0.4)):
+                server = Stdio(sys.executable, ["-c", slow % (parts, pause)], env)
+                self.addCleanup(server.close)
+                self.addCleanup(server.process.kill)
+                started = time.monotonic()
+                with self.assertRaises(Failure) as raised:
+                    server.tools()
+                self.assertEqual(raised.exception.reason, "not_running")
+                self.assertLess(time.monotonic() - started, 4)
 
     def client(self):
         home = tempfile.mkdtemp()
@@ -392,19 +493,25 @@ class Parts(unittest.TestCase):
         script = [str(REPO / "examples/action-check/server.py"), "--server", smoke.URL, "--expect", "person:bob",
                   "--vault", "org", "--scope", "act"]
         client.write({
-            "cleartext": {"url": "http://memory.example.org/mcp", "headers": header},
-            "by name": {"url": "http://localhost:8080/mcp", "headers": header},
-            "no variable": {"url": smoke.URL, "headers": {"Authorization": "Bearer ${OTHER_TOKEN}"}},
-            "no token": {"url": smoke.URL, "headers": {"Authorization": "Bearer token"}},
+            "cleartext": {"type": "http", "url": "http://memory.example.org/mcp", "headers": header},
+            "by name": {"type": "http", "url": "http://localhost:8080/mcp", "headers": header},
+            "no variable": {"type": "http", "url": smoke.URL,
+                            "headers": {"Authorization": "Bearer ${OTHER_TOKEN}"}},
+            "no token": {"type": "http", "url": smoke.URL, "headers": {"Authorization": "Bearer token"}},
             "no command": {"command": "exograph", "args": ["serve"]},
             "no variable for the process": {"command": "python3", "args": script, "env": {"A": "${OTHER_TOKEN}"}},
             "no script": {"command": "python3", "args": [str(client.home / "absent.py")]},
+            "no type": {"url": smoke.URL, "headers": header},
+            "other type": {"type": "sse", "url": smoke.URL, "headers": header},
+            "two kinds": {"type": "http", "url": smoke.URL, "headers": header, "command": "python3", "args": script},
+            "command of type http": {"type": "http", "command": "python3", "args": script},
         })
         self.assertEqual(client.connect(), {})
         self.assertEqual(client.down, {
             "cleartext": "url", "by name": "url", "no variable": "variable_not_set", "no token": "no_bearer_token",
             "no command": "no_command", "no variable for the process": "variable_not_set",
-            "no script": "not_running"})
+            "no script": "not_running", "no type": "entry_type", "other type": "entry_type",
+            "two kinds": "entry_type", "command of type http": "entry_type"})
         stop = preflight(client, "act", {})
         self.assertEqual((stop["status"], stop["reason"], stop["down"]),
                          ("stopped", "not_running", sorted(client.down)))
@@ -412,15 +519,35 @@ class Parts(unittest.TestCase):
     def test_the_companion_alone_is_listed_and_stops_without_a_service(self):
         client = self.client()
         script = str(REPO / "examples/action-check/server.py")
-        # Port 9 on loopback: nothing listens, and no name is resolved.
-        args = [script, "--server", "http://127.0.0.1:9/mcp", "--expect", "person:bob", "--vault", "org",
-                "--scope", "act"]
+        # A loopback port that takes a connection and says nothing: no service, and no name is resolved.
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        asked = []
+
+        def hang_up():
+            while True:
+                try:
+                    connection, _ = listener.accept()
+                except OSError:
+                    return
+                asked.append(connection.recv(65536))
+                connection.close()
+        threading.Thread(target=hang_up, daemon=True).start()
+        url = "http://127.0.0.1:%d/mcp" % listener.getsockname()[1]
+        args = [script, "--server", url, "--expect", "person:bob", "--vault", "org", "--scope", "act"]
         client.write({"action-check": {"command": "python3", "args": args,
                                        "env": {"EXOGRAPH_TOKEN": "${EXOGRAPH_TOKEN}"}}})
         self.addCleanup(client.disconnect)
         self.assertEqual(client.connect(), {"action-check": ["action_check"]})
-        handoff = {"server": "http://127.0.0.1:9/mcp", "organisation": "o", "scope": "act", "evidence": []}
+        self.assertEqual(asked, [])     # listing the tool asks nobody
+        reference = {"vault": "org", "note": "plan.md", "lines": [4, 4], "line_id": "a" * 12,
+                     "checksum": "sha256:" + "a" * 64}
+        handoff = {"server": url, "organisation": "o", "scope": "act", "evidence": [reference]}
         self.assertEqual(preflight(client, "act", handoff), STOP)
+        self.assertEqual(len(asked), 1)
+        self.assertIn(b"POST /mcp ", asked[0])
+        self.assertEqual(preflight(client, "act", dict(handoff, evidence=[])), STOP)
+        self.assertEqual(len(asked), 1)     # a handoff without evidence is refused before any call
 
     def test_every_server_is_stopped_even_when_one_does_not_end_well(self):
         class Server:
@@ -436,7 +563,8 @@ class Parts(unittest.TestCase):
 
         client = self.client()
         first = Failure("wrong_answer", "session_not_closed", "a closed session still answers")
-        servers = client.servers = {"a": Server(first), "b": Server(), "c": Server(Failure("transport", "x", "y"))}
+        servers = {"a": Server(first), "b": Server(), "c": Server(Failure("transport", "x", "y"))}
+        client.servers = dict(servers)
         client.offered, client.down = {"a": ["search"]}, {"d": "url"}
         with self.assertRaises(Failure) as raised:
             client.disconnect()
