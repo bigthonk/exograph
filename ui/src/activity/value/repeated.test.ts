@@ -9,7 +9,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Link, LinksResult, ReadResult, Session } from '../../api/generated';
 import { fakeApi } from '../../compose/testing';
 import type { Activity } from '../data';
-import { BERTH, PLAN, S1, S2, S3, VAULT, inputOf, link, loc, written } from './fixture';
+import {
+  BERTH,
+  PLAN,
+  S1,
+  S2,
+  S3,
+  VAULT,
+  at,
+  byPerson,
+  inputOf,
+  link,
+  loc,
+  written,
+} from './fixture';
 import { measureValue } from './measure';
 import recorded from './repeated.json';
 import { snapshot } from './snapshot';
@@ -29,8 +42,15 @@ interface Recorded {
 const CASES = recorded as unknown as Record<string, Recorded>;
 const BOTH_ORDERS = [false, true];
 
+function reusedOf(input: ValueInput) {
+  return measureValue(input).values.find((v) => v.id === 'reused');
+}
+
 function measured(input: ValueInput) {
-  const value = measureValue(input).values.find((v) => v.id === 'reused');
+  return summaryOf(reusedOf(input));
+}
+
+function summaryOf(value: ReturnType<typeof reusedOf>) {
   if (!value || (value.state !== 'complete' && value.state !== 'partial') || !value.breakdown) {
     throw new Error(`no reuse was measured: ${String(value?.state)}`);
   }
@@ -39,6 +59,10 @@ function measured(input: ValueInput) {
     reuse: `${value.state} ${String(value.count)} of ${String(value.of)}`,
     citations: breakdown.citations,
     decisions: breakdown.decisions.length,
+    /** The part each record has in a note that is counted, missed or left open. */
+    records: [...value.counted, ...value.missed, ...value.undecided].flatMap((item) =>
+      item.cited.flatMap((c) => (c.kind === 'place' ? [`${c.role} ${String(c.write_id)}`] : [])),
+    ),
     /** Why something is in neither number. */
     open: [
       ...new Set([
@@ -47,6 +71,10 @@ function measured(input: ValueInput) {
       ]),
     ].sort(),
   };
+}
+
+function readNote(call: { args: unknown }): string | undefined {
+  return (call.args as { note?: string }).note;
 }
 
 type Answer = (route: string, place: { note: string; line_id: string }, nth: number) => unknown;
@@ -168,6 +196,12 @@ describe('a decision written twice, from what a real server answered', () => {
         links: 2,
         reads: 2,
       });
+      // In the records each writer has the part its own edges give it: the one on line 13
+      // was served the note, the other only wrote the line.
+      const [first, second] = CASES['tied, second writer served']?.reads['crane.md']?.lines ?? [];
+      expect((await inspect('tied, second writer served', { reversed })).records.sort()).toEqual(
+        [`served ${String(second?.write_id)}`, `write ${String(first?.write_id)}`].sort(),
+      );
       // Control: both were served it, so it is a miss whichever was first.
       expect(await inspect('tied, both served', { reversed })).toMatchObject({
         reuse: 'complete 0 of 1',
@@ -204,6 +238,14 @@ describe('a decision written twice, from what a real server answered', () => {
           expect(found.links).toBeLessThanOrEqual(lines * 3);
           expect(found.reads).toBeLessThanOrEqual(2 * 3);
           expect(found.api.calls.length).toBeLessThanOrEqual(38);
+          // A note is read whole, the first time and again: by vault and note, no line.
+          for (const call of found.api.calls.filter((c) => c.tool === 'read')) {
+            expect(call.args).toEqual({
+              vault: 'org',
+              note: readNote(call),
+              verbosity: 'detailed',
+            });
+          }
         }
         expect(await inspect(name, { reversed, answer: moving })).toMatchObject(
           name.startsWith('once') ? { links: 6, reads: 6 } : { links: 3, reads: 4 },
@@ -218,6 +260,11 @@ describe('a decision written twice, from what a real server answered', () => {
     const t = '2026-12-31T09:00:00Z';
     let version = 0;
     const next = () => `sha256:${String(++version).padStart(64, '0')}`;
+    const asked = new Map<string, number>();
+    const nth = (route: string, id = '') => {
+      asked.set(route + id, (asked.get(route + id) ?? 0) + 1);
+      return (asked.get(route + id) ?? 1) - 1;
+    };
     const at = (line_id: string, i: number) => ({
       ...{ vault: 'org', note: 'd.md', line_id, lines: [12 + i, 12 + i] },
       checksum: next(),
@@ -227,7 +274,12 @@ describe('a decision written twice, from what a real server answered', () => {
       if (route === 'activity') return { more: false, writes: [] };
       if (route === 'links') {
         const from = at(line_id ?? '', ids.indexOf(line_id ?? ''));
-        const to = { vault: 'org', note: 'a.md', checksum: next() };
+        // The third answer names a note that the two before did not.
+        const to = {
+          vault: 'org',
+          note: nth('links', line_id) < 2 ? 'a.md' : 'c.md',
+          checksum: next(),
+        };
         return { more: false, edges: [{ kind: 'evidence', depth: 1, from, to }] };
       }
       if (route !== 'read') return new Error(route);
@@ -244,7 +296,7 @@ describe('a decision written twice, from what a real server answered', () => {
     }));
     const session = CASES.once?.session;
     if (!session) throw new Error('no session was recorded');
-    await snapshot(
+    const input = await snapshot(
       api,
       session,
       { vault: 'org', since: '2026-12-31', until: '2026-12-31' },
@@ -255,6 +307,61 @@ describe('a decision written twice, from what a real server answered', () => {
     // 12 and 2 at first, then 12 and 1, then the 9 that are left.
     expect([count('links'), count('read')]).toEqual([33, 3]);
     expect(api.calls.length).toBe(38);
+    // No call was left to read the note the last answers named, and the reading says so.
+    expect(api.calls.some((call) => call.tool === 'read' && readNote(call) === 'c.md')).toBe(false);
+    expect(input.lines.state === 'read' && input.lines.gaps).toContain('more');
+  });
+
+  it('says what a call that was asked again left out', async () => {
+    const again = CASES.once?.['links again'] ?? {};
+    const crane = CASES.once?.reads['crane.md']?.lines?.[0]?.loc.line_id ?? '';
+    // Asked again, `links` names a note the first answer did not: the session was served
+    // it, and the decision names it.
+    const naming = (route: string, line_id: string, n: number) => {
+      const page = again[`crane.md#${line_id}`];
+      const [edge] = page?.edges ?? [];
+      if (route !== 'links' || n === 0 || line_id !== crane || !page || !edge) return undefined;
+      const to = { vault: 'org', note: 'tides.md' };
+      const more = [
+        { ...edge, kind: 'evidence', to },
+        { ...edge, kind: 'relation', name: 'mentions', to },
+      ];
+      return { ...page, edges: [...(page.edges ?? []), ...more] };
+    };
+    const tides = { loc: { vault: 'org', note: 'tides.md' }, truncated: false, lines: [] };
+    for (const [answer, gap] of [
+      [new Error('no answer'), 'failed'],
+      [{ ...tides, truncated: true }, 'cut'],
+      [tides, undefined],
+    ] as const) {
+      const found = await inspect('once', {
+        answer: (route, { note, line_id }, n) =>
+          route === 'read' && note === 'tides.md' ? answer : naming(route, line_id, n),
+      });
+      expect(found.api.calls.filter((c) => c.tool === 'read').map(readNote)).toEqual([
+        'crane.md',
+        'berths.md',
+        'tides.md',
+      ]);
+      const { lines } = found.input;
+      expect(lines.state === 'read' && lines.gaps).toEqual(gap ? [gap] : []);
+      // Nothing is confirmed either way, and a reading that left the note out is not whole.
+      expect(found).toMatchObject({ citations: 0, decisions: 0 });
+      expect(found.reuse.startsWith('partial')).toBe(gap !== undefined);
+    }
+
+    // `links` fails when it is asked again: the first answer stays, in its other version.
+    const failing = await inspect('once', {
+      answer: (route, _place, n) =>
+        route === 'links' && n > 0 ? new Error('no answer') : undefined,
+    });
+    expect(failing.input.links.state === 'read' && failing.input.links.gaps).toEqual(['failed']);
+    expect(failing).toMatchObject({
+      reuse: 'partial 0 of 0',
+      citations: 0,
+      decisions: 0,
+      open: ['evidence-unplaced'],
+    });
   });
 
   it('asks again only what the viewer reads, and keeps nothing else of the second answer', async () => {
@@ -306,58 +413,71 @@ type Known = 'yes' | 'no' | 'unknown';
 
 /** One write of the decision line. */
 interface Write {
+  /** S1 is the session that wrote the rule. */
   session: string;
   /** Hours after the first of them: a tie is the same second. */
   hour: -1 | 0 | 1;
-  /** Whether it was served the rule note: an edge from its line, none, or one from no line. */
-  served: Known;
+  /**
+   * What the records hold of it. `read` returned it, with an evidence edge to the rule note
+   * from its line (`served`), with none (`not`), or with one from no line (`unknown`). Or
+   * only the log lists it (`unread`), and no edge is its own.
+   */
+  state: 'served' | 'not' | 'unknown' | 'unread';
   /** Its number in its session. */
   n: number;
 }
 
+const SOURCES = ['plain', 'cut', 'unsigned'] as const;
+const VERSIONS = ['same', 'other', 'none'] as const;
+
 interface Arrangement {
   writes: Write[];
-  /** Every write names the rule, or none does. */
-  names: boolean;
+  /** Every writing that was read names the rule line, or the whole rule note, or nothing. */
+  names: 'none' | 'line' | 'note';
   /** `links` and `read` saw one version of the plan, or two, or `links` names none. */
-  version: 'same' | 'other' | 'none';
+  version: (typeof VERSIONS)[number];
+  /**
+   * The rule note: one line that S1 wrote the day before (`plain`), with a person's
+   * shortened line that has no write beside it (`cut`), or one agent's line with no write
+   * id and nothing else (`unsigned`).
+   */
+  source: (typeof SOURCES)[number];
 }
 
-function* arrangements(): Generator<Arrangement> {
-  const others = [S2, S3].flatMap((session) =>
+function* arrangements(
+  source: Arrangement['source'],
+  version: Arrangement['version'],
+): Generator<Arrangement> {
+  const others = [S1, S2, S3].flatMap((session) =>
     ([-1, 0, 1] as const).map((hour) => ({ session, hour })),
   );
-  const served: Known[] = ['yes', 'no', 'unknown'];
+  const states = ['served', 'not', 'unknown', 'unread'] as const;
   const shapes = [
     ...others.map((second) => [second]),
-    ...others.flatMap((second) => others.map((third) => [second, third])),
+    // The second and the third are alike: each pair of them once.
+    ...others.flatMap((second, i) => others.slice(i).map((third) => [second, third])),
   ];
   for (const shape of shapes) {
     const plain = [{ session: S2, hour: 0 as const }, ...shape];
-    // One session's writes are numbered in the order they were made.
+    // One session's writes are numbered in the order they were made. S1's first is the rule.
     const numbered = plain.map((write, i) => ({
       ...write,
       n:
-        1 +
+        (write.session === S1 ? 2 : 1) +
         plain.filter(
           (o, j) =>
             o.session === write.session &&
             (o.hour < write.hour || (o.hour === write.hour && j < i)),
         ).length,
     }));
-    const evidence = numbered.reduce<Known[][]>(
-      (all) => all.flatMap((some) => served.map((one) => [...some, one])),
+    const held = numbered.reduce<Write['state'][][]>(
+      (all) => all.flatMap((some) => states.map((one) => [...some, one])),
       [[]],
     );
-    for (const each of evidence) {
-      for (const names of [true, false]) {
-        for (const version of ['same', 'other', 'none'] as const) {
-          yield {
-            writes: numbered.map((write, i) => ({ ...write, served: each[i] ?? 'no' })),
-            names,
-            version,
-          };
-        }
+    for (const each of held) {
+      for (const names of ['none', 'line', 'note'] as const) {
+        const writes = numbered.map((write, i) => ({ ...write, state: each[i] ?? 'not' }));
+        yield { writes, names, version, source };
       }
     }
   }
@@ -366,14 +486,25 @@ function* arrangements(): Generator<Arrangement> {
 const RULE = { vault: VAULT, note: BERTH.note };
 const OLD = `sha256:${'1'.repeat(64)}`;
 
-/** The records of one arrangement: the writes on lines 12, 13 and 14 of the plan. */
-function recordsOf({ writes, names, version }: Arrangement, reversed: boolean): ValueInput {
+function without<T extends object>(value: T, key: string): T {
+  return Object.fromEntries(Object.entries(value).filter(([k]) => k !== key)) as T;
+}
+
+/**
+ * The records of one arrangement: the writes on lines 12, 13 and 14 of the plan. `turned`
+ * says which of the lines, the links and the log come in the other order.
+ */
+function recordsOf(
+  { writes, names, version, source }: Arrangement,
+  turned: { lines?: boolean; links?: boolean; log?: boolean } = {},
+): ValueInput {
   const hour = (h: number) => `2026-03-04T${String(9 + h).padStart(2, '0')}:00:00Z`;
-  const lines = writes.map(({ session, n, hour: h }, i) => {
+  const made = writes.map(({ session, n, hour: h }, i) => {
     const line = written(PLAN, `${session}.${String(n)}`, hour(h), { category: 'decision' });
     const lines: [number, number] = [12 + i, 12 + i];
     return { ...line, obs: { ...line.obs, loc: { ...loc(PLAN), lines } } };
   });
+  const read = made.filter((_, i) => writes[i]?.state !== 'unread');
   // An older server may name no version at all, whatever the contract says.
   const seen = { same: { checksum: loc(PLAN).checksum }, other: { checksum: OLD }, none: {} };
   const from = (row: number | undefined) =>
@@ -381,77 +512,161 @@ function recordsOf({ writes, names, version }: Arrangement, reversed: boolean): 
       ...{ ...PLAN, ...seen[version] },
       ...(row === undefined ? {} : { lines: [row, row] }),
     }) as Link['from'];
-  const links = writes.flatMap(({ served }, i): Link[] => [
-    ...(names ? [{ ...link('relation', PLAN, BERTH, 'mentions'), from: from(12 + i) }] : []),
-    ...(served === 'no'
-      ? []
-      : [{ ...link('evidence', PLAN, RULE), from: from(served === 'yes' ? 12 + i : undefined) }]),
-  ]);
-  const source = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
-  const order = <T>(list: T[]) => (reversed ? [...list].reverse() : list);
-  return inputOf({ lines: order([source, ...lines]), links: order(links) });
+  const links = writes.flatMap(({ state }, i): Link[] => {
+    if (state === 'unread') return [];
+    const naming = names === 'line' ? BERTH : RULE;
+    return [
+      ...(names === 'none'
+        ? []
+        : [{ ...link('relation', PLAN, naming, 'mentions'), from: from(12 + i) }]),
+      ...(state === 'not'
+        ? []
+        : [
+            {
+              ...link('evidence', PLAN, RULE),
+              from: from(state === 'served' ? 12 + i : undefined),
+            },
+          ]),
+    ];
+  });
+  const rule = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+  const shortened = written(at(BERTH.note, '111111111113'), `${S3}.9`, '2026-03-03T07:00:00Z');
+  const sources = {
+    plain: [rule],
+    cut: [rule, { ...without(byPerson(shortened), 'write_id'), cut: true as const }],
+    unsigned: [without(rule.obs, 'write_id')],
+  };
+  const order = <T>(list: T[], turn = false) => (turn ? [...list].reverse() : list);
+  const input = inputOf({
+    lines: order([...sources[source], ...read], turned.lines),
+    links: order(links, turned.links),
+  });
+  if (input.writes.state !== 'read') throw new Error('the writes were not read');
+  // The log lists every write, also those `read` did not return.
+  const log = [
+    ...input.writes.records.filter((w) => w.note !== PLAN.note),
+    ...made.map((m) => m.write),
+  ];
+  return { ...input, writes: { ...input.writes, records: order(log, turned.log) } };
 }
 
 /**
- * The rule, said plainly. The line is its first writer's: each write that no other is known
- * to precede may be that one. Such a write cites the rule note when it was served the note
- * and names it, by edges that are known to leave its own line. The count needs every such
- * write to say yes, a definite no needs every one to say no.
+ * The rule, said plainly. The line is its first writer's. A write that was read may be that
+ * one unless another that was read is known to precede it. A write that only the log lists
+ * may have been undone, each by itself: it may be the first unless one that was read is
+ * known to precede it, and it confirms nothing. Such a write cites the rule when it was
+ * served the rule note and names the rule, by edges known to leave its own line, and the
+ * rule was another session's before. The count needs every such write to say yes, and a
+ * definite no needs every one to say no.
  */
-function reference({ writes, names, version }: Arrangement) {
-  const sameVersion = version === 'same';
+function reference({ writes, names, version, source }: Arrangement) {
   const precedes = (a: Write, b: Write) => (a.session === b.session ? a.n < b.n : a.hour < b.hour);
-  const firsts = writes.filter((w) => !writes.some((o) => o !== w && precedes(o, w)));
+  const read = writes.filter((w) => w.state !== 'unread');
+  const firsts = writes.filter((w) => !read.some((o) => o !== w && precedes(o, w)));
   const and = (...answers: Known[]): Known =>
     answers.includes('no') ? 'no' : answers.includes('unknown') ? 'unknown' : 'yes';
   const all = (answers: Known[]): Known =>
     answers.every((a) => a === 'yes') ? 'yes' : answers.every((a) => a === 'no') ? 'no' : 'unknown';
-  // An edge in another version, in none that is named, or from no line, may be any writing's.
-  const loose = writes.some((w) => (sameVersion ? w.served === 'unknown' : w.served !== 'no'));
+  const wasRead = (w: Write): Known => (w.state === 'unread' ? 'unknown' : 'yes');
+  // In one version the lines say which writing an edge leaves. An edge in another version,
+  // in none that is named, or from no line may be any writing's, and so may any edge be an
+  // unread writing's.
+  const placed = version === 'same';
+  const evidence = read.filter((w) => w.state !== 'not');
+  const loose = evidence.some((w) => !placed || w.state === 'unknown');
   const served = (w: Write): Known =>
-    sameVersion && w.served === 'yes' ? 'yes' : loose ? 'unknown' : 'no';
-  const named: Known = !names ? 'no' : sameVersion ? 'yes' : 'unknown';
-  const cited = all(firsts.map((w) => and(served(w), named)));
+    w.state === 'unread'
+      ? evidence.length > 0
+        ? 'unknown'
+        : 'no'
+      : placed && w.state === 'served'
+        ? 'yes'
+        : loose
+          ? 'unknown'
+          : 'no';
+  const named = (w: Write): Known =>
+    names === 'none' || read.length === 0
+      ? 'no'
+      : placed && w.state !== 'unread'
+        ? 'yes'
+        : 'unknown';
+  // Whose the rule is. An agent's line with no write id is nobody's on record. S1's own
+  // rule is no memory of another session to S1. And a shortened line in the note may be a
+  // write of any session, which matters to one that names the whole note.
+  const foreign = (w: Write): Known =>
+    source === 'unsigned'
+      ? 'unknown'
+      : w.session === S1
+        ? 'no'
+        : source === 'cut' && names === 'note'
+          ? 'unknown'
+          : 'yes';
+  const cited = all(firsts.map((w) => and(served(w), named(w), foreign(w), wasRead(w))));
   if (cited === 'yes') return { reuse: 'complete 1 of 1', citations: 1, decisions: 1 };
   const none = { citations: 0, decisions: 0 };
   if (cited === 'unknown') return { reuse: 'partial 0 of 0', ...none };
-  // Not cited. Served to every such write: a miss. Served to none: nothing, unless a
-  // write names what no record shows it was served.
-  const shown = all(firsts.map(served));
-  if (shown === 'yes') return { reuse: 'complete 0 of 1', ...none };
-  return {
-    reuse: shown === 'no' && named === 'no' ? 'complete 0 of 0' : 'partial 0 of 0',
-    ...none,
-  };
+  // Not cited. A write passed the note over when it was served the note and another
+  // session had written to the note before.
+  const before = (w: Write): Known =>
+    source === 'unsigned'
+      ? 'unknown'
+      : w.session !== S1
+        ? 'yes'
+        : source === 'cut'
+          ? 'unknown'
+          : 'no';
+  const passed = all(firsts.map((w) => and(served(w), before(w))));
+  if (passed === 'yes') return { reuse: 'complete 0 of 1', ...none };
+  // Served to none of them: nothing, unless one may name what no record shows it was served.
+  const open = firsts.every((w) => served(w) === 'no')
+    ? all(firsts.map((w) => and(named(w), foreign(w), wasRead(w))))
+    : passed;
+  return { reuse: open === 'no' ? 'complete 0 of 0' : 'partial 0 of 0', ...none };
 }
 
 describe('every arrangement of two or three writes of one line', () => {
-  it('agrees with the plain rule, in both input orders, and never confirms more', () => {
-    const wrong: unknown[] = [];
-    let cases = 0;
-    let confirmed = 0;
-    for (const arrangement of arrangements()) {
-      cases++;
-      const want = reference(arrangement);
-      const [forward, backward] = BOTH_ORDERS.map((reversed) =>
-        measureValue(recordsOf(arrangement, reversed)).values.find((v) => v.id === 'reused'),
-      );
-      const { reuse, citations, decisions } = measured(recordsOf(arrangement, false));
-      const got = { reuse, citations, decisions };
-      confirmed += got.citations;
-      if (
-        JSON.stringify(got) !== JSON.stringify(want) ||
-        JSON.stringify(forward) !== JSON.stringify(backward) ||
-        got.citations > want.citations ||
-        got.decisions > want.decisions
-      ) {
-        wrong.push({ arrangement, want, got });
+  const cases = SOURCES.flatMap((source) => VERSIONS.map((version) => [source, version] as const));
+  // A second or third write by one of three sessions, an hour before the first, in its
+  // second or an hour after. Each write served, not served, served by an edge from no line,
+  // or not read. All naming the rule line, the rule note or nothing.
+  const EACH = (9 * 16 + 45 * 64) * 3;
+  const ORDERS = [
+    { lines: true, links: true, log: true },
+    { lines: true },
+    { links: true },
+    { log: true },
+  ];
+  let confirmed = 0;
+
+  it.each(cases)(
+    'agrees with the plain rule, in any input order (rule note: %s, version of `links`: %s)',
+    (source, version) => {
+      const wrong: unknown[] = [];
+      let count = 0;
+      for (const arrangement of arrangements(source, version)) {
+        count++;
+        const want = reference(arrangement);
+        // In another order: all three lists, or the lines, the links or the log alone.
+        const turned = ORDERS[count % ORDERS.length];
+        const forward = reusedOf(recordsOf(arrangement));
+        const backward = reusedOf(recordsOf(arrangement, turned));
+        const { reuse, citations, decisions } = summaryOf(forward);
+        const got = { reuse, citations, decisions };
+        confirmed += got.citations;
+        if (
+          JSON.stringify(got) !== JSON.stringify(want) ||
+          JSON.stringify(forward) !== JSON.stringify(backward)
+        ) {
+          wrong.push({ arrangement, want, got });
+        }
       }
-    }
-    expect(wrong.slice(0, 3)).toEqual([]);
-    // 6 shapes of two writes and 36 of three, each served or not or unknown, named or
-    // not, in one version or two or none.
-    expect(cases).toBe(6 * 9 * 6 + 36 * 27 * 6);
+      expect(wrong.slice(0, 3)).toEqual([]);
+      expect(count).toBe(EACH);
+    },
+    60_000,
+  );
+
+  it('confirms some of them', () => {
     expect(confirmed).toBeGreaterThan(100);
   });
 });

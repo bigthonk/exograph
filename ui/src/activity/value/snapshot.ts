@@ -86,7 +86,8 @@ async function citations(
   let calls = MAX_LINES + MAX_NOTES;
   // A missing page might contain the citation. Never score its evidence as a miss.
   const pages = new Map<string, { edges: Link[]; versions: Set<string> }>();
-  const askLinks = async (key: string, place: Required<PlaceRef>): Promise<Gap | undefined> => {
+  // Each call says itself what it left out, the first time and when it is asked again.
+  const askLinks = async (key: string, place: Required<PlaceRef>): Promise<void> => {
     signal.throwIfAborted();
     calls--;
     const page = await api
@@ -97,7 +98,8 @@ async function citations(
       )
       .catch(() => null);
     if (!page || page.more || page.cut || page.edges?.some((e) => e.cut)) {
-      return !page ? 'failed' : page.more ? 'more' : 'cut';
+      linkGaps.add(!page ? 'failed' : page.more ? 'more' : 'cut');
+      return;
     }
     const found = { edges: [] as Link[], versions: new Set<string>() };
     for (const edge of page.edges ?? []) {
@@ -113,22 +115,18 @@ async function citations(
       found.edges.push(edge);
     }
     pages.set(key, found);
-    return undefined;
   };
-  for (const [key, { place }] of selected) {
-    const gap = await askLinks(key, place);
-    if (gap) linkGaps.add(gap);
-  }
+  for (const [key, { place }] of selected) await askLinks(key, place);
   if (selected.size && !pages.size) return { writes: SKIPPED, lines: SKIPPED, links: FAILED };
 
   const read = new Map<string, ObsLine[]>();
   const asked = new Set<string>();
-  const askRead = async (key: string, place: NoteRef): Promise<Gap | undefined> => {
+  const askRead = async (key: string, { vault, note }: NoteRef): Promise<void> => {
     signal.throwIfAborted();
     calls--;
     asked.add(key);
     const result = await api
-      .call('read', { ...place, verbosity: 'detailed' }, { signal })
+      .call('read', { vault, note, verbosity: 'detailed' }, { signal })
       .catch(() => null);
     if (
       !result ||
@@ -137,19 +135,16 @@ async function citations(
       result.truncated ||
       result.cut
     ) {
-      return result ? 'cut' : 'failed';
+      lineGaps.add(result ? 'cut' : 'failed');
+      return;
     }
     // Every observation is kept: the history of a source is in the lines beside it.
     read.set(
       key,
       (result.lines ?? []).filter((line) => noteKey(line.loc) === key),
     );
-    return undefined;
   };
-  for (const [key, place] of notes) {
-    const gap = await askRead(key, place);
-    if (gap) lineGaps.add(gap);
-  }
+  for (const [key, place] of notes) await askRead(key, place);
 
   // `links` and `read` can have seen two versions of a note, when it was written to between
   // the two calls. An edge then says nothing of which writing of a repeated line it leaves
@@ -168,10 +163,12 @@ async function citations(
   for (let again = 0; again < MAX_AGAIN && calls > 0 && stale().length > 0; again++) {
     for (const { key, place } of stale()) if (calls > 0) await askLinks(key, place);
     // The page may now be ahead of the read, or name a note that was not read yet.
-    const late = new Map(stale().map(({ place }) => [noteKey(place), place as NoteRef]));
+    const late = new Map<string, NoteRef>(stale().map(({ place }) => [noteKey(place), place]));
     for (const [key, place] of notes) if (!asked.has(key)) late.set(key, place);
     for (const [key, place] of late) if (calls > 0) await askRead(key, place);
   }
+  // A note the second answer named, with no call left to read it.
+  if ([...notes.keys()].some((key) => !asked.has(key))) lineGaps.add('more');
 
   const visible = new Set(read.keys());
   const lines = [...read.values()].flat();

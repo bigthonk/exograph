@@ -226,7 +226,10 @@ export interface NoteEntry extends WriteView {
   read: boolean;
   /** The server shortened it: it can rule a use out, and confirms none. */
   cut: boolean;
-  /** A person's line that no write made has no session to compare. */
+  /**
+   * A person's line that no write made has no session to compare. A shortened line is not
+   * taken for one: its write may be what the server left out.
+   */
   byHand: boolean;
   /** The observation, when it has a `line_id`. */
   line?: Line;
@@ -316,7 +319,7 @@ export function linesOf(input: ValueInput): Lines {
         when,
         read: true,
         cut: isCut(obs),
-        byHand: session === undefined && obs.author.kind === 'human',
+        byHand: session === undefined && !isCut(obs) && obs.author.kind === 'human',
       };
       push(entries, noteKey({ vault, note }), entry);
       if (line_id === undefined) continue;

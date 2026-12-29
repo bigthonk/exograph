@@ -17,6 +17,7 @@ import {
   UNTIL,
   VAULT,
   at,
+  byPerson,
   emptyInput,
   inputOf,
   link,
@@ -1076,7 +1077,8 @@ describe('downstream decision breakdown', () => {
     }
 
     // One session wrote the unread line twice in one second, and the cited note between
-    // the two. Its numbers say which write was first: the note was not yet its own.
+    // the two. Neither write was read, so either may be the one that stands: by the first
+    // the note was not yet its own, by the second it was. No write is named.
     const earlierRule = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
     const berthTwo = at(BERTH.note, '111111111112');
     const first = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
@@ -1095,7 +1097,7 @@ describe('downstream decision breakdown', () => {
     ]) {
       const unresolved = breakdownOf(withLog(wholeNote, log)).unresolved;
       expect(unresolved.map((g) => [g.place, g.write_id, g.unresolvedReasons])).toEqual([
-        [PLAN, `${S2}.1`, ['missing-line']],
+        [PLAN, undefined, ['missing-line']],
       ]);
     }
   });
@@ -1559,5 +1561,102 @@ describe('downstream decision breakdown', () => {
     expect(none.state).toBe('complete');
     expect(none.state === 'complete' && [none.count, none.of]).toEqual([0, 0]);
     expect(none.state === 'complete' && none.breakdown?.citations).toBe(0);
+  });
+
+  it('gives the same reason for an open note whatever order its records came in', () => {
+    // The decision names two lines of the rule note: one written in the same second, and
+    // one that was not read. Two reasons hold, and one is given.
+    const tied = written(BERTH, `${S1}.1`, '2026-03-04T09:00:00Z', { category: 'rule' });
+    const unread = at(BERTH.note, '111111111119');
+    const decision = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const served = link('evidence', PLAN, { vault: VAULT, note: BERTH.note });
+    const names = [
+      link('relation', PLAN, BERTH, 'mentions'),
+      link('relation', PLAN, unread, 'mentions'),
+    ];
+    for (const links of [names, [...names].reverse()]) {
+      const value = reusedOf(inputOf({ lines: [tied, decision], links: [served, ...links] }));
+      expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+        'line-missing',
+      ]);
+    }
+
+    // Two lines leave the same note open, each for its own reason.
+    const quay = at('plans/quay.md', '888888888888');
+    const second = written(quay, `${S3}.1`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    const links = [
+      served,
+      link('relation', PLAN, BERTH, 'mentions'),
+      link('evidence', quay, { vault: VAULT, note: BERTH.note }),
+      link('relation', quay, unread, 'mentions'),
+    ];
+    for (const lines of [
+      [tied, decision, second],
+      [second, decision, tied],
+    ]) {
+      const value = reusedOf(inputOf({ lines, links }));
+      expect(value.state === 'partial' && value.undecided.map((i) => [i.key, i.miss])).toEqual([
+        [`${VAULT}\u0000${BERTH.note}`, 'line-missing'],
+      ]);
+    }
+  });
+
+  it('leaves a served note open when a line has no session to compare', () => {
+    const rule = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const decision = written(PLAN, `${S2}.1`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const served = [link('evidence', PLAN, { vault: VAULT, note: BERTH.note })];
+    const unsigned = (line: ReturnType<typeof written>): ObsLine => {
+      const obs = { ...line.obs };
+      delete obs.write_id;
+      return obs;
+    };
+    // Served the note and naming nothing in it: a miss when another session wrote the note
+    // before. An agent's line with no write id may be any session's, on either side.
+    for (const lines of [
+      [unsigned(rule), decision],
+      [rule, unsigned(decision)],
+    ]) {
+      const value = reusedOf(inputOf({ lines, links: served }));
+      expect(value.state).toBe('partial');
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
+        'session-unknown',
+      ]);
+    }
+    // With both on record it is a miss.
+    const known = reusedOf(inputOf({ lines: [rule, decision], links: served }));
+    expect(known.state === 'complete' && [known.count, known.of]).toEqual([0, 1]);
+  });
+
+  it('does not take a shortened line of a person for one written by hand', () => {
+    const rule = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const beside = byPerson(
+      written(at(BERTH.note, '111111111113'), `${S3}.9`, '2026-03-03T07:00:00Z'),
+    );
+    delete beside.write_id;
+    const decision = written(PLAN, `${S2}.2`, '2026-03-04T09:00:00Z', { category: 'decision' });
+    const links = [
+      link('evidence', PLAN, { vault: VAULT, note: BERTH.note }),
+      link('relation', PLAN, { vault: VAULT, note: BERTH.note }, 'mentions'),
+    ];
+    // The decision names the whole note. A person's line with no write is no session's, and
+    // the citation of the other session's rule counts.
+    const whole = reusedOf(inputOf({ lines: [rule, beside, decision], links }));
+    expect(whole.state === 'complete' && [whole.count, whole.of]).toEqual([1, 1]);
+    // Shortened by the server, the same line may be an earlier write of this session, and
+    // then the note was its own.
+    for (const lines of [
+      [rule, { ...beside, cut: true as const }, decision],
+      [decision, { ...beside, cut: true as const }, rule],
+    ]) {
+      const value = reusedOf(inputOf({ lines, links }));
+      expect(value.state).toBe('partial');
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(breakdownOf(inputOf({ lines, links }))).toMatchObject({
+        citations: 0,
+        decisions: [],
+        unresolved: [{ place: PLAN, unresolvedReasons: ['session-unknown'] }],
+      });
+    }
   });
 });
