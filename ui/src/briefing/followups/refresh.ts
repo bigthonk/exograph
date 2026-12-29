@@ -128,7 +128,7 @@ interface Reading {
   known: Map<string, ObsLine>;
   /** The paths of the notes a pointer's target can mean, by title or path in lower case. */
   named: Map<string, Set<string>>;
-  /** The notes with a line that the reading cannot tell the id of. */
+  /** The notes that may hold a line whose id the reading cannot tell, or does not have. */
   opaque: Set<string>;
   asOf: string;
   recorded: string;
@@ -146,8 +146,11 @@ function observes(raw: string, asOf: string, recorded: string): boolean {
     const days = text === undefined ? undefined : daysOf(text);
     return days !== undefined && days.first > day;
   };
-  // By what the line says of itself, it was written down or starts later.
-  return !after(stamp?.date, recorded) && !after(date, recorded) && !after(effective?.from, asOf);
+  // By what the line says of itself, it was written down or starts later. Without an
+  // `@effective` it starts on its trailing date, as the server reads it.
+  return (
+    !after(stamp?.date, recorded) && !after(date, recorded) && !after(effective?.from ?? date, asOf)
+  );
 }
 
 /**
@@ -180,6 +183,13 @@ function unseenOf(project: RefreshInput['project'], asOf: string, recorded: stri
       partial = true;
       opaque.add(note.path);
     }
+  }
+  // A note that was not read to its end, or that the server shortened, may hold any line
+  // in the part that did not come. A shortened answer that names no note may be any of them.
+  for (const gap of project.gaps) {
+    if (gap.kind !== 'note' && (gap.kind !== 'cut' || gap.what !== 'note')) continue;
+    if (gap.note !== undefined) opaque.add(gap.note);
+    else for (const note of project.notes) opaque.add(note.path);
   }
   return { partial, opaque };
 }
@@ -225,7 +235,8 @@ function endorsements(reading: Reading, target: Entry, kept: readonly Reference[
     const notes = [...(named.get(p.target.toLowerCase()) ?? [])];
     if (!notes.includes(target.ref.note)) return 'no';
     // A title that two notes share names neither when the other holds a line with this
-    // id, read with its text or not, or has a line whose id cannot be told.
+    // id, read with its text or not, has a line whose id cannot be told, or was not read
+    // to its end.
     const rival = notes.some(
       (path) =>
         path !== target.ref.note &&

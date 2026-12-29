@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 
 import type { ApiClient } from '../../api/client';
-import type { ObsLine, ReadResult } from '../../api/generated';
+import type { Graph, ObsLine, ReadArgs, ReadResult } from '../../api/generated';
 import { loadProject, type Loaded } from '../load';
 import {
   buildFollowups,
@@ -14,7 +14,7 @@ import {
   type Kept,
   type RefreshInput,
 } from './index';
-import { ON, RECORDED, TURNSTILE, turnstileClient } from './testing';
+import { EDITED, ON, RECORDED, TURNSTILE, turnstileClient } from './testing';
 
 const { vault, note, lines } = TURNSTILE;
 const ref = (line: string) => ({ vault, note, line });
@@ -776,6 +776,57 @@ it('takes no line the loader left out for proof either, by the text of the note'
   }
 });
 
+it('starts a line it has as text only on its trailing date, as the server does', async () => {
+  // The day the report was made, from what was written down by 9 March: the endorsement
+  // starts a day later, and the proposal of 9 March has no `@effective`, only its date.
+  const day = '2026-01-10';
+  const on = (input: RefreshInput, asOf: string) => {
+    const [first] = refreshFollowups({ ...input, asOf });
+    return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+  };
+  const status = (input: RefreshInput) => on(input, day);
+  const read = await reading(EDITED);
+  expect(read.at(lines.proposal).valid).toEqual({ from: '2026-03-09' });
+  expect(status(read.input())).toBe('unresolved/no-approval');
+  // The server gives no observation for the proposal, and the text of the note has it.
+  const bare = await reading(EDITED, (answer) => {
+    answer.lines = (answer.lines ?? []).filter((one) => one.loc.line_id !== lines.proposal);
+  });
+  expect(bare.project.gaps).toEqual([]);
+  expect(bare.entrance.lines.map((one) => one.loc.line_id)).not.toContain(lines.proposal);
+  expect([...bare.entrance.text.values()].filter((raw) => raw.includes('[proposal]'))).toEqual([
+    '- [proposal] Fit a second turnstile beside [[Entrance#^032fa04e8ba0]] #inferred (by:scout 2026-03-09) (2026-03-09)',
+  ]);
+  expect(status(bare.input())).toBe('unresolved/no-approval');
+  // On its date the line has started, and it may be an endorsement that was not read.
+  const open = [{ ...KEPT, approvals: [] }];
+  read.drop(lines.approval);
+  bare.drop(lines.approval);
+  expect(on(read.input(open), '2026-03-09')).toBe('unresolved/no-approval');
+  expect(on(bare.input(open), '2026-03-09')).toBe('inaccessible/incomplete');
+  expect(on(bare.input(open), '2026-03-08')).toBe('unresolved/no-approval');
+  // The trailing date is the start only of a line without `@effective`.
+  for (const [raw, expected] of [
+    ['- [endorsed] Open #stated (by:nora 2026-01-10) (2026-01-10)', 'inaccessible/incomplete'],
+    ['- [endorsed] Open #stated (by:nora 2026-01-10) (2026-01-11)', 'unresolved/no-approval'],
+    ['- [endorsed] Open #stated (by:nora 2026-01-10) (2026-02)', 'unresolved/no-approval'],
+    ['- [endorsed] Open #stated (by:nora 2026-01-10) (2026-01)', 'inaccessible/incomplete'],
+    [
+      '- [endorsed] @effective:2026-01-10 Open #stated (by:nora 2026-01-10) (2026-01-11)',
+      'inaccessible/incomplete',
+    ],
+    [
+      '- [endorsed] @effective:2026-01-11 Open #stated (by:nora 2026-01-10) (2026-01-10)',
+      'unresolved/no-approval',
+    ],
+    ['- [endorsed] Open #stated (by:nora 2026-01-10)', 'inaccessible/incomplete'],
+  ] as const) {
+    const some = await reading(EDITED);
+    some.entrance.text.set(90, raw);
+    expect([raw, status(some.input())]).toEqual([raw, expected]);
+  }
+});
+
 it('rules out a line that was written down later by its id and stamp, without its text', async () => {
   // The correction is on file without its text. By its stamp it was written on 10 March.
   const { at, entrance, input } = await reading(CONFIRMED);
@@ -863,6 +914,132 @@ it('keeps a pointer in doubt while another note of the title may hold the line',
       return all.filter((one) => one.loc.line_id === lines.question);
     }),
   ).toBe('answered/endorsed');
+});
+
+it('keeps a pointer in doubt while a note of the title was not read to its end', async () => {
+  const copy = 'projects/entrance-copy.md';
+  const gate = 'projects/gate.md';
+  // The first reading from a server with more notes, each with the lines of `Entrance`
+  // under a title of its own. `served` changes an answer to `read` before the loader has it.
+  const among = async (
+    more: Record<string, string>,
+    served: (read: ReadResult, path: string) => void,
+  ) => {
+    const captured = turnstileClient(BEFORE);
+    const get: ApiClient['get'] = async (route, query, options) => {
+      const page = structuredClone(await captured.get(route, query, options));
+      if (route !== 'graph') return page;
+      const [listing] = (page as Graph).vaults;
+      const [folder] = listing?.folders ?? [];
+      const [listed] = folder?.notes ?? [];
+      if (!listing || !folder || !listed) throw new Error('Missing note');
+      for (const [path, title] of Object.entries(more)) {
+        folder.notes.push({ ...listed, path, title });
+        listing.notes += 1;
+      }
+      return page;
+    };
+    const call: ApiClient['call'] = async (tool, args, options) => {
+      const path = tool === 'read' ? ((args as ReadArgs).note ?? '') : '';
+      const asked = path in more ? ({ ...args, note } as typeof args) : args;
+      const answer = structuredClone(await captured.call(tool, asked, options));
+      if (tool !== 'read') return answer;
+      const read = answer as ReadResult;
+      read.loc.note = path;
+      for (const line of read.lines ?? []) line.loc.note = path;
+      served(read, path);
+      return answer;
+    };
+    const project = await loadProject({ ...captured, get, call }, { vault, folder: null });
+    expect(project.notes.map((one) => [one.path, one.title])).toEqual(
+      [...Object.entries(more), [note, 'Entrance']].sort(([a = ''], [b = '']) => (a < b ? -1 : 1)),
+    );
+    const status = (gaps = project.gaps) => {
+      const [first] = refreshFollowups({
+        project: { ...project, gaps },
+        asOf: ON,
+        recorded: BEFORE,
+        kept: [KEPT],
+      });
+      return `${first?.status ?? ''}/${first?.reason ?? ''}`;
+    };
+    return { project, status };
+  };
+  // The answer ends after the question in line 12: the report and its endorsement do not come.
+  const upTo = (read: ReadResult, last: number) => {
+    read.text = `${read.text.split('\n').slice(0, last).join('\n')}\n`;
+    read.lines = (read.lines ?? []).filter((one) => (one.loc.lines?.[1] ?? 0) <= last);
+  };
+  const stopped = (read: ReadResult) => {
+    upTo(read, 12);
+    read.truncated = true;
+  };
+  const shortened = (read: ReadResult) => {
+    upTo(read, 12);
+    read.cut = true;
+  };
+  const failed = () => {
+    throw new Error('no answer');
+  };
+  const twice = { [copy]: 'Entrance' };
+  const only =
+    (path: string, change: (read: ReadResult) => void) => (read: ReadResult, at: string) => {
+      if (at === path) change(read);
+    };
+
+  // Read whole, the second `Entrance` has the report too: the pointer may mean either.
+  const whole = await among(twice, () => undefined);
+  expect(whole.project.gaps).toEqual([]);
+  expect(whole.status()).toBe('inaccessible/approval');
+  // It is whole and ends after the question: the title alone puts nothing in doubt.
+  const short = await among(
+    twice,
+    only(copy, (read) => upTo(read, 12)),
+  );
+  expect(short.project.gaps).toEqual([]);
+  expect(short.status()).toBe('answered/endorsed');
+
+  // It was not read to its end, and the report may be in the part that did not come.
+  const partly = await among(twice, only(copy, stopped));
+  expect(partly.project.gaps).toEqual([{ kind: 'note', note: copy, title: 'Entrance' }]);
+  expect(partly.status()).toBe('inaccessible/approval');
+  // The server shortened its answer to the size limit.
+  const cut = await among(twice, only(copy, shortened));
+  expect(cut.project.gaps).toEqual([{ kind: 'cut', what: 'note', note: copy }]);
+  expect(cut.status()).toBe('inaccessible/approval');
+  // It could not be read at all.
+  const unread = await among(twice, only(copy, failed));
+  expect(unread.project.gaps).toMatchObject([{ kind: 'note', note: copy, title: 'Entrance' }]);
+  expect(unread.project.gaps).toHaveLength(1);
+  expect(unread.status()).toBe('inaccessible/approval');
+
+  // A gap of a note with another title is no doubt about which `Entrance` is meant, and
+  // neither is a gap of the note that has the report.
+  for (const change of [stopped, shortened, failed]) {
+    const other = await among({ ...twice, [gate]: 'Gate' }, (read, at) => {
+      if (at === gate) change(read);
+      if (at === copy) upTo(read, 12);
+    });
+    expect(other.project.gaps).toMatchObject([{ note: gate }]);
+    expect(other.project.gaps).toHaveLength(1);
+    expect(other.status()).toBe('answered/endorsed');
+  }
+  for (const flag of ['truncated', 'cut'] as const) {
+    const own = await among(twice, (read, at) => {
+      if (at === copy) upTo(read, 12);
+      else read[flag] = true;
+    });
+    expect(own.project.gaps).toMatchObject([{ note }]);
+    expect(own.project.gaps).toHaveLength(1);
+    expect(own.status()).toBe('answered/endorsed');
+  }
+  // A shortened answer that names no note may be of any note. One of a queue is of none.
+  expect(short.status([{ kind: 'cut', what: 'note' }])).toBe('inaccessible/approval');
+  expect(short.status([{ kind: 'cut', what: 'drift' }])).toBe('answered/endorsed');
+  // With one note of the title there is no other to mean.
+  const single = await among({ [gate]: 'Gate' }, only(gate, shortened));
+  expect(single.status()).toBe('answered/endorsed');
+  expect(single.status([{ kind: 'cut', what: 'note' }])).toBe('answered/endorsed');
 });
 
 it('tells an approval that was taken back from one that never was', async () => {

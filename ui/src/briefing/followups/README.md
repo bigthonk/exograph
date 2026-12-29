@@ -152,7 +152,8 @@ by its own date.
 - `approval`: an endorsement that a record names, or a line that may be one, cannot be read
   or placed: it is not in the reading, came without its text, or has a stamp of a month
   that is not over. Or its pointer is in doubt: the server did not resolve it, or another
-  note of the same title holds a line with that id or has a line whose id cannot be told.
+  note of the same title holds a line with that id, has a line whose id cannot be told, or
+  was not read to its end (the reading has a note gap or a shortened answer for it).
   A line that is surely none on the day does not count here: one written down or starting
   later, one by an agent, one that is not stated.
 - `incomplete`: no approval was found, and not every line of the vault was read whole.
