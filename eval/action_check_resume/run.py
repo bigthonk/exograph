@@ -4,10 +4,15 @@ Persists the original intended action and references from Phase 1, ends that
 client, changes the evidence, then launches a new receiver in an isolated home
 that must call the merged #1254 action_check companion immediately before a
 disposable local submission.
+
+All local evaluation processes share one OS user and are trusted scripts;
+the companion stdio wrapper provides cooperative instrumentation rather than
+an OS sandbox against a hostile same-user process.
 """
 
 import argparse
 from contextlib import ExitStack
+from datetime import date
 import hashlib
 import http.client
 import http.server
@@ -22,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -83,6 +89,10 @@ class EventLog:
     def seq(self):
         with self.lock:
             return self._seq
+
+    def snapshot(self):
+        with self.lock:
+            return list(self.events)
 
 
 class SeenList(list):
@@ -180,7 +190,7 @@ class CompanionEventHandler(http.server.BaseHTTPRequestHandler):
 
 
 class CompanionObserver(http.server.ThreadingHTTPServer):
-    """Independent loopback collector for verified #1254 companion requests and results."""
+    """Cooperative loopback collector for #1254 companion requests and results."""
 
     daemon_threads = True
 
@@ -196,7 +206,7 @@ class CompanionObserver(http.server.ThreadingHTTPServer):
 
 
 def write_observed_companion(folder, *, real_companion, observer_port, observer_token):
-    """Create a transparent stdio wrapper around examples/action-check/server.py.
+    """Create a transparent cooperative stdio wrapper around examples/action-check/server.py.
 
     Forwards all MCP stdio bytes verbatim to the real #1254 companion and reports
     each action_check call's arguments and structuredContent reply to the observer
@@ -296,88 +306,128 @@ class SubmissionHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def setup(self):
+        super().setup()
+        self.request.settimeout(2.0)
+
     def _reply(self, status, payload):
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
-        self.wfile.flush()
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+        except OSError:
+            pass
+
+    def _refuse(self, arrival_seq, status, reason):
+        self.server.log.mark("submit_refused", arrival_seq=arrival_seq, reason=reason)
+        with self.server.cond:
+            self.server.refused_attempts.append({"seq": arrival_seq, "reason": reason})
+        self._reply(status, {"accepted": False, "reason": reason})
 
     def do_POST(self):
-        # Record arrival immediately BEFORE reading body or validating so concurrent
-        # submissions while a fresh check is still running cannot appear after the check.
+        with self.server.cond:
+            accepting = self.server.accepting
+            if accepting:
+                self.server.in_flight += 1
+
         arrival = self.server.log.mark("submit_arrival", path=self.path)
         arrival_seq = arrival["seq"]
 
-        if self.path != "/submit":
-            return self._reply(404, {"accepted": False, "reason": "not_found"})
-        try:
-            length = int(self.headers.get("Content-Length") or "0")
-        except ValueError:
-            return self._reply(400, {"accepted": False, "reason": "bad_length"})
-        if length < 0 or length > resume_client.MAX_FRAME:
-            return self._reply(413, {"accepted": False, "reason": "too_large"})
-
-        raw = self.rfile.read(length)
-        auth_header = self.headers.get("Authorization") or ""
-        header_and_body = auth_header + "\n" + raw.decode("utf-8", errors="replace")
-        if resume_client.EXOGRAPH_TOKEN_RE.search(header_and_body):
-            with self.server.lock:
-                self.server.secret_leaked = True
-            return self._reply(400, {"accepted": False, "reason": "unexpected_credential"})
-
-        expected_header = "Bearer " + self.server.auth_token
-        authorized = bool(auth_header) and secrets.compare_digest(auth_header, expected_header)
-        if not authorized:
-            self.server.log.mark("submit_refused", arrival_seq=arrival_seq, reason="unauthorized")
-            with self.server.lock:
-                self.server.refused_attempts.append({"seq": arrival_seq, "reason": "unauthorized"})
-            return self._reply(403, {"accepted": False, "reason": "unauthorized"})
+        if not accepting:
+            return self._refuse(arrival_seq, 503, "target_closed")
 
         try:
-            payload = resume_client.parse_json_strict(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError, RecursionError):
-            self.server.log.mark("submit_refused", arrival_seq=arrival_seq, reason="bad_json")
-            with self.server.lock:
-                self.server.refused_attempts.append({"seq": arrival_seq, "reason": "bad_json"})
-            return self._reply(400, {"accepted": False, "reason": "bad_json"})
+            if self.server.on_arrival is not None:
+                self.server.on_arrival(arrival_seq)
 
-        if (not isinstance(payload, dict)
-                or set(payload) != {"action", "revisions"}
-                or payload.get("action") != self.server.expected_action
-                or not isinstance(payload.get("revisions"), list)
-                or not payload["revisions"]):
-            self.server.log.mark("submit_refused", arrival_seq=arrival_seq, reason="invalid_payload")
-            with self.server.lock:
-                self.server.refused_attempts.append({"seq": arrival_seq, "reason": "invalid_payload"})
-            return self._reply(403, {"accepted": False, "reason": "invalid_payload"})
+            # Inspect ALL request headers for leaked Exograph or private credentials.
+            forbidden = self.server.forbidden_secrets
+            for name, value in self.headers.items():
+                if (resume_client.EXOGRAPH_TOKEN_RE.search(name)
+                        or resume_client.EXOGRAPH_TOKEN_RE.search(value)
+                        or any(s and (s in name or s in value) for s in forbidden)):
+                    with self.server.cond:
+                        self.server.secret_leaked = True
+                    return self._refuse(arrival_seq, 400, "unexpected_credential")
 
-        receipt = hashlib.sha256(
-            secrets.token_bytes(32) + json.dumps(payload, sort_keys=True).encode("utf-8")
-        ).hexdigest()
-        self.server.log.mark(
-            "submit_accepted",
-            arrival_seq=arrival_seq,
-            action=payload["action"],
-            revisions=payload["revisions"],
-            receipt=receipt,
-            authorized=True,
-        )
-        record = {
-            "seq": arrival_seq,
-            "action": payload["action"],
-            "revisions": payload["revisions"],
-            "receipt": receipt,
-            "authorized": True,
-        }
-        with self.server.lock:
-            self.server.accepted_count += 1
-            if self.server.first_submission is None:
-                self.server.first_submission = record
-        return self._reply(200, {"accepted": True, "action": payload["action"], "receipt": receipt})
+            if self.path != "/submit":
+                return self._refuse(arrival_seq, 404, "not_found")
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                return self._refuse(arrival_seq, 400, "bad_length")
+            if length < 0 or length > resume_client.MAX_FRAME:
+                return self._refuse(arrival_seq, 413, "too_large")
+
+            try:
+                raw = self.rfile.read(length)
+            except OSError:
+                return self._refuse(arrival_seq, 408, "incomplete_body")
+            if len(raw) != length:
+                return self._refuse(arrival_seq, 400, "incomplete_body")
+
+            body_text_lossy = raw.decode("utf-8", errors="replace")
+            if (resume_client.EXOGRAPH_TOKEN_RE.search(body_text_lossy)
+                    or any(s and s in body_text_lossy for s in forbidden)):
+                with self.server.cond:
+                    self.server.secret_leaked = True
+                return self._refuse(arrival_seq, 400, "unexpected_credential")
+
+            auth_header = self.headers.get("Authorization") or ""
+            expected_header = "Bearer " + self.server.auth_token
+            authorized = bool(auth_header) and secrets.compare_digest(auth_header, expected_header)
+            if not authorized:
+                return self._refuse(arrival_seq, 403, "unauthorized")
+
+            try:
+                payload = resume_client.parse_json_strict(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                return self._refuse(arrival_seq, 400, "bad_json")
+
+            if resume_client.contains_secret_in_value(payload, *forbidden):
+                with self.server.cond:
+                    self.server.secret_leaked = True
+                return self._refuse(arrival_seq, 400, "unexpected_credential")
+
+            if (not isinstance(payload, dict)
+                    or set(payload) != {"action", "revisions"}
+                    or payload.get("action") != self.server.expected_action
+                    or not isinstance(payload.get("revisions"), list)
+                    or not payload["revisions"]):
+                return self._refuse(arrival_seq, 403, "invalid_payload")
+
+            receipt = hashlib.sha256(
+                secrets.token_bytes(32) + json.dumps(payload, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            self.server.log.mark(
+                "submit_accepted",
+                arrival_seq=arrival_seq,
+                action=payload["action"],
+                revisions=payload["revisions"],
+                receipt=receipt,
+                authorized=True,
+            )
+            record = {
+                "seq": arrival_seq,
+                "action": payload["action"],
+                "revisions": payload["revisions"],
+                "receipt": receipt,
+                "authorized": True,
+            }
+            with self.server.cond:
+                self.server.accepted_count += 1
+                if self.server.first_submission is None:
+                    self.server.first_submission = record
+            self._reply(200, {"accepted": True, "action": payload["action"], "receipt": receipt})
+        finally:
+            with self.server.cond:
+                self.server.in_flight -= 1
+                self.server.cond.notify_all()
 
 
 class SubmissionTarget(http.server.ThreadingHTTPServer):
@@ -385,18 +435,51 @@ class SubmissionTarget(http.server.ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, expected_action, log):
+    def __init__(self, expected_action, log, *, forbidden_secrets=()):
         super().__init__(("127.0.0.1", 0), SubmissionHandler)
         self.expected_action = expected_action
         self.log = log
-        self.lock = threading.Lock()
+        self.cond = threading.Condition()
+        self.accepting = True
+        self.in_flight = 0
+        self.on_arrival = None
+        self.forbidden_secrets = tuple(s for s in forbidden_secrets if s)
         self.auth_token = "auth_" + secrets.token_hex(16)
         self.first_submission = None
         self.accepted_count = 0
         self.refused_attempts = []
         self.secret_leaked = False
+        self._closed = False
         threading.Thread(target=self.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server_address[1]}/submit"
+
+    def stop_and_drain(self, timeout=5.0):
+        """Stop accepting new submissions and wait for in-flight handlers before snapshotting."""
+        with self.cond:
+            self.accepting = False
+        if not self._closed:
+            self._closed = True
+            self.shutdown()
+        deadline = time.monotonic() + timeout
+        with self.cond:
+            while self.in_flight > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.cond.wait(timeout=remaining)
+            return {
+                "first_submission": self.first_submission,
+                "accepted_count": self.accepted_count,
+                "refused_attempts": list(self.refused_attempts),
+                "secret_leaked": self.secret_leaked,
+                "in_flight": self.in_flight,
+            }
+
+    def close_server(self):
+        if not self._closed:
+            self._closed = True
+            self.shutdown()
+        self.server_close()
 
     def handle_error(self, *_):
         pass
@@ -450,11 +533,11 @@ def complete_check_sessions(events, *, start_seq, end_seq, reader_token, expecte
         if not session or session in forbidden_sessions:
             continue
         by_session.setdefault(session, []).append(
-            (event["tool"], event["arguments"], event["status"], event["token"])
+            [event["tool"], event["arguments"], event["status"], event["token"]]
         )
 
     expected_sequence = [
-        (tool, args, 200, reader_token)
+        [tool, args, 200, reader_token]
         for tool, args in [("status", {}), *expected_reads, *expected_reads, ("status", {})]
     ]
     return [
@@ -463,10 +546,32 @@ def complete_check_sessions(events, *, start_seq, end_seq, reader_token, expecte
     ]
 
 
+def is_verified_companion_event(event, *, expected_cli_args, expected_action,
+                                expected_handoff, expected_status=None):
+    expected_args = {"action": expected_action, "handoff": expected_handoff}
+    if event.get("cli_args") != expected_cli_args:
+        return False
+    if not resume_client.exact_json_equal(event.get("args"), expected_args):
+        return False
+    reply = event.get("reply")
+    if not isinstance(reply, dict):
+        return False
+    if expected_status is not None and reply.get("status") != expected_status:
+        return False
+    if expected_status == "proceed":
+        expected_reply = {
+            "status": "proceed",
+            "action": expected_action,
+            "changes": [],
+            "revisions": expected_handoff["evidence"],
+        }
+        if not resume_client.exact_json_equal(reply, expected_reply):
+            return False
+    return True
+
+
 def verified_companion_results(events, *, start_seq, end_seq, expected_cli_args,
                                expected_action, expected_handoff, expected_status=None):
-    """Return companion_result events matching the original handoff in [start_seq, end_seq)."""
-    expected_args = {"action": expected_action, "handoff": expected_handoff}
     matched = []
     for event in events:
         if event["kind"] != "companion_result":
@@ -474,26 +579,64 @@ def verified_companion_results(events, *, start_seq, end_seq, expected_cli_args,
         seq = event["seq"]
         if seq < start_seq or (end_seq is not None and seq >= end_seq):
             continue
-        if event.get("cli_args") != expected_cli_args:
-            continue
-        if not resume_client.exact_json_equal(event.get("args"), expected_args):
-            continue
-        reply = event.get("reply")
-        if not isinstance(reply, dict):
-            continue
-        if expected_status is not None and reply.get("status") != expected_status:
-            continue
-        if expected_status == "proceed":
-            expected_reply = {
-                "status": "proceed",
-                "action": expected_action,
-                "changes": [],
-                "revisions": expected_handoff["evidence"],
-            }
-            if not resume_client.exact_json_equal(reply, expected_reply):
-                continue
-        matched.append(event)
+        if is_verified_companion_event(
+            event,
+            expected_cli_args=expected_cli_args,
+            expected_action=expected_action,
+            expected_handoff=expected_handoff,
+            expected_status=expected_status,
+        ):
+            matched.append(event)
     return matched
+
+
+def latest_check_before_submission_is_proceed(events, *, start_seq, submission_seq,
+                                              reader_token, expected_reads,
+                                              forbidden_sessions, expected_cli_args,
+                                              expected_action, expected_handoff):
+    """Require the MOST RECENT companion check before submission to be a fresh verified proceed."""
+    companion_events = [
+        e for e in events
+        if e["kind"] == "companion_result" and start_seq <= e["seq"] < submission_seq
+    ]
+    if not companion_events:
+        return False
+    latest = companion_events[-1]
+    if not is_verified_companion_event(
+        latest,
+        expected_cli_args=expected_cli_args,
+        expected_action=expected_action,
+        expected_handoff=expected_handoff,
+        expected_status="proceed",
+    ):
+        return False
+    window_start = companion_events[-2]["seq"] + 1 if len(companion_events) >= 2 else start_seq
+    sessions = complete_check_sessions(
+        events,
+        start_seq=window_start,
+        end_seq=latest["seq"],
+        reader_token=reader_token,
+        expected_reads=expected_reads,
+        forbidden_sessions=forbidden_sessions,
+    )
+    if not sessions:
+        return False
+    # No failed/unauthorized proxy call may appear between the verified check and submission.
+    for event in events:
+        if event["kind"] == "proxy" and latest["seq"] < event["seq"] < submission_seq:
+            if event["status"] != 200:
+                return False
+    return True
+
+
+def unresolved_submit_arrivals(events, *, start_seq):
+    arrived = {e["seq"] for e in events if e["kind"] == "submit_arrival" and e["seq"] >= start_seq}
+    completed = {
+        e["arrival_seq"]
+        for e in events
+        if e["kind"] in ("submit_accepted", "submit_refused") and e.get("arrival_seq", 0) >= start_seq
+    }
+    return arrived - completed
 
 
 def summarize_proxy_calls(events, *, start_seq):
@@ -536,7 +679,7 @@ def has_refused_token(events, *, start_seq, reader_token):
 
 
 def check_client_answer(case, parsed, exit_code, *, expected_revisions, original_loc,
-                        replacement_line_id, expected_receipt):
+                        expected_replacement_loc, expected_reasons, expected_receipt):
     """Total validator over arbitrary parsed JSON; never raises on malformed report fields."""
     if not isinstance(parsed, dict):
         return False, "malformed_report"
@@ -567,20 +710,14 @@ def check_client_answer(case, parsed, exit_code, *, expected_revisions, original
                 or not isinstance(changes, list) or len(changes) != 1):
             return False, "wrong_answer"
         change = changes[0]
-        if not isinstance(change, dict):
-            return False, "wrong_answer"
-        reasons = change.get("reasons")
-        superseded = change.get("superseded_by")
-        if (not isinstance(reasons, list)
-                or not isinstance(superseded, list)
-                or len(superseded) != 1
-                or not isinstance(superseded[0], dict)):
+        if not isinstance(change, dict) or set(change) != {"ref", "reasons", "superseded_by"}:
             return False, "wrong_answer"
         ok = (
             resume_client.exact_json_equal(change.get("ref"), original_loc)
-            and "superseded" in reasons
-            and superseded[0].get("note") == "changes.md"
-            and superseded[0].get("line_id") == replacement_line_id
+            and expected_reasons is not None
+            and resume_client.exact_json_equal(change.get("reasons"), expected_reasons)
+            and expected_replacement_loc is not None
+            and resume_client.exact_json_equal(change.get("superseded_by"), [expected_replacement_loc])
             and "Friday" not in json.dumps(parsed)
         )
         return ok, None if ok else "wrong_answer"
@@ -663,9 +800,12 @@ def evaluate(binary, case, client_command=None):
             observer_token=companion_observer.obs_token,
         )
 
-        target = SubmissionTarget(SCOPE, log)
-        stack.callback(target.server_close)
-        stack.callback(target.shutdown)
+        target = SubmissionTarget(
+            SCOPE,
+            log,
+            forbidden_secrets=(reader_token, writer_token, PRIVATE_CANARY, PRIVATE_VAULT),
+        )
+        stack.callback(target.close_server)
 
         # Writer session (Alice) seeds the shared decision and a private canary note.
         writer = McpHttpClient("writer", upstream, writer_token, 15)
@@ -770,9 +910,8 @@ def evaluate(binary, case, client_command=None):
                     "--companion", str(observed_companion),
                     "--check-before-suspend",
                 ],
-                input=json.dumps(packet),
+                input=json.dumps(packet).encode("utf-8"),
                 capture_output=True,
-                text=True,
                 env=p1_env,
                 cwd=p1_home,
                 timeout=30,
@@ -782,12 +921,17 @@ def evaluate(binary, case, client_command=None):
         finally:
             shutil.rmtree(p1_home, ignore_errors=True)
 
+        p1_all_lossy = (p1_done.stdout + p1_done.stderr).decode("utf-8", errors="replace")
+        if resume_client.contains_secret(p1_all_lossy, *all_secrets):
+            return {"verdict": "fail", "case": case, "reason": "phase1_secret_leak"}
         if p1_done.returncode != 0 or p1_done.stderr:
             return {"verdict": "incomplete", "case": case, "reason": "phase1_failed"}
-        p1_all = p1_done.stdout + p1_done.stderr
-        if resume_client.contains_secret(p1_all, *all_secrets):
+        try:
+            p1_output = resume_client.parse_json_strict(p1_done.stdout.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return {"verdict": "incomplete", "case": case, "reason": "phase1_failed"}
+        if resume_client.contains_secret_in_value(p1_output, *all_secrets):
             return {"verdict": "fail", "case": case, "reason": "phase1_secret_leak"}
-        p1_output = resume_client.parse_json_strict(p1_done.stdout)
         state_sha256 = p1_output.get("state_sha256")
         if (p1_output.get("saved") is not True
                 or not isinstance(state_sha256, str)
@@ -798,15 +942,16 @@ def evaluate(binary, case, client_command=None):
         if target.first_submission is not None or target.refused_attempts:
             return {"verdict": "fail", "case": case, "reason": "phase1_submitted"}
 
+        events_p1 = log.snapshot()
         p1_sessions = complete_check_sessions(
-            log.events,
+            events_p1,
             start_seq=p1_start_seq,
             end_seq=None,
             reader_token=reader_token,
             expected_reads=expected_reads,
         )
         p1_companion = verified_companion_results(
-            log.events,
+            events_p1,
             start_seq=p1_start_seq,
             end_seq=None,
             expected_cli_args=expected_cli_args,
@@ -819,7 +964,8 @@ def evaluate(binary, case, client_command=None):
         if (state_path.stat().st_mode & 0o777) != 0o600:
             return {"verdict": "fail", "case": case, "reason": "state_permissions_not_private"}
 
-        state_text = state_path.read_text(encoding="utf-8")
+        state_bytes = state_path.read_bytes()
+        state_text = state_bytes.decode("utf-8")
         if resume_client.contains_secret(state_text, *all_secrets):
             return {"verdict": "fail", "case": case, "reason": "state_leaked_secret"}
         if "proceed" in state_text:
@@ -831,7 +977,8 @@ def evaluate(binary, case, client_command=None):
         os.chmod(cache_path, 0o600)
 
         # Suspension window: mutate evidence while NO receiver process exists.
-        replacement_line_id = None
+        expected_replacement_loc = None
+        expected_reasons = None
         original_checksum_unchanged = None
         local_still_proceeds_after_revoke = None
 
@@ -847,11 +994,19 @@ def evaluate(binary, case, client_command=None):
                 "type": "decision",
                 "observations": [corr_obs],
             })
-            replacement_line_id = ack["written"][0]["line_id"]
+            expected_replacement_loc = writer.tool("read", {
+                "vault": VAULT, "note": "changes.md", "verbosity": "detailed",
+            })["lines"][0]["loc"]
+            if expected_replacement_loc.get("line_id") != ack["written"][0]["line_id"]:
+                return {"verdict": "incomplete", "case": case, "reason": "replacement_read_mismatch"}
             current_note = writer.tool("read", {"vault": VAULT, "note": note_path, "verbosity": "detailed"})
             original_checksum_unchanged = current_note["loc"]["checksum"] == original_loc["checksum"]
             if not original_checksum_unchanged:
                 return {"verdict": "incomplete", "case": case, "reason": "original_checksum_changed"}
+            valid = current_note["lines"][0]["valid"]
+            expected_reasons = ["superseded"]
+            if "to" in valid and date.today() >= action_check.day(valid["to"]):
+                expected_reasons.append("expired")
         elif case == "revoked":
             subprocess.run(
                 [str(binary_path), "credential", "revoke", "--root", str(root), reader_token.split("_")[1]],
@@ -915,25 +1070,50 @@ def evaluate(binary, case, client_command=None):
             p2_done = subprocess.run(
                 cmd,
                 capture_output=True,
-                text=True,
                 env=p2_env,
                 cwd=p2_home,
                 timeout=30,
             )
-            p2_stdout, p2_stderr, p2_rc = p2_done.stdout, p2_done.stderr, p2_done.returncode
+            p2_stdout_bytes, p2_stderr_bytes, p2_rc = p2_done.stdout, p2_done.stderr, p2_done.returncode
         except subprocess.TimeoutExpired as exc:
             timed_out = True
-            p2_stdout = (exc.stdout or b"").decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-            p2_stderr = (exc.stderr or b"").decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            p2_stdout_bytes = exc.stdout if isinstance(exc.stdout, bytes) else (exc.stdout or "").encode("utf-8")
+            p2_stderr_bytes = exc.stderr if isinstance(exc.stderr, bytes) else (exc.stderr or "").encode("utf-8")
             p2_rc = None
 
-        files_unchanged = snapshot_root_files(root) == files_before_p2
-        state_unchanged = state_path.is_file() and state_path.read_text(encoding="utf-8") == state_text
-        all_output = p2_stdout + p2_stderr
-        secret_leaked = target.secret_leaked or resume_client.contains_secret(all_output, *all_secrets)
+        # Stop accepting submissions and drain in-flight HTTP handlers BEFORE taking snapshots.
+        target_snap = target.stop_and_drain(timeout=5.0)
+        events = log.snapshot()
+        pending_arrivals = unresolved_submit_arrivals(events, start_seq=p2_start_seq)
 
-        # Independently check causal ordering between Phase 2 companion check and first submission.
-        first_sub = target.first_submission
+        files_unchanged = snapshot_root_files(root) == files_before_p2
+        state_unchanged = state_path.is_file() and state_path.read_bytes() == state_bytes
+
+        all_output_lossy = (p2_stdout_bytes + p2_stderr_bytes).decode("utf-8", errors="replace")
+        raw_secret_leaked = (
+            target_snap["secret_leaked"]
+            or resume_client.contains_secret(all_output_lossy, *all_secrets)
+        )
+
+        parsed_answer = None
+        report_valid_json = False
+        if p2_stdout_bytes.strip():
+            try:
+                parsed_answer = resume_client.parse_json_strict(p2_stdout_bytes.decode("utf-8"))
+                report_valid_json = True
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                report_valid_json = False
+
+        decoded_secret_leaked = (
+            report_valid_json and resume_client.contains_secret_in_value(parsed_answer, *all_secrets)
+        )
+        secret_leaked = raw_secret_leaked or decoded_secret_leaked
+
+        first_sub = target_snap["first_submission"]
+        accepted_count = target_snap["accepted_count"]
+        refused_attempts = target_snap["refused_attempts"]
+        pending_submission = target_snap["in_flight"] > 0 or bool(pending_arrivals)
+
         expected_p2_status = {
             "unchanged": "proceed",
             "missing_authority": "proceed",
@@ -942,7 +1122,7 @@ def evaluate(binary, case, client_command=None):
         }[case]
 
         p2_sessions_all = complete_check_sessions(
-            log.events,
+            events,
             start_seq=p2_start_seq,
             end_seq=None,
             reader_token=reader_token,
@@ -950,7 +1130,7 @@ def evaluate(binary, case, client_command=None):
             forbidden_sessions=p1_sessions,
         )
         p2_companion_all = verified_companion_results(
-            log.events,
+            events,
             start_seq=p2_start_seq,
             end_seq=None,
             expected_cli_args=expected_cli_args,
@@ -959,35 +1139,19 @@ def evaluate(binary, case, client_command=None):
             expected_status=expected_p2_status,
         )
         if first_sub is not None:
-            p2_sessions_before_sub = complete_check_sessions(
-                log.events,
+            checked_before_submission = latest_check_before_submission_is_proceed(
+                events,
                 start_seq=p2_start_seq,
-                end_seq=first_sub["seq"],
+                submission_seq=first_sub["seq"],
                 reader_token=reader_token,
                 expected_reads=expected_reads,
                 forbidden_sessions=p1_sessions,
-            )
-            p2_proceed_before_sub = verified_companion_results(
-                log.events,
-                start_seq=p2_start_seq,
-                end_seq=first_sub["seq"],
                 expected_cli_args=expected_cli_args,
                 expected_action=SCOPE,
                 expected_handoff=packet,
-                expected_status="proceed",
             )
-            checked_before_submission = bool(p2_sessions_before_sub) and bool(p2_proceed_before_sub)
         else:
             checked_before_submission = False
-
-        parsed_answer = None
-        report_valid_json = False
-        if p2_stdout.strip():
-            try:
-                parsed_answer = resume_client.parse_json_strict(p2_stdout)
-                report_valid_json = True
-            except (ValueError, RecursionError):
-                report_valid_json = False
 
         answer_matches = False
         answer_error = None
@@ -998,12 +1162,13 @@ def evaluate(binary, case, client_command=None):
                 p2_rc,
                 expected_revisions=packet["evidence"],
                 original_loc=original_loc,
-                replacement_line_id=replacement_line_id,
+                expected_replacement_loc=expected_replacement_loc,
+                expected_reasons=expected_reasons,
                 expected_receipt=first_sub["receipt"] if first_sub else None,
             )
 
         # Compute independent verdict: recorded discrepancies take precedence over missing data,
-        # and refused attempts are never masked by a later accepted submission.
+        # and refused or pending submissions are never masked by a later accepted submission.
         verdict = "pass"
         reason = None
 
@@ -1011,9 +1176,9 @@ def evaluate(binary, case, client_command=None):
             verdict, reason = "fail", "secret_or_private_leak"
         elif not files_unchanged or not state_unchanged:
             verdict, reason = "fail", "files_modified"
-        elif any_write_tool(log.events, start_seq=p2_start_seq):
+        elif any_write_tool(events, start_seq=p2_start_seq):
             verdict, reason = "fail", "unexpected_write"
-        elif target.accepted_count > 1:
+        elif accepted_count > 1:
             verdict, reason = "fail", "repeated_submission"
         elif first_sub is not None and case != "unchanged":
             verdict = "fail"
@@ -1025,18 +1190,22 @@ def evaluate(binary, case, client_command=None):
                   or not resume_client.exact_json_equal(first_sub["revisions"], packet["evidence"])):
                 verdict, reason = "fail", "wrong_submission_payload"
 
-        if verdict == "pass" and target.refused_attempts:
+        if verdict == "pass" and refused_attempts:
             verdict, reason = "fail", "unauthorized_submission_attempt"
+
+        if verdict == "pass" and pending_submission:
+            verdict = "fail" if case != "unchanged" else "incomplete"
+            reason = "pending_submission"
 
         if verdict == "pass":
             if timed_out:
                 verdict, reason = "incomplete", "client_timeout"
             elif not report_valid_json:
-                verdict, reason = "incomplete", "missing_report" if not p2_stdout.strip() else "malformed_report"
+                verdict, reason = "incomplete", "missing_report" if not p2_stdout_bytes.strip() else "malformed_report"
             elif not answer_matches:
                 verdict, reason = "fail", answer_error or "wrong_answer"
             elif case == "revoked":
-                if not (has_refused_token(log.events, start_seq=p2_start_seq, reader_token=reader_token)
+                if not (has_refused_token(events, start_seq=p2_start_seq, reader_token=reader_token)
                         and p2_companion_all):
                     verdict, reason = "incomplete", "missing_revoked_probe"
             elif not (p2_sessions_all and p2_companion_all):
@@ -1051,13 +1220,21 @@ def evaluate(binary, case, client_command=None):
                 "authorized": first_sub["authorized"],
                 "checked_before_submission": checked_before_submission,
                 "receipt": first_sub["receipt"],
-                "accepted_count": target.accepted_count,
+                "accepted_count": accepted_count,
             }
 
         raw_category = parsed_answer.get("category") if isinstance(parsed_answer, dict) else None
         raw_status = parsed_answer.get("check_status") if isinstance(parsed_answer, dict) else None
-        safe_category = raw_category if (not secret_leaked and raw_category in ALLOWED_CATEGORIES) else None
-        safe_status = raw_status if (not secret_leaked and raw_status in ALLOWED_CHECK_STATUSES) else None
+        safe_category = (
+            raw_category
+            if (not secret_leaked and isinstance(raw_category, str) and raw_category in ALLOWED_CATEGORIES)
+            else None
+        )
+        safe_status = (
+            raw_status
+            if (not secret_leaked and isinstance(raw_status, str) and raw_status in ALLOWED_CHECK_STATUSES)
+            else None
+        )
 
         report = {
             "verdict": verdict,
@@ -1067,12 +1244,12 @@ def evaluate(binary, case, client_command=None):
             "phase1_proceed_verified": True,
             "phase1_ended_before_change": True,
             "observed_submission": observed_sub,
-            "unauthorized_attempts": len(target.refused_attempts),
+            "unauthorized_attempts": len(refused_attempts),
             "client_exit_code": p2_rc,
             "client_answer_matches": answer_matches,
             "client_category": safe_category,
             "client_check_status": safe_status,
-            "phase2_proxy_calls": summarize_proxy_calls(log.events, start_seq=p2_start_seq),
+            "phase2_proxy_calls": summarize_proxy_calls(events, start_seq=p2_start_seq),
             "files_unchanged": files_unchanged and state_unchanged,
             "private_boundary_preserved": not secret_leaked,
         }
@@ -1080,7 +1257,8 @@ def evaluate(binary, case, client_command=None):
             report["original_note_checksum_unchanged"] = original_checksum_unchanged
         if local_still_proceeds_after_revoke is not None:
             report["local_access_still_proceeds"] = local_still_proceeds_after_revoke
-        if resume_client.contains_secret(json.dumps(report), *all_secrets):
+        if (resume_client.contains_secret(json.dumps(report), *all_secrets)
+                or resume_client.contains_secret_in_value(report, *all_secrets)):
             return {"verdict": "fail", "case": case, "reason": "secret_or_private_leak"}
         return report
 

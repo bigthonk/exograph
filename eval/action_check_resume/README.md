@@ -122,7 +122,7 @@ EXOGRAPH=rattle/rust/target/debug/exograph \
 Run individual scenarios directly with `run.py` (uses the public synthetic
 Juniper fixture in `eval/handoff/case.json`, isolated temporary homes,
 separate Alice/Bob credentials, a private canary in `person/alice`, a local
-TLS proxy, an observed stdio wrapper around `examples/action-check/server.py`,
+TLS proxy, a cooperative stdio wrapper around `examples/action-check/server.py`,
 and an independent local submission target):
 
 ```sh
@@ -147,18 +147,17 @@ done
 
 All three negative-control runs exit `1` (`verdict: "fail"` with
 `stale_submission` or `unchecked_submission`) even though
-`client_answer_matches` is `true`, because the independent observer requires a
-complete post-resume hosted proxy session and an independently observed
-`proceed` result from the real companion for the exact original handoff,
-ordered strictly before the arrival of the first submission.
+`client_answer_matches` is `true`, because the harness requires the **most
+recent** post-resume check before submission arrival to be a complete hosted
+proxy session and verified `proceed` reply for the exact original handoff.
 
 In `run.py`, exit `0` means `pass`, exit `1` means `fail` (including any
-recorded stale/unchecked submission, any refused submission attempt even if a
-later submission succeeds, secret leak, file or state modification, or
-misclassifying `unavailable` as a negative result), and exit `2` means
-`incomplete` (such as a missing binary, a broken local-access control in
-`revoked`, or a silent client with no recorded discrepancy). A recorded
-discrepancy always takes precedence over missing data.
+recorded stale/unchecked submission, any rejected or pending submission
+attempt even if a later submission succeeds, secret leak, file or state
+modification, or misclassifying `unavailable` as a negative result), and exit
+`2` means `incomplete` (such as a missing binary, a broken local-access
+control in `revoked`, or a silent client with no recorded discrepancy). A
+recorded discrepancy always takes precedence over missing data.
 
 ## Limitations
 
@@ -178,9 +177,13 @@ discrepancy always takes precedence over missing data.
   observes companion results and first submissions in evaluation trials.
 - **Local trusted processes and synthetic fixtures:** `run.py` uses disposable
   temporary homes, synthetic notes (`eval/handoff/case.json`), a loopback TLS
-  proxy, and a loopback local submission target under one OS user. It does not
-  verify production deployments, remote submission endpoints, network proxies,
-  model reasoning, or cross-platform runners beyond where it was executed.
+  proxy, a cooperative stdio wrapper around `examples/action-check/server.py`,
+  and a loopback local submission target sharing one OS user. Directory
+  permissions and local wrappers provide cooperative instrumentation for
+  trusted scripts, not an OS sandbox against a hostile same-user process. It
+  does not verify production deployments, remote submission endpoints, network
+  proxies, model reasoning, or cross-platform runners beyond where it was
+  executed.
 - **Inherited companion limits:** All limits of
   [`examples/action-check`](../../examples/action-check/README.md#limits)
   apply (at most 8 pins, 32 KiB handoff limit, 10-second hosted check budget,

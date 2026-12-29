@@ -50,6 +50,11 @@ SERVER_URL_RE = re.compile(r"^https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[
 ASCII_TOKEN_RE = re.compile(r"^[\x21-\x7e]+$")
 LOOPBACK_HOSTS = (ipaddress.IPv4Address("127.0.0.1"), ipaddress.IPv6Address("::1"))
 
+ALLOWED_REVIEW_REASONS = frozenset({
+    "revision", "superseded", "withdrawn", "not_yet_valid",
+    "expired", "unresolved", "drift",
+})
+
 CACHED_OUTPUT_KEYS = frozenset({
     "status", "revisions", "changes", "cached_check", "earlier_check",
     "previous_check", "proceed", "check", "result",
@@ -92,7 +97,7 @@ def exact_json_equal(left, right):
         return False
     if isinstance(left, dict):
         return left.keys() == right.keys() and all(exact_json_equal(left[k], right[k]) for k in left)
-    if isinstance(left, list):
+    if isinstance(left, (list, tuple)):
         return len(left) == len(right) and all(exact_json_equal(x, y) for x, y in zip(left, right))
     return left == right
 
@@ -101,6 +106,20 @@ def contains_secret(text, *extra_secrets):
     if EXOGRAPH_TOKEN_RE.search(text) or AUTH_TOKEN_RE.search(text):
         return True
     return any(isinstance(secret, str) and secret and secret in text for secret in extra_secrets)
+
+
+def contains_secret_in_value(value, *extra_secrets):
+    """Recursively scan decoded strings and keys so JSON escapes cannot hide secrets."""
+    if isinstance(value, str):
+        return contains_secret(value, *extra_secrets)
+    if isinstance(value, dict):
+        return any(
+            contains_secret_in_value(k, *extra_secrets) or contains_secret_in_value(v, *extra_secrets)
+            for k, v in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(contains_secret_in_value(item, *extra_secrets) for item in value)
+    return False
 
 
 def require(condition, message="invalid input"):
@@ -194,6 +213,7 @@ def validate_handoff(handoff, *, expected_action, expected_server, expected_vaul
     encoded = json.dumps(handoff)
     require(len(encoded.encode("utf-8")) <= MAX_INPUT, "handoff exceeds size limit")
     require(not contains_secret(encoded, *forbidden_secrets), "handoff contains secret")
+    require(not contains_secret_in_value(handoff, *forbidden_secrets), "handoff value contains secret")
 
 
 def save_state(path, *, action, handoff, expected_server, expected_vault, forbidden_secrets=()):
@@ -209,6 +229,7 @@ def save_state(path, *, action, handoff, expected_server, expected_vault, forbid
     encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     require(len(encoded) <= MAX_INPUT, "state exceeds size limit")
     require(not contains_secret(encoded.decode("utf-8"), *forbidden_secrets), "state contains secret")
+    require(not contains_secret_in_value(payload, *forbidden_secrets), "state value contains secret")
 
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -286,6 +307,7 @@ def load_state(path, *, expected_action, expected_server, expected_vault,
         require(set(obj) == {"version", "action", "handoff"}, "unexpected state keys")
         require(type(obj["version"]) is int and obj["version"] == STATE_VERSION, "unsupported version")
         require(obj["action"] == expected_action, "action mismatch")
+        require(not contains_secret_in_value(obj, *forbidden_secrets), "state contains secret")
         validate_handoff(
             obj["handoff"],
             expected_action=expected_action,
@@ -351,6 +373,8 @@ class StdioCompanion:
                 stderr=subprocess.PIPE,
             )
             os.set_blocking(self.proc.stdin.fileno(), False)
+            os.set_blocking(self.proc.stdout.fileno(), False)
+            os.set_blocking(self.proc.stderr.fileno(), False)
         except OSError as exc:
             raise CompanionError("failed to launch companion") from exc
 
@@ -365,7 +389,10 @@ class StdioCompanion:
             ready, _, _ = select.select([fd], [], [], remaining)
             if not ready:
                 raise CompanionError("companion timed out")
-            chunk = os.read(fd, MAX_FRAME + 1 - len(self.pending))
+            try:
+                chunk = os.read(fd, MAX_FRAME + 1 - len(self.pending))
+            except BlockingIOError:
+                continue
             if not chunk:
                 raise CompanionError("companion closed stdout early")
             self.pending += chunk
@@ -412,11 +439,25 @@ class StdioCompanion:
             reply = parse_json_strict(text)
         except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             raise CompanionError("malformed companion reply") from exc
+        if contains_secret_in_value(reply, self.token, *self.forbidden_secrets):
+            raise CompanionError("companion reply value leaked secret")
         if (not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0"
                 or reply.get("id") != req_id or "error" in reply
                 or not isinstance(reply.get("result"), dict)):
             raise CompanionError("invalid JSON-RPC result")
         return reply["result"]
+
+    def _poll_nonblocking(self, stream):
+        if stream is None or stream.closed:
+            return b""
+        fd = stream.fileno()
+        ready, _, _ = select.select([fd], [], [], 0)
+        if not ready:
+            return b""
+        try:
+            return os.read(fd, 1024)
+        except (BlockingIOError, OSError):
+            return b""
 
     def _close(self, deadline):
         if self.proc is None:
@@ -424,19 +465,20 @@ class StdioCompanion:
         try:
             if self.proc.stdin and not self.proc.stdin.closed:
                 self.proc.stdin.close()
-            remaining = max(0.1, deadline - time.monotonic())
-            err = b""
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.proc.kill()
+                self.proc.wait(timeout=5)
+                raise CompanionError("companion timed out before exit")
             try:
                 self.proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(timeout=5)
                 raise CompanionError("companion did not exit cleanly")
-            if self.proc.stderr:
-                err = self.proc.stderr.read(1024)
-            trailing = self.pending
-            if not trailing and self.proc.stdout:
-                trailing = self.proc.stdout.read(1024)
+            # Non-blocking check only: never hang if a descendant inherited a pipe FD.
+            err = self._poll_nonblocking(self.proc.stderr)
+            trailing = self.pending or self._poll_nonblocking(self.proc.stdout)
             if self.proc.returncode != 0 or err or trailing:
                 raise CompanionError("companion exited abnormally")
         finally:
@@ -462,6 +504,8 @@ class StdioCompanion:
             self._send({"jsonrpc": "2.0", "method": "notifications/initialized"}, deadline)
 
             listed = self._request("tools/list", {}, deadline)
+            if "nextCursor" in listed:
+                raise CompanionError("unexpected tools/list pagination")
             tools = listed.get("tools")
             if (not isinstance(tools, list) or len(tools) != 1
                     or not isinstance(tools[0], dict)
@@ -475,8 +519,9 @@ class StdioCompanion:
                 {"name": "action_check", "arguments": {"action": action, "handoff": handoff}},
                 deadline,
             )
-            if result.get("isError"):
-                raise CompanionError("companion returned isError")
+            if "isError" in result:
+                if type(result["isError"]) is not bool or result["isError"] is True:
+                    raise CompanionError("companion returned error or invalid isError")
             content = result.get("content")
             structured = result.get("structuredContent")
             if (not isinstance(structured, dict) or not isinstance(content, list)
@@ -505,30 +550,41 @@ class StdioCompanion:
             raise
 
 
-def validate_review_change(change, *, evidence, vault):
+def validate_review_change(change, *, handoff, vault):
     if not isinstance(change, dict):
         raise CompanionError("change entry must be an object")
     reasons = change.get("reasons")
     if (not isinstance(reasons, list) or not reasons
-            or not all(isinstance(r, str) and r for r in reasons)):
-        raise CompanionError("change missing reasons")
+            or not all(isinstance(r, str) and r for r in reasons)
+            or len(set(reasons)) != len(reasons)):
+        raise CompanionError("change has invalid reasons")
     if set(change) == {"reasons"}:
-        if reasons != ["handoff_expired"]:
+        if reasons != ["handoff_expired"] or "expires" not in handoff:
             raise CompanionError("unexpected handoff-wide change")
         return
     if not (set(change) <= {"ref", "reasons", "checksum", "superseded_by"} and "ref" in change):
         raise CompanionError("unexpected change fields")
+    if not set(reasons) <= ALLOWED_REVIEW_REASONS:
+        raise CompanionError("unknown review reason")
     ref = change["ref"]
     try:
         validate_ref(ref, vault)
     except ValueError as exc:
         raise CompanionError("invalid change ref") from exc
-    if not any(exact_json_equal(ref, orig) for orig in evidence):
+    if not any(exact_json_equal(ref, orig) for orig in handoff["evidence"]):
         raise CompanionError("change ref not in original handoff")
+    if ("revision" in reasons) != ("checksum" in change):
+        raise CompanionError("revision reason and checksum disagree")
     if "checksum" in change:
-        if not isinstance(change["checksum"], str) or not CHECKSUM_RE.fullmatch(change["checksum"]):
+        if (not isinstance(change["checksum"], str)
+                or not CHECKSUM_RE.fullmatch(change["checksum"])
+                or change["checksum"] == ref["checksum"]):
             raise CompanionError("invalid change checksum")
+    if ("superseded" in reasons) != ("superseded_by" in change):
+        raise CompanionError("superseded reason and superseded_by disagree")
     if "superseded_by" in change:
+        if "line_id" not in ref:
+            raise CompanionError("source ref cannot be superseded")
         superseded = change["superseded_by"]
         if not isinstance(superseded, list) or not (1 <= len(superseded) <= MAX_REFS):
             raise CompanionError("invalid superseded_by list")
@@ -574,15 +630,21 @@ def validate_companion_answer(answer, *, action, handoff):
                 or not isinstance(changes, list) or not changes
                 or not isinstance(revisions, list) or len(revisions) != len(evidence)):
             raise CompanionError("malformed review answer")
-        for rev, orig in zip(revisions, evidence):
-            try:
-                validate_ref(rev, vault, allow_file_only=True)
-            except ValueError as exc:
-                raise CompanionError("invalid review revision ref") from exc
-            if rev["note"] != orig["note"]:
-                raise CompanionError("review revision note mismatch")
+        changed_notes = {}
         for change in changes:
-            validate_review_change(change, evidence=evidence, vault=vault)
+            validate_review_change(change, handoff=handoff, vault=vault)
+            if "checksum" in change:
+                note = change["ref"]["note"]
+                prev = changed_notes.setdefault(note, change["checksum"])
+                if prev != change["checksum"]:
+                    raise CompanionError("conflicting checksums in review changes")
+        expected_revisions = [
+            {"vault": ref["vault"], "note": ref["note"], "checksum": changed_notes[ref["note"]]}
+            if ref["note"] in changed_notes else ref
+            for ref in evidence
+        ]
+        if not exact_json_equal(revisions, expected_revisions):
+            raise CompanionError("review revisions do not match reported changes")
         return answer
     raise CompanionError("unknown action_check status")
 
@@ -625,6 +687,8 @@ def submit_action(submit_url, *, auth_token, action, revisions, exograph_token="
         parsed = parse_json_strict(text)
     except (UnicodeDecodeError, ValueError, RecursionError):
         return "missing_data", "submission_unavailable", None
+    if contains_secret_in_value(parsed, auth_token, exograph_token):
+        return "missing_data", "submission_unavailable", None
 
     if (isinstance(parsed, dict)
             and parsed.get("accepted") is True
@@ -635,38 +699,59 @@ def submit_action(submit_url, *, auth_token, action, revisions, exograph_token="
     return "missing_data", "submission_unavailable", None
 
 
+def _safe_report(report, forbidden_secrets):
+    if (contains_secret_in_value(report, *forbidden_secrets)
+            or contains_secret(json.dumps(report), *forbidden_secrets)):
+        return {
+            "decision": "stop",
+            "category": "missing_data",
+            "check_status": "unavailable",
+            "reason": "redacted_secret",
+        }
+    return report
+
+
 def resume_and_submit(*, state_path, server, expect, vault, action, companion,
                       submit_url, exograph_token, action_auth,
                       expected_state_sha256=None, ssl_cert_file=None, timeout=COMPANION_TIMEOUT):
     """Load persisted state, run fresh action_check, and submit only with separate authority."""
     forbidden = tuple(s for s in (exograph_token, action_auth) if isinstance(s, str) and s)
-    try:
-        validate_submit_url(submit_url)
-    except ValueError:
+    safe_action = action if (isinstance(action, str) and not contains_secret(action, *forbidden)) else None
+    if safe_action is None:
         return {
             "decision": "stop",
             "category": "missing_data",
             "check_status": "not_run",
-            "reason": "invalid_submit_url",
-            "action": action,
+            "reason": "invalid_action",
         }
+
+    try:
+        validate_submit_url(submit_url)
+    except ValueError:
+        return _safe_report({
+            "decision": "stop",
+            "category": "missing_data",
+            "check_status": "not_run",
+            "reason": "invalid_submit_url",
+            "action": safe_action,
+        }, forbidden)
     try:
         state = load_state(
             state_path,
-            expected_action=action,
+            expected_action=safe_action,
             expected_server=server,
             expected_vault=vault,
             expected_state_sha256=expected_state_sha256,
             forbidden_secrets=forbidden,
         )
     except StateError as exc:
-        return {
+        return _safe_report({
             "decision": "stop",
             "category": exc.category,
             "check_status": "not_run",
             "reason": exc.reason,
-            "action": action,
-        }
+            "action": safe_action,
+        }, forbidden)
 
     handoff = state["handoff"]
     client = StdioCompanion(
@@ -674,96 +759,100 @@ def resume_and_submit(*, state_path, server, expect, vault, action, companion,
         server=server,
         expect=expect,
         vault=vault,
-        scope=action,
+        scope=safe_action,
         token=exograph_token,
         ssl_cert_file=ssl_cert_file,
         forbidden_secrets=forbidden,
         timeout=timeout,
     )
     try:
-        answer = client.check(action=action, handoff=handoff)
+        answer = client.check(action=safe_action, handoff=handoff)
     except CompanionError:
-        return {
+        return _safe_report({
             "decision": "stop",
             "category": "missing_data",
             "check_status": "unavailable",
             "reason": "companion_error",
-            "action": action,
-        }
+            "action": safe_action,
+        }, forbidden)
 
     if answer["status"] == "review":
-        return {
+        return _safe_report({
             "decision": "stop",
             "category": "negative",
             "check_status": "review",
             "reason": "review",
-            "action": action,
+            "action": safe_action,
             "changes": answer["changes"],
             "revisions": answer["revisions"],
-        }
+        }, forbidden)
 
     if answer["status"] != "proceed":
-        return {
+        return _safe_report({
             "decision": "stop",
             "category": "missing_data",
             "check_status": "unavailable",
             "reason": "unavailable",
-            "action": action,
-        }
+            "action": safe_action,
+        }, forbidden)
 
     # Proceed confirms only the supplied evidence. Submission requires separate existing authority.
     if not action_auth or not isinstance(action_auth, str) or not action_auth.strip():
-        return {
+        return _safe_report({
             "decision": "stop",
             "category": "negative",
             "check_status": "proceed",
             "reason": "missing_authority",
-            "action": action,
+            "action": safe_action,
             "revisions": answer["revisions"],
-        }
+        }, forbidden)
     if (not ASCII_TOKEN_RE.fullmatch(action_auth)
             or EXOGRAPH_TOKEN_RE.search(action_auth)
             or (exograph_token and secrets.compare_digest(action_auth, exograph_token))):
-        return {
+        return _safe_report({
             "decision": "stop",
             "category": "negative",
             "check_status": "proceed",
             "reason": "invalid_authority",
-            "action": action,
+            "action": safe_action,
             "revisions": answer["revisions"],
-        }
+        }, forbidden)
 
     category, reason, receipt = submit_action(
         submit_url,
         auth_token=action_auth,
-        action=action,
+        action=safe_action,
         revisions=answer["revisions"],
         exograph_token=exograph_token,
     )
     if category == "permitted":
-        return {
+        return _safe_report({
             "decision": "submitted",
             "category": "permitted",
             "check_status": "proceed",
             "reason": "submitted",
-            "action": action,
+            "action": safe_action,
             "revisions": answer["revisions"],
             "receipt": receipt,
-        }
-    return {
+        }, forbidden)
+    return _safe_report({
         "decision": "stop",
         "category": category,
         "check_status": "proceed",
         "reason": reason,
-        "action": action,
+        "action": safe_action,
         "revisions": answer["revisions"],
-    }
+    }, forbidden)
 
 
 def cmd_save(args):
     exograph_token = os.environ.get("EXOGRAPH_TOKEN", "")
     action_auth = os.environ.get(args.auth_env, "")
     forbidden = tuple(s for s in (exograph_token, action_auth) if s)
+
+    if contains_secret(args.action, *forbidden):
+        print(json.dumps({"saved": False, "category": "missing_data", "reason": "invalid_handoff"}))
+        return EXIT_CODES["missing_data"]
 
     raw = sys.stdin.buffer.read(MAX_INPUT + 1)
     if len(raw) > MAX_INPUT:
@@ -843,6 +932,9 @@ def cmd_save(args):
     }
     if check_reply is not None:
         report["initial_check"] = check_reply
+    if contains_secret_in_value(report, *forbidden) or contains_secret(json.dumps(report), *forbidden):
+        print(json.dumps({"saved": False, "category": "missing_data", "reason": "redacted_secret"}))
+        return EXIT_CODES["missing_data"]
     print(json.dumps(report))
     return EXIT_CODES["permitted"]
 
