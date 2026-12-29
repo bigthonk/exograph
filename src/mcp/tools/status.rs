@@ -117,9 +117,9 @@ fn answer(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     // A catalog that is not built yet is a state to report, not a failure of `status`.
     // One that is there and cannot be read, or waits to be rebuilt, is: its counts are
     // not known, and an empty vault would be a false answer.
-    let catalog = match ctx.views.catalog(&ctx.root) {
-        Ok(conn) => Some(conn),
-        Err(e) if not_built_yet(&ctx.root, &e) => None,
+    let catalog = match ctx.views.catalog_if_present(&ctx.root) {
+        Ok(conn) => conn,
+        Err(e) if is_empty_catalog(&e) => None,
         Err(e) => return Err(e),
     };
     let mut result = status(
@@ -137,18 +137,15 @@ fn answer(ctx: &mut Ctx, call: &Call<'_>) -> Result<StatusResult> {
     Ok(result)
 }
 
-/// True when opening the catalog failed because it is not built yet: there is no file,
-/// or the file is an empty database whose schema is still being written (SQLite's
-/// generic error, "no such table: meta"; `Catalog::open_rw` writes the schema and its
-/// `meta` rows in one transaction).
-fn not_built_yet(root: &Root, e: &Error) -> bool {
-    match e {
-        Error::NotIndexed(_) => !root.catalog_path().exists(),
-        Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _)) => {
-            failure.code == rusqlite::ErrorCode::Unknown
-        }
-        _ => false,
-    }
+/// True when opening the catalog failed because the file is an empty database whose
+/// schema is still being written (SQLite's generic error, "no such table: meta";
+/// `Catalog::open_rw` writes the schema and its `meta` rows in one transaction).
+fn is_empty_catalog(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+            if failure.code == rusqlite::ErrorCode::Unknown
+    )
 }
 
 /// The author of this session's writes, as the vault would record it.
@@ -1009,6 +1006,41 @@ mod tests {
         remove_side_files();
         std::fs::write(&catalog, vec![0x5a; 8192]).unwrap();
         assert_eq!(ask(), Err("not_indexed"));
+    }
+
+    /// Issue #1509: `status` racing with the first creation (or rebuild) of the catalog
+    /// must never fail with `not_indexed` ("catalog-v1.sqlite does not exist yet").
+    #[test]
+    fn status_succeeds_while_the_catalog_is_created_concurrently() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let t = TestRoot::new(tmp.path().join("root"), &[]);
+        t.write_note("projects/p.md", "# P\n\nText.\n");
+        let root_for_writer = t.root.clone();
+        let lease = t.lease();
+        let done = Arc::new(AtomicBool::new(false));
+        let writer_done = done.clone();
+        let writer = std::thread::spawn(move || {
+            for _ in 0..40 {
+                let _ = db::remove_index_files(&root_for_writer.catalog_path());
+                crate::store::sync_vault(&root_for_writer, &lease).unwrap();
+            }
+            writer_done.store(true, Ordering::Release);
+        });
+        let mut ctx =
+            crate::store::testkit::open(t.root.clone(), Some(AGENT.to_string()), false).unwrap();
+        let mut calls = 0u64;
+        while !done.load(Ordering::Acquire) {
+            let answer = crate::mcp::call_tool(&mut ctx, "status", &serde_json::json!({}))
+                .unwrap_or_else(|e| panic!("status failed on call {calls}: {e:?}"));
+            let notes = answer["vault"]["notes"].as_u64().unwrap();
+            assert!(notes == 0 || notes == 1, "unexpected vault notes: {answer}");
+            calls += 1;
+        }
+        writer.join().unwrap();
+        assert!(calls > 0);
     }
 
     fn sync_vault_with(t: &TestRoot) {
