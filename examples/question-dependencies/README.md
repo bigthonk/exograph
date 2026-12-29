@@ -55,15 +55,18 @@ python3 -IB examples/question-dependencies/recheck.py --binary "$EXOGRAPH" \
   --question 'org:checks.md#^fe86888de708' --question 'org:checks.md#^f7ed4c26072d'
 ```
 
-3. Read `adopted.state` first. `current` means the line is today's
-   answer. `replaced` names the line that holds now under `current`.
-   `disputed` lists the objections. The questions are always judged from
+3. Read `adopted.state` first. Only `current` means the line is today's
+   answer and can be relied on. `replaced` names the line that holds now
+   under `current`. `disputed` lists the objections. `outdated` means a
+   decision older than an answer it depends on. `invalidated` means its
+   own question has lost its point. The questions are always judged from
    the records as they stand today.
 4. Read each entry of `questions`. It lists the adopted question, every
    question that depends on it, nearest first, and the questions you
    asked about. `was` is the status the same records would give with the
    adopted question still open. Open each reference under `reasons` with
-   detailed `read`.
+   detailed `read`. Every other question that a reason can cite is judged
+   the same way under `premises`, so each finding can be checked there.
 
    | `status` | Meaning | `reasons` |
    | --- | --- | --- |
@@ -80,6 +83,13 @@ python3 -IB examples/question-dependencies/recheck.py --binary "$EXOGRAPH" \
    To trace a finished result into policies, use the
    [impact reader](../result-impact/).
 
+Each step under `reasons` names the dependency, its premise, the answer
+it `needs` and what was `found`. It carries the premise's latest `answer`
+line with its `day`, any `disputes` of that answer and any objection to
+the dependency under `contested`. An entry also lists every disputed
+dependency of its own under `contested`, whatever its status. An
+answered question lists dependencies that are not met under `unmet`.
+
 `needs` says what could settle an answerable question. `measurement` is
 for a question with the literal prefix `measurable: `. `decision` is for
 every other question. A permission or a judgment needs a current decision
@@ -87,11 +97,12 @@ by a person, whatever was measured. `dispute review` means its own answer
 has an objection.
 
 A recorded yes or no on an unmarked question counts as a current
-decision only if it is dated no earlier than the current answer to
+decision only if it is dated no earlier than the latest answer to
 each question it depends on. It must also rest on no decision that is
-itself out of date. Otherwise the entry keeps `state` and `answer`, names
-the dependencies under `outdated_by` and asks for a decision again.
-An earlier measurement stands.
+itself out of date. Otherwise the entry keeps `state`, `answer` and
+`day`, shows each newer answer as a step under `outdated_by` and asks
+for a decision again. An objection changes no date, so doubting the
+newer answer brings no old decision back. An earlier measurement stands.
 
 ## Local note convention
 
@@ -114,8 +125,9 @@ A dependency is a line of its own, in any note of the same vault.
   A disputed dependency can hold a question back. It can never
   invalidate one. The objection is cited under `contested`.
 - To withdraw a dependency, add a `[supersedes]` line that points at it.
-  The report lists it under `retired` and no longer follows it. An
-  objection to the withdrawal puts the dependency back in doubt.
+  The report lists it under `retired`, with any earlier objections to
+  it, and no longer follows it. An objection to the withdrawal puts the
+  dependency back in doubt.
 - A `[contradiction]` on a question or on any answer in its chain makes
   its state `disputed`, even if the objection was later withdrawn. Its
   dependents wait. Neither side wins here.
@@ -145,13 +157,16 @@ A dependency is a line of its own, in any note of the same vault.
   it came from when that question needs a yes further round the cycle.
   The entry then shows both the chain and the recorded answer.
 - Sourced or anchored lines, `@effective` periods, aliases, repeated
-  lines, branching replacements, future-dated questions or dependencies
-  and a dependency that names an answer need review first. Each gives
-  exit 1.
+  lines, branching replacements, future-dated questions, dependencies
+  or objections and a dependency that names anything but two questions
+  need review first. Each gives exit 1. Objections are held to the same
+  checks as the lines they object to.
 - The command uses one-shot `status`, detailed `read` and `links` calls
   through the [decision watch helpers](../decision-watch/watch.py) under
   one asserted local identity. Use a trusted machine. Separate calls
-  have no atomic snapshot. Each pass allows `--limit` distinct lines
+  have no atomic snapshot. The principal, caller chain and readable
+  vaults must be the same at the start and end of both passes. Each
+  pass allows `--limit` distinct lines
   (1–256, default 128) for questions, answers, dependencies and
   objections, 1,024 returned relations, eight pages of 100 relations
   per line and 2,000 lines per note. Each call has a ten-second timeout.

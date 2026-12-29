@@ -55,13 +55,15 @@ def by_definition(questions, edges):
     def recorded(name):
         return questions[name]["state"] in ("yes", "no")
 
+    def dated(name):
+        return questions[name]["day"] is not None
+
     def decided(name):
-        return recorded(name) and not questions[name]["measurable"]
+        return dated(name) and not questions[name]["measurable"]
 
     def overtaken(route):
         *through, last = route
-        return (all(decided(edge["premise"]) for edge in through)
-                and recorded(last["premise"])
+        return (all(decided(edge["premise"]) for edge in through) and dated(last["premise"])
                 and questions[last["premise"]]["day"] > questions[last["dependent"]]["day"])
 
     outdated = {name for name in questions
@@ -83,6 +85,11 @@ def by_definition(questions, edges):
     def value(name):
         return "void" if name in shortest else base(name)
 
+    def seen(name):
+        return ("invalidated" if name in shortest
+                else "disputed" if questions[name]["state"] == "disputed"
+                else "outdated" if name in outdated else base(name))
+
     result = {}
     for name, question in questions.items():
         above = [edge for edge in edges if edge["dependent"] == name]
@@ -91,9 +98,14 @@ def by_definition(questions, edges):
                   else "awaiting" if unmet else "answerable")
         needs = ("dispute review" if question["state"] == "disputed"
                  else "measurement" if question["measurable"] else "decision")
+        newer = name in outdated and sorted(edge["ref"] for edge in above if dated(edge["premise"]) and (
+            edge["premise"] in outdated or questions[edge["premise"]]["day"] > question["day"]))
         result[name] = dict(status=status, unmet=unmet, above={edge["ref"] for edge in above},
                             needs=needs if status == "answerable" else None,
-                            steps=shortest.get(name), outdated=name in outdated)
+                            steps=shortest.get(name), outdated_by=newer or None,
+                            found={edge["ref"]: seen(edge["premise"]) for edge in above},
+                            contested={edge["ref"]: edge["contested"] for edge in above
+                                       if edge["contested"]})
     return result, base
 
 
@@ -112,20 +124,23 @@ class Judgement(unittest.TestCase):
                 context = json.dumps([questions, edges, name])
                 self.assertEqual(got["status"], want["status"], context)
                 self.assertEqual(got.get("needs"), want["needs"], context)
-                self.assertEqual("outdated_by" in got, want["outdated"], context)
+                self.assertEqual("outdated_by" in got and [s["dependency"] for s in got["outdated_by"]],
+                                 want["outdated_by"] or False, context)
+                self.assertEqual(got["contested"], want["contested"], context)
                 cited = [step["dependency"] for step in got["reasons"]]
                 seen.add(got["status"])
-                for step in got["reasons"] + got.get("unmet", []):
+                for step in got["reasons"] + got.get("unmet", []) + got.get("outdated_by", []):
                     edge = named[step["dependency"]]
+                    self.assertEqual(step["found"], want["found"][step["dependency"]]
+                                     if want["status"] != "invalidated" or step not in got["reasons"]
+                                     else step["found"])
                     self.assertEqual((step["premise"], step["needs"]),
                                      (edge["premise"], edge["needs"]))
                     self.assertEqual(step.get("contested", []), edge["contested"])
                     premise = questions[edge["premise"]]
-                    self.assertEqual(step.get("answer"),
-                                     premise["answer"] if step["found"] in ("yes", "no", "outdated")
-                                     else None)
-                    self.assertEqual(step.get("disputes"),
-                                     premise["disputes"] if step["found"] == "disputed" else None)
+                    self.assertEqual((step.get("answer"), step.get("day")),
+                                     (premise["answer"], premise["day"]))
+                    self.assertEqual(step.get("disputes", []), premise["disputes"])
                 if want["status"] == "invalidated":
                     self.assertEqual(len(cited), want["steps"], context)
                     self.assertEqual(named[cited[0]]["dependent"], name)
@@ -136,18 +151,19 @@ class Judgement(unittest.TestCase):
                     self.assertEqual({step["found"] for step in through} - {"invalidated"}, set())
                     self.assertEqual(last["found"], recheck.OPPOSITE[last["needs"]])
                     self.assertEqual(last["found"], base(last["premise"]))
-                elif want["status"] == "awaiting":
-                    self.assertEqual(cited, sorted(want["unmet"]), context)
-                    self.assertFalse(any(s["found"] == s["needs"] for s in got["reasons"]))
-                elif want["status"] == "answerable":
-                    self.assertEqual(cited, sorted(want["above"]), context)
-                    self.assertTrue(all(s["found"] == s["needs"] for s in got["reasons"]))
+                    for step in through:
+                        self.assertEqual(expected[named[step["dependency"]]["dependent"]]["found"]
+                                         [step["dependency"]], "invalidated")
                 else:
-                    self.assertEqual(cited, [])
-                    self.assertEqual(sorted(s["dependency"] for s in got.get("unmet", [])),
-                                     sorted(want["unmet"]), context)
-                if want["outdated"]:
-                    self.assertTrue(set(got["outdated_by"]) <= want["above"] and got["outdated_by"])
+                    shown = want["above"] if want["status"] == "answerable" else want["unmet"]
+                    steps = got.get("unmet" if want["status"] == "answered" else "reasons", [])
+                    self.assertEqual([s["dependency"] for s in steps], sorted(shown), context)
+                    self.assertEqual({s["dependency"]: s["found"] for s in steps},
+                                     {ref: want["found"][ref] for ref in shown}, context)
+                    if want["status"] == "answered":
+                        self.assertEqual(got["reasons"], [])
+                    else:
+                        self.assertNotIn("unmet", got)
         self.assertEqual(seen, {"answerable", "answered", "awaiting", "invalidated"})
 
     def test_a_reversal_reaches_only_what_depends_on_it(self):
@@ -188,13 +204,39 @@ class Judgement(unittest.TestCase):
             self.assertEqual((judged["permit"]["status"], judged["sailing"]["status"]), expected)
             if expected[0] == "answerable":
                 self.assertEqual(judged["permit"]["needs"], "decision")
-                self.assertEqual(judged["permit"]["outdated_by"], ["e1"])
+                self.assertEqual(judged["permit"]["outdated_by"], [dict(
+                    dependency="e1", premise="depth", needs="yes", found="yes", answer="yes!",
+                    day="2026-04-02")])
                 # The later sailing decision rests on the permit that is no longer current.
-                self.assertEqual(judged["sailing"]["outdated_by"], ["e2"])
+                self.assertEqual(judged["sailing"]["outdated_by"], [dict(
+                    dependency="e2", premise="permit", needs="yes", found="outdated", answer="yes!",
+                    day="2026-04-01")])
                 self.assertEqual(judged["sailing"]["reasons"][0]["found"], "outdated")
+                # Doubting the measurement, or the permit, grants no new permit.
+                for doubted in ("depth", "permit"):
+                    later = dict(questions, **{doubted: dict(questions[doubted], state="disputed",
+                                                             disputes=["doubt"])})
+                    judged = recheck.evaluate(later, edges)
+                    self.assertEqual((judged["permit"]["status"],
+                                      [s["dependency"] for s in judged["permit"]["outdated_by"]]),
+                                     ("awaiting" if doubted == "depth" else "answerable", ["e1"]))
+                    self.assertEqual((judged["sailing"]["status"],
+                                      [s["dependency"] for s in judged["sailing"]["outdated_by"]]),
+                                     ("awaiting", ["e2"]))
                 # A measurement is no decision, and an earlier one stands.
                 questions["permit"]["measurable"] = True
                 self.assertEqual(recheck.evaluate(questions, edges)["permit"]["status"], "answered")
+
+    def test_an_objection_never_makes_more_decisions_current(self):
+        for questions, edges in graphs(3000, seed=7):
+            before = recheck.evaluate(questions, edges)
+            for name in questions:
+                if questions[name]["state"] in ("yes", "no"):
+                    doubted = dict(questions, **{name: dict(questions[name], state="disputed",
+                                                            disputes=["doubt"])})
+                    after = recheck.evaluate(doubted, edges)
+                    for other in questions:
+                        self.assertEqual("outdated_by" in after[other], "outdated_by" in before[other])
 
 
 class Bridge(unittest.TestCase):
@@ -226,6 +268,13 @@ class Bridge(unittest.TestCase):
     def entries(self, report):
         refs = [entry["ref"] for entry in report["questions"]]
         self.assertEqual(len(set(refs)), len(refs))
+        beside = [entry["ref"] for entry in report["premises"]]
+        self.assertEqual(sorted(set(beside)), beside)
+        judged = {entry["ref"] for entry in report["questions"] if entry["status"] != "independent"}
+        self.assertFalse(judged & set(beside))
+        for entry in report["questions"] + report["premises"]:
+            for step in entry["reasons"] + entry.get("unmet", []):
+                self.assertIn(step["premise"], judged | set(beside))
         return {entry["ref"]: entry for entry in report["questions"]}
 
     def summary(self, report):
@@ -250,7 +299,7 @@ class Bridge(unittest.TestCase):
             first[d.name("Checks", line)] for line in d.QUESTIONS)
         self.assertEqual((rails["needs"], cycles["needs"]), ("measurement", "decision"))
         met = dict(dependency=d.name("Depends", d.RAILS_LOAD), premise=load["ref"], needs="yes",
-                   found="yes", answer=d.name("Checks", d.HELD))
+                   found="yes", answer=d.name("Checks", d.HELD), day="2026-04-02")
         self.assertEqual(rails["reasons"], [met])
         doubt = [d.name("Objections", d.WALKING)]
         self.assertEqual(cycles["reasons"], [dict(met, dependency=d.name("Depends", d.CYCLES_LOAD),
@@ -263,6 +312,8 @@ class Bridge(unittest.TestCase):
         self.assertEqual({step["premise"] for step in signs["reasons"]}, {cycles["ref"], route["ref"]})
         self.assertEqual([step["premise"] for step in route["reasons"]], [signs["ref"]])
         self.assertEqual((park["reasons"], park["state"], held["retired"]), ([], "missing", []))
+        self.assertEqual((held["premises"], load["day"], rails["contested"]), ([], "2026-04-02", {}))
+        self.assertEqual(cycles["contested"], {d.name("Depends", d.CYCLES_LOAD): doubt})
 
         # The same answer for another reader and after a rebuilt index.
         self.assertEqual(self.read(actor="person:warden"), held)
@@ -278,7 +329,7 @@ class Bridge(unittest.TestCase):
             d.SIGNS: ("awaiting", "awaiting"), d.ROUTE: ("awaiting", "awaiting"),
             d.PARK: ("independent", "independent")})
         second = self.entries(failed)
-        refuted = dict(met, found="no", answer=d.name("Checks", d.FAILED))
+        refuted = dict(met, found="no", answer=d.name("Checks", d.FAILED), day="2026-04-03")
         self.assertEqual(second[rails["ref"]]["reasons"], [refuted])
         # The shortest chain runs through the railings, never through the disputed line.
         self.assertEqual(second[ramps["ref"]]["reasons"], [
@@ -307,9 +358,30 @@ class Bridge(unittest.TestCase):
         self.assertEqual((cycles["state"], cycles["status"], cycles["needs"]),
                          ("yes", "answerable", "decision"))
         self.assertEqual(cycles["answer"], d.name("Checks", allowed))
-        self.assertEqual(cycles["outdated_by"], [d.name("Depends", d.CYCLES_LOAD)])
+        newer = dict(dependency=d.name("Depends", d.CYCLES_LOAD), premise=d.name("Checks", d.LOAD),
+                     needs="yes", found="yes", answer=d.name("Checks", d.HELD), day="2026-04-02",
+                     contested=[d.name("Objections", d.WALKING)])
+        self.assertEqual((cycles["outdated_by"], cycles["day"]), ([newer], "2026-04-01"))
         waiting = {step["premise"]: step for step in signs["reasons"]}[cycles["ref"]]
-        self.assertEqual((waiting["found"], waiting["answer"]), ("outdated", cycles["answer"]))
+        self.assertEqual((waiting["found"], waiting["answer"], waiting["day"]),
+                         ("outdated", cycles["answer"], "2026-04-01"))
+        # The permission is the latest line of its question, and still not one to rely on.
+        report = self.read(allowed)
+        self.assertEqual((report["adopted"]["state"], report["adopted"]["current"]),
+                         ("outdated", d.name("Checks", allowed)))
+
+        # Doubting the load test afterwards grants no new permission.
+        doubt = d.objection("Checks", d.HELD, "The gauge was not zeroed", 3)
+        d.note(self.root, "Objections", d.WALKING, doubt)
+        found = self.entries(self.read())
+        cycles, signs = found[cycles["ref"]], found[signs["ref"]]
+        disputed = dict(newer, found="disputed", disputes=[d.name("Objections", doubt)])
+        self.assertEqual((cycles["state"], cycles["status"], cycles["outdated_by"]),
+                         ("yes", "awaiting", [disputed]))
+        self.assertEqual(cycles["reasons"], [disputed])
+        self.assertEqual(signs["status"], "awaiting")
+        self.assertEqual({step["found"] for step in signs["reasons"]}, {"outdated", "open"})
+        d.note(self.root, "Objections", d.WALKING)
 
         again = d.answer(allowed, "yes", 2)
         fits = d.answer(d.RAILS, "yes", 1)
@@ -318,6 +390,11 @@ class Bridge(unittest.TestCase):
         cycles, rails = found[cycles["ref"]], found[d.name("Checks", d.RAILS)]
         self.assertEqual((cycles["status"], cycles["answer"]), ("answered", d.name("Checks", again)))
         self.assertNotIn("outdated_by", cycles)
+        # The objection to its dependency stays in view although nothing waits on it.
+        self.assertEqual((cycles["reasons"], cycles["contested"]), (
+            [], {d.name("Depends", d.CYCLES_LOAD): [d.name("Objections", d.WALKING)]}))
+        self.assertEqual(self.read(again)["adopted"]["state"], "current")
+        self.assertEqual(self.read(allowed)["adopted"]["state"], "replaced")
         # The earlier railing measurement stands, so the ramps can now be measured.
         self.assertEqual((rails["status"], rails["was"]), ("answered", "answered"))
         ramps = found[d.name("Checks", d.RAMPS)]
@@ -333,9 +410,47 @@ class Bridge(unittest.TestCase):
                          ("invalidated", "yes", d.name("Checks", fits)))
         # The disputed line cannot void the earlier permission, which is no longer current.
         self.assertEqual((cycles["status"], cycles["state"], cycles["outdated_by"]),
-                         ("awaiting", "yes", [d.name("Depends", d.CYCLES_LOAD)]))
+                         ("awaiting", "yes", cycles["reasons"]))
         self.assertEqual([(step["found"], step["answer"]) for step in cycles["reasons"]],
                          [("no", d.name("Checks", failed))])
+
+    def test_premises_beside_the_adopted_question_are_listed(self):
+        depth = d.observation("question", "measurable: Is the river below the flood mark?")
+        permit = d.observation("question", "Has the harbour office issued the works permit?")
+        permit_depth, rails_permit = d.needs(permit, depth), d.needs(d.RAILS, permit)
+        issued, below = d.answer(permit, "yes", 1), d.answer(depth, "yes", 2)
+        d.note(self.root, "Checks", *d.QUESTIONS, d.HELD, depth, permit, issued, below)
+        d.note(self.root, "Depends", *d.DEPENDS, permit_depth, rails_permit)
+        report = self.read()
+        rails = self.entries(report)[d.name("Checks", d.RAILS)]
+        self.assertEqual((rails["was"], rails["status"]), ("awaiting", "awaiting"))
+        self.assertEqual(rails["reasons"], [dict(
+            dependency=d.name("Depends", rails_permit), premise=d.name("Checks", permit), needs="yes",
+            found="outdated", answer=d.name("Checks", issued), day="2026-04-01")])
+        # The permit and the measurement that overtook it are both there to open.
+        beside = {entry["ref"]: entry for entry in report["premises"]}
+        self.assertEqual(set(beside), {d.name("Checks", permit), d.name("Checks", depth)})
+        office, river = beside[d.name("Checks", permit)], beside[d.name("Checks", depth)]
+        self.assertEqual((office["status"], office["was"], office["needs"], office["day"]),
+                         ("answerable", "answerable", "decision", "2026-04-01"))
+        self.assertEqual(office["reasons"], [dict(
+            dependency=d.name("Depends", permit_depth), premise=river["ref"], needs="yes",
+            found="yes", answer=d.name("Checks", below), day="2026-04-02")])
+        self.assertEqual(office["outdated_by"], office["reasons"])
+        self.assertEqual((river["status"], river["answer"], river["day"]),
+                         ("answered", d.name("Checks", below), "2026-04-02"))
+        # Asking about a premise places it against the adoption and keeps its own standing.
+        asked = self.read(asked=[permit])
+        self.assertEqual(self.entries(asked)[office["ref"]]["status"], "independent")
+        self.assertEqual(asked["premises"], report["premises"])
+        # An objection to an unrelated question's own dependency is not lost either.
+        park_depth = d.needs(d.PARK, depth)
+        doubt = d.objection("Depends", park_depth, "The car park is above the flood mark")
+        d.note(self.root, "Depends", *d.DEPENDS, permit_depth, rails_permit, park_depth)
+        d.note(self.root, "Objections", d.WALKING, doubt)
+        park = self.entries(self.read())[d.name("Checks", d.PARK)]
+        self.assertEqual((park["status"], park["contested"]), (
+            "independent", {d.name("Depends", park_depth): [d.name("Objections", doubt)]}))
 
     def test_objections_and_withdrawals_stay_visible(self):
         doubt = d.objection("Checks", d.HELD, "The gauge was not zeroed", 2)
@@ -350,7 +465,8 @@ class Bridge(unittest.TestCase):
         self.assertEqual((rails["was"], rails["status"]), ("awaiting", "awaiting"))
         self.assertEqual(rails["reasons"], [dict(
             dependency=d.name("Depends", d.RAILS_LOAD), premise=load["ref"], needs="yes",
-            found="disputed", disputes=[d.name("Objections", doubt)])])
+            found="disputed", answer=d.name("Checks", d.HELD), day="2026-04-02",
+            disputes=[d.name("Objections", doubt)])])
 
         # A withdrawn dependency no longer ties the railings to the load test.
         d.seed(self.root, d.HELD, d.FAILED)
@@ -358,7 +474,7 @@ class Bridge(unittest.TestCase):
         d.note(self.root, "Depends", *d.DEPENDS, withdrawn)
         report = self.read(d.FAILED, [d.PARK, d.RAILS])
         self.assertEqual(report["retired"], [dict(dependency=d.name("Depends", d.RAILS_LOAD),
-                                                  by=d.name("Depends", withdrawn))])
+                                                  by=d.name("Depends", withdrawn), objections=[])])
         found = self.entries(report)
         self.assertEqual(found[rails["ref"]]["status"], "independent")
         ramps = found[d.name("Checks", d.RAMPS)]
@@ -371,6 +487,9 @@ class Bridge(unittest.TestCase):
         report = self.read(d.FAILED, [d.CYCLES, d.SIGNS])
         self.assertEqual([item["dependency"] for item in report["retired"]],
                          sorted(d.name("Depends", line) for line in (d.RAILS_LOAD, d.CYCLES_LOAD)))
+        self.assertEqual({item["dependency"]: item["objections"] for item in report["retired"]}, {
+            d.name("Depends", d.RAILS_LOAD): [],
+            d.name("Depends", d.CYCLES_LOAD): [d.name("Objections", d.WALKING)]})
         self.assertEqual([entry["status"] for entry in report["questions"]],
                          ["answered", "independent", "independent"])
         d.note(self.root, "Depends", *d.DEPENDS, withdrawn)
@@ -404,7 +523,8 @@ class Bridge(unittest.TestCase):
                          ("invalidated", "no", d.name("Checks", closed)))
         self.assertEqual(park["reasons"], [dict(
             dependency=d.name("Depends", own), premise=park["ref"], needs="yes", found="no",
-            answer=d.name("Checks", closed))])
+            answer=d.name("Checks", closed), day="2026-04-02")])
+        self.assertEqual(report["adopted"]["state"], "invalidated")
 
         # A no inside a cycle voids each member once, the answered ones included.
         refuted = d.answer(d.SIGNS, "no")
@@ -416,7 +536,7 @@ class Bridge(unittest.TestCase):
             d.RAILS: "invalidated", d.RAMPS: "invalidated", d.CYCLES: "awaiting"})
         signs, route = (found[d.name("Checks", line)] for line in (d.SIGNS, d.ROUTE))
         direct = dict(dependency=d.name("Depends", d.ROUTE_SIGNS), premise=signs["ref"], needs="yes",
-                      found="no", answer=d.name("Checks", refuted))
+                      found="no", answer=d.name("Checks", refuted), day="2026-04-02")
         self.assertEqual(route["reasons"], [direct])
         self.assertEqual(signs["reasons"], [
             dict(dependency=d.name("Depends", d.SIGNS_ROUTE), premise=route["ref"], needs="yes",
@@ -429,27 +549,26 @@ class Bridge(unittest.TestCase):
         secret = d.observation("question", "Is the private mooring leased?")
         leased = d.answer(secret)
         d.note(self.root, "Checks", secret, leased, vault="person/warden")
-        command = ["--adopted", d.name("Checks", leased, "person/warden")]
-        hidden = subprocess.run(
-            [sys.executable, "-IB", d.HERE / "recheck.py", "--binary", BINARY, "--root", self.root,
-             "--as", "person:reader", *command], env=d.environment(self.root), capture_output=True,
-            text=True)
+
+        def ask(actor):
+            return subprocess.run(
+                [sys.executable, "-IB", d.HERE / "recheck.py", "--binary", BINARY, "--root", self.root,
+                 "--as", actor, "--adopted", d.name("Checks", leased, "person/warden")],
+                env=d.environment(self.root), capture_output=True, text=True)
+
         d.sync(BINARY, self.root)
-        shown = subprocess.run(
-            [sys.executable, "-IB", d.HERE / "recheck.py", "--binary", BINARY, "--root", self.root,
-             "--as", "person:warden", *command], env=d.environment(self.root), capture_output=True,
-            text=True)
+        shown, hidden = ask("person:warden"), ask("person:reader")
         self.assertEqual((shown.returncode, json.loads(shown.stdout)["coverage"]), (0, "complete"))
+        self.assertEqual(json.loads(shown.stdout)["questions"][0]["question"],
+                         "Is the private mooring leased?")
         shutil.rmtree(self.root / "vaults/person")
         d.sync(BINARY, self.root)
-        absent = subprocess.run(
-            [sys.executable, "-IB", d.HERE / "recheck.py", "--binary", BINARY, "--root", self.root,
-             "--as", "person:reader", *command], env=d.environment(self.root), capture_output=True,
-            text=True)
-        self.assertEqual((hidden.returncode, hidden.stdout, hidden.stderr),
-                         (absent.returncode, absent.stdout, absent.stderr))
-        self.assertEqual(json.loads(absent.stdout),
-                         {"coverage": "incomplete", "adopted": None, "questions": None})
+        absent, gone = ask("person:reader"), ask("person:warden")
+        for other in (absent, gone):
+            self.assertEqual((hidden.returncode, hidden.stdout, hidden.stderr),
+                             (other.returncode, other.stdout, other.stderr))
+        self.assertEqual((hidden.returncode, json.loads(hidden.stdout)),
+                         (1, {"coverage": "incomplete", "adopted": None, "questions": None}))
 
         self.read(d.LOAD, code=1)
         self.read(asked=[secret], code=1)
@@ -500,9 +619,33 @@ class Bridge(unittest.TestCase):
         self.read(code=1)
         d.note(self.root, "Depends", d.CYCLES_LOAD)
         self.assertEqual(len(self.read()["questions"]), 3)
+        towpath = d.observation("question", "Is the towpath open?")
+        cleared = d.answer(towpath)
+        d.note(self.root, "Checks", *d.QUESTIONS, d.HELD, towpath, cleared)
+        self.assertEqual(self.read()["coverage"], "complete")
+        d.note(self.root, "Depends", d.CYCLES_LOAD, d.needs(d.PARK, cleared))
+        self.read(code=1)
+        d.note(self.root, "Depends", d.CYCLES_LOAD, d.needs(decision, d.PARK))
+        d.note(self.root, "Checks", *d.QUESTIONS, d.HELD, decision)
+        self.read(code=1)
+        d.note(self.root, "Depends", d.CYCLES_LOAD)
         dangling = d.observation("question", "Is the towpath open? [[Checks#^" + "0" * 12 + "]]")
         d.note(self.root, "Checks", *d.QUESTIONS, d.HELD, dangling)
         self.read(asked=[dangling], code=1)
+        objections = {
+            "a sourced objection": d.WALKING.replace("(unsourced - owner fiat, bridge log)",
+                                                     "(by:reader 2026-04-01) src:[[Checks]]"),
+            "a hunch": d.WALKING.replace("#stated", "#hunch"),
+            "an objection for later": d.WALKING.replace("2026-", "2999-"),
+            "an effective period": d.WALKING.replace("] Riders", "] @effective:2026-04-01 Riders"),
+            "an objection to an answer": d.objection("Checks", d.HELD, "Not zeroed").replace(
+                "#stated", "#inferred"),
+        }
+        for case, line in objections.items():
+            with self.subTest(case):
+                d.seed(self.root, d.HELD)
+                d.note(self.root, "Objections", line)
+                self.read(code=1)
         d.seed(self.root, d.HELD)
         d.note(self.root, "Depends", *d.DEPENDS, d.RAILS_LOAD)
         self.read(code=1)
@@ -541,7 +684,9 @@ class Bridge(unittest.TestCase):
         args = ["recheck.py", "--binary", str(BINARY), "--root", str(self.root),
                 "--as", "person:reader", "--adopted", d.name("Checks", d.HELD)]
         original = recheck.Reader.must
-        for problem in ("none", "cut", "revoked 1", "revoked 2", "revoked 3", "revoked 4", "moved"):
+        problems = ["none", "cut", "moved", "unlisted", "renamed 3 4"] + [
+            f"{change} {call}" for call in (1, 2, 3, 4) for change in ("revoked", "renamed", "widened")]
+        for problem in problems:
             calls = []
 
             def call(reader, tool, **params):
@@ -551,6 +696,13 @@ class Bridge(unittest.TestCase):
                     body["edges"][0]["cut"] = True
                 if problem == f"revoked {calls.count('status')}" and tool == "status":
                     body["server"]["vaults"] = []
+                if tool == "status" and problem.startswith("renamed") \
+                        and str(calls.count("status")) in problem.split():
+                    body["server"]["principal"] = "harbour"
+                if problem == "unlisted" and tool == "status":
+                    body["server"]["vaults"] = ["person/reader"]
+                if problem == f"widened {calls.count('status')}" and tool == "status":
+                    body["server"]["vaults"] = body["server"]["vaults"] + ["team/other"]
                 if problem == "moved" and tool == "read" and calls.count("status") == 3:
                     body["loc"]["checksum"] = body["loc"]["checksum"][:-1] + "0"
                     for line in body["lines"]:
@@ -567,6 +719,10 @@ class Bridge(unittest.TestCase):
                     self.assertEqual(printed, recheck.INCOMPLETE)
             # Only reads: nothing is commissioned, cancelled or written.
             self.assertLessEqual(set(calls), {"status", "read", "links"})
+            if problem.endswith(" 4"):
+                self.assertEqual(calls.count("status"), 4)
+            if problem == "unlisted":
+                self.assertEqual(calls, ["status"])
             if problem == "none":
                 self.assertEqual((set(calls), calls.count("status")), ({"status", "read", "links"}, 4))
 
