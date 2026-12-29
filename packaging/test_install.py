@@ -114,6 +114,7 @@ class Machine:
         self.archive = release.files / release.archive
         check(self.digest() == release.binary(), self.bin, "is not the executable of", release.archive)
         check(self.run("exograph", "--version") == "exograph %s\n" % release.version, "another version is reported")
+        return out
 
     def digest(self):
         return hashlib.sha256(self.bin.read_bytes()).hexdigest()
@@ -128,6 +129,23 @@ class Machine:
 
     def sync(self, *flags):
         check(json.loads(self.run("exograph", "sync", *flags))["ok"], "sync is not ok")
+
+    def sqlite_files(self):
+        """Catch sidecars by name and SQLite databases even under a new name."""
+        files = {}
+        for path in (self.root / "index").rglob("*"):
+            if path.is_file():
+                data = path.read_bytes()
+                if ".sqlite" in path.name or data.startswith(b"SQLite format 3\0"):
+                    files[path.relative_to(self.root)] = hashlib.sha256(data).digest()
+        return files
+
+    def portable_index(self, legacy):
+        index = self.root / "index/rattle-v1"
+        for name in ("vault/index", "vault/stamp"):
+            path = index / name
+            check(path.is_file() and path.stat().st_size, "missing or empty", path)
+        check(self.sqlite_files() == legacy, "portable build added, removed or changed SQLite files")
 
     def web_ui(self):
         """The installed executable must serve the built web UI, and its API."""
@@ -183,18 +201,26 @@ class Machine:
 
 def clean_install(base, new):
     m = Machine(base)
-    m.install(new)
+    out = m.install(new)
+    check("exograph demo" in out, out)
+    demo = m.run("exograph", "demo")
+    check(re.search(r"^Current +The launch is Friday\.", demo, re.MULTILINE), demo)
+    check(not m.root.exists(), "demo created the user's memory")
     m.run("exograph", "init", "--name", "alice", "--no-clients")
+    check(not m.sqlite_files(), "portable init created SQLite files")
     check(m.call("status")["server"]["version"] == new.version, "status reports another version")
     m.write("harbour.md", "Harbour", TEAL)
     m.sync()
     m.must_find("teal", "notes", "harbour.md")
+    m.portable_index({})
     m.web_ui()
+    m.portable_index({})
 
 
 def upgrade(base, old, new):
     m = Machine(base)
-    m.install(old)
+    out = m.install(old)
+    check("exograph demo" not in out, out)
     original = m.digest()
     code = m.home / "code"
     code.mkdir()
@@ -207,6 +233,10 @@ def upgrade(base, old, new):
     m.sync()
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
+    legacy = m.sqlite_files()
+    check(pathlib.Path("index/catalog-v1.sqlite") in legacy and
+          any(p.is_relative_to("index/shards") and p.suffix == ".sqlite" for p in legacy),
+          "expected an original catalog and shard before upgrade")
     kept = [m.root / "exograph.toml", *(m.root / "vaults").rglob("harbour.md")]
     check(len(kept) == 2, "one note should be on disk:", kept)
     before = [p.read_bytes() for p in kept]
@@ -223,12 +253,16 @@ def upgrade(base, old, new):
     m.sync("--no-fetch")
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
+    m.portable_index(legacy)
+    check(any(p.is_file() and p.stat().st_size for p in (m.root / "index/rattle-v1/repos").rglob("state")),
+          "missing portable repository index")
     m.write("quay.md", "Quay", QUAY)
     m.sync("--no-fetch")
     m.must_find("Mondays", "notes", "quay.md")
     m.must_find("teal", "notes", "harbour.md")
     m.must_find("larkspur_total", "code", "lib.rs")
     check([p.read_bytes() for p in kept] == before, "the new version changed the original's files")
+    m.portable_index(legacy)
 
     # And back: the original still has its index, and finds what it found, with no sync.
     # The note the rewrite wrote is in the vault, where the original reads it.

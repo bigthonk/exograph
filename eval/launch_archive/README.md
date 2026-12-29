@@ -35,7 +35,8 @@ the location of the staged files. For the focused tests, substitute `test.mjs`
 for `run.mjs` with the same arguments. They require a real pass. They check
 that the runner rejects a missing archive or wrong checksum before calling
 the installer, and detects a stale embedded JavaScript file even when its
-filename and the binary revision still match.
+filename and the binary revision still match. They also run the optional
+correction journey below and try the historical source as the current one.
 
 ```sh
 # ubuntu-24.04
@@ -77,3 +78,43 @@ the JSON. Raw browser and server diagnostics can contain sign-in links.
 If interrupted before it prints a result, discard that run and check for
 leftover processes and the temporary `Atlas clean install ` directory.
 This manual check complements [the offline handoff](../release_handoff/README.md).
+
+## Optional rehearsal of a corrected decision
+
+Run the normal smoke check first. With the same trusted files, checkout and
+browser, add `--correction` to the matching command above for a separate run.
+For example, with `target` and `name` set as for the build, run
+
+```sh
+node eval/launch_archive/run.mjs --correction --target "$target" \
+  --archive "dist/exograph-$name-$target.tar.gz" --manifest dist/SHA256SUMS
+```
+
+In a fresh home the runner puts a fictional timetable in Alice's private
+`sources/` and uses the installed program's `call` command to append a decision
+to `ferry.md`. Chromium selects **Take the Thursday ferry.** in Atlas and
+keeps the line's relative address. With the UI stopped, the runner adds a
+second timetable and appends a Friday correction using the original write's
+checksum and line ID. Both UI starts check the embedded assets against
+`ui/dist`. The new browser signs in again before opening the bookmark on the
+new port.
+
+Thursday must still be selected and marked superseded. **Replaced by** must
+show Friday and its timetable. In **Open in Inspector**, select Thursday,
+open its evidence, go Back and follow **Open the line that replaced it**.
+The runner checks both line addresses against the write receipts, the dates
+and the two source links and passages. Thursday leads to the east quay in
+`sources/first.md`. Friday is current and leads to the west quay in
+`sources/revised.md`.
+
+Keep the second JSON line separately. Require exit zero, `PASS`, cleanup and
+the five relative destinations in `correction`. A missing result or unavailable
+link leaves the evidence unverified. A failure at `current_source_link` means
+the runner could not establish a resolved link. At `current_source_target`
+it found a link but the citation failed the check. Neither proves a decision
+was withdrawn. The focused test requires the source check to reject the old
+destination and distinguishes it from a missing link.
+
+This checks one local reader, one replacement and two readable sources on
+one target. It does not test hosted sharing, approvals, backup restoration
+or an upgrade. It adds no requirement to the release workflow.

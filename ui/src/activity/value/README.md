@@ -1,8 +1,40 @@
 # What memory was used for
 
-A read-only view of whether memory helped: a few numbers over a window of time, each with
-the records behind it. It fetches nothing and is registered nowhere. The caller reads the
-records, and this folder measures and shows them.
+## Inspect a second session
+
+1. In **Activity** open the **Write log**. Choose the receiving agent, vault and dates,
+   then select **Inspect recall and citations**. Without **Since**, the snapshot covers
+   the last 24 hours ending at **Until** or now and extends back to include older
+   loaded writes. Dates include the whole UTC day up to now.
+2. Open **Show the records** on either card. Tab to a note or line and press Enter
+   to inspect it. Recall shows calls and notes. Reuse links the earlier source and
+   the later line that cites it. A **Replaced line** is historical. Check its correction
+   in the Inspector before relying on it.
+3. Change a filter to close the snapshot. Close and reopen it to pick up new records.
+   Opening the log alone makes no requests for these measures.
+
+The trace only covers calls visible to you. The agent filter matches the caller, and
+the vault filter applies to both ends of a citation and to recall. Provenance filters
+the receiving lines. Calls have no provenance, so recall is unavailable with that filter.
+The source can predate the window or have a different author or provenance.
+
+For example, if the second session opens two earlier notes, then writes a line naming
+one of them with both in its read-set, recall is 2 of 2 and reuse is 1 of 2 (assuming
+no other results). Before the write there is no citation denominator. A correction
+can itself cite the old line. Neither measure establishes an action, time saved or
+a better outcome.
+
+Each opening checks at most the newest 100 visible calls, outgoing links for 12 lines
+of the loaded writes (one page per line), 24 distinct notes and one page of 200
+writes to date sources. That is at most 38 extra requests. A missing or shortened page
+can leave a result **Incomplete**. **Unavailable** means the records cannot answer the
+question. Neither state rules out further citations. The trace can expire, and the
+notes and links are read as they stand now, even for a past window.
+
+## Component
+
+`ActivitySnapshot` reads the records. It asks `ActivityValue` for only the first two
+measures below. To show all measures from records you already have, use
 
 ```tsx
 import { ActivityValue, type ValueInput } from '../activity/value';

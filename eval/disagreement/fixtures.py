@@ -63,19 +63,22 @@ created: 2026-11-01
     return record
 
 
-def seed(root):
+def seed(root, names=None):
     """Write fixed Markdown and derive locations and IDs from its bytes (§§4.4, 7.5)."""
+    names = names or {}
+    owners = {names.get(name, name): person for name, person in OWNERS.items()}
     config = 'schema = 2\norganisation = "ferries"\n'
-    for name, person in OWNERS.items():
+    for name, person in owners.items():
         config += f'[people.{person}]\n[agents.{name}]\nkind = "ai"\nowner = "person:{person}"\n'
     (root / "exograph.toml").write_text(config)
     vault = root / "vaults/org"
     (vault / ".exograph/authors").mkdir(parents=True)
     (vault / "sources").mkdir()
-    authors = {name: author(vault, name, owner) for name, owner in OWNERS.items()}
+    authors = {name: author(vault, name, owner) for name, owner in owners.items()}
     files = {"sources/radio.md": "---\ntitle: Radio\ntype: source\n---\n"}
     records = {}
     for i, (key, name, day, category, text, provenance, target) in enumerate(ROWS, 1):
+        name = names.get(name, name)
         path = name + ".md"
         files.setdefault(path, f"---\ntitle: {name}\ntype: project\n---\n## Observations\n")
         date = f"2026-11-{day:02}"
@@ -125,10 +128,15 @@ def expected(records):
                          "to": targets[name], "by": {"actor": row["author"]["actor"], "kind": "ai"}}
                         for name in sorted(targets)]
 
+    def position(key):
+        loc = records[key]["loc"]
+        return loc["vault"], loc["note"], loc["lines"]
+
     answers = {}
     for topic, (status, current, reviews, previous) in QUESTIONS.items():
         history = [records[k]["loc"] for k in current + reviews + previous]
-        answers[topic] = dict(status=status, current=[records[k] for k in current],
+        ordered = sorted(current, key=position)
+        answers[topic] = dict(status=status, current=[records[k] for k in ordered],
                               reviews=[records[k] for k in reviews], previous=[records[k] for k in previous],
                               history=sorted(history, key=lambda loc: (loc["note"], loc["lines"])))
     return answers

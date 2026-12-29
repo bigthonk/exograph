@@ -80,7 +80,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             return;
           }
           if (result.kind === 'refused') {
-            handlers.onLost(result.message);
+            handlers.onLost(result.message, true);
             return;
           }
           if (result.kind === 'lost') {
@@ -96,8 +96,9 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           if (result.page.reset) handlers.onReset();
           const pages = [result.page];
           let older = result.page.older;
-          let loaded = result.page.events.length;
-          while (older !== undefined && loaded < 1000) {
+          let pageFailed = false;
+          // Ten pages of at most 100, even if a page is empty or the file resets.
+          for (let page = 1; older !== undefined && page < 10; page += 1) {
             const moreOptions: Parameters<typeof fetchTracePage>[0] = {
               own,
               before: older,
@@ -108,15 +109,32 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             if (options.getToken) moreOptions.getToken = options.getToken;
             if (options.baseUrl) moreOptions.baseUrl = options.baseUrl;
             const more = await fetchTracePage(moreOptions);
-            if (more.kind !== 'page') break;
+            if (more.kind === 'denied') {
+              handlers.onDenied('unauthorized', more.token);
+              return;
+            }
+            if (more.kind === 'refused') {
+              handlers.onLost(more.message, true);
+              return;
+            }
+            if (more.kind !== 'page') {
+              pageFailed = true;
+              break;
+            }
+            if (more.page.reset || !more.page.newest) {
+              // The cursor belonged to a previous file. This is a new first page.
+              handlers.onReset();
+              pages.length = 0;
+            }
             pages.push(more.page);
-            loaded += more.page.events.length;
             older = more.page.older;
           }
+          const from = pages[0]?.newest;
+          handlers.onHistory?.(from?.split('-')[0]);
           const chronological = pages.flatMap((page) => page.events).reverse();
           for (const event of chronological) handlers.onEvent(event);
+          if (older !== undefined) handlers.onGap(pageFailed ? undefined : 'limit');
           handlers.onOpen();
-          const from = result.page.newest;
           const streamOptions: Parameters<typeof createEventStream>[0] = {
             coordinateTabs: options.coordinateTabs ?? false,
             own,
