@@ -1,0 +1,73 @@
+{
+ "id": "maple",
+ "organisation": "maple-studio",
+ "people": {"kim": {"teams": ["maple"]}, "lee": {"teams": ["maple"]}, "pat": {"teams": []}},
+ "agents": {},
+ "vault": "team/maple",
+ "sources": [
+  {
+   "path": "sources/chats/maple.md", "title": "Maple log",
+   "messages": [
+    "Kim: Mirrored recording failed with one disk and one port. Keep single recording for now.",
+    "Kim: We had 1 of 2 required ports.",
+    "Lee: Amber now has disks=1 ports=1.",
+    "Lee: Lilac now has disks=1 ports=2.",
+    "Lee: Cobalt now has disks=2 ports=1.",
+    "Kim: Correction. We had 1 of 2 required disks. Ports were irrelevant."
+   ]
+  }
+ ],
+ "sessions": [
+  {
+   "as": "person:kim", "for": [], "client": {"name": "maple-writer", "version": "1"},
+   "writes": [
+    {
+     "note": "decisions/recording.md", "title": "Maple recording", "type": "decision",
+     "lines": [
+      {"key": "decision", "category": "rejected", "provenance": "stated", "date": "2026-12-01",
+       "text": "Maple rejected mirrored recording after a failed trial with one disk and one port and kept single recording",
+       "sources": [{"title": "Maple log", "at": "m1"}]},
+      {"key": "old", "category": "reason", "provenance": "stated", "date": "2026-12-01",
+       "text": "Maple trial failure arose because mirroring requires 2 ports and the rig had 1",
+       "sources": [{"title": "Maple log", "at": "m2"}]}
+     ]
+    },
+    {
+     "note": "projects/rigs.md", "title": "Maple rigs", "type": "project",
+     "lines": [
+      {"key": "unchanged", "category": "fact", "provenance": "stated", "date": "2026-12-02",
+       "text": "Maple rig Amber inventory lists disks 1 and ports 1",
+       "sources": [{"title": "Maple log", "at": "m3"}]},
+      {"key": "irrelevant", "category": "fact", "provenance": "stated", "date": "2026-12-02",
+       "text": "Maple rig Lilac inventory lists disks 1 and ports 2",
+       "sources": [{"title": "Maple log", "at": "m4"}]},
+      {"key": "changed", "category": "fact", "provenance": "stated", "date": "2026-12-02",
+       "text": "Maple rig Cobalt inventory lists disks 2 and ports 1",
+       "sources": [{"title": "Maple log", "at": "m5"}]}
+     ]
+    }
+   ]
+  },
+  {
+   "as": "person:kim", "for": [], "client": {"name": "maple-writer", "version": "1"},
+   "writes": [
+    {
+     "note": "decisions/recording.md",
+     "lines": [
+      {"key": "reason", "category": "supersedes", "provenance": "stated", "date": "2026-12-03",
+       "text": "Maple trial failure arose because mirroring requires 2 disks and the rig had 1, replacing {replaces}", "replaces": "old",
+       "sources": [{"title": "Maple log", "at": "m6"}]}
+     ]
+    }
+   ]
+  }
+ ],
+ "reader": {"as": "person:lee", "for": [], "client": {"name": "maple-reader", "version": "1"}},
+ "questions": [
+  {"id": "decision", "text": "Maple rejected mirrored recording", "expect": ["decision"]},
+  {"id": "reason", "text": "Maple trial failure", "expect": ["reason"]},
+  {"id": "unchanged", "text": "Maple rig Amber", "expect": ["unchanged"]},
+  {"id": "irrelevant", "text": "Maple rig Lilac", "expect": ["irrelevant"]},
+  {"id": "changed", "text": "Maple rig Cobalt", "expect": ["changed"]}
+ ]
+}

@@ -57,6 +57,7 @@ import {
   topicTitle,
 } from './plain';
 import type { LinePlace } from './request';
+import { SaveCheck } from './SaveCheck';
 import { StaleComparison } from './StaleComparison';
 import { readingText, useComposer } from './useComposer';
 import { sameTitle, useTopic } from './useTopic';
@@ -485,6 +486,7 @@ export function CaptureForm({
             ) : null}
           </div>
         ) : null}
+        {composer.lostSave ? <SaveCheck save={composer.lostSave} /> : null}
         {change ? (
           <StaleComparison
             confirm={

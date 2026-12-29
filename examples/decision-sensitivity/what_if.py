@@ -1,6 +1,7 @@
 """Show which visible support paths a decision would lose without selected observations."""
 
 import argparse
+from itertools import combinations
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import lineage  # noqa: E402
 from lineage import why  # noqa: E402
 
 MAX_EXCLUSIONS = 8
+MAX_COMBINATIONS = 4096
 
 
 class InvalidSelection(ValueError):
@@ -47,12 +49,18 @@ def origin_count(paths):
     return len({origin(path) for path in paths})
 
 
-def empty_report(joint):
-    report = dict(hypothetical=True, result="unknown", decision=None, excluded=None,
-                  lost=None, remaining=None, origins_before=None, origins_remaining=None,
+def empty_report(joint=False, discover=False):
+    report = dict(hypothetical=True, result="unknown", decision=None, origins_before=None,
                   reviews=[], unknowns=[],
                   limits="Visible explicit paths only. Counts establish neither independence, "
                          "causation nor truth. Reviews are preserved from the original record.")
+    if discover:
+        report["limits"] += " Losing support does not reverse the decision."
+        report.update(paths=None, search=None,
+                      walk=dict(complete=False, visits=None, max_visits=lineage.MAX_VISITS,
+                                max_depth=lineage.MAX_DEPTH))
+        return report
+    report.update(excluded=None, lost=None, remaining=None, origins_remaining=None)
     if joint:
         report.update(single_omissions=None, joint_loss=None)
     return report
@@ -134,23 +142,13 @@ class Graph:
                 if edge["name"] == "supersedes":
                     replacements.append(other)
                 if decision and edge["name"] == "mentions" and "line_id" in other:
-                    try:
-                        reason = self.read(other)
-                    except why.CannotInspect:
-                        self.gap("possible reason unavailable", loc)
-                        continue
-                    # An uncited rationale adds no path. Keep unresolved citations
-                    # in the walk so they still flag incomplete evidence.
-                    if (reason and reason["category"] == "reason"
-                            and reason["provenance"] == "stated"
-                            and (reason["sources"] or reason["anchors"])):
-                        children.append(("stated reason", other))
+                    # Check the line inside the walk so even discarded mentions
+                    # cost a visit and a cited reason is read only once.
+                    children.append(("mentions", other))
         except why.CannotInspect:
             self.gap("incoming relations incomplete", loc)
         if any(rep not in replacements for rep in obs.get("superseded_by", [])):
             self.gap("missing replacement edge", loc)
-        if not children:
-            self.gap("no explicit origin", loc)
         return children
 
     def walk(self, obs, path):
@@ -161,6 +159,8 @@ class Graph:
         key = lineage.key(loc)
         if key not in self.children:
             self.children[key] = self.expand(obs, len(path) == 1)
+        cited = False
+        gaps_before = len(self.gaps)
         for via, target in self.children[key]:
             if len(path) > lineage.MAX_DEPTH or self.visits >= lineage.MAX_VISITS:
                 self.gap("walk limit", loc)
@@ -169,8 +169,16 @@ class Graph:
             try:
                 child = None if via == "anchor" else self.read(target)
             except why.CannotInspect:
-                self.gap("citation unavailable or changed", loc)
+                self.gap("possible reason unavailable" if via == "mentions"
+                         else "citation unavailable or changed", loc)
                 continue
+            if via == "mentions":
+                if not (child and child["category"] == "reason"
+                        and child["provenance"] == "stated"
+                        and (child["sources"] or child["anchors"])):
+                    continue
+                via = "stated reason"
+            cited = True
             branch = path + [dict(via=via, loc=child["loc"] if child else target)]
             if child:
                 self.walk(child, branch)
@@ -178,6 +186,8 @@ class Graph:
                 self.paths.append(branch)
             else:
                 self.gap("expected observation", loc)
+        if not cited and len(self.gaps) == gaps_before:
+            self.gap("no explicit origin", loc)
 
 
 def split_paths(paths, removed):
@@ -188,19 +198,13 @@ def split_paths(paths, removed):
     return lost, remaining
 
 
-def compare(server, vault, decision, exclude, *others):
-    if len(others) >= MAX_EXCLUSIONS:
-        raise InvalidSelection(f"choose at most {MAX_EXCLUSIONS} observations")
-    pairs = sorted(tuple(pair) for pair in (exclude, *others))
-    for _, ident in (decision, *pairs):
-        if not re.fullmatch("[0-9a-f]{12}", ident):
-            raise InvalidSelection("expected a 12-digit lowercase hex line ID")
-    if tuple(decision) in pairs:
-        raise InvalidSelection("choose a different observation to exclude")
-    if len(set(pairs)) != len(pairs):
-        raise InvalidSelection("choose each observation only once")
+def validate(pair):
+    if not re.fullmatch("[0-9a-f]{12}", pair[1]):
+        raise InvalidSelection("expected a 12-digit lowercase hex line ID")
 
-    report = empty_report(bool(others))
+
+def collect(server, vault, decision, report):
+    validate(decision)
     graph = Graph(server, vault)
     # status has no vault filter. Its skip counts cover all readable vaults.
     ok, status, _ = server.call("status", {})
@@ -208,16 +212,94 @@ def compare(server, vault, decision, exclude, *others):
     if (not ok or why.was_cut(status) or status["server"].get("config_error")
             or vault not in status["server"]["vaults"]):
         graph.gap("scope unavailable")
-        return report
+        return graph
     if any(status["vault"]["skipped"].values()):
         graph.gap("index skipped inputs")
     start = graph.select(decision, "decision")
     if not start:
-        return report
+        return graph
     report["decision"] = start["loc"]
     graph.walk(start, [dict(via="decision", loc=start["loc"])])
     report["reviews"] = [graph.reviews[k] for k in sorted(graph.reviews)]
     report["origins_before"] = origin_count(graph.paths)
+    return graph
+
+
+def search(paths):
+    """Find inclusion-minimal observation sets hitting every resolved path."""
+    # One vault, with a consistent checksum per note. Keep copies on separate
+    # routes even when they end at the same origin.
+    routes = []
+    locations = {}
+    for path in paths:
+        route = set()
+        for hop in path[1:-1]:
+            loc = hop["loc"]
+            key = (loc["note"], loc["line_id"])
+            locations[key] = loc
+            route.add(key)
+        routes.append(route)
+    keys = sorted(locations)
+    result = dict(candidates=[locations[k] for k in keys], minimal_sets=[], visited=0,
+                  max_combinations=MAX_COMBINATIONS, max_size=MAX_EXCLUSIONS, complete=True)
+    if any(not route for route in routes):
+        return result  # A direct source or anchor survives every observation loss.
+
+    # Visit in size order. Every proper subset was already tried, including
+    # non-minimal cuts. Only a subset leaving a path has a witness.
+    survivors = {(): 0}
+    for size in range(1, min(len(keys), MAX_EXCLUSIONS) + 1):
+        for group in combinations(range(len(keys)), size):
+            if result["visited"] >= MAX_COMBINATIONS:
+                result["complete"] = False
+                return result
+            result["visited"] += 1
+            removed = {keys[i] for i in group}
+            witness = next((i for i, route in enumerate(routes) if route.isdisjoint(removed)), None)
+            if witness is not None:
+                survivors[group] = witness
+            elif all(part in survivors for part in combinations(group, size - 1)):
+                # A path surviving a subset also survives all its subsets.
+                witnesses = [dict(excluded=list(part), path=survivors[part])
+                             for n in range(size) for part in combinations(group, n)]
+                result["minimal_sets"].append(dict(excluded=list(group), witnesses=witnesses))
+    result["complete"] = len(keys) <= MAX_EXCLUSIONS
+    return result
+
+
+def discover(server, vault, decision):
+    report = empty_report(discover=True)
+    graph = collect(server, vault, decision, report)
+    report["walk"].update(complete=not graph.gaps, visits=graph.visits)
+    if report["decision"]:
+        report["paths"] = graph.paths
+    if graph.gaps:
+        return report
+    result = search(graph.paths)
+    report["search"] = result
+    if not result["complete"]:
+        graph.gap("combination limit" if result["visited"] == MAX_COMBINATIONS
+                  else "exclusion size limit")
+    else:
+        report["result"] = "minimal sets found" if result["minimal_sets"] else "no observation cut"
+    return report
+
+
+def compare(server, vault, decision, exclude, *others):
+    if len(others) >= MAX_EXCLUSIONS:
+        raise InvalidSelection(f"choose at most {MAX_EXCLUSIONS} observations")
+    pairs = sorted(tuple(pair) for pair in (exclude, *others))
+    for pair in pairs:
+        validate(pair)
+    if tuple(decision) in pairs:
+        raise InvalidSelection("choose a different observation to exclude")
+    if len(set(pairs)) != len(pairs):
+        raise InvalidSelection("choose each observation only once")
+
+    report = empty_report(bool(others))
+    graph = collect(server, vault, decision, report)
+    if not report["decision"]:
+        return report
     removed = []
     for pair in pairs:
         obs = graph.select(pair, "observation")
@@ -251,16 +333,21 @@ def main():
     parser.add_argument("--for", dest="parents", action="append", default=[])
     parser.add_argument("--vault", required=True)
     parser.add_argument("--decision", required=True, nargs=2, metavar=("NOTE", "LINE_ID"))
-    parser.add_argument("--exclude", required=True, nargs=2, metavar=("NOTE", "LINE_ID"),
-                        action="append",
-                        help=f"repeat for up to {MAX_EXCLUSIONS} distinct observations")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--exclude", nargs=2, metavar=("NOTE", "LINE_ID"), action="append",
+                      help=f"repeat for up to {MAX_EXCLUSIONS} distinct observations")
+    mode.add_argument("--discover", action="store_true",
+                      help="find minimal sets of observations whose loss removes all visible paths")
     args = parser.parse_args()
     try:
-        report = compare(Reader(args), args.vault, args.decision, *args.exclude)
+        if args.discover:
+            report = discover(Reader(args), args.vault, args.decision)
+        else:
+            report = compare(Reader(args), args.vault, args.decision, *args.exclude)
     except InvalidSelection as error:
         parser.error(str(error))
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError):
-        report = empty_report(len(args.exclude) > 1)
+        report = empty_report(len(args.exclude or []) > 1, args.discover)
         report["unknowns"].append(dict(reason="server or response unavailable", at=None))
     print(json.dumps(report, sort_keys=True, indent=2))
     return int(report["result"] == "unknown")

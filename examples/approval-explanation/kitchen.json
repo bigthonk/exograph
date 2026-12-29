@@ -1,0 +1,13 @@
+{
+  "version": "kitchen-1",
+  "vault": "org",
+  "classes": {},
+  "principals": {
+    "person:alice": {
+      "kind": "human", "owner": "person:alice", "roles": ["dispatch"], "aliases": ["alice"]
+    },
+    "person:bob": {
+      "kind": "human", "owner": "person:bob", "roles": ["safety"], "aliases": ["bob"]
+    }
+  }
+}

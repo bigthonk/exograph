@@ -1528,13 +1528,13 @@ function LiveAtlas({
             // A scrub or an eviction can hide all witnesses to a category.
             return missing.size ? readable : [...ids];
           }}
-          onSelect={({ vault, path }) => {
+          onSelect={({ vault, path, ...place }) => {
             setPanelOpen(false);
             const folder = topFolder(path);
             if ((counts.get(vault) ?? 0) > MEMORY_CAP && folder) {
               setChosen({ vault, filters: { ...filters, folder } });
             }
-            update({ vault, folder: folder || null, note: path, line: null });
+            update({ vault, folder: folder || null, note: path, line: null, ...place });
           }}
         />
         <FindCode place={code} onOpen={openCode} />

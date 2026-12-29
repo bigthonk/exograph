@@ -48,6 +48,7 @@ import {
   type DraftSource,
   type EvidenceMode,
 } from './draft';
+import { SaveCheck } from './SaveCheck';
 import { StaleComparison } from './StaleComparison';
 import { readingText, useComposer, type NoteState, type ServerProblem } from './useComposer';
 import { draftOwner } from './access';
@@ -379,6 +380,7 @@ function DraftForm({ request, onDone, onCancel }: ComposerProps) {
             </div>
           ) : null}
 
+          {composer.lostSave ? <SaveCheck save={composer.lostSave} /> : null}
           {composer.change ? (
             <StaleComparison
               confirm={

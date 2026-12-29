@@ -5,9 +5,8 @@ Verifies that a returned result actually answers the original request:
 - Every receipt binds back to the exact original request (including ordered hypotheses and rules).
 - Permitted evidence decoders are selected by test_id and independently verified provenance,
   with mutually exclusive evidence payloads so contradictory evidence cannot be ignored.
-- Content-addressed sha256: references re-decode raw receipt bytes, verify type-sensitive
-  equality (True != 1, 1.0 != 1), evaluate the freshly decoded receipt, and check sealed
-  Factory envelopes against the submitted result.
+- Original receipt bytes are decoded again and checked for type-sensitive equality.
+  Only the newly decoded evidence is evaluated. Factory envelopes must match the seal.
 - Exograph trusted-ledger provenance is independently verified against raw ledger bytes and
   producer invariants inside check_exchange (cannot be spoofed via format string alone).
 - Experimental preconditions (including checksum freshness for standalone retry_after_ack_loss)
@@ -135,6 +134,10 @@ COUNTS_CONDITIONS_KEYS = frozenset({
     "same_checksum_retry",
 })
 FACTORY_DELIVERED_STATUSES = frozenset({"verified", "review", "unknown", "saved"})
+
+
+class ReceiptDigestError(ValueError):
+    """Original bytes are missing or disagree with their content address."""
 
 
 class ScopeDeniedError(Exception):
@@ -265,7 +268,12 @@ def parse_standalone_receipt(
     When allowed_scopes is set, scope is checked immediately after JSON parsing before
     inspecting any other fields so disallowed receipts never leak field names or data.
     """
-    data = parse_json_bytes(raw)
+    return _standalone_fields(parse_json_bytes(raw), raw, expected_ref, allowed_scopes)
+
+
+def _standalone_fields(
+    data: Any, raw: bytes | None, expected_ref: str | None, allowed_scopes: set[str] | None,
+) -> Receipt:
     if type(data) is not dict:
         raise ValueError("receipt must be a JSON object")
 
@@ -425,7 +433,7 @@ def parse_factory_evidence(
         raise ValueError("Factory result_ref must use sha256:<64-hex>.")
     actual_sha = sha256_bytes(raw)
     if actual_sha != expected_sha:
-        raise ValueError("Factory evidence bytes do not match sha256 result_ref.")
+        raise ReceiptDigestError("Factory evidence bytes do not match sha256 result_ref.")
 
     data = parse_json_bytes(raw)
     if type(data) is not dict:
@@ -527,151 +535,171 @@ def parse_factory_evidence(
     return data, receipt
 
 
-def _verify_exograph_ledger_provenance(
-    rcpt: Receipt,
-    res: dict[str, Any],
-    idx: int,
-    total_attempts: int,
-) -> tuple[Receipt, str | None, str | None]:
-    """Independently verify Exograph #915 ledger provenance before granting the ledger exception.
-
-    Returns (decoded_receipt, error_code, error_message).
-    """
-    if rcpt.raw_bytes is None:
-        return (
-            rcpt,
-            "invalid_receipt",
-            "Exograph ledger provenance requires raw ledger bytes; format string alone cannot grant the ledger exception.",
-        )
-    if not is_exograph_ref(rcpt.receipt_ref):
-        return (
-            rcpt,
-            "invalid_receipt",
-            "Exograph ledger receipt_ref must be a 32-character lowercase hex handle.",
-        )
-    try:
-        ledger = parse_json_bytes(rcpt.raw_bytes)
-    except ValueError as exc:
-        return rcpt, "invalid_receipt", f"Exograph ledger bytes are invalid JSON: {exc}"
-
+def exograph_records(ledger: Any, ledger_raw: bytes) -> list[AttemptRecord]:
+    """Reconstruct all envelopes and receipts from one #915 snapshot."""
     if type(ledger) is not dict or set(ledger) != {"request", "attempts"}:
-        return rcpt, "invalid_receipt", "Exograph ledger must be a JSON object with 'request' and 'attempts'."
+        raise ValueError("Exograph ledger must be a JSON object with 'request' and 'attempts'.")
     ledger_req = ledger["request"]
     raw_attempts = ledger["attempts"]
-    if type(raw_attempts) is not list or idx < 1 or idx > len(raw_attempts):
-        return rcpt, "invalid_receipt", "Exograph ledger does not contain the referenced attempt index."
-    if validate_request(ledger_req):
-        return rcpt, "invalid_receipt", "Exograph ledger embeds an invalid v1 request."
-    inv_err = check_exograph_producer_invariants(ledger_req)
-    if inv_err is not None:
-        return rcpt, "invalid_receipt", inv_err
+    if type(raw_attempts) is not list or not raw_attempts:
+        raise ValueError("Exograph ledger must contain at least one recorded attempt.")
 
-    row = raw_attempts[idx - 1]
-    if type(row) is not dict or set(row) != {"id", "ref", "accepted", "counts", "error"}:
-        return rcpt, "invalid_receipt", "Exograph ledger attempt row is malformed."
-    if type(row["accepted"]) is not bool:
-        return rcpt, "invalid_receipt", "Exograph ledger attempt 'accepted' must be a boolean."
-    if not is_exograph_ref(row["ref"]) or not is_attempt_id(row["id"]):
-        return rcpt, "invalid_receipt", "Exograph ledger attempt has invalid 32-hex ref or attempt_id."
-    if row["error"] is not None and not is_text(row["error"]):
-        return rcpt, "invalid_receipt", "Exograph ledger attempt error must be null or a non-empty string."
+    if validate_request(ledger_req, exograph_ledger=True):
+        raise ValueError("Exograph ledger embeds an invalid v1 request.")
 
-    prev_ref = raw_attempts[idx - 2]["ref"] if idx > 1 and type(raw_attempts[idx - 2]) is dict else None
-    decoded = Receipt(
-        format="exograph_ledger_v1",
-        receipt_ref=row["ref"],
-        request_id=ledger_req["id"],
-        attempt_id=row["id"],
-        attempt_number=parse_attempt_number(ledger_req["id"], row["id"]),
-        previous_ref=prev_ref,
-        test_id=ledger_req["test_id"],
-        execution="error" if row["error"] is not None else "completed",
-        evidence_kind="counts",
-        raw_bytes=rcpt.raw_bytes,
-        request=ledger_req,
-        scope=EXOGRAPH_915_VAULT,
-        counts=row["counts"],
-    )
-    if not _strict_equal(decoded, rcpt):
-        return decoded, "invalid_receipt", "Normalized Exograph receipt does not strictly match the ledger bytes."
-    if idx < total_attempts and not row["accepted"]:
-        return (
-            decoded,
-            "invalid_attempt_chain",
-            "Exograph cannot authorize a retry before every preceding attempt is accepted.",
+    producer_err = check_exograph_producer_invariants(ledger_req)
+    if producer_err is not None:
+        raise ValueError(producer_err)
+
+    if len(raw_attempts) > ledger_req["max_attempts"]:
+        raise ValueError("Exograph ledger exceeds the attempt limit.")
+    records: list[AttemptRecord] = []
+    prev_ref: str | None = None
+    for row in raw_attempts:
+        if type(row) is not dict or set(row) != {"id", "ref", "accepted", "counts", "error"}:
+            raise ValueError("Exograph ledger contains a malformed attempt row.")
+        if type(row["accepted"]) is not bool:
+            raise ValueError("Exograph ledger attempt 'accepted' must be a boolean.")
+        if not is_exograph_ref(row["ref"]) or not is_attempt_id(row["id"]):
+            raise ValueError("Exograph ledger attempt must use a 32-hex lowercase ref and valid attempt_id.")
+
+        execution = "error" if row["error"] is not None else "completed"
+        att_num = parse_attempt_number(ledger_req["id"], row["id"])
+        receipt = Receipt(
+            format="exograph_ledger_v1",
+            receipt_ref=row["ref"],
+            request_id=ledger_req["id"],
+            attempt_id=row["id"],
+            attempt_number=att_num,
+            previous_ref=prev_ref,
+            test_id=ledger_req["test_id"],
+            execution=execution,
+            evidence_kind="counts",
+            raw_bytes=ledger_raw,
+            request=ledger_req,
+            scope=EXOGRAPH_915_VAULT,
+            counts=row["counts"],
         )
-    if canonical_json(res) != canonical_json(exograph_attempt_to_result(ledger_req, row)):
-        return (
-            decoded,
-            "result_evidence_mismatch",
-            "Submitted result does not canonically match the Exograph ledger attempt.",
-        )
-    return decoded, None, None
+        envelope = exograph_attempt_to_result(ledger_req, row)
+        records.append(AttemptRecord(result=envelope, receipt=receipt))
+        prev_ref = row["ref"]
+
+    return records
 
 
-def _verify_content_addressed_receipt(
-    rcpt: Receipt,
-    primary_ref: str,
-    res: dict[str, Any],
-) -> tuple[Receipt, str | None, str | None]:
-    """Verify sha256 digest, type-sensitive decoded equality, and sealed Factory envelope.
+def _decode_standalone(rcpt: Receipt, allowed_scopes: set[str] | None) -> Receipt:
+    raw = rcpt.raw_bytes
+    digest = extract_sha256_ref(rcpt.receipt_ref)
+    if raw is not None:
+        decoded = parse_standalone_receipt(raw, rcpt.receipt_ref, allowed_scopes=allowed_scopes)
+        if decoded.scope_rejected:
+            raise ScopeDeniedError()
+        if digest is not None and sha256_bytes(raw) != digest:
+            raise ReceiptDigestError("Receipt bytes do not match the sha256 reference.")
+        return decoded
+    if digest is not None:
+        raise ReceiptDigestError("Content-addressed receipts require original bytes.")
 
-    Returns (verified_receipt_to_evaluate, error_code, error_message).
-    """
-    expected_sha = extract_sha256_ref(primary_ref)
-    if expected_sha is None:
-        if rcpt.format == "factory_evidence_v1":
-            return (
-                rcpt,
-                "receipt_digest_mismatch",
-                "Factory evidence receipts require a sha256:<64-hex> content-addressed reference.",
-            )
-        return rcpt, None, None
-    if rcpt.raw_bytes is None:
-        return (
-            rcpt,
-            "receipt_digest_mismatch",
-            "Content-addressed sha256 receipt reference requires raw receipt bytes for digest verification.",
-        )
-    if sha256_bytes(rcpt.raw_bytes) != expected_sha:
-        return rcpt, "receipt_digest_mismatch", "Receipt bytes do not match the sha256 digest in result_refs."
+    # Direct opaque objects have no wire representation. Apply the same field
+    # checks as on the wire, including exact integer types for attempt numbers.
+    fields = STANDALONE_RECEIPT_FIELDS | STANDALONE_OPTIONAL_FIELDS
+    data = {name: getattr(rcpt, name) for name in fields if name != "version"}
+    return _standalone_fields(dict(data, version=1), None, None, allowed_scopes)
 
-    ev_doc: dict[str, Any] | None = None
-    try:
-        if rcpt.format == "standalone_v1":
-            decoded = parse_standalone_receipt(rcpt.raw_bytes, expected_ref=primary_ref)
-        elif rcpt.format == "factory_evidence_v1":
-            ev_doc, decoded = parse_factory_evidence(rcpt.raw_bytes, primary_ref)
-        else:
-            return (
-                rcpt,
-                "receipt_digest_mismatch",
-                f"Unsupported receipt format {rcpt.format!r} for sha256 content-addressed ref.",
-            )
-    except ValueError as exc:
-        return (
-            rcpt,
-            "receipt_digest_mismatch",
-            f"Content-addressed receipt bytes do not decode as a valid {rcpt.format} document: {exc}",
-        )
 
-    if not _strict_equal(decoded, rcpt):
-        return (
-            decoded,
-            "receipt_digest_mismatch",
-            "Normalized receipt fields do not strictly match the content-addressed receipt bytes.",
-        )
+def _verify_history(
+    attempts: list[AttemptRecord],
+    allowed_scopes: set[str] | None,
+    findings: list[dict[str, Any]],
+) -> list[AttemptRecord]:
+    """Check provenance for the whole history before emitting any observations."""
+    ledger_records: list[AttemptRecord] = []
+    ledger_bytes = None
+    approval = None
+    history = []
+    first_format = None
+    for idx, entry in enumerate(attempts, 1):
+        rcpt = entry.receipt
+        if rcpt is None:
+            history.append(entry)
+            continue
+        if rcpt.scope_rejected or (allowed_scopes is not None and (
+            type(rcpt.scope) is not str or rcpt.scope not in allowed_scopes
+            or (rcpt.format == "exograph_ledger_v1" and EXOGRAPH_915_VAULT not in allowed_scopes)
+        )):
+            raise ScopeDeniedError()
+        if first_format is None:
+            first_format = rcpt.format
+        elif first_format != rcpt.format:
+            _add(findings, "invalid_attempt_chain", "Receipt format changed across retries.", idx)
+            return []
 
-    if ev_doc is not None:
-        expected_envelope = factory_evidence_to_result(ev_doc, primary_ref)
-        if canonical_json(res) != canonical_json(expected_envelope):
-            return (
-                decoded,
-                "result_evidence_mismatch",
-                "Submitted result envelope does not match the sealed Factory evidence document.",
-            )
+        expected_result = None
+        raw = rcpt.raw_bytes
+        addressed = extract_sha256_ref(rcpt.receipt_ref) is not None
+        code = "receipt_digest_mismatch" if addressed else "invalid_receipt"
+        try:
+            if raw is not None and type(raw) is not bytes:
+                raise ValueError("Expected raw bytes.")
+            if rcpt.format == "exograph_ledger_v1":
+                if raw is None:
+                    raise ValueError("Missing ledger bytes.")
+                if not ledger_records:
+                    ledger_bytes = raw
+                    ledger = parse_json_bytes(raw)
+                    ledger_records = exograph_records(ledger, raw)
+                    if len(ledger_records) != len(attempts):
+                        _add(findings, "invalid_attempt_chain", "History must end at the latest ledger row.", idx)
+                        return []
+                    for number, row in enumerate(ledger["attempts"], 1):
+                        if row["error"] not in (None, "Attempt interrupted.", "Local test failed or timed out."):
+                            _add(findings, "invalid_receipt", "Unrecognized Exograph failure.", number)
+                            return []
+                        if number < len(attempts) and not row["accepted"]:
+                            _add(findings, "invalid_attempt_chain", "A prior ledger attempt was not accepted.", number)
+                            return []
+                elif raw != ledger_bytes:
+                    _add(findings, "invalid_attempt_chain", "Attempts must share one Exograph ledger.", idx)
+                    return []
+                decoded = ledger_records[idx - 1].receipt
+                expected_result = ledger_records[idx - 1].result
+            elif rcpt.format == "factory_evidence_v1":
+                if raw is None:
+                    raise ValueError("Missing Factory evidence.")
+                doc, decoded = parse_factory_evidence(raw, rcpt.receipt_ref, allowed_scopes=allowed_scopes)
+                # The parser recomputes the digest over project, queue item, full
+                # request and test settings (including subject and timeout).
+                if approval is not None and doc["approval"] != approval:
+                    _add(findings, "inconsistent_retry_approval", "Factory retry changed approval or approved content.", idx)
+                    return []
+                approval = doc["approval"]
+                expected_result = factory_evidence_to_result(doc, rcpt.receipt_ref)
+            elif rcpt.format == "standalone_v1":
+                if rcpt.request is None and raw is None:
+                    _add(findings, "missing_request_binding", "Receipt must bind the approved request.", idx)
+                    return []
+                decoded = _decode_standalone(rcpt, allowed_scopes)
+            else:
+                raise ValueError("Unsupported receipt format.")
+            if not _strict_equal(decoded, rcpt):
+                _add(findings, code, "Receipt fields differ from the original bytes.", idx)
+                return []
+        except ReceiptDigestError:
+            _add(findings, code, "Missing original bytes or incorrect receipt digest.", idx)
+            return []
+        except (ValueError, RecursionError):
+            _add(findings, code, "Cannot decode receipt under the declared producer format.", idx)
+            return []
 
-    return decoded, None, None
+        # Invalid result shapes get their normal schema findings below.
+        if (expected_result is not None and not validate_result(entry.result)
+                and not _strict_equal(entry.result, expected_result)):
+            _add(findings, "result_evidence_mismatch", "Result does not match the producer envelope.", idx)
+            if entry.result["outcome"] != expected_result["outcome"]:
+                _add(findings, "outcome_rule_mismatch", "Outcome differs from the producer envelope.", idx)
+            return []
+        history.append(AttemptRecord(entry.result, decoded))
+    return history
 
 
 def _allowed_evidence_kinds(receipt_format: str, test_id: str) -> tuple[str, ...]:
@@ -746,6 +774,7 @@ def _is_valid_factory_trace_event(row: Any) -> bool:
             set(row) == {"event", "number", "status"}
             and type(row["number"]) is int
             and row["number"] in (1, 2)
+            and type(row["status"]) is str
             and row["status"] in FACTORY_DELIVERED_STATUSES
         )
     return False
@@ -975,7 +1004,7 @@ def _check_request_snapshot(
             attempt_idx,
         )
     else:
-        snap_errors = validate_request(snap)
+        snap_errors = validate_request(snap, exograph_ledger=receipt.format == "exograph_ledger_v1")
         if snap_errors:
             _add(findings, "invalid_receipt", "Receipt embeds an invalid request snapshot.", attempt_idx)
         else:
@@ -1083,6 +1112,37 @@ def _classify_outcome(outcome: str, request: dict[str, Any], observation: str | 
     }
 
 
+def _withheld_report(
+    request: Any, findings: list[dict[str, Any]], count: int, *, redacted: bool = False,
+) -> dict[str, Any]:
+    """Never copy observations, classifications or results from a rejected history."""
+    return {
+        "conformant": False,
+        "request_id": request.get("id") if type(request) is dict else None,
+        "test_id": request.get("test_id") if type(request) is dict else None,
+        "attempt_count": count,
+        "findings": findings,
+        "attempts": [{
+            "index": idx,
+            "attempt_id": None,
+            "outcome": None,
+            "recomputed_observation": None,
+            "evidence_class": "redacted" if redacted else "rejected",
+            "is_negative_result": False,
+            "receipt_present": None,
+            "redacted": redacted,
+        } for idx in range(1, count + 1)],
+        "hypothesis_mapping": None,
+    }
+
+
+def redacted_scope_report(request: Any) -> dict[str, Any]:
+    """Expose one placeholder regardless of how far a reader followed the chain."""
+    findings = []
+    _add(findings, "scope_boundary_violation", "Receipt outside the allowed access boundary.", 1)
+    return _withheld_report(request, findings, 1, redacted=True)
+
+
 def check_exchange(
     request: Any,
     attempts: list[AttemptRecord],
@@ -1097,7 +1157,10 @@ def check_exchange(
     """
     findings: list[dict[str, Any]] = []
 
-    req_errors = validate_request(request)
+    is_ledger = bool(attempts) and all(
+        entry.receipt is not None and entry.receipt.format == "exograph_ledger_v1" for entry in attempts
+    )
+    req_errors = validate_request(request, exograph_ledger=is_ledger)
     if req_errors:
         for err in req_errors:
             _add(findings, err["code"], f"{err['field']}: {err['message']}")
@@ -1121,14 +1184,19 @@ def check_exchange(
             "hypothesis_mapping": None,
         }
 
-    chain_broken = False
+    try:
+        history = _verify_history(attempts, allowed_scopes, findings)
+    except ScopeDeniedError:
+        return redacted_scope_report(request)
+    if findings:
+        return _withheld_report(request, findings, len(attempts))
+
     if len(attempts) > request["max_attempts"]:
         _add(
             findings,
             "max_attempts_exceeded",
             f"Received {len(attempts)} attempts, exceeding request max_attempts={request['max_attempts']}.",
         )
-        chain_broken = True
 
     seen_attempt_ids: set[str] = set()
     seen_receipt_refs: set[str] = set()
@@ -1142,46 +1210,14 @@ def check_exchange(
     attempt_summaries: list[dict[str, Any]] = []
     last_mapping: dict[str, Any] | None = None
 
-    for idx, entry in enumerate(attempts, 1):
-        findings_before = len(findings)
+    for idx, entry in enumerate(history, 1):
         res = entry.result
         rcpt = entry.receipt
-
-        # 0. Access scope boundary check BEFORE emitting ANY result-derived diagnostics.
-        if rcpt is not None and (
-            rcpt.scope_rejected
-            or (allowed_scopes is not None and (rcpt.scope is None or rcpt.scope not in allowed_scopes))
-        ):
-            _add(
-                findings,
-                "scope_boundary_violation",
-                "Receipt scope is missing or outside the allowed access boundary; evidence redacted.",
-                idx,
-            )
-            attempt_summaries.append({
-                "index": idx,
-                "attempt_id": None,
-                "outcome": None,
-                "recomputed_observation": None,
-                "evidence_class": "redacted",
-                "is_negative_result": False,
-                "receipt_present": None,
-                "redacted": True,
-            })
-            chain_broken = True
-            continue
 
         res_errors = validate_result(res)
         if res_errors:
             for err in res_errors:
                 _add(findings, err["code"], f"{err['field']}: {err['message']}", idx)
-            attempt_summaries.append({
-                "index": idx,
-                "valid_envelope": False,
-                "evidence_class": "rejected",
-                "is_negative_result": False,
-            })
-            chain_broken = True
             continue
 
         # 1. Request and attempt identifier correlation.
@@ -1272,22 +1308,12 @@ def check_exchange(
                 f"Supporting receipt for {primary_ref!r} is missing.",
                 idx,
             )
-            attempt_summaries.append({
-                "index": idx,
-                "attempt_id": attempt_id,
-                "outcome": res["outcome"],
-                "recomputed_observation": None,
-                "evidence_class": "rejected",
-                "is_negative_result": False,
-                "receipt_present": False,
-            })
             prev_receipt_ref = primary_ref
-            chain_broken = True
             if res["outcome"] in ("supported", "refuted"):
                 prev_conclusive = True
             continue
 
-        # 3. Receipt reference, provenance, content-addressed byte verification, and chain integrity.
+        # 3. Receipt reference and chain integrity.
         if rcpt.receipt_ref != primary_ref:
             _add(
                 findings,
@@ -1295,17 +1321,6 @@ def check_exchange(
                 "Supporting receipt ref does not match result.result_refs[0].",
                 idx,
             )
-
-        if rcpt.format == "exograph_ledger_v1":
-            rcpt, exo_code, exo_err = _verify_exograph_ledger_provenance(
-                rcpt, res, idx, len(attempts)
-            )
-            if exo_code is not None:
-                _add(findings, exo_code, exo_err or "Invalid Exograph ledger provenance.", idx)
-        else:
-            rcpt, sha_code, sha_err = _verify_content_addressed_receipt(rcpt, primary_ref, res)
-            if sha_code is not None:
-                _add(findings, sha_code, sha_err or "Content-addressed receipt verification failed.", idx)
 
         if rcpt.request_id != request["id"]:
             _add(
@@ -1408,6 +1423,11 @@ def check_exchange(
                     idx,
                 )
 
+        if findings:
+            # No observation may be inferred from a broken chain or a failed pin.
+            prev_receipt_ref = primary_ref
+            continue
+
         # 5. Recompute observation and verify outcome rules + missing-data distinction.
         recomputed_obs, gap_kind, gap_detail = recompute_observation(rcpt, request["test_id"])
         verified_outcome: str | None = None
@@ -1474,14 +1494,14 @@ def check_exchange(
                 _add(
                     findings,
                     "wrong_condition",
-                    f"Observed condition {recomputed_obs!r} is not valid for test {request['test_id']!r}.",
+                    "Observed condition is invalid for this test.",
                     idx,
                 )
             if rcpt.claimed_observation is not None and rcpt.claimed_observation != recomputed_obs:
                 _add(
                     findings,
                     "observation_mismatch",
-                    f"Receipt claimed observation {rcpt.claimed_observation!r}, but evidence yields {recomputed_obs!r}.",
+                    "Claimed observation disagrees with the evidence.",
                     idx,
                 )
             expected_outcome = request["outcome_rules"].get(recomputed_obs, "inconclusive")
@@ -1490,7 +1510,7 @@ def check_exchange(
                 _add(
                     findings,
                     "outcome_rule_mismatch",
-                    f"Observation {recomputed_obs!r} maps to {expected_outcome!r}, not {res['outcome']!r}.",
+                    "Result outcome does not follow from the approved observation rules.",
                     idx,
                 )
             if expected_outcome == "inconclusive" and not res["limitations"]:
@@ -1501,21 +1521,7 @@ def check_exchange(
                     idx,
                 )
 
-        attempt_failed = chain_broken or (len(findings) > findings_before)
-        if attempt_failed or verified_outcome is None:
-            # Propagate ANY rejected prerequisite attempt to all dependent retries.
-            chain_broken = True
-            attempt_summaries.append({
-                "index": idx,
-                "attempt_id": attempt_id,
-                "outcome": res["outcome"],
-                "recomputed_observation": recomputed_obs,
-                "evidence_class": "rejected",
-                "is_negative_result": False,
-                "receipt_present": True,
-                "receipt_format": rcpt.format,
-            })
-        else:
+        if not findings and verified_outcome is not None:
             mapping = _classify_outcome(verified_outcome, request, recomputed_obs)
             last_mapping = mapping
             attempt_summaries.append({
@@ -1535,12 +1541,15 @@ def check_exchange(
         if verified_outcome in ("supported", "refuted"):
             prev_conclusive = True
 
+    if findings:
+        return _withheld_report(request, findings, len(attempts))
+
     return {
-        "conformant": len(findings) == 0,
+        "conformant": True,
         "request_id": request["id"],
         "test_id": request["test_id"],
         "attempt_count": len(attempts),
         "findings": findings,
         "attempts": attempt_summaries,
-        "hypothesis_mapping": last_mapping if len(findings) == 0 else None,
+        "hypothesis_mapping": last_mapping,
     }

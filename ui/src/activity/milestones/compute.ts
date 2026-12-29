@@ -13,7 +13,6 @@ import { identityName } from '../../provenance';
 import { isNamed } from '../../provenance/plain';
 import {
   byDay,
-  disputes,
   indexOf,
   isBackfill,
   isDated,
@@ -22,12 +21,13 @@ import {
   noteKey,
   utcDay,
   type Dated,
-  type Dispute,
   type Index,
   type Line,
 } from './records';
+import { disputes, type Dispute } from './current';
 import {
   refKey,
+  type ConflictStatus,
   refOf,
   type Evidence,
   type Handoff,
@@ -78,6 +78,7 @@ function boundsText(
 }
 
 interface First {
+  current?: ConflictStatus;
   /** The day, or the instant where one is known: they order the candidates of a kind. */
   when: string;
   day: string;
@@ -132,6 +133,7 @@ function firstOf(
         : undated
           ? `First ${name} with a recorded day`
           : `First ${name} on record`,
+      ...(first.current && { current: first.current }),
       explanation: first.explanation,
       bounds: boundsText(complete, since, undated),
       complete,
@@ -252,6 +254,7 @@ function conflictFirsts(history: History, dispute: Dispute): Candidate[] {
       when: day,
       day,
       key: JSON.stringify([by.key, objection.key, claim.key]),
+      ...(dispute.current && { current: dispute.current }),
       explanation: 'One line was objected to by another, and a stated line then replaced both.',
       evidence: [
         evidence(claim, 'The line in question'),
