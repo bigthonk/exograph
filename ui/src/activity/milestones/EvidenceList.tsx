@@ -8,7 +8,10 @@ export function EvidenceList({ evidence }: { evidence: ReadonlyArray<LineRef | E
   return (
     <ul className="mt-2 flex flex-col gap-1">
       {evidence.map((ref) => (
-        <li key={refKey(ref)} className="text-sm break-words text-fg-muted">
+        <li
+          key={'role' in ref ? JSON.stringify([refKey(ref), ref.role]) : refKey(ref)}
+          className="text-sm break-words text-fg-muted"
+        >
           {'role' in ref ? `${ref.role}: ` : null}
           <Link
             to={inspectHref({ vault: ref.vault, note: ref.note, line: ref.line })}

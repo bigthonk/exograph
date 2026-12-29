@@ -8,8 +8,12 @@ if (location.protocol === "file:") {
 // Without this script the link leads to the summary, which opens the details.
 for (const details of document.querySelectorAll("details[id]")) {
   const hash = "#" + details.id;
-  const openLinked = () => {
-    if (location.hash === hash) details.open = true;
+  const openLinked = event => {
+    if (location.hash !== hash || details.open) return;
+    details.open = true;
+    // Back can restore the scroll position of the link we left by. Align the
+    // newly opened comparison once, using the page's motion preference.
+    if (event?.type === "hashchange" && hash === "#benchmarks") details.scrollIntoView();
   };
   openLinked();
   addEventListener("hashchange", openLinked);
