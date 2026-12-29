@@ -49,7 +49,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     ap.add_argument("--exograph", "--binary", dest="exograph", default=os.environ.get("EXOGRAPH_BINARY") or
-                    os.path.join(REPO, "target", "release", "exograph"))
+                    os.path.join(REPO, "rattle", "rust", "target", "release", "exograph"))
     ap.add_argument("--events", help="event directory; default <root>/viz/events")
     ap.add_argument("--step", help="a step id of demo/scenario/beats.json, e.g. 3c")
     ap.add_argument("--beat3", action="store_true", help="the same as --step 3c")
