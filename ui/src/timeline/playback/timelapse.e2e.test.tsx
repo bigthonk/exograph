@@ -7,10 +7,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
+import type { ReadResult } from '../../api/generated';
 import { quietCanvas, recordingContext, renderApp, withPath2D } from '../../atlas/test-helpers';
 import { publishMemoryChange } from '../../live/changes';
 import { SyntheticServer, type SyntheticVaults } from '../history/synthetic';
 import { HARBOR, HARBOR_VAULTS, REFUNDS, SHIPPING } from '../history/testing';
+import { made, text } from '../reflections/testing';
 import { STEP_MS } from './stage';
 import { clientOf, fleet } from './testing';
 // Loaded here, so that no test waits for it.
@@ -126,6 +128,581 @@ describe('the late correction', () => {
     await user.keyboard('{Escape}');
     await closed();
     expect(await toggle()).toHaveFocus();
+  });
+
+  it('marks evidence recorded after the selected day, clears it past recording, and returns focus with the keyboard', async () => {
+    const { user } = setup();
+    await open(user);
+    await show(user, '2026-02-01', '2026-06-01');
+    await day();
+
+    // Pause on 2026-02-16 (when the backdated 80-euro correction applies, before its 2026-03-10 stamp).
+    const feb16 = await screen.findByRole('button', { name: 'Show 2026-02-16' });
+    feb16.focus();
+    await user.keyboard('{Enter}');
+    expect(await day()).toHaveTextContent('2026-02-16');
+
+    const openEvidence = screen.getByRole('button', { name: 'Evidence: Harbor refunds' });
+    openEvidence.focus();
+    await user.keyboard('{Enter}');
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    expect(evidence.getByRole('heading', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+    const selectedDay = evidence.getByTestId('evidence-selected-day');
+    expect(selectedDay).toHaveTextContent('Selected day: 2026-02-16');
+    expect(selectedDay.parentElement).toHaveClass('sticky', 'top-0');
+    const afterGroup = within(
+      await evidence.findByRole('group', { name: 'Recorded after 2026-02-16 (by stamp)' }),
+    );
+    expect(afterGroup.getByText('line limit-80')).toBeVisible();
+    expect(
+      afterGroup.getByText(
+        /Stamped 2026-03-10 \(22 days after 2026-02-16\)\. Applies on 2026-02-16 by effective dates \(backdated\)\./,
+      ),
+    ).toBeVisible();
+    const byGroup = within(
+      evidence.getByRole('group', { name: 'Already recorded by 2026-02-16 (by stamp)' }),
+    );
+    expect(byGroup.getByText('line limit-50')).toBeVisible();
+    expect(byGroup.getByText(/Stamped 2026-02-02 \(on or before 2026-02-16\)\./)).toBeVisible();
+    expect(evidence.getByRole('heading', { name: 'Changes of position' })).toBeVisible();
+
+    // Keyboard users can tab straight to "Jump to reflection cards" and skip the availability list.
+    await user.tab();
+    expect(evidence.getByRole('button', { name: 'Back to the timelapse' })).toHaveFocus();
+    await user.tab();
+    const jump = evidence.getByRole('button', { name: 'Jump to reflection cards' });
+    expect(jump).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(
+      evidence.getByRole('heading', { name: 'Changes of position' }).closest('[tabindex="-1"]'),
+    ).toHaveFocus();
+
+    // Return with Escape: focus goes back to the Evidence button.
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+
+    // Move to a strictly post-recording day (2026-03-11) and re-inspect with the keyboard.
+    await show(user, '2026-03-11', '2026-03-11');
+    expect(await day()).toHaveTextContent('2026-03-11');
+
+    const openPast = screen.getByRole('button', { name: 'Evidence: Harbor refunds' });
+    openPast.focus();
+    await user.keyboard('{Enter}');
+    const pastEvidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    expect(pastEvidence.getByTestId('evidence-selected-day')).toHaveTextContent(
+      'Selected day: 2026-03-11',
+    );
+    expect(
+      await pastEvidence.findByText(
+        'All 2 read items carry stamps on or before 2026-03-11; none is stamped after 2026-03-11.',
+      ),
+    ).toBeVisible();
+    expect(pastEvidence.queryByRole('group', { name: /^Recorded after/ })).toBeNull();
+    const pastBy = within(
+      pastEvidence.getByRole('group', { name: 'Already recorded by 2026-03-11 (by stamp)' }),
+    );
+    expect(pastBy.getByText('line limit-50')).toBeVisible();
+    expect(pastBy.getByText('line limit-80')).toBeVisible();
+
+    // Return via keyboard on "Back to the timelapse": focus returns to the Evidence button.
+    await user.tab();
+    const back = pastEvidence.getByRole('button', { name: 'Back to the timelapse' });
+    expect(back).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+  });
+
+  it('paginates long availability lists, keeps shortened prediction periods unknown, and labels note fallback links', async () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({
+      id: `obs${String(i).padStart(2, '0')}`,
+      category: i === 0 ? 'prediction' : 'fact',
+      written: '2026-02-01',
+      date: '2026-02-01',
+    }));
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [{ path: REFUNDS, title: 'Harbor refunds', lines: many }],
+    };
+    const { user, server } = setup(vaults);
+    const read = server.call.bind(server);
+    server.call = (async (tool: 'read', args: never, options: never) => {
+      const answer = await read(tool, args, options);
+      if ((tool as string) !== 'read') return answer;
+      const lines = (
+        answer as { lines?: Array<{ loc: { line_id?: string; cut?: true }; cut?: true }> }
+      ).lines;
+      if (lines?.[0]) {
+        lines[0].cut = true;
+        lines[0].loc.cut = true;
+      }
+      return answer;
+    }) as typeof server.call;
+    await open(user);
+    await show(user, '2026-02-16', '2026-02-16');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    const byGroup = within(
+      await evidence.findByRole('group', { name: 'Already recorded by 2026-02-16 (by stamp)' }),
+    );
+    expect(byGroup.getAllByRole('listitem')).toHaveLength(12);
+    // Shortened prediction must not claim "Period named: none".
+    expect(byGroup.getByText(/Period named: unknown \(line shortened by server\)/)).toBeVisible();
+    // Cut line location falls back to the note destination and labels it as opening the note.
+    const noteLink = byGroup.getByRole('link', { name: /Open note in the Inspector/ });
+    expect(noteLink).toHaveAttribute(
+      'href',
+      `/inspect?vault=${encodeURIComponent(HARBOR)}&note=${encodeURIComponent(REFUNDS)}`,
+    );
+    // Walk sequentially by keyboard from the focused heading through every shown link to "Show 3 more items".
+    expect(evidence.getByRole('heading', { name: 'Evidence: Harbor refunds' })).toHaveFocus();
+    await user.tab();
+    expect(evidence.getByRole('button', { name: 'Back to the timelapse' })).toHaveFocus();
+    await user.tab();
+    expect(evidence.getByRole('button', { name: 'Jump to reflection cards' })).toHaveFocus();
+    const links = byGroup.getAllByRole('link');
+    expect(links).toHaveLength(12);
+    for (const link of links) {
+      await user.tab();
+      expect(link).toHaveFocus();
+    }
+    await user.tab();
+    const more = byGroup.getByRole('button', { name: 'Show 3 more items' });
+    expect(more).toHaveFocus();
+    await user.keyboard('{Enter}');
+    const items = byGroup.getAllByRole('listitem');
+    expect(items).toHaveLength(15);
+    expect(items[12]).toHaveFocus();
+  });
+
+  it('does not contradict a prediction without a line id in the empty-card message', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: REFUNDS,
+          title: 'Harbor refunds',
+          lines: [
+            {
+              id: 'pred-no-id',
+              category: 'prediction',
+              written: '2026-03-10',
+              date: '2026-02-10',
+            },
+          ],
+        },
+      ],
+    };
+    const { user, server } = setup(vaults);
+    const read = server.call.bind(server);
+    server.call = (async (tool: 'read', args: never, options: never) => {
+      const answer = await read(tool, args, options);
+      if ((tool as string) !== 'read') return answer;
+      const lines = (answer as { lines?: Array<{ loc: { line_id?: string } }> }).lines;
+      if (lines?.[0]) delete lines[0].loc.line_id;
+      return answer;
+    }) as typeof server.call;
+    await open(user);
+    await show(user, '2026-02-16', '2026-02-16');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    const afterGroup = within(
+      await evidence.findByRole('group', { name: 'Recorded after 2026-02-16 (by stamp)' }),
+    );
+    expect(afterGroup.getByText('line pred-no-id')).toBeVisible();
+    expect(afterGroup.getByRole('link', { name: /Open note in the Inspector/ })).toBeVisible();
+    expect(
+      evidence.getByText(/No reflection card could be built from what was read of this note/),
+    ).toBeVisible();
+    expect(evidence.queryByText(/No replaced position and no prediction was found/)).toBeNull();
+  });
+
+  it('labels unknown and coarse recording times explicitly without inferring from effective dates', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: REFUNDS,
+          title: 'Harbor refunds',
+          lines: [
+            {
+              id: 'unstamped',
+              category: 'decision',
+              date: '2026-01-10',
+              effective: { from: '2026-01-10' },
+            },
+            {
+              id: 'month-stamp',
+              category: 'fact',
+              written: '2026-02',
+              date: '2026-02-05',
+            },
+            {
+              id: 'day-stamp',
+              category: 'fact',
+              written: '2026-02-01',
+              date: '2026-02-01',
+            },
+          ],
+        },
+      ],
+    };
+    const { user } = setup(vaults);
+    await open(user);
+    await show(user, '2026-02-16', '2026-03-01');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const feb = within(await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }));
+    expect(feb.getByTestId('evidence-selected-day')).toHaveTextContent('Selected day: 2026-02-16');
+    const unknownFeb = within(await feb.findByRole('group', { name: 'Recording time unknown' }));
+    expect(unknownFeb.getByText('line unstamped')).toBeVisible();
+    expect(
+      unknownFeb.getByText(/Effective and observation dates do not establish recording time/),
+    ).toBeVisible();
+    expect(unknownFeb.getByText('line month-stamp')).toBeVisible();
+    expect(unknownFeb.getByText(/Stamp 2026-02 spans 2026-02-16/)).toBeVisible();
+    const byFeb = within(
+      feb.getByRole('group', { name: 'Already recorded by 2026-02-16 (by stamp)' }),
+    );
+    expect(byFeb.getByText('line day-stamp')).toBeVisible();
+    expect(feb.queryByRole('group', { name: /^Recorded after/ })).toBeNull();
+    expect(
+      feb.getByText(
+        /recording time is unknown for 2 items, so whether they became available after 2026-02-16 is not known/,
+      ),
+    ).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    await show(user, '2026-03-01', '2026-03-01');
+    await day();
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const mar = within(await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }));
+    expect(mar.getByTestId('evidence-selected-day')).toHaveTextContent('Selected day: 2026-03-01');
+    const byMar = within(
+      await mar.findByRole('group', { name: 'Already recorded by 2026-03-01 (by stamp)' }),
+    );
+    expect(byMar.getByText('line day-stamp')).toBeVisible();
+    expect(byMar.getByText('line month-stamp')).toBeVisible();
+    const unknownMar = within(mar.getByRole('group', { name: 'Recording time unknown' }));
+    expect(unknownMar.getByText('line unstamped')).toBeVisible();
+    expect(unknownMar.queryByText('line month-stamp')).toBeNull();
+  });
+
+  it('distinguishes missing linked evidence from a negative result', async () => {
+    const { user, server } = setup();
+    await open(user);
+    await show(user, '2026-02-01', '2026-06-01');
+    await user.selectOptions(screen.getByLabelText('Read time by'), 'When written down');
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    await user.click(await screen.findByRole('button', { name: 'Show 2026-03-10' }));
+    // Linked note fails while the vault itself remains open.
+    server.onCall = (call) => {
+      if (call.route === 'read' && call.args.note === SHIPPING) {
+        throw new ApiError(404, 'not_found', 'none');
+      }
+    };
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    expect(
+      await evidence.findByText(
+        /None of the 2 read items is stamped after 2026-03-10, but some evidence was not read whole/,
+      ),
+    ).toBeVisible();
+    expect(evidence.getByText(/1 linked note could not be read/)).toBeVisible();
+  });
+
+  /**
+   * The app over two notes of the yard, whose `read` answers are `reads`: lines with words
+   * and pointers, which the synthetic server does not write.
+   */
+  function yard(reads: ReadResult[], notes: SyntheticVaults[string], note: string) {
+    const place = `/atlas?vault=${encodeURIComponent(YARD)}&note=${encodeURIComponent(note)}`;
+    const app = setup({ [YARD]: notes }, place);
+    const answer = app.server.call.bind(app.server);
+    app.server.call = (async (tool: 'read', args: { note?: string }, options: never) => {
+      const given = await answer(tool, args as never, options);
+      if ((tool as string) !== 'read') return given;
+      return reads.find((r) => 'note' in r.loc && r.loc.note === args.note) ?? given;
+    }) as typeof app.server.call;
+    return app;
+  }
+  const [A, B, C, D] = ['a', 'b', 'c', 'd'].map((c) => c.repeat(12)) as [
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  it('lists the outcome of a replacement in a linked note, and keeps the cards of the note', async () => {
+    const reads = made({
+      'forecast.md': [{ id: A, text: `[prediction] ${text('Forty crates arrive', '2026-02-01')}` }],
+      'revised.md': [
+        {
+          id: B,
+          text: `[supersedes] ${text(`[[forecast#^${A}]] Fifty crates arrive`, '2026-02-10')}`,
+        },
+        {
+          id: C,
+          text: `[outcome] ${text(`fulfilled: fifty crates came, for [[revised#^${B}]]`, '2026-03-10')}`,
+        },
+        { id: D, text: `[fact] ${text('It rained on the quay', '2026-03-13')}` },
+      ],
+    });
+    const { user } = yard(
+      reads,
+      [
+        {
+          path: 'forecast.md',
+          title: 'Forecast',
+          lines: [
+            { id: 'a', category: 'prediction', written: '2026-02-01', date: '2026-02-01' },
+            // The map shows a note on a day when a line of it applies: the first is replaced.
+            { id: 'still', written: '2026-02-01', date: '2026-02-01' },
+          ],
+        },
+        {
+          path: 'revised.md',
+          title: 'Revised',
+          lines: [
+            {
+              id: 'b',
+              written: '2026-02-10',
+              date: '2026-02-10',
+              supersedes: 'forecast.md#a',
+            },
+          ],
+        },
+      ],
+      'forecast.md',
+    );
+    await open(user);
+    await show(user, '2026-02-20', '2026-02-20');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Forecast' }));
+    const evidence = within(await screen.findByRole('region', { name: 'Evidence: Forecast' }));
+    // The replacement is of 10 February and its outcome of 10 March: read in the same note.
+    const afterGroup = within(
+      await evidence.findByRole('group', { name: 'Recorded after 2026-02-20 (by stamp)' }),
+    );
+    const late = afterGroup.getAllByRole('listitem');
+    expect(late).toHaveLength(1);
+    expect(late[0]).toHaveTextContent(/^Outcome/);
+    expect(late[0]).toHaveTextContent('fulfilled: fifty crates came');
+    expect(late[0]).toHaveTextContent('Stamped 2026-03-10 (18 days after 2026-02-20).');
+    expect(
+      evidence.getByText(
+        '1 item stamped after 2026-02-20; 2 items stamped on or before 2026-02-20.',
+      ),
+    ).toBeVisible();
+    expect(evidence.queryByText(/none is stamped after/)).toBeNull();
+    const byGroup = within(
+      evidence.getByRole('group', { name: 'Already recorded by 2026-02-20 (by stamp)' }),
+    );
+    expect(byGroup.getAllByRole('listitem')).toHaveLength(2);
+    // A line of the linked note that is about neither is no evidence of this one.
+    expect(evidence.queryByText(/It rained on the quay/)).toBeNull();
+    // The cards are those of the note, as before: the outcome's card belongs to the other.
+    expect(evidence.getByRole('heading', { name: 'Changes of position' })).toBeVisible();
+    expect(evidence.getByRole('heading', { name: 'Outcome not known' })).toBeVisible();
+    expect(evidence.queryByRole('heading', { name: 'Predictions and outcomes' })).toBeNull();
+  });
+
+  it('lists the outcome of a replacement that only a shortened list names, and says what is missing', async () => {
+    const X = 'e'.repeat(12);
+    const reads = made({
+      'forecast.md': [{ id: A, text: `[prediction] ${text('Forty crates arrive', '2026-02-01')}` }],
+      'other.md': [
+        {
+          id: X,
+          text: `[supersedes] ${text(`[[forecast#^${A}]] Forty-five crates arrive`, '2026-02-05')}`,
+        },
+      ],
+      'revised.md': [
+        {
+          id: B,
+          text: `[supersedes] ${text(`[[forecast#^${A}]] Fifty crates arrive`, '2026-02-10')}`,
+        },
+        {
+          id: C,
+          text: `[outcome] ${text(`fulfilled: fifty crates came, for [[revised#^${B}]]`, '2026-03-10')}`,
+        },
+        { id: D, text: `[fact] ${text('It rained on the quay', '2026-03-13')}` },
+      ],
+    });
+    const [forecast, ...rest] = reads;
+    const first = forecast?.lines?.[0];
+    const [locX, locB] = first?.superseded_by ?? [];
+    if (!forecast || !first || !locX || !locB) throw new Error('expected two replacements');
+    expect([locX.line_id, locB.line_id]).toEqual([X, B]);
+    // The server cut the prediction: one replacement is left on the line, and the note's own
+    // list, shortened too, names both.
+    const cut: ReadResult = {
+      ...forecast,
+      lines: [{ ...first, cut: true, superseded_by: [locX] }],
+      superseded: [{ line: first.loc.lines?.[0] ?? 0, by: [locX, locB], cut: true }],
+    };
+    const { user } = yard(
+      [cut, ...rest],
+      [
+        {
+          path: 'forecast.md',
+          title: 'Forecast',
+          lines: [
+            { id: 'a', category: 'prediction', written: '2026-02-01', date: '2026-02-01' },
+            // The map shows a note on a day when a line of it applies: the first is replaced.
+            { id: 'still', written: '2026-02-01', date: '2026-02-01' },
+          ],
+        },
+        {
+          path: 'other.md',
+          title: 'Other',
+          lines: [
+            { id: 'x', written: '2026-02-05', date: '2026-02-05', supersedes: 'forecast.md#a' },
+          ],
+        },
+        {
+          path: 'revised.md',
+          title: 'Revised',
+          lines: [
+            { id: 'b', written: '2026-02-10', date: '2026-02-10', supersedes: 'forecast.md#a' },
+          ],
+        },
+      ],
+      'forecast.md',
+    );
+    await open(user);
+    await show(user, '2026-02-20', '2026-02-20');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Forecast' }));
+    const region = await screen.findByRole('region', { name: 'Evidence: Forecast' });
+    const evidence = within(region);
+    const times = (box: HTMLElement, words: string) => box.textContent.split(words).length - 1;
+    /** How often `words` stand in the evidence outside the list of availability: on a card. */
+    const onCards = (words: string) =>
+      times(region, words) -
+      times(evidence.getByRole('region', { name: 'Evidence availability for 2026-02-20' }), words);
+    // The outcome of 10 March was read whole, in the note of the replacement: listed once.
+    const afterGroup = within(
+      await evidence.findByRole('group', { name: 'Recorded after 2026-02-20 (by stamp)' }),
+    );
+    const late = afterGroup.getAllByRole('listitem');
+    expect(late).toHaveLength(1);
+    expect(late[0]).toHaveTextContent(/^Outcome/);
+    expect(late[0]).toHaveTextContent('fulfilled: fifty crates came');
+    expect(late[0]).toHaveTextContent('Stamped 2026-03-10 (18 days after 2026-02-20).');
+    // The shortened list may have held more: the warning stays beside the count.
+    expect(
+      evidence.getByText(
+        '1 item stamped after 2026-02-20; 3 items stamped on or before 2026-02-20. Some evidence was not read whole, so more items from after 2026-02-20 or with unknown recording time may be missing.',
+      ),
+    ).toBeVisible();
+    expect(evidence.queryByText(/is stamped after 2026-02-20, but/)).toBeNull();
+    const byGroup = within(
+      evidence.getByRole('group', { name: 'Already recorded by 2026-02-20 (by stamp)' }),
+    );
+    expect(byGroup.getAllByRole('listitem')).toHaveLength(3);
+    // A line of the linked note that is about neither is no evidence of this one.
+    expect(evidence.queryByText(/It rained on the quay/)).toBeNull();
+    // The cards are those of the note by the lists as the server gave them: the replacement
+    // that only the shortened list names is on none, and neither is its outcome.
+    expect(evidence.getByRole('heading', { name: 'Changes of position' })).toBeVisible();
+    expect(evidence.getByRole('heading', { name: 'Outcome not known' })).toBeVisible();
+    expect(evidence.queryByRole('heading', { name: 'Predictions and outcomes' })).toBeNull();
+    expect(byGroup.getAllByRole('listitem')[2]).toHaveTextContent('Fifty crates arrive');
+    expect(onCards('Fifty crates arrive')).toBe(0);
+    expect(onCards('fulfilled: fifty crates came')).toBe(0);
+    // The replacement that the line still names is on a card as before.
+    expect(onCards('Forty-five crates arrive')).toBeGreaterThan(0);
+  });
+
+  it('claims no backdating for a replacement whose earlier line could not be read', async () => {
+    const period = '@effective[2026-03-01,2026-05-01)';
+    const reads = made({
+      'forecast.md': [
+        { id: A, text: `[prediction] ${period} ${text('Forty crates arrive', '2026-02-01')}` },
+      ],
+      'revised.md': [
+        {
+          id: B,
+          text: `[supersedes] ${period} ${text(`[[forecast#^${A}]] Fifty crates arrive`, '2026-03-10', '#stated', '2026-04-01')}`,
+        },
+      ],
+    });
+    const { user, server } = yard(
+      reads,
+      [
+        {
+          path: 'forecast.md',
+          title: 'Forecast',
+          lines: [{ id: 'a', category: 'prediction', written: '2026-02-01', date: '2026-02-01' }],
+        },
+        {
+          path: 'revised.md',
+          title: 'Revised',
+          lines: [
+            {
+              id: 'b',
+              written: '2026-04-01',
+              date: '2026-03-10',
+              effective: { from: '2026-03-01', to: '2026-05-01' },
+              supersedes: 'forecast.md#a',
+            },
+          ],
+          relations: [{ name: 'relates_to', note: 'forecast.md' }],
+        },
+      ],
+      'revised.md',
+    );
+    await open(user);
+    await show(user, '2026-03-15', '2026-03-15');
+    await day();
+
+    const stamped = 'Stamped 2026-04-01 (17 days after 2026-03-15).';
+    const openRevised = async () => {
+      await user.click(screen.getByRole('button', { name: 'Evidence: Revised' }));
+      const evidence = within(await screen.findByRole('region', { name: 'Evidence: Revised' }));
+      const afterGroup = within(
+        await evidence.findByRole('group', { name: 'Recorded after 2026-03-15 (by stamp)' }),
+      );
+      expect(afterGroup.getAllByRole('listitem')).toHaveLength(1);
+      return { evidence, afterGroup };
+    };
+
+    // The prediction is read: its replacement names a forecast period, and no backdating.
+    const whole = await openRevised();
+    expect(whole.afterGroup.getByText(stamped)).toBeVisible();
+    expect(whole.afterGroup.getByText(/^Period named: /)).toBeVisible();
+    expect(whole.evidence.queryByText(/backdated/)).toBeNull();
+    await user.keyboard('{Escape}');
+
+    // The note of the prediction fails, in a vault that stays open.
+    server.onCall = (call) => {
+      if (call.route === 'read' && call.args.note === 'forecast.md') {
+        throw new ApiError(500, 'internal', 'no');
+      }
+    };
+    const part = await openRevised();
+    expect(
+      part.afterGroup.getByText(
+        `${stamped} Not marked as backdated: what it replaces was not read whole, so its effective dates may be a forecast period.`,
+      ),
+    ).toBeVisible();
+    expect(part.evidence.queryByText(/\(backdated\)/)).toBeNull();
+    expect(part.evidence.getByText(/1 linked note could not be read/)).toBeVisible();
+    expect(part.evidence.getByText(/Some evidence was not read whole/)).toBeVisible();
   });
 });
 
