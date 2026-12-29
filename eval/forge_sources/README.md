@@ -183,18 +183,22 @@ commit. The maintenance branch started at v1 and added its own release notes.
 `backport_in_history.commit`. The test replays the pick on its parent and
 compares the entire resulting tree with the tag.
 
-The reader looks for a final `(cherry picked from commit …)` line naming the
-full original ID. A unique claim is `exact` only when the complete Git change
+The reader looks for a whole `(cherry picked from commit …)` line naming the
+full original ID, even if a sign-off follows. A single claiming commit is
+`exact` only when the complete Git change
 from the parent matches, including paths, modes and both old and new blob IDs.
-A wider change, a changed guard or multiple claims leave the result
-`uncertain`. A complete walk with no such claim gives `not_declared`, even
+A wider change, a changed guard or multiple claiming commits leave the result
+`uncertain`. In the last case, `backport_in_history.commits` lists all of them.
+A complete walk with no such claim gives `not_declared`, even
 for identical code. Missing history leaves the comparison `unknown`.
 Neither a matching change nor a commit message grants review approval.
 
 Check `code` at the build's own `commit` to see what survived. The guarded
 pick has no single wait, so `seconds` is null and the citation spans both
 branches. The revert still cites the earlier pick but its tagged function
-returns 20. The `review_only` control predicts 60 seconds for both v2 and the
+returns 20. The reader does not interpret revert messages. If `code` is null,
+the shipped wait remains unknown even with an exact pick in history.
+The `review_only` control predicts 60 seconds for both v2 and the
 unrelated legacy branch from identical review evidence. It must fail on legacy.
 
 This check recognises only the fixture's constant and guarded functions.

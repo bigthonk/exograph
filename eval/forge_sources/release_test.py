@@ -97,16 +97,23 @@ class Release(unittest.TestCase):
         tag = "dispatch-backport"
         at, picked = release.BUILDS[tag]
         tree = run.git(self.repo, "rev-parse", picked + "^{tree}").strip()
-        claim = run.git(self.repo, "show", "-s", "--format=%B", picked)
+        claim = run.git(self.repo, "show", "-s", "--format=%B", picked).rstrip("\n")
+        original = run.git(self.repo, "rev-parse", release.CHANGE + "^{tree}").strip()
+        blob = run.git(self.repo, "rev-parse", release.CHANGE + ":retry.py").strip()
+        executable = run.git(self.repo, "mktree", input=f"100755 blob {blob}\tretry.py\n".encode()).strip()
         cases = [
-            (picked + "^", "Set the wait independently", "not_declared"),
-            ("dispatch-v1", claim, "uncertain"),  # Also adds NEWS.
-            ("dispatch-reverted", claim, "uncertain"),  # Two matching picks.
+            (picked + "^", tree, "Set the wait independently", "not_declared"),
+            (picked + "^", tree, claim + "\nSigned-off-by: Sam <sam@example.test>", "exact"),
+            (picked + "^", tree, claim + f"\n(cherry picked from commit {picked})", "exact"),
+            ("dispatch-v1", tree, claim, "uncertain"),  # Also adds NEWS.
+            ("dispatch-reverted", tree, claim, "uncertain"),  # Two matching picks.
+            ("dispatch-legacy", original, claim, "uncertain"),  # Starts at 15 seconds.
+            ("dispatch-v1", executable, claim, "uncertain"),  # Also changes the file mode.
         ]
-        for parent, message, status in cases:
-            with self.subTest(parent=parent):
+        for parent, result_tree, message, status in cases:
+            with self.subTest(parent=parent, tree=result_tree, message=message):
                 other = run.git(self.repo, "-c", "user.name=Sam", "-c", "user.email=sam@example.test",
-                                "commit-tree", tree, "-p", parent, "-m", message).strip()
+                                "commit-tree", result_tree, "-p", parent, "-m", message).strip()
                 run.git(self.repo, "update-ref", "refs/tags/" + tag, other)
                 with patch.dict(release.BUILDS, {tag: (at, other)}):
                     row = release.answer(self.repo, tag, self.questions, self.answers)

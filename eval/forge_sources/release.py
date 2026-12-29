@@ -40,7 +40,7 @@ def backport(directory, commits):
     claims = []
     for rev in commits:
         message = run.git(directory, "show", "-s", "--format=%B", rev)
-        if rev != CHANGE and message.rstrip("\n").endswith("\n" + marker):
+        if rev != CHANGE and marker in message.splitlines():
             claims.append(rev)
     if not claims:
         return {"status": "not_declared"}
