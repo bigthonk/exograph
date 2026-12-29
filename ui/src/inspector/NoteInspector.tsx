@@ -294,8 +294,9 @@ function WatchedNote({
   const focusedProvisional = asOf ? undefined : activeProvisional;
   const current: Observation | undefined = focusedProvisional === undefined ? selected : undefined;
   const listRef = useRef<HTMLUListElement>(null);
-  // Remember the layout in the history entry, never on the line. Following a link to a
-  // line visited with the keys is a fresh bookmark. Back restores the old layout.
+  // Only this mounted note can restore its list layout. Back from another note
+  // has lost the drawer, so show the returning line's status as for a bookmark.
+  const listState = `inspector-list-${useId()}`;
   const location = useLocation();
   const navigation = useNavigationType();
 
@@ -323,7 +324,7 @@ function WatchedNote({
   ) {
     setDrawerEntries(new Set(drawerEntries).add(location.key));
   }
-  const fromList = location.state === 'inspector-list' || drawerEntries.has(location.key);
+  const fromList = location.state === listState || drawerEntries.has(location.key);
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -342,10 +343,10 @@ function WatchedNote({
           change(next);
           return next;
         },
-        { replace, state: listLayout ? 'inspector-list' : null },
+        { replace, state: listLayout ? listState : null },
       );
     },
-    [setParams, fromList],
+    [setParams, fromList, listState],
   );
 
   // ---- writes ----
@@ -1355,11 +1356,12 @@ function WatchedNote({
           <aside
             ref={asideRef}
             aria-label="Why this line"
-            className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:overflow-y-auto ${
-              // It stops above the bar, below the banner of a past day when there is one.
+            className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:overflow-y-auto [@media(max-height:26rem)]:pt-0 ${
+              // Leave room for the date bar and any past-day notice. In short
+              // windows keep a readable panel and let the page scroll it clear.
               asOf || badAsOf
-                ? 'min-[1100px]:max-h-[calc(100dvh-336px)]'
-                : 'min-[1100px]:max-h-[calc(100dvh-248px)]'
+                ? 'min-[1100px]:max-h-[max(8rem,100dvh-336px)]'
+                : 'min-[1100px]:max-h-[max(8rem,100dvh-248px)]'
             }`}
           >
             {/* A key marks the line and shows its status at once. Its lineage follows at rest. */}

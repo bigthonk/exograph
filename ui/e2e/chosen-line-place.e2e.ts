@@ -23,6 +23,8 @@ const PLAIN = [
 const MONDAY = 'Lunch is on Monday.';
 const TUESDAY = 'Lunch is on Tuesday.';
 const FRIDAY = 'Lunch is on Friday.';
+const ORIGINAL = 'Keep audit logs for 30 days.';
+const LATEST = 'Keep audit logs for 180 days.';
 const rule = (n: number) => `Rule ${String(n)} of the house holds.`;
 
 const WIDE = [
@@ -131,6 +133,7 @@ test.describe('choosing a line leaves it where it is', () => {
   let root = '';
   let alice: UiServer | null = null;
   let monday = '';
+  let original = '';
   const server = () => {
     if (!alice) throw new Error('no server');
     return alice;
@@ -141,17 +144,19 @@ test.describe('choosing a line leaves it where it is', () => {
     run(['init', '--root', root, '--name', 'alice', '--no-clients']);
     const said = { category: 'decision', provenance: 'stated', unsourced: 'Alice said so' };
     /** Appends `texts` to `note`; answers what was written, or fails with the refusal. */
-    const append = (note: string, texts: readonly string[], more = {}) => {
+    const append = (note: string, texts: readonly string[], more = {}, effective_from?: string) => {
       const answer = call(root, AS, 'note_append', {
         vault: VAULT,
         note,
-        observations: texts.map((text) => ({ ...said, text })),
+        observations: texts.map((text) => ({ ...said, text, effective_from })),
         ...more,
       }) as Partial<Written>;
       expect(answer.written, JSON.stringify(answer)).toHaveLength(texts.length);
       return answer as Written;
     };
     append('plain.md', PLAIN, { title: 'Plain' });
+    const policy = append('retention.md', [ORIGINAL], { title: 'Retention' }, '2026-11-01');
+    original = policy.written[0]?.line_id ?? '';
     append(
       'long.md',
       Array.from({ length: 41 }, (_, i) => rule(i + 1)),
@@ -167,6 +172,19 @@ test.describe('choosing a line leaves it where it is', () => {
       [TUESDAY, FRIDAY].map((text) => `${text} Replaces [[Fork#^${monday}]]`),
       { expected_checksum: fork.checksum },
     );
+    // A two-hop replacement crosses notes. Only the first hop applies on November 20.
+    const revised = append(
+      'retention.md',
+      [`Keep audit logs for 90 days. Replaces [[Retention#^${original}]]`],
+      { expected_checksum: policy.checksum },
+      '2026-11-15',
+    );
+    append(
+      'retention-v3.md',
+      [`${LATEST} Replaces [[Retention#^${revised.written[0]?.line_id ?? ''}]]`],
+      { title: 'Retention v3' },
+      '2026-12-01',
+    );
     run(['sync', '--root', root, '--no-fetch']);
     alice = await startUi(root, 'person:alice');
   });
@@ -175,6 +193,48 @@ test.describe('choosing a line leaves it where it is', () => {
     await alice?.stop();
     if (root) removeRoot(root);
   });
+
+  test('Back from a successor in another note restores the warning and its link on a phone', async ({
+    page,
+  }) => {
+    await page.setViewportSize(NARROW[1]);
+    await open(page, server(), href('retention.md'));
+    const first = line(page, ORIGINAL);
+    await first.click();
+    const follow = statuses(page).getByRole('link', { name: 'Follow applicable successor' });
+    await follow.click();
+    await expect(line(page, LATEST)).toHaveAttribute('aria-selected', 'true');
+    await page.goBack();
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    await expectInSight(statuses(page).getByText('Replaced', { exact: true }), 'after Back');
+    await follow.click();
+    await expect(line(page, LATEST)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  for (const height of [380, 360]) {
+    test(`the historical badge clears the date bar at 1280x${String(height)}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height });
+      await open(page, server(), href('retention.md', original) + '&as_of=2026-11-20');
+      await statusIs(page, 'replaced', 'historical bookmark');
+      if (height === 360) {
+        await page.getByRole('main').evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+      }
+      const badge = panel(page).locator('[data-status-badge]');
+      await expect(badge).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() =>
+          badge.evaluate((el) => {
+            const { left, right, top, bottom } = el.getBoundingClientRect();
+            return [top + 1, bottom - 1].every((y) =>
+              [left + 4, right - 4].every((x) => el.contains(document.elementFromPoint(x, y))),
+            );
+          }),
+        )
+        .toBe(true);
+    });
+  }
 
   test('from 1100px, a clicked line stays under the pointer while its status is checked and shown beside the note', async ({
     page,

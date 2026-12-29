@@ -160,6 +160,21 @@
     },
     {
       "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › Back from a successor in another note restores the warning and its link on a phone",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the historical badge clears the date bar at 1280x380",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the historical badge clears the date bar at 1280x360",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
       "title": "choosing a line leaves it where it is › from 1100px, a clicked line stays under the pointer while its status is checked and shown beside the note",
       "areas": ["attribution", "accessibility"]
     },
