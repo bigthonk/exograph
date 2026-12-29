@@ -125,6 +125,65 @@ For question 01 both distractors move down. A null rank means a measured miss.
 searches stop the comparison. Each run uses an isolated home and checks the full
 searches after an index rebuild and again without the caller's hidden vaults.
 
+## Does a better rank change the cited decision?
+
+For the corrected museum case, the second query lifts the original target from
+missing to first. The reader picks **Iris** and cites the January rule. The February
+correction naming **Val** is right there in second place. Direct search gave the
+reader no evidence, so it abstained.
+
+After the comparison above, run the same frozen questions and alternates with a
+deterministic reader. The JSON includes the choices, citations and scores.
+
+```sh
+python3 examples/recall-experiment/decisions.py --binary rattle/rust/target/release/exograph
+python3 examples/recall-experiment/decisions_test.py --binary rattle/rust/target/release/exograph
+```
+
+Each packet has **five places** after merging, including titles. Each search
+also has a five-hit cap. Direct, two queries and project glossary made 7, 14 and
+8 calls respectively across the seven cases, excluding verification repeats.
+The budget equalises final places only. Calls and reply bytes vary. All methods
+ask for detailed hits under the same caller and filters as above. The reader sees
+only the returned lines and their locations in order, with no follow-up reads.
+The same isolated home, rebuild and hidden-vault checks apply. Missing text on a
+line hit stops the run.
+
+| Case | Direct | Two queries | Project glossary |
+| --- | --- | --- | --- |
+| support/handoff | abstain | abstain | Tuesday |
+| keys/handoff | Friday | Friday | Friday |
+| keys/audit | Mina | Mina | Mina |
+| paraphrase/01 | abstain | Monday at noon | abstain |
+| museum/loans, before | abstain | Iris | abstain |
+| museum/loans, corrected | abstain | Iris (obsolete) | abstain |
+| museum/loans, withheld | abstain (?) | Iris (?) | abstain (?) |
+| Correct choice with current citation | 2/6 | 4/6 | 3/6 |
+| Justified abstentions | 4 | 1 | 3 |
+| Choice or citation differs from direct, judged cases | 0 | 3 | 1 |
+
+The reader takes the first schedule, reviewer or docket recipient it recognises
+in these fixtures. It skips explicit retirements, but never looks ahead for a
+replacement. The grader checks the value and the exact current vault, note and
+line separately. It uses the correction when labelled and otherwise the original
+target. Abstention is justified when the packet lacks that current line. It still
+earns no success. A question mark means there is no current judgment. Withholding
+the correction leaves the observed choice visible and the grades null, outside
+all totals except `missing`.
+
+`effect` compares target rank to direct. `decision_effect` compares a correct
+cited answer, then a justified abstention, then an error, in descending order.
+The corrected museum case is the only judged rank gain without a decision gain.
+The reader went from abstaining to making a wrong choice. For keys, Friday
+dropped from first to third without changing the cited answer. The separate
+`control` replays the two corrected museum hits in both orders. Val wins only
+when the correction comes first. The control is null if either hit is absent
+and never enters the totals.
+
+These rules recognise a few English phrases in public synthetic notes. They
+measure one reader's sensitivity to ordering. They cannot predict how a person
+or model handles corrections or estimate accuracy on other projects.
+
 ## The glossary
 
 A JSON file of your own, a term to its other wording, or to several when the term has
