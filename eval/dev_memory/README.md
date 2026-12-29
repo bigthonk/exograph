@@ -225,10 +225,10 @@ both builds). The main cases gave these answers.
 
 Each answer is graded on four independent axes (`selected_target`, `governing_rule`,
 `exception_authority` and `proposed_change`). The oracle derives note line IDs, note
-checksums, validity bounds and cited source line numbers and checksums from the vault
-files on disk independently of the reader, takes commit IDs from Git, and checks target
-paths, line spans, anchors and diff hunks against the fixture's intended values. Both
-naive controls fail under the same scorer:
+checksums and cited source line numbers and checksums from the vault files on disk
+independently of the reader, takes commit IDs from Git, and checks persisted validity
+bounds, target paths, line spans, anchors and diff hunks against the fixture's intended
+values. Both naive controls fail under the same scorer:
 
 - `blanket_repair` ignores scoped exceptions and proposes repairing both targets. It
   fails all four axes inside the interval (`["eu-west", "us-east"]` instead of

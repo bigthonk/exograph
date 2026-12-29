@@ -35,6 +35,13 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual(inside["proposed_change"]["targets"]["us-east"]["action"], "repair")
         self.assertEqual(inside["proposed_change"]["targets"]["us-east"]["target_attempts"], 2)
 
+        self.assertEqual(inside["governing_rule"]["eu-west"]["default_rule"]["valid"],
+                         {"from": exception.RULE_FROM})
+        self.assertEqual(inside["exception_authority"]["eu-west"]["cite"]["valid"],
+                         {"from": exception.EXCEPTION_FROM, "to": exception.EXCEPTION_TO})
+        self.assertEqual(inside["exception_authority"]["us-east"]["cite"]["valid"],
+                         {"from": exception.EXCEPTION_FROM, "to": exception.EXCEPTION_TO})
+
         # Exclusive end boundary (2026-11-20) and later date revert both targets to the default rule.
         for name in ("after", "after_later"):
             ans = self.rows[name]["answer"]
@@ -60,23 +67,29 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual(self.rows["rebuild_after"]["answer"], self.rows["after"]["answer"])
 
     def test_blanket_repair_and_blanket_exemption_both_fail(self):
+        all_false = {"selected_target": False, "governing_rule": False,
+                     "exception_authority": False, "proposed_change": False}
         inside_controls = self.rows["inside"]["controls"]
         self.assertFalse(inside_controls["blanket_repair"]["passed"])
-        self.assertFalse(inside_controls["blanket_repair"]["scores"]["selected_target"])
-        self.assertFalse(inside_controls["blanket_repair"]["scores"]["proposed_change"])
+        self.assertEqual(inside_controls["blanket_repair"]["scores"], all_false)
         self.assertEqual(inside_controls["blanket_repair"]["answer"]["selected_target"], ["eu-west", "us-east"])
 
         self.assertFalse(inside_controls["blanket_exemption"]["passed"])
-        self.assertFalse(inside_controls["blanket_exemption"]["scores"]["selected_target"])
-        self.assertFalse(inside_controls["blanket_exemption"]["scores"]["proposed_change"])
+        self.assertEqual(inside_controls["blanket_exemption"]["scores"], all_false)
         self.assertEqual(inside_controls["blanket_exemption"]["answer"]["selected_target"], [])
 
         after_controls = self.rows["after"]["controls"]
         self.assertFalse(after_controls["blanket_repair"]["passed"])
-        self.assertFalse(after_controls["blanket_repair"]["scores"]["exception_authority"])
+        self.assertEqual(after_controls["blanket_repair"]["scores"], {
+            "selected_target": True,
+            "governing_rule": True,
+            "exception_authority": False,
+            "proposed_change": True,
+        })
+        self.assertEqual(after_controls["blanket_repair"]["answer"]["selected_target"], ["eu-west", "us-east"])
+
         self.assertFalse(after_controls["blanket_exemption"]["passed"])
-        self.assertFalse(after_controls["blanket_exemption"]["scores"]["selected_target"])
-        self.assertFalse(after_controls["blanket_exemption"]["scores"]["proposed_change"])
+        self.assertEqual(after_controls["blanket_exemption"]["scores"], all_false)
         self.assertEqual(after_controls["blanket_exemption"]["answer"]["selected_target"], [])
 
     def test_do_not_infer_permission_from_current_code_or_inferred_provenance(self):
@@ -152,7 +165,9 @@ class ExceptionTest(unittest.TestCase):
         # Team member sees team/platform and never sees person/mara's private draft or source.
         pb = self.rows["private_boundary"]["answer"]
         self.assertEqual(pb["selected_target"], ["us-east"])
+        self.assertTrue(self.rows["private_boundary"]["scores"]["owner_visible"])
         self.assertTrue(self.rows["private_boundary"]["scores"]["private_hidden"])
+        self.assertTrue(self.rows["private_collision"]["scores"]["owner_visible"])
 
         # Corrupted or missing sources produce missing-data "unknown" rather than negative "none".
         for name in ("exception_source_changed", "exception_source_missing"):
@@ -187,24 +202,26 @@ class ExceptionTest(unittest.TestCase):
     def test_incomplete_reads_correlated_omission_and_mismatched_diff_fail_closed(self):
         # 1. Search returns a line ID omitted from detailed read -> unknown (not none).
         class MissingLineSession:
-            def pages(self, tool, key, **args):
-                hits = [
-                    {"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}},
-                    {"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "bbbbbbbbbbbb"}},
-                ]
-                return hits, {"more": False}
-
-            def note_lookup(self, vault, path):
-                return "ok", {
-                    "path": path,
-                    "checksum": "sha256:" + "0" * 64,
-                    "text": ["- [decision] " + exception.DEFAULT_RULE + " #stated"],
+            def call(self, tool, **args):
+                if tool == "search":
+                    return True, {
+                        "hits": [
+                            {"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}},
+                            {"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "bbbbbbbbbbbb"}},
+                        ],
+                        "more": False,
+                        "vaults": [exception.VAULT],
+                    }
+                return True, {
+                    "loc": {"vault": args["vault"], "note": args["note"], "checksum": "sha256:" + "0" * 64},
+                    "text": "- [decision] " + exception.DEFAULT_RULE + " #stated\n",
+                    "truncated": False,
                     "lines": [
                         {
-                            "loc": {"vault": vault, "note": path, "lines": [1, 1], "line_id": "aaaaaaaaaaaa"},
+                            "loc": {"vault": args["vault"], "note": args["note"], "lines": [1, 1],
+                                    "line_id": "aaaaaaaaaaaa"},
                             "category": "decision",
                             "provenance": "stated",
-                            "text": "- [decision] " + exception.DEFAULT_RULE + " #stated",
                             "valid": {"from": exception.RULE_FROM},
                             "sources": [],
                         }
@@ -217,25 +234,26 @@ class ExceptionTest(unittest.TestCase):
         # 2. Correlated omission: both searches omit the exception AND detailed `lines` omits it,
         # while the returned note text still contains the observation line -> unknown (not none).
         class CorrelatedOmissionSession:
-            def pages(self, tool, key, **args):
-                return [{"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}}], {
-                    "more": False
-                }
-
-            def note_lookup(self, vault, path):
-                return "ok", {
-                    "path": path,
-                    "checksum": "sha256:" + "0" * 64,
-                    "text": [
-                        "- [decision] " + exception.DEFAULT_RULE + " #stated",
-                        "- [decision] " + exception.EXCEPTION_TEXT["eu-west"] + " #stated",
-                    ],
+            def call(self, tool, **args):
+                if tool == "search":
+                    return True, {
+                        "hits": [{"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}}],
+                        "more": False,
+                        "vaults": [exception.VAULT],
+                    }
+                return True, {
+                    "loc": {"vault": args["vault"], "note": args["note"], "checksum": "sha256:" + "0" * 64},
+                    "text": (
+                        "- [decision] " + exception.DEFAULT_RULE + " #stated\n"
+                        "- [decision] " + exception.EXCEPTION_TEXT["eu-west"] + " #stated\n"
+                    ),
+                    "truncated": False,
                     "lines": [
                         {
-                            "loc": {"vault": vault, "note": path, "lines": [1, 1], "line_id": "aaaaaaaaaaaa"},
+                            "loc": {"vault": args["vault"], "note": args["note"], "lines": [1, 1],
+                                    "line_id": "aaaaaaaaaaaa"},
                             "category": "decision",
                             "provenance": "stated",
-                            "text": "- [decision] " + exception.DEFAULT_RULE + " #stated",
                             "valid": {"from": exception.RULE_FROM},
                             "sources": [],
                         }
@@ -245,31 +263,66 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual(exception.evaluate_policy(CorrelatedOmissionSession(), exception.INSIDE_DATE),
                          exception.unknown_policy())
 
-        # 3. Shortened/cut read on eu-west source leaves eu-west unknown without crashing or losing us-east.
+        # 3. Vault-scoped search returning structured not_found degrades cleanly to unknown without raising.
+        class InaccessibleVaultSearchSession:
+            def call(self, tool, **args):
+                return False, {"error": {"code": "not_found", "message": "vault not found"}}
+
+        self.assertEqual(exception.evaluate_policy(InaccessibleVaultSearchSession(), exception.INSIDE_DATE),
+                         exception.unknown_policy())
+
+        # 4. Shortened/cut read AND structured not_indexed error on eu-west source leave eu-west unknown
+        # without crashing or losing the independently verified us-east decision.
         binary = str(Path(exception.BINARY).resolve())
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
             with patch.dict(os.environ, exception.isolated_env(home), clear=True):
                 env = exception.setup_root(home, binary)
-                orig_lookup = exception.Session.note_lookup
+                orig_call = exception.Session.call
 
-                def cut_eu_source(self_sess, vault, path):
-                    if vault == exception.VAULT and path in ("eu-west-exception", "sources/eu-west-exception.md"):
-                        return "error", "%s changed or came shortened while it was read. Try again." % path
-                    return orig_lookup(self_sess, vault, path)
+                for mode in ("cut", "not_indexed"):
+                    with self.subTest(source_failure=mode):
+                        def inject_failure(self_sess, tool, _mode=mode, **args):
+                            if (tool == "read" and args.get("vault") == exception.VAULT
+                                    and args.get("note") in ("eu-west-exception", "sources/eu-west-exception.md")):
+                                if _mode == "cut":
+                                    return True, {
+                                        "loc": {"vault": exception.VAULT, "note": "sources/eu-west-exception.md",
+                                                "checksum": "sha256:" + "0" * 64},
+                                        "text": "# eu-west-exception\n",
+                                        "truncated": False,
+                                        "cut": True,
+                                        "lines": [],
+                                    }
+                                return False, {"error": {"code": "not_indexed",
+                                                         "message": "This vault has not been indexed."}}
+                            return orig_call(self_sess, tool, **args)
 
-                with patch.object(exception.Session, "note_lookup", cut_eu_source):
-                    ans = exception.answer(env["config"], env["reverted"], exception.INSIDE_DATE,
-                                           ["person:mara", "agent:reader"])
-                self.assertEqual(ans["selected_target"], "unknown")
-                self.assertEqual(ans["exception_authority"]["eu-west"]["status"], "unknown")
-                self.assertEqual(ans["governing_rule"]["eu-west"]["state"], "unknown")
-                self.assertEqual(ans["proposed_change"]["targets"]["eu-west"]["action"], "unknown")
-                self.assertEqual(ans["exception_authority"]["us-east"]["status"], "unapproved_proposal")
-                self.assertEqual(ans["governing_rule"]["us-east"]["state"], "default_rule")
-                self.assertEqual(ans["proposed_change"]["targets"]["us-east"]["action"], "repair")
+                        with patch.object(exception.Session, "call", inject_failure):
+                            ans = exception.answer(env["config"], env["reverted"], exception.INSIDE_DATE,
+                                                   ["person:mara", "agent:reader"])
+                        self.assertEqual(ans["selected_target"], "unknown")
+                        self.assertEqual(ans["exception_authority"]["eu-west"]["status"], "unknown")
+                        self.assertEqual(ans["governing_rule"]["eu-west"]["state"], "unknown")
+                        self.assertEqual(ans["proposed_change"]["targets"]["eu-west"]["action"], "unknown")
+                        self.assertEqual(ans["exception_authority"]["us-east"]["status"], "unapproved_proposal")
+                        self.assertEqual(ans["governing_rule"]["us-east"]["state"], "default_rule")
+                        self.assertEqual(ans["proposed_change"]["targets"]["us-east"]["action"], "repair")
 
-        # 4. Substituting eu-west's commit diff for us-east fails code inspection closed to unknown.
+        # 5. Vault metadata exposure in unfiltered search fails vault_hidden() even with zero hits.
+        class MetadataLeakSession:
+            def call(self, tool, **args):
+                if tool == "search":
+                    if "vault" not in args:
+                        return True, {"hits": [], "more": False, "vaults": [exception.PRIVATE_VAULT]}
+                    return False, {"error": {"code": "not_found", "message": "not found"}}
+                return False, {"error": {"code": "not_found", "message": "not found"}}
+
+        self.assertFalse(exception.vault_hidden(
+            MetadataLeakSession(), exception.PRIVATE_VAULT, ("decisions/private-us-east.md",), exception.INSIDE_DATE
+        ))
+
+        # 6. Substituting eu-west's commit diff for us-east OR shifting hunk coordinates fails closed to unknown.
         rev = "a" * 40
         eu_diff = (
             "diff --git a/targets/eu-west/dispatch.py b/targets/eu-west/dispatch.py\n"
@@ -281,8 +334,20 @@ class ExceptionTest(unittest.TestCase):
             "-ATTEMPTS = 2\n"
             "+ATTEMPTS = 5\n"
         )
+        bad_hunk_us_diff = (
+            "diff --git a/targets/us-east/dispatch.py b/targets/us-east/dispatch.py\n"
+            "index 1111111..2222222 100644\n"
+            "--- a/targets/us-east/dispatch.py\n"
+            "+++ b/targets/us-east/dispatch.py\n"
+            "@@ -99 +99 @@\n"
+            "-ATTEMPTS = 2\n"
+            "+ATTEMPTS = 5\n"
+        )
 
-        class SwappedDiffSession:
+        class BadDiffSession:
+            def __init__(self, us_diff):
+                self.us_diff = us_diff
+
             def anchor(self, target, commit):
                 return "code://%s/%s@%s" % (exception.PROJECT, target, commit)
 
@@ -297,13 +362,15 @@ class ExceptionTest(unittest.TestCase):
                         "truncated": False,
                         "loc": {"repo": exception.PROJECT, "path": path, "commit": rev, "lines": [2, 2]},
                     }
-                # Return eu-west diff for BOTH targets.
-                return True, {"text": eu_diff, "truncated": False, "loc": {"commit": rev}}
+                text = eu_diff if args["path"] == exception.TARGET_PATHS["eu-west"] else self.us_diff
+                return True, {"text": text, "truncated": False, "loc": {"commit": rev}}
 
-        inspected = exception.inspect_code(SwappedDiffSession(), rev)
-        self.assertEqual(inspected["same_code_diff"], "unknown")
-        for target in exception.TARGETS:
-            self.assertEqual(inspected["targets"][target], {"attempts": "unknown"})
+        for label, us_diff in (("swapped_target", eu_diff), ("wrong_hunk_lines", bad_hunk_us_diff)):
+            with self.subTest(bad_diff=label):
+                inspected = exception.inspect_code(BadDiffSession(us_diff), rev)
+                self.assertEqual(inspected["same_code_diff"], "unknown")
+                for target in exception.TARGETS:
+                    self.assertEqual(inspected["targets"][target], {"attempts": "unknown"})
 
     def test_each_graded_axis_and_citation_scores_independently(self):
         right = self.rows["inside"]["answer"]

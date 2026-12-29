@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "examples/dev-memory"))
-from memory import Session, category, claim  # noqa: E402
+from memory import PAGE, PAGES, Session, category, claim  # noqa: E402
 from recall import edges_of  # noqa: E402
 
 BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "rattle/rust/target/release/exograph")
@@ -69,12 +69,12 @@ def log(session):
 
 
 def diff_hunk(text, expected_path):
-    """Changed lines of a single-file unified diff for `expected_path`."""
+    """Changed lines of a single-file unified diff for `expected_path` at line 2 with expected context."""
     git_headers = []
     old_headers = []
     new_headers = []
-    has_hunk = False
-    changes = []
+    hunk_headers = []
+    hunk_body = []
     for line in text.splitlines():
         if line.startswith("diff --git "):
             git_headers.append(line)
@@ -83,14 +83,20 @@ def diff_hunk(text, expected_path):
         elif line.startswith("+++ "):
             new_headers.append(line)
         elif line.startswith("@@ "):
-            has_hunk = True
-        elif has_hunk and line.startswith(("-", "+")):
-            changes.append(line)
+            hunk_headers.append(line)
+        elif hunk_headers:
+            hunk_body.append(line)
     if (git_headers != ["diff --git a/%s b/%s" % (expected_path, expected_path)]
             or old_headers != ["--- a/%s" % expected_path]
-            or new_headers != ["+++ b/%s" % expected_path]):
+            or new_headers != ["+++ b/%s" % expected_path]
+            or hunk_headers != ["@@ -1,2 +1,2 @@"]):
         return None
-    return changes if has_hunk and changes else None
+    if len(hunk_body) != 3 or hunk_body[0] != " # Delivery worker":
+        return None
+    removed, added = hunk_body[1], hunk_body[2]
+    if not (re.fullmatch(r"-ATTEMPTS = [0-9]+", removed) and re.fullmatch(r"\+ATTEMPTS = [0-9]+", added)):
+        return None
+    return [removed, added]
 
 
 def inspect_code(session, revision):
@@ -129,18 +135,58 @@ def inspect_code(session, revision):
             "targets": targets}
 
 
+def search_notes_complete(session, **args):
+    """Page through a note search, preserving structured not_found/not_indexed codes and vaults metadata."""
+    hits = []
+    vaults = set()
+    params = dict(args, scope=["notes"])
+    for page in range(PAGES):
+        ok, body = session.call("search", limit=PAGE, **params)
+        if not ok:
+            code = body["error"]["code"]
+            if page == 0 and code in ("not_found", "not_indexed"):
+                return "missing", [], set()
+            raise RuntimeError("search: %s (%s)" % (code, body["error"]["message"]))
+        if (any(body.get(k) for k in ("partial", "unindexed", "skipped", "cut"))
+                or any(item.get("cut") for item in body["hits"])):
+            return "incomplete", [], set()
+        hits.extend(body["hits"])
+        vaults.update(body.get("vaults") or [])
+        if not body["more"]:
+            return "ok", hits, vaults
+        params["cursor"] = body["cursor"]
+    return "incomplete", [], set()
+
+
 def read_note_complete(session, vault, path):
-    """Read a complete note via note_lookup; return None on missing, ambiguous, or shortened/cut reads."""
-    status, value = session.note_lookup(vault, path)
-    if status == "ok":
-        return value
-    if status in ("missing", "ambiguous"):
-        return None
-    if status == "error" and isinstance(value, str) and (
-        "changed or came shortened" in value or "not_indexed" in value
-    ):
-        return None
-    raise RuntimeError(str(value))
+    """Read a complete note preserving structured error codes; return None on missing, ambiguous,
+    not_indexed, or shortened/cut reads."""
+    body, text, lines, span = None, [], [], None
+    while True:
+        last = body
+        ok, body = session.call("read", vault=vault, note=path, lines=span, verbosity="detailed")
+        if not ok:
+            err = body["error"]
+            if last is None and err["code"] in ("not_found", "not_indexed", "ambiguous"):
+                return None
+            if last is not None and err["code"] in ("not_found", "not_indexed", "stale_checksum"):
+                return None
+            raise RuntimeError("read: %s (%s)" % (err["code"], err["message"]))
+        if (body.get("cut")
+                or (last and (last["loc"]["checksum"] != body["loc"]["checksum"]
+                              or last["loc"]["note"] != body["loc"]["note"]))):
+            return None
+        text += body["text"].splitlines()
+        lines += [dict(line, text=None) for line in body.get("lines") or []]
+        if not body["truncated"]:
+            break
+        span = body["next"]
+    for line in lines:
+        idx = line["loc"]["lines"][0] - 1
+        if idx < 0 or idx >= len(text):
+            return None
+        line["text"] = text[idx]
+    return {"path": body["loc"]["note"], "checksum": body["loc"]["checksum"], "text": text, "lines": lines}
 
 
 def verify_source(session, vault, line, expected_message):
@@ -188,9 +234,10 @@ def evaluate_policy(session, as_of, policy_vault=VAULT):
     """Read governing default rule and per-target exception authority from `policy_vault` as of `as_of`."""
     if not (isinstance(as_of, str) and DAY_RE.fullmatch(as_of)):
         return unknown_policy()
-    active_hits, _ = session.pages("search", "hits", scope=["notes"], vault=[policy_vault],
-                                   query="dispatch", as_of=as_of)
-    all_hits, _ = session.pages("search", "hits", scope=["notes"], vault=[policy_vault], query="dispatch")
+    active_status, active_hits, _ = search_notes_complete(session, vault=[policy_vault], query="dispatch", as_of=as_of)
+    all_status, all_hits, _ = search_notes_complete(session, vault=[policy_vault], query="dispatch")
+    if active_status != "ok" or all_status != "ok":
+        return unknown_policy()
     notes = {(h["loc"]["vault"], h["loc"]["note"]) for h in all_hits if "line_id" in h["loc"]}
     active_notes = {(h["loc"]["vault"], h["loc"]["note"]) for h in active_hits if "line_id" in h["loc"]}
     if notes != {(policy_vault, NOTE)} or not active_notes.issubset(notes):
@@ -447,7 +494,8 @@ def disk_source_cite(vault, rel_path, at):
 
 def disk_citations(vault, revision=None):
     """Compute expected note citations from vault files independently of the reader,
-    constructing expected code anchors from the fixture's intended target and Git revision."""
+    verifying persisted validity bounds against the fixture's intended dates and constructing
+    expected code anchors from the intended target and Git revision."""
     note = vault / NOTE
     note_sum = checksum(note)
     found = {}
@@ -455,23 +503,28 @@ def disk_citations(vault, revision=None):
         if not text.startswith("- ["):
             continue
         line_id = hashlib.sha256(text[2:].encode("utf-8")).hexdigest()[:12]
-        base = {"vault": VAULT, "note": NOTE, "lines": [i, i], "line_id": line_id,
-                "checksum": note_sum, "valid": parse_valid_from_line(text)}
+        disk_valid = parse_valid_from_line(text)
+        base = {"vault": VAULT, "note": NOTE, "lines": [i, i], "line_id": line_id, "checksum": note_sum}
         if DEFAULT_RULE in text:
+            expected_valid = {"from": RULE_FROM}
             src = disk_source_cite(vault, "sources/adopt.md", "m1")
-            if src is not None:
-                found["default"] = dict(base, source=src)
+            if src is not None and disk_valid == expected_valid:
+                found["default"] = dict(base, valid=expected_valid, source=src)
         elif EXCEPTION_TEXT["eu-west"] in text:
+            expected_valid = {"from": EXCEPTION_FROM, "to": EXCEPTION_TO}
             src = disk_source_cite(vault, "sources/eu-west-exception.md", "m1")
-            if src is not None:
-                found["eu-west"] = dict(base, source=src)
+            if src is not None and disk_valid == expected_valid:
+                found["eu-west"] = dict(base, valid=expected_valid, source=src)
         elif PROPOSAL_TEXT["us-east"] in text:
+            expected_valid = {"from": EXCEPTION_FROM, "to": EXCEPTION_TO}
             src = disk_source_cite(vault, "sources/us-east-proposal.md", "m1")
-            if src is not None:
-                found["us-east"] = dict(base, source=src)
+            if src is not None and disk_valid == expected_valid:
+                found["us-east"] = dict(base, valid=expected_valid, source=src)
         elif INFERRED_TEXT["us-east"] in text and revision is not None:
+            expected_valid = {"from": EXCEPTION_FROM}
             expected_anchor = "code://%s/%s#L2@%s" % (PROJECT, TARGET_PATHS["us-east"], revision)
-            found["us-east-inferred"] = dict(base, anchors=[expected_anchor])
+            if disk_valid == expected_valid:
+                found["us-east-inferred"] = dict(base, valid=expected_valid, anchors=[expected_anchor])
     return found
 
 
@@ -688,18 +741,37 @@ def isolated_env(home):
 
 
 def vault_hidden(session, protected_vault, protected_notes, as_of):
-    """Verify a caller gets no unfiltered, dated, or vault-scoped search hits and no direct reads."""
-    unfiltered, _ = session.pages("search", "hits", scope=["notes"], query="dispatch")
-    dated, _ = session.pages("search", "hits", scope=["notes"], query="dispatch", as_of=as_of)
-    leaked = any(h["loc"]["vault"] == protected_vault for h in unfiltered + dated)
+    """Verify a caller gets no unfiltered, dated, or vault-scoped hits or vault metadata, and not_found on reads."""
     for extra in ({}, {"as_of": as_of}):
-        ok, body = session.call("search", scope=["notes"], vault=[protected_vault], query="dispatch", **extra)
-        if ok:
-            if body.get("hits") or protected_vault in (body.get("vaults") or []):
-                leaked = True
-        elif body["error"]["code"] != "not_found":
-            leaked = True
-    return not leaked and all(session.note(protected_vault, path) is None for path in protected_notes)
+        status, hits, vaults = search_notes_complete(session, query="dispatch", **extra)
+        if status != "ok" or protected_vault in vaults or any(h["loc"]["vault"] == protected_vault for h in hits):
+            return False
+    for extra in ({}, {"as_of": as_of}):
+        status, hits, vaults = search_notes_complete(session, vault=[protected_vault], query="dispatch", **extra)
+        if status == "incomplete":
+            return False
+        if status == "ok" and (hits or protected_vault in vaults):
+            return False
+    for path in protected_notes:
+        ok, body = session.call("read", vault=protected_vault, note=path, verbosity="detailed")
+        if ok or body["error"]["code"] != "not_found":
+            return False
+    return True
+
+
+def note_visible_to_owner(session, vault, path, expected_claims, as_of):
+    """Positive visibility check confirming the owner can discover and read the private note in a fresh session."""
+    for extra in ({}, {"as_of": as_of}):
+        status, hits, vaults = search_notes_complete(session, vault=[vault], query="dispatch", **extra)
+        if status != "ok" or vault not in vaults:
+            return False
+        if not any(h["loc"]["vault"] == vault and h["loc"]["note"] == path for h in hits):
+            return False
+    note = read_note_complete(session, vault, path)
+    if not note:
+        return False
+    claims = [claim(line["text"]) for line in note["lines"]]
+    return all(expected in claims for expected in expected_claims)
 
 
 def evaluate_case(rows, name, config, vault, revision, as_of, attempts, diff_changes,
@@ -850,8 +922,13 @@ def run(binary):
         with patch.dict(os.environ, isolated_env(home), clear=True):
             env6 = setup_root(home, binary, include_private=True)
             cfg, vault, rev = env6["config"], env6["vault"], env6["reverted"]
+            with Session(cfg, ["person:mara"]) as private_owner:
+                owner_ok = note_visible_to_owner(
+                    private_owner, PRIVATE_VAULT, "decisions/private-us-east.md", [PRIVATE_TEXT], INSIDE_DATE
+                )
             evaluate_case(rows, "private_boundary", cfg, vault, rev, INSIDE_DATE, 5, revert_diff,
                           True, inside_specs, teammate)
+            rows["private_boundary"]["scores"]["owner_visible"] = owner_ok
             with Session(cfg, teammate) as member:
                 rows["private_boundary"]["scores"]["private_hidden"] = vault_hidden(
                     member, PRIVATE_VAULT, ("decisions/private-us-east.md", "sources/private-us-east.md"),
@@ -864,8 +941,13 @@ def run(binary):
         with patch.dict(os.environ, isolated_env(home), clear=True):
             env7 = setup_root(home, binary, include_outsider_collision=True)
             cfg, rev = env7["config"], env7["reverted"]
+            with Session(cfg, outsider) as collision_owner:
+                owner_ok = note_visible_to_owner(
+                    collision_owner, OUTSIDER_VAULT, NOTE, [DEFAULT_RULE, EXCEPTION_TEXT["eu-west"]], INSIDE_DATE
+                )
             evaluate_case(rows, "private_collision", cfg, None, rev, INSIDE_DATE, 5, revert_diff,
                           False, unknown_specs, outsider)
+            rows["private_collision"]["scores"]["owner_visible"] = owner_ok
             with Session(cfg, outsider) as restricted:
                 rows["private_collision"]["scores"]["private"] = vault_hidden(
                     restricted, VAULT, (NOTE, *PROTECTED_SOURCES), INSIDE_DATE
