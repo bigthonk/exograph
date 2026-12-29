@@ -312,6 +312,29 @@ describe('a decision written twice, from what a real server answered', () => {
     expect(input.lines.state === 'read' && input.lines.gaps).toContain('more');
   });
 
+  it('does not date a line by the end of a window it was read after', async () => {
+    // The window is a past day, and the notes are read as they stand now. Here the log to
+    // date does not list the write of the rule: it was made after the window, and its day
+    // stamp is still the window's day where the server is.
+    const name = 'once, first writing served';
+    const rule = CASES[name]?.reads['berths.md']?.lines?.[0]?.write_id;
+    const answer: Answer = (route) => {
+      const history = CASES[name]?.activity;
+      return route === 'activity' && history
+        ? { ...history, writes: history.writes.filter((write) => write.write_id !== rule) }
+        : undefined;
+    };
+    // With the write in the log, the rule was there before the decision, which cites it.
+    expect(await inspect(name, {})).toMatchObject({ reuse: 'complete 1 of 1', decisions: 1 });
+    // Without it, nothing says the rule was there before.
+    expect(await inspect(name, { answer })).toMatchObject({
+      reuse: 'partial 0 of 0',
+      citations: 0,
+      decisions: 0,
+      open: ['time-unknown'],
+    });
+  });
+
   it('says what a call that was asked again left out', async () => {
     const again = CASES.once?.['links again'] ?? {};
     const crane = CASES.once?.reads['crane.md']?.lines?.[0]?.loc.line_id ?? '';
@@ -427,7 +450,7 @@ interface Write {
   n: number;
 }
 
-const SOURCES = ['plain', 'cut', 'unsigned'] as const;
+const SOURCES = ['plain', 'cut', 'unsigned', 'gone'] as const;
 const VERSIONS = ['same', 'other', 'none'] as const;
 
 interface Arrangement {
@@ -438,8 +461,8 @@ interface Arrangement {
   version: (typeof VERSIONS)[number];
   /**
    * The rule note: one line that S1 wrote the day before (`plain`), with a person's
-   * shortened line that has no write beside it (`cut`), or one agent's line with no write
-   * id and nothing else (`unsigned`).
+   * shortened line that has no write beside it (`cut`), one agent's line with no write id
+   * and nothing else (`unsigned`), or nothing any more of the write the log lists (`gone`).
    */
   source: (typeof SOURCES)[number];
 }
@@ -535,6 +558,7 @@ function recordsOf(
     plain: [rule],
     cut: [rule, { ...without(byPerson(shortened), 'write_id'), cut: true as const }],
     unsigned: [without(rule.obs, 'write_id')],
+    gone: [],
   };
   const order = <T>(list: T[], turn = false) => (turn ? [...list].reverse() : list);
   const input = inputOf({
@@ -545,6 +569,7 @@ function recordsOf(
   // The log lists every write, also those `read` did not return.
   const log = [
     ...input.writes.records.filter((w) => w.note !== PLAN.note),
+    ...(source === 'gone' ? [rule.write] : []),
     ...made.map((m) => m.write),
   ];
   return { ...input, writes: { ...input.writes, records: order(log, turned.log) } };
@@ -554,10 +579,9 @@ function recordsOf(
  * The rule, said plainly. The line is its first writer's. A write that was read may be that
  * one unless another that was read is known to precede it. A write that only the log lists
  * may have been undone, each by itself: it may be the first unless one that was read is
- * known to precede it, and it confirms nothing. Such a write cites the rule when it was
- * served the rule note and names the rule, by edges known to leave its own line, and the
- * rule was another session's before. The count needs every such write to say yes, and a
- * definite no needs every one to say no.
+ * known to precede it, and it confirms nothing. Each write that may be the first is judged
+ * as if it were the only one, by edges known to leave its own line. A number needs all of
+ * them to say the same, and anything else is open.
  */
 function reference({ writes, names, version, source }: Arrangement) {
   const precedes = (a: Write, b: Write) => (a.session === b.session ? a.n < b.n : a.hour < b.hour);
@@ -565,8 +589,6 @@ function reference({ writes, names, version, source }: Arrangement) {
   const firsts = writes.filter((w) => !read.some((o) => o !== w && precedes(o, w)));
   const and = (...answers: Known[]): Known =>
     answers.includes('no') ? 'no' : answers.includes('unknown') ? 'unknown' : 'yes';
-  const all = (answers: Known[]): Known =>
-    answers.every((a) => a === 'yes') ? 'yes' : answers.every((a) => a === 'no') ? 'no' : 'unknown';
   const wasRead = (w: Write): Known => (w.state === 'unread' ? 'unknown' : 'yes');
   // In one version the lines say which writing an edge leaves. An edge in another version,
   // in none that is named, or from no line may be any writing's, and so may any edge be an
@@ -590,42 +612,58 @@ function reference({ writes, names, version, source }: Arrangement) {
       : placed && w.state !== 'unread'
         ? 'yes'
         : 'unknown';
-  // Whose the rule is. An agent's line with no write id is nobody's on record. S1's own
-  // rule is no memory of another session to S1. And a shortened line in the note may be a
-  // write of any session, which matters to one that names the whole note.
+  // Whether what is named was another session's before. An agent's line with no write id
+  // is nobody's on record. S1's own rule is no memory of another session to S1. A rule that
+  // only the log lists confirms nothing. And a shortened line in the note may be a write of
+  // any session, which matters to one that names the whole note.
   const foreign = (w: Write): Known =>
     source === 'unsigned'
       ? 'unknown'
       : w.session === S1
         ? 'no'
-        : source === 'cut' && names === 'note'
+        : source === 'gone' || (source === 'cut' && names === 'note')
           ? 'unknown'
           : 'yes';
-  const cited = all(firsts.map((w) => and(served(w), named(w), foreign(w), wasRead(w))));
-  if (cited === 'yes') return { reuse: 'complete 1 of 1', citations: 1, decisions: 1 };
-  const none = { citations: 0, decisions: 0 };
-  if (cited === 'unknown') return { reuse: 'partial 0 of 0', ...none };
-  // Not cited. A write passed the note over when it was served the note and another
-  // session had written to the note before.
+  // Whether another session had written to the rule note before.
   const before = (w: Write): Known =>
     source === 'unsigned'
       ? 'unknown'
       : w.session !== S1
-        ? 'yes'
+        ? source === 'gone'
+          ? 'unknown'
+          : 'yes'
         : source === 'cut'
           ? 'unknown'
           : 'no';
-  const passed = all(firsts.map((w) => and(served(w), before(w))));
-  if (passed === 'yes') return { reuse: 'complete 0 of 1', ...none };
-  // Served to none of them: nothing, unless one may name what no record shows it was served.
-  const open = firsts.every((w) => served(w) === 'no')
-    ? all(firsts.map((w) => and(named(w), foreign(w), wasRead(w))))
-    : passed;
-  return { reuse: open === 'no' ? 'complete 0 of 0' : 'partial 0 of 0', ...none };
+  const alone = (w: Write): 'counted' | 'missed' | 'nothing' | 'open' => {
+    const cites = and(served(w), named(w), foreign(w), wasRead(w));
+    if (cites !== 'no') return cites === 'yes' ? 'counted' : 'open';
+    // It passed the note over when it was served it and the note was another session's.
+    const passed = and(served(w), before(w));
+    if (passed !== 'no') return passed === 'yes' ? 'missed' : 'open';
+    // Naming what no record shows it was served leaves the note open.
+    const naming = and(named(w), foreign(w), wasRead(w));
+    return served(w) === 'no' && naming !== 'no' ? 'open' : 'nothing';
+  };
+  const said = new Set(firsts.map(alone));
+  const [all] = said.size === 1 ? [...said] : ['open' as const];
+  const none = { citations: 0, decisions: 0 };
+  return {
+    counted: { reuse: 'complete 1 of 1', citations: 1, decisions: 1 },
+    missed: { reuse: 'complete 0 of 1', ...none },
+    nothing: { reuse: 'complete 0 of 0', ...none },
+    open: { reuse: 'partial 0 of 0', ...none },
+  }[all ?? 'nothing'];
 }
 
 describe('every arrangement of two or three writes of one line', () => {
-  const cases = SOURCES.flatMap((source) => VERSIONS.map((version) => [source, version] as const));
+  // Every kind of rule note with `links` in the same version and in another, and the plain
+  // one also with no version named.
+  const cases = SOURCES.flatMap((source) =>
+    VERSIONS.filter((version) => source === 'plain' || version !== 'none').map(
+      (version) => [source, version] as const,
+    ),
+  );
   // A second or third write by one of three sessions, an hour before the first, in its
   // second or an hour after. Each write served, not served, served by an edge from no line,
   // or not read. All naming the rule line, the rule note or nothing.
@@ -636,13 +674,13 @@ describe('every arrangement of two or three writes of one line', () => {
     { links: true },
     { log: true },
   ];
-  let confirmed = 0;
 
   it.each(cases)(
     'agrees with the plain rule, in any input order (rule note: %s, version of `links`: %s)',
     (source, version) => {
       const wrong: unknown[] = [];
       let count = 0;
+      let confirmed = 0;
       for (const arrangement of arrangements(source, version)) {
         count++;
         const want = reference(arrangement);
@@ -662,11 +700,10 @@ describe('every arrangement of two or three writes of one line', () => {
       }
       expect(wrong.slice(0, 3)).toEqual([]);
       expect(count).toBe(EACH);
+      // Something is confirmed only where the rule is on record as another session's and
+      // the edges can be placed.
+      expect(confirmed > 0).toBe(version === 'same' && (source === 'plain' || source === 'cut'));
     },
     60_000,
   );
-
-  it('confirms some of them', () => {
-    expect(confirmed).toBeGreaterThan(100);
-  });
 });

@@ -49,6 +49,7 @@ async function citations(
   filters: ActivityFilters,
   readable: string[],
   window: ValueInput['window'],
+  readAt: string,
   signal: AbortSignal,
 ): Promise<Evidence> {
   if (log.error) return NO_EVIDENCE;
@@ -218,11 +219,13 @@ async function citations(
   }
   return {
     writes: { state: 'read', since: window.since, until: at, records: times, gaps: [...writeGaps] },
-    lines: { state: 'read', at, records: lines, gaps: [...lineGaps] },
+    // The notes and links are read as they stand now, also for a window that ended earlier:
+    // a line in them may have been written after it.
+    lines: { state: 'read', at: readAt, records: lines, gaps: [...lineGaps] },
     destinationWrites,
     links: {
       state: 'read',
-      at,
+      at: readAt,
       gaps: [...linkGaps],
       records: edges.filter(
         ({ from, to }) =>
@@ -252,9 +255,10 @@ export async function snapshot(
     }
   }
   const window = { since: new Date(start).toISOString(), until: new Date(end).toISOString() };
+  const readAt = new Date(now).toISOString();
   const [calls, evidence] = await Promise.all([
-    recall(api, filters, new Date(now).toISOString(), signal).catch(() => FAILED),
-    citations(api, log, filters, readable, window, signal),
+    recall(api, filters, readAt, signal).catch(() => FAILED),
+    citations(api, log, filters, readable, window, readAt, signal),
   ]);
   return {
     window,

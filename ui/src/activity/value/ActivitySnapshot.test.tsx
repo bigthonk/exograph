@@ -1272,7 +1272,7 @@ describe('Inspect recall and citations in the write log', () => {
         );
         await user.click(within(reuse).getByRole('button', { name: /Show downstream breakdown/ }));
         expect(reuse).toHaveTextContent(
-          'The records do not say which writing of this line the evidence belongs to: the note changed while it was read, or an edge gives no version or no lines.',
+          'An edge could not be matched to one writing of this line, so the records do not say which writing the evidence belongs to.',
         );
       } else if (servedLine === 13) {
         // When relay first wrote D it had not been served A, and when it was, A was its own.

@@ -31,6 +31,7 @@ import type {
   Miss,
   NoteRef,
   PlaceRef,
+  Role,
   UnresolvedReason,
   ValueInput,
 } from './types';
@@ -186,13 +187,14 @@ function foreign(rule: Rule, c: Writing, to: PlaceRef): Verdict {
     .filter((r) => r.write_id !== c.write_id && r.line?.key !== placeKey(c.place));
   const own = anyOf(rows.filter((r) => r.session === c.session).map((r) => precedesWrite(r, c)));
   if (own === 'yes') return NO;
+  // A write of another session that `read` did not return was made, and confirms nothing.
   const others = rows
-    .filter((r) => r.read && r.session !== c.session && !r.byHand)
+    .filter((r) => r.session !== c.session && !r.byHand)
     .map((r) => ({ r, order: precedesWrite(r, c) }))
     .filter(({ order }) => order !== 'no');
   if (others.length === 0) return NO;
   const sure = others.filter(
-    ({ r, order }) => order === 'yes' && r.session !== undefined && !r.cut,
+    ({ r, order }) => order === 'yes' && r.read && r.session !== undefined && !r.cut,
   );
   const sources = (sure.length > 0 ? sure : others).flatMap(({ r }) =>
     r.line && !r.cut ? [r.line] : [],
@@ -200,7 +202,9 @@ function foreign(rule: Rule, c: Writing, to: PlaceRef): Verdict {
   if (own === 'unsure') return open('time-unknown', sources);
   if (others.some(({ r }) => r.session === undefined)) return open('session-unknown', sources);
   if (sure.length > 0) return { is: 'yes', sources };
-  return others.some(({ r }) => !r.cut) ? open('time-unknown', sources) : open('line-missing');
+  return others.some(({ r }) => r.read && !r.cut)
+    ? open('time-unknown', sources)
+    : open('line-missing');
 }
 
 /** One line identity with the writes that can be its first and the edges out of it. */
@@ -287,20 +291,23 @@ function passedOver(rule: Rule, dest: Destination, c: Writing, note: NoteRef): V
   const inside = isWithin(c.when, rule.window);
   const shown = dest.shows(c, noteKey(note));
   if (!selected(rule, dest, c) || inside === 'no' || shown === 'no') return NO;
-  if (c.session === undefined) return unknownWriter(c);
+  // What may be another session's earlier writing to the note. A line with no session may
+  // be any session's, and so may every line be to a writer with none.
   const earlier = any(
     rule.lines
       .inNote(note)
-      .filter((r) => r.read && !r.byHand && r.session !== c.session && r.line?.key !== dest.key)
+      .filter((r) => !r.byHand && r.line?.key !== dest.key)
+      .filter((r) => c.session === undefined || r.session !== c.session)
       .map((r): Verdict => {
         const order = precedesWrite(r, c);
         if (order === 'no') return NO;
         if (r.session === undefined) return open('session-unknown');
-        if (r.cut) return open('line-missing');
+        if (!r.read || r.cut) return open('line-missing');
         return order === 'yes' ? YES : open('time-unknown');
       }),
   );
   if (earlier.is === 'no') return NO;
+  if (c.session === undefined) return unknownWriter(c);
   const unsure = [
     ...(inside === 'unsure' ? [open('time-unknown')] : []),
     ...(shown === 'unsure' ? [open(c.line ? 'evidence-unplaced' : unreadOf(dest))] : []),
@@ -438,15 +445,15 @@ export function reuseOf(rule: Rule): Reuse {
     }
     for (const { to } of dest.named) about.set(noteKey(to), noteOf(to));
     // A candidate is given a part in the note only by its own edges: else it is a write.
-    const writes = (role: 'used-in' | 'served', has: (c: Writing) => boolean): Cited[] =>
+    const writes = (part: (c: Writing) => Role): Cited[] =>
       candidates.map((c) => {
-        const part = has(c) ? role : 'write';
+        const role = part(c);
         const t = timeOfWriting(c);
         return c.line
-          ? citeLine(part, c.line)
+          ? citeLine(role, c.line)
           : {
               kind: 'place',
-              role: part,
+              role,
               ...place,
               ...(t === undefined ? {} : { t }),
               ...(c.write_id === undefined ? {} : { write_id: c.write_id }),
@@ -470,28 +477,41 @@ export function reuseOf(rule: Rule): Reuse {
         });
       const missOf = (why: UnresolvedReason) => MISS[why] ?? 'line-missing';
       const used = any(verdicts.filter(({ edge }) => to.includes(edge)).map((v) => v.verdict));
-      if (used.is === 'yes') {
-        item('counted', writes('used-in', names), used.sources);
+      if (used.is !== 'no') {
+        const cited = writes((c) => (names(c) && served(c) ? 'used-in' : 'write'));
+        if (used.is === 'yes') item('counted', cited, used.sources);
+        else item('undecided', cited, used.sources, missOf(used.why));
         continue;
       }
-      if (used.is === 'open') {
-        item('undecided', writes('used-in', names), used.sources, missOf(used.why));
-        continue;
-      }
-      // No citation of the note. Each candidate says by itself whether it passed the note over.
-      const passed = candidates.map((c) => passedOver(rule, dest, c, note));
-      const both = all(passed);
-      if (both.is === 'yes') {
-        item('missed', writes('served', served), [], 'not-named');
-      } else if (candidates.every((c) => dest.shows(c, key) === 'no')) {
+      // No candidate cites the note. Each says by itself what the note then is to it: passed
+      // over, named with no record of having been served it, or nothing.
+      const left = candidates.map((c) => {
+        const passed = passedOver(rule, dest, c, note);
+        if (passed.is === 'yes') return { miss: 'not-named' as Miss, sources: [] };
+        if (passed.is === 'open') return { miss: missOf(passed.why), sources: [] };
+        if (dest.shows(c, key) !== 'no') return undefined;
         // Named and not served: whether it belongs to the denominator is not on record.
-        const naming = any(to.map((edge) => citesForAll(rule, dest, edge, false)));
-        if (naming.is !== 'no') {
-          item('aside', writes('used-in', names), naming.sources, 'not-served');
-        }
-      } else if (both.is === 'open') {
-        item('aside', writes('served', served), [], missOf(both.why));
+        const naming = any(to.map((edge) => cites(rule, dest, c, edge, false)));
+        return naming.is === 'no'
+          ? undefined
+          : { miss: 'not-served' as Miss, sources: naming.sources };
+      });
+      const said = new Set(left.map((l) => l?.miss));
+      const [only] = said.size === 1 ? [...said] : [];
+      if (said.size === 1 && only === undefined) continue;
+      const cited = writes((c) => (served(c) ? 'served' : names(c) ? 'used-in' : 'write'));
+      if (only === 'not-named') {
+        item('missed', cited, [], only);
+        continue;
       }
+      // What is not on record comes first. Candidates that are each sure and do not agree
+      // leave open which of them was the first.
+      const why =
+        MISSES.find((m) => m !== 'not-named' && m !== 'not-served' && said.has(m)) ??
+        only ??
+        'time-unknown';
+      const sources = [...new Set(left.flatMap((l) => l?.sources ?? []))];
+      item('aside', cited, sources, why);
     }
   };
 

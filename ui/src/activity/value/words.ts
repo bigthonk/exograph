@@ -156,7 +156,7 @@ export const MISSES: Record<Miss, string> = {
     'The session identity of a line is missing, so cross-session reuse cannot be verified.',
   'line-missing': 'One of its lines was not read.',
   'evidence-unplaced':
-    'The records do not say which writing of a line was served this or names it: its note changed while it was read, or an edge gives no version or no lines.',
+    'The records do not say which writing of a line was served this or names it: an edge could not be matched to one writing of the line.',
   'not-served': 'A line names it, but no record shows that the writer was served it.',
   'not-in-baseline': 'Its vault was not read when the window began, so it may be older.',
 };
@@ -195,7 +195,7 @@ export const UNRESOLVED_REASONS: Record<UnresolvedReason, string> = {
   'session-unknown':
     'The session identity of a line is missing, so cross-session reuse cannot be verified.',
   'evidence-unplaced':
-    'The records do not say which writing of this line the evidence belongs to: the note changed while it was read, or an edge gives no version or no lines.',
+    'An edge could not be matched to one writing of this line, so the records do not say which writing the evidence belongs to. The note changed while it was read, an edge gives no version or no lines, or two writes stand at the same lines.',
 };
 
 export function citationCountText(count: number): string {

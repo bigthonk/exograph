@@ -1434,6 +1434,17 @@ describe('downstream decision breakdown', () => {
         expect(value.state === 'partial' && value.undecided.map((i) => i.miss)).toEqual([
           'time-unknown',
         ]);
+        // In the records only the writer that was served the rule and names it has the
+        // line as "Used in". The other wrote it.
+        const used = row === 12 ? S2 : S3;
+        const parts = value.state === 'partial' ? (value.undecided[0]?.cited ?? []) : [];
+        expect(
+          parts.flatMap((c) => (c.kind === 'place' ? [`${c.role} ${String(c.write_id)}`] : [])),
+        ).toEqual([
+          `memory ${S1}.1`,
+          `${used === S2 ? 'used-in' : 'write'} ${S2}.1`,
+          `${used === S3 ? 'used-in' : 'write'} ${S3}.1`,
+        ]);
       }
       for (const value of results) expect(value).toEqual(results[0]);
     }
@@ -1626,6 +1637,17 @@ describe('downstream decision breakdown', () => {
     // With both on record it is a miss.
     const known = reusedOf(inputOf({ lines: [rule, decision], links: served }));
     expect(known.state === 'complete' && [known.count, known.of]).toEqual([0, 1]);
+    // Whose the destination is cannot matter when the note holds only a line a person
+    // wrote by hand, or only lines written after it: then the note is nothing to it.
+    const person = unsigned({ ...rule, obs: byPerson(rule) });
+    const later = written(BERTH, `${S1}.1`, '2026-03-07T08:00:00Z', { category: 'rule' });
+    for (const lines of [
+      [person, unsigned(decision)],
+      [later, unsigned(decision)],
+    ]) {
+      const value = reusedOf(inputOf({ lines, links: served }));
+      expect(value.state === 'complete' && [value.count, value.of]).toEqual([0, 0]);
+    }
   });
 
   it('does not take a shortened line of a person for one written by hand', () => {

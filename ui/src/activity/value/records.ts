@@ -222,7 +222,7 @@ export interface Writing extends WriteView {
 
 /** Something written to a note: an observation `read` returned, or a write the log lists. */
 export interface NoteEntry extends WriteView {
-  /** `read` returned it. */
+  /** `read` returned it. Else only the log lists the write, and its lines may be gone. */
   read: boolean;
   /** The server shortened it: it can rule a use out, and confirms none. */
   cut: boolean;
@@ -354,7 +354,11 @@ export function linesOf(input: ValueInput): Lines {
       const t = timeOf(write.t);
       if (!can(write.vault) || session === undefined || t === undefined) continue;
       const view = { session, write_id: write.write_id, when: { from: t, to: t + 999 } };
-      push(entries, noteKey(write), { ...view, read: false, cut: false, byHand: false });
+      // An entry of its own only when `read` returned nothing of the write to this note.
+      const known = entries.get(noteKey(write)) ?? [];
+      if (!known.some((e) => e.read && e.write_id === write.write_id)) {
+        push(entries, noteKey(write), { ...view, read: false, cut: false, byHand: false });
+      }
       for (const { line_id } of write.lines) {
         const place = { vault: write.vault, note: write.note, line_id };
         const known = writings.get(placeKey(place)) ?? [];

@@ -164,8 +164,9 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   candidate rules it out. Whatever is left is under **Not settled by the records** with
   its reason, and the card is **Incomplete**. When several reasons hold, the one given
   does not depend on the order of the records. The breakdown names no write or time for a
-  line with several candidates. **Show the records** lists each of them, as **Used in** or
-  **Served before writing** only where its own edges show that, and else as **Written in**.
+  line with several candidates. **Show the records** lists each of them by what its own
+  edges show: **Used in** when it names the note and was served it, **Served before
+  writing** when it was served a note it does not cite, and else **Written in**.
 - What a write was served, and what it names, belongs to that write alone. The same words
   written again share a `line_id` and stand on other lines of the note. `links` gives each
   edge with the version of the note (`from.checksum`) and the lines it leaves
@@ -184,9 +185,15 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   candidate unless a writing that was read is known to precede it. Unless every candidate
   rules the citation out, it stays under **Not settled by the records** (`missing-write`)
   and the card is **Incomplete**. A lost write that came after one that was read changes
-  no count.
+  no count. The same holds for the note a line names as a whole: a write of another session
+  that only the log lists leaves the citation open (`line-missing`), and so it leaves a
+  served note that is not cited.
 - In a snapshot of the write log, a line whose first writing is not one of the listed
   writes is no destination, even when a listed write repeated its words later.
+- The snapshot reads notes and links as they stand when the page is opened, also for a
+  window that ended earlier. A line in them that the log to the window's end does not list
+  may have been written after the window, so its day stamp alone does not place it before
+  a write of that day.
 - This covers **Reused across sessions** and its breakdown. **Claims independently
   reinforced** and **New relationships verified**, which the write log does not show,
   still read the edges of a line by its `line_id`, as before.
