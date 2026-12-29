@@ -94,7 +94,7 @@ impl CallSlots {
 
     pub(crate) fn admit_ui(&self, name: &str) -> Option<Permit<'_>> {
         match name {
-            "graph" | "activity" | "review" => None,
+            "graph" | "activity" | "review" | "cases" => None,
             "review/accept" | "review/correct" | "review/dismiss" => Some(self.writes.take()),
             _ => Some(self.tool_slots(name).take()),
         }
