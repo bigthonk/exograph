@@ -14,6 +14,12 @@ const drifted = (link: ReturnType<typeof anchor>) => {
   if (link.drift) link.drift.drift = 'changed';
   return link;
 };
+/** The same anchor into another repository, which has the same paths and names. */
+const FORK = 'larkspur/tidepool-fork';
+const elsewhere = (link: ReturnType<typeof anchor>) => ({
+  ...link,
+  to: { ...link.to, repo: FORK },
+});
 
 describe('the notes of a symbol', () => {
   const run = loc('run', [10, 20]);
@@ -26,6 +32,8 @@ describe('the notes of a symbol', () => {
     ['the line after it', anchor('n.md', 'src/a.rs', [21, 30]), 0],
     ['lines that have moved', drifted(anchor('n.md', 'src/a.rs', [12, 13])), 0],
     ['the whole file', anchor('n.md', 'src/a.rs'), 0],
+    ['its name in another repository', elsewhere(anchor('n.md', 'src/a.rs', 'run')), 0],
+    ['its lines in another repository', elsewhere(anchor('n.md', 'src/a.rs', [12, 13])), 0],
   ])('are those with an anchor to %s: %#', (_, link, notes) => {
     expect(notesOfSymbol(anchorsOf([link]), run)).toBe(notes);
   });
@@ -46,5 +54,21 @@ describe('the notes of a symbol', () => {
     const lines = linesOfSymbol(anchors, run, [whole.from]);
     expect(lines.map((l) => l.anchor?.link)).toEqual([whole]);
     expect(openAnchors(anchors, lines)).toBe(false);
+  });
+
+  it('take nothing from an anchor into another repository of the same path and name', () => {
+    const here = anchor('both.md', 'src/a.rs', 'run');
+    const there = drifted(elsewhere(anchor('both.md', 'src/a.rs', 'run')));
+    const theirs = elsewhere(anchor('theirs.md', 'src/a.rs', 'run'));
+    const whole = elsewhere(anchor('cited.md', 'src/a.rs'));
+    const edges = [here, there, theirs, whole];
+    expect(anchorsOf(edges, REPO).map((a) => a.link)).toEqual([here]);
+    expect(anchorsOf(edges, FORK).map((a) => a.link)).toEqual([there, theirs, whole]);
+    expect(anchorsOf(edges)).toHaveLength(4);
+    // Also when the caller did not leave them out.
+    if (!('note' in whole.from)) throw new Error('a note line');
+    const lines = linesOfSymbol(anchorsOf(edges), run, [whole.from]);
+    expect(lines.map((l) => l.anchor?.link ?? null)).toEqual([here, null]);
+    expect(notesOfSymbol(anchorsOf(edges), run)).toBe(1);
   });
 });

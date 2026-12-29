@@ -1,9 +1,18 @@
 // A code index in memory for the tests of the code view: it answers `status`, `map`,
 // `symbol`, `links`, `read` and `search` in the shapes the server does, for a small
 // invented shop, `larkspur/tidepool`. No note points at it unless a test adds an anchor.
+// A note is read by the lines a test gives it, and by the lines its anchors are from.
 
 import { ApiError } from '../../api/client';
-import type { Link, StatusResult, SymbolInfo, ToolArgs } from '../../api/generated';
+import type {
+  Link,
+  NoteLoc,
+  ObsLine,
+  StatusResult,
+  SymbolInfo,
+  ToolArgs,
+} from '../../api/generated';
+import { ADA, obsLine } from '../../provenance/testing';
 import { STATUS } from '../../test/fixtures';
 
 export const REPO = 'larkspur/tidepool';
@@ -63,9 +72,57 @@ export function anchor(
 
 const notFound = (what: string) => new ApiError(404, 'not_found', what);
 
+/** One line of a note, as `read` gives it at `detailed`: its record and its text. */
+export interface NoteLine {
+  line: ObsLine;
+  raw: string;
+}
+
+/** Where a made-up line is: line `number` of `note`, with an id of its own. */
+export function lineLoc(note: string, number: number, vault = 'eng'): NoteLoc {
+  const lineId = `${note.length.toString(16)}${number.toString(16)}`.padStart(12, 'b');
+  return { vault, note, line_id: lineId, lines: [number, number], checksum: 'sha256:0' };
+}
+
+/** A line of a note that no anchor is from: one that replaces another, say. */
+export function noteLine(loc: NoteLoc, words: string, record: Partial<ObsLine> = {}): NoteLine {
+  return {
+    line: obsLine({
+      loc,
+      category: 'rule',
+      author: ADA,
+      written: '2026-03-01',
+      date: '2026-03-01',
+      valid: { from: '2026-03-01' },
+      ...record,
+    }),
+    raw: `- [${record.category ?? 'rule'}] ${words} #stated (2026-03-01)`,
+  };
+}
+
+/** The line an anchor is from, with what else its record says. */
+export function lineOf(link: Link, record: Partial<ObsLine> = {}): NoteLine {
+  if (!('note' in link.from)) throw new Error('not an anchor of a note line');
+  return {
+    line: obsLine({
+      loc: link.from,
+      category: 'rule',
+      author: ADA,
+      written: '2026-03-01',
+      date: '2026-03-01',
+      valid: { from: '2026-03-01' },
+      anchors: link.drift ? [link.drift] : [],
+      ...record,
+    }),
+    raw: link.text ?? '',
+  };
+}
+
 export interface CodeServer {
   files: Record<string, FakeFile>;
   links: Link[];
+  /** Lines of notes, as given; a line an anchor in `links` is from needs no entry. */
+  notes: NoteLine[];
   /** Repositories that are configured and not indexed. */
   waiting: string[];
   status: () => StatusResult;
@@ -80,6 +137,7 @@ export function codeServer(id = REPO): CodeServer {
   const server: CodeServer = {
     files: { ...FILES },
     links: [],
+    notes: [],
     waiting: [],
     status: () => ({
       ...STATUS,
@@ -214,7 +272,34 @@ export function codeServer(id = REPO): CodeServer {
     return { edges, more: false, vaults: ['eng'] };
   }
 
+  function readNote(args: ToolArgs['read']) {
+    const vault = args.vault ?? 'eng';
+    const at = (l: NoteLine) => l.line.loc.vault === vault && l.line.loc.note === args.note;
+    const given = server.notes.filter(at);
+    // A line an anchor is from stands, with nothing said to replace it.
+    const linked = server.links
+      .flatMap((link) => ('note' in link.from ? [lineOf(link)] : []))
+      .filter(at);
+    const byId = new Map([...linked, ...given].map((l) => [l.line.loc.line_id, l]));
+    const all = [...byId.values()];
+    if (all.length === 0) throw notFound(`no note ${args.note ?? ''}`);
+    const number = (l: NoteLine) => l.line.loc.lines?.[0] ?? 1;
+    const span = args.lines ?? [1, Math.max(...all.map(number))];
+    const inSpan = all.filter((l) => span[0] <= number(l) && number(l) <= span[1]);
+    const text = Array.from(
+      { length: span[1] - span[0] + 1 },
+      (_, i) => inSpan.find((l) => number(l) === span[0] + i)?.raw ?? '',
+    );
+    return {
+      loc: { vault, note: args.note, checksum: 'sha256:0', lines: span },
+      text: `${text.join('\n')}\n`,
+      truncated: false,
+      lines: inSpan.map((l) => l.line),
+    };
+  }
+
   function read(args: ToolArgs['read']) {
+    if (args.note !== undefined) return readNote(args);
     indexed(args.repo);
     const file = server.files[args.path ?? ''];
     if (!file) throw notFound(`no file ${args.path ?? ''}`);

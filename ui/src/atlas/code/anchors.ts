@@ -12,9 +12,16 @@ export interface Anchor {
   link: Link;
 }
 
-export function anchorsOf(edges: readonly Link[] | undefined): Anchor[] {
+/**
+ * The anchor edges among `edges`. With `repo`, only those into that repository: a path and
+ * a symbol name can be the same in two, and an anchor into one says nothing of the other.
+ */
+export function anchorsOf(edges: readonly Link[] | undefined, repo?: string): Anchor[] {
   return (edges ?? []).flatMap((link) =>
-    link.kind === 'anchor' && 'note' in link.from && 'path' in link.to
+    link.kind === 'anchor' &&
+    'note' in link.from &&
+    'path' in link.to &&
+    (repo === undefined || link.to.repo === repo)
       ? [{ from: link.from, to: link.to, link }]
       : [],
   );
@@ -30,12 +37,12 @@ export function notesUnder(anchors: readonly Anchor[], path: string): number {
 }
 
 /**
- * Whether the anchor points at the symbol at `loc`: by its name, or at lines of it. Lines
- * are compared while the code is as the note saw it; after a drift, the server says where
- * they went (`cited_by` of `read`).
+ * Whether the anchor points at the symbol at `loc`, in its repository: by its name, or at
+ * lines of it. Lines are compared while the code is as the note saw it; after a drift, the
+ * server says where they went (`cited_by` of `read`).
  */
 function pointsAt({ to, link }: Anchor, loc: CodeLoc): boolean {
-  if (to.path !== loc.path) return false;
+  if (to.repo !== loc.repo || to.path !== loc.path) return false;
   if (to.symbol !== undefined) return to.symbol === loc.symbol;
   if (!to.lines || !loc.lines || link.drift?.drift !== 'none') return false;
   return to.lines[0] <= loc.lines[1] && loc.lines[0] <= to.lines[1];
@@ -73,7 +80,9 @@ export function linesOfSymbol(
   const lines = new Map<string, LinkedLine>();
   // Of a line with several anchors, one that names another symbol is not why it is here.
   const byLine = new Map(
-    anchors.filter((a) => a.to.symbol === undefined).map((a) => [lineKey(a.from), a]),
+    anchors
+      .filter((a) => a.to.symbol === undefined && a.to.repo === loc.repo && a.to.path === loc.path)
+      .map((a) => [lineKey(a.from), a]),
   );
   for (const anchor of anchors) {
     if (pointsAt(anchor, loc)) lines.set(lineKey(anchor.from), { loc: anchor.from, anchor });
