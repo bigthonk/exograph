@@ -1,0 +1,67 @@
+class	project	query	line
+rename	loomkeep	Brindle fringe width	14
+rename	loomkeep	Eastbeam warp tension for production	16
+rename	mothstage	Nightjar seat release	14
+rename	mothstage	Fernpit musicians enter	16
+rename	suncrook	Pinwheel crate deposit on loan for fruit	13
+rename	suncrook	Suncrook Rill harvest window	17
+rename	reedmile	Cressboat dry bags	13
+rename	reedmile	Bulrush bridge toll on the river	16
+rename	inkbarrow	Wrenfold binding	14
+rename	inkbarrow	Bluebell maps fold	17
+rename	waxhill	Driftwood candle orders for retail	13
+rename	waxhill	Waxhill Mistbank batch weight	17
+distractor	loomkeep	wool intake limit	18
+distractor	loomkeep	Loomkeep dyer stamp	19
+distractor	mothstage	balcony curtains matinees	18
+distractor	mothstage	Mothstage costume parade ushers	19
+distractor	suncrook	market basket twine	19
+distractor	suncrook	fruit inspection cider pressing	20
+distractor	reedmile	portage crews load normal gear	19
+distractor	reedmile	Reedmile tandem boats at home	20
+distractor	inkbarrow	open question bindery trims margins	19
+distractor	inkbarrow	stencil wash	20
+distractor	waxhill	wick length for tapers pilot	18
+distractor	waxhill	winter refill offer jars qualify	20
+synonym	loomkeep	offcut basket Thursday	20
+synonym	loomkeep	free border repair	21
+synonym	mothstage	reserve faces store	21
+synonym	mothstage	audience exit midway	22
+synonym	suncrook	fallen apples compost	21
+synonym	suncrook	throw away bruised pears	22
+synonym	reedmile	scoop stern seat	21
+synonym	reedmile	pedestrian crossing closed repairs	22
+synonym	inkbarrow	soot pigment arrives	22
+synonym	inkbarrow	sender details package	23
+synonym	waxhill	charred end relighting	21
+synonym	waxhill	wax bricks storage	22
+exact	loomkeep	madder skeins dry	22
+exact	mothstage	brass gong twice	23
+exact	suncrook	pear grafts arrive	23
+exact	reedmile	spare ropes in pairs	23
+exact	inkbarrow	foil trial was cancelled	24
+exact	waxhill	weigh each mould	23
+acronym	loomkeep	PRB meets	23
+acronym	mothstage	ECL signature	24
+acronym	suncrook	OFA midnight	24
+acronym	reedmile	RDG upstream	24
+acronym	inkbarrow	HPR date	25
+acronym	waxhill	WTP monthly	24
+unavailable	loomkeep	indigo dye ratio	-
+unavailable	mothstage	puppet rentals stand	-
+unavailable	suncrook	plum picking gloves	-
+unavailable	reedmile	reed whistle pitch	-
+unavailable	inkbarrow	vellum prices	-
+unavailable	waxhill	hand dips fragrance	-
+tied	loomkeep	mark the west rack	-
+tied	mothstage	understudy call time	-
+tied	suncrook	gooseberry labels	-
+tied	reedmile	southern slipway	-
+tied	inkbarrow	print the colophon	-
+tied	waxhill	floaters must use	-
+future	loomkeep	shear cloth	26
+future	mothstage	lantern boxes	28
+future	suncrook	orchard tally	28
+future	reedmile	mooring stakes	27
+future	inkbarrow	counter slips	28
+future	waxhill	clamshell packs	28
