@@ -149,12 +149,12 @@ def validate_request(request):
     require(count(request["version"]) == 1)
     request_id = label(request["id"])
     test_id = label(request["test_id"])
-    question = text(request["question"], max_len=1024)
+    question = text(request["question"])
     require(count(request["max_attempts"]) >= 1)
 
     decision_refs = request["decision_refs"]
     require(isinstance(decision_refs, list) and len(decision_refs) <= 32)
-    decision_refs = [explore_ref(ref) for ref in decision_refs]
+    decision_refs = [text(ref) for ref in decision_refs]
     require(len(set(decision_refs)) == len(decision_refs))
 
     evidence_refs = request["evidence_refs"]
@@ -172,7 +172,7 @@ def validate_request(request):
 
     hypotheses = request["hypotheses"]
     require(isinstance(hypotheses, list) and len(hypotheses) == 2)
-    hypotheses = [text(h, max_len=1024) for h in hypotheses]
+    hypotheses = [text(h) for h in hypotheses]
     require(hypotheses[0] != hypotheses[1])
 
     rules = request["outcome_rules"]
@@ -195,11 +195,11 @@ def validate_review_candidate(review):
     refs = review["evidence_refs"]
     require(isinstance(refs, list) and 1 <= len(refs) <= 32)
     for ref in refs:
-        explore_ref(ref)
+        text(ref)
     return {
         "request_id": text(review["request_id"]),
-        "test_id": label(review["test_id"]),
-        "closed_ref": explore_ref(review["closed_ref"]),
+        "test_id": text(review["test_id"]),
+        "closed_ref": text(review["closed_ref"]),
         "reason": "premise review without executable request",
     }
 

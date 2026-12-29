@@ -175,6 +175,40 @@ class QuestionOverlapTests(unittest.TestCase):
             ["intervention", "observable_outcome"],
         )
 
+        # Verify expected classifications across all 15 fixture pairs and counts.
+        expected_all_15 = {
+            pair_key(RETRY_ID, NORTHSTAR_ID): "equivalent",
+            pair_key(RETRY_ID, CEDAR_ID): "shared_measurement_only",
+            pair_key(NORTHSTAR_ID, CEDAR_ID): "shared_measurement_only",
+            pair_key(RETRY_ID, HARBOR_ID): "distinct",
+            pair_key(NORTHSTAR_ID, HARBOR_ID): "distinct",
+            pair_key(HARBOR_ID, CEDAR_ID): "distinct",
+            pair_key(RENAME_ID, RETRY_ID): "distinct",
+            pair_key(RENAME_ID, NORTHSTAR_ID): "distinct",
+            pair_key(RENAME_ID, HARBOR_ID): "distinct",
+            pair_key(RENAME_ID, CEDAR_ID): "distinct",
+            pair_key(RETRY_ID, BEACON_ID): "insufficient_information",
+            pair_key(RENAME_ID, BEACON_ID): "insufficient_information",
+            pair_key(NORTHSTAR_ID, BEACON_ID): "insufficient_information",
+            pair_key(HARBOR_ID, BEACON_ID): "insufficient_information",
+            pair_key(CEDAR_ID, BEACON_ID): "insufficient_information",
+        }
+        self.assertEqual(
+            {key: entry["classification"] for key, entry in pairs.items()},
+            expected_all_15,
+        )
+        self.assertEqual(
+            report["counts"],
+            {
+                "questions": 6,
+                "pairs": 15,
+                "equivalent": 1,
+                "shared_measurement_only": 2,
+                "distinct": 7,
+                "insufficient_information": 5,
+            },
+        )
+
         # Rename vs Northstar has all four conditions -> verified distinct
         rename_northstar = pairs[pair_key(RENAME_ID, NORTHSTAR_ID)]
         self.assertEqual(rename_northstar["classification"], "distinct")
@@ -401,10 +435,18 @@ class QuestionOverlapTests(unittest.TestCase):
         self.assertEqual(report["skipped_reviews"][0]["request_id"], RETRY_ID)
 
         # Mixed collect.py export: a historical review with surrounding whitespace
-        # in request_id (accepted by explore.history/collect.retry_reviews) must
-        # not invalidate comparison of executable candidates in the same export.
+        # in request_id and >256-char premise/closure refs (all accepted by
+        # explore.history / collect.retry_reviews) must not invalidate comparison
+        # of executable candidates in the same export.
+        long_vault = "team/" + ("v" * 240)
+        long_closed_ref = f"{long_vault}/exploration/history.md#^aaaaaaaaaaaa"
+        long_premise_ref = f"{long_vault}/exploration/" + ("p" * 64) + ".md#^bbbbbbbbbbbb"
+        self.assertGreater(len(long_closed_ref), 256)
+        self.assertGreater(len(long_premise_ref), 256)
         mixed_collect = deepcopy(collect_shaped)
         mixed_collect["candidates"][0]["review"]["request_id"] = " retry-1 "
+        mixed_collect["candidates"][0]["review"]["closed_ref"] = long_closed_ref
+        mixed_collect["candidates"][0]["review"]["evidence_refs"] = [long_premise_ref]
         rename_cand = next(
             c for c in self.novel["candidates"] if c["request"]["id"] == RENAME_ID
         )
@@ -419,6 +461,7 @@ class QuestionOverlapTests(unittest.TestCase):
         self.assertEqual(mixed_report["status"], "complete")
         self.assertEqual(len(mixed_report["skipped_reviews"]), 1)
         self.assertEqual(mixed_report["skipped_reviews"][0]["request_id"], " retry-1 ")
+        self.assertEqual(mixed_report["skipped_reviews"][0]["closed_ref"], long_closed_ref)
         self.assertEqual(
             pair_map(mixed_report)[pair_key(RENAME_ID, NORTHSTAR_ID)]["classification"],
             "distinct",
