@@ -1,10 +1,10 @@
 // The live trace: events from the stream, pause, replay, and the filters of spec 8.6.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { isEvidenceLookup } from '../atlas/live/evidence';
+import { forgetEvidence, isEvidenceLookup } from '../atlas/live/evidence';
 import { publishActivity } from '../atlas/presentation/stream';
-import { publishLiveEvent } from './bus';
+import { discardLiveEvents, publishLiveEvent } from './bus';
 import { publishMemoryChange, WRITE_SETTLE_MS } from './changes';
 import { agentName, spokenSummary } from './format';
 import { isOwnCall } from './own';
@@ -152,7 +152,11 @@ function replayDelay(event: LiveEvent): number {
   return event.tool === 'note_append' || event.write ? REPLAY_WRITE_MS : REPLAY_MS;
 }
 
-export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]): LiveTrace {
+export function useLiveTrace(
+  injected?: LiveSource,
+  viewer?: readonly string[],
+  mayPublish?: () => boolean,
+): LiveTrace {
   const [status, setStatus] = useState<StreamStatus>('connecting');
   const [polling, setPolling] = useState(false);
   const [events, setEvents] = useState<LiveEvent[]>([]);
@@ -173,8 +177,10 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
   const [generation, setGeneration] = useState(0);
   const pausedRef = useRef(paused);
   // Read by the stream's handler and the callbacks; the render reads `viewer` itself.
+  const viewerKey = JSON.stringify(viewer ?? null);
+  const owner = useRef(viewerKey);
   const viewerRef = useRef(viewer);
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewerRef.current = viewer;
   }, [viewer]);
   const showOwnRef = useRef(showOwn);
@@ -212,40 +218,67 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
   const replayTimer = useRef<number | null>(null);
   const replayingRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     pausedRef.current = paused;
   }, [paused]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     showOwnRef.current = showOwn;
   }, [showOwn]);
 
   // Before the stream starts, so that what it says first is not overwritten.
-  useEffect(() => {
+  useLayoutEffect(() => {
     publishLiveState({ status: 'connecting' });
-    return resetLiveState;
+    return () => {
+      forgetEvidence();
+      discardLiveEvents();
+      resetLiveState();
+    };
   }, []);
 
-  useEffect(() => {
+  const discardHistory = useCallback(() => {
+    // A write visible in both scopes can point into a vault the viewer lost.
+    // The Atlas caches those links by token, which can stay the same.
+    forgetEvidence();
+    discardLiveEvents();
+    epoch.current = undefined;
+    seen.current.clear();
+    eventsRef.current = [];
+    known.current.clear();
+    setRegistry([]);
+    follow([], showOwnRef.current);
+    setSession(null);
+    setHeld(0);
+    setEvents([]);
+    setAnnouncement('');
+    setStreamGap(false);
+    setHistoryGap(false);
+    setLimited(false);
+    setReconnected(false);
+  }, [follow]);
+
+  useLayoutEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
     opened.current = false;
-    const discardHistory = () => {
-      epoch.current = undefined;
-      seen.current.clear();
-      eventsRef.current = [];
-      known.current.clear();
-      setRegistry([]);
-      follow([], showOwnRef.current);
-      setSession(null);
-      setHeld(0);
-      setEvents([]);
-      setAnnouncement('');
-      setStreamGap(false);
-      setHistoryGap(false);
-      setLimited(false);
-      setReconnected(false);
-    };
+    // The exported hook can also be used without the signed-in host's scope key.
+    if (owner.current !== viewerKey) {
+      owner.current = viewerKey;
+      discardHistory();
+      lostSince.current = false;
+      lastSpoken.current = 0;
+      setDeniedToken(null);
+      setAssertive('');
+      setLostMessage('Live connection lost');
+      setPolling(false);
+      setStatus('connecting');
+      pausedRef.current = false;
+      setPausedState(false);
+      setShowOwn(false);
+      publishLiveState({ status: 'connecting', polling: false, showOwn: false });
+      // Restart with the default filter, never the previous viewer's opt-in.
+      if (showOwn) return;
+    }
     const source = resolveLiveSource(injected, showOwn);
     source.start(
       {
@@ -281,7 +314,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           if (cancelled) return;
           // The file may have first appeared after an empty history page.
           if (event.cursor) epoch.current = event.cursor.split('-')[0];
-          if (!history) publishActivity();
+          const live = !history && (!mayPublish || mayPublish());
+          if (live) publishActivity();
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
           seen.current.add(key);
@@ -328,7 +362,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             const shown = !sessionLocked.current || event.session === chosenSession.current;
             if (opened.current && pausedRef.current && shown) setHeld((n) => n + 1);
             // The atlas paints live calls, not the history loaded before the stream opened.
-            if (opened.current && shown && !history) {
+            if (opened.current && shown && live) {
               publishLiveEvent(event);
               const now = Date.now();
               if (now - lastSpoken.current >= ANNOUNCE_MS) {
@@ -366,7 +400,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             if (!message || message === 'Live connection lost') message = 'Trace access refused';
           }
           lostSince.current = true;
-          publishLiveState({ status: 'lost' });
+          publishLiveState(refused ? { status: 'lost', session: false } : { status: 'lost' });
           setStatus('lost');
           setLostMessage(message ?? 'Live connection lost');
           setAssertive(message ?? 'Live connection lost');
@@ -376,7 +410,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           cancelled = true;
           discardHistory();
           setDeniedToken(token ?? null);
-          publishLiveState({ status: 'denied' });
+          publishLiveState({ status: 'denied', session: false });
           setStatus('denied');
           setLostMessage('Trace access denied');
           setAssertive('Trace access denied');
@@ -388,7 +422,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       cancelled = true;
       controller.abort();
     };
-  }, [injected, generation, showOwn, follow]);
+  }, [injected, generation, showOwn, discardHistory, viewerKey, mayPublish]);
 
   const sourceEvents = replayed ?? events;
   const visible = useMemo(
@@ -473,7 +507,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     let i = 0;
     const play = () => {
       const step = steps[i];
-      if (!step) {
+      if (!step || (mayPublish && !mayPublish())) {
         replayingRef.current = false;
         publishLiveState({ replaying: false });
         setReplaying(false);
@@ -491,25 +525,28 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       replayTimer.current = window.setTimeout(play, replayDelay(step));
     };
     play();
-  }, [events, session, showOwn, stopReplay]);
+  }, [events, session, showOwn, stopReplay, mayPublish]);
 
   const retry = useCallback(() => {
+    // The trace request itself rechecks reach and backs off while offline.
+    // Never merge this new snapshot into evidence from before the interruption.
+    discardHistory();
     publishLiveState({ status: 'connecting' });
     setStatus('connecting');
     setGeneration((n) => n + 1);
-  }, []);
+  }, [discardHistory]);
 
   useEffect(() => {
     stopReplayRef.current = stopReplay;
   }, [stopReplay]);
-  useEffect(() => () => stopReplay(), [stopReplay]);
+  useLayoutEffect(() => () => stopReplay(), [stopReplay]);
 
   return {
     status,
     polling,
     events,
     listed,
-    viewerKey: JSON.stringify(viewer ?? null),
+    viewerKey,
     visible,
     latest,
     paused,

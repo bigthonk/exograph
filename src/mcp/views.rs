@@ -148,6 +148,29 @@ impl Views {
         }
     }
 
+    /// The catalog, read-only, or `None` when the file does not exist yet.
+    ///
+    /// Absence is decided by the open itself rather than by a second existence check
+    /// afterwards, so a catalog created in between cannot turn "does not exist yet"
+    /// into a `not_indexed` error.
+    pub fn catalog_if_present(&mut self, root: &Root) -> Result<Option<&Connection>> {
+        let file = stamp(&root.catalog_path());
+        let current =
+            matches!((&self.catalog, &file), (Some((Some(opened), _)), Some(now)) if opened == now);
+        if !current {
+            self.catalog = None;
+            let Some(catalog) = Catalog::open_ro_if_present(root)? else {
+                return Ok(None);
+            };
+            self.opened += 1;
+            self.catalog = Some((file, catalog.conn));
+        }
+        match &self.catalog {
+            Some((_, conn)) => Ok(Some(conn)),
+            None => Err(crate::error::Error::internal("the catalog left the cache")),
+        }
+    }
+
     /// Closes everything. The next call opens what it needs again.
     pub fn clear(&mut self) {
         self.repos.clear();
@@ -300,6 +323,47 @@ mod tests {
         views.clear();
         assert_eq!(views.open_repos(), 0);
         assert!(views.repo(&t.root, ID).is_ok());
+    }
+
+    #[test]
+    fn catalog_if_present_distinguishes_missing_from_damaged() {
+        let (_tmp, _repo, t) = fixture();
+        let mut views = Views::new();
+        assert!(views.catalog_if_present(&t.root).unwrap().is_none());
+
+        let lease = t.lease();
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        assert!(views.catalog_if_present(&t.root).unwrap().is_some());
+
+        // Deleting the index makes it absent again instead of serving the unlinked file.
+        drop(lease);
+        std::fs::remove_dir_all(t.root.index_dir()).unwrap();
+        assert!(views.catalog_if_present(&t.root).unwrap().is_none());
+
+        // A damaged file that exists is `not_indexed`, not absent.
+        std::fs::create_dir_all(t.root.index_dir()).unwrap();
+        std::fs::write(t.root.catalog_path(), vec![0x5a; 8192]).unwrap();
+        assert_eq!(
+            views.catalog_if_present(&t.root).unwrap_err().code(),
+            "not_indexed"
+        );
+    }
+
+    #[test]
+    fn a_catalog_cached_without_a_stamp_is_never_treated_as_current_when_deleted() {
+        let (_tmp, _repo, t) = fixture();
+        let lease = t.lease();
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        let catalog = Catalog::open_ro(&t.root).unwrap();
+        drop(lease);
+
+        // Simulate a catalog that appeared between `stamp()` returning `None` and
+        // `open_ro_if_present()` succeeding, then was deleted before the next lookup.
+        let mut views = Views::new();
+        views.catalog = Some((None, catalog.conn));
+        std::fs::remove_dir_all(t.root.index_dir()).unwrap();
+
+        assert!(views.catalog_if_present(&t.root).unwrap().is_none());
     }
 
     #[test]

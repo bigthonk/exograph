@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import current
 import investigate
 
 HERE = Path(__file__).resolve().parent
@@ -404,6 +405,35 @@ class Import(unittest.TestCase):
         self.assertEqual(receipt["outcome"], "refuted")
         self.assertEqual(self.call("accept", data=receipt)["status"], "complete")
         self.execute.assert_called_once()
+
+
+class Pointers(unittest.TestCase):
+    """The lines current.py relies on point nowhere, and only an empty list says so."""
+
+    def snapshot(self, **pointers):
+        row = dict(ref="r1", project="harbour", seq=1, trigger="retry", symptom="duplicate")
+        notes = dict(
+            harbour=[("project", "harbour"), ("finding", "1 retry duplicate")],
+            permission=[("allow", "run retry_after_ack_loss abc 2099-01-01T00:00:00Z")])
+
+        def read_note(call, vault, name):
+            self.assertEqual((call, vault), ("call", "team/dock"))
+            return "sha256:0", [((name, at), category, text, dict(pointers=pointers.get(category, [])))
+                                for at, (category, text) in enumerate(notes[name])]
+
+        with patch.object(current.collect, "read_note", read_note):
+            return current.snapshot("call", "team/dock", dict(
+                evidence=[row], request=dict(test_id="retry_after_ack_loss", id="abc")))
+
+    def test_only_an_empty_pointer_list_is_current(self):
+        self.assertEqual(self.snapshot(), dict(
+            premises=dict(r1=("harbour", 1)), permission=("permission", 0),
+            operation="run retry_after_ack_loss abc", expires="2099-01-01T00:00:00Z"))
+        for category in ("project", "finding", "allow"):
+            for pointers in (None, "", 0, False, {}, (), [None], ["exploration/other.md"]):
+                with self.subTest(category=category, pointers=pointers):
+                    with self.assertRaises(current.Stale):
+                        self.snapshot(**{category: pointers})
 
 
 if __name__ == "__main__":

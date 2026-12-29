@@ -39,6 +39,9 @@ async function trySample(page: Page) {
   await expect(dialog.getByRole('button', { name: 'Change to Wednesday' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog.getByText('Superseded')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Follow the correction' })).toBeInViewport({
+    ratio: 1,
+  });
   await expect(dialog.getByText('We ship on Thursdays.')).toBeVisible();
   await expect(dialog.getByText(/We ship on Wednesdays/)).toBeVisible();
   await expect(dialog.getByText(/Mira · Stated · Release meeting/)).toBeVisible();
@@ -72,6 +75,58 @@ test('a clean install opens the welcome screen through the usual sign-in link', 
     await expect(heading).toHaveCSS('outline-style', 'none');
     await expect(page.getByRole('button', { name: 'New note' })).toBeVisible();
     await trySample(page);
+  } finally {
+    await server?.stop();
+    removeRoot(root);
+  }
+});
+
+test('the welcome sample keeps the next action in sight after each step', async ({ page }) => {
+  const root = tempRoot('sample');
+  let server: UiServer | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    server = await startUi(root, 'person:alice');
+    await open(page, server, '/');
+    const dialog = page.getByRole('dialog', { name: 'Sample memory' });
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    for (const [width, height] of [
+      [1920, 1080],
+      [1536, 864],
+      [1440, 900],
+      [1366, 768],
+      [1280, 720],
+      [768, 1024],
+      [390, 844],
+      [375, 667],
+      [320, 256], // At 400% zoom the controls can be taller than the dialog.
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.getByRole('button', { name: 'Try the sample' }).click();
+      await button('Change to Wednesday').click();
+      // Check before clicking or tabbing to the next action, which would scroll it into view.
+      await expect(dialog.getByRole('heading', { name: 'Sample memory' })).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(button('Changed to Wednesday')).toBeInViewport({ ratio: 1 });
+      const follow = button('Follow the correction');
+      await expect(follow).toBeInViewport({ ratio: 1 });
+      await follow.click();
+      await expect(button('Correction followed')).toBeInViewport({ ratio: 1 });
+      const inspect = button('Inspect why Thursday no longer holds');
+      await expect(inspect).toBeEnabled();
+      await expect(inspect).toBeInViewport({ ratio: 1 });
+      await inspect.click();
+      await expect(button('Evidence inspected')).toBeInViewport({ ratio: 1 });
+
+      // Keeping the guess also adds a warning above the actions.
+      await button('Reset sample').click();
+      await button('Keep Thursday guess').click();
+      await expect(button('Kept Thursday guess')).toBeInViewport({ ratio: 1 });
+      await expect(button('Change to Wednesday')).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    }
   } finally {
     await server?.stop();
     removeRoot(root);

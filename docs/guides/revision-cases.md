@@ -3,9 +3,10 @@
 The portable Rust service can retain the note graph just before an authorized
 `note_append` supersedes a line. Capture defaults off. It works across stdio
 and hosted MCP processes sharing a root and its write lock. The eight v2 tools
-and their answers stay the same. This is the capture step of the
+and their answers stay the same. This covers the capture and authorized case
+reader steps of the
 [correction case design](../decisions/2026-12-27-replayable-corrections.md).
-A client reader and review history are separate work.
+Review verdicts and export are separate work.
 
 ## Enable one vault
 
@@ -15,7 +16,7 @@ local clients. Put a regular file named `revision-cases.json` beside
 use the following file.
 
 ```json
-{"project":"fair","scope":"org","retention_seconds":604800}
+{"project":"fair","scope":"org","retention_seconds":604800,"readers":["person:bea"]}
 ```
 
 - `project` must match the configured organisation. Use a separate root
@@ -27,6 +28,10 @@ use the following file.
   policy changes atomically. Removing the file even briefly while a writer
   runs can purge all cases. Shortening retention also shortens the lifetime
   of existing cases. Increasing it cannot extend a recorded expiry.
+- `readers` is optional (default `[]`). Each entry is a canonical caller chain
+  (such as `"person:bea"` or `"person:bea > agent:helper"`) granted case read
+  access. A vault read grant alone gives no case access, and a case read grant
+  still requires current vault read access to `scope`.
 
 Run `exograph sync --root ROOT --no-fetch` with the service stopped to establish
 a baseline, then restart. Use a single authoritative root with reliable file
@@ -129,3 +134,70 @@ Each batch holds at most 4096 events and 8 MiB. The store retains up to
 128 batches and 32 MiB of batch data. At capacity a new batch is skipped
 with a gap until space is available. The service also needs temporary
 space for atomic writes. See the [live check](../../eval/revision_cases/README.md#live-capture).
+
+## Read captured cases
+
+When serving the HTTP API (`exograph serve --http <addr> --ui` or `exograph ui`),
+authorized readers can list and paginate committed cases through `GET /api/cases`
+(specified in the additive [cases-v1 contract](../contract/cases-v1.json))
+without changing `docs/contract/api-v1.json` or the eight frozen v2 MCP tools:
+
+- `GET /api/cases[?cursor=<c>&limit=<1..200>]` lists unexpired committed cases in
+  commit order and reports store-level completeness (`complete`: boolean,
+  `status`: `"partial"`, `"complete"`, or `"incomplete"`, optional `gap`
+  diagnostic).
+- `GET /api/cases?event=<id>[&cursor=<c>&limit=<1..200>]` returns the frozen
+  pre-change eligible decision revisions (excluding the corrected source itself,
+  preserving unlinked controls, historical validity and inclusion reason
+  `"decision"`) and directed typed paths (`mentions`, `src`, `served`, etc.,
+  keeping whole-note targets distinct from exact line occurrences).
+- `before.complete` reports capture snapshot completeness only and stays
+  invariant across page sizes and byte cuts. Page/chain `status` is `"partial"`
+  on healthy intermediate pages (`more: true`), `"complete"` only on a terminal
+  page (`more: false`) with no capture gap, graph/path limit, or response cut
+  along the cursor chain, and `"incomplete"` with distinct `incomplete_reasons`
+  (`"incomplete_capture"`, `"graph_limit"`, `"path_limit"`, `"response_cut"`)
+  whenever an omission occurred. Because pagination is stateless, end-to-end
+  delivery completeness still requires the client to verify every page once
+  from `cursor = null` through `more = false`.
+- Callers without both an explicit `readers` grant and current vault read access
+  receive a generic `404 not_found` without revealing store state, counts,
+  identifiers or query validation details. Both are read from
+  `revision-cases.json` and `exograph.toml` when the reader starts, and again,
+  with the time, after it has waited for the write lock to persist a shortened
+  expiry. A grant or a team membership withdrawn while a request waits ends in
+  the same `404`, and a case that expires during the wait is reported as
+  expired by that request.
+- Cursors are opaque and bound to the route, event, page size (`limit`), caller
+  chain, immutable snapshot (including effective expiry), offset, prior
+  cut/truncation flags, and caller permissions. Replaying another identity's
+  cursor or changing `limit` returns `400 invalid_argument`; tampering with
+  offset or flags, or changing permissions, snapshot, or retention, returns
+  `410 cursor_expired`. Earlier response cuts propagate through subsequent pages
+  as `"response_cut"` without conflating with `"path_limit"`.
+- Store and expiry diagnostics:
+  - Expired cases return `410 case_expired` while their pin remains on disk and
+    when resumed with a cursor whose original expiry has elapsed. After
+    maintenance physically purges expired pins, a fresh lookup without a cursor
+    returns `404 not_found` on a clean store (or `503 case_unavailable` when a
+    store gap or damaged boundary is present).
+  - A damaged gap marker (truncated, unreadable, control characters, or empty
+    detail after `revision case gap:`) makes both list and detail endpoints
+    return `503 case_unavailable`, even when active pins exist.
+  - A valid store gap marker causes list to return `200` with
+    `status: "incomplete"`, `complete: false`, `incomplete_reasons: ["store_gap"]`,
+    and `gap`; detail still serves matching digest-verified active pins and
+    returns `503 case_unavailable` for any absent valid event ID.
+  - Damaged manifests (including duplicate pin IDs, duplicate event IDs across
+    pins, missing/invalid vault fingerprint, or aggregate retained bytes above
+    32 MiB, counting what every pin line declares, a malformed one too) return
+    `503 case_unavailable`. A pin whose manifest line gives another `at` than
+    the `recorded_at` of its digest-verified batch, or whose batch lists one
+    write twice, counts as corrupt. When a valid manifest mixes healthy
+    active pins with missing or corrupt pins, list returns `200` with
+    `status: "incomplete"`, `complete: false`, and
+    `incomplete_reasons: ["missing_or_damaged_boundary"]`, while an all-damaged
+    list or a detail request for a missing/corrupt case returns
+    `503 case_unavailable`. The reader never reconstructs absent state from
+    current vault files. See the
+    [live reader check](../../eval/revision_cases/README.md#live-case-reader).

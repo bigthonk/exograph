@@ -92,6 +92,39 @@ for each team's status and `independent_runs`. The original `shared_runs`
 records common citations. Only `support.shared_runs` filters them to
 surviving passes and includes later citations.
 
+## Which decisions rested on the withdrawn reading?
+
+Four [dated decisions](eval/incident.md) surround the withdrawal. `hold`
+followed the chamber result a day before it. `derate` followed the lab's
+conclusion a day after it. `inspect` only names the chamber log. `resume`
+came after the lab's fresh probe. Name the days of the incident and
+replay the log.
+
+```sh
+for day in 01 02 03 04 05; do
+  python3 -B examples/claim-audit/relay.py --binary "$EXOGRAPH" \
+    --tip lab --compare alarm --as-of 2026-03-$day \
+    --incident 2026-03-01 2026-03-$day
+done
+```
+
+| March 2026 | `incident.review` | `last_reliance` | Other entries |
+| --- | --- | --- | --- |
+| 1 | empty, `no withdrawal recorded` | none | none |
+| 2 | `hold`, dated before the withdrawal | `hold` | none |
+| 3 | `hold`, `derate` | `derate` | `inspect` is a mention |
+| 4 | `hold`, `derate` | `derate` | `restoration` cites `job-11` |
+| 5 | `hold`, `derate` | `derate` | `resume` has an independent replacement |
+
+The withdrawal on 2 March puts `hold` on the list a day late. `derate`
+is the last decision on record that rested on `job-8` before the probe
+arrived. `resume` cites the same lab report one day after the probe, so
+it is not listed. Each entry is a question for a reviewer. The log shows
+what a decision cited. It does not show what anyone did. To look only
+between the withdrawal and the probe, pass
+`--incident 2026-03-02 2026-03-04`. `hold` and `resume` then move to
+`outside_interval`. [The labels](eval/incident.json) score all five days.
+
 ## From the memory workflow
 
 1. Follow the [workflow](../memory-workflow/WORKFLOW.md) to check identity,
@@ -204,6 +237,146 @@ event with a matching count, authenticate a withdrawal or reconstruct
 past vault contents or permissions. It applies the dated events to two
 fixed reports visible to the reader today.
 
+### Review decisions around a withdrawal
+
+After a late withdrawal, add `--incident FROM THROUGH` to the dated
+comparison. Both days are inclusive and yours to choose. Start before
+the withdrawal if the fault began earlier.
+
+```sh
+python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
+  --as person:alex --tip org sources/reports.md lab \
+  --compare org sources/reports.md alarm --claims org sources/reports.md \
+  --decisions org sources/choices.md --runs org sources/runs.md \
+  --history org sources/incident.md --as-of 2026-03-05 \
+  --incident 2026-03-01 2026-03-05
+```
+
+1. In the [evidence history](eval/incident.md), add one row for each
+   decision and run it cited. Give `on`, the `decision` as
+   `[vault, note, id]` and the `run`. A decision keeps one day in all
+   its rows. Count these rows in `events`. A withdrawal can still name
+   only the premise or a run that one of the two reports cited.
+2. With `--decisions`, select the logs those rows point to and any other
+   log that may hold a decision on the claim.
+3. Read `incident.affected`. Each `target` is a withdrawn run ID, or the
+   premise triple when the premise cites no run. `withdrawal` is the
+   history row with its reason. `restoration` is the first observation
+   by either report, on or after that day, that cites a passing run not
+   withdrawn by `--as-of`. Null means the log holds none by then. It
+   says nothing about runs cited earlier, so read `support` too. No
+   event reinstates a withdrawn run. `last_reliance` names the explicit
+   reliance with the latest day, or all of them on that day. It can be
+   dated after `restoration` when the decision's own ancestry never
+   picked up the new run.
+4. Read `incident.decisions` from oldest to newest. Each entry cites the
+   dated rows in `citations`, the decision in `record` and, in `via`,
+   the citation of the target nearest the decision. Reports are tried
+   from the decision back. On one report the dated observations come
+   first, latest first, then the record's own run. A citation that
+   shows the reliance comes before an unplaced one, which appears only
+   under `unknown`.
+   `incident.review` repeats the explicit reliance entries by day,
+   decision and target. Reopen every source before acting.
+
+| `reliance` | What the records show |
+| --- | --- |
+| explicit reliance | The ancestry under the decision's `derived_from` cites the target, and holds no placed pass that survives |
+| independent replacement | The ancestry cites the target and also a placed, passing run under another ID that is not withdrawn by `--as-of`. `replaced_by` cites it |
+| mention | A dated row names the run. The complete ancestry does not cite it in time for the decision |
+| unknown | The decision or an older link is unavailable, a day contradicts a derivation, or only an unplaced observation cites the target |
+
+The ancestry is every record from the decision back to the origin.
+Claim records carry no date, so a run cited in one counts from the
+first day. Every record under a dated decision must already have stood,
+with its run, when the decision was made. The audit cannot check that.
+It does use it. A record stood by the earliest day of any dated
+decision made from it, inside your interval or not. The two compared
+reports and everything above them stood on the first day of the
+history, as its coverage rule requires.
+
+An observation that the history dates on a compared report reaches
+only records made after it. One dated after the day by which the next
+record towards the decision stood is left out. Of the rest, an
+observation is placed only when the decision reaches that report through
+dated decisions alone, and its day is before the decision's day and
+each of theirs. An observation on one of those days is not placed,
+because the log has no order within a day. Nor is one behind a claim
+record or behind a decision that the history does not date by
+`--as-of`. Nothing shows when such a link took the report up. An
+unplaced observation replaces nothing and leaves its run `unknown`.
+There is one exception. On the decision's own day, on the report the
+decision was derived from, an observation supports an explicit reliance
+when one of the decision's own dated rows names the run.
+
+A day can contradict a derivation. A decision is dated after a decision
+made from it, or after the first day although a compared report was
+made from it. Each decision with such a day at or anywhere under it
+gets the gap `day contradicts a derivation`. Nothing is placed for
+it, the exception included, and every target that its claim records do
+not cite is `unknown`. `timing` places the decision's day
+`before withdrawal`, on the `withdrawal day` or `after withdrawal`.
+
+A walk that stops at 128 records is not read alone. The review walks
+every dated decision and every decision on this claim in a selected
+log. A day goes on along each link that any of these walks shows, and
+a day that contradicts a derivation counts for every decision that
+leads to it over those links. The entry keeps its `record limit` gap.
+Behind the stop, a link that none of these walks reaches orders
+nothing. That can only matter when the walk of a dated decision stops,
+and then the result is partial.
+
+| `incident.status` | Meaning |
+| --- | --- |
+| review | Complete. At least one explicit reliance in the interval |
+| no reliance recorded | Complete. A target is withdrawn and no record in the interval rests on it |
+| no withdrawal recorded | Complete. Nothing was withdrawn through `--as-of` |
+| partial | Exit 1. The list may be short. Check `gaps` |
+| unknown | Exit 1. `support` is unknown, `gap` says why and `review` is null |
+
+Only the three complete answers are negative or positive results.
+`gaps` names what is missing behind a partial one.
+
+- `incident outside the dated record`. `unknown_intervals` lists the
+  days before or after the declared coverage and the days after
+  `--as-of`. The audit says nothing about them.
+- `incomplete decision basis`. An entry has its own `gaps`: a record or
+  source out of reach, an unresolved receipt, an observation that is
+  not placed before the decision, a day that contradicts a derivation,
+  or a dated row that does not lead to a decision on this claim. A row
+  of `outside_interval` can have `gaps` too.
+- `unavailable decision log` or `no decision log selected`.
+- `decision log outside selection`. `unselected_logs` lists each log
+  that a dated row names, on any day, and `--decisions` leaves out. The
+  audit does not open it, so it may hold more decisions.
+- `undated decision`. `undated` lists each decision on this claim in a
+  selected log that has no dated row, when its ancestry cites a target,
+  cannot be followed or holds a day that contradicts a derivation.
+  Without a day it is neither inside nor outside the interval. A
+  decision whose only rows are dated after `--as-of`
+  counts as not made yet. It is listed here all the same if a compared
+  report, or a decision dated by then, was made from it.
+
+Decisions dated in the log but outside your interval appear in
+`outside_interval` by day, pointer and cited runs. The audit does not
+judge them. Once something is withdrawn it still opens each one,
+because a decision made from a record shows that the record stood by
+that day. The row's `gaps` say when this failed: the decision could not
+be followed to its origin, the row does not lead to a decision on this
+claim, or a day at or under it contradicts a derivation. Such a
+decision may belong inside the interval or order the records
+differently. The result is then partial.
+
+The review knows a decision only by a dated row or by `derived_from` in
+a selected log. Any other tie between a decision and a run leaves no
+trace here. A dated row may point at a decision the reader cannot open.
+The output then repeats the pointer from the row and leaves `record`
+null. The audit trusts the rows and their days as it trusts the rest of
+the history. An ancestry does not prove that the decision turned on that
+run, and another run ID does not prove an independent test. Nothing
+here shows whether a decision was carried out, reversed or reviewed
+since.
+
 ## What counts
 
 Use the exact first heading shown in each fixture, then one JSON object
@@ -234,7 +407,8 @@ per nonblank line. Use nonempty strings without surrounding whitespace.
 ## Coverage and limits
 
 Exit 0 means a complete comparison or `review` or `no candidates` on a single path. Exit 1
-means `partial`. Check `gaps` even if visible transitions remain. The walk
+means `partial`. With `--incident` that includes a partial or unknown
+incident review. Check `gaps` even if visible transitions remain. The walk
 stops at an unresolved pointer, cycle or 128 records. A malformed, cut,
 truncated, unavailable or checksum-mismatched note is omitted whole.
 Each note read requests up to 2,000 lines. A missing or conflicting

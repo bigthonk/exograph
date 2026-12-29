@@ -31,8 +31,8 @@ import { currentDay, holdsOn, rawLine, replacedCount, replacedLater } from '../p
 import { OpenView, SavedViews } from '../saved-views/SavedViews';
 import type { Restored } from '../saved-views/reference';
 import type { SearchState } from '../search/grammar';
+import { LazyWelcome } from '../welcome/LazyWelcome';
 import { useFirstRun } from '../welcome/useFirstRun';
-import { Welcome } from '../welcome/Welcome';
 import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
@@ -65,6 +65,7 @@ import { DecisionFocus } from './DecisionFocus';
 import { layoutGroups, noteKey } from './layout';
 import { evidenceOf, replacedLaterThan, supersedesAt } from './links';
 import { NotePanel } from './NotePanel';
+import { PathFinder } from './paths/PathFinder';
 import { HadRead, LineList, Replacements } from './NoteLines';
 import { currentFirst } from './lineOrder';
 import { lineMarksFromRead } from './marks';
@@ -87,6 +88,7 @@ import {
   type Filters,
   type LoadedVault,
 } from './model';
+import { liveAccess } from '../live/bus';
 import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
@@ -441,9 +443,15 @@ function LiveAtlas({
   const selected = selectedKey ? (scene.notes.get(selectedKey) ?? null) : null;
 
   // A folder filter belongs to the vault it was chosen in: focusing another lets it go.
-  const [chosen, setChosen] = useState<{ filters: Filters; vault: string | null }>({
-    filters: kept?.filters ?? restored?.filters ?? NO_FILTERS,
-    vault: kept ? kept.vault : (restored?.loc.vault ?? null),
+  const [chosen, setChosen] = useState<{ filters: Filters; vault: string | null }>(() => {
+    // Back from inspecting a step restores this entry's filters. The listings
+    // and paths themselves are rebuilt against the current session.
+    const prior =
+      kept ?? (navigationType === NavigationType.Pop ? memory.overviewOf(location.key) : null);
+    return {
+      filters: prior?.filters ?? restored?.filters ?? NO_FILTERS,
+      vault: prior ? prior.vault : (restored?.loc.vault ?? null),
+    };
   });
   const filters = useMemo(
     () =>
@@ -1248,11 +1256,32 @@ function LiveAtlas({
     ![...snapshot.vaults.values()].some((v) => v.refreshing) &&
     vaultErrors.length === 0 &&
     snapshot.pendingAsOf === undefined;
+  // What the walkthrough's address waits for before it opens: an answer on its way may
+  // still be a failure, which is shown in the sample's place and would take the choices
+  // made there with it. A listing counts with or without a note named in it: the one of
+  // the vault in focus (the address's, or the only one that holds notes) from before it is
+  // asked for, any other under way, and those that the address's date will ask for again
+  // once the map has it.
+  const pendingListing =
+    listing ||
+    loc.asOf !== asOf ||
+    [...snapshot.vaults.values()].some((v) => v.refreshing) ||
+    (focusedVault !== null &&
+      focusedState === undefined &&
+      (overview?.vaults.some((vault) => vault.id === focusedVault) ?? false));
   const firstRun = useFirstRun(
     store,
     snapshot,
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
+    // The selection's lines, relations and evidence, and the count of repositories, each
+    // have their own words and Try again in the Atlas.
+    Boolean(read.error || replacedLinks.error || evidenceLinks.error || repositories.error),
+    pendingListing ||
+      read.loading ||
+      replacedLinks.loading ||
+      evidenceLinks.loading ||
+      repositories.loading,
   );
   // The first steps (onboarding/) are for a memory the server has counted no note, source or
   // unreadable file in. Its repositories say nothing of that: `exograph init --repo .` makes
@@ -1318,7 +1347,7 @@ function LiveAtlas({
       window.clearTimeout(timer);
     };
   }, [outgrown]);
-  if (firstRun.show && !onMap && !welcomed) setWelcomed(true);
+  if (firstRun.show && !firstRun.reopened && !onMap && !welcomed) setWelcomed(true);
   // When a refused count may be asked for again: the error itself only says how long the wait
   // was, counted from when it came.
   const countHeld = useRef(0);
@@ -1340,7 +1369,7 @@ function LiveAtlas({
   // bars are back with the note, or a filter, and stay while Live is on, which is turned off
   // there. One the person has been in is not taken from them, unless the welcome page did.
   const [barsUsed, setBarsUsed] = useState(resumed);
-  if (firstRun.show && barsUsed) setBarsUsed(false);
+  if (firstRun.show && !firstRun.reopened && barsUsed) setBarsUsed(false);
   const barsAway =
     begun &&
     !onMap &&
@@ -1368,10 +1397,17 @@ function LiveAtlas({
   // The first note, once it is drawn: selected, unless the person went on to something else
   // from where they were, or their filters hide it, or the window is a phone's, where its
   // panel would cover the disc that was promised.
-  const awaited = useRef<string | null>(null);
+  const awaited = useRef<{ key: string; access: number } | null>(null);
   const selectAwaited = useCallback(() => {
-    const key = awaited.current;
-    if (key === null) return;
+    const wanted = awaited.current;
+    if (wanted === null) return;
+    // A live call named it. Once the trace has let go of its calls (live/bus.ts), the note is
+    // not selected for that, so its name does not get into the address either.
+    if (wanted.access !== liveAccess()) {
+      awaited.current = null;
+      return;
+    }
+    const { key } = wanted;
     const stays = elsewhere || wentOn;
     const drawn = scene.notes.get(key);
     if (!stays && !drawn) return;
@@ -1382,7 +1418,7 @@ function LiveAtlas({
   useEffect(selectAwaited, [selectAwaited]);
   if (firstRun.show) {
     return (
-      <Welcome
+      <LazyWelcome
         onOpenAtlas={() => {
           setBegun(true);
           firstRun.openAtlas();
@@ -1416,7 +1452,8 @@ function LiveAtlas({
     // Which note it is can still come, with the event of its write.
     if (note === undefined) return;
     setWelcomed(false);
-    awaited.current = noteKey(vault, note);
+    // The panel hands on a name only under the access it was heard under.
+    awaited.current = { key: noteKey(vault, note), access: liveAccess() };
     store.ensureVault(vault, keep);
     // A listing that is ahead of the overview has drawn it already.
     selectAwaited();
@@ -2065,6 +2102,20 @@ function LiveAtlas({
                   }}
                 />
               ) : null}
+              <PathFinder
+                key={selected.key}
+                start={selected}
+                scene={scene}
+                snapshot={snapshot}
+                filters={filters}
+                evidence={evidence?.edges}
+                checkingLine={read.loading}
+                evidencePartial={
+                  loc.line !== null &&
+                  (!selectedLine || !evidenceData || evidenceData.more || !!evidenceData.cut)
+                }
+                line={selectedLine}
+              />
               {evidence ? (
                 <HadRead
                   items={evidence.items}

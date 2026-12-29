@@ -14,9 +14,7 @@ use exo_write::core::Plan;
 use exo_write::fsio::internal_dir;
 use exo_write::writelog::{Log, MAX_LOG_READ_CHARGE, ReadBudget, read_log};
 
-use super::{LIMIT, MISSING, Notes, Result, gap};
-
-const UNRESOLVED: &str = "revision case gap: unresolved supersession";
+use super::{LIMIT, MISSING, Notes, Result, UNRESOLVED, gap};
 
 // Bound traversal as well as retained data. The regular log reader charges
 // parsed entries but will otherwise keep walking even after its budget runs out.
