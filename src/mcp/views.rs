@@ -134,17 +134,23 @@ impl Views {
     /// The catalog, read-only. `not_indexed` before the first sync has written it, or
     /// while a catalog built by another version waits to be rebuilt.
     pub fn catalog(&mut self, root: &Root) -> Result<&Connection> {
-        self.catalog_if_present(root)?.ok_or_else(|| {
-            let name = root
-                .catalog_path()
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            crate::error::Error::not_indexed(format!("{name} does not exist yet"))
-        })
+        let file = stamp(&root.catalog_path());
+        let current =
+            matches!((&self.catalog, &file), (Some((Some(opened), _)), Some(now)) if opened == now);
+        if !current {
+            self.catalog = None;
+            let catalog = Catalog::open_ro(root)?;
+            self.opened += 1;
+            self.catalog = Some((file, catalog.conn));
+        }
+        match &self.catalog {
+            Some((_, conn)) => Ok(conn),
+            None => Err(crate::error::Error::internal("the catalog left the cache")),
+        }
     }
 
-    /// The catalog, read-only, or `None` when the file does not exist yet.
+    /// The catalog, read-only, or `None` when the file does not exist yet or is an
+    /// empty database whose schema has not been written yet.
     ///
     /// Absence is decided by the open itself rather than by a second existence check
     /// afterwards, so a catalog created in between cannot turn "does not exist yet"
@@ -343,6 +349,24 @@ mod tests {
             views.catalog_if_present(&t.root).unwrap_err().code(),
             "not_indexed"
         );
+    }
+
+    #[test]
+    fn a_catalog_cached_without_a_stamp_is_never_treated_as_current_when_deleted() {
+        let (_tmp, _repo, t) = fixture();
+        let lease = t.lease();
+        sync_all(&t.root, &lease, &SyncOptions::default()).unwrap();
+        let catalog = Catalog::open_ro(&t.root).unwrap();
+        drop(lease);
+
+        // Simulate a catalog that appeared between `stamp()` returning `None` and
+        // `open_ro()` succeeding, then was deleted before the next lookup.
+        let mut views = Views::new();
+        views.catalog = Some((None, catalog.conn));
+        std::fs::remove_dir_all(t.root.index_dir()).unwrap();
+
+        assert!(views.catalog_if_present(&t.root).unwrap().is_none());
+        assert_eq!(views.catalog(&t.root).unwrap_err().code(), "not_indexed");
     }
 
     #[test]

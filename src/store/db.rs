@@ -149,17 +149,21 @@ impl Catalog {
     /// Opens the catalog read-only. `not_indexed` when it does not exist yet or was
     /// built by a binary with other parsers.
     pub fn open_ro(root: &Root) -> Result<Catalog> {
-        Catalog::open_ro_if_present(root)?.ok_or_else(|| {
-            Error::not_indexed(format!(
-                "{} does not exist yet",
-                file_name(&root.catalog_path())
-            ))
-        })
+        let path = root.catalog_path();
+        let conn = open_read_only(&path)?;
+        let parser_set = meta_get(&conn, META_PARSER_SET)?;
+        if parser_set.as_deref() != Some(crate::store::indexer::catalog_parser_set().as_str()) {
+            return Err(Error::not_indexed(
+                "the catalog was built by another version and is waiting to be rebuilt",
+            ));
+        }
+        Ok(Catalog { conn, path })
     }
 
     /// Opens the catalog read-only, or returns `Ok(None)` when the file does not exist
-    /// yet. A file that exists and is damaged or built by another version is still
-    /// `not_indexed`, and one that cannot be read is an error.
+    /// yet or is an empty database whose schema has not been written yet. A file that
+    /// exists and is damaged or built by another version is `not_indexed`, and one that
+    /// cannot be read or lacks `meta` despite holding other tables is an error.
     pub fn open_ro_if_present(root: &Root) -> Result<Option<Catalog>> {
         let path = root.catalog_path();
         let Some(conn) = open_read_only_if_present(&path)? else {
@@ -363,11 +367,12 @@ fn open_writable(path: &Path) -> Result<Connection> {
 }
 
 fn open_read_only(path: &Path) -> Result<Connection> {
-    open_read_only_if_present(path)?
-        .ok_or_else(|| Error::not_indexed(format!("{} does not exist yet", file_name(path))))
-}
-
-fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
+    if !path.exists() {
+        return Err(Error::not_indexed(format!(
+            "{} does not exist yet",
+            file_name(path)
+        )));
+    }
     let open = || -> Result<Connection> {
         let conn = Connection::open_with_flags(
             path,
@@ -380,6 +385,44 @@ fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
         conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0))?;
         Ok(conn)
     };
+    open().map_err(|e| {
+        if e.is_damaged_index() {
+            Error::not_indexed(format!(
+                "{} is damaged and is waiting to be rebuilt",
+                file_name(path)
+            ))
+        } else {
+            e
+        }
+    })
+}
+
+fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
+    let open = || -> Result<Option<Connection>> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_millis(BUSY_TIMEOUT_MS))?;
+        conn.execute_batch("PRAGMA query_only = ON; PRAGMA temp_store = MEMORY;")?;
+        // Reads the first page and the schema, which is where a file that is not a
+        // database, or a truncated one, shows.
+        match conn.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0)) {
+            Ok(_) => Ok(Some(conn)),
+            Err(rusqlite::Error::SqliteFailure(failure, _))
+                if failure.code == rusqlite::ErrorCode::Unknown
+                    && conn
+                        .query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
+                            r.get::<_, i64>(0)
+                        })
+                        .is_ok_and(|tables| tables == 0) =>
+            {
+                // Empty database with no tables whose schema has not been written yet.
+                Ok(None)
+            }
+            Err(e) => Err(Error::from(e)),
+        }
+    };
     let mut retried = false;
     loop {
         if !path
@@ -389,7 +432,7 @@ fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
             return Ok(None);
         }
         match open() {
-            Ok(conn) => return Ok(Some(conn)),
+            Ok(conn) => return Ok(conn),
             Err(e) if e.is_damaged_index() => {
                 return Err(Error::not_indexed(format!(
                     "{} is damaged and is waiting to be rebuilt",
@@ -397,14 +440,15 @@ fn open_read_only_if_present(path: &Path) -> Result<Option<Connection>> {
                 )));
             }
             // The file disappeared between `try_exists` and `open_with_flags` (for
-            // example `rm -rf index/` or the indexer rebuilding a catalog). If it is
-            // still gone, report absence; if a readable replacement appeared, try once
-            // more. An unreadable file (`0o000`) fails `File::open` and keeps the
-            // SQLite error.
+            // example `rm -rf index/` or the indexer rebuilding a catalog). Probe with
+            // `metadata` only (never open/close a raw descriptor on a SQLite file, which
+            // would release POSIX record locks held by SQLite in the same process): if
+            // gone, report absence; if a replacement is present, let SQLite retry once.
+            // An unreadable file (`0o000`) fails the retry with the same SQLite error.
             Err(e @ Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _)))
                 if failure.code == rusqlite::ErrorCode::CannotOpen =>
             {
-                match std::fs::File::open(path) {
+                match std::fs::metadata(path) {
                     Err(io) if io.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                     Ok(_) if !retried => {
                         retried = true;
@@ -993,10 +1037,27 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-            let err = open_read_only_if_present(&path).unwrap_err();
+            let denied = std::fs::File::open(&path).is_err();
+            let outcome = open_read_only_if_present(&path);
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-            assert_eq!(err.code(), "internal", "{err}");
+            if denied {
+                let err = outcome.unwrap_err();
+                assert_eq!(err.code(), "internal", "{err}");
+            }
         }
+
+        // An empty file with no tables is treated as not built yet.
+        remove_index_file(&path).unwrap();
+        std::fs::write(&path, b"").unwrap();
+        assert!(open_read_only_if_present(&path).unwrap().is_none());
+
+        // A non-empty SQLite database missing `meta` is an error, not an empty catalog.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute("CREATE TABLE note (id INTEGER)", []).unwrap();
+        }
+        let err = open_read_only_if_present(&path).unwrap_err();
+        assert_eq!(err.code(), "internal", "{err}");
 
         remove_index_file(&path).unwrap();
         std::fs::write(&path, vec![0x5a; 8192]).unwrap();
