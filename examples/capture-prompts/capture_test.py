@@ -415,7 +415,7 @@ class Capture(unittest.TestCase):
         self.assertEqual(after["entries"][1]["decided_by"], "person:alice")
 
         # Rebuild the index and confirm identical read-back.
-        capture._delete_index(self.root)
+        capture._rebuild_index(BINARY, self.root)
         rebuilt = self.inspect()
         self.assertEqual(rebuilt, after)
 
@@ -506,10 +506,12 @@ class Capture(unittest.TestCase):
 
     def test_confirmation_binding_rejects_mismatched_text_or_destination(self):
         note, title = capture.topic_note("juniper", "rollback-rehearsal")
+        launch = capture.launch_binding(BINARY, self.root)
         response, approval = capture.review(
             note,
             capture.REHEARSAL.text,
             lambda p: accept(p),
+            launch=launch,
             role=capture.ROLE_DIRECT,
             chain=capture.CHAIN,
             vault=capture.VAULT,
@@ -538,6 +540,13 @@ class Capture(unittest.TestCase):
                 replace(approval, vault="org"),
                 title=title, expected_note=note,
             )
+        # Mutated attribution chain fails check.
+        with self.assertRaisesRegex(capture.replay.Stop, "attribution chain"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts,
+                approval,
+                title=title, chain=["person:alice"], expected_note=note,
+            )
         # Mutated role fails binding check.
         with self.assertRaisesRegex(capture.replay.Stop, "binding"):
             capture.commit_approval(
@@ -546,6 +555,163 @@ class Capture(unittest.TestCase):
                 title=title, expected_note=note,
             )
         self.assertEqual(self.disk(), {})
+
+    def test_confirmation_cannot_write_to_swapped_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root_b = os.path.join(tmp, "root-b")
+            moved_a = os.path.join(tmp, "root-a-moved")
+            capture._init_disposable_root(BINARY, root_b)
+
+            def swap_root(prompt):
+                os.rename(self.root, moved_a)
+                os.rename(root_b, self.root)
+                return accept(prompt)
+
+            with self.assertRaisesRegex(capture.replay.Stop, "memory root"):
+                self.offer(swap_root)
+            self.assertEqual(self.disk(), {})
+            self.assertEqual(capture.replay.on_disk(moved_a), {})
+
+    def test_mutable_chain_cannot_change_attribution_during_review(self):
+        mutable_chain = ["person:alice", "agent:codex"]
+
+        def mutate_chain(prompt):
+            mutable_chain.pop()
+            return accept(prompt)
+
+        _, prompts = self.offer(mutate_chain, chain=mutable_chain)
+        self.assertIn("recorded by person:alice > agent:codex", prompts[0])
+        seen = self.inspect()
+        self.assertEqual(seen["entries"][0]["author"]["chain"], ["person:alice", "agent:codex"])
+
+    def test_adoption_requires_existing_checksum_and_never_creates_note(self):
+        note, title = capture.topic_note("juniper", "rollback-rehearsal")
+        launch = capture.launch_binding(BINARY, self.root)
+        fake_proposal = capture.ProposalRecord(
+            vault=capture.VAULT,
+            note=note,
+            title=title,
+            line=12,
+            line_id="0123456789ab",
+            text=capture.PROPOSAL.text,
+            author={"actor": "agent:codex"},
+            written="2026-12-29",
+            date="2026-12-29",
+        )
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            capture.review(
+                note,
+                capture.PROPOSAL.text,
+                accept_adoption,
+                launch=launch,
+                role=capture.ROLE_ADOPTION,
+                chain=capture.CHAIN,
+                vault=capture.VAULT,
+                expected_checksum=None,
+                proposal=fake_proposal,
+            )
+        code = "adopt 1-beef"
+        bad_approval = capture.Approval(
+            launch=launch,
+            chain=tuple(capture.CHAIN),
+            role=capture.ROLE_ADOPTION,
+            vault=capture.VAULT,
+            note=note,
+            text=capture.PROPOSAL.text,
+            expected_checksum=None,
+            proposal_id="0123456789ab",
+            confirm_code=code,
+            binding=capture.confirmation_binding(
+                launch, capture.CHAIN, capture.ROLE_ADOPTION, capture.VAULT,
+                note, capture.PROPOSAL.text, None, "0123456789ab", code,
+            ),
+        )
+        with self.assertRaisesRegex(capture.replay.Stop, "checksum"):
+            capture.commit_approval(
+                BINARY, self.root, self.counts, bad_approval, title=title, expected_note=note,
+            )
+        self.assertEqual(self.disk(), {})
+
+    def test_incomplete_observation_list_is_unavailable_and_blocks_append(self):
+        self.offer(accept_proposal, proposal=capture.PROPOSAL)
+        pid = self.inspect()["entries"][0]["line_id"]
+        self.offer(
+            accept_adoption,
+            adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", pid),
+        )
+        real_open = capture.replay.Client.open
+
+        def drop_decision_line(client, **args):
+            body = real_open(client, **args)
+            if body and body.get("lines"):
+                body = dict(body, lines=[l for l in body["lines"] if l.get("category") == "proposal"])
+            return body
+
+        with patch.object(capture.replay.Client, "open", drop_decision_line):
+            seen = self.inspect()
+            self.assertEqual(seen["status"], "unavailable")
+            self.assertIsNone(seen["decisions"])
+            with self.assertRaisesRegex(capture.replay.Incomplete, "incomplete"):
+                self.offer(accept, decision=capture.OwnerDecision("juniper", "rollback-rehearsal", WEDNESDAY))
+
+    def test_future_effective_observations_are_not_current(self):
+        # Future-effective decision does not count as current.
+        with capture.replay.Client(BINARY, self.root, capture.CHAIN) as client:
+            client.identify(capture.CHAIN)
+            client.must(
+                "note_append",
+                vault=capture.VAULT,
+                note="decisions/juniper/rollback-rehearsal.md",
+                title="juniper rollback-rehearsal",
+                observations=[{
+                    "category": "decision",
+                    "text": capture.REHEARSAL.text,
+                    "provenance": "stated",
+                    "unsourced": capture.DIRECT_SOURCE,
+                    "effective_from": "2099-01-01",
+                }],
+            )
+        seen = self.inspect()
+        self.assertEqual(seen["status"], "recorded")
+        self.assertEqual(seen["decisions"], 0)
+        self.assertFalse(seen["entries"][0]["current"])
+
+        # Future-effective proposal cannot be adopted prematurely.
+        with tempfile.TemporaryDirectory() as tmp:
+            root2 = os.path.join(tmp, "future-proposal")
+            capture._init_disposable_root(BINARY, root2)
+            with capture.replay.Client(BINARY, root2, capture.CHAIN) as client:
+                client.identify(capture.CHAIN)
+                body = client.must(
+                    "note_append",
+                    vault=capture.VAULT,
+                    note="decisions/juniper/rollback-rehearsal.md",
+                    title="juniper rollback-rehearsal",
+                    observations=[{
+                        "category": "proposal",
+                        "text": capture.PROPOSAL.text,
+                        "provenance": "hunch",
+                        "unsourced": capture.PROPOSAL_SOURCE,
+                        "effective_from": "2099-01-01",
+                    }],
+                )
+            future_pid = body["written"][0]["line_id"]
+            seen2 = capture.inspect_topic(BINARY, root2, "juniper", "rollback-rehearsal")
+            self.assertEqual(seen2["assistant_proposals"], 0)
+            self.assertFalse(seen2["entries"][0]["current"])
+            result = capture.offer(
+                BINARY, root2, Counter(),
+                adoption=capture.ProposalAdoption("juniper", "rollback-rehearsal", future_pid),
+                enabled_project="juniper", handoff=True, ask=accept_adoption,
+            )
+            self.assertIn("Review the existing note", result)
+
+    def test_delete_index_fails_if_index_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_root = os.path.join(tmp, "no-index")
+            os.makedirs(empty_root)
+            with self.assertRaisesRegex(RuntimeError, "no index to delete"):
+                capture._delete_index(empty_root)
 
     def test_concurrent_change_during_adoption_review_blocks_write(self):
         self.offer(accept_proposal, proposal=capture.PROPOSAL)

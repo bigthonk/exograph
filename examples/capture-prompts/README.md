@@ -70,7 +70,11 @@ python3 examples/capture-prompts/capture_test.py -v
 ```
 
 The first invocation is off. `--mode direct` (default), `--mode proposal` and
-`--mode adopt` run interactive handoff prompts on a disposable root.
+`--mode adopt` run interactive handoff prompts on a disposable root. In
+`--mode adopt`, the script first seeds one synthetic assistant proposal inside
+that disposable root so there is a recorded proposal to review; that fixture
+setup is announced before the prompt and excluded from the printed prompt
+counters (`shown`, `accepted`, `annoying`, `dismissed`, `saved`).
 `--replay` runs the non-interactive verification suite in fresh disposable
 memories and reads back recorded roles and decision counts for direct
 selection, “I saw this”, explicit adoption, edits after preview, access
@@ -117,10 +121,16 @@ identity to your trial before opting in.
 > `person:alice` alone for direct adoption).
 >
 > Use only the private note `person/alice` / `decisions/juniper/rollback-rehearsal.md`.
-> Read it first and inspect its relation links. If a decision or any
+> Verify `person/alice` is in `status.server.vaults` and
+> `status.server.write_vaults`, then `read` the note first. If `read`
+> returns `not_found` for that verified accessible vault, skip `links`
+> and treat the note as missing (proceeding to preview a new note for a
+> direct decision or assistant proposal, or stopping for an adoption
+> because no proposal exists yet). If the note exists, inspect its
+> relation links too; if a decision, a future-effective line, or any
 > unrecognized line already exists, point me to the note and stop. On
-> any failure, inaccessible vault or truncated reply, stop and treat
-> the state as unavailable rather than absent.
+> any other failure, inaccessible vault or truncated reply, stop and
+> treat the state as unavailable rather than absent.
 >
 > Before asking for confirmation, show the exact sentence, role and
 > intended meaning (whether it counts as a decision), attribution (who

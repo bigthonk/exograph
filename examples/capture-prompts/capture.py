@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -83,7 +84,9 @@ class ProposalRecord:
 
 @dataclass(frozen=True)
 class Approval:
-    """Explicit confirmation bound to the exact displayed text, role and destination."""
+    """Explicit confirmation bound to launch, attribution, role, text and destination."""
+    launch: tuple[tuple[str, int, int], ...]
+    chain: tuple[str, ...]
     role: str
     vault: str
     note: str
@@ -100,7 +103,8 @@ PROPOSAL = AssistantProposal("juniper", "rollback-rehearsal", "The Juniper rollb
 
 def valid(text):
     return (isinstance(text, str) and 0 < len(text) <= 2000 and text.isprintable()
-            and text == text.strip() and "[[" not in text and "]]" not in text)
+            and text == text.strip() and "[[" not in text and "]]" not in text
+            and "@effective" not in text)
 
 
 def topic_note(project, topic):
@@ -109,15 +113,30 @@ def topic_note(project, topic):
     return f"decisions/{project}/{topic}.md", f"{project} {topic}"
 
 
+def launch_binding(binary, root):
+    """Pin resolved executable, root directory and exograph.toml identities."""
+    return tuple(replay.binding(os.path.abspath(binary), os.path.abspath(root)))
+
+
 def private_vault_for(chain):
     if not chain or not isinstance(chain[0], str) or not PERSON_RE.fullmatch(chain[0]):
         raise replay.Stop("Private capture requires a person caller in the chain.")
     return "person/" + chain[0].split(":", 1)[1]
 
 
-def confirmation_binding(role, vault, note, text, expected_checksum, proposal_id, confirm_code):
+def confirmation_binding(launch, chain, role, vault, note, text, expected_checksum, proposal_id, confirm_code):
     payload = json.dumps(
-        [role, vault, note, text, expected_checksum, proposal_id, confirm_code],
+        [
+            [list(item) for item in launch],
+            list(chain),
+            role,
+            vault,
+            note,
+            text,
+            expected_checksum,
+            proposal_id,
+            confirm_code,
+        ],
         separators=(",", ":"),
     ).encode()
     return hashlib.sha256(payload).hexdigest()
@@ -193,9 +212,15 @@ def confirm_verb(role):
     raise ValueError(f"Unsupported role: {role}")
 
 
-def review(note, text, ask, *, role=ROLE_DIRECT, chain=CHAIN, vault=VAULT,
+def review(note, text, ask, *, launch, role=ROLE_DIRECT, chain=CHAIN, vault=VAULT,
            expected_checksum=None, proposal=None):
     """Only an explicit confirmation of the last displayed preview gives consent."""
+    pinned_chain = tuple(chain)
+    pinned_launch = tuple(launch)
+    if not pinned_launch:
+        raise ValueError("Confirmation requires a pinned launch binding.")
+    if role == ROLE_ADOPTION and (expected_checksum is None or proposal is None):
+        raise ValueError("Adoption review requires an existing proposal and note checksum.")
     current_role = role
     current_proposal = proposal
     departed_from = None
@@ -209,7 +234,7 @@ def review(note, text, ask, *, role=ROLE_DIRECT, chain=CHAIN, vault=VAULT,
             prompt = format_preview(
                 current_role,
                 text=text,
-                chain=chain,
+                chain=pinned_chain,
                 vault=vault,
                 note=note,
                 confirm=confirm,
@@ -220,9 +245,19 @@ def review(note, text, ask, *, role=ROLE_DIRECT, chain=CHAIN, vault=VAULT,
             if isinstance(choice, str) and choice == confirm:
                 proposal_id = current_proposal.line_id if current_role == ROLE_ADOPTION else None
                 binding = confirmation_binding(
-                    current_role, vault, note, text, expected_checksum, proposal_id, confirm
+                    pinned_launch,
+                    pinned_chain,
+                    current_role,
+                    vault,
+                    note,
+                    text,
+                    expected_checksum,
+                    proposal_id,
+                    confirm,
                 )
                 return "accepted", Approval(
+                    launch=pinned_launch,
+                    chain=pinned_chain,
                     role=current_role,
                     vault=vault,
                     note=note,
@@ -263,6 +298,37 @@ def verify_write_access(client, chain, vault):
         raise replay.Stop("The private vault is unavailable.")
 
 
+def _frontmatter_end_line(lines):
+    """Return the 1-based closing frontmatter line number, or 0 if no frontmatter."""
+    if not lines or lines[0] != "---":
+        return 0
+    for idx, line in enumerate(lines[1:], 2):
+        if line == "---":
+            return idx
+    return 0
+
+
+def is_observation_line(line):
+    """Match Exograph's observation head syntax (contract 4.2, exo_vault::parse)."""
+    rest = line.lstrip(" \t")
+    if not rest.startswith("- ["):
+        return False
+    close = rest.find("]", 3)
+    if close < 0:
+        return False
+    category = rest[3:close]
+    if not category.strip() or category in ("x", "X", "-"):
+        return False
+    after = rest[close + 1:]
+    return after.startswith(" ") and bool(after.strip())
+
+
+def is_current(obs):
+    """Use the memory workflow's full currency predicate: not ended and not future-effective."""
+    valid_span = obs.get("valid") or {}
+    return not replay.ended(obs) and not replay.later(valid_span.get("from", ""))
+
+
 def read_note_strict(client, vault, note):
     """Read a whole note strictly from one verified accessible vault, or None if missing."""
     if client.scope is None or vault not in client.scope["vaults"]:
@@ -283,15 +349,27 @@ def read_note_strict(client, vault, note):
             raise replay.Incomplete("The note changed while it was read.")
         text.extend(body["text"].splitlines())
         typed.extend(body.get("lines") or [])
+    seen_lines = set()
     for obs in typed:
-        line_no = obs["loc"]["lines"][0]
-        if not 1 <= line_no <= len(text):
+        span = obs["loc"]["lines"]
+        line_no = span[0]
+        if span[1] != line_no or not 1 <= line_no <= len(text):
             raise replay.Stop("An indexed line falls outside the note text.")
+        if line_no in seen_lines:
+            raise replay.Incomplete("Duplicate indexed observation line returned.")
+        seen_lines.add(line_no)
         raw = text[line_no - 1].strip()
         digest = hashlib.sha256(raw.removeprefix("- ").encode()).hexdigest()[:12]
         if (digest != obs["loc"]["line_id"] or obs["loc"].get("vault") != vault
                 or obs["loc"].get("note") != note):
             raise replay.Stop("A note line did not match its location and ID.")
+    fm_end = _frontmatter_end_line(text)
+    expected_lines = {
+        idx for idx, raw in enumerate(text, 1)
+        if idx > fm_end and is_observation_line(raw)
+    }
+    if seen_lines != expected_lines:
+        raise replay.Incomplete("The note's observation list is incomplete.")
     return {"vault": vault, "note": note, "checksum": checksum, "text": text, "lines": typed}
 
 
@@ -375,7 +453,7 @@ def classify_note(note_data, edges, *, expected_title):
         raw = note_data["text"][line_no - 1].strip()
         stamp = _canonical_stamp(obs)
         author = obs.get("author") or {}
-        current = not replay.ended(obs)
+        current = is_current(obs)
 
         entry = {
             "role": ROLE_UNKNOWN,
@@ -527,7 +605,7 @@ def verify(client, body, vault, note, chain, line, *, role=ROLE_DIRECT, proposal
         if (orig_back.get("category") != "proposal" or orig_back.get("provenance") != "hunch"
                 or orig_back.get("unsourced") != PROPOSAL_SOURCE
                 or orig_back.get("author") != proposal.author
-                or replay.ended(orig_back)):
+                or not is_current(orig_back)):
             raise replay.Stop("The original proposal was not preserved as a proposal.")
         # Verify the relation edge from the adoption resolves to the original proposal.
         edges = read_links_strict(client, vault, note, line_id=written["line_id"])
@@ -549,25 +627,31 @@ def verify(client, body, vault, note, chain, line, *, role=ROLE_DIRECT, proposal
 
 def commit_approval(binary, root, counts, approval, *, title, chain=CHAIN, vault=None,
                     proposal=None, expected_note=None):
-    """Write an explicitly confirmed approval after re-verifying binding and destination."""
-    target_vault = private_vault_for(chain) if vault is None else vault
+    """Write an explicitly confirmed approval after re-verifying launch, attribution and destination."""
+    pinned_chain = tuple(chain)
+    target_vault = private_vault_for(pinned_chain) if vault is None else vault
     if approval.role not in (ROLE_DIRECT, ROLE_PROPOSAL, ROLE_ADOPTION):
         raise replay.Stop("Unsupported role in confirmation.")
     if not valid(approval.text):
         raise replay.Stop("Confirmation text is invalid.")
+    if approval.chain != pinned_chain:
+        raise replay.Stop("Confirmation does not match the displayed attribution chain.")
     if approval.vault != target_vault:
         raise replay.Stop("Confirmation does not match the destination vault.")
     if expected_note is not None and approval.note != expected_note:
         raise replay.Stop("Confirmation does not match the destination note.")
-    if approval.role == ROLE_PROPOSAL and (len(chain) < 2 or not AGENT_RE.fullmatch(chain[-1])):
+    if approval.role == ROLE_PROPOSAL and (len(pinned_chain) < 2 or not AGENT_RE.fullmatch(pinned_chain[-1])):
         raise replay.Stop("Assistant proposals must be recorded by an active agent.")
-    if approval.role == ROLE_ADOPTION and (
-        not approval.proposal_id or not LINE_ID_RE.fullmatch(approval.proposal_id)
-    ):
-        raise replay.Stop("Adoption confirmation is missing a valid proposal line ID.")
-    if approval.role != ROLE_ADOPTION and approval.proposal_id is not None:
+    if approval.role == ROLE_ADOPTION:
+        if approval.expected_checksum is None:
+            raise replay.Stop("Adoption confirmation requires an existing note checksum.")
+        if not approval.proposal_id or not LINE_ID_RE.fullmatch(approval.proposal_id):
+            raise replay.Stop("Adoption confirmation is missing a valid proposal line ID.")
+    elif approval.proposal_id is not None:
         raise replay.Stop("Only an adoption confirmation may bind a proposal line ID.")
     expected_binding = confirmation_binding(
+        approval.launch,
+        approval.chain,
         approval.role,
         approval.vault,
         approval.note,
@@ -578,9 +662,13 @@ def commit_approval(binary, root, counts, approval, *, title, chain=CHAIN, vault
     )
     if approval.binding != expected_binding:
         raise replay.Stop("Confirmation binding does not match the displayed text and destination.")
+    if launch_binding(binary, root) != approval.launch:
+        raise replay.Stop("The memory root or executable changed since preview.")
 
-    with replay.Client(binary, root, list(chain)) as client:
-        verify_write_access(client, chain, target_vault)
+    with replay.Client(binary, root, list(pinned_chain)) as client:
+        verify_write_access(client, pinned_chain, target_vault)
+        if launch_binding(binary, root) != approval.launch:
+            raise replay.Stop("The memory root or executable changed since preview.")
         note_data = read_note_strict(client, target_vault, approval.note)
         if approval.expected_checksum is None:
             if note_data is not None:
@@ -628,13 +716,15 @@ def commit_approval(binary, root, counts, approval, *, title, chain=CHAIN, vault
             append_args["title"] = title
         else:
             append_args["expected_checksum"] = approval.expected_checksum
+        if launch_binding(binary, root) != approval.launch:
+            raise replay.Stop("The memory root or executable changed since preview.")
         body = client.must("note_append", **append_args)
         place = verify(
             client,
             body,
             target_vault,
             approval.note,
-            chain,
+            pinned_chain,
             line,
             role=approval.role,
             proposal=proposal,
@@ -656,8 +746,9 @@ def offer(binary, root, counts, *, decision=None, proposal=None, adoption=None,
             raise replay.Stop("Review needs an interactive terminal.")
         ask = terminal
 
+    pinned_chain = tuple(chain)
     note, title = topic_note(item.project, item.topic)
-    target_vault = private_vault_for(chain) if vault is None else vault
+    target_vault = private_vault_for(pinned_chain) if vault is None else vault
 
     if decision is not None:
         role = ROLE_DIRECT
@@ -670,7 +761,7 @@ def offer(binary, root, counts, *, decision=None, proposal=None, adoption=None,
             raise ValueError("Use one printable proposal of up to 2000 characters without wiki links.")
         if not isinstance(proposal.proposed_by, str) or not AGENT_RE.fullmatch(proposal.proposed_by):
             raise ValueError("Assistant proposals require an agent:<name> proposer.")
-        if len(chain) < 2 or chain[-1] != proposal.proposed_by:
+        if len(pinned_chain) < 2 or pinned_chain[-1] != proposal.proposed_by:
             raise replay.Stop("Assistant proposals must be recorded by the active proposing agent.")
         text = proposal.text
     else:
@@ -679,11 +770,12 @@ def offer(binary, root, counts, *, decision=None, proposal=None, adoption=None,
             raise ValueError("Adoption requires a 12-hex proposal line ID.")
         text = None
 
+    launch = launch_binding(binary, root)
     proposal_record = None
     expected_checksum = None
 
-    with replay.Client(binary, root, list(chain)) as client:
-        verify_write_access(client, chain, target_vault)
+    with replay.Client(binary, root, list(pinned_chain)) as client:
+        verify_write_access(client, pinned_chain, target_vault)
         note_data = read_note_strict(client, target_vault, note)
         if role == ROLE_ADOPTION:
             if note_data is None:
@@ -740,8 +832,9 @@ def offer(binary, root, counts, *, decision=None, proposal=None, adoption=None,
         note,
         text,
         ask,
+        launch=launch,
         role=role,
-        chain=chain,
+        chain=pinned_chain,
         vault=target_vault,
         expected_checksum=expected_checksum,
         proposal=proposal_record,
@@ -756,7 +849,7 @@ def offer(binary, root, counts, *, decision=None, proposal=None, adoption=None,
         counts,
         approval,
         title=title,
-        chain=chain,
+        chain=pinned_chain,
         vault=target_vault,
         proposal=proposal_record if approval.role == ROLE_ADOPTION else None,
         expected_note=note,
@@ -772,9 +865,10 @@ def inspect_topic(binary, root, project, topic, *, chain=CHAIN, vault=None):
     - "unavailable": vault inaccessible, or read/links/identity incomplete or failed
       (counts are None, never reported as 0).
     """
+    pinned_chain = tuple(chain)
     note, title = topic_note(project, topic)
     if vault is None:
-        target_vault = private_vault_for(chain)
+        target_vault = private_vault_for(pinned_chain)
     else:
         if not isinstance(vault, str) or not VAULT_RE.fullmatch(vault):
             raise ValueError("Use a valid vault id.")
@@ -795,8 +889,8 @@ def inspect_topic(binary, root, project, topic, *, chain=CHAIN, vault=None):
         }
 
     try:
-        with replay.Client(binary, root, list(chain)) as client:
-            client.identify(list(chain))
+        with replay.Client(binary, root, list(pinned_chain)) as client:
+            client.identify(list(pinned_chain))
             if target_vault not in client.scope["vaults"]:
                 return unavailable("vault unavailable")
             note_data = read_note_strict(client, target_vault, note)
@@ -857,11 +951,20 @@ def _init_disposable_root(binary, root, *, with_bob=False):
 
 
 def _delete_index(root):
-    for path in (Path(root) / ".exograph").glob("index*"):
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
+    index = Path(root) / "index"
+    if not index.is_dir() or not any(index.iterdir()):
+        raise RuntimeError(f"{index} is missing or empty: there is no index to delete.")
+    shutil.rmtree(index)
+    if index.exists():
+        raise RuntimeError(f"Failed to remove {index}.")
+
+
+def _rebuild_index(binary, root):
+    _delete_index(root)
+    subprocess.run([binary, "sync", "--root", root], check=True, capture_output=True)
+    index = Path(root) / "index"
+    if not index.is_dir() or not any(index.iterdir()):
+        raise RuntimeError(f"Index was not rebuilt at {index}.")
 
 
 def run_replay(binary):
@@ -956,7 +1059,7 @@ def run_replay(binary):
             ask=scripted(lambda p: _confirm_code(p, "adopt")),
         )
         before_rebuild = inspect_topic(binary, root, "juniper", "rollback-rehearsal")
-        _delete_index(root)
+        _rebuild_index(binary, root)
         after_rebuild = inspect_topic(binary, root, "juniper", "rollback-rehearsal")
         results["explicit_adoption"] = {
             "status": after_rebuild["status"],
@@ -1146,6 +1249,10 @@ def main():
             elif args.mode == "proposal":
                 print(offer(binary, root, counts, proposal=PROPOSAL, enabled_project=args.enable, handoff=True))
             else:
+                print(
+                    "Seeding one synthetic assistant proposal in this disposable memory "
+                    "(excluded from the interactive prompt counters below)."
+                )
                 seed_counts = Counter()
                 offer(
                     binary, root, seed_counts,
