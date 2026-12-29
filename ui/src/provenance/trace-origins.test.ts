@@ -370,6 +370,21 @@ describe('what makes an answer incomplete', () => {
       gaps: ['mismatch a.md'],
     });
   });
+
+  it('the same, when the text does not tell which of the two citations has the link', async () => {
+    const vault = citingVault({ a: ['b'], b: ['sources/x'] });
+    const { line } = lineOf(vault, 'a.md');
+    const read = vault.reads.get('a.md') ?? fail();
+    // The server takes `[[ ]]` for no citation, so the text has one more than the record.
+    read.text = `# a\n\n- [fact] a says so src:[[b#^${lineIdOf('b')}]] @m1 src:[[b#^${'0'.repeat(12)}]] @m2 src:[[ ]]\n`;
+    line.sources = ['m1', 'm2'].map((at) => ({ target: 'b', at, resolved: true }));
+    (edges(vault, 'a')[0] ?? fail()).to = lineOf(vault, 'b.md').line.loc;
+    const found = await count(vault);
+    expect(brief(found)).toEqual({ origins: { 'sources/x.md': 1 }, gaps: ['mismatch a.md'] });
+    // Neither place is put on the one link, which is of one of them only.
+    expect(found.origins[0]?.paths[0]?.map((hop) => hop.at)).toEqual([[], [], []]);
+    expect(found.complete).toBe(false);
+  });
 });
 
 describe('a citation by name', () => {
@@ -565,6 +580,194 @@ describe('a citation by name', () => {
       origins: { 'sources/x.md': 1, 'sources/z.md': 1 },
       gaps: ['ambiguous a.md'],
     });
+  });
+
+  /** Each origin by its note, with the places of every step of its first path. */
+  const places = (found: OriginCount) =>
+    Object.fromEntries(
+      found.origins.map((o) => [isNote(o.loc) ? o.loc.note : '', o.paths[0]?.map((hop) => hop.at)]),
+    );
+  /** `a` cites as in `text`; each citation has its `@` place in the record as well. */
+  const written = (vault: CitedVault, text: string) => {
+    const { line } = lineOf(vault, 'a.md');
+    (vault.reads.get('a.md') ?? fail()).text = `# a\n\n- [fact] a says so ${text}\n`;
+    const cited = [...text.matchAll(/src:\[\[([^\]]+)\]\] @(\w+)/g)];
+    line.sources = cited.map(([, target = '', at = '']) => ({ target, at, resolved: true }));
+    return vault;
+  };
+
+  it('yields to a source of its title, though it is the path of another note cited too', async () => {
+    // [[Round]] is a source of that title before it is the note Round.md, and two are.
+    const vault = written(
+      naming(
+        [
+          ['Round', 'sources/round-one'],
+          ['Round.md', 'Round'],
+          ['sources/round-one', 'sources/round-one'],
+        ],
+        { 'sources/round-one': 'Round', 'sources/round-two': 'Round' },
+        { Round: ['sources/z'] },
+      ),
+      'src:[[Round]] @m1 src:[[Round.md]] @m2 src:[[sources/round-one]] @m3',
+    );
+    const found = await count(vault);
+    expect(brief(found)).toEqual({
+      origins: { 'sources/round-one.md': 1, 'sources/z.md': 1 },
+      gaps: ['ambiguous a.md'],
+    });
+    expect(found.complete).toBe(false);
+    // No place of a source is put on the path through Round.md, nor on any other.
+    expect(places(found)).toEqual({
+      'sources/round-one.md': [[], []],
+      'sources/z.md': [[], [], []],
+    });
+  });
+
+  it('yields to a source of its file name in the same way', async () => {
+    const vault = written(
+      naming(
+        [
+          ['x', 'sources/x'],
+          ['x.md', 'x'],
+          ['sources/x', 'sources/x'],
+        ],
+        { 'sources/x': 'Monday' },
+        { x: ['sources/z'] },
+      ),
+      'src:[[x]] @m1 src:[[x.md]] @m2 src:[[sources/x]] @m3',
+    );
+    const found = await count(vault);
+    expect(brief(found).gaps).toEqual(['ambiguous a.md']);
+    expect(places(found)).toEqual({ 'sources/x.md': [[], []], 'sources/z.md': [[], [], []] });
+  });
+
+  it('is the path of a note beside a source, when no other name can mean that note', async () => {
+    // Every link comes of a name, and the other name here is the path of the source.
+    const beside = naming(
+      [
+        ['b', 'b'],
+        ['sources/x', 'sources/x'],
+      ],
+      {},
+      { b: ['sources/z'] },
+    );
+    const found = await count(written(beside, 'src:[[b]] @m1 src:[[sources/x]] @m2'));
+    expect(found.complete).toBe(true);
+    expect(places(found)).toEqual({
+      'sources/x.md': [[], ['m2']],
+      'sources/z.md': [[], ['m1'], []],
+    });
+    // Two headings of the note are one name of it.
+    const headings = naming(
+      [
+        ['b#Closure', 'b'],
+        ['b#Reasons', 'b'],
+        ['sources/x', 'sources/x'],
+      ],
+      {},
+      { b: ['sources/z'] },
+    );
+    const twice = await count(
+      written(headings, 'src:[[b#Closure]] @m1 src:[[b#Reasons]] @m2 src:[[sources/x]] @m3'),
+    );
+    expect(twice.complete).toBe(true);
+    expect(places(twice)['sources/z.md']).toEqual([[], ['m1', 'm2'], []]);
+  });
+
+  /** A note of `lines` lines of prose, with `last` after them. */
+  const long = (vault: CitedVault, note: string, last: string, lines = 60) => {
+    const read = vault.reads.get(note) ?? fail();
+    read.text = `${Array.from({ length: lines }, (_, i) => `Line ${String(i + 1)}.`).join('\n')}\n${last}\n`;
+  };
+
+  it('is not certain by a file name of two sources, where the title of one is past the lines read', async () => {
+    // `read` finds the note titled X for [[x]]. A link does not: it goes by the file name.
+    const vault = naming([['x', 'sources/x']], { 'sources/z/x': 'Tuesday' });
+    long(vault, 'sources/x.md', '# X');
+    const client = citedClient(vault);
+    expect(brief(await trace(client, vault, 'a.md'))).toEqual(unsure);
+    // The title was asked for in its first lines, and then the file name looked up.
+    const asked = client.asked.map(({ tool, args }) => [
+      tool,
+      (args as { max_lines?: number } | undefined)?.max_lines,
+    ]);
+    expect(asked).toContainEqual(['read', 50]);
+    expect(asked.map(([tool]) => tool)).toContain('search');
+  });
+
+  it('is not certain either where the frontmatter does not end in the lines read', async () => {
+    const vault = naming([['x', 'sources/x']], { 'sources/z/x': 'Tuesday' });
+    const keys = Array.from({ length: 55 }, (_, i) => `k${String(i)}: v`);
+    // A comment of the frontmatter is no heading, and the title comes after it.
+    (vault.reads.get('sources/x.md') ?? fail()).text = [
+      '---',
+      '# x',
+      ...keys,
+      'title: X',
+      '---',
+      'Words.',
+      '',
+    ].join('\n');
+    expect(brief(await count(vault))).toEqual(unsure);
+  });
+
+  it('is certain of a long source by its file name or title, where both come to that source', async () => {
+    // No heading at all: the file name is the title, and no other file has it.
+    const named = naming([['x', 'sources/x']], { n: 'Other' });
+    long(named, 'sources/x.md', 'The end.');
+    expect(brief(await count(named))).toEqual(whole);
+    // A title past the lines read, and no file of that name: a link goes by the title.
+    const titled = naming([['Notice', 'sources/x']]);
+    long(titled, 'sources/x.md', '# Notice');
+    expect(brief(await count(titled))).toEqual(whole);
+  });
+
+  it('is not looked up by a file name where a title past the lines read may be the same', async () => {
+    // sources/n.md is titled `x` in its last line, which a citation takes before a file name.
+    const vault = written(
+      naming([
+        ['x', 'sources/n'],
+        ['sources/n', 'sources/n'],
+        ['sources/x', 'sources/x'],
+      ]),
+      'src:[[x]] @m1 src:[[sources/n]] @m2 src:[[sources/x]] @m3',
+    );
+    long(vault, 'sources/n.md', '# x');
+    const found = await count(vault);
+    expect(brief(found)).toEqual({
+      origins: { 'sources/n.md': 1, 'sources/x.md': 1 },
+      gaps: ['lookup a.md'],
+    });
+    expect(places(found)).toEqual({ 'sources/n.md': [[], []], 'sources/x.md': [[], []] });
+  });
+
+  it('is not the note of a title past the lines read where the name may go by what is before its `#`', async () => {
+    // sources/y.md is titled `notice#closure` in its last line, so the link goes to Notice.
+    const vault = written(
+      naming(
+        [
+          ['Notice#Closure', 'sources/x'],
+          ['sources/y', 'sources/y'],
+          ['sources/x', 'sources/x'],
+        ],
+        { 'sources/x': 'Notice' },
+      ),
+      'src:[[Notice#Closure]] @m1 src:[[sources/y]] @m2 src:[[sources/x]] @m3',
+    );
+    long(vault, 'sources/y.md', '# notice#closure');
+    const found = await count(vault);
+    expect(brief(found).gaps).toEqual(['lookup a.md']);
+    expect(places(found)).toEqual({ 'sources/x.md': [[], []], 'sources/y.md': [[], []] });
+  });
+
+  it('goes by what is before the `#` when only a title in another case has the whole of it', async () => {
+    // `read` finds the note titled `notice#closure`, which no link does.
+    for (const other of ['sources/y', 'n']) {
+      const titles = { 'sources/x': 'Notice', [other]: 'notice#closure' };
+      const found = await count(naming([['Notice#Closure', 'sources/x']], titles));
+      expect(brief(found), other).toEqual(whole);
+      expect(found.complete, other).toBe(true);
+    }
   });
 
   it('is no more certain by the id of a line that both notes hold', async () => {

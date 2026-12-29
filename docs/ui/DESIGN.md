@@ -1184,9 +1184,10 @@ not an account of why a line was written.
    when a citation does not resolve, goes round in a circle, changed on the way
    or passes a limit, and when its name is that of several notes, unless one of
    them alone is a source. It errs to that side where a closer look could tell
-   them apart: by a line id that one of them has, or when the name is the path
-   of another note than the source. When the vault has closed in the meantime,
-   nothing of the trace is shown.
+   them apart: by a line id that one of them has, when the name is the path
+   of another note than the source, or when the title of a note comes after
+   the first 50 lines, which is all it reads for a title. When the vault has
+   closed in the meantime, nothing of the trace is shown.
 3. **Time.** Observation date, written date, `@effective` range, and the
    range the line is current (`valid.from` to `valid.to`). For a replaced
    line: an end of its own is "at the latest", as is the start of one

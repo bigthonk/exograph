@@ -8,7 +8,17 @@
 // What was served to a writer is no citation, and is not asked for here.
 
 import { ApiError, type ApiClient } from '../api/client';
-import type { CodeLoc, CommitLoc, Drift, Link, LinkEnd, NoteLoc, ObsLine } from '../api/generated';
+import type {
+  CodeLoc,
+  CommitLoc,
+  Drift,
+  Link,
+  LinkEnd,
+  NoteLoc,
+  ObsLine,
+  ReadResult,
+} from '../api/generated';
+import { parseFrontmatter } from './frontmatter';
 import { linkTarget, textParts } from './model';
 import { isSource, noteTitle, rawLine, textByLine } from './note';
 
@@ -88,8 +98,11 @@ interface Naming {
   at?: string | undefined;
 }
 
-/** The note a name means, or why that is not certain. */
-type Named = { note: string } | { gap: 'ambiguous' | 'lookup' };
+/**
+ * The note a name means, or why that is not certain. `yields` is the name by which it is
+ * the path of the note, when a source of that title or file name would be meant first.
+ */
+type Named = { note: string; yields?: string } | { gap: 'ambiguous' | 'lookup' };
 type Node = LineNode | { kind: 'source' } | { kind: 'gap'; reason: GapReason };
 
 /** What a trace read: the line, and each cited place by `placeKey`. */
@@ -448,6 +461,9 @@ export async function traceOrigins(
     const ends = cites.flatMap((cite) => (isNote(cite.to) ? [{ cite, to: cite.to }] : []));
     const met = new Set<string>();
     const locate: Array<() => void> = [];
+    /** The names that mean each note, and those of them that would yield to a source. */
+    const meant = new Map<string, Set<string>>();
+    const yielding: Array<[of: string, name: string]> = [];
     let missing = false;
     let unsure = false;
     for (const { via, name, lineId, at } of named) {
@@ -458,6 +474,10 @@ export async function traceOrigins(
         unsure = true;
         continue;
       }
+      const of = `${via}\n${means.note}`;
+      const as = means.yields ?? name;
+      meant.set(of, (meant.get(of) ?? new Set()).add(as));
+      if (means.yields !== undefined) yielding.push([of, as]);
       const end = linked.find(
         ({ to }) => to.note === means.note && (lineId === null || to.line_id === lineId),
       );
@@ -465,10 +485,24 @@ export async function traceOrigins(
         missing = true;
         continue;
       }
-      met.add(`${via}\n${endKey(end.to)}`);
+      const key = `${via}\n${endKey(end.to)}`;
+      // A source is cited whole, however it is named. Of another note a line is cited:
+      // where the record does not say which, a second name may be of a line that is
+      // gone and has no link of its own, so it cannot pass for this one.
+      if (lineId === null && met.has(key) && !isSource(end.to.note)) {
+        missing = true;
+        continue;
+      }
+      met.add(key);
       if (at !== undefined) locate.push(() => end.cite.at.push(at));
     }
     if (unsure) return;
+    // Every link comes of a name. So a name that would yield to a source means its note
+    // when no other name can: else the link is accounted for, and a source may have it.
+    if (yielding.some(([of, name]) => [...(meant.get(of) ?? [])].some((as) => as !== name))) {
+      problems.add('ambiguous');
+      return;
+    }
     const unnamed = ends.some(({ cite, to }) =>
       [...cite.relations].some((via) => !met.has(`${via}\n${endKey(to)}`)),
     );
@@ -494,22 +528,41 @@ export async function traceOrigins(
     if (known) return known;
     let means: Named = { gap: 'lookup' };
     try {
-      for (const title of new Set([whole, before || whole])) {
+      const titles = [...new Set([whole, before || whole])];
+      for (const title of titles) {
         const path = [...linked].find((note) => note === title || note === `${title}.md`);
-        if (path !== undefined) return { note: path };
+        if (path !== undefined) {
+          // A citation takes a source of this title or file name before another note
+          // of this path. That source would be linked as well.
+          const yields = via === 'src' && !isSource(path) && [...linked].some(isSource);
+          return yields ? { note: path, yields: title } : { note: path };
+        }
         const read = await readName(title);
         const files = [...linked].filter((note) => isFileOf(note, title));
-        // `read` takes a title in another case, which a link does not. And a citation
-        // takes the file name of a source before the title of another note.
+        // A citation takes the file name of a source before the title of another note.
         const passed =
-          read?.by === 'title' &&
-          via === 'src' &&
-          files.some(isSource) &&
-          !read.notes.some(isSource);
-        if (read && (files.length === 0 || (read.by !== 'case' && !passed))) {
-          means = oneOf(read.notes, via);
-        } else if (files.length > 0) means = await findFile(title, via);
-        else continue;
+          read !== undefined && via === 'src' && files.some(isSource) && !read.notes.some(isSource);
+        if (!read || read.by === 'case') {
+          // `read` takes a title in another case, which a link does not: for a link
+          // there is no such title, and what is left is a file name, or the next name.
+          if (files.length === 0) continue;
+          means = await findFile(title, via);
+        } else if (read.by === 'unsure') {
+          // Sure only where the title as written and the title in another case come
+          // to the same note. With no file of this name linked, a link by this name
+          // goes by the title as written, unless it goes by what is before the `#`.
+          const titled = oneOf(read.notes, via);
+          if (files.length === 0) {
+            if (title === titles.at(-1)) means = titled;
+          } else {
+            const filed = await findFile(title, via);
+            const same = 'note' in titled && 'note' in filed && titled.note === filed.note;
+            if (passed || same || 'gap' in filed) means = filed;
+          }
+        } else {
+          means =
+            read.by === 'title' && passed ? await findFile(title, via) : oneOf(read.notes, via);
+        }
         break;
       }
     } catch (error) {
@@ -527,10 +580,13 @@ export async function traceOrigins(
     return only !== undefined && others.length === 0 ? { note: only } : { gap: 'ambiguous' };
   }
 
-  /** The notes `read` finds, and by what: `case` is a title in another case. */
+  /**
+   * The notes `read` finds, and by what: `case` is a title in another case, and `unsure`
+   * a title that the lines read do not show, so that it may be either.
+   */
   async function readName(
     name: string,
-  ): Promise<{ notes: string[]; by: 'path' | 'title' | 'case' } | undefined> {
+  ): Promise<{ notes: string[]; by: 'path' | 'title' | 'case' | 'unsure' } | undefined> {
     const { vault } = line.loc;
     const titleOf = async (note: string) => {
       const read = await ask(() =>
@@ -539,12 +595,14 @@ export async function traceOrigins(
       const { loc } = read;
       if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) throw new Stop('changed');
       if (isSource(loc.note)) confirmed.add(noteKey(loc));
-      return { note: loc.note, title: noteTitle(textByLine(read), loc.note) };
+      return { note: loc.note, title: titleRead(read, loc.note) };
     };
+    const byTitle = (title: string | undefined) =>
+      title === undefined ? 'unsure' : title === name ? 'title' : 'case';
     try {
       const { note, title } = await titleOf(name);
       const byPath = note === name || note === `${name}.md`;
-      return { notes: [note], by: byPath ? 'path' : title === name ? 'title' : 'case' };
+      return { notes: [note], by: byPath ? 'path' : byTitle(title) };
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       if (error.code === 'not_found') return undefined;
@@ -552,8 +610,7 @@ export async function traceOrigins(
       const notes = (error.body?.error.candidates ?? []).filter(isNote).map((loc) => loc.note);
       const [first] = notes;
       // Either all of them have the title as written, or none has.
-      const exact = first !== undefined && (await titleOf(first)).title === name;
-      return { notes, by: exact ? 'title' : 'case' };
+      return { notes, by: first === undefined ? 'case' : byTitle((await titleOf(first)).title) };
     }
   }
 
@@ -669,6 +726,20 @@ export async function traceOrigins(
 
   await checkAccess();
   return countOrigins({ root, places });
+}
+
+/**
+ * The title of a note by the first lines read of it, and undefined where they do not
+ * show it. The file name is the title only of a note read to its end with no other, and
+ * frontmatter that does not close in what was read may hold the title further down.
+ */
+function titleRead(read: ReadResult, note: string): string | undefined {
+  const text = textByLine(read);
+  if (!read.truncated) return noteTitle(text, note);
+  const lines = [...text.values()];
+  const open = /^\uFEFF*---\s*$/.test(lines[0] ?? '') && parseFrontmatter(lines).lines === 0;
+  // With no path to fall back on, a title is one that the text gives.
+  return open ? undefined : noteTitle(text, '') || undefined;
 }
 
 /** Whether the file of `note` has this name, in any folder. */

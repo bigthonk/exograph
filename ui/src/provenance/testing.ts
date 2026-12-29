@@ -180,8 +180,9 @@ export interface CitedCall {
 }
 
 /**
- * A client over `vault`, answering as the server does: `read` by path or title, whole or
- * by lines, and `links` by line, in pages. `before` runs first at each call and may throw.
+ * A client over `vault`, answering as the server does: `read` by path or title, whole, by
+ * lines or up to `max_lines`, and `links` by line, in pages. `before` runs first at each
+ * call and may throw.
  */
 export function citedClient(
   vault: CitedVault,
@@ -211,8 +212,17 @@ export function citedClient(
         const name = args.note ?? '';
         const read = vault.reads.get(name) ?? vault.reads.get(`${name}.md`) ?? named(vault, name);
         if (!read) throw gone;
-        const lines = read.lines?.filter((l) => !args.lines || l.loc.lines?.[0] === args.lines[0]);
-        return { ...read, ...(lines ? { lines } : {}) };
+        // `max_lines` gives the first lines of a note, and says when it has more.
+        const text = read.text.replace(/\n$/, '').split('\n');
+        const most = args.lines ? text.length : (args.max_lines ?? text.length);
+        const lines = read.lines?.filter((l) =>
+          args.lines ? l.loc.lines?.[0] === args.lines[0] : (l.loc.lines?.[0] ?? 0) <= most,
+        );
+        const first =
+          text.length > most
+            ? { text: `${text.slice(0, most).join('\n')}\n`, truncated: true }
+            : {};
+        return { ...read, ...(lines ? { lines } : {}), ...first };
       }
       if (tool === 'search') {
         // Only what `traceOrigins` asks: the notes of a file name, grouped by path.
