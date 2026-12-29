@@ -159,6 +159,51 @@
       "areas": ["performance"]
     },
     {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › Back from a successor in another note restores the warning and its link on a phone",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the historical badge clears the date bar at 1280x380",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the historical badge clears the date bar at 1280x360",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › from 1100px, a clicked line stays under the pointer while its status is checked and shown beside the note",
+      "areas": ["attribution", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › from 1100px, a bookmarked line has its status in sight beside the note, and the next line chosen does not move",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › the arrow keys move the mark and never the list, beside the note and below 1100px",
+      "areas": ["attribution", "keyboard"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › a line far down a long note stays in place when clicked, with its status in sight",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › below 1100px, a clicked line has its status in its drawer and is where it was when the drawer closes",
+      "areas": ["attribution", "keyboard", "accessibility"]
+    },
+    {
+      "file": "chosen-line-place.e2e.ts",
+      "title": "choosing a line leaves it where it is › below 1100px, a bookmarked line still has its status above the note, in sight with no drawer open",
+      "areas": ["attribution"]
+    },
+    {
       "file": "coming-replacement.e2e.ts",
       "title": "a decision that still holds is not called superseded in any view, and the day it is replaced is given",
       "areas": ["graph", "search"]
