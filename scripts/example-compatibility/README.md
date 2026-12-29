@@ -87,6 +87,48 @@ No Markdown commands are executed. The handoff uses the checkout's installer
 and resolver sources. This measures the combination with this checkout.
 An archive alone lacks the helper scripts.
 
+A copied Python file can import a module that the list leaves out. Before a
+driver starts, [imports.py](imports.py) reads the `import` and `from` statements
+of the case's `.py` files without running them. It looks for each module beside
+the importing file and in the case's `folders`, the folders that its files put
+on `sys.path`. A module that the checkout has there and the list lacks gives
+`check_fault`. The order of the folders is not modelled, so every match has to
+be copied. A module is a file `name.py` or a folder `name` with `__init__.py`.
+Any other folder of that name is no match, whatever is in it.
+
+The reader checks the hand-written `folders` against the paths the files
+add. This matters even when the copy contains a module of the right name.
+For example, a driver may prepend a folder with a different `run.py`.
+Each of these gives `check_fault` as well:
+
+- A file adds a folder other than its own to `sys.path` and the case
+  omits it, or the case lists a folder that no file adds. The reader follows
+  the cases' top-level `insert`, `append` and slice assignments with paths
+  built from `__file__`, literal names and simple assignments. It reports a
+  direct use of `sys.path` it cannot check.
+- An import that is not beside its file, in no listed folder and not of the
+  standard library of the running Python. Usually a folder is missing from
+  `folders`, or the list names the wrong one.
+- An import of a standard name that is not beside its file and in no listed
+  folder, while a file of that name (`statistics.py`, or `statistics/__init__.py`)
+  is somewhere below `examples/`, `eval/` or another top folder that the case
+  takes a file or a folder from, and the case does not copy it. A folder that
+  the list forgot may put that file before the standard module. Copy it, or
+  give it another name.
+- A listed folder that the case does not need: no file outside it imports a
+  module that is in it. A folder that does not exist is one of these.
+
+Known limits. The reader checks the folders of the case as a whole. It
+does not simulate path order, aliases of `sys`, rebinding of names such as
+`Path` or `str`, or changes made by other programs. It can flag an unrelated
+file with a standard name. A top-level package without `__init__.py` is
+reported, although Python would import it. The reader checks only the first
+name of a standard module, so a misspelt standard submodule passes. It misses
+`importlib`, `__import__`, `exec` and other
+ways to load code without an import statement, a package that changes
+`__path__` or `__package__`, programs that a file starts, and files that are
+not named `.py`.
+
 ## Reading the JSON
 
 Each default array entry has the reported `version` (null if unavailable) and four
@@ -97,6 +139,14 @@ The report omits paths supplied by the operator, notes and child diagnostics.
 
 - `missing_prerequisite` means the executable, a required program or an input
   was missing or setup could not run. Other independent checks still run.
+- `check_fault` means the check could not establish that the files it copies
+  for this workflow are enough to run it. Usually the list of files is out of
+  date in this checkout, and the `step` is the module that the case does not
+  copy. Otherwise the `step` is the file with an import that no folder of the
+  case has, a missing or extra search folder, a file with an unsupported
+  use of `sys.path`, or a file that Python cannot parse.
+  The driver was not started, so the row says nothing about the binary. Report
+  it as a defect of the check.
 - `unavailable_command` means the first required command absent from the
   binary's `exograph <command>` usage lines in `--help`. This depends on the
   published help format. An advertised but broken command goes on to the
@@ -135,6 +185,10 @@ python3 scripts/example-compatibility/check.py --binary scripts/example-compatib
 
 The last command should exit 1. The fixture advertises only `call` and returns
 an empty object for it. Without `EXOGRAPH`, the tests skip the live comparison.
+The `Imports` tests need no binary. They hold every case to its list of files
+and fail when a named file imports a module that the case does not copy. They
+also give each case a wrong folder, a forgotten one and one too many, and
+require `check_fault` before a driver starts.
 If Git or a client is missing, the live test expects a missing prerequisite
 for the handoff and still requires the other three workflows to pass.
 The default suite checks successful driver summaries with simulated replies.
