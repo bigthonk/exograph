@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from importlib.machinery import ModuleSpec
+from importlib.util import find_spec
 from unittest.mock import Mock, patch
 
 import check
@@ -287,13 +287,14 @@ class Imports(unittest.TestCase):
     }
 
     def faults(self, files, *left_out):
-        """Lay out a small checkout and name every file of it but the ones left out."""
+        """Lay out a small checkout and name every file of it but the ones left out. A Path is a link."""
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in files.items():
                 path = Path(tmp, name)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
-            return list(imports.faults(Path(tmp), [name for name in files if name not in left_out]))
+                path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
+            return list(imports.faults(Path(tmp), [name for name, text in files.items()
+                                                   if name not in left_out and isinstance(text, str)]))
 
     def test_every_case_copies_the_modules_its_files_import(self):
         self.assertGreater(len(cases()), len(check.CASES))
@@ -421,6 +422,13 @@ class Imports(unittest.TestCase):
         # A package with __init__.py can define the name, so no file needs to have it.
         self.assertEqual(self.faults({"a.py": "from pkg import NAME\n", "pkg/__init__.py": "NAME = 1\n"}), [])
         self.assertEqual(self.faults({"p/__init__.py": "NAME = 1\n", "p/a.py": "from . import NAME\n"}), [])
+        # The same name from the packages a file is in: the copy needs each of them as a package.
+        files = {"p/__init__.py": "", "p/q/__init__.py": "NAME = 1\n",
+                 "p/q/a.py": "from . import NAME\nfrom .. import q\n"}
+        self.assertEqual(self.faults(files), [])
+        self.assertEqual(self.faults(files, "p/q/__init__.py"), [("p/q/__init__.py", "p/q/a.py line 1 imports ."),
+                                                                 ("p/q/__init__.py", "p/q/a.py line 2 imports ..")])
+        self.assertEqual(self.faults(files, "p/__init__.py"), [("p/__init__.py", "p/q/a.py line 2 imports ..")])
         files = {"a.py": "from pkg import sub\n", "pkg/__init__.py": "", "pkg/sub/mod.py": ""}
         self.assertEqual(self.faults(files), [])
         self.assertEqual(self.faults(files, "pkg/sub/mod.py"), [("pkg/sub", "a.py line 1 imports pkg")])
@@ -440,25 +448,84 @@ class Imports(unittest.TestCase):
         self.assertEqual(self.faults(files), [])
         self.assertEqual([path for path, _ in self.faults(files, "p/json/tool.py")], ["p/json/tool.py"])
 
-    def test_only_a_standard_module_that_this_python_has_sets_a_folder_aside(self):
-        # A standard module for another system is not there, so the folder is the module.
+    def test_a_standard_module_is_one_that_this_python_has(self):
+        self.addCleanup(imports.shipped.cache_clear)
+        for text in ("import json, sys, time, os.path, http.client, xml.etree.ElementTree\n",
+                     "from json import tool, loads\nfrom os import path\nfrom os.path import join\n",
+                     "from concurrent.futures import ThreadPoolExecutor\nimport collections.abc as abc\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.faults({"a.py": text}), [])
+        # A standard module for another system is not there, and a package has only its own modules.
         self.assertIn("winreg", sys.stdlib_module_names)
+        for text, shown in (("import winreg\n", "winreg"),
+                            ("import json.nonexistent_helper\n", "json.nonexistent_helper"),
+                            ("from json.nonexistent_helper import thing\n", "thing from json.nonexistent_helper"),
+                            ("import os.path.join\n", "os.path.join"), ("import sys.path\n", "sys.path"),
+                            ("import os.nonexistent_helper\n", "os.nonexistent_helper")):
+            with self.subTest(text=text):
+                self.assertEqual(self.faults({"a.py": text}),
+                                 [("a.py", f"line 1 imports {shown}, which no folder of the case has")])
+        # So a folder of that name is the module, and one named like a module that is there is not.
         files = {"app/main.py": "import winreg.helper\n", "app/winreg/helper.py": ""}
         self.assertEqual(self.faults(files), [])
         self.assertEqual(self.faults(files, "app/winreg/helper.py"),
                          [("app/winreg/helper.py", "app/main.py line 1 imports winreg.helper")])
-        # What is found under the name has to be the standard module itself.
-        self.assertTrue(imports.standard("json") and imports.standard("sys") and imports.standard("os"))
-        real = imports.find_spec("json")
-        for spec in (None, ModuleSpec("json", None), ModuleSpec("json", real.loader, origin="/elsewhere/json.py")):
-            imports.standard.cache_clear()
-            with self.subTest(spec=spec), patch.object(imports, "find_spec", return_value=spec):
-                self.assertFalse(imports.standard("json"))
+        files = {"app/main.py": "import json.helper\n", "app/json/helper.py": ""}
+        self.assertEqual(self.faults(files),
+                         [("app/main.py", "line 1 imports json.helper, which no folder of the case has")])
+        # Only the standard library is asked, never the path of this process.
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "winreg.py").write_text("")
+            Path(tmp, "nowhere_to_be_found.py").write_text("")
+            Path(tmp, "json").mkdir()
+            Path(tmp, "json/nonexistent_helper.py").write_text("")
+            with patch.object(sys, "path", [tmp, *sys.path]):
+                self.assertEqual(find_spec("winreg").origin, str(Path(tmp, "winreg.py")))
+                imports.shipped.cache_clear()
+                self.assertIsNone(imports.shipped("winreg"))
+                self.assertIsNone(imports.shipped("nowhere_to_be_found"))
+                self.assertIsNone(imports.shipped("json.nonexistent_helper"))
+                self.assertTrue(imports.shipped("json").origin.startswith(tuple(imports.HOMES)))
+            # A folder there under the name of a standard module is not that module.
+            with patch.object(imports, "HOMES", [tmp]):
+                imports.shipped.cache_clear()
+                self.assertIsNone(imports.shipped("json"))
+                self.assertIsNotNone(imports.shipped("sys"))
                 files = {"app/main.py": "import json.helper\n", "app/json/helper.py": ""}
                 self.assertEqual(self.faults(files, "app/json/helper.py"),
                                  [("app/json/helper.py", "app/main.py line 1 imports json.helper")])
-        imports.standard.cache_clear()
-        self.assertFalse(imports.standard("nowhere_to_be_found"))
+                # And a file there counts only under the name of a standard module.
+                self.assertEqual(self.faults({"a.py": "import winreg\n"}), [])
+                self.assertEqual(self.faults({"a.py": "import nowhere_to_be_found\n"}),
+                                 [("a.py", "line 1 imports nowhere_to_be_found, which no folder of the case has")])
+
+    def test_a_path_through_a_link_is_not_followed(self):
+        # resolve() takes the link away, so the folder above is another one than the text says.
+        top = "import os\nimport sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\n"
+        after = "\nfrom colorsys import custom_helper\n"
+        for line in ("sys.path.insert(0, str((HERE / 'link').resolve().parent))",
+                     "sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join("
+                     "os.path.dirname(__file__), 'link'))))",
+                     "sys.path.insert(0, str((HERE / 'link' / 'deeper').resolve().parents[1]))",
+                     "sys.path.insert(0, str(HERE / 'link'))"):
+            with self.subTest(line=line):
+                files = {"app/main.py": top + line + after, "app/link": Path("../lib/sub"),
+                         "lib/sub/deeper/keep.txt": "", "lib/colorsys.py": ""}
+                self.assertEqual(self.faults(files, "lib/sub/deeper/keep.txt", "lib/colorsys.py"),
+                                 [("app/main.py", "line 5 uses sys or sys.path in a way that is not followed")])
+                files["app/link"] = ""
+                self.assertEqual(self.faults(files, "lib/sub/deeper/keep.txt", "lib/colorsys.py", "app/link"), [])
+        # The file itself can lie below a link.
+        files = {"real/main.py": "import sys\nfrom pathlib import Path\n"
+                                 "sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'lib'))\n",
+                 "app/sub": Path("../real"), "lib/keep.txt": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                Path(tmp, name).parent.mkdir(parents=True, exist_ok=True)
+                Path(tmp, name).symlink_to(text) if isinstance(text, Path) else Path(tmp, name).write_text(text)
+            self.assertEqual(list(imports.faults(Path(tmp), ["real/main.py"])), [])
+            self.assertEqual(list(imports.faults(Path(tmp), ["app/sub/main.py"])),
+                             [("app/sub/main.py", "line 3 uses sys or sys.path in a way that is not followed")])
 
     def test_a_folder_is_asked_for_even_where_a_module_has_its_name(self):
         # Python takes the module when both are on the path of the file. Whether the module
@@ -504,7 +571,8 @@ class Imports(unittest.TestCase):
             self.assertEqual(self.faults(files, *left_out), [("a.py", "line 3 imports * from the package pkg")])
         # A package can also look for its modules in more folders.
         files = {"app/main.py": "from pkg import helper\n", "app/pkg/lib/helper.py": "",
-                 "app/pkg/__init__.py": "from pathlib import Path\n__path__.append(str(Path(__file__).parent / 'lib'))\n"}
+                 "app/pkg/__init__.py": "from pathlib import Path\n"
+                                        "__path__.append(str(Path(__file__).parent / 'lib'))\n"}
         for left_out in ((), ("app/pkg/lib/helper.py",)):
             self.assertEqual(self.faults(files, *left_out),
                              [("app/pkg/__init__.py", "line 2 uses __path__, which is not followed")])
@@ -545,6 +613,12 @@ class Imports(unittest.TestCase):
             "sys.path.insert(0, str(HERE / 'lib'))", "sys.path.append(str(HERE / 'lib'))",
             "sys.path[:0] = [str(HERE / 'lib')]", "sys.path[0:0] = (str(HERE / 'lib'), str(HERE))",
             "sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib'))",
+            "sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))",
+            # The same imports once more, and other names for the same modules.
+            "import os, os.path; from pathlib import Path; sys.path.insert(0, str(HERE.absolute() / 'lib'))",
+            "import pathlib; sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[0] / 'lib'))",
+            "from os import path as at; sys.path.insert(0, at.join(at.dirname(__file__), 'lib'))",
+            "import os.path as at; sys.path.insert(0, at.join(at.dirname(__file__), 'lib'))",
             # A keyword is no binding, and neither is a name that is only read.
             "sys.path.insert(0, str(HERE / 'lib')); print(dict(HERE=1, sys=2), HERE)",
         ):
@@ -577,7 +651,24 @@ class Imports(unittest.TestCase):
             "sys.path.insert(0, str(HERE / 'lib'))\nimport os as HERE",
             "sys.path.insert(0, str(HERE / 'lib'))\nfrom os import sep as HERE",
             "sys.path.insert(0, str(HERE / 'lib'))\ntry:\n    pass\nexcept OSError as HERE:\n    pass",
+            # A star can bind any name, and the names a path is written with must be what they seem.
+            "sys.path.insert(0, str(HERE / 'lib'))\nfrom os import *",
+            "sys.path.insert(0, str(Path(__file__).parent / 'lib'))\nfrom os import *",
+            "sys.path.insert(0, str(HERE / 'lib'))\nstr = repr",
+            "sys.path.insert(0, str(HERE / 'lib'))\n__file__ = 'elsewhere'",
+            "sys.path.insert(0, str(HERE / 'lib'))\nfor __file__ in ():\n    pass",
+            "sys.path.insert(0, str(HERE / 'lib'))\nimport os as Path",
+            "sys.path.insert(0, str(HERE / 'lib'))\nfrom pathlib import PurePath as Path",
+            "sys.path.insert(0, str(HERE / 'lib'))\n\n\ndef Path(text):\n    pass",
+            "sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'lib'))\nimport json as os",
+            "sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'lib'))\nos = None",
+            "sys.path.insert(0, os.fspath(HERE / 'lib'))",
+            "import json as tool; sys.path.insert(0, tool.path.join(tool.path.dirname(__file__), 'lib'))",
             # sys or its path under another name.
+            "from os import sys as runtime; runtime.path.insert(0, str(HERE / 'lib'))",
+            "from os import sys; sys.path.insert(0, str(HERE / 'lib'))",
+            "helper.object(sys, 'argv'); sys.path.insert(0, str(HERE / 'lib'))",
+            "import json as patch; patch.object(sys, 'argv'); sys.path.insert(0, str(HERE / 'lib'))",
             "import sys as runtime; runtime.path.insert(0, str(HERE / 'lib'))",
             "from sys import path; path.insert(0, str(HERE / 'lib'))",
             "from sys import *; path.insert(0, str(HERE / 'lib'))",
@@ -590,8 +681,8 @@ class Imports(unittest.TestCase):
             "attribute = 'path'; getattr(sys, attribute).insert(0, str(HERE / 'lib'))",
             "attribute = 'path'; getattr(sys, attribute, '').insert(0, str(HERE / 'lib'))",
             "attribute = 'path'; getattr(sys, attribute, 'argv').insert(0, str(HERE / 'lib'))",
-            "patch.object(sys, 'path', [str(HERE / 'lib')]).start()",
-            "patch.object(sys, name, [str(HERE / 'lib')]).start()",
+            "from unittest.mock import patch; patch.object(sys, 'path', [str(HERE / 'lib')]).start()",
+            "from unittest.mock import patch; patch.object(sys, os.name, [str(HERE / 'lib')]).start()",
             "patch('sys.path', [str(HERE / 'lib')]).start()",
             "patch.dict('sys.modules', helper=None).start()",
             "sys.modules['sys'].path.insert(0, str(HERE / 'lib'))",
@@ -611,6 +702,30 @@ class Imports(unittest.TestCase):
                  "        print(sys.argv, file=sys.stderr)\n    model.eval()\n    model.exec\n"
                  "    sys.exit(len(sys.version) + len(sys.exc_info()))\n")
         self.assertEqual(self.faults({"a.py": usual}), [])
+        for text in ("from unittest import mock\nimport sys\nmock.patch.object(sys, 'argv', [])\n",
+                     "import unittest.mock\nimport sys\nunittest.mock.patch.object(sys, 'argv', [])\n"):
+            self.assertEqual(self.faults({"a.py": text}), [])
+        # The reviewed case: a star brings another value for a name that the path is written with.
+        files = {"app/main.py": "import sys\nfrom pathlib import Path\n\nHERE = Path(__file__).parent\n"
+                                "from settings import *\nsys.path.insert(0, str(HERE))\n"
+                                "from colorsys import custom_helper\n",
+                 "app/settings.py": "from pathlib import Path\n\n__all__ = ['HERE']\n"
+                                    "HERE = Path(__file__).parent / 'lib'\n",
+                 "app/lib/colorsys.py": "custom_helper = 1\n"}
+        self.assertEqual(self.faults(files, "app/lib/colorsys.py"),
+                         [("app/main.py", "line 6 uses sys or sys.path in a way that is not followed")])
+        # A module of the checkout under the name of one that paths are written with is not that one.
+        text = "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
+        for own, shown in (("app/pathlib.py", "pathlib"), ("app/pathlib/__init__.py", "pathlib")):
+            with self.subTest(own=own):
+                self.assertEqual(self.faults({"app/main.py": text, own: ""}),
+                                 [("app/main.py", f"line 2 imports {shown} from the checkout, not the standard one")])
+        self.assertEqual(self.faults({"app/main.py": text, "app/pathlib/keep.txt": "", "app/json.py": ""}), [])
+        text = "import sys\nfrom unittest.mock import patch\npatch.object(sys, 'argv', [])\nimport os.path\n"
+        self.assertEqual(self.faults({"a.py": text, "unittest/__init__.py": "", "unittest/mock.py": "", "os.py": ""}), [
+            ("a.py", "line 2 imports unittest.mock from the checkout, not the standard one")])
+        self.assertEqual(self.faults({"a.py": "import os\n", "os.py": ""}),
+                         [("a.py", "line 1 imports os from the checkout, not the standard one")])
         self.assertLess({"argv", "executable", "exit", "stdin", "stdout", "stderr"}, imports.PLAIN)
         self.assertFalse(imports.PLAIN & {"path", "modules", "meta_path", "path_hooks", "__dict__"})
 

@@ -100,13 +100,17 @@ The reader follows three ways to add a folder: `sys.path.insert`,
 `sys.path.append` and `sys.path[:0] = [...]`, each with a folder written from
 `__file__`. What it meets and cannot follow gives `check_fault` too:
 
-- an import that is found in none of these folders and is not in the standard
-  library, such as an optional package
+- an import that is found in none of these folders and that the standard
+  library of the running Python does not have, such as an optional package
 - `from package import *`, and a relative import in a folder without `__init__.py`
 - any other use of `sys.path`, and any use of `sys` beyond its everyday
   attributes, such as `sys.modules` or `sys` under another name
+- a folder for `sys.path` in a file that also has a `from ... import *` or that
+  binds `str`, `Path`, `os` or `__file__` another way, a folder reached through
+  a symbolic link, and a module of the checkout named `os`, `pathlib` or
+  `unittest`
 - `importlib`, `runpy`, `pkgutil`, `site`, `zipimport`, `imp`, `builtins`,
-  `__import__`, `__path__`, `exec` and `eval`
+  `__import__`, `__builtins__`, `__path__`, `exec` and `eval`
 
 This second list is a help and cannot be complete. Code can reach the import
 system in ways that no reader of statements sees. The reader also does not see

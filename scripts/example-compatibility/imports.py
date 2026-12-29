@@ -17,8 +17,9 @@ named `.py`.
 import ast
 from collections import Counter
 from functools import cache
-from importlib.util import find_spec
-from pathlib import Path, PurePosixPath
+from importlib.machinery import BuiltinImporter, FrozenImporter, PathFinder
+import os
+from pathlib import PurePosixPath
 import sys
 import sysconfig
 
@@ -33,23 +34,97 @@ PLAIN = {
     "executable", "exit", "flags", "getdefaultencoding", "getfilesystemencoding", "hexversion",
     "implementation", "maxsize", "platform", "stderr", "stdin", "stdout", "version", "version_info",
 }
+# Names that a path is written with as Python gives them. A file that binds one is not followed.
+GIVEN = ("__file__", "str")
+# The standard modules that a followed path or patch is written with. The reader takes
+# them for what they are, so a module of the checkout under such a name is a fault.
+WRITTEN = {"os", "pathlib", "unittest"}
+# Where this Python keeps its standard library. Nothing else is searched for a standard module.
+HOMES = sorted({home for home in (
+    sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib"), sysconfig.get_config_var("DESTSHARED"),
+    os.path.join(sys.base_prefix, sys.platlibdir, "python%d%d.zip" % sys.version_info[:2]),
+) if home})
 
 
 class Unfollowed(Exception):
     pass
 
 
-def place(node, name, assigned, seen=()):
-    """The folder or file in the repository that a path expression names."""
-    if isinstance(node, ast.Name):
-        if node.id == "__file__":
-            return PurePosixPath(name)
-        if node.id in assigned and node.id not in seen:
-            return place(assigned[node.id], name, assigned, (*seen, node.id))
-        raise Unfollowed
+def bindings(tree):
+    """Yield (name, source, line) for every binding of a name, wherever it stands in a file.
 
-    def follow(inner):
-        return place(inner, name, assigned, seen)
+    The source is the dotted name that an import binds, and None for any other binding.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load):
+                yield node.id, None, node.lineno
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                first = alias.name.partition(".")[0]
+                yield alias.asname or first, alias.name if alias.asname else first, node.lineno
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                source = None if node.level else f"{node.module}.{alias.name}"
+                yield alias.asname or alias.name, source, node.lineno
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
+                               ast.MatchAs, ast.MatchStar)):
+            yield node.name, None, node.lineno
+        elif isinstance(node, ast.arg):
+            yield node.arg, None, node.lineno
+        elif isinstance(node, ast.MatchMapping):
+            yield node.rest, None, node.lineno
+
+
+def dotted(node, known):
+    """The dotted name of what a name or an attribute of it is, by the imports of the file."""
+    if isinstance(node, ast.Attribute):
+        owner = dotted(node.value, known)
+        return owner and f"{owner}.{node.attr}"
+    return known.get(node.id) if isinstance(node, ast.Name) else None
+
+
+def is_sys(node):
+    return isinstance(node, ast.Name) and node.id == "sys"
+
+
+def added(repo, name, tree):
+    """Yield the folders a file puts on sys.path, then the line of each use that is not followed.
+
+    Followed: `sys.path.insert(i, X)`, `sys.path.append(X)` and `sys.path[:0] = [X, ...]`.
+    These only add folders. X is written from `__file__` with `str`, `Path`,
+    `os.path.abspath`, `realpath`, `dirname` and `join`, `.resolve()`, `.absolute()`,
+    `.parent`, `.parents[n]`, `/` and constant parts, and with names that the file binds
+    once, at the top. `Path` and `os` have to be what the file imports under these names
+    and nothing else, `str` and `__file__` must not be bound at all, and a file with
+    `from ... import *` can bind any name, so no X in it is followed. A path through a
+    symbolic link is not followed either. Every other use of `sys.path` is not followed.
+
+    The name `sys` is followed as `sys.<attribute>` for the attributes in PLAIN, and in
+    `patch.object(sys, "<one of them>", ...)` of unittest.mock. Any other appearance is
+    not: another binding than `import sys`, the module under another name, `sys` as a
+    value, an attribute named `sys` such as `os.sys`, and a string such as "sys.path",
+    which names a patch.
+    """
+    sources, count, lines = {}, Counter(), []
+    for bind, source, line in bindings(tree):
+        if bind:
+            sources.setdefault(bind, set()).add(source)
+            count[bind] += 1
+            if (bind == "sys" or "sys" in (source or "").split(".")) and (bind, source) != ("sys", "sys"):
+                lines.append(line)
+    known, assigned = {}, {}
+    if "*" not in sources:
+        known = {bind: min(found) for bind, found in sources.items() if len(found) == 1}
+        known.update((given, given) for given in GIVEN if given not in sources)
+        assigned = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+                    for target in node.targets if isinstance(target, ast.Name) and count[target.id] == 1}
+
+    def real(path):
+        # resolve() and realpath() leave a path as it is written only where no part is a link.
+        if any((repo / PurePosixPath(*path.parts[:end])).is_symlink() for end in range(1, len(path.parts) + 1)):
+            raise Unfollowed
+        return path
 
     def up(path, levels=1):
         for _ in range(levels):
@@ -66,72 +141,44 @@ def place(node, name, assigned, seen=()):
             # Only a plain relative path means the same to os.path and to pathlib.
             if below.is_absolute() or below == ROOT or ".." in below.parts or below.as_posix() != part.value:
                 raise Unfollowed
-            path = path / below
+            path = real(path / below)
         return path
 
-    if isinstance(node, ast.Attribute) and node.attr == "parent":
-        return up(follow(node.value))
-    if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute)
-            and node.value.attr == "parents" and isinstance(node.slice, ast.Constant)
-            and type(node.slice.value) is int and node.slice.value >= 0):
-        return up(follow(node.value.value), node.slice.value + 1)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return down(follow(node.left), [node.right])
-    if isinstance(node, ast.Call) and not node.keywords and node.args:
-        call = ast.unparse(node.func)
-        first, rest = node.args[0], node.args[1:]
-        if call in ("str", "Path", "pathlib.Path", "os.fspath", "os.path.abspath",
-                    "os.path.realpath") and not rest:
-            return follow(first)
-        if call == "os.path.dirname" and not rest:
-            return up(follow(first))
-        if call == "os.path.join":
-            return down(follow(first), rest)
-    if (isinstance(node, ast.Call) and not node.keywords and not node.args
-            and isinstance(node.func, ast.Attribute) and node.func.attr in ("resolve", "absolute")):
-        return follow(node.func.value)
-    raise Unfollowed
+    def place(node, seen=()):
+        """The folder or file in the repository that a path expression names."""
+        if isinstance(node, ast.Name) and node.id in assigned and node.id not in seen:
+            return place(assigned[node.id], (*seen, node.id))
+        if dotted(node, known) == "__file__":
+            return real(PurePosixPath(name))
 
+        def follow(inner):
+            return place(inner, seen)
 
-def is_sys(node):
-    return isinstance(node, ast.Name) and node.id == "sys"
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            return up(follow(node.value))
+        if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "parents" and isinstance(node.slice, ast.Constant)
+                and type(node.slice.value) is int and node.slice.value >= 0):
+            return up(follow(node.value.value), node.slice.value + 1)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return down(follow(node.left), [node.right])
+        if isinstance(node, ast.Call) and not node.keywords and node.args:
+            call = dotted(node.func, known)
+            first, rest = node.args[0], node.args[1:]
+            if call in ("str", "pathlib.Path", "os.path.abspath", "os.path.realpath") and not rest:
+                return follow(first)
+            if call == "os.path.dirname" and not rest:
+                return up(follow(first))
+            if call == "os.path.join":
+                return down(follow(first), rest)
+        if (isinstance(node, ast.Call) and not node.keywords and not node.args
+                and isinstance(node.func, ast.Attribute) and node.func.attr in ("resolve", "absolute")):
+            return follow(node.func.value)
+        raise Unfollowed
 
-
-def added(tree, name):
-    """Yield the folders a file puts on sys.path, then the line of each use that is not followed.
-
-    Followed: `sys.path.insert(i, X)`, `sys.path.append(X)` and `sys.path[:0] = [X, ...]`,
-    where X is written from `__file__`, constant parts and names that the file binds
-    once, at the top. These only add folders. Every other use of `sys.path` is not
-    followed. The name `sys` is followed as `sys.<attribute>` for the attributes in
-    PLAIN, and in `patch.object(sys, "<one of them>", ...)`. Any other appearance is
-    not: another binding than `import sys`, `sys` as a value, an attribute named
-    `sys` such as `os.sys`, and a string such as "sys.path", which names a patch.
-    """
-    bound = Counter()  # every binding of a name in the file
-    lines = []
     fine, paths, entries = set(), {}, {}
     for node in ast.walk(tree):
-        binds = []
-        if isinstance(node, ast.Name):
-            binds = [] if isinstance(node.ctx, ast.Load) else [node.id]
-        elif isinstance(node, ast.Import):
-            binds = [alias.asname or alias.name.partition(".")[0] for alias in node.names]
-            if any((alias.name == "sys") != (bind == "sys") for alias, bind in zip(node.names, binds)):
-                lines.append(node.lineno)
-            binds = [bind for bind in binds if bind != "sys"]
-        elif isinstance(node, ast.ImportFrom):
-            binds = [alias.asname or alias.name for alias in node.names]
-            if node.module == "sys" and not node.level:
-                lines.append(node.lineno)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
-                               ast.MatchAs, ast.MatchStar)):
-            binds = [node.name]
-        elif isinstance(node, ast.arg):
-            binds = [node.arg]
-        elif isinstance(node, ast.MatchMapping):
-            binds = [node.rest]
-        elif isinstance(node, ast.Attribute):
+        if isinstance(node, ast.Attribute):
             if not is_sys(node.value):
                 if node.attr == "sys":
                     lines.append(node.lineno)
@@ -140,7 +187,7 @@ def added(tree, name):
             elif node.attr == "path":
                 paths[id(node.value)] = id(node)
         elif isinstance(node, ast.Call):
-            if (isinstance(node.func, ast.Attribute) and node.func.attr == "object" and len(node.args) > 1
+            if (dotted(node.func, known) == "unittest.mock.patch.object" and len(node.args) > 1
                     and isinstance(node.args[1], ast.Constant) and node.args[1].value in PLAIN):
                 fine.add(id(node.args[0]))
             if isinstance(node.func, ast.Attribute) and not node.keywords:
@@ -159,36 +206,39 @@ def added(tree, name):
             if isinstance(node.value, str) and node.value.startswith("sys."):
                 if node.value[4:] not in PLAIN and node.value[4:].replace(".", "").isidentifier():
                     lines.append(node.lineno)
-        bound.update(bind for bind in binds if bind)
-        if "sys" in binds:
-            lines.append(node.lineno)
-    assigned = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
-                for target in node.targets if isinstance(target, ast.Name) and bound[target.id] == 1}
     for node in ast.walk(tree):
         if is_sys(node) and isinstance(node.ctx, ast.Load) and id(node) not in fine:
             try:
                 if paths.get(id(node)) not in entries:
                     raise Unfollowed
                 for entry in entries[paths[id(node)]]:
-                    yield place(entry, name, assigned)
+                    yield place(entry)
             except Unfollowed:
                 lines.append(node.lineno)
     yield from sorted(set(lines))
 
 
 @cache
-def standard(module):
-    """Whether this Python has the standard module of that name. Some are for other systems."""
-    try:
-        spec = find_spec(module) if module in sys.stdlib_module_names else None
-    except (ImportError, ValueError):
-        return False
-    # A folder without __init__.py that is found under this name has no origin, and a
-    # file of this name outside the standard library is not the standard module either.
-    if spec is None or not spec.origin:
-        return False
-    homes = {Path(home) for home in map(sysconfig.get_path, ("stdlib", "platstdlib")) if home}
-    return spec.origin in ("built-in", "frozen") or bool(homes & set(Path(spec.origin).parents))
+def shipped(module):
+    """How this Python would find a standard module of that dotted name, or None.
+
+    Nothing is imported for it, and only the standard library is searched: not the
+    path of this process, which can hold a folder or a file of the same name. Some
+    standard modules are for other systems, and a package has only the modules it has.
+    """
+    parent, _, last = module.rpartition(".")
+    if module == "os.path":
+        return shipped(os.path.__name__)  # the one standard module that is no file of its package
+    if parent:
+        above = shipped(parent)
+        if above is None or above.submodule_search_locations is None:
+            return None
+        return PathFinder.find_spec(module, list(above.submodule_search_locations))
+    if module not in sys.stdlib_module_names:
+        return None
+    spec = PathFinder.find_spec(module, HOMES) or BuiltinImporter.find_spec(module) or FrozenImporter.find_spec(module)
+    # A folder without __init__.py that is found under the name is not that module.
+    return spec if spec and (spec.has_location or spec.origin in ("built-in", "frozen")) else None
 
 
 def lookup(repo, folders, parts, name, top=False):
@@ -217,7 +267,7 @@ def lookup(repo, folders, parts, name, top=False):
     # A module comes before every package without __init__.py, wherever on the path the two
     # are, and a standard module that this Python has is on every path that only grows.
     # Whether another module is on the path of the importing file is not known.
-    if loose and not (top and standard(head)):
+    if loose and not (top and shipped(head)):
         more, there = inside(repo, loose, rest, name, False)
         if there:
             needed += more
@@ -266,7 +316,7 @@ def each(repo, names):
                 yield name, "this Python cannot parse it"
     folders = {PurePosixPath(name).parent for name in trees}
     for name, tree in trees.items():
-        for entry in added(tree, name):
+        for entry in added(repo, name, tree):
             if isinstance(entry, int):
                 yield name, f"line {entry} uses sys or sys.path in a way that is not followed"
             else:
@@ -295,9 +345,14 @@ def each(repo, names):
                 try:
                     if not level:
                         needed, found = lookup(repo, folders, parts, member, True)
-                        found = found or parts[0] in sys.stdlib_module_names
+                        if found and parts[0] in WRITTEN:
+                            yield name, f"line {node.lineno} imports {shown} from the checkout, not the standard one"
+                        # Whether a module with code defines the name is not looked at.
+                        found = found or shipped(module) is not None
                     elif all((repo / folder / "__init__.py").is_file() for folder in here[:level]):
                         needed, found = inside(repo, here[level - 1:level], parts, member, True)
+                        # In the copy too, the file has to be in the packages that the dots count.
+                        needed += [folder / "__init__.py" for folder in here[:level]]
                     else:
                         # The parts of a package without __init__.py can lie in several folders.
                         yield name, f"line {node.lineno} imports {shown} from a folder without __init__.py"
