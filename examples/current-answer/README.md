@@ -78,7 +78,9 @@ reference no longer fits.
 
 The last two go for any line shown, also one that is there because the budget had room, or on a
 page of `--expand`. So the two sides of an old dispute come together or not at all, and so do a
-planned change and its withdrawal.
+planned change and its withdrawal. A line withdrew a planned change if somebody stated or endorsed
+it and it began before the first day of that change. A later correction that still points at the
+change did not, and can be left out without it.
 
 **What can be left out**: other earlier lines, and leads. `contradictions` counts the objections
 among them, which are over. The state never changes, as it is settled before anything is left out.
@@ -98,7 +100,9 @@ What it does not do:
   ask without it.
 - The client reads 200 lines at most for an answer. A longer history is `unknown` with any budget.
 - No line is shortened, so many open disputes, unconfirmed lines or very long lines need a larger
-  budget. So does a change that is still to come and was corrected often: each version of it is
+  budget. A line names every line that replaced it, so one that 100 corrections point at takes some
+  3,100 bytes: the page of `--expand` with it can need more than the answer did, and says how much.
+  So does a change that is still to come and was corrected often: each version of it is
   `upcoming`. If several notes have one name, the lines above are shown for each: `--project` with
   a path, and `--vault`, make it one.
 - The budget is in bytes of UTF-8, at least 256, and not in tokens.

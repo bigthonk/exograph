@@ -8,6 +8,7 @@ bounded_replay.py asks a real server.
 
 import collections
 import copy
+import datetime
 import io
 import json
 import os
@@ -79,6 +80,19 @@ def pages(full, omitted, limit):
     return found
 
 
+def groups(full, omitted):
+    """The earlier lines behind a reference that only come together: each page in the fewest bytes it takes."""
+    found = []
+    while omitted:
+        try:
+            page = ba.expanded(full, omitted["expand"], ba.LEAST)
+        except ba.Refused as why:
+            page = ba.expanded(full, omitted["expand"], why.body["needs_bytes"])
+        found.append([x["id"] for x in page["previous"]])
+        omitted = page.get("omitted", {}).get("previous")
+    return found
+
+
 class Undated(Model):
     """The server, with replacements that say neither when they start nor when they were written:
     those in `bare`. They end nothing."""
@@ -141,8 +155,7 @@ def partners(truth, line):
     if not settled(truth, line):
         out += truth.replacements(line)
     if line.dated or line.category == "supersedes" and line not in truth.bare:   # else it has no first day
-        before = [x for x in truth.replacements(line) if truth.confirmed(x) and x.start < line.start]
-        out += truth.replacements(line) if before else []
+        out += [x for x in truth.replacements(line) if truth.confirmed(x) and x.start < line.start]   # these withdrew it
     return {x.key for x in out}
 
 
@@ -313,6 +326,59 @@ class Budget(unittest.TestCase):
         for limit in range(least(full), ba.size(full), 40):
             seen.add(len({plan.key, off.key} & {x["id"] for x in self.check(full, limit)["previous"]}))
         self.assertEqual(seen, {0, 2})
+
+    def test_corrections_from_after_its_first_day_did_not_withdraw_a_plan(self):
+        """A plan for 1 March, withdrawn on 15 February, and 100 corrections since that each still point at it."""
+        first = Line("fact", "apple 0", "stated", "human", "2026-01-01", None, [])
+        plan = Line("supersedes", "apple 1", "stated", "human", "2026-03-01", None, [first])
+        off = Line("supersedes", "apple 2", "stated", "human", "2026-02-15", None, [plan, first])
+        lines = [first, plan, off]
+        for n in range(100):
+            day = (datetime.date(2026, 3, 2) + datetime.timedelta(n)).isoformat()
+            lines.append(Line("supersedes", "apple %d" % (n + 3), "stated", "human", day, None, [lines[-1], plan]))
+        full = ask_model(lines)
+        earlier = {x["id"]: x for x in full["previous"]}
+        self.assertEqual((full["state"], [x["id"] for x in full["current"]], len(earlier)), ("current", [lines[-1].key], 102))
+        self.assertEqual(earlier[plan.key]["ended"], {"how": "withdrawn", "on": "2026-02-15"})
+        self.assertEqual(len(earlier[plan.key]["replaced_by"]), 101)   # its withdrawal, and every correction
+        self.assertEqual(self.check(full, least(full))["previous"], [])
+        short = self.check(full, 4000)
+        self.assertEqual(short["current"], full["current"])
+        self.assertEqual(len(short["previous"]), 4)   # the latest corrections, as there is room
+        reference, places, larger = short["omitted"]["previous"], [short["previous"]], []
+        while reference:   # as a caller with 4,000 bytes meets it
+            try:
+                page = ba.expanded(full, reference["expand"], 4000)
+            except ba.Refused as why:
+                page = ba.expanded(full, reference["expand"], why.body["needs_bytes"])
+                larger.append(sorted(x["id"] for x in page["previous"]))
+            places.append(page["previous"])
+            reference = page.get("omitted", {}).get("previous")
+        self.assertCountEqual([ba.dumps(x) for place in places for x in place], map(ba.dumps, full["previous"]))
+        pair = sorted([plan.key, off.key])
+        self.assertEqual([place for place in places if set(pair) & {x["id"] for x in place}], [[earlier[off.key], earlier[plan.key]]])
+        # No line is shortened, and the plan names every line that points at it: its page is the one that needs more.
+        self.assertEqual(larger, [pair])
+
+    def test_a_plan_comes_with_all_that_withdrew_it_and_with_nothing_else_that_points_at_it(self):
+        """Not with an inference from before its first day, nor with a correction from that day or later."""
+        first = Line("fact", "apple 0", "stated", "human", "2026-01-01", None, [])
+        plan = Line("supersedes", "apple 1", "stated", "human", "2026-03-01", None, [first])
+        off = Line("supersedes", "apple 2", "stated", "human", "2026-02-15", None, [plan, first])
+        again = Line("supersedes", "apple 3", "stated", "human", "2026-02-20", None, [plan, off])
+        guess = Line("supersedes", "apple 4", "inferred", "ai", "2026-02-25", None, [plan, again])
+        day = Line("supersedes", "apple 5", "stated", "human", "2026-03-01", None, [plan, guess])
+        later = Line("supersedes", "apple 6", "stated", "human", "2026-03-02", None, [plan, day])
+        names = {x.key: name for name, x in dict(first=first, plan=plan, off=off, again=again, guess=guess, day=day, later=later).items()}
+        full = ask_model([first, plan, off, again, guess, day, later])
+        told = {names[x["id"]]: x for x in full["current"] + full["previous"]}
+        self.assertEqual((full["state"], [names[x["id"]] for x in full["current"]], len(told)), ("current", ["later"], 7))
+        self.assertEqual(told["plan"]["ended"], {"how": "withdrawn", "on": "2026-02-15"})
+        self.assertEqual([names[x] for x in told["plan"]["replaced_by"]], ["off", "again", "guess", "day", "later"])
+        short = self.check(full, least(full))
+        self.assertEqual(short["previous"], [])
+        self.assertEqual([[names[x] for x in group] for group in groups(full, short["omitted"]["previous"])],
+                         [["day"], ["off", "again", "plan"], ["guess"], ["first"]])
 
     def test_what_the_smallest_budget_still_shows(self):
         for name, want in LAST.items():

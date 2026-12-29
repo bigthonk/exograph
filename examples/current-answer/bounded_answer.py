@@ -62,8 +62,13 @@ class Ties:
                       if x["from"] and x.get("ended", {}).get("how") != "withdrawn"}
         self.to = {}
         for x in [x for name in LISTS for x in answer[name]]:
-            over = x["id"] in self.previous and x["ended"]["how"] != "withdrawn" and not self.unsettled(x)
-            for at in x["contradicts"] + ([] if over else x["replaced_by"]):
+            others = x["replaced_by"]
+            if x["id"] in self.previous and x["ended"]["how"] == "withdrawn":
+                # Those that began before its first day. A correction from that day or later withdrew nothing.
+                others = [y["id"] for y in self.after(x) if confirmed(y) and y["from"] < x["from"]]
+            elif x["id"] in self.previous and not self.unsettled(x):
+                others = []
+            for at in x["contradicts"] + others:
                 self.to.setdefault(x["id"], set()).add(at)
                 self.to.setdefault(at, set()).add(x["id"])
 
