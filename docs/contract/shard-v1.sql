@@ -1,6 +1,9 @@
 -- Exograph contract, version 1: the shard, one SQLite file per repository
 -- (index/shards/<repository id>-v1.sqlite).
 --
+-- Reference for the original Rust package only. The portable release uses
+-- index/rattle-v1/ (docs/decisions/2026-12-29-portable-index-reference.md).
+--
 -- Normative. This file is part of the contract described in docs/CONTRACT.md
 -- (section 2.1) and is frozen with it: changing it needs a decision note in
 -- docs/decisions/. The binary and the tests execute this file as it is.

@@ -5,9 +5,14 @@ source-available code. Before a dependency is added, its licence is verified fro
 repository and recorded in this file. `cargo deny check` enforces the allowlist in
 `deny.toml` on every CI run.
 
-## Current dependencies
+The [release workspace](../rattle/rust/Cargo.toml) uses
+[signal-hook](../rattle/rust/platform/Cargo.toml) for platform signals and
+embeds the web UI in release archives. See the [cutover inventory](portable-cutover.md)
+for the release graph and the checks that still build the original.
 
-Added on 2026-11-30, in the unattended foundation run. `Cargo.lock` resolved 216 packages
+## Dependency history
+
+The original root package added these on 2026-11-30. `Cargo.lock` resolved 216 packages
 besides `exograph` itself then; on 2026-12-06 it resolves 232, for all target platforms.
 
 **How these licences were checked, stated plainly.** The "Licence" column is the `license`

@@ -288,13 +288,12 @@ and run `exograph credential revoke --root shared <id>`. See the
 people, a team and an agent, to show what the access rules do.
 [examples/team](../examples/team/README.md) is a script that adds a person and a team to
 one person's memory, lets one of them leave, and checks what each identity sees; it also
-says what to add to a memory that `init` made. To build the original Rust
-implementation from a checkout instead of installing, you need Rust 1.100 or later,
-a C compiler (the build compiles SQLite and the tree-sitter grammars) and `git`:
+says what to add to a memory that `init` made. To build the portable CLI from
+a checkout, use the pinned Rust toolchain and Git.
 
 ```sh
-cargo build --release          # the binary is target/release/exograph
-export PATH="$PWD/target/release:$PATH"   # so the steps below can say `exograph`
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+export PATH="$PWD/rattle/rust/target/release:$PATH"
 ```
 
 `demo/` and `eval/` also need Python 3.9 or later, and the optional check of the

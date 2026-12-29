@@ -67,13 +67,13 @@ You need `git`, Python 3.9 or later and Exograph: installed and on your `PATH`, 
 here with Rust 1.100 or later. From the repository root:
 
 ```sh
-cargo build --release  # skip this if exograph is installed
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph  # skip this if exograph is installed
 demo/setup --fresh     # seeds demo/.root, its plain-folder twin and demo/as-*/.mcp.json
 demo/tour              # the beats in two columns; add --pace 3 to read along
 ```
 
 `demo/setup` takes the binary from `--binary`, `$EXOGRAPH_BINARY`,
-`target/release/exograph` or PATH, in that order. Without `--fresh` it will not overwrite
+`rattle/rust/target/release/exograph` or PATH, in that order. Without `--fresh` it will not overwrite
 an existing root. With `--fresh` it refuses, and deletes nothing, while a server is
 running on `demo/.root`: stop `demo/viz/run` (Ctrl-C) and quit any Claude Code session in
 `demo/as-*` first.
@@ -148,7 +148,7 @@ demo/viz/run --root demo/.root-full/exo-root-v2 --open
 exograph call --root demo/.root-full/exo-root-v2 --as person:amara status '{}'
 ```
 
-If you built it here instead of installing it, use `target/release/exograph`.
+If you built it here instead of installing it, use `rattle/rust/target/release/exograph`.
 
 As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 `demo/as-*` point at `demo/.root`, not at this root.
@@ -165,7 +165,7 @@ As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 - The GIF is rendered from [`tour.tape`](tour.tape) by `demo/media/render` (needs vhs),
   which refuses to render if a check fails.
 
-### Timings
+### Timings of the original Rust implementation
 
 Measured on an Apple M4 Max, binary already built, on 2026-12-06. Other work was running
 on the machine during some runs, and cloning over https varies most.

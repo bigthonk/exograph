@@ -37,25 +37,25 @@ With an empty cache, **stay online for setup**. Rustup installs the
 [pinned toolchain](../../rust-toolchain.toml) and Cargo downloads dependencies.
 
 ```sh
-cargo fetch --locked
+cargo fetch --locked --manifest-path rattle/rust/Cargo.toml
 ```
 
-Now you can work offline. Use the repository root build for this demo.
+Now you can work offline. Use the portable release workspace for this demo.
 The published 0.1.0 binary predates the command. If you configured a
 different Cargo target or output directory, use the executable path from
 Cargo's `Running` line for `--binary` below.
 
 ```sh
-cargo run --locked --offline -- demo
-cargo test --locked --offline --test demo
-python3 docs/contributing/client.py --binary "${CARGO_TARGET_DIR:-target}/debug/exograph"
+cargo run --locked --offline --manifest-path rattle/rust/Cargo.toml -p exograph -- demo
+cargo test --locked --offline --manifest-path rattle/rust/Cargo.toml -p exograph --test demo
+python3 docs/contributing/client.py --binary "${CARGO_TARGET_DIR:-rattle/rust/target}/debug/exograph"
 ```
 
 - The [launch sample](../../demo/memory/replay-v1.json) should show **Friday**
   as Alice's current decision, Thursday as history and Scout's explanation
   as unconfirmed. Add `--without-correction` after `demo` and Thursday stays current.
-- The [demo tests](../../tests/demo.rs) check both answers, a fresh session
-  with the same client and cleanup. Expect three passing tests.
+- The [demo tests](../../rattle/rust/crates/exograph/tests/demo.rs) check both answers,
+  a fresh session with the same client and cleanup. Expect four passing tests.
 - The Python client should print the same rota lines as before. This time it
   indexes a temporary [fixture copy](../../examples/current-answer/fixture)
   with `sync --no-fetch`, then [speaks MCP over stdio](../../examples/current-answer/tool_client.py)
@@ -70,9 +70,9 @@ You can skip it for this exercise.
 
 ## Choose checks for your change
 
-The [root checks](../../CONTRIBUTING.md#the-gates-every-change-passes) apply
-to every PR. Root Cargo and public CI don't test the separate rewrites.
-Use the relevant checks below as well.
+Run the [checks for both Cargo workspaces](../../CONTRIBUTING.md#the-gates-every-change-passes).
+Full CI checks the frozen root package and the portable release separately.
+Use the relevant focused checks below as well.
 
 | Changed area | Where to run | Focused check |
 | --- | --- | --- |

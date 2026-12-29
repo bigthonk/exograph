@@ -168,7 +168,9 @@ agents write more of it. [Why Rust and Rattle](https://exograph.ai/engineering/)
 explains what a proof can catch and how a useless function can still pass one.
 
 The [portable Rust workspace](rattle/rust/) builds Exograph 0.2.0 for macOS and
-Linux with Cargo. The original 0.1.0 code in `src/` stays frozen for comparison.
+Linux with Cargo. It builds a [file index](docs/ARCHITECTURE.md) under
+`index/rattle-v1/`. The original 0.1.0 code in `src/` and its bundled SQLite
+store stay frozen for comparison.
 
 I keep a [native Rattle implementation](rattle/rt/) to ask precise questions about
 the code. For example, can a listing return a note from a vault outside the

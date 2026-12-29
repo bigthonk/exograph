@@ -1,6 +1,6 @@
 use std::time::Instant;
 fn main() {
-    let src = std::fs::read_to_string("/Users/dancarroll/Documents/github/exograph/src/text/search.rs").unwrap();
+    let src = include_str!("../../../../../exo_search/src/hits.rs");
     let text = src.repeat(30);
     println!("text {} KiB, {} lines", text.len() / 1024, text.lines().count());
     for p in ["price", r"fn\s+\w+\(", r"(?i)regex", "zzzzqq", r"\bself\b", r"^\s+let", "[a-z]+_[a-z]+_[a-z]+", r"\w+@\w+", ".*x.*y.*z"] {

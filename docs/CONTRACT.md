@@ -8,6 +8,12 @@ shape are in the design research written before the build
 repeated here. Section 6 lists the choices
 version 1 makes that the architecture left open, and section 7.8 those of version 2.
 
+**Storage reference.** The SQLite files in sections 1 and 2 and both SQL
+schemas below describe the frozen original. For the portable release, see
+the [file index](ARCHITECTURE.md#portable-release) and the
+[cutover note](decisions/2026-12-29-portable-index-reference.md).
+The tool and vault contracts still apply.
+
 | Part | Holds |
 |---|---|
 | This file | The rules, the layout of a root, an index of the tables and tools, the response shapes, the vault format and authorship |

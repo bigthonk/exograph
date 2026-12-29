@@ -16,7 +16,7 @@ all this one page.
 ## Run it
 
 ```
-cargo build --release
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 demo/setup --fresh          # seeds demo/.root and writes demo/as-*/.mcp.json through the tap
 demo/viz/run --open         # http://127.0.0.1:7787/ as person:amara
 ```

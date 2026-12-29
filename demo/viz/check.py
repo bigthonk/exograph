@@ -14,6 +14,7 @@ any failure.
 """
 import argparse
 import copy
+import fcntl
 import http.client
 import json
 import math
@@ -750,13 +751,28 @@ def big_union(n_notes):
     return {"notes": notes, "lines": lines, "edges": edges, "code": {}, "repos": [], "vaults": [v]}
 
 
+def setup_checks(tmp, binary):
+    """Exercise --fresh only on a disposable demo, with each server's lease."""
+    setup = shutil.copy(os.path.join(REPO, "demo", "setup"), tmp)
+    root = os.path.join(tmp, ".root")
+    for lease in ("index/lease.lock", "index/rattle-v1/sync.lock"):
+        path = os.path.join(root, lease)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            run = subprocess.run([sys.executable, setup, "--binary", binary, "--fresh"],
+                                 capture_output=True, text=True)
+            check("setup: --fresh respects " + lease,
+                  run.returncode == 2 and lease in run.stderr and os.path.isfile(path), run.stderr)
+
+
 # ------------------------------------------------------------------------- main
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.join(REPO, "demo", ".root"))
     ap.add_argument("--exograph", "--binary", dest="exograph", default=os.environ.get("EXOGRAPH_BINARY") or
-                    os.path.join(REPO, "target", "release", "exograph"))
+                    os.path.join(REPO, "rattle", "rust", "target", "release", "exograph"))
     ap.add_argument("--chrome")
     ap.add_argument("--no-chrome", action="store_true")
     ap.add_argument("--require-chrome", action="store_true", help="fail, rather than skip, when no Chrome is found (CI)")
@@ -791,6 +807,7 @@ def main():
     except ValueError as e:
         check("roster: unsupported TOML raises with its line number", "line 2" in str(e), str(e))
 
+    setup_checks(tmp, X)
     tap_checks(root, X, beats, tmp)
     viz = Viz(root, X, tmp)
     try:

@@ -27,7 +27,11 @@ you have already made, `git rebase --signoff main` and force-push your branch.
 CI checks both Cargo workspaces on every pull request and push to `main`
 (`.github/workflows/ci.yml`). Run both sets of commands from the repository root.
 
-**Root workspace**
+**Root workspace (frozen comparison)**
+
+The root package bundles SQLite. [Release CI](.github/workflows/release.yml)
+builds the portable workspace below. See the [cutover inventory](docs/portable-cutover.md)
+before removing a reference test or dependency.
 
 ```sh
 cargo fmt --all --check
@@ -36,7 +40,7 @@ cargo build --workspace --all-targets --locked
 cargo test --workspace --locked --no-fail-fast
 ```
 
-**Rattle rewrite**
+**Portable release (`rattle/rust/`)**
 
 The rewrite has its own workspace and lockfile. CI uses Ubuntu 24.04's Git 2.43
 because the HTTPS fixtures check how the rewrite classifies Git's error messages.
@@ -80,8 +84,8 @@ nothing is a warning.
 The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
 
 ```sh
-cd ui && npm ci && npm run check   # lint, typecheck, test, build into ui/dist
-cargo build --features ui          # embeds ui/dist; without the feature, pages say how to build it
+(cd ui && npm ci && npm run check)  # lint, typecheck, test, build into ui/dist
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --features ui
 ```
 
 CI also checks the [homepage's layout](site/README.md#layout), the

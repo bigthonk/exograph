@@ -4,6 +4,11 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the gates, the sign-off and the e
 rule. `src/` and `tests/` at the root are [frozen](docs/decisions/2026-12-23-freeze-the-original.md).
 New behavior goes into `rattle/`.
 
+Release CI builds `rattle/rust/`. Start there for product changes and use
+`rattle/rt/` for the native proofs. For storage, read the
+[portable index layout](rattle/rust/crates/exo_tools/NOTES.md#the-index-on-disk).
+The SQL schemas describe the frozen root package.
+
 ## Apple Silicon builds
 
 On macOS arm64, use the prebuilt release or Cargo in `rattle/rust/`. Do not try
