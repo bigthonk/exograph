@@ -131,7 +131,8 @@ was measured. Before retiring that home, have the person responsible for
 the register verify the trial and review these three entries for sharing
 in the **same** authorized vault. Keep the private plan and approval local.
 Use the dated, single-line Markdown convention above. The collector only
-reads the entries.
+reads the entries. To check a proposed copy between steps 1 and 2, keep
+the reservation before dispatch and run the [closure preflight](PREFLIGHT.md).
 
 1. Record the scheduled v1 request in `history.md` as `[request]`. Keep its
    ID. For the published sample, resolve `a1`, `b1` and `c1` in

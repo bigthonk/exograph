@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "current-answer"), str(HERE.parents[1] / "eval")]
 import current_answer as resolver  # noqa: E402
+import handoffs  # noqa: E402
 from comparison import Choices, Steps, explain, uncertain  # noqa: E402
 from snapshot import (Incomplete, ServerUnavailable, Unavailable, config, offline,  # noqa: E402
                       serving, snapshot)
@@ -342,6 +343,8 @@ def main():
     parser.add_argument("--recorded-through", required=True, type=day)
     parser.add_argument("--recorded-from", type=day, help="opening write cutoff for --trace-line")
     parser.add_argument("--trace-line", help="trace support for this 12-hex-digit line id in --note")
+    parser.add_argument("--handoffs", action="store_true",
+                        help="join a JSON array of handoff receipts on stdin to --trace-line")
     parser.add_argument("--compare-effective", type=day, help="compare with this later effective day")
     parser.add_argument("--compare-recorded-through", type=day,
                         help="second write cutoff (default: the first cutoff)")
@@ -366,7 +369,20 @@ def main():
         parser.error("give a UTF-8 query")
     if not resolver.words_of(args.query) or size > resolver.MAX_QUERY:
         parser.error("give decision words up to 4096 bytes")
-    print(json.dumps(report(args), indent=2))
+    if args.handoffs:
+        if not args.trace_line:
+            parser.error("--handoffs requires --trace-line")
+        try:
+            rows = handoffs.receipts(sys.stdin.buffer)
+        except (OSError, ValueError, RecursionError):
+            parser.error("give a UTF-8 JSON array up to 1 MiB with unique keys on stdin")
+    result = report(args)
+    if args.handoffs:
+        if not result["points"]:
+            result.pop("trace_line")
+        result["handoffs"] = handoffs.join(result, rows, GROUPS)
+        result["limits"].append("A handoff is a receipt for review. It cannot prove execution.")
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
