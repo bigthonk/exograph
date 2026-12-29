@@ -127,7 +127,11 @@ function noteShortName(loc: Pick<NoteLoc, 'note'>): string {
   return (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
 }
 
-function citationHint(citations: CitationSummary, historical: boolean): string {
+function citationHint(
+  citations: CitationSummary,
+  historical: boolean,
+  line: Pick<ObsLine, 'author' | 'provenance'>,
+): string {
   const parts: string[] = [];
   if (citations.sourceCount > 0) {
     parts.push(
@@ -148,7 +152,11 @@ function citationHint(citations: CitationSummary, historical: boolean): string {
     );
   }
   if (citations.unsourced !== undefined) {
-    parts.push('owner statement');
+    parts.push(
+      line.author.kind === 'human' && line.provenance === 'stated'
+        ? 'owner statement'
+        : 'marked unsourced (owner fiat)',
+    );
   }
   if (parts.length > 0) {
     return historical
@@ -250,6 +258,23 @@ function SuccessorItem({
   currentNote: string;
   currentVault: string;
 }) {
+  if (!verifiedReadable) {
+    return (
+      <li className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span
+            className={`inline-flex items-center rounded-sm border px-2 py-1 font-medium ${BADGE_STYLE.unverifiable}`}
+          >
+            {STATE_LABEL.unverifiable}
+          </span>
+        </div>
+        <p className="text-sm text-fg-muted">
+          This replacement could not be verified, so its details are withheld.
+        </p>
+      </li>
+    );
+  }
+
   const otherNote = successor.loc.note !== currentNote || successor.loc.vault !== currentVault;
   // Never label a branch "Follow applicable successor" when the overall evaluation is
   // ambiguous or the successor itself is not verified current.
@@ -267,7 +292,7 @@ function SuccessorItem({
         >
           {badgeLabelFor(successor.state, successor)}
         </span>
-        {verifiedReadable && isUnconfirmedProvenance(successor.provenance) ? (
+        {isUnconfirmedProvenance(successor.provenance) ? (
           <ProvenanceChip provenance={successor.provenance} />
         ) : null}
         {successor.validFrom ? (
@@ -663,7 +688,7 @@ export function CurrentStateBanner({
 
       {evaluation.accessDenied ? null : (
         <p className="text-sm text-fg-muted">
-          {citationHint(evaluation.citations, historicalCitation)}
+          {citationHint(evaluation.citations, historicalCitation, line)}
         </p>
       )}
 

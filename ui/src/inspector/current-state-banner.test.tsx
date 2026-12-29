@@ -2605,12 +2605,14 @@ describe('Inspector current state after the adjudication of #970', () => {
     //    says "Citation" / "Inspect citation" (not "Historical citation").
     let banner = await getBanner();
     expect(banner).toHaveClass('bg-success-soft');
-    expect(within(banner).getByText('Current')).toBeInTheDocument();
+    const currentBadge = within(banner).getByText('Current');
+    expect(currentBadge).toHaveClass('text-success', 'border-success');
     expect(within(banner).getByText('[fact]')).toBeInTheDocument();
     expect(within(banner).getByText('stated')).toBeInTheDocument();
     expect(banner).toHaveTextContent('This line is current.');
     expect(banner).not.toHaveTextContent(/decision/i);
-    expect(banner).toHaveTextContent('Citation: owner statement.');
+    expect(banner).toHaveTextContent('Citation: marked unsourced (owner fiat).');
+    expect(banner).not.toHaveTextContent('owner statement');
     expect(banner).not.toHaveTextContent('Historical citation');
     expect(within(banner).getByRole('button', { name: 'Inspect citation' })).toBeInTheDocument();
 
@@ -2621,7 +2623,9 @@ describe('Inspector current state after the adjudication of #970', () => {
     banner = await getBanner();
     expect(banner).toHaveClass('bg-surface-2');
     expect(banner).not.toHaveClass('bg-success-soft');
-    expect(within(banner).getByText('Open')).toBeInTheDocument();
+    const openBadge = within(banner).getByText('Open');
+    expect(openBadge).toHaveClass('text-fg-muted', 'border-line');
+    expect(openBadge).not.toHaveClass('text-success', 'border-success');
     expect(within(banner).queryByText('Current')).toBeNull();
     expect(within(banner).getByText('[question]')).toBeInTheDocument();
     expect(within(banner).getByText('stated')).toBeInTheDocument();
@@ -2645,13 +2649,17 @@ describe('Inspector current state after the adjudication of #970', () => {
     banner = await getBanner();
     expect(banner).toHaveClass('bg-surface-2');
     expect(banner).not.toHaveClass('bg-success-soft');
-    expect(within(banner).getByText('Not replaced')).toBeInTheDocument();
+    const hunchBadge = within(banner).getByText('Not replaced');
+    expect(hunchBadge).toHaveClass('text-fg-muted', 'border-line');
+    expect(hunchBadge).not.toHaveClass('text-success', 'border-success');
     expect(within(banner).queryByText('Current')).toBeNull();
     expect(within(banner).getByText('[fact]')).toBeInTheDocument();
     expect(within(banner).getByText('hunch')).toBeInTheDocument();
     expect(banner).toHaveTextContent(
       "Nothing has replaced this line. It is an AI assistant's guess.",
     );
+    expect(banner).toHaveTextContent('Citation: marked unsourced (owner fiat).');
+    expect(banner).not.toHaveTextContent('owner statement');
     expect(banner).not.toHaveTextContent(/decision/i);
 
     // 5. Even a [decision] marked #hunch must be neutral and never called a current decision.
@@ -2706,7 +2714,7 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(banner).toHaveTextContent(
       "Nothing had replaced this line on 2026-12-05. It is an AI assistant's guess.",
     );
-    expect(banner).toHaveTextContent('Historical citation: owner statement.');
+    expect(banner).toHaveTextContent('Historical citation: marked unsourced (owner fiat).');
     expect(
       within(banner).getByRole('button', { name: 'Inspect historical citation' }),
     ).toBeInTheDocument();
@@ -3205,14 +3213,87 @@ describe('Inspector current state after the adjudication of #970', () => {
     expect(branchItems).toHaveLength(3);
     const hunchBranch = branchItems.find((li) => li.textContent.includes('45 days'));
     if (!hunchBranch) throw new Error('expected hunch branch');
-    expect(within(hunchBranch).getByText('Not replaced')).toBeInTheDocument();
+    const branchHunchBadge = within(hunchBranch).getByText('Not replaced');
+    expect(branchHunchBadge).toHaveClass('text-fg-muted', 'border-line');
+    expect(branchHunchBadge).not.toHaveClass('text-success', 'border-success');
     expect(within(hunchBranch).queryByText('Current')).toBeNull();
     expect(within(hunchBranch).getByText('hunch')).toBeInTheDocument();
 
-    const cutBranch = branchItems.find((li) => li.textContent.includes('120 days'));
-    if (!cutBranch) throw new Error('expected cut branch');
-    expect(within(cutBranch).getByText('Unverifiable')).toBeInTheDocument();
-    expect(cutBranch.querySelector('[data-provenance]')).toBeNull();
+    const unverifiedBranch = branchItems.find((li) => li.textContent.includes('Unverifiable'));
+    if (!unverifiedBranch) throw new Error('expected unverified branch');
+    expect(unverifiedBranch).toHaveTextContent(
+      'This replacement could not be verified, so its details are withheld.',
+    );
+    expect(unverifiedBranch).not.toHaveTextContent('120 days');
+    expect(unverifiedBranch.querySelector('[data-provenance]')).toBeNull();
+    expect(within(unverifiedBranch).queryByRole('link')).toBeNull();
+    expect(banner.innerHTML).not.toContain(CUT_SUCC_ID);
+    cleanup();
+
+    // 2b. Link-only unverified successor (not in superseded_by) is also withheld from
+    //     both the banner and WhyPanel's FilteredReplacementNote.
+    const EXT_CUT_NOTE = 'decisions/ext-cut.md';
+    const EXT_CUT_ID = 'e8e8e8e8e8e8';
+    const locExtCut = noteLoc(8, EXT_CUT_ID, VAULT, EXT_CUT_NOTE);
+    const extCutRead: ReadResult = {
+      loc: { vault: VAULT, note: EXT_CUT_NOTE, checksum: CHECKSUM },
+      text: '# Ext cut\n\n- [supersedes] Secret 999 days #hunch (2026-11-17)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: locExtCut,
+          category: 'supersedes',
+          provenance: 'hunch',
+          author: ADA,
+          written: '2026-11-17',
+          date: '2026-11-17',
+          valid: { from: '2026-11-17' },
+          cut: true,
+        }),
+      ],
+    };
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === EXT_CUT_NOTE) return extCutRead;
+          return makeNote([]);
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === ROOT_ID) {
+            return {
+              more: false,
+              edges: [
+                {
+                  kind: 'relation',
+                  name: 'supersedes',
+                  from: locExtCut,
+                  to: locRoot,
+                  depth: 1,
+                },
+              ],
+            };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      href,
+    );
+    banner = await screen.findByRole('region', { name: 'Line status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent(
+      'This replacement could not be verified, so its details are withheld.',
+    );
+    expect(banner).not.toHaveTextContent('Secret 999 days');
+    expect(banner.innerHTML).not.toContain(EXT_CUT_ID);
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    const replacementRegion = within(panel).getByRole('region', { name: 'Replacement' });
+    expect(replacementRegion).toHaveTextContent(
+      'A replacement is recorded, but its details could not be verified.',
+    );
+    expect(replacementRegion).not.toHaveTextContent('Secret 999 days');
+    expect(replacementRegion.innerHTML).not.toContain(EXT_CUT_ID);
     cleanup();
 
     // 3. Disputed terminal successor with outgoing conflict shows "This successor challenges:".

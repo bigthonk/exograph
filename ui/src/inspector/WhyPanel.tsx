@@ -246,6 +246,12 @@ function FilteredReplacementNote({
   hasRawSupersededBy: boolean;
 }) {
   const id = useId();
+  const verifiedSuccessors =
+    currentState.status === 'ready'
+      ? currentState.evaluation.successors.filter((s) =>
+          currentState.evaluation.verifiedReadableKeys.has(lineLocKey(s.loc)),
+        )
+      : [];
   const upcomingReplacements =
     currentState.status === 'ready'
       ? currentState.evaluation.upcoming.filter((u) => u.kind === 'replacement')
@@ -261,7 +267,7 @@ function FilteredReplacementNote({
         <LoadingState label="Checking replacements" lines={1} />
       ) : currentState.status === 'ready' ? (
         <div className="flex flex-col gap-2 text-md text-fg-muted">
-          {currentState.evaluation.successors.length > 0 ? (
+          {verifiedSuccessors.length > 0 ? (
             <>
               <p>
                 Replaced
@@ -271,7 +277,7 @@ function FilteredReplacementNote({
                 via incoming links.
               </p>
               <ul aria-label="Verified replacements" className="flex flex-col gap-2 text-fg">
-                {currentState.evaluation.successors.map((successor, index) => (
+                {verifiedSuccessors.map((successor, index) => (
                   <li
                     key={`${successor.loc.vault}/${successor.loc.note}#${successor.loc.line_id ?? String(index)}`}
                   >
@@ -307,10 +313,9 @@ function FilteredReplacementNote({
             <p>
               A replacement cannot be viewed with your current access, so its details are withheld.
             </p>
-          ) : currentState.evaluation.successors.length === 0 &&
-            upcomingReplacements.length === 0 ? (
+          ) : verifiedSuccessors.length === 0 && upcomingReplacements.length === 0 ? (
             <p>
-              {hasRawSupersededBy
+              {hasRawSupersededBy || currentState.evaluation.successors.length > 0
                 ? 'A replacement is recorded, but its details could not be verified.'
                 : 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'}
             </p>
