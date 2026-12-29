@@ -29,7 +29,7 @@ function caseHref(current: URLSearchParams, item: CaseListItem): string {
   return `/review?${next.toString()}`;
 }
 
-export function CaseList() {
+export function CaseList({ onHasCases }: { onHasCases?: (hasCases: boolean) => void } = {}) {
   const api = useApi();
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
@@ -120,6 +120,11 @@ export function CaseList() {
   const sameSession = loaded.sessionKey === sessionKey;
   const pages = sameSession ? loaded.pages : [];
   const error = sameSession ? loaded.error : null;
+
+  const hasCases = !error && pages.some((page) => page.cases.length > 0);
+  useEffect(() => {
+    onHasCases?.(hasCases);
+  }, [hasCases, onHasCases]);
 
   const firstPage = pages[0];
   const lastPage = pages.at(-1);

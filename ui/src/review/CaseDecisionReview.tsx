@@ -42,7 +42,6 @@ import {
   candidateDependentKey,
   caseGapMessages,
   checkRevisionFreshness,
-  duplicateLineIdKeys,
   evidenceOptionsForCandidate,
   formatHopKind,
   formatProvenanceLabel,
@@ -138,14 +137,8 @@ function revisionInspectHref(rev: {
   });
 }
 
-function candidateAccessibleName(
-  rev: CaseLineRevision,
-  duplicateIds?: ReadonlySet<string>,
-): string {
-  if (rev.line_id && duplicateIds?.has(`${rev.note}\n${rev.line_id}`)) {
-    return `${rev.note}, line ${rev.line_id} (line ${String(rev.line)})`;
-  }
-  if (rev.line_id) return `${rev.note}, line ${rev.line_id}`;
+function candidateAccessibleName(rev: CaseLineRevision): string {
+  if (rev.line_id) return `${rev.note}, line ${rev.line_id} (L${String(rev.line)})`;
   return `${rev.note}, line ${String(rev.line)}`;
 }
 
@@ -196,6 +189,7 @@ function JudgmentEditor({
   summary,
   freshness,
   unconfirmed,
+  submissionBusy,
   disabledReason,
   onSubmitReview,
   onConflict,
@@ -208,6 +202,7 @@ function JudgmentEditor({
   summary: CandidateReviewSummary;
   freshness: RevisionFreshness;
   unconfirmed: UnconfirmedSubmission | null;
+  submissionBusy: boolean;
   disabledReason: string | null;
   onSubmitReview: (payload: CaseReviewRequest, isRetry: boolean) => Promise<CaseReview>;
   onConflict: (note: string) => Promise<void>;
@@ -511,6 +506,7 @@ function JudgmentEditor({
       !confirmedPayload ||
       !confirmedMatchesCurrent ||
       submitting ||
+      submissionBusy ||
       disabledReason
     ) {
       return;
@@ -572,6 +568,8 @@ function JudgmentEditor({
     }
   };
 
+  const busy = submitting || submissionBusy;
+
   return (
     <div
       className="mt-3 flex flex-col gap-3 rounded-md border border-line-control bg-surface-2 p-3 text-sm"
@@ -579,7 +577,7 @@ function JudgmentEditor({
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          if (!submitting) onClose();
+          if (!busy) onClose();
         }
       }}
     >
@@ -589,7 +587,7 @@ function JudgmentEditor({
             ? `Amend judgment (amends ${shortId(myCurrent.id, 8)})`
             : 'Record explicit judgment'}
         </p>
-        <Button variant="ghost" onClick={onClose} disabled={submitting}>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
           Cancel
         </Button>
       </div>
@@ -631,7 +629,7 @@ function JudgmentEditor({
           ) : null}
           {failure.retryable && confirmedMatchesCurrent ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" onClick={() => void submit(true)} disabled={submitting}>
+              <Button variant="primary" onClick={() => void submit(true)} disabled={busy}>
                 {submitting ? 'Retrying…' : 'Retry submission'}
               </Button>
               <Button
@@ -640,7 +638,7 @@ function JudgmentEditor({
                   setStage('draft');
                   setFailure(null);
                 }}
-                disabled={submitting}
+                disabled={busy}
               >
                 Edit draft
               </Button>
@@ -942,7 +940,7 @@ function JudgmentEditor({
               ref={confirmButtonRef}
               variant="primary"
               onClick={() => void submit(false)}
-              disabled={submitting || disabledReason !== null}
+              disabled={busy || disabledReason !== null}
             >
               {submitting ? 'Saving judgment…' : 'Confirm and save judgment'}
             </Button>
@@ -952,7 +950,7 @@ function JudgmentEditor({
                 setStage('draft');
                 setFailure(null);
               }}
-              disabled={submitting}
+              disabled={busy}
             >
               Edit draft
             </Button>
@@ -972,7 +970,6 @@ function CandidateCard({
   summary,
   editorSummary,
   depKey,
-  duplicateIds,
   freshness,
   inspectionStatus,
   skipped,
@@ -1003,7 +1000,6 @@ function CandidateCard({
   summary: CandidateReviewSummary | null;
   editorSummary: CandidateReviewSummary;
   depKey: string;
-  duplicateIds: ReadonlySet<string>;
   freshness: RevisionFreshness;
   inspectionStatus: DependentStatus;
   skipped: boolean;
@@ -1027,7 +1023,7 @@ function CandidateCard({
   verdictStatusRef: (el: HTMLDivElement | null) => void;
 }) {
   const rev = projection.candidate.revision;
-  const label = candidateAccessibleName(rev, duplicateIds);
+  const label = candidateAccessibleName(rev);
   const validText = formatValidInterval(projection.candidate.valid);
   const inspectBadge = INSPECTION_BADGE[inspectionStatus];
 
@@ -1257,6 +1253,7 @@ function CandidateCard({
               <ol className="mt-2 flex flex-col gap-1 border-l-2 border-line pl-3 text-xs text-fg-muted">
                 {summary.history.map((entry) => (
                   <li key={entry.id}>
+                    <span className="font-mono text-fg">{shortId(entry.id, 8)}</span> ·{' '}
                     <span className="font-medium text-fg">{VERDICT_LABEL[entry.verdict]}</span> by{' '}
                     <span className="font-medium text-fg">{entry.reviewer}</span> (
                     {entry.identity_trust}, {formatProvenanceLabel(entry.provenance)}) at{' '}
@@ -1317,6 +1314,7 @@ function CandidateCard({
           summary={editorSummary}
           freshness={freshness}
           unconfirmed={unconfirmed}
+          submissionBusy={submissionBusy}
           disabledReason={submitDisabledReason}
           onSubmitReview={onSubmitReview}
           onConflict={onConflict}
@@ -1375,6 +1373,7 @@ export function CaseDecisionReview({
 
   const mountedRef = useRef(true);
   const generationRef = useRef(generation);
+  const reviewsGenRef = useRef(reviewsGen);
   const submittingRef = useRef<string | null>(null);
   const loadingMoreRef = useRef<AbortController | null>(null);
   const reviewsSeqRef = useRef(0);
@@ -1406,6 +1405,10 @@ export function CaseDecisionReview({
   useEffect(() => {
     generationRef.current = generation;
   }, [generation]);
+
+  useEffect(() => {
+    reviewsGenRef.current = reviewsGen;
+  }, [reviewsGen]);
 
   const caseLoading = api.cases !== undefined && settledGen !== generation;
 
@@ -1468,6 +1471,7 @@ export function CaseDecisionReview({
     setPages([]);
     setReviews(null);
     setLastKnownReviews([]);
+    reviewsGenRef.current = -1;
     setReviewsGen(-1);
     setNoteReads({});
     fetchedNotesRef.current.clear();
@@ -1545,6 +1549,7 @@ export function CaseDecisionReview({
         setReviews(history.reviews);
         setLastKnownReviews(history.reviews);
         setReviewsError(null);
+        reviewsGenRef.current = activeGen;
         setReviewsGen(activeGen);
         return 'ok';
       } catch (err) {
@@ -1872,8 +1877,13 @@ export function CaseDecisionReview({
     setReviews(null);
     setLastKnownReviews([]);
     setReviewsError(null);
+    reviewsGenRef.current = -1;
     setReviewsGen(-1);
-    setUnconfirmedSubmissions({});
+    // Preserve unconfirmed retry payloads across automatic cursor_expired restarts;
+    // clear them on explicit user-initiated refresh.
+    if (!wasExpiredCursor) {
+      setUnconfirmedSubmissions({});
+    }
     setOpenEditorHandle(null);
     setRestarted(wasExpiredCursor);
     setGeneration((g) => g + 1);
@@ -1901,6 +1911,15 @@ export function CaseDecisionReview({
         throw new ApiError(503, 'case_unavailable', 'Revision cases are unavailable.');
       }
       const activeGen = generationRef.current;
+      // Enforce strict mutual exclusion across card retries and open editors, and
+      // never cancel an in-flight history reconciliation after a conflict or retry.
+      if (submittingRef.current !== null || reviewsGenRef.current !== activeGen) {
+        throw new ApiError(
+          409,
+          'case_unavailable',
+          'Wait for the active judgment submission or history reconciliation to finish.',
+        );
+      }
       // Abort any in-flight pagination and background history fetch so neither
       // a cursor_expired restart nor a stale history 503 disturbs this submission.
       loadingMoreRef.current?.abort();
@@ -1925,6 +1944,7 @@ export function CaseDecisionReview({
           // An exact retry may return an older already-committed record that has since
           // been amended elsewhere. Reconcile authoritative history before claiming
           // which verdict is current.
+          reviewsGenRef.current = -1;
           setReviewsGen(-1);
           const outcome = await fetchReviews(undefined, activeGen);
           if (!isCaseMounted() || activeGen !== generationRef.current) return saved;
@@ -1977,6 +1997,12 @@ export function CaseDecisionReview({
             }));
           } else {
             clearUnconfirmed(handle);
+            if (err instanceof ApiError && err.code === 'review_conflict') {
+              // Immediately invalidate cached verdicts on 409 so no candidate appears
+              // definitively unreviewed and no concurrent submission cancels reconciliation.
+              reviewsGenRef.current = -1;
+              setReviewsGen(-1);
+            }
           }
         }
         throw err;
@@ -2138,37 +2164,30 @@ export function CaseDecisionReview({
 
   const summaries = new Map<string, CandidateReviewSummary>();
   let judgedCount = 0;
+  let unconfirmedCount = 0;
   let skippedUnreviewedCount = 0;
   if (historyStatus === 'ready' && reviews !== null) {
     for (const item of orderedItems) {
       const handle = item.candidate.revision.handle;
       const summary = summarizeCandidateReviews(reviews, handle, session.caller);
       summaries.set(handle, summary);
-      if (summary.myCurrent) judgedCount += 1;
-      else if (skippedSet.has(handle)) skippedUnreviewedCount += 1;
+      if (handle in unconfirmedSubmissions) {
+        unconfirmedCount += 1;
+      } else if (summary.myCurrent) {
+        judgedCount += 1;
+      } else if (skippedSet.has(handle)) {
+        skippedUnreviewedCount += 1;
+      }
     }
   }
 
-  const unreviewedCount = orderedItems.length - judgedCount;
+  const unreviewedCount = orderedItems.length - judgedCount - unconfirmedCount;
   const shownLoadedCount = orderedItems.filter((item) =>
     shownSet.has(item.candidate.revision.handle),
   ).length;
 
-  const duplicateIds = duplicateLineIdKeys(orderedItems);
-  for (const read of Object.values(noteReads)) {
-    if (!read || !('note' in read.loc) || !read.lines) continue;
-    const seenInNote = new Set<string>();
-    for (const lineEntry of read.lines) {
-      const id = lineEntry.loc.line_id;
-      if (!id) continue;
-      const key = `${read.loc.note}\n${id}`;
-      if (seenInNote.has(key)) duplicateIds.add(key);
-      else seenInNote.add(key);
-    }
-  }
-
   const inspectionRows = orderedItems.map((item) => ({
-    key: candidateDependentKey(item.candidate.revision, duplicateIds),
+    key: candidateDependentKey(item.candidate.revision),
     revision: item.candidate.revision.checksum,
   }));
   const progress = summarizeProgress(inspectionRows, inspected);
@@ -2374,6 +2393,7 @@ export function CaseDecisionReview({
               ) : (
                 <>
                   {String(judgedCount)} judged · {String(unreviewedCount)} unreviewed
+                  {unconfirmedCount > 0 ? ` · ${String(unconfirmedCount)} unconfirmed` : ''}
                   {skippedUnreviewedCount > 0 ? ` (${String(skippedUnreviewedCount)} skipped)` : ''}
                   .
                 </>
@@ -2420,7 +2440,7 @@ export function CaseDecisionReview({
           {orderedItems.map((item, idx) => {
             const rev = item.candidate.revision;
             const handle = rev.handle;
-            const depKey = candidateDependentKey(rev, duplicateIds);
+            const depKey = candidateDependentKey(rev);
             const summary = historyStatus === 'ready' ? (summaries.get(handle) ?? null) : null;
             const editorSummary =
               summary ??
@@ -2443,7 +2463,6 @@ export function CaseDecisionReview({
                 summary={summary}
                 editorSummary={editorSummary}
                 depKey={depKey}
-                duplicateIds={duplicateIds}
                 freshness={freshness}
                 inspectionStatus={inspStatus}
                 skipped={skippedSet.has(handle)}
@@ -2475,15 +2494,13 @@ export function CaseDecisionReview({
                   const res = setSkipped(handle, nextSkipped);
                   if (!res.applied) {
                     setAnnouncement(
-                      `Could not record skip for ${candidateAccessibleName(rev, duplicateIds)} because local tracking reached its limit.`,
+                      `Could not record skip for ${candidateAccessibleName(rev)} because local tracking reached its limit.`,
                     );
                     return;
                   }
                   if (nextSkipped) {
                     setOpenEditorHandle((cur) => (cur === handle ? null : cur));
-                    setAnnouncement(
-                      `Skipped ${candidateAccessibleName(rev, duplicateIds)}. Still unreviewed.`,
-                    );
+                    setAnnouncement(`Skipped ${candidateAccessibleName(rev)}. Still unreviewed.`);
                     const nextItem = orderedItems[idx + 1];
                     if (nextItem) {
                       const nextHandle = nextItem.candidate.revision.handle;
@@ -2491,7 +2508,7 @@ export function CaseDecisionReview({
                       cardRefs.current.get(nextHandle)?.focus();
                     }
                   } else {
-                    setAnnouncement(`Unskipped ${candidateAccessibleName(rev, duplicateIds)}.`);
+                    setAnnouncement(`Unskipped ${candidateAccessibleName(rev)}.`);
                   }
                 }}
                 onRetryUnconfirmed={() => {

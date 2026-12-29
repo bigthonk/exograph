@@ -120,10 +120,14 @@ has case read access (`readers`) and vault read access to the configured `scope`
   64-hex handles only, strictly separate from service verdicts. Verdicts are never
   stored in browser storage and are recovered from `GET /api/cases/reviews` by any fresh
   authorized client.
-- **Retries, conflicts, stale revisions and access loss.** Transient submission failures
-  preserve the frozen confirmed payload and its 32-hex `request_id` for idempotent retry
-  (requiring fresh confirmation if the underlying amendment or verification target
-  changes). `409 review_conflict` reloads review history and note freshness without
-  silently retargeting or overwriting history. On submission `404 not_found`, restricted
-  case data is immediately withheld until read authorization is re-verified, and failed
-  or revoked revalidation keeps it cleared.
+- **Retries, conflicts, stale revisions and access loss.** Ambiguous submission failures
+  (network, 429, 503, 500) mark the candidate **Unconfirmed** and keep the frozen
+  confirmed payload and its 32-hex `request_id` in tab memory (across editor close and
+  automatic pagination cursor restarts) for idempotent retry or history reconciliation;
+  frozen retry payloads are cleared once reconciled, on explicit refresh, or on access
+  loss/expiry. Exact retries reconcile authoritative history before reporting the current
+  verdict so a later amendment is never overwritten. `409 review_conflict` immediately
+  invalidates cached verdicts and reloads history and note freshness without silently
+  retargeting or overwriting history. On submission `404 not_found`, restricted case data
+  is immediately withheld until read authorization is re-verified, and failed or revoked
+  revalidation keeps it cleared.

@@ -58,6 +58,8 @@ async function makeHallRoot(name: string): Promise<{
   ticketsHandle: string;
   lunchHandle: string;
   musicHandle: string;
+  seatingLineId: string;
+  seatingChecksum: string;
   ticketsChecksum: string;
   planChecksum: string;
 }> {
@@ -119,7 +121,7 @@ async function makeHallRoot(name: string): Promise<{
         },
       ],
     });
-    append({
+    const seating = append({
       vault: 'org',
       note: 'seating.md',
       title: 'Seating',
@@ -261,6 +263,8 @@ async function makeHallRoot(name: string): Promise<{
       ticketsHandle,
       lunchHandle,
       musicHandle,
+      seatingLineId: seating.lineId,
+      seatingChecksum: seating.checksum,
       ticketsChecksum: tickets.checksum,
       planChecksum: planRead.loc.checksum,
     };
@@ -617,7 +621,8 @@ test.describe('Decision review from Correction Impact', () => {
       try {
         const freshPage = await freshCtx.newPage();
         await open(freshPage, restartedAlice, '/review');
-        await freshPage.getByRole('link', { name: 'Open decision review' }).click();
+        // The backdated Seating supersession creates a second case; open the original capacity.md case.
+        await freshPage.locator(`a[href*="event=${desk.eventId}"]`).click();
         const freshPanel = freshPage.getByRole('region', { name: 'What needs review?' });
         await expect(
           freshPanel.locator(`[data-case-candidate="${desk.seatingHandle}"]`),
@@ -641,6 +646,139 @@ test.describe('Decision review from Correction Impact', () => {
           'unavailable with your current access',
         );
         await expect(freshPanel).not.toContainText('Set out 80 chairs');
+      } finally {
+        await freshCtx.close();
+        await Promise.all(restarted.map((s) => s.stop()));
+      }
+    },
+  );
+
+  hall(
+    'passes the faithful hall-before-v1 browser evaluation across backdated seating supersession, index rebuild, and page-size-1 cursor recovery',
+    async ({ page, browser, desk }) => {
+      const impactUrl = `/review?vault=${desk.vault}&note=${desk.note}&line=${desk.priorLineId}&correction=${desk.correctionLineId}`;
+
+      // 1. Alice inspects Tickets (browser-only progress; zero service verdicts) and submits the
+      //    exact hall-before-v1 explicit verdicts: Seating -> Revise (correction line),
+      //    Lunch -> Retain (sources/plan.md), leaving Tickets and Music unreviewed.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await open(page, desk.alice, impactUrl);
+      const panel = page.getByRole('region', { name: 'What needs review?' });
+      await expect(panel).toContainText('The hall seats 80 people.');
+      await expect(panel).toContainText('The hall seats 40 people.');
+
+      const ticketsCard = panel.locator(`[data-case-candidate="${desk.ticketsHandle}"]`);
+      await ticketsCard.getByRole('button', { name: /^Mark inspected:/ }).click();
+      await expect(ticketsCard).toContainText('Inspected');
+      await expect(ticketsCard).toContainText('Unreviewed');
+
+      const beforeReviews = await desk.alice.get('cases/reviews', { event: desk.eventId });
+      expect(beforeReviews.status).toBe(200);
+      expect((beforeReviews.body as { reviews: unknown[] }).reviews).toHaveLength(0);
+
+      const seatsCard = panel.locator(`[data-case-candidate="${desk.seatingHandle}"]`);
+      await seatsCard.getByRole('button', { name: /^Record judgment:/ }).click();
+      await seatsCard.getByRole('radio', { name: 'Revise' }).check();
+      await seatsCard.getByRole('radio', { name: /Correction line/ }).check();
+      await seatsCard.getByRole('button', { name: 'Review and confirm' }).click();
+      await seatsCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
+      await expect(seatsCard).toContainText('Verdict: Revise');
+
+      const lunchCard = panel.locator(`[data-case-candidate="${desk.lunchHandle}"]`);
+      await lunchCard.getByRole('button', { name: /^Record judgment:/ }).click();
+      await lunchCard.getByRole('radio', { name: 'Retain' }).check();
+      await lunchCard.getByRole('radio', { name: /Another pre-change note in org/ }).check();
+      await lunchCard.getByLabel('Note path in org').fill('sources/plan.md');
+      await lunchCard.getByRole('button', { name: 'Look up revision' }).click();
+      await expect(lunchCard.getByLabel(/Note checksum/)).toHaveValue(desk.planChecksum);
+      await lunchCard.getByRole('button', { name: 'Review and confirm' }).click();
+      await lunchCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
+      await expect(lunchCard).toContainText('Verdict: Retain');
+
+      // 2. Apply the exact hall-before-v1 later edit: backdated supersession of Seating (2026-06-03),
+      //    stop running servers, delete and rebuild the index, and start a fresh server.
+      const laterEdit = call(desk.root, ['--as', 'person:alice'], 'note_append', {
+        vault: 'org',
+        note: 'seating.md',
+        expected_checksum: desk.seatingChecksum,
+        observations: [
+          {
+            category: 'supersedes',
+            provenance: 'stated',
+            text: `Set out 40 chairs for [[Capacity]]. Replaces [[Seating#^${desk.seatingLineId}]]`,
+            date: '2026-06-03',
+            sources: [{ title: 'Plan' }],
+          },
+        ],
+      }) as { written: Array<{ line_id: string }> };
+      const postEditSeatingLineId = laterEdit.written[0]?.line_id ?? '';
+      expect(postEditSeatingLineId).toBeTruthy();
+
+      await Promise.all([desk.alice.stop(), desk.bob.stop()]);
+      rmSync(join(desk.root, 'index'), { recursive: true, force: true });
+      sync(desk.root);
+
+      const restarted = await startUis(desk.root, ['person:alice']);
+      const restartedAlice = restarted[0];
+      if (!restartedAlice) throw new Error('expected restarted alice server');
+      const freshCtx = await newContext(browser, { viewport: { width: 1440, height: 900 } });
+      try {
+        const freshPage = await freshCtx.newPage();
+        // Force page size 1 on GET /api/cases?event=... so the fresh browser follows every cursor page.
+        let pagedDetailCalls = 0;
+        await freshPage.route('**/api/cases?*', async (route) => {
+          const url = new URL(route.request().url());
+          if (url.searchParams.has('event')) {
+            pagedDetailCalls += 1;
+            url.searchParams.set('limit', '1');
+            await route.continue({ url: url.toString() });
+            return;
+          }
+          await route.continue();
+        });
+
+        await open(freshPage, restartedAlice, '/review');
+        // The backdated Seating supersession creates a second case; open the original capacity.md case.
+        await freshPage.locator(`a[href*="event=${desk.eventId}"]`).click();
+        const freshPanel = freshPage.getByRole('region', { name: 'What needs review?' });
+        await expect(freshPanel.locator('[data-case-candidate]')).toHaveCount(1);
+        for (let pageNo = 2; pageNo <= 4; pageNo++) {
+          await freshPanel.getByRole('button', { name: 'Load more candidates' }).click();
+          await expect(freshPanel.locator('[data-case-candidate]')).toHaveCount(pageNo);
+        }
+        await expect(freshPanel.getByRole('button', { name: 'Load more candidates' })).toHaveCount(
+          0,
+        );
+        expect(pagedDetailCalls).toBe(4);
+
+        // Verify all 4 pre-change candidates, intermediate pre-edit Seating revision on Tickets'
+        // path (NOT the backdated supersession!), and exact hall-before-v1 verdicts.
+        const freshSeating = freshPanel.locator(`[data-case-candidate="${desk.seatingHandle}"]`);
+        await expect(freshSeating).toContainText('Verdict: Revise');
+        await expect(freshSeating).toContainText('Stale candidate · note changed');
+        await expect(freshSeating).toContainText(`#^${desk.seatingLineId}`);
+        await expect(freshSeating).not.toContainText('Set out 40 chairs');
+
+        const freshTickets = freshPanel.locator(`[data-case-candidate="${desk.ticketsHandle}"]`);
+        await expect(freshTickets).toContainText('Unreviewed');
+        await expect(freshTickets).toContainText('Sell 80 tickets');
+        await expect(freshTickets).toContainText(`seating.md`);
+        await expect(freshTickets).toContainText(`#^${desk.seatingLineId}`);
+        await expect(freshTickets).not.toContainText(`#^${postEditSeatingLineId}`);
+
+        const freshLunch = freshPanel.locator(`[data-case-candidate="${desk.lunchHandle}"]`);
+        await expect(freshLunch).toContainText('Verdict: Retain');
+        await expect(freshLunch).toContainText('Serve lentil soup');
+        await expect(freshLunch).toContainText('sources/plan.md');
+        await expect(freshLunch).toContainText('served');
+
+        const freshMusic = freshPanel.locator(`[data-case-candidate="${desk.musicHandle}"]`);
+        await expect(freshMusic).toContainText('Unreviewed');
+        await expect(freshMusic).toContainText('Book a string quartet');
+        await expect(freshMusic).toContainText('No captured path to the corrected line.');
+
+        await expect(freshPanel).toContainText('2 judged · 2 unreviewed');
+        await expect(freshPanel).toContainText('0 of 4 loaded inspected');
       } finally {
         await freshCtx.close();
         await Promise.all(restarted.map((s) => s.stop()));

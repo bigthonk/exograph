@@ -13,7 +13,6 @@ import {
   candidateDependentKey,
   caseGapMessages,
   checkRevisionFreshness,
-  duplicateLineIdKeys,
   evidenceOptionsForCandidate,
   findMatchingCase,
   summarizeCandidateReviews,
@@ -235,7 +234,7 @@ describe('caseReview helpers', () => {
         correction: '000000000000',
       }),
     ).toBeUndefined();
-    expect(candidateDependentKey(seatsRev)).toBe(JSON.stringify(['seating.md', '111111111111']));
+    expect(candidateDependentKey(seatsRev)).toBe(JSON.stringify(['seating.md', [5, 5]]));
   });
 
   it('detects stale revisions without substituting newer text for pre-change text', () => {
@@ -299,31 +298,10 @@ describe('caseReview helpers', () => {
     expect(checkRevisionFreshness(firstOcc, dupRead).lineText).toContain('line 5');
     expect(checkRevisionFreshness(secondOcc, dupRead).lineText).toContain('line 12');
 
-    const dupIds = duplicateLineIdKeys([
-      {
-        candidate: {
-          revision: firstOcc,
-          reason: 'decision',
-          observed: '2026-06-01',
-          valid: ['2026-06-01', null],
-        },
-        paths: [],
-        paths_truncated: false,
-      },
-      {
-        candidate: {
-          revision: secondOcc,
-          reason: 'decision',
-          observed: '2026-06-01',
-          valid: ['2026-06-01', null],
-        },
-        paths: [],
-        paths_truncated: false,
-      },
-    ]);
-    expect(candidateDependentKey(firstOcc, dupIds)).not.toBe(
-      candidateDependentKey(secondOcc, dupIds),
-    );
+    // Keys are occurrence-specific and stable even before the second occurrence is seen.
+    expect(candidateDependentKey(firstOcc)).toBe(JSON.stringify(['seating.md', [5, 5]]));
+    expect(candidateDependentKey(secondOcc)).toBe(JSON.stringify(['seating.md', [12, 12]]));
+    expect(candidateDependentKey(firstOcc)).not.toBe(candidateDependentKey(secondOcc));
   });
 
   it('reports every capture, limit, cut, store and pagination gap explicitly', () => {

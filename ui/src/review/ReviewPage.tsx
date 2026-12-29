@@ -233,6 +233,7 @@ export default function ReviewPage() {
   const [triage, setTriage] = useState<{ key: string; item: ReviewItem; kind: TriageKind } | null>(
     null,
   );
+  const [hasDecisionCases, setHasDecisionCases] = useState(false);
   const queue = usePagedList(query, fetchPage, { keyOf: itemKey, pageSize: PAGE });
   const {
     counts,
@@ -352,7 +353,7 @@ export default function ReviewPage() {
       {params.has('correction') || params.has('event') ? (
         <CorrectionImpact key={params.toString()} />
       ) : (
-        <CaseList />
+        <CaseList onHasCases={setHasDecisionCases} />
       )}
       <p aria-live="polite" className="sr-only">
         {announcement}
@@ -379,7 +380,7 @@ export default function ReviewPage() {
           <EmptyState
             icon={<InboxIcon size={22} />}
             title={
-              params.has('correction') || params.has('event')
+              params.has('correction') || params.has('event') || hasDecisionCases
                 ? 'The inbox is empty.'
                 : 'Nothing to review.'
             }

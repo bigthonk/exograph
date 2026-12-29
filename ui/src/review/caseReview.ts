@@ -198,33 +198,13 @@ export function findMatchingCase(
   return matched;
 }
 
-/** Identifies `(note, line_id)` pairs that appear on more than one candidate line. */
-export function duplicateLineIdKeys(items: readonly CaseCandidateProjection[]): Set<string> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const rev = item.candidate.revision;
-    if (!rev.line_id) continue;
-    const key = `${rev.note}\n${rev.line_id}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const duplicates = new Set<string>();
-  for (const [key, count] of counts) {
-    if (count > 1) duplicates.add(key);
-  }
-  return duplicates;
-}
-
 /**
- * Dependent key compatible with personal inspection progress (`impactProgress.ts`).
- * Disambiguates duplicate `line_id` occurrences by physical line number.
+ * Stable occurrence-specific dependent key compatible with `impactProgress.ts`
+ * (`[note, [line, line]]`). Always keys by exact physical line span so duplicate
+ * `line_id` occurrences never collide and marks never drift as more pages or
+ * note reads arrive.
  */
-export function candidateDependentKey(
-  rev: CaseLineRevision,
-  duplicateIds?: ReadonlySet<string>,
-): string {
-  if (rev.line_id && !duplicateIds?.has(`${rev.note}\n${rev.line_id}`)) {
-    return JSON.stringify([rev.note, rev.line_id]);
-  }
+export function candidateDependentKey(rev: CaseLineRevision): string {
   return JSON.stringify([rev.note, [rev.line, rev.line]]);
 }
 

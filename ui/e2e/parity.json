@@ -169,6 +169,11 @@
       "areas": ["review", "attribution", "access", "accessibility"]
     },
     {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › passes the faithful hall-before-v1 browser evaluation across backdated seating supersession, index rebuild, and page-size-1 cursor recovery",
+      "areas": ["review", "attribution", "access"]
+    },
+    {
       "file": "disposable-index.e2e.ts",
       "title": "deleting the index and rebuilding it loses nothing a person or an agent wrote",
       "areas": ["disposable index"]

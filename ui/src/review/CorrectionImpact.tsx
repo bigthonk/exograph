@@ -639,94 +639,6 @@ function VerifiedImpact() {
         ? caseLookup.event
         : null;
 
-  const replacementNotices = (
-    <>
-      {superseded ? (
-        <div
-          role="status"
-          className="flex flex-col gap-2 rounded-md border border-warning bg-warning-soft p-3 text-sm text-fg"
-        >
-          <p className="font-medium text-warning">
-            This correction was replaced by a newer correction.
-          </p>
-          <p>
-            Personal progress from this correction does not carry over. Check the replacement
-            correction to review dependents against the latest decision.
-          </p>
-          {directLinks.length > 0 && vault && note && correction ? (
-            <div className="flex flex-wrap gap-3">
-              {directLinks.map((by) =>
-                sameNote(by) && by.line_id ? (
-                  <Link
-                    key={`${by.vault}\n${by.note}\n${by.line_id}`}
-                    className={LINK}
-                    to={{
-                      search: impactSearch(params, {
-                        vault,
-                        note,
-                        line: correction,
-                        correction: by.line_id,
-                      }),
-                    }}
-                  >
-                    Check replacement correction ({by.line_id})
-                  </Link>
-                ) : (
-                  <Link
-                    key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
-                    className={LINK}
-                    to={inspectLineHref(by)}
-                  >
-                    Inspect replacement in {by.note}
-                  </Link>
-                ),
-              )}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {otherLinks.length > 0 && vault && note && line ? (
-        <div
-          role="status"
-          className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-sm text-fg"
-        >
-          <p>
-            Another replacement exists for the original line. Personal progress is tracked
-            separately for each correction.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            {otherLinks.map((by) =>
-              sameNote(by) && by.line_id ? (
-                <Link
-                  key={`${by.vault}\n${by.note}\n${by.line_id}`}
-                  className={LINK}
-                  to={{
-                    search: impactSearch(params, {
-                      vault,
-                      note,
-                      line,
-                      correction: by.line_id,
-                    }),
-                  }}
-                >
-                  Check replacement correction ({by.line_id})
-                </Link>
-              ) : (
-                <Link
-                  key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
-                  className={LINK}
-                  to={inspectLineHref(by)}
-                >
-                  Inspect replacement in {by.note}
-                </Link>
-              ),
-            )}
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
-
   return (
     <section
       aria-labelledby="impact-title"
@@ -759,19 +671,16 @@ function VerifiedImpact() {
           <CaseDecisionReview event={eventParam} showReplacementWarnings />
         )
       ) : activeCaseEvent ? (
-        <>
-          {replacementNotices}
-          <CaseDecisionReview
-            event={activeCaseEvent}
-            showReplacementWarnings={false}
-            {...(caseLookup.status === 'matched' && caseLookup.listIncomplete
-              ? { listIncomplete: caseLookup.listIncomplete }
-              : {})}
-            {...(caseLookup.status === 'matched' && caseLookup.listGap
-              ? { listGap: caseLookup.listGap }
-              : {})}
-          />
-        </>
+        <CaseDecisionReview
+          event={activeCaseEvent}
+          showReplacementWarnings
+          {...(caseLookup.status === 'matched' && caseLookup.listIncomplete
+            ? { listIncomplete: caseLookup.listIncomplete }
+            : {})}
+          {...(caseLookup.status === 'matched' && caseLookup.listGap
+            ? { listGap: caseLookup.listGap }
+            : {})}
+        />
       ) : (
         <>
           {caseLookup.status === 'error' ? (
