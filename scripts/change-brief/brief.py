@@ -54,7 +54,8 @@ def integration_check(base, revision, paths):
     """Keep the topic diff anchored at base. Only retain upstream changes touching this work."""
     head = resolve(revision)
     git_dir = Path(git("rev-parse", "--absolute-git-dir").removesuffix("\n"))
-    pending = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer")
+    pending = ("MERGE_HEAD", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+               "rebase-apply", "rebase-merge", "sequencer")
     if any((git_dir / name).exists() for name in pending) or git("ls-files", "--unmerged", "-z"):
         raise Stop("Finish the Git operation in progress before checking the topic.")
     try:
@@ -428,6 +429,8 @@ def compare(prior, result, lookup, previous, extra):
     gaps = lookup.gaps
     if prior["omitted"] or prior["gaps"]:
         gaps.add("Prior brief incomplete")
+    if lookup.integration and "no_visible_pin" not in prior:
+        gaps.add("Prior pin coverage unavailable")
     if result["omitted"]:
         gaps.add("Current decisions omitted")
     if any(row["sources"] and "source_versions" not in row for row in prior["decisions"]):

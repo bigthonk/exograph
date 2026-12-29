@@ -22,8 +22,8 @@ the tracked working tree to the base, including staged changes, with renames
 reported as a deletion and addition. Supply untracked paths explicitly with
 `--path`. The script requests names and revision metadata from Git. It sends
 no patch to the server and returns no patch or code excerpts.
-All local Git commands disable optional locks and replacement objects so
-reading a diff leaves the index alone and uses the actual commits.
+All local Git commands disable optional locks and replacement objects
+to avoid optional index refreshes and use the actual commits.
 
 ## Recheck the patch before review
 
@@ -93,9 +93,10 @@ The command resolves both revisions locally. It requires a full history
 with the saved `base` as the single merge base of HEAD and the integration
 tip. A different or invisible indexed head, missing revision, divergent
 baseline or later shared ancestor stops the check. Finish or abort any
-merge, cherry-pick, revert or rebase first. After rebasing or merging
-upstream into the topic, review the new baseline separately. Git cannot
-distinguish a manually copied or squashed change from your own edits.
+merge, squash, cherry-pick, revert or rebase first. After rebasing or
+merging upstream into the topic, review the new baseline separately.
+Once the operation markers are gone, Git cannot distinguish manually
+copied or squashed changes from your own edits.
 The local Git checks never fetch, merge, update the branch or replace the brief.
 
 - `base` and `paths` still describe the original base and net tracked
@@ -119,9 +120,12 @@ The local Git checks never fetch, merge, update the branch or replace the brief.
 - Even paths unchanged upstream can gain rules. The comparison shows
   differences from the saved answer under today's reader and index.
   It cannot date a note to a particular merge or reconstruct every former
-  route from a brief that saved only the best one. Inspect the citations
-  and `gaps` even if Git could merge cleanly. No merge is simulated, and
-  a missing visible pin says nothing about hidden or unlinked decisions.
+  route from a brief that saved only the best one. For example, a new
+  secondary link to a file that already had some visible pin can go
+  unreported if the best route stays the same. Missing `no_visible_pin`
+  data in the saved brief leaves a gap. Inspect the citations and `gaps`
+  even if Git could merge cleanly. No merge is simulated, and a missing
+  visible pin says nothing about hidden or unlinked decisions.
 
 ## Read the JSON
 

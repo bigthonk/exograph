@@ -305,12 +305,39 @@ class Brief(unittest.TestCase):
         self.h.git("checkout", "-q", "topic")
         (self.repo / old).write_text("# Topic\n")
         args = ("--integration-base", "main")
-        self.assertFalse(any(self.compare(prior, *args, base=base)["comparison"].values()))
+        current = self.compare(prior, *args, base=base)
+        self.assertNotEqual(current["decisions"][0]["via"]["pin"]["head"],
+                            prior["decisions"][0]["via"]["pin"]["head"])
+        self.assertFalse(any(current["comparison"].values()))
         (self.repo / DEPENDENT).write_text("# Additional edit\n")
         result = self.compare(prior, *args, base=base)
         row, = result["decisions"]
         self.assertEqual(row["applies_to"], [old, DEPENDENT])
         self.assertEqual(result["comparison"]["changed_evidence"], [{"loc": row["loc"], "fields": ["applies_to"]}])
+
+    def test_integration_new_reviewed_link_without_rename(self):
+        base = self.topic()
+        rule = f"- [rule] Draw labels code://{PROJECT}/src/overview.py@{base} #stated (2021-01-01)"
+        self.h.source(f"{TEAM}/labels.md", f"# Labels\n\n{rule}\n")
+        self.h.sync()
+        prior = self.invoke("--path", "src/overview.py", "--path", DEPENDENT)
+        self.assertEqual(prior["no_visible_pin"], [DEPENDENT])
+        self.h.git("commit", "--allow-empty", "-qm", "Review")
+        self.h.source(f"{TEAM}/reviews/code-links.md", "# Links\n\n"
+                      f"- [linked] [[labels.md#^{line_id(rule)}]] is about "
+                      f"code://{PROJECT}/{DEPENDENT}@{rev(self.repo)} #stated (2022-01-01)\n")
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        args = ("--integration-base", "main")
+        result = self.compare(prior, *args, base=base)
+        self.assertFalse(result["gaps"] or result["integration"]["upstream_changes"])
+        delta = result["comparison"]
+        row, = delta["untouched_decisions"]
+        self.assertEqual(row["applies_to"], ["src/overview.py", DEPENDENT])
+        self.assertFalse(row["integration_only"] or delta["new_decisions"])
+        self.assertEqual(delta["changed_evidence"], [{"loc": row["loc"], "fields": ["applies_to"]}])
+        del prior["no_visible_pin"]
+        self.assertIn("Prior pin coverage unavailable", self.compare(prior, *args, base=base)["gaps"])
 
     def test_integration_intermediate_name(self):
         base = self.topic()
@@ -352,6 +379,11 @@ class Brief(unittest.TestCase):
         shallow.write_text(base + "\n")
         reject("full history")
         shallow.unlink()
+        for name in ("CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"):
+            marker = self.repo / ".git" / name
+            marker.touch()
+            reject("in progress")
+            marker.unlink()
         self.h.git("merge", "--no-commit", "main")
         reject("in progress")
         self.h.git("merge", "--abort")
@@ -362,6 +394,24 @@ class Brief(unittest.TestCase):
             self.h.git("merge", "--no-ff", "-m", "Join side", "side")
         self.h.sync()
         reject("sole merge base")
+
+    def test_integration_squash_and_unmerged_index(self):
+        base = self.topic()
+        prior = self.invoke("--path", DEPENDENT)
+        (self.repo / "README.md").write_text("# Upstream\n")
+        self.h.git("commit", "-qam", "Guide")
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        self.h.git("merge", "--squash", "main")
+        self.assertIn("in progress", self.compare(prior, "--integration-base", "main", base=base, error=True))
+        (self.repo / "README.md").write_text("# Different\n")
+        self.h.git("commit", "-qam", "Topic guide")
+        self.h.git("read-tree", "-m", base, "topic", "main")
+        self.assertFalse((self.repo / ".git/SQUASH_MSG").exists())
+        self.assertIn("in progress", self.compare(prior, "--integration-base", "main", base=base, error=True))
+        self.h.git("checkout", "-qf", "--orphan", "unrelated")
+        self.h.git("commit", "-qm", "Other root")
+        self.assertIn("common ancestor", self.compare(prior, "--integration-base", "main", base=base, error=True))
 
     def test_integration_rechecks_index(self):
         base = self.topic()
