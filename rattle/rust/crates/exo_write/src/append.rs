@@ -135,6 +135,39 @@ pub fn append_within<G: VaultInit, R: RandomSource>(
     random: &mut R,
     lock_wait: Duration,
 ) -> Result<AppendResult> {
+    append_observed(
+        root, writer, request, read_set, detailed, git, random, lock_wait, None,
+    )
+}
+
+/// Optional service bookkeeping under the same root lock as the note. A prepared
+/// write can still fail or be interrupted. Only the note rename commits it.
+/// Neither callback can turn a successful append into a retryable error.
+pub trait Observer {
+    fn prepare(
+        &mut self,
+        root: &Root<'_>,
+        request: &AppendRequest,
+        plan: &crate::core::Plan,
+        write: &str,
+        order: u64,
+    );
+    fn committed(&mut self, root: &Root<'_>);
+}
+
+/// [`append_within`] with an observer of the serialized commit boundary.
+#[allow(clippy::too_many_arguments)]
+pub fn append_observed<G: VaultInit, R: RandomSource>(
+    root: &Root<'_>,
+    writer: &Writer<'_>,
+    request: &AppendRequest,
+    read_set: &ReadSet,
+    detailed: bool,
+    git: &mut G,
+    random: &mut R,
+    lock_wait: Duration,
+    mut observer: Option<&mut dyn Observer>,
+) -> Result<AppendResult> {
     // 1. Who may write, and where (contract 7.3). A vault outside the caller's write
     // reach is `refused` whether or not it exists, so the answer says nothing about
     // which vaults there are.
@@ -223,6 +256,9 @@ pub fn append_within<G: VaultInit, R: RandomSource>(
         credential,
         vault: &written_vault,
     };
+    if let Some(observer) = &mut observer {
+        observer.prepare(root, request, &planned, &write_id, order);
+    }
     append_line(
         root,
         writer.session_started,
@@ -277,6 +313,10 @@ pub fn append_within<G: VaultInit, R: RandomSource>(
         }
     }
     write_atomically(&path, &planned.content, writer.session, random)?;
+
+    if let Some(observer) = observer {
+        observer.committed(root);
+    }
 
     Ok(AppendResult {
         vault: written_vault,

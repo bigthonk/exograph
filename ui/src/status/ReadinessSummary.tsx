@@ -14,6 +14,8 @@ const STATE_LABEL: Record<ReadinessState, string> = {
   caveats: 'Ready with caveats',
   blocked: 'Blocked on this connection',
   unconfirmed: 'Unconfirmed',
+  'not-set-up': 'Not set up',
+  'no-notes': 'No notes yet',
 };
 
 const STATE_TONE: Record<ReadinessState, string> = {
@@ -21,6 +23,9 @@ const STATE_TONE: Record<ReadinessState, string> = {
   caveats: 'bg-warning-soft text-warning',
   blocked: 'bg-danger-soft text-danger',
   unconfirmed: 'bg-surface-2 text-fg-muted',
+  // Neither green nor a warning: nothing was checked, and nothing is wrong.
+  'not-set-up': 'bg-surface-2 text-fg-muted',
+  'no-notes': 'bg-surface-2 text-fg-muted',
 };
 
 const CATEGORY_LABEL: Record<WarningCategory, string> = {
@@ -30,6 +35,8 @@ const CATEGORY_LABEL: Record<WarningCategory, string> = {
   'write-reach': 'Write reach',
   'access-reach': 'Access reach',
   'not-configured': 'Not configured',
+  optional: 'Optional',
+  'new-memory': 'New memory',
   integrity: 'Integrity',
 };
 
@@ -61,7 +68,10 @@ function WarningItem({ warning }: { warning: ReadinessWarning }) {
       </div>
       <p className="break-words text-fg">{warning.detail}</p>
       <p className="break-words text-fg-muted">
-        <span className="font-medium text-fg">Next check:</span> {warning.nextCheck}
+        <span className="font-medium text-fg">
+          {warning.neutral ? 'Next step:' : 'Next check:'}
+        </span>{' '}
+        {warning.nextCheck}
         {warning.links.length > 0 ? (
           <>
             {' '}
