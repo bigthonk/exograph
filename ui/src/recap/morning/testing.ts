@@ -140,7 +140,10 @@ export function eveningMemory(): NightMemory {
       if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const other = memory.override?.(tool, { ...args });
       if (other instanceof Error) throw other;
-      return (other ?? readOf(memory, args as ReadArgs)) as never;
+      return (other ??
+        (tool === 'links'
+          ? { more: false, edges: [] }
+          : readOf(memory, args as ReadArgs))) as never;
     },
     session: () => Promise.resolve(memory.viewer),
     get: async (route, query, options) => {
@@ -205,10 +208,16 @@ export function readOf(
       .join(''),
     truncated: last < wanted,
     ...(last < wanted ? { next: [last + 1, wanted] as [number, number] } : {}),
-    lines: all.slice(first - 1, last).map(({ line_id, category, provenance, write }) => {
+    lines: all.slice(first - 1, last).map(({ line_id, category, provenance, write }, index) => {
       const by = (memory.replacedBy[line_id] ?? []).map((id) => placeOf(memory, id));
       return {
-        loc: placeOf(memory, line_id),
+        loc: {
+          vault,
+          note,
+          checksum: 'sha256:0',
+          lines: [first + index, first + index],
+          line_id,
+        },
         category,
         provenance,
         author: write.author,

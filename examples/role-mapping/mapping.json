@@ -1,0 +1,35 @@
+{
+  "decision": "org:cedar.md#^b3a4937fb3fa",
+  "left": {
+    "issuer": "Ferries",
+    "policy_digest": "621200670cf645332867aec23cea087eabb29989e7f6a8d5ac954dd78dfdbd34",
+    "participant": "person:dee",
+    "scope": "Cedar timetable for 2026-11-04",
+    "class": "draft",
+    "from": "2026-03-20",
+    "to": "2100-01-01",
+    "evidence": {
+      "role": "editor",
+      "ref": "org:ferries-report.md#^521945c183ca",
+      "result": "met",
+      "origin": "Ferries",
+      "source_id": "sha256:d0757e831ba12a72eb25769b814a3adbe0a8bec7b5e9f328c7bb39c9722f17a0"
+    }
+  },
+  "right": {
+    "issuer": "Staffing",
+    "policy_digest": "a6db81598d8abc8783cb2b36de40ac874113f9297c2cbe427da23685383da12a",
+    "participant": "person:maya",
+    "scope": "Cedar timetable for 2026-11-04",
+    "class": "publication",
+    "from": "2026-03-20",
+    "to": "2100-01-01",
+    "evidence": {
+      "role": "duty lead",
+      "ref": "org:staffing-report.md#^b8e973088126",
+      "result": "met",
+      "origin": "Staffing",
+      "source_id": "sha256:4b1645a2faf606ac0f22811783039165c6d2123d20be8139056348ff11b959a0"
+    }
+  }
+}

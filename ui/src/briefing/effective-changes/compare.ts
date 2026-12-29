@@ -4,7 +4,7 @@ import { replacementStart } from '../../provenance/plain';
 import type { RecapWindow } from '../../recap/window';
 import type { Loaded } from '../load';
 import { inScope } from '../scope';
-import { isDay } from '../time';
+import { addDays, isDay } from '../time';
 
 interface Entry {
   record: ObsLine;
@@ -93,6 +93,9 @@ export function compare(
   }
 
   const changes: Change[] = [];
+  const upcoming: Change[] = [];
+  const through = addDays(today, 30);
+  const scheduled = (day: string) => today < day && day <= through;
   const inRecap = new Map<string, number>();
   for (const { record, raw, note, line, title } of decisions) {
     if (record.provenance !== 'stated') continue;
@@ -111,31 +114,39 @@ export function compare(
     // Exclusive end, including an earlier replacement when the server
     // retained the line's own end. An unread replacement may have no date.
     const end = replacement && (!to || replacement.day < to) ? replacement.day : to;
+    // A replacement can cancel a decision before it ever takes effect.
+    if (end && end <= from) continue;
     const applies = (day: string) => from <= day && (!end || day < end);
     const active = applies(today);
-    if (applies(checkpoint) === active) continue;
-    const day = active ? from : end;
-    if (!day || !raw) {
+    const changed = applies(checkpoint) !== active;
+    if (!changed && !scheduled(from) && !(end && scheduled(end))) continue;
+    if (!raw) {
       uncertain = true;
       continue;
     }
+    const evidence = {
+      note,
+      line,
+      title,
+      words: lineBody(raw),
+      missingSource: record.sources.some((source) => !source.resolved),
+    };
+    // Unlike the comparison, keep both boundaries of a short-lived decision.
+    // A write in Activity cannot stand in for a future change.
+    if (scheduled(from)) upcoming.push({ ...evidence, active: true, day: from });
+    if (end && scheduled(end)) upcoming.push({ ...evidence, active: false, day: end });
+    const day = active ? from : end;
+    if (!changed || !day) continue;
     // Activity covers additions, never the expiration of an old write.
     if (active && written.has(key(note, line))) {
       inRecap.set(day, (inRecap.get(day) ?? 0) + 1);
       continue;
     }
-    changes.push({
-      note,
-      line,
-      title,
-      words: lineBody(raw),
-      active,
-      day,
-      missingSource: record.sources.some((source) => !source.resolved),
-    });
+    changes.push({ ...evidence, active, day });
   }
   changes.sort(
     (a, b) => Number(b.active) - Number(a.active) || (a.day < b.day ? 1 : a.day > b.day ? -1 : 0),
   );
-  return { changes, inRecap, uncertain };
+  upcoming.sort((a, b) => a.day.localeCompare(b.day) || Number(a.active) - Number(b.active));
+  return { changes, inRecap, uncertain, upcoming, through };
 }

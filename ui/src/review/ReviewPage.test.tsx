@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -178,6 +178,14 @@ async function confirmUnsourced(user: ReturnType<typeof userEvent.setup>, dialog
 
 function items() {
   return within(screen.getByRole('list', { name: 'Review inbox' })).getAllByRole('article');
+}
+
+function delayedReply() {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { pending, release };
 }
 
 describe('the review inbox', () => {
@@ -534,6 +542,235 @@ describe('the review inbox', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps the triage dialog body scrollable and padded, with Cancel and Append in a separate footer', async () => {
+    let answerDraft: ((value: CorrectionDraft) => void) | undefined;
+    const base = inboxApi();
+    const inner = base.post.bind(base);
+    base.post = ((route, body, options) => {
+      if (route === 'review_draft') {
+        return new Promise<CorrectionDraft>((resolve) => {
+          answerDraft = resolve;
+        });
+      }
+      return inner(route, body, options);
+    }) as typeof base.post;
+    const { user } = renderInbox({ api: base });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    // While drafting: identity and loading state live in a scrollable padded container,
+    // separate from the pinned Cancel footer.
+    const loadingText = await within(dialog).findByText('Drafting the review');
+    const loadingScroll = loadingText.closest('.overflow-y-auto');
+    expect(loadingScroll).toBeInTheDocument();
+    expect(loadingScroll).toHaveClass('px-6');
+    const loadingCancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(loadingScroll?.contains(loadingCancel)).toBe(false);
+    expect(loadingCancel.closest('.px-6')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(answerDraft).toBeDefined();
+    });
+    act(() => {
+      answerDraft?.(draftOf(DEFECT));
+    });
+
+    const text = await within(dialog).findByLabelText('Text');
+    expect(text).toHaveFocus();
+    const form = text.closest('form');
+    expect(form).toHaveClass('min-h-0', 'flex-1');
+    const formScroll = text.closest('.overflow-y-auto');
+    expect(formScroll).toBeInTheDocument();
+    expect(formScroll).toHaveClass('px-6', 'min-h-0', 'flex-1');
+
+    const append = within(dialog).getByRole('button', { name: 'Append' });
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(formScroll?.contains(append)).toBe(false);
+    expect(formScroll?.contains(cancel)).toBe(false);
+    expect(append.closest('.px-6')).toBeInTheDocument();
+    const reasonId = append.getAttribute('aria-describedby');
+    expect(reasonId).toBeTruthy();
+    expect(document.getElementById(reasonId ?? '')).toHaveTextContent(
+      'Confirm a source, a code:// anchor, or an unsourced marker.',
+    );
+
+    // Escape still reaches the dialog after the delayed draft replaces the loading body.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('ignores repeated Ctrl+Enter and double-clicks after a stale checksum', async () => {
+    let attempts = 0;
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_accept') {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(
+            new ApiError(409, 'stale_checksum', 'the note changed', {
+              error: { code: 'stale_checksum', message: 'the note changed' },
+            }),
+          );
+        }
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+
+    const text = within(dialog).getByLabelText('Text');
+    await user.click(text);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(/Your text is kept; submit again/);
+    expect(attempts).toBe(1);
+
+    // Held Ctrl+Enter (repeat: true) and the second click of a double-click (detail: 2)
+    // must not silently confirm the refreshed draft.
+    fireEvent.keyDown(text, { key: 'Enter', ctrlKey: true, repeat: true });
+    const append = within(dialog).getByRole('button', { name: 'Append' });
+    fireEvent.click(append, { detail: 2 });
+    expect(attempts).toBe(1);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // A distinct click submits the refreshed draft.
+    await user.click(append);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(attempts).toBe(2);
+  });
+
+  it.each([404, 200, 409])('keeps focus on retry and ignores %i after Escape', async (status) => {
+    const reply = delayedReply();
+    let attempts = 0;
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_accept') {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(
+            new ApiError(409, 'stale_checksum', 'the note changed', {
+              error: { code: 'stale_checksum', message: 'the note changed' },
+            }),
+          );
+        }
+        const result = inner(route, body, options);
+        return reply.pending.then(() => {
+          if (status === 404) throw new ApiError(404, 'not_found', 'no such write session');
+          if (status === 409) throw new ApiError(409, 'stale_checksum', 'the note changed');
+          return result;
+        });
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+
+    const text = within(dialog).getByLabelText('Text');
+    await user.click(text);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.parentElement).toHaveFocus();
+
+    // Retry from the focused error wrapper; focus must move inside the dialog before unmount.
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(attempts).toBe(2);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(text).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(api.closed).toEqual(['w1']);
+    const calls = api.calls.length;
+    await act(async () => {
+      reply.release();
+      await reply.pending;
+    });
+    expect(api.opened).toEqual(['w1']);
+    expect(api.calls).toHaveLength(calls);
+    expect(screen.queryByText(/Endorsed \(indexing…\)/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Appended 1 line/)).not.toBeInTheDocument();
+  });
+
+  it('moves keyboard focus to the save error after a failed shortcut submission', async () => {
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_accept') {
+        return Promise.reject(
+          new ApiError(409, 'stale_checksum', 'the note changed', {
+            error: { code: 'stale_checksum', message: 'the note changed' },
+          }),
+        );
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+
+    const text = within(dialog).getByLabelText('Text');
+    await user.click(text);
+    expect(text).toHaveFocus();
+    await user.keyboard('{Control>}{Enter}{/Control}');
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(/Your text is kept; submit again/);
+    const wrapper = alert.parentElement;
+    expect(wrapper).toHaveAttribute('tabindex', '-1');
+    expect(wrapper).toHaveFocus();
+  });
+
+  it('keeps the scrollable error body keyboard-focusable alongside Cancel when drafting fails', async () => {
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_draft') {
+        return Promise.reject(
+          new ApiError(500, 'internal', 'The draft failed with a long diagnostic message.'),
+        );
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The draft failed with a long diagnostic message.',
+    );
+    const body = within(dialog).getByRole('region', { name: 'Review draft' });
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(body).toHaveAttribute('tabindex', '0');
+    expect(body).toHaveFocus();
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.tab();
+    expect(body).toHaveFocus();
+  });
+
   it('ends the write session when the person cancels, and sends it on the write', async () => {
     const { user, api } = renderInbox();
     await screen.findByRole('list', { name: 'Review inbox' });
@@ -578,6 +815,33 @@ describe('the review inbox', () => {
     expect(triage).toEqual(['review_draft:w1', 'review_draft:w2', 'review_dismiss:w2']);
     expect(api.closed).toEqual(['w1']);
     now.mockRestore();
+  });
+
+  it('does not write after Escape while refreshing an idle session’s draft', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog');
+    await confirmUnsourced(user, dialog);
+    now.mockReturnValue(1_000_000 + SESSION_REFRESH_MS + 1);
+
+    const reply = delayedReply();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      const result = inner(route, body, options);
+      return route === 'review_draft' ? reply.pending.then(() => result) : result;
+    };
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(api.calls.at(-1)).toMatchObject({ tool: 'review_draft', session: 'w2' });
+    await user.keyboard('{Escape}');
+    expect(api.closed).toEqual(['w1', 'w2']);
+    const calls = api.calls.length;
+    await act(async () => {
+      reply.release();
+      await reply.pending;
+    });
+    expect(api.calls).toHaveLength(calls);
   });
 
   it('opens another session and keeps the text when the server has ended the first', async () => {
