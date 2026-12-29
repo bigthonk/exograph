@@ -36,7 +36,7 @@ const EXTERNAL: &str = "revision case gap: external change or missed write";
 const LIMIT: &str = "revision case gap: capture limit exceeded";
 pub(crate) const MAX_BYTES: u64 = 8 << 20;
 pub(crate) const MAX_PINS: usize = 128;
-const MAX_RETAINED: u64 = 32 << 20;
+pub(crate) const MAX_RETAINED: u64 = 32 << 20;
 
 pub(crate) fn read_private(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {

@@ -139,29 +139,51 @@ space for atomic writes. See the [live check](../../eval/revision_cases/README.m
 
 When serving the HTTP API (`exograph serve --http <addr> --ui` or `exograph ui`),
 authorized readers can list and paginate committed cases through `GET /api/cases`
-without changing the eight frozen v2 MCP tools:
+(specified in the additive [cases-v1 contract](../contract/cases-v1.json))
+without changing `docs/contract/api-v1.json` or the eight frozen v2 MCP tools:
 
 - `GET /api/cases[?cursor=<c>&limit=<1..200>]` lists unexpired committed cases in
-  commit order and reports store-level completeness (`status`: `"complete"` or
-  `"incomplete"`, optional `gap` diagnostic).
+  commit order and reports store-level completeness (`complete`: boolean,
+  `status`: `"partial"`, `"complete"`, or `"incomplete"`, optional `gap`
+  diagnostic).
 - `GET /api/cases?event=<id>[&cursor=<c>&limit=<1..200>]` returns the frozen
   pre-change eligible decision revisions (excluding the corrected source itself,
   preserving unlinked controls, historical validity and inclusion reason
   `"decision"`) and directed typed paths (`mentions`, `src`, `served`, etc.,
   keeping whole-note targets distinct from exact line occurrences).
+- `before.complete` reports capture snapshot completeness only and stays
+  invariant across page sizes and byte cuts. Page/chain `status` is `"partial"`
+  on healthy intermediate pages (`more: true`), `"complete"` only on a terminal
+  page (`more: false`) with no capture gap, graph/path limit, or response cut
+  along the cursor chain, and `"incomplete"` with distinct `incomplete_reasons`
+  (`"incomplete_capture"`, `"graph_limit"`, `"path_limit"`, `"response_cut"`)
+  whenever an omission occurred. Because pagination is stateless, end-to-end
+  delivery completeness still requires the client to verify every page once
+  from `cursor = null` through `more = false`.
 - Callers without both an explicit `readers` grant and current vault read access
   receive a generic `404 not_found` without revealing store state, counts,
   identifiers or query validation details.
 - Cursors are opaque and bound to the route, event, page size (`limit`), caller
-  chain, immutable snapshot (including effective expiry) and caller permissions.
-  Replaying another identity's cursor or changing `limit` returns
-  `400 invalid_argument`; permission, snapshot or retention changes return
+  chain, immutable snapshot (including effective expiry), offset, prior
+  cut/truncation flags, and caller permissions. Replaying another identity's
+  cursor or changing `limit` returns `400 invalid_argument`; tampering with
+  offset or flags, or changing permissions, snapshot, or retention, returns
   `410 cursor_expired`. Earlier response cuts propagate through subsequent pages
-  so a terminal page never claims completeness after a cut.
-- Expired cases return `410 case_expired` before physical cleanup and when
-  resumed with a cursor whose expiry has passed. After maintenance physically
-  purges expired pins in accordance with the retention policy, a fresh lookup
-  without a cursor returns `404 not_found` (or `503 case_unavailable` if a store
-  gap is recorded). Missing or damaged store boundaries or damaged gap markers
-  return `503 case_unavailable` (or mark partial lists `incomplete`) and never
-  fall back to current vault files. See the [live reader check](../../eval/revision_cases/README.md#live-case-reader).
+  as `"response_cut"` without conflating with `"path_limit"`.
+- Store and expiry diagnostics:
+  - Expired cases return `410 case_expired` while their pin remains on disk and
+    when resumed with a cursor whose original expiry has elapsed. After
+    maintenance physically purges expired pins, a fresh lookup without a cursor
+    returns `404 not_found` on a clean store (or `503 case_unavailable` when a
+    store gap or damaged boundary is present).
+  - A damaged gap marker (truncated, unreadable, control characters, or empty
+    detail after `revision case gap:`) makes both list and detail endpoints
+    return `503 case_unavailable`, even when active pins exist.
+  - A valid store gap marker causes list to return `200` with
+    `status: "incomplete"`, `complete: false`, `incomplete_reasons: ["store_gap"]`,
+    and `gap`; detail still serves matching digest-verified active pins and
+    returns `503 case_unavailable` for any absent valid event ID.
+  - Damaged manifests (including duplicate pin IDs or aggregate retained bytes
+    above 32 MiB) and missing or corrupt pins return `503 case_unavailable` and
+    never reconstruct absent state from current vault files. See the
+    [live reader check](../../eval/revision_cases/README.md#live-case-reader).

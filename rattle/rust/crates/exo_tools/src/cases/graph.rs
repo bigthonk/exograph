@@ -122,6 +122,7 @@ pub(super) struct CandidateItem {
     pub(super) to: Option<String>,
     pub(super) paths: Vec<Vec<PathHop>>,
     pub(super) paths_truncated: bool,
+    pub(super) path_limit_hit: bool,
 }
 
 /// Prepared pre-change graph for one event. Graph construction and reverse BFS
@@ -137,12 +138,10 @@ pub(super) struct CaseGraph<'a> {
     line_dist: BTreeMap<(u32, u32), usize>,
     note_dist: Vec<Option<usize>>,
     pub(super) graph_truncated: bool,
-    pub(super) any_min_dist_truncated: bool,
 }
 
 pub(super) struct ProjectedPage {
     pub(super) items: Vec<CandidateItem>,
-    pub(super) any_truncated: bool,
 }
 
 fn valid_hex_64(text: &str) -> bool {
@@ -569,7 +568,6 @@ impl<'a> CaseGraph<'a> {
                 line_dist: BTreeMap::new(),
                 note_dist: Vec::new(),
                 graph_truncated: false,
-                any_min_dist_truncated: false,
             };
         }
 
@@ -779,14 +777,7 @@ impl<'a> CaseGraph<'a> {
         eligible.sort();
 
         let mut eligible_indices = Vec::with_capacity(eligible.len());
-        let mut any_min_dist_truncated = false;
         for (_, _, _, _, _, idx) in eligible {
-            let obs = &before.lines[idx];
-            if let Some(&d) = line_dist.get(&(obs.note, obs.line)) {
-                if d > MAX_PATH_DEPTH {
-                    any_min_dist_truncated = true;
-                }
-            }
             eligible_indices.push(idx);
         }
 
@@ -801,7 +792,6 @@ impl<'a> CaseGraph<'a> {
             line_dist,
             note_dist,
             graph_truncated,
-            any_min_dist_truncated,
         }
     }
 
@@ -809,18 +799,31 @@ impl<'a> CaseGraph<'a> {
         self.eligible_indices.len()
     }
 
+    pub(super) fn edge_limit_hit(&self) -> bool {
+        self.graph_truncated
+    }
+
     /// Projects only the requested slice `start..end` under a bounded per-request work budget.
     pub(super) fn project_slice(&self, start: usize, count: usize) -> ProjectedPage {
+        self.project_slice_with_budget(start, count, MAX_PATH_WORK, MAX_REQUEST_WORK)
+    }
+
+    pub(super) fn project_slice_with_budget(
+        &self,
+        start: usize,
+        count: usize,
+        per_candidate_cap: usize,
+        request_cap: usize,
+    ) -> ProjectedPage {
         let end = start.saturating_add(count).min(self.eligible_indices.len());
         let slice = &self.eligible_indices[start..end];
         let mut items = Vec::with_capacity(slice.len());
-        let mut any_truncated = self.graph_truncated || self.any_min_dist_truncated;
-        let mut request_budget = MAX_REQUEST_WORK;
+        let mut request_budget = request_cap;
 
         for &idx in slice {
             let obs = &self.batch.before.lines[idx];
             let origin = (obs.note, obs.line);
-            let per_cand_budget = request_budget.min(MAX_PATH_WORK);
+            let per_cand_budget = request_budget.min(per_candidate_cap);
             let (paths, truncated, used) = enumerate_paths(
                 origin,
                 self.prior_note,
@@ -834,10 +837,6 @@ impl<'a> CaseGraph<'a> {
                 per_cand_budget,
             );
             request_budget = request_budget.saturating_sub(used);
-            let item_truncated = truncated || self.graph_truncated;
-            if item_truncated {
-                any_truncated = true;
-            }
             items.push(CandidateItem {
                 note: obs.note,
                 line: obs.line,
@@ -847,14 +846,12 @@ impl<'a> CaseGraph<'a> {
                 from: obs.from.clone(),
                 to: obs.to.clone(),
                 paths,
-                paths_truncated: item_truncated,
+                paths_truncated: truncated || self.graph_truncated,
+                path_limit_hit: truncated,
             });
         }
 
-        ProjectedPage {
-            items,
-            any_truncated,
-        }
+        ProjectedPage { items }
     }
 }
 
@@ -903,7 +900,11 @@ fn enumerate_paths(
     let mut work: usize = 0;
 
     for target_depth in min_dist..=MAX_PATH_DEPTH {
-        if work >= max_work || (truncated && found.len() >= MAX_PATHS_PER_CANDIDATE) {
+        if truncated && found.len() >= MAX_PATHS_PER_CANDIDATE {
+            break;
+        }
+        if work >= max_work {
+            truncated = true;
             break;
         }
         let mut stack: Vec<SearchFrame> = vec![SearchFrame {
@@ -918,12 +919,6 @@ fn enumerate_paths(
         let mut visited_notes: Vec<u32> = Vec::new();
 
         while let Some(frame) = stack.last_mut() {
-            if work >= max_work {
-                truncated = true;
-                break;
-            }
-            work += 1;
-
             let origin = frame.origin;
             let Some(hops) = outgoing.get(&origin) else {
                 let owns_hop = frame.owns_hop;
@@ -940,10 +935,12 @@ fn enumerate_paths(
             if let Some(tn) = frame.note_target {
                 let candidates = &lines_with_edges[tn as usize];
                 let mut next_frame: Option<(u32, u32)> = None;
+                let mut budget_hit = false;
                 let rem = target_depth.saturating_sub(current.len());
                 while frame.note_line_idx < candidates.len() {
                     if work >= max_work {
                         truncated = true;
+                        budget_hit = true;
                         break;
                     }
                     work += 1;
@@ -958,16 +955,32 @@ fn enumerate_paths(
                             next_frame = Some(next_line);
                             break;
                         }
-                        Some(_) if target_depth == MAX_PATH_DEPTH => {
+                        Some(_)
+                            if target_depth == MAX_PATH_DEPTH
+                                && !truncated
+                                && can_reach_avoiding_visited(
+                                    &[next_line],
+                                    prior_note,
+                                    prior_line,
+                                    outgoing,
+                                    lines_with_edges,
+                                    &visited_lines,
+                                    &visited_notes,
+                                    None,
+                                    &mut work,
+                                    max_work,
+                                ) =>
+                        {
                             truncated = true;
                         }
                         _ => {}
                     }
                 }
-                if work >= max_work {
-                    break;
-                }
                 if let Some(next_line) = next_frame {
+                    if work >= max_work {
+                        truncated = true;
+                        break;
+                    }
                     visited_lines.push(next_line);
                     stack.push(SearchFrame {
                         origin: next_line,
@@ -976,6 +989,8 @@ fn enumerate_paths(
                         note_target: None,
                         note_line_idx: 0,
                     });
+                } else if budget_hit {
+                    break;
                 } else {
                     // Done exploring continuations from `tn`; pop the whole-note hop.
                     frame.note_target = None;
@@ -997,6 +1012,12 @@ fn enumerate_paths(
                 }
                 continue;
             }
+
+            if work >= max_work {
+                truncated = true;
+                break;
+            }
+            work += 1;
 
             let hop = &hops[frame.hop_idx];
             frame.hop_idx += 1;
@@ -1039,7 +1060,21 @@ fn enumerate_paths(
                         continue;
                     };
                     if d > rem {
-                        if target_depth == MAX_PATH_DEPTH {
+                        if target_depth == MAX_PATH_DEPTH
+                            && !truncated
+                            && can_reach_avoiding_visited(
+                                &[next_line],
+                                prior_note,
+                                prior_line,
+                                outgoing,
+                                lines_with_edges,
+                                &visited_lines,
+                                &visited_notes,
+                                None,
+                                &mut work,
+                                max_work,
+                            )
+                        {
                             truncated = true;
                         }
                         continue;
@@ -1062,17 +1097,37 @@ fn enumerate_paths(
                         continue;
                     };
                     if d > rem {
-                        if target_depth == MAX_PATH_DEPTH
-                            && has_unvisited_reachable_line(
-                                &lines_with_edges[tn as usize],
-                                tn,
-                                &visited_lines,
-                                line_dist,
-                                &mut work,
-                                max_work,
-                            )
-                        {
-                            truncated = true;
+                        if target_depth == MAX_PATH_DEPTH && !truncated {
+                            let mut starts = Vec::new();
+                            let mut note_budget_hit = false;
+                            for &tl in &lines_with_edges[tn as usize] {
+                                if work >= max_work {
+                                    note_budget_hit = true;
+                                    break;
+                                }
+                                work += 1;
+                                let key = (tn, tl);
+                                if !visited_lines.contains(&key) && line_dist.contains_key(&key) {
+                                    starts.push(key);
+                                }
+                            }
+                            if note_budget_hit
+                                || (!starts.is_empty()
+                                    && can_reach_avoiding_visited(
+                                        &starts,
+                                        prior_note,
+                                        prior_line,
+                                        outgoing,
+                                        lines_with_edges,
+                                        &visited_lines,
+                                        &visited_notes,
+                                        Some(tn),
+                                        &mut work,
+                                        max_work,
+                                    ))
+                            {
+                                truncated = true;
+                            }
                         }
                         continue;
                     }
@@ -1090,22 +1145,72 @@ fn enumerate_paths(
     (found, truncated, work)
 }
 
-fn has_unvisited_reachable_line(
-    lines: &[u32],
-    note: u32,
+/// Checks whether a simple continuation from any line in `starts` can reach
+/// `(prior_note, prior_line)` without revisiting `visited_lines` or `visited_notes`.
+/// Conservatively returns `true` if `work` reaches `max_work` before ruling it out.
+#[allow(clippy::too_many_arguments)]
+fn can_reach_avoiding_visited(
+    starts: &[(u32, u32)],
+    prior_note: u32,
+    prior_line: u32,
+    outgoing: &BTreeMap<(u32, u32), Vec<OutHop>>,
+    lines_with_edges: &[Vec<u32>],
     visited_lines: &[(u32, u32)],
-    line_dist: &BTreeMap<(u32, u32), usize>,
+    visited_notes: &[u32],
+    extra_visited_note: Option<u32>,
     work: &mut usize,
     max_work: usize,
 ) -> bool {
-    for &tl in lines {
+    let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
+    let mut seen_lines: BTreeSet<(u32, u32)> = BTreeSet::new();
+    let mut seen_notes: BTreeSet<u32> = BTreeSet::new();
+    if let Some(n) = extra_visited_note {
+        seen_notes.insert(n);
+    }
+    for &start in starts {
+        if !visited_lines.contains(&start) && seen_lines.insert(start) {
+            queue.push_back(start);
+        }
+    }
+    while let Some(curr) = queue.pop_front() {
         if *work >= max_work {
             return true;
         }
         *work += 1;
-        let key = (note, tl);
-        if !visited_lines.contains(&key) && line_dist.contains_key(&key) {
-            return true;
+        let Some(hops) = outgoing.get(&curr) else {
+            continue;
+        };
+        for hop in hops {
+            if *work >= max_work {
+                return true;
+            }
+            *work += 1;
+            if is_source_target(hop.target, prior_note, prior_line) {
+                return true;
+            }
+            match hop.target {
+                Target::Line(tn, tl) => {
+                    let next = (tn, tl);
+                    if !visited_lines.contains(&next) && seen_lines.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+                Target::Note(tn) => {
+                    if visited_notes.contains(&tn) || !seen_notes.insert(tn) {
+                        continue;
+                    }
+                    for &tl in &lines_with_edges[tn as usize] {
+                        if *work >= max_work {
+                            return true;
+                        }
+                        *work += 1;
+                        let next = (tn, tl);
+                        if !visited_lines.contains(&next) && seen_lines.insert(next) {
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
         }
     }
     false
@@ -1329,7 +1434,7 @@ mod tests {
         let batch = parse_batch(&raw, "fair", "org").unwrap();
         let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
         let projected = graph.project_slice(0, graph.candidate_count());
-        assert!(!projected.any_truncated);
+        assert!(projected.items.iter().all(|c| !c.paths_truncated));
         let ids: Vec<(&str, u32)> = projected
             .items
             .iter()
@@ -1441,7 +1546,7 @@ mod tests {
         let batch = parse_batch(&sample_batch_at(5, before, events), "fair", "org").unwrap();
         let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
         let projected = graph.project_slice(0, graph.candidate_count());
-        assert!(!projected.any_truncated);
+        assert!(projected.items.iter().all(|c| !c.paths_truncated));
         let leaf = &projected.items[2];
         assert_eq!(leaf.paths.len(), 2);
         assert_eq!(leaf.paths[0][1].from_line, 5);
@@ -1536,7 +1641,7 @@ mod tests {
         let batch = parse_batch(&raw, "fair", "org").unwrap();
         let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
         let projected = graph.project_slice(0, graph.candidate_count());
-        assert!(projected.any_truncated);
+        assert!(projected.items.iter().any(|c| c.paths_truncated));
         // Hop 8 (index 7) fits completely, hop 9 (index 8) is truncated.
         assert!(!projected.items[7].paths_truncated);
         assert_eq!(projected.items[7].paths[0].len(), MAX_PATH_DEPTH);
@@ -1555,54 +1660,366 @@ mod tests {
     }
 
     #[test]
-    fn large_graph_slice_pagination_and_edge_budget_stay_bounded() {
+    fn exact_work_budget_long_cycle_boundaries_and_scoped_handles() {
         let (scope, reach) = org_reach();
-        let mut notes = vec![note_val("source.md", "src")];
-        let mut lines = vec![line_val(0, 5, "src000000000", "fact", Some("w0"))];
-        let mut rels = Vec::new();
-        let mut writes = vec![write_val("w0", 1)];
-        for i in 1..=250u32 {
-            let name = format!("d{i:03}.md");
-            notes.push(note_val(&name, &name));
-            let w = format!("w{i}");
-            lines.push(line_val(i, 5, &format!("dec{i:09}"), "decision", Some(&w)));
-            rels.push(rel_val(i, 5, "mentions", 0, None, false));
-            writes.push(write_val(&w, u64::from(i) + 1));
+
+        // 1. Exact-budget whole-note continuation: D -> whole note N (8 lines, only line 8 reaches S).
+        //    Hop D->N consumes 1 unit, scanning 8 lines consumes 8 units (total 9);
+        //    with max_work = 9 the continuation is discovered right at the budget boundary
+        //    and MUST report paths_truncated = true (never paths=[] with truncated=false).
+        {
+            let mut lines = vec![
+                line_val(0, 5, "src000000000", "fact", Some("w0")),
+                line_val(2, 5, "dec000000000", "decision", Some("w1")),
+            ];
+            let mut rels = vec![rel_val(2, 5, "mentions", 1, None, false)];
+            for i in 1..=8u32 {
+                lines.push(line_val(1, i, &format!("mid{i:09}"), "fact", Some("w0")));
+                if i < 8 {
+                    // Self-loop keeps lines 1..7 in lines_with_edges without reaching S.
+                    rels.push(rel_val(
+                        1,
+                        i,
+                        "mentions",
+                        1,
+                        Some(&format!("mid{i:09}")),
+                        true,
+                    ));
+                } else {
+                    rels.push(rel_val(1, i, "mentions", 0, None, false));
+                }
+            }
+            let before = ObjectBuilder::new()
+                .field("complete", true)
+                .field("through", 2)
+                .field(
+                    "notes",
+                    vec![
+                        note_val("s.md", "s"),
+                        note_val("mid.md", "m"),
+                        note_val("d.md", "d"),
+                    ],
+                )
+                .field("lines", lines)
+                .field("relations", rels)
+                .field("served", Value::Array(Vec::new()))
+                .field("writes", vec![write_val("w0", 1), write_val("w1", 2)])
+                .build();
+            let events = Value::Array(vec![
+                ObjectBuilder::new()
+                    .field("event", hash("e-budget-note"))
+                    .field(
+                        "prior",
+                        event_line_val("s.md", "s", 5, "src000000000", "fact"),
+                    )
+                    .field(
+                        "revision",
+                        event_line_val("s.md", "s2", 6, "new000000000", "supersedes"),
+                    )
+                    .build(),
+            ]);
+            let batch = parse_batch(&sample_batch_at(3, before, events), "fair", "org").unwrap();
+            let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+            // At exact budget 9, the continuation at line 8 is found on unit 9 and cannot be explored.
+            let tight = graph.project_slice_with_budget(0, 1, 9, 9);
+            assert!(tight.items[0].paths.is_empty());
+            assert!(tight.items[0].paths_truncated);
+            assert!(tight.items[0].path_limit_hit);
+            // With generous budget, the single 2-hop path is returned untruncated.
+            let full = graph.project_slice(0, 1);
+            assert_eq!(full.items[0].paths.len(), 1);
+            assert_eq!(full.items[0].paths[0].len(), 2);
+            assert!(!full.items[0].paths_truncated);
         }
-        let before = ObjectBuilder::new()
-            .field("complete", true)
-            .field("through", 251)
-            .field("notes", notes)
-            .field("lines", lines)
-            .field("relations", rels)
-            .field("served", Value::Array(Vec::new()))
-            .field("writes", writes)
-            .build();
-        let events = Value::Array(vec![
-            ObjectBuilder::new()
-                .field("event", hash("e-large"))
+
+        // 2. Exact-budget 2-hop graph (D -> M -> S) with max_work = 1, 2, 3.
+        {
+            let before = ObjectBuilder::new()
+                .field("complete", true)
+                .field("through", 2)
                 .field(
-                    "prior",
-                    event_line_val("source.md", "src", 5, "src000000000", "fact"),
+                    "notes",
+                    vec![
+                        note_val("s.md", "s"),
+                        note_val("m.md", "m"),
+                        note_val("d.md", "d"),
+                    ],
                 )
                 .field(
-                    "revision",
-                    event_line_val("source.md", "src2", 6, "new000000000", "supersedes"),
+                    "lines",
+                    vec![
+                        line_val(0, 5, "src000000000", "fact", Some("w0")),
+                        line_val(1, 5, "mid000000000", "fact", Some("w0")),
+                        line_val(2, 5, "dec000000000", "decision", Some("w1")),
+                    ],
                 )
-                .build(),
-        ]);
-        let batch = parse_batch(&sample_batch_at(252, before, events), "fair", "org").unwrap();
-        let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
-        assert_eq!(graph.candidate_count(), 250);
-        assert!(!graph.graph_truncated);
-        // Project only a single-item slice at offset 120.
-        let slice = graph.project_slice(120, 1);
-        assert_eq!(slice.items.len(), 1);
-        assert!(!slice.any_truncated);
-        assert_eq!(
-            batch.before.notes[slice.items[0].note as usize].path,
-            "d121.md"
+                .field(
+                    "relations",
+                    vec![
+                        rel_val(2, 5, "mentions", 1, Some("mid000000000"), true),
+                        rel_val(1, 5, "mentions", 0, Some("src000000000"), true),
+                    ],
+                )
+                .field("served", Value::Array(Vec::new()))
+                .field("writes", vec![write_val("w0", 1), write_val("w1", 2)])
+                .build();
+            let events = Value::Array(vec![
+                ObjectBuilder::new()
+                    .field("event", hash("e-2hop"))
+                    .field(
+                        "prior",
+                        event_line_val("s.md", "s", 5, "src000000000", "fact"),
+                    )
+                    .field(
+                        "revision",
+                        event_line_val("s.md", "s2", 6, "new000000000", "supersedes"),
+                    )
+                    .build(),
+            ]);
+            let batch = parse_batch(&sample_batch_at(3, before, events), "fair", "org").unwrap();
+            let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+            for cap in [1usize, 2, 3] {
+                let p = graph.project_slice_with_budget(0, 1, cap, cap);
+                assert!(
+                    !p.items[0].paths.is_empty() || p.items[0].paths_truncated,
+                    "budget {cap} silently dropped path"
+                );
+                assert!(
+                    p.items[0].paths_truncated,
+                    "budget {cap} did not finish depth 8"
+                );
+            }
+            let full = graph.project_slice(0, 1);
+            assert_eq!(full.items[0].paths.len(), 1);
+            assert!(!full.items[0].paths_truncated);
+        }
+
+        // 3. Long 8-edge cycle (D -> A -> B -> C -> E -> F -> G -> H -> D, plus D -> S):
+        //    must return the sole simple path [D -> S] with paths_truncated = false!
+        {
+            let names = ["s", "d", "a", "b", "c", "e", "f", "g", "h"];
+            let notes: Vec<Value> = names
+                .iter()
+                .map(|n| note_val(&format!("{n}.md"), n))
+                .collect();
+            let mut lines = vec![
+                line_val(0, 5, "src000000000", "fact", Some("w0")),
+                line_val(1, 5, "dec000000000", "decision", Some("w1")),
+            ];
+            for (idx, n) in names.iter().enumerate().skip(2) {
+                lines.push(line_val(
+                    idx as u32,
+                    5,
+                    &format!("cyc{n}00000000"),
+                    "fact",
+                    Some("w0"),
+                ));
+            }
+            let rels = vec![
+                rel_val(1, 5, "mentions", 0, Some("src000000000"), true), // D -> S
+                rel_val(1, 5, "mentions", 2, Some("cyca00000000"), true), // D -> A
+                rel_val(2, 5, "mentions", 3, Some("cycb00000000"), true), // A -> B
+                rel_val(3, 5, "mentions", 4, Some("cycc00000000"), true), // B -> C
+                rel_val(4, 5, "mentions", 5, Some("cyce00000000"), true), // C -> E
+                rel_val(5, 5, "mentions", 6, Some("cycf00000000"), true), // E -> F
+                rel_val(6, 5, "mentions", 7, Some("cycg00000000"), true), // F -> G
+                rel_val(7, 5, "mentions", 8, Some("cych00000000"), true), // G -> H
+                rel_val(8, 5, "mentions", 1, Some("dec000000000"), true), // H -> D
+            ];
+            let before = ObjectBuilder::new()
+                .field("complete", true)
+                .field("through", 2)
+                .field("notes", notes)
+                .field("lines", lines)
+                .field("relations", rels)
+                .field("served", Value::Array(Vec::new()))
+                .field("writes", vec![write_val("w0", 1), write_val("w1", 2)])
+                .build();
+            let events = Value::Array(vec![
+                ObjectBuilder::new()
+                    .field("event", hash("e-long-cycle"))
+                    .field(
+                        "prior",
+                        event_line_val("s.md", "s", 5, "src000000000", "fact"),
+                    )
+                    .field(
+                        "revision",
+                        event_line_val("s.md", "s2", 6, "new000000000", "supersedes"),
+                    )
+                    .build(),
+            ]);
+            let batch = parse_batch(&sample_batch_at(3, before, events), "fair", "org").unwrap();
+            let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+            let projected = graph.project_slice(0, 1);
+            assert_eq!(projected.items[0].paths.len(), 1);
+            assert_eq!(projected.items[0].paths[0].len(), 1);
+            assert!(
+                !projected.items[0].paths_truncated,
+                "8-edge cycle back through D must not trigger false depth truncation"
+            );
+        }
+
+        // 4. Scoped handle separation across project and scope for otherwise identical revisions.
+        let h_a = line_handle("fair", "org", "a.md", &csum("v1"), 5, Some("abc123456789"));
+        let h_proj = line_handle("other", "org", "a.md", &csum("v1"), 5, Some("abc123456789"));
+        let h_scope = line_handle(
+            "fair",
+            "team/ops",
+            "a.md",
+            &csum("v1"),
+            5,
+            Some("abc123456789"),
         );
-        assert_eq!(slice.items[0].paths.len(), 1);
+        assert_ne!(h_a, h_proj);
+        assert_ne!(h_a, h_scope);
+        assert_ne!(h_proj, h_scope);
+        let n_a = note_handle("fair", "org", "a.md", &csum("v1"));
+        let n_proj = note_handle("other", "org", "a.md", &csum("v1"));
+        let n_scope = note_handle("fair", "team/ops", "a.md", &csum("v1"));
+        assert_ne!(n_a, n_proj);
+        assert_ne!(n_a, n_scope);
+        assert_ne!(n_proj, n_scope);
+    }
+
+    #[test]
+    fn large_graph_crosses_edge_and_request_work_boundaries() {
+        let (scope, reach) = org_reach();
+
+        // Part A: Cross the real MAX_GRAPH_EDGES (65,536) limit via duplicate target expansion
+        // (260 source lines referencing a line_id that occurs 260 times in a note = 67,600 edges).
+        {
+            let mut lines = vec![line_val(0, 1, "src000000000", "fact", Some("w0"))];
+            let mut rels = Vec::new();
+            for i in 1..=260u32 {
+                lines.push(line_val(1, i, "dup000000000", "fact", Some("w0")));
+                lines.push(line_val(
+                    2,
+                    i,
+                    &format!("dec{i:09}"),
+                    "decision",
+                    Some("w1"),
+                ));
+                rels.push(rel_val(2, i, "mentions", 1, Some("dup000000000"), true));
+            }
+            rels.push(rel_val(1, 1, "mentions", 0, Some("src000000000"), true));
+            let before = ObjectBuilder::new()
+                .field("complete", true)
+                .field("through", 2)
+                .field(
+                    "notes",
+                    vec![
+                        note_val("s.md", "s"),
+                        note_val("dup.md", "dup"),
+                        note_val("d.md", "d"),
+                    ],
+                )
+                .field("lines", lines)
+                .field("relations", rels)
+                .field("served", Value::Array(Vec::new()))
+                .field("writes", vec![write_val("w0", 1), write_val("w1", 2)])
+                .build();
+            let events = Value::Array(vec![
+                ObjectBuilder::new()
+                    .field("event", hash("e-edge-cap"))
+                    .field(
+                        "prior",
+                        event_line_val("s.md", "s", 1, "src000000000", "fact"),
+                    )
+                    .field(
+                        "revision",
+                        event_line_val("s.md", "s2", 2, "new000000000", "supersedes"),
+                    )
+                    .build(),
+            ]);
+            let batch = parse_batch(&sample_batch_at(3, before, events), "fair", "org").unwrap();
+            let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+            assert!(
+                graph.edge_limit_hit(),
+                "expected MAX_GRAPH_EDGES to trigger"
+            );
+            let slice = graph.project_slice(0, 1);
+            assert!(slice.items[0].paths_truncated);
+        }
+
+        // Part B: Cross the real MAX_REQUEST_WORK (32,768) limit across a multi-candidate page
+        // while keeping a single-candidate page (limit=1) untruncated!
+        // Build a 10-layer fanout note where each decision points to a whole note with 1200 lines
+        // (1199 dead-end lines + 1 line reaching S). Scanning 1200 lines across 7 depths costs ~8400
+        // work per candidate -> 1 candidate finishes within MAX_PATH_WORK? No, keep 800 lines per
+        // note so 1 candidate uses ~5600 work (< 8192) and completes untruncated, while 7 candidates
+        // in one page exceed MAX_REQUEST_WORK (32,768) and truncate the last candidate!
+        {
+            let mut lines = vec![line_val(0, 1, "src000000000", "fact", Some("w0"))];
+            let mut rels = Vec::new();
+            for i in 1..=800u32 {
+                lines.push(line_val(1, i, &format!("mid{i:09}"), "fact", Some("w0")));
+                if i < 800 {
+                    rels.push(rel_val(
+                        1,
+                        i,
+                        "mentions",
+                        1,
+                        Some(&format!("mid{i:09}")),
+                        true,
+                    ));
+                } else {
+                    rels.push(rel_val(1, i, "mentions", 0, Some("src000000000"), true));
+                }
+            }
+            for c in 1..=8u32 {
+                lines.push(line_val(
+                    2,
+                    c,
+                    &format!("dec{c:09}"),
+                    "decision",
+                    Some("w1"),
+                ));
+                rels.push(rel_val(2, c, "mentions", 1, None, false));
+            }
+            let before = ObjectBuilder::new()
+                .field("complete", true)
+                .field("through", 2)
+                .field(
+                    "notes",
+                    vec![
+                        note_val("s.md", "s"),
+                        note_val("mid.md", "mid"),
+                        note_val("d.md", "d"),
+                    ],
+                )
+                .field("lines", lines)
+                .field("relations", rels)
+                .field("served", Value::Array(Vec::new()))
+                .field("writes", vec![write_val("w0", 1), write_val("w1", 2)])
+                .build();
+            let events = Value::Array(vec![
+                ObjectBuilder::new()
+                    .field("event", hash("e-req-budget"))
+                    .field(
+                        "prior",
+                        event_line_val("s.md", "s", 1, "src000000000", "fact"),
+                    )
+                    .field(
+                        "revision",
+                        event_line_val("s.md", "s2", 2, "new000000000", "supersedes"),
+                    )
+                    .build(),
+            ]);
+            let batch = parse_batch(&sample_batch_at(3, before, events), "fair", "org").unwrap();
+            let graph = CaseGraph::build(&batch, &batch.events[0], &scope, &reach);
+            assert!(!graph.edge_limit_hit());
+            // Single-item page fits inside both MAX_PATH_WORK (8192) and MAX_REQUEST_WORK (32768).
+            let one = graph.project_slice(7, 1);
+            assert_eq!(one.items[0].paths.len(), 1);
+            assert!(!one.items[0].paths_truncated);
+            // All 8 items in one page exhaust MAX_REQUEST_WORK (32768): early items succeed,
+            // later item(s) hit request budget and report paths_truncated = true.
+            let all = graph.project_slice(0, 8);
+            assert!(!all.items[0].paths_truncated);
+            assert!(
+                all.items[7].paths_truncated && all.items[7].path_limit_hit,
+                "expected 8th candidate to hit MAX_REQUEST_WORK"
+            );
+        }
     }
 }

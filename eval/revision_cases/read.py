@@ -190,15 +190,41 @@ def paginate_case(addr, token, event_id, limit=1):
         ):
             assert forbidden not in raw, f"leaked {forbidden!r}"
         pages.append((cursor, body))
+        assert "delivery_complete" not in body
         if not body["more"]:
             assert "cursor" not in body
-            assert body["delivery_complete"] == (body["status"] == "complete")
+            assert body["status"] in ("complete", "incomplete")
             break
-        assert body["delivery_complete"] is False
+        assert body["status"] in ("partial", "incomplete")
         nxt = body["cursor"]
         assert nxt not in seen_cursors
         seen_cursors.add(nxt)
         verify_cursor_structure(nxt, expect_expires=True)
+        cursor = nxt
+    return pages
+
+
+def paginate_list(addr, token, limit=1):
+    pages = []
+    cursor = None
+    seen_cursors = set()
+    while True:
+        params = {"limit": str(limit)}
+        if cursor is not None:
+            params["cursor"] = cursor
+        status, body, _ = api_get(addr, "/api/cases", token, params)
+        assert status == 200, f"expected 200, got {status}: {body}"
+        assert "delivery_complete" not in body
+        pages.append((cursor, body))
+        if not body["more"]:
+            assert "cursor" not in body
+            assert body["status"] in ("complete", "incomplete")
+            break
+        assert body["status"] in ("partial", "incomplete")
+        nxt = body["cursor"]
+        assert nxt not in seen_cursors
+        seen_cursors.add(nxt)
+        verify_cursor_structure(nxt, expect_expires=False)
         cursor = nxt
     return pages
 
@@ -227,8 +253,8 @@ def captured_event_recorded_at(root, event_id):
     raise AssertionError(f"event {event_id} not found in store")
 
 
-def normalize_for_oracle(pages, revisions, case, expected_recorded_at):
-    """Verify exact occurrence lines, handles and recorded_at, then normalize for check.py."""
+def normalize_for_oracle(pages, revisions, case, expected_event_id, expected_recorded_at):
+    """Verify exact event ID, occurrence lines, handles and recorded_at, then normalize for check.py."""
     line_aliases = {}
     note_aliases = {}
     for row in case["before"]:
@@ -266,6 +292,9 @@ def normalize_for_oracle(pages, revisions, case, expected_recorded_at):
 
     first = pages[0][1]
     event_id = first["case"]["event"]
+    assert event_id == expected_event_id, (
+        f"service returned event {event_id!r}, expected {expected_event_id!r}"
+    )
     through = first["before"]["through"]
     commit = first["correction"]["commit"]
     recorded_at = first["correction"]["recorded_at"]
@@ -280,10 +309,11 @@ def normalize_for_oracle(pages, revisions, case, expected_recorded_at):
     norm_pages = []
     for idx, (cur_in, body) in enumerate(pages):
         assert body["version"] == 1
-        assert body["status"] == "complete"
+        is_last = idx == len(pages) - 1
+        assert body["status"] == ("complete" if is_last else "partial")
         assert body["case"]["project"] == case["project"]
         assert body["case"]["scope"] == case["scope"]
-        assert body["case"]["event"] == event_id
+        assert body["case"]["event"] == expected_event_id
         assert body["case"]["reader"] == f'person:{case["reader"]}'
         assert body["before"]["through"] == through
         assert body["before"]["complete"] is True
@@ -385,11 +415,17 @@ def check_hall_lifecycle(binary, work):
         e1_recorded_at = captured_event_recorded_at(root, e1)
         before_pages = paginate_case(addr, bea_cred["token"], e1, limit=1)
         assert len(before_pages) == 4
-        normalize_for_oracle(before_pages, revisions, case, e1_recorded_at)
+        normalize_for_oracle(before_pages, revisions, case, e1, e1_recorded_at)
+
+        # Changing `limit` mid-page on detail endpoint is rejected with 400 invalid_argument on cursor.
+        bea_p2_cursor = before_pages[0][1]["cursor"]
+        st, err, _ = api_get(
+            addr, "/api/cases", bea_cred["token"], {"event": e1, "limit": "2", "cursor": bea_p2_cursor}
+        )
+        assert st == 400 and err["error"]["code"] == "invalid_argument" and err["error"]["field"] == "cursor"
 
         # Unauthorized callers (alex has org vault access, cora has garage access) see generic not_found,
         # including for malformed query parameters (`event=`, `bogus=1`, duplicate `event`).
-        bea_p2_cursor = before_pages[0][1]["cursor"]
         for tok in (alex_cred["token"], cora_cred["token"]):
             for params in (None, {"event": e1}, {"event": e1, "cursor": bea_p2_cursor}, {"event": "missing"}):
                 st, err, _ = api_get(addr, "/api/cases", tok, params)
@@ -423,13 +459,24 @@ def check_hall_lifecycle(binary, work):
         e2 = listed["cases"][1]["event"]
         assert listed["cases"][0]["recorded_at"] <= listed["cases"][1]["recorded_at"]
 
+        # Multi-page list traversal (`limit=1` across 2 events) + list `limit` mismatch check.
+        list_pages = paginate_list(addr, fresh_bea["token"], limit=1)
+        assert len(list_pages) == 2
+        assert list_pages[0][1]["status"] == "partial" and list_pages[0][1]["complete"] is True
+        assert list_pages[1][1]["status"] == "complete" and list_pages[1][1]["complete"] is True
+        assert [p[1]["cases"][0]["event"] for p in list_pages] == [e1, e2]
+        st, err, _ = api_get(
+            addr, "/api/cases", fresh_bea["token"], {"limit": "2", "cursor": list_pages[0][1]["cursor"]}
+        )
+        assert st == 400 and err["error"]["code"] == "invalid_argument" and err["error"]["field"] == "cursor"
+
         after_pages = paginate_case(addr, fresh_bea["token"], e1, limit=1)
         assert len(after_pages) == len(before_pages)
         for (_, b), (_, a) in zip(before_pages, after_pages):
             assert b["before"] == a["before"]
             assert b["correction"] == a["correction"]
             assert b["items"] == a["items"]
-        normalize_for_oracle(after_pages, revisions, case, e1_recorded_at)
+        normalize_for_oracle(after_pages, revisions, case, e1, e1_recorded_at)
 
         # Unrelated eligible decisions remain available in e2, while corrected decision seats-1 is excluded.
         e2_pages = paginate_case(addr, fresh_bea["token"], e2, limit=10)
@@ -676,7 +723,9 @@ def check_team_scope_and_graph_semantics(binary, work):
         )
         assert st == 404 and err["error"]["code"] == "not_found"
 
-    # Also verify post-cleanup cursor expiry (cursor issued before expiry -> 410 after sync purge).
+    # Verify both post-cleanup cursor outcomes after sync purge:
+    # 1. A long-lived cursor whose pin was purged early (retention shortened) -> 503 case_unavailable.
+    # 2. A short-lived cursor whose own original expiry elapsed before sync purge -> 410 case_expired.
     (root / "exograph.toml").write_text(
         'schema = 2\norganisation = "acme"\n'
         '[people.alex]\nteams = ["ops"]\n'
@@ -685,18 +734,50 @@ def check_team_scope_and_graph_semantics(binary, work):
     )
     write_policy(root, "acme", vault, 3600, ["person:bea"])
     with api_server(binary, root) as addr:
-        p1 = api_get(addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1"})[1]
-        saved_cursor = p1["cursor"]
-        # Shorten retention to 1s, wait past expiry, purge via sync!
-        write_policy(root, "acme", vault, 1, ["person:bea"])
-        time.sleep(1.1)
+        long_cursor = api_get(
+            addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1"}
+        )[1]["cursor"]
+        # Shorten retention to 2s, capture a fresh short-lived event, issue a cursor whose
+        # embedded expiry (`e`) is ~2s away, then sleep past expiry and purge via sync.
+        write_policy(root, "acme", vault, 2, ["person:bea"])
+        with probe.client(binary, root, "alex") as writer:
+            lid, csum, _ = revisions["src-2"]
+            obs = dict(
+                category="supersedes",
+                provenance="stated",
+                date="2026-06-03",
+                sources=[{"title": "Plan"}],
+                text=f"Budget is 25. Replaces [[Source#^{lid}]]",
+            )
+            probe.call(
+                writer,
+                "note_append",
+                vault=vault,
+                note="source.md",
+                expected_checksum=csum,
+                observations=[obs],
+            )
+        st, listed_short, _ = api_get(addr, "/api/cases", bea_cred["token"])
+        assert st == 200 and len(listed_short["cases"]) >= 1
+        short_event = listed_short["cases"][-1]["event"]
+        st, short_p1, _ = api_get(
+            addr, "/api/cases", bea_cred["token"], {"event": short_event, "limit": "1"}
+        )
+        assert st == 200 and "cursor" in short_p1
+        elapsed_cursor = short_p1["cursor"]
+        time.sleep(2.2)
     probe.sync(binary, root)
     with api_server(binary, root) as addr:
-        # Cursor created with expires > now when policy was 3600s -> snapshot gone -> 503 case_unavailable.
+        # 1. Long-lived cursor (embedded expiry still in the future) whose pin was purged -> 503.
         st, err, _ = api_get(
-            addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1", "cursor": saved_cursor}
+            addr, "/api/cases", bea_cred["token"], {"event": event_id, "limit": "1", "cursor": long_cursor}
         )
         assert st == 503 and err["error"]["code"] == "case_unavailable"
+        # 2. Short-lived cursor whose own embedded expiry has elapsed -> 410 case_expired.
+        st, err, _ = api_get(
+            addr, "/api/cases", bea_cred["token"], {"event": short_event, "limit": "1", "cursor": elapsed_cursor}
+        )
+        assert st == 410 and err["error"]["code"] == "case_expired"
 
 
 def main():

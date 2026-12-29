@@ -623,12 +623,14 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
     note replacement. The indexer and sync check retention and recover interrupted
     publication. The reference has no capture store. The tool response is unchanged.
 21. **Authorized readers can list and paginate captured revision cases** (issue #1077).
-    `GET /api/cases` reads only committed pins from `.revision-cases/head.json`, enforces
-    both the explicit `readers` grant in `revision-cases.json` and current vault reach,
-    projects pre-change decision revisions and directed typed paths without reading
-    current vault files, and binds opaque cursors to the route, event, caller chain,
+    `GET /api/cases` (specified in `docs/contract/cases-v1.json`) reads only committed
+    pins from `.revision-cases/head.json`, enforces both the explicit `readers` grant in
+    `revision-cases.json` and current vault reach before query validation, projects
+    pre-change decision revisions and directed typed paths without reading current vault
+    files, and binds opaque cursors to the route, event, page size, offset, caller chain,
     immutable snapshot and permissions. Callers without a grant receive a generic
-    `not_found`. The frozen v2 MCP tools and reference are unchanged.
+    `not_found`. The frozen v2 MCP tools, `docs/contract/api-v1.json`, and reference are
+    unchanged.
 
 ## The differential harness
 
