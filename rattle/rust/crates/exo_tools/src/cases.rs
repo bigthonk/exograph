@@ -504,18 +504,7 @@ pub fn answer(ctx: &mut Ctx<'_>, args: &Map) -> ToolResult {
     )
 }
 
-fn answer_with(ctx: &mut Ctx<'_>, args: &Map, outside: &Outside<'_>) -> ToolResult {
-    // Authorization FIRST, before reporting query errors or touching `.revision-cases/`.
-    // Unauthorized callers always receive the same generic `not_found`.
-    let Some(caller) = ctx.caller else {
-        return Err(absent());
-    };
-    // The request has waited before it got here: for its upload, for one of the read
-    // slots of `/api`, and for the pause in which a changed `exograph.toml` settles.
-    // `ctx.config` was read before those, so the standing comes from the files as they
-    // are now.
-    let mut standing = standing_now(ctx.root_dir, caller)?;
-
+fn check_query(args: &Map) -> Result<()> {
     // Surface deferred HTTP query syntax errors only to authorized callers.
     if let Some(msg) = args.get("_query_error_message").and_then(Value::as_str) {
         let field = args
@@ -528,6 +517,23 @@ fn answer_with(ctx: &mut Ctx<'_>, args: &Map, outside: &Outside<'_>) -> ToolResu
             .unwrap_or(msg);
         return Err(invalid(field, bare));
     }
+
+    Ok(())
+}
+
+fn answer_with(ctx: &mut Ctx<'_>, args: &Map, outside: &Outside<'_>) -> ToolResult {
+    // Authorization FIRST, before reporting query errors or touching `.revision-cases/`.
+    // Unauthorized callers always receive the same generic `not_found`.
+    let Some(caller) = ctx.caller else {
+        return Err(absent());
+    };
+    // The request has waited before it got here: for its upload, for one of the read
+    // slots of `/api`, and for the pause in which a changed `exograph.toml` settles.
+    // `ctx.config` was read before those, so the standing comes from the files as they
+    // are now.
+    let mut standing = standing_now(ctx.root_dir, caller)?;
+
+    check_query(args)?;
 
     let limit = parse_limit(args)?;
     let event = args.get("event").and_then(Value::as_str);

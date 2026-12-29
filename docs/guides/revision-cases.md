@@ -214,7 +214,8 @@ skipping a decision leaves it unknown. A later edit does too. The graph,
 personal progress and the eight MCP tools remain unchanged. Keep this
 history separate from the evidence you show an independent reviewer.
 
-Use the same bearer and origin as for `GET /api/cases`. The examples use
+Use the same bearer and origin as for `GET /api/cases`. See the
+[cases-v1 request and response schemas](../contract/cases-v1.json). The examples use
 shell variables for the service origin and token and require jq. In the
 hall fixture the first case has a single page of candidates with the
 default page size. For a larger case, follow the case cursors to find the

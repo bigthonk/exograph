@@ -120,6 +120,7 @@ def reviews(addr, token, event, expected=200):
     status, body, _ = api_get(addr, "/api/cases/reviews", token, {"event": event})
     assert status == expected, f"GET case reviews: expected {expected}, got {status} {body}"
     if status == 200:
+        assert_matches_cases_schema("ReviewHistory", body)
         assert body["event"] == event
         return body["reviews"]
     return body["error"]["code"]
@@ -133,7 +134,12 @@ def submit(addr, token, args, expected=200):
         resp = conn.getresponse()
         body = json.loads(resp.read())
         assert resp.status == expected, f"POST case review: expected {expected}, got {resp.status} {body}"
-        return body if expected == 200 else body["error"]["code"]
+        if expected == 200:
+            assert_matches_cases_schema("ReviewRequest", args)
+            assert_matches_cases_schema("CaseReview", body)
+            return body
+        assert_matches_cases_schema("CasesErrorBody", body)
+        return body["error"]["code"]
     finally:
         conn.close()
 
@@ -646,6 +652,7 @@ def check_review_history(root, addr, bea, alex, helper, first, second, history):
     assert submit(addr, alex, change) == amended
     assert submit(addr, alex, other) == dissent
     assert submit(addr, alex, dict(change, request_id="5"*32), 409) == "review_conflict"
+    assert submit(addr, helper, dict(second, verifies=history[1]["id"]), 409) == "review_conflict"
     report = submit(addr, helper, other)
     assert report["reviewer"] == "agent:helper" and report["provenance"] == "agent_reported"
     confirm = dict(other, request_id="6"*32, amends=history[1]["id"], verifies=report["id"])
@@ -720,6 +727,13 @@ def check_hall_lifecycle(binary, work):
         inspected = [case["inspect"]]
         bea = bea_cred["token"]
         assert reviews(addr, bea, e1) == []
+        for query, field in [(f"event={e1}&limit=1", "limit"), ("event=", "event"),
+                             (f"event={e1}&event={e1}", "event")]:
+            st, err, _ = api_get(addr, "/api/cases/reviews", bea, raw_query=query)
+            assert st == 400 and err["error"]["field"] == field, err
+            st, err, _ = api_get(addr, "/api/cases/reviews", alex_cred["token"], raw_query=query)
+            assert st == 404 and err["error"]["code"] == "not_found"
+        assert submit(addr, bea, [], 404) == "not_found"
         with probe.client(binary, root, case["reader"]) as reader:
             loc = probe.call(reader, "read", vault=vault, note="sources/plan.md")["loc"]
         plan = dict(project=case["project"], vault=vault, note="sources/plan.md", checksum=loc["checksum"])
@@ -736,6 +750,7 @@ def check_hall_lifecycle(binary, work):
             return {p: p.read_bytes() for p in (root / "vaults").rglob("*.md")}
 
         before_reviews = vault_contents()
+        assert submit(addr, bea, [], 400) == "invalid_argument"
         saved = [submit(addr, bea, args) for args in (first, second)]
         assert saved[0]["id"] != saved[1]["id"]
         assert submit(addr, bea, first) == saved[0]

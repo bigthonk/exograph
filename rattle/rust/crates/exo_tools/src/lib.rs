@@ -330,7 +330,11 @@ impl Tools {
             "review" => return Some(review::answer(&mut ctx, args)),
             "cases" => return Some(cases::answer(&mut ctx, args)),
             "cases/reviews" | "cases/review" => {
-                return Some(cases::reviews::answer(&ctx, args, name == "cases/review"));
+                let mut result = cases::reviews::answer(&ctx, args, name == "cases/review");
+                if let Ok(body) = &mut result {
+                    body.sort_all_keys();
+                }
+                return Some(result);
             }
             "review/draft" | "review/accept" | "review/correct" | "review/dismiss" => {
                 return Some(triage::answer(&mut ctx, name, args));

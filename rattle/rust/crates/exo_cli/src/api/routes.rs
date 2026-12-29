@@ -276,10 +276,10 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
             if !is_json(head) {
                 return error(415, ToolError::invalid("body", "send application/json"));
             }
-            let input = value
-                .as_object()
-                .ok_or_else(|| ToolError::invalid("arguments", "expected an object"));
-            return answer(run(&mut create(), name, input, caller));
+            // A non-object has no event. Report that only after checking the grants.
+            let empty = Map::new();
+            let args = value.as_object().unwrap_or(&empty);
+            return answer(run(&mut create(), name, Ok(args), caller));
         }
         let triage = is_triage(name);
         if !triage && !TOOL_NAMES.contains(&name) {

@@ -43,6 +43,9 @@ pub(crate) fn answer(ctx: &Ctx<'_>, args: &Map, write: bool) -> ToolResult {
     let caller = ctx.caller.ok_or_else(absent)?;
     let dir = ctx.root_dir;
     authorize(dir, caller, write)?;
+    if !write {
+        super::check_query(args)?;
+    }
     let config = ctx.config.write_config();
     let root = Root::open(dir, &config, ctx.root_state).map_err(|_| unavailable())?;
     let lock = WriteLock::acquire_within(&root, CLAMP_WAIT);
@@ -115,10 +118,7 @@ pub(crate) fn answer(ctx: &Ctx<'_>, args: &Map, write: bool) -> ToolResult {
             record.insert("recorded_at", format_rfc3339(now));
             let value = Value::Object(record);
             history.push(value.clone());
-            let bytes = encode(&pin.id, Value::Array(history));
-            if bytes.len() > MAX_HISTORY {
-                return Err(case_unavailable("review history is full"));
-            }
+            let bytes = encode(&pin.id, Value::Array(history))?;
             save(&path, &bytes).map_err(|_| unavailable())?;
             Ok(value)
         }
@@ -127,18 +127,22 @@ pub(crate) fn answer(ctx: &Ctx<'_>, args: &Map, write: bool) -> ToolResult {
 
 // Bind the checksum to the pin as well as the bytes. A damaged or misplaced
 // file must never look like an empty log that can be overwritten.
-fn encode(pin: &str, reviews: Value) -> Vec<u8> {
+fn encode(pin: &str, reviews: Value) -> Result<Vec<u8>> {
     let payload = ObjectBuilder::new()
         .field("version", 1)
         .field("pin", pin)
         .field("reviews", reviews)
         .build();
-    to_vec(
+    let bytes = to_vec(
         &ObjectBuilder::new()
             .field("digest", sha256_hex(&to_vec(&payload)))
             .field("data", payload)
             .build(),
-    )
+    );
+    if bytes.len() > MAX_HISTORY {
+        return Err(case_unavailable("review history is full"));
+    }
+    Ok(bytes)
 }
 
 fn load(path: &Path, pin: &str) -> Result<Vec<Value>> {
@@ -147,7 +151,7 @@ fn load(path: &Path, pin: &str) -> Result<Vec<Value>> {
     };
     let doc = parse_bytes(&bytes).map_err(|_| unavailable())?;
     let records = &doc["data"]["reviews"];
-    if encode(pin, records.clone()) != bytes {
+    if encode(pin, records.clone())? != bytes {
         return Err(unavailable());
     }
     Ok(records.as_array().ok_or_else(unavailable)?.to_vec())
@@ -380,5 +384,60 @@ impl<'a> Submission<'a> {
             return Err(conflict());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exo_access::OrgBuilder;
+
+    #[test]
+    fn local_attestation_cannot_verify_or_replace_a_stale_target() {
+        let org = OrgBuilder::new().finish().unwrap();
+        let caller = Caller::local(Chain::parse("person:bea").unwrap());
+        let note = NoteVersion {
+            path: "seating.md".to_string(),
+            checksum: "old".to_string(),
+        };
+        let mut input = Submission {
+            id: "one".to_string(),
+            event: "hall",
+            candidate: "seats",
+            note: &note,
+            evidence: Value::from("plan"),
+            verdict: "retain",
+            amends: None,
+            verifies: None,
+        };
+        assert!(
+            matches!(input.record(&caller, &org, &[], false), Err(e) if e.code == "review_conflict")
+        );
+        let Record::New(record) = input.record(&caller, &org, &[], true).unwrap() else {
+            panic!("expected a new attestation");
+        };
+        assert_eq!(
+            record.get("identity_trust").and_then(Value::as_str),
+            Some("local")
+        );
+        let other = ObjectBuilder::new()
+            .field("event", "hall")
+            .field("candidate", "seats")
+            .field("id", "two")
+            .field("verdict", "retain")
+            .field("evidence", "plan")
+            .field("reviewer", "person:alex")
+            .field("identity_trust", "credential")
+            .build();
+        input.verifies = Some("two");
+        assert!(
+            matches!(input.record(&caller, &org, &[other], true), Err(e) if e.code == "review_conflict")
+        );
+    }
+
+    #[test]
+    fn a_full_history_is_refused_before_replacement() {
+        let records = Value::Array(vec![Value::String("x".repeat(MAX_HISTORY))]);
+        assert_eq!(encode("pin", records).unwrap_err().code, "case_unavailable");
     }
 }
