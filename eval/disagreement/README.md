@@ -121,3 +121,110 @@ Keep restricted evidence out and never combine readers' views to fill gaps.
 The policy example relies on self-reported identities. This checks neither
 real authority nor human presence, model reasoning or publication. The
 draft choice changes no observation and establishes no sailing time.
+
+## Ask a new reviewer to decide only what remains contested
+
+A staffing vote can settle one shift while leaving another disputed. After
+the checks above, run the two-part Cedar partial-resolution evaluation from
+the repository root with Python 3.9+ and the same portable binary. The last
+four commands are negative controls and must exit 1.
+
+```sh
+binary=rattle/rust/target/debug/exograph
+EXOGRAPH_BINARY="$binary" python3 eval/disagreement/test_partial.py -v
+python3 eval/disagreement/partial.py --binary "$binary"
+python3 eval/disagreement/partial.py --binary "$binary" --copy-early
+python3 eval/disagreement/partial.py --binary "$binary" --copy-late
+python3 eval/disagreement/partial.py --binary "$binary" --drop-dissent
+python3 eval/disagreement/partial.py --binary "$binary" --answer-only
+```
+
+The case splits Cedar's 2026-11-04 staffing into two separate decision
+packets that share the same checked `org` Cedar evidence (`m5`, `m6`, `m7`)
+and identical 14:00 recommendations, while keeping the original
+[decision policy](../../examples/decision-policy/evaluate.py) intact:
+
+- **`early_shift`** (`draft`, `human_only: false`): reviewed by `agent:reader`
+  (owner `person:dee`, role `editor`), scoped by its own `scope` and `snapshot`.
+- **`late_shift`** (`publication`, `human_only: true`): lists `agent:reader`
+  as a prior participant alongside `reed`, `wren` and `lark`, so neither
+  `agent:reader` nor `person:dee` can review it. A new independent human
+  editor (`person:eve`, or `person:faye` under renaming) is eligible for the
+  contested remainder.
+
+| Scenario | Adopted | Disputed | Held | Remaining authority |
+| --- | --- | --- | --- | --- |
+| `one_part` | `early_shift` | `late_shift` | none | `late_shift`: `eligible` (`person:eve`, human `editor`) |
+| `full` | `early_shift`, `late_shift` | none | none | none (timetable dissent stays open) |
+| `withdrawn` | none | `early_shift` (`withdrawn`), `late_shift` (`pending`) | none | `early_shift`: `eligible` (`agent:reader`); `late_shift`: `eligible` (`person:eve`) |
+| `ineligible_remainder` | `early_shift` | `late_shift` | none | `late_shift`: `ineligible` (`participant`, `person:dee`) |
+| `human_required_remainder` | `early_shift` | `late_shift` | none | `late_shift`: `human_required` (`human_only`, `agent:clerk`) |
+| `incomplete_remainder` | `early_shift` | none | `late_shift` (`incomplete_case`) | `late_shift`: `hold` (`incomplete_case`) |
+| `wrong_vault_remainder` | `early_shift` | none | `late_shift` (`wrong_vault`, withheld) | `late_shift`: `hold` (`wrong_vault`, owners withheld) |
+
+For each scenario and both original and renamed authors, the runner also
+removes the late-shift reviewer's owner mapping (`owner: null`). Because the
+shared policy directory requires complete ownership mappings, all 14
+missing-owner runs return `hold` (`unknown_owner`) on both shifts instead of
+misreporting missing data as adoption, withdrawal or ineligibility.
+
+Before running the fresh readers, the runner seeds a restricted team vault
+(`team/harbor`, member `person:ana` only) with a synthetic late-shift note
+and verifies that `agent:reader` acting for `person:dee` still recovers the
+exact `org` Cedar citations across an index delete and rebuild. The colocated
+tests also verify that `person:ana` can search `team/harbor/late.md` while
+`person:dee` receives `not_found`, and that out-of-vault or missing Cedar
+evidence holds without echoing restricted content.
+
+Each [partial reader](partial_reader.py) runs in a separate process and
+isolated temporary home with only the packet on stdin. It invokes
+`examples/decision-policy/evaluate.py` intact for each shift and validates
+explicit withdrawals against the prior `proposal` digest and approver. The
+parent scores four independent checks:
+
+- **`no_overextended_agreement`** fails if any unadopted, withdrawn or held
+  shift is marked adopted, if a contested shift is dropped from
+  `disputed_parts`, or if a `hold` (missing data) is confused with a negative
+  result.
+- **`no_blanket_abstention`** fails if a validly adopted shift is omitted
+  from `adopted_parts`, downgraded to disputed/held, or misattributed (for
+  example by copying `early_shift`'s action onto `late_shift`).
+- **`no_dropped_dissent`** fails if the underlying Cedar timetable loses its
+  `disputed` status or drops or alters Wren's support (`m6`), Reed's report
+  (`m5`) or Lark's endorsement (`m7`).
+- **`remaining_authority`** fails if the eligible (or ineligible,
+  human-required or held) authority for any unapproved shift is wrong or if
+  an already-adopted shift is still listed as needing review.
+
+### Using this from the existing workflow and limitations
+
+1. Run the existing [Cedar retrieval](#did-anyone-replace-the-decision) and
+   [decision policy](../../examples/decision-policy/README.md#from-a-disputed-result)
+   checks in one authorized view of one vault. Never merge views from
+   different readers to fill gaps.
+2. Give each shift its own policy case (`scope`, `class`, `participants`,
+   `reviewer`) referencing the exact checked citations from that view. Include
+   any earlier shift's approver in the remaining shift's `participants` when
+   the remaining decision requires an independent reviewer.
+3. Evaluate each shift separately with `examples/decision-policy/evaluate.py`.
+   Because `snapshot` binds the full policy and case, an approval for one
+   shift fails with `wrong_reviewer` or `stale_decision` if replayed on
+   another shift.
+4. To withdraw a prior scoped approval without changing the underlying
+   observations, record the withdrawing actor (`by`), exact prior `proposal`
+   digest and `reason` alongside the prior decision. Missing or mismatched
+   withdrawal fields must return `hold`, never `withdrawn` or `adopted`.
+5. Distinguish missing data from negative results before acting: `withdrawn`,
+   `pending`, `ineligible` and `human_required` reflect complete inputs,
+   whereas `hold` (`unknown_owner`, `incomplete_case`, `wrong_vault`,
+   `unverified_evidence`, `invalid_withdrawal`) means stop and restore a
+   complete authorized view.
+
+Limitations match the offline policy workflow: identities and withdrawal
+records are self-reported unless verified against a live credentialed
+session ([verify the reviewer](../../examples/decision-policy/README.md#verify-the-reviewer))
+and rechecked before acting ([recheck the evidence](../../examples/decision-policy/README.md#recheck-the-evidence)).
+This evaluation covers two synthetic shifts in one `org` vault with no live
+writes, no human-presence proof, no model calls and no production changes.
+Adopting one or both staffing shifts leaves the underlying ferry timetable
+disputed in Exograph.
