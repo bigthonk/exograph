@@ -197,7 +197,7 @@ def validate_review_candidate(review):
     for ref in refs:
         explore_ref(ref)
     return {
-        "request_id": label(review["request_id"]),
+        "request_id": text(review["request_id"]),
         "test_id": label(review["test_id"]),
         "closed_ref": explore_ref(review["closed_ref"]),
         "reason": "premise review without executable request",

@@ -400,6 +400,30 @@ class QuestionOverlapTests(unittest.TestCase):
         self.assertEqual(len(report["skipped_reviews"]), 1)
         self.assertEqual(report["skipped_reviews"][0]["request_id"], RETRY_ID)
 
+        # Mixed collect.py export: a historical review with surrounding whitespace
+        # in request_id (accepted by explore.history/collect.retry_reviews) must
+        # not invalidate comparison of executable candidates in the same export.
+        mixed_collect = deepcopy(collect_shaped)
+        mixed_collect["candidates"][0]["review"]["request_id"] = " retry-1 "
+        rename_cand = next(
+            c for c in self.novel["candidates"] if c["request"]["id"] == RENAME_ID
+        )
+        mixed_collect["candidates"].append(deepcopy(rename_cand))
+        planned_one = deepcopy(self.planned)
+        planned_one["candidates"] = [
+            c for c in planned_one["candidates"] if c["request"]["id"] == NORTHSTAR_ID
+        ]
+        mixed_report = overlap.compare(
+            [mixed_collect, planned_one], self.declarations
+        )
+        self.assertEqual(mixed_report["status"], "complete")
+        self.assertEqual(len(mixed_report["skipped_reviews"]), 1)
+        self.assertEqual(mixed_report["skipped_reviews"][0]["request_id"], " retry-1 ")
+        self.assertEqual(
+            pair_map(mixed_report)[pair_key(RENAME_ID, NORTHSTAR_ID)]["classification"],
+            "distinct",
+        )
+
         # Single question with complete declaration -> complete (0 pairs)
         one_complete = deepcopy(self.planned)
         one_complete["candidates"] = [one_complete["candidates"][0]]

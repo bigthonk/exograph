@@ -61,19 +61,21 @@ canonical output.
    or share a measurement should they arrange separate procedure approvals and
    reuse authorization before budgeting or scheduling anything. When all
    participating questions are registered `examples/exploration/` (`explore-`)
-   proposals with canonical questions, hypotheses, empty `decision_refs`, and
-   at most one current request per registered `test_id`, reviewers can record
-   explicit grants in
+   proposals with canonical questions, hypotheses, empty `decision_refs`, no
+   premise-review (`review`) candidates, and at most one current request per
+   registered `test_id`, reviewers can record explicit grants in
    [examples/exploration_portfolio](../exploration_portfolio/README.md)
    (`allowed.json`) to compare measurement portfolios under a credit budget.
    Externally planned requests (such as `planned-*` exports with custom
-   `test_id`s or nonempty `decision_refs`, like Cedar in the synthetic fixture)
-   or multiple `explore-` proposals sharing the same registered `test_id`
-   cannot be fed directly into a single `portfolio.py` report: coordinate their
-   shared procedure and budget approval outside `portfolio.py` or consolidate
-   into at most one registered proposal per `test_id` first. This tool produces
-   a read-only explanation: it does not merge questions, reassign decisions or
-   budgets, grant reuse permission, execute tests or write to memory.
+   `test_id`s or nonempty `decision_refs`, like Cedar in the synthetic fixture),
+   multiple `explore-` proposals sharing the same registered `test_id`, or
+   mixed `collect.py` exports that still contain `review` candidates cannot be
+   fed directly into `portfolio.py`: filter out premise-review candidates and
+   coordinate externally planned or duplicate-`test_id` work outside
+   `portfolio.py` (or consolidate into at most one registered proposal per
+   `test_id` first). This tool produces a read-only explanation: it does not
+   merge questions, reassign decisions or budgets, grant reuse permission,
+   execute tests or write to memory.
 
 ## Classification rules
 
@@ -167,11 +169,13 @@ rejected with exit code `2`.
   excluded from pairwise question overlap.
 - **Portfolio compatibility boundary:** `examples/exploration_portfolio/portfolio.py`
   only accepts registered `examples/exploration/` proposals (`explore-` IDs with
-  canonical questions, hypotheses and empty `decision_refs`) and allows at most
-  one current request per registered `test_id` in a portfolio report. External
-  planned proposals with custom `test_id`s, paraphrased wording or nonempty
-  `decision_refs` — as well as pairs of `explore-` proposals that share the same
-  registered `test_id` — can be compared here, but require separate coordination
-  rather than direct input to `portfolio.py`.
+  canonical questions, hypotheses and empty `decision_refs`), allows at most one
+  current request per registered `test_id`, and rejects premise-review (`review`)
+  candidates in mixed `collect.py` exports. External planned proposals with
+  custom `test_id`s, paraphrased wording or nonempty `decision_refs`, pairs of
+  `explore-` proposals that share the same registered `test_id`, and mixed
+  exports containing `review` candidates can all be inspected here, but require
+  filtering out `review` candidates and separate coordination rather than direct
+  input to `portfolio.py`.
 - **Read-only:** Output never authorizes reuse, merges project decisions,
   transfers budget ownership, or schedules execution.
