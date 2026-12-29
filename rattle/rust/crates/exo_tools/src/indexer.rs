@@ -220,6 +220,7 @@ pub struct Indexer<L: Lister> {
     follow: Arc<Follow>,
     /// Why the `exograph.toml` on disk is not in force, as the last look found it.
     refused: Option<String>,
+    capture_error: Option<&'static str>,
     /// Whether the last look found the list in force to be that of the file on disk.
     current: bool,
     /// True once this process, while it held the lease, found its list of repositories
@@ -303,6 +304,7 @@ impl<L: Lister> Indexer<L> {
             lease,
             follow,
             refused: None,
+            capture_error: None,
             current: true,
             confirmed: false,
             lister,
@@ -406,6 +408,13 @@ impl<L: Lister> Indexer<L> {
                 return;
             }
             (self.log)("took the indexer lease; this process indexes now");
+        }
+        let error = crate::capture::maintain(&self.root_dir, &self.config, false).err();
+        if self.capture_error != error {
+            self.capture_error = error;
+            if let Some(reason) = error {
+                (self.log)(reason);
+            }
         }
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at

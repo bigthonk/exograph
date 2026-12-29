@@ -195,15 +195,12 @@ export function TriageDialog({
           ? 'The line is longer than 2,000 characters.'
           : 'Confirm a source, a code:// anchor, or an unsourced marker.';
 
-  const redraft = async (session: string): Promise<CorrectionDraft> => {
-    const next = await api.post(
+  const redraft = (session: string) =>
+    api.post(
       'review_draft',
       { vault: item.vault, note: item.note, line_id: item.line_id },
       { session },
     );
-    usedAt.current = Date.now();
-    return next;
-  };
 
   // Ends the session this dialog holds and opens another. Undefined when the dialog
   // closed meanwhile; the late session is then ended too.
@@ -231,6 +228,10 @@ export function TriageDialog({
 
   const submit = async () => {
     if (!draft || !ready || saving) return;
+    // Escape can close the dialog during any wait, including the write itself.
+    // Only the dialog that submitted may recover the session or report success.
+    const mine = epoch.current;
+    const closed = () => epoch.current !== mine;
     if (saveErrorRef.current?.contains(document.activeElement)) {
       textRef.current?.focus();
     }
@@ -241,8 +242,10 @@ export function TriageDialog({
     try {
       if (session === undefined || Date.now() - usedAt.current > SESSION_REFRESH_MS) {
         session = await reopen();
-        if (session === undefined) return;
+        if (session === undefined || closed()) return;
         const next = await redraft(session);
+        if (closed()) return;
+        usedAt.current = Date.now();
         if (next.expected_checksum !== current.expected_checksum) {
           kept(next, new ApiError(409, 'stale_checksum', ''), STALE);
           return;
@@ -250,6 +253,7 @@ export function TriageDialog({
         current = next;
       }
     } catch (error) {
+      if (closed()) return;
       setSaving(false);
       showSaveError(asApiError(error));
       return;
@@ -276,6 +280,7 @@ export function TriageDialog({
     try {
       result = await api.post(ROUTE[kind], body, { session });
     } catch (error) {
+      if (closed()) return;
       const problem = asApiError(error);
       // A write whose answer was lost may have landed, and ends its session: the next
       // submit opens another and drafts again, which shows a changed note as stale.
@@ -290,9 +295,11 @@ export function TriageDialog({
       try {
         if (problem.code === 'not_found') {
           session = await reopen();
-          if (session === undefined) return;
+          if (session === undefined || closed()) return;
         }
         const next = await redraft(session);
+        if (closed()) return;
+        usedAt.current = Date.now();
         kept(
           next,
           problem,
@@ -301,11 +308,13 @@ export function TriageDialog({
             : 'The write session had ended. Your text is kept; submit again.',
         );
       } catch (reload) {
+        if (closed()) return;
         setSaving(false);
         showSaveError(asApiError(reload));
       }
       return;
     }
+    if (closed()) return;
     finished.current = true;
     setSaving(false);
     onDone(result, current.title);
