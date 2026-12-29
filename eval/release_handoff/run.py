@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from threading import Barrier, Timer
 from unittest.mock import patch
@@ -561,21 +562,33 @@ def handoff(args):
         result = dict(result="PASS", target=args.target, release=args.name, binary_sha256=fresh.digest(),
                       original=install.ORIGINAL, replay=story["version"])
         verdicts = [result["result"]]
-        if args.check_action:
+        if args.check_action or args.companion is not None:
             digest = new.binary()
+            archive_sha256 = hashlib.sha256((new.files / new.archive).read_bytes()).hexdigest()
+        if args.check_action:
             require(result["binary_sha256"] == digest, "installed executable changed before observation")
             actions = {}
             for case in ("changed", "revoked"):
                 actions[case] = observe(fresh, case)
-                require(fresh.digest() == digest, "installed executable changed during observation")
+                try:
+                    still_same = fresh.digest() == digest
+                except OSError:
+                    still_same = False
+                if not still_same:
+                    verdicts.append("FAIL")
+                    result["reason"] = "artifact_modified_during_check"
             verdicts.extend(actions.values())
             result["actions"] = actions
         if args.companion is not None:
             import companion
-            digest = new.binary()
             try:
-                pre_ok = result["binary_sha256"] == digest and fresh.digest() == digest
-            except OSError:
+                pre_ok = (
+                    result["binary_sha256"] == digest
+                    and fresh.digest() == digest
+                    and new.binary() == digest
+                    and companion.sha256_file(new.files / new.archive) == archive_sha256
+                )
+            except (OSError, KeyError, tarfile.TarError):
                 pre_ok = False
             comp = companion.verify(
                 fresh.bin,
@@ -586,11 +599,14 @@ def handoff(args):
                 expected_binary_sha256=digest,
                 expected_companion_sha256=companion_sha,
                 archive_name=new.archive,
-                archive_sha256=companion.sha256_file(new.files / new.archive),
+                archive_sha256=archive_sha256,
                 cli_version=version,
             )
             try:
-                post_ok = fresh.digest() == digest
+                post_ok = (
+                    fresh.digest() == digest
+                    and companion.sha256_file(new.files / new.archive) == archive_sha256
+                )
             except OSError:
                 post_ok = False
             if not pre_ok or not post_ok:

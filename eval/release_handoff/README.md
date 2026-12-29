@@ -143,8 +143,9 @@ extraction through the end of the run. It records archive, executable
 
 1. **Discovery**: runs `initialize`, `notifications/initialized` and bounded
    paginated `tools/list`, requiring read-only `action_check` with an
-   object `inputSchema` matching the `action` and `handoff` contract and
-   consistent discovery metadata across trials.
+   object `inputSchema` that accepts representative `action` and `handoff`
+   arguments (including pinned observation locations) and consistent discovery
+   and tool-declaration metadata across trials.
 2. **Decision agreement**: reuses the [hosted decision](../hosted_decision/score.py)
    seed 1 expectations on a disposable loopback server with separate writer and
    reader credentials:
@@ -157,18 +158,23 @@ extraction through the end of the run. It records archive, executable
    - `revoked`: writer withdraws the calibration in `bench/update.md`; core
      expects `abstain`; companion must return `review` with `superseded` and the
      exact withdrawal location.
-3. **Access boundaries**: verifies that a private-vault handoff (`person/ada`)
-   and a handoff checked after revoking the reader's credential (independently
-   confirming the service rejects the revoked token while keeping the writer
-   session healthy) both return fail-closed `unavailable` (`cannot_verify`)
-   without modifying protected root state (all files, directories, symlinks and
+3. **Access boundaries**: validates the private-vault observation against the
+   writer's receipt, then verifies that a private-vault handoff (`person/ada`)
+   returns fail-closed `unavailable` (`cannot_verify`), repeats the valid shared
+   handoff to confirm the companion is not stuck in `cannot_verify`, and checks
+   that revoking the reader's credential (independently confirming the service
+   rejects the revoked token while keeping the writer session healthy) also
+   returns fail-closed `unavailable` (`cannot_verify`). Snapshot checks at
+   observation points (before launch, after discovery, before and after each
+   tool call, and after companion shutdown) detect persistent unauthorized
+   changes across protected root state (all files, directories, symlinks and
    permission modes under the temporary root, including root-level entries,
    `exograph.toml`, `credentials/`, and `vaults/` with `.git/` and `.exograph/`,
-   excluding only the server's runtime `index/` directory and the verifier's own
-   expected writer updates and credential revocation) from launch through
-   shutdown, without disclosing raw or JSON-escaped credentials or private
-   canary text on stdout or stderr, and with clean writer session and temporary
-   root cleanup.
+   excluding only the server's runtime `index/` directory and exact
+   receipt-verified writer updates and credential revocation). Output scanners
+   check stdout and stderr for raw or JSON-escaped credentials or private canary
+   text, and writer session, companion, and temporary root cleanup failures are
+   recorded.
 
 Require `PASS` and exit 0 on each native release runner before making claims
 about that platform.
@@ -187,9 +193,10 @@ about that platform.
 
 To exercise the explicit companion and negative-control stubs (incomplete reply,
 `cannot_verify`, wrong action verdict, missing tool, paginated writable tool,
-private-vault verdict bypass without identifiers, revoked-credential bypass,
-Unicode-escaped inline disclosure, shutdown JSON-escaped disclosure, and
-oversized-reply disclosure) against the same local archive, run:
+private-vault verdict bypass without identifiers, sticky `cannot_verify` after
+private-vault check, revoked-credential bypass, Unicode-escaped inline
+disclosure, shutdown JSON-escaped disclosure, and oversized-reply disclosure)
+against the same local archive, run:
 
 ```sh
 python3 eval/release_handoff/test_companion.py --target "$target" --name "$NAME" \
@@ -199,9 +206,12 @@ python3 eval/release_handoff/test_companion.py --target "$target" --name "$NAME"
 
 Limitations: each run covers only the host's native target and lists the
 remaining targets under `skipped_platforms`; never infer other platforms from
-one pass. The server runs over loopback HTTP with synthetic data and disposable
-credentials, so this does not test remote TLS, reverse proxies, deployment
-configuration, external models, or races between check and action.
+one pass. Read-only checks compare snapshots at observation points and therefore
+detect persistent modifications rather than transient files created and deleted
+entirely within a single companion call. The server runs over loopback HTTP with
+synthetic data and disposable credentials, so this does not test remote TLS,
+reverse proxies, deployment configuration, external models, or races between
+check and action.
 
 ## What a pass covers
 

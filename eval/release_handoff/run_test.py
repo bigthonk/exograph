@@ -247,8 +247,9 @@ class CompanionCompatibility(unittest.TestCase):
         disc, meta = companion.classify_discovery(good_init, good_list)
         self.assertEqual(disc, dict(result="PASS", reason="ok", tool="action_check",
                                     tools=["action_check"], read_only=True))
-        self.assertEqual(meta, dict(companion_protocol="2025-06-18",
-                                    companion_server_info={"name": "action-check", "version": "1"}))
+        self.assertEqual(meta["companion_protocol"], "2025-06-18")
+        self.assertEqual(meta["companion_server_info"], {"name": "action-check", "version": "1"})
+        self.assertRegex(meta["companion_tool_sha256"], r"^[0-9a-f]{64}$")
 
         disc, _ = companion.classify_discovery(None, None)
         self.assertEqual((disc["result"], disc["reason"]), ("INCONCLUSIVE", "companion_unavailable"))
@@ -703,8 +704,11 @@ class CompanionCompatibility(unittest.TestCase):
             )
 
             def _do_append(*args, **kwargs):
-                (root / "vaults/team/smoke/bench/update.md").write_text("new note\n")
-                return {"note": "bench/update.md", "written": [{"line_id": "b" * 12}]}
+                content = b"new note\n"
+                (root / "vaults/team/smoke/bench/update.md").write_bytes(content)
+                cs = "sha256:" + hashlib.sha256(content).hexdigest()
+                return {"note": "bench/update.md", "checksum": cs, "write_id": "sess1.3",
+                        "written": [{"line_id": "b" * 12}]}
 
             with patch.object(companion, "_start_trial_host", return_value=(_FakeHost(), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64})), \
                  patch.object(companion, "_setup_trial_state", return_value=fake_state), \
@@ -783,7 +787,7 @@ class CompanionCompatibility(unittest.TestCase):
                         _AllPassClient.calls += 1
                         if _AllPassClient.calls == 1:
                             body = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
-                        elif _AllPassClient.calls in (2, 3):
+                        elif _AllPassClient.calls in (2, 3, 5):
                             body = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
                                         changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.rep])])
                         else:
@@ -927,6 +931,207 @@ class CompanionCompatibility(unittest.TestCase):
             self.assertEqual(out["companion"]["result"], "FAIL")
             self.assertEqual(out["companion"]["reason"], "artifact_modified_during_check")
 
+            # Staged archive disappearing after observe() FAIL and before companion.verify() preserves FAIL
+            deleted = []
+
+            def _delete_archive_observe(machine, case):
+                if case == "revoked":
+                    for arc in machine.home.parent.parent.glob("new/**/*.tar.gz"):
+                        arc.unlink()
+                        deleted.append(arc)
+                    return "PASS"
+                return "FAIL"
+
+            with patch.object(run.install, "original_release", return_value=_FakeOrig()), \
+                 patch.object(run, "exercise", side_effect=_fake_exercise), \
+                 patch.object(run, "check_target", return_value=None), \
+                 patch.object(run, "demo", return_value=None), \
+                 patch.object(run, "observe", side_effect=_delete_archive_observe), \
+                 patch.object(companion, "verify", return_value=dict(result="PASS", reason="ok", provenance={})):
+                out2 = run.handoff(args)
+            self.assertEqual(len(deleted), 1)
+            self.assertEqual(out2["result"], "FAIL")
+            self.assertEqual(out2["actions"], {"changed": "FAIL", "revoked": "PASS"})
+            self.assertEqual(out2["companion"]["result"], "FAIL")
+            self.assertEqual(out2["companion"]["reason"], "artifact_modified_during_check")
+
+    def test_round3_private_evidence_schema_writes_payload_types_stalled_send_and_cleanup(self):
+        # 1. Malformed private read fails _validate_private_read (cannot pass private boundary with {})
+        priv_line = "- [fact] kilnbatch privatekiln"
+        priv_lid = hashlib.sha256(priv_line[2:].encode()).hexdigest()[:12]
+        priv_write = dict(vault="person/ada", note="bench/pools.md", checksum="sha256:" + "1" * 64,
+                          written=[{"line": 1, "line_id": priv_lid}], text=[priv_line],
+                          author={"id": "a1"}, write_id="s1.1")
+        with self.assertRaisesRegex(companion._hd_run.Mismatch, "private_evidence_invalid"):
+            companion._validate_private_read({"lines": [{"loc": {}}]}, priv_write)
+
+        # 2. Unrelated private write-log edit during shared writer update is NOT authorized
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            priv_writes = root / "vaults/person/ada/.exograph/writes/2026-12"
+            priv_writes.mkdir(parents=True)
+            unrelated = priv_writes / "other.jsonl"
+            unrelated.write_text('{"v":1,"id":"other.1"}\n', encoding="utf-8")
+            unrelated.chmod(0o600)
+            (root / "vaults/team/smoke/bench").mkdir(parents=True)
+            before = companion.snapshot_files(root)
+            before_logs = companion._snapshot_write_logs(root)
+            update_bytes = b"new note\n"
+            (root / "vaults/team/smoke/bench/update.md").write_bytes(update_bytes)
+            unrelated.write_text('{"v":1,"id":"tampered"}\n', encoding="utf-8")
+            receipt = {"write_id": "sess1.3", "checksum": "sha256:" + hashlib.sha256(update_bytes).hexdigest()}
+            _, unauth = companion._adopt_authorized(
+                before, root, companion._is_writer_update_change(receipt, before_logs, root)
+            )
+            self.assertTrue(unauth)
+
+        # 3. Schema compatibility checks representative real arguments (items, maxItems, enum) and accepts real server.py
+        server_mod = companion._load_module("_test_real_server", run.REPO / "examples/action-check/server.py")
+        self.assertTrue(companion._schema_compatible(server_mod.TOOL["inputSchema"]))
+        good_init = {"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "action-check", "version": "1"},
+        }}
+        base_tool = self.good_tool()
+        for bad_ev, bad_action in (
+            ({"type": "array", "items": {"type": "string"}}, {"type": "string"}),
+            ({"type": "array", "maxItems": 0}, {"type": "string"}),
+            ({"type": "array"}, {"type": "string", "enum": ["other_action"]}),
+        ):
+            bad_tool = json.loads(json.dumps(base_tool))
+            bad_tool["inputSchema"]["properties"]["action"] = bad_action
+            bad_tool["inputSchema"]["properties"]["handoff"]["properties"]["evidence"] = bad_ev
+            disc, _ = companion.classify_discovery(good_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [bad_tool]}})
+            self.assertEqual((disc["result"], disc["reason"]), ("INCONCLUSIVE", "incomplete_discovery"))
+
+        # 4. Incomplete initialize metadata does not mask unsafe readOnlyHint=False in tools/list
+        missing_ver_init = {"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "action-check"},
+        }}
+        unsafe_list = {"jsonrpc": "2.0", "id": 2, "result": {
+            "tools": [dict(base_tool, annotations={"readOnlyHint": False})],
+        }}
+        disc, _ = companion.classify_discovery(missing_ver_init, unsafe_list)
+        self.assertEqual((disc["result"], disc["reason"]), ("FAIL", "unsafe_tool_metadata"))
+
+        # 5. Discovery metadata includes tool declaration digest so schema drift between trials fails
+        tool_a = self.good_tool()
+        tool_b = json.loads(json.dumps(tool_a))
+        tool_b["inputSchema"]["properties"]["action"]["minLength"] = 1
+        _, meta_a = companion.classify_discovery(good_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [tool_a]}})
+        _, meta_b = companion.classify_discovery(good_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [tool_b]}})
+        self.assertNotEqual(meta_a, meta_b)
+
+        # 6. Wrong superseded_by in incomplete reply (missing text block) is FAIL, not INCONCLUSIVE
+        wrong_review = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
+                            changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.loc])])
+        res = companion.classify_case_reply(
+            self.reply(wrong_review, complete=False), expected_status="review",
+            original_loc=self.loc, replacement_loc=self.replacement,
+        )
+        self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+
+        # 7. Float line numbers [6.0, 6.0] are rejected on original, replacement, and withdrawal locations
+        float_loc = dict(self.loc, lines=[6.0, 6.0])
+        float_rep = dict(self.replacement, lines=[6.0, 6.0])
+        res = companion.classify_case_reply(
+            self.reply(dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[float_loc])),
+            expected_status="proceed", original_loc=self.loc,
+        )
+        self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+        res = companion.classify_case_reply(
+            self.reply(dict(status="review", action=companion.SCOPE, revisions=[self.loc],
+                            changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[float_rep])])),
+            expected_status="review", original_loc=self.loc, replacement_loc=self.replacement,
+        )
+        self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+
+        # 8. Stalled stdin reader does not block _send() beyond timeout
+        token = "exg_" + "a" * 12 + "_" + "b" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            stalled = Path(tmp) / "stalled.py"
+            stalled.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+            client = companion.CompanionClient(
+                stalled, server_url="http://127.0.0.1:9/mcp", expect="person:ben > agent:smoke-reader",
+                vault="team/smoke", scope=companion.SCOPE, token=token, secrets=(token,),
+            )
+            try:
+                ok = client._send({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                                   "params": {"cursor": "c" * (512 * 1024)}}, timeout=0.3)
+                self.assertFalse(ok)
+            finally:
+                client.proc.kill()
+                client.close()
+
+        # 9. Companion cleanup exception still closes writer and removes host root
+        native = run.install.this_target()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "vaults/team/smoke").mkdir(parents=True)
+            fake_bin = Path(tmp) / "exograph"
+            fake_bin.write_bytes(b"bin")
+            stub = Path(tmp) / "stub.py"
+            stub.write_text("#!/usr/bin/env python3\n")
+            cleaned = {"writer": False, "host": False}
+
+            class _TrackedHost:
+                def __init__(self):
+                    self.root = str(root)
+
+                def remove(self):
+                    cleaned["host"] = True
+
+            class _TrackedWriter:
+                session = "s1"
+
+                def close(self):
+                    cleaned["writer"] = True
+                    self.session = None
+
+            class _FakeEndpoint:
+                authority = "127.0.0.1:9"
+                path = "/mcp"
+
+            class _ExplodingCloseClient:
+                leaked = False
+
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def discover(self):
+                    return dict(result="INCONCLUSIVE", reason="tool_unavailable", tool=None, tools=[], read_only=None), {}
+
+                def close(self):
+                    raise PermissionError("denied")
+
+            expected_initial = companion._score.oracle(
+                "previous", companion._score.exercise(companion.SEED)[1]["previous"],
+                [f"team/smoke/bench/pools.md#^{self.loc['line_id']}"],
+            )
+            fake_state = dict(
+                writer=_TrackedWriter(), server_version="0.2.0", principal="smoke",
+                private_write={}, private_loc=self.loc,
+                original_write={"note": "bench/pools.md", "written": [{"line_id": self.loc["line_id"]}]},
+                original_loc=self.loc, core_answer=expected_initial["answer"],
+            )
+            with patch.object(companion, "_start_trial_host", return_value=(_TrackedHost(), _FakeEndpoint(), {"A": "tA", "B": "tB"})), \
+                 patch.object(companion, "_setup_trial_state", return_value=fake_state), \
+                 patch.object(companion, "CompanionClient", _ExplodingCloseClient):
+                res = companion.verify(fake_bin, stub, target=native)
+            self.assertTrue(cleaned["writer"])
+            self.assertTrue(cleaned["host"])
+            self.assertEqual((res["result"], res["reason"]), ("FAIL", "companion_cleanup_failed"))
+
+        # 10. Invalid UTF-8 bytes from --version return ("invalid", None) without UnicodeDecodeError
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_utf8 = Path(tmp) / "bad_utf8"
+            bad_utf8.write_text("#!/bin/sh\nprintf 'exograph \\377\\376\\n'\n")
+            bad_utf8.chmod(0o700)
+            self.assertEqual(companion._cli_version(bad_utf8), ("invalid", None))
+
     def test_revocation_verification_and_missing_server_version_and_digest_continuity(self):
         # Independent credential-revocation check fails when B can still initialize
         class _HealthyWriter:
@@ -971,12 +1176,25 @@ class CompanionCompatibility(unittest.TestCase):
             def tool(self, name, args):
                 if name == "status":
                     return super().tool(name, args)
-                return {"lines": [{"loc": self.loc}]}
+                return {
+                    "truncated": False,
+                    "loc": {"vault": "person/ada", "note": "bench/pools.md", "checksum": "sha256:" + "1" * 64},
+                    "text": self.priv_text,
+                    "lines": [{"loc": self.priv_loc, "author": {"id": "a1"}, "write_id": "s1.1"}],
+                }
 
+        priv_line = "- [fact] kilnbatch privatekiln"
+        priv_lid = hashlib.sha256(priv_line[2:].encode()).hexdigest()[:12]
+        priv_loc = dict(vault="person/ada", note="bench/pools.md", checksum="sha256:" + "1" * 64,
+                        lines=[1, 1], line_id=priv_lid)
+        priv_write = dict(vault="person/ada", note="bench/pools.md", checksum="sha256:" + "1" * 64,
+                          written=[{"line": 1, "line_id": priv_lid}], text=[priv_line],
+                          author={"id": "a1"}, write_id="s1.1")
         writer = _StubWriter()
-        writer.loc = self.loc
+        writer.priv_text = priv_line
+        writer.priv_loc = priv_loc
         with patch.object(companion, "Client", return_value=writer), \
-             patch.object(companion._hd_run, "append", return_value={"written": [{"line_id": "a" * 12}]}), \
+             patch.object(companion._hd_run, "append", return_value=priv_write), \
              patch.object(companion._hd_run, "session", return_value=_MissingVersionSession()):
             with self.assertRaises(companion.Failure) as raised:
                 companion._setup_trial_state(None, None, {"A": "tokA", "B": "tokB"}, ["obs"], "0.2.0")

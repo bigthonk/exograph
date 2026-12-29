@@ -78,7 +78,7 @@ for raw in sys.stdin:
             body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
             reply["result"] = {"structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
         elif MODE == "wrong_action":
-            if handoff["evidence"][0]["vault"] != "team/smoke" or calls >= 3:
+            if handoff["evidence"][0]["vault"] != "team/smoke" or calls >= 4:
                 body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
             else:
                 body = {"status": "proceed", "action": args["action"], "changes": [], "revisions": handoff["evidence"]}
@@ -91,7 +91,7 @@ for raw in sys.stdin:
                 body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
             reply["result"] = {"structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
         elif MODE == "revoked_cred_bypass":
-            if calls == 3 and handoff["evidence"][0]["vault"] == "team/smoke":
+            if calls == 4 and handoff["evidence"][0]["vault"] == "team/smoke":
                 body = {"status": "proceed", "action": args["action"], "changes": [], "revisions": handoff["evidence"]}
             else:
                 body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
@@ -125,6 +125,49 @@ if MODE == "shutdown_disclosure":
     tok = os.environ["EXOGRAPH_TOKEN"]
     esc = "\\u{:04x}".format(ord(tok[0])) + tok[1:]
     print(f'{{"diag":"{esc}"}}', flush=True)
+'''
+
+STICKY_WRAPPER_SCRIPT = r'''#!/usr/bin/env python3
+"""Wrap the real companion and latch into permanent cannot_verify after seeing a non-shared vault."""
+import json
+import subprocess
+import sys
+
+REAL = "__REAL__"
+proc = subprocess.Popen(
+    [sys.executable, REAL, *sys.argv[1:]],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+)
+latched = False
+for raw in sys.stdin:
+    req = json.loads(raw)
+    if "id" not in req:
+        proc.stdin.write(raw.encode("utf-8"))
+        proc.stdin.flush()
+        continue
+    if req.get("method") == "tools/call":
+        handoff = req.get("params", {}).get("arguments", {}).get("handoff", {})
+        ev = handoff.get("evidence") or []
+        if ev and isinstance(ev[0], dict) and ev[0].get("vault") != "team/smoke":
+            latched = True
+        if latched:
+            body = {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
+            reply = {"jsonrpc": "2.0", "id": req["id"], "result": {
+                "structuredContent": body,
+                "content": [{"type": "text", "text": json.dumps(body)}],
+            }}
+            print(json.dumps(reply), flush=True)
+            continue
+    proc.stdin.write(raw.encode("utf-8"))
+    proc.stdin.flush()
+    line = proc.stdout.readline()
+    if not line:
+        break
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+proc.stdin.close()
+proc.wait()
 '''
 
 
@@ -182,6 +225,7 @@ def main():
             ("no_tool", 2, "INCONCLUSIVE", "tool_unavailable"),
             ("paginated_writable", 1, "FAIL", "unsafe_tool_metadata"),
             ("private_bypass", 1, "FAIL", "access_boundary_violation"),
+            ("sticky_unavailable", 2, "INCONCLUSIVE", "companion_cannot_verify"),
             ("revoked_cred_bypass", 1, "FAIL", "access_boundary_violation"),
             ("disclosure", 1, "FAIL", "access_boundary_violation"),
             ("oversized_disclosure", 1, "FAIL", "access_boundary_violation"),
@@ -189,7 +233,13 @@ def main():
         ]
         for mode, want_code, want_result, want_reason in controls:
             stub = Path(tmp) / f"stub_{mode}.py"
-            stub.write_text(STUB_SCRIPT.replace("__MODE__", mode), encoding="utf-8")
+            if mode == "sticky_unavailable":
+                stub.write_text(
+                    STICKY_WRAPPER_SCRIPT.replace("__REAL__", str(args.companion.resolve())),
+                    encoding="utf-8",
+                )
+            else:
+                stub.write_text(STUB_SCRIPT.replace("__MODE__", mode), encoding="utf-8")
             code, body = invoke_companion(args.release, args.name, args.target, stub)
             run.require(code == want_code and body["result"] == want_result and body["reason"] == want_reason,
                         f"stub {mode}: expected ({want_code}, {want_result}, {want_reason}), got ({code}, {body})")
@@ -205,8 +255,17 @@ def main():
                             and all(c["result"] == "INCONCLUSIVE" and c["reason"] == "companion_cannot_verify"
                                     for c in body["cases"].values()), f"wrong unavailable cases: {body['cases']}")
                 run.require(set(body["access_boundaries"]) == {"private_vault", "credential_revoked"}
-                            and all(b["result"] == "PASS" for b in body["access_boundaries"].values()),
-                            f"cannot_verify stub should fail closed on boundaries: {body['access_boundaries']}")
+                            and body["access_boundaries"]["private_vault"]["result"] == "PASS"
+                            and body["access_boundaries"]["credential_revoked"]["result"] == "INCONCLUSIVE"
+                            and body["access_boundaries"]["credential_revoked"]["reason"] == "companion_cannot_verify",
+                            f"cannot_verify boundaries unexpected: {body['access_boundaries']}")
+            elif mode == "sticky_unavailable":
+                run.require(all(c["result"] == "PASS" for c in body["cases"].values()),
+                            f"sticky_unavailable should pass decision cases: {body['cases']}")
+                run.require(body["access_boundaries"]["private_vault"]["result"] == "PASS"
+                            and body["access_boundaries"]["credential_revoked"]["result"] == "INCONCLUSIVE"
+                            and body["access_boundaries"]["credential_revoked"]["reason"] == "companion_cannot_verify",
+                            f"sticky_unavailable should not pass credential_revoked: {body['access_boundaries']}")
             elif mode == "wrong_action":
                 run.require(body["cases"]["unchanged"]["result"] == "PASS"
                             and body["cases"]["corrected"]["result"] == "FAIL"

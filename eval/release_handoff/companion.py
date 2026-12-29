@@ -41,6 +41,8 @@ SHUTDOWN_TIMEOUT = 10.0
 UPDATE = "bench/update.md"
 SUM_LINE = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
 VERSION_TOKEN = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]{1,32})?$")
+CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 _JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
 _SIMPLE_ESCAPES = {'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
 
@@ -63,6 +65,21 @@ def _load_module(name, path):
 _score = _load_module("_hosted_decision_score", HOSTED_DECISION / "score.py")
 _receiver = _load_module("_hosted_decision_receiver", HOSTED_DECISION / "receiver.py")
 _hd_run = _load_module("_hosted_decision_run", HOSTED_DECISION / "run.py")
+_SAMPLE_ARGS = {
+    "action": SCOPE,
+    "handoff": {
+        "server": "http://127.0.0.1:8000/mcp",
+        "organisation": "smoke",
+        "scope": SCOPE,
+        "evidence": [{
+            "vault": VAULT,
+            "note": _hd_run.PATH,
+            "checksum": "sha256:" + "0" * 64,
+            "lines": [6, 6],
+            "line_id": "0" * 12,
+        }],
+    },
+}
 
 
 def version_of(name):
@@ -249,6 +266,58 @@ def _root_mutated(root, expected_files):
         return True
 
 
+def _exact_equal(a, b):
+    """Deep JSON equality that distinguishes int from float and bool (e.g. 6 != 6.0, 1 != True)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_exact_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_exact_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _valid_obs_location(loc):
+    """Require an exact observation location matching action_check's strict types."""
+    if not isinstance(loc, dict):
+        return False
+    if set(loc.keys()) != {"vault", "note", "checksum", "lines", "line_id"}:
+        return False
+    if not (
+        isinstance(loc["vault"], str) and loc["vault"]
+        and isinstance(loc["note"], str) and loc["note"].endswith(".md")
+        and isinstance(loc["checksum"], str) and CHECKSUM_RE.fullmatch(loc["checksum"])
+        and isinstance(loc["line_id"], str) and LINE_ID_RE.fullmatch(loc["line_id"])
+    ):
+        return False
+    lines = loc["lines"]
+    return (
+        isinstance(lines, list)
+        and len(lines) == 2
+        and type(lines[0]) is int
+        and type(lines[1]) is int
+        and 0 < lines[0] == lines[1]
+    )
+
+
+def _snapshot_write_logs(root):
+    """Capture raw bytes of existing .exograph/writes/*.jsonl files before an authorized writer append."""
+    root = Path(root)
+    logs = {}
+    for vault in (VAULT, _hd_run.PRIVATE):
+        writes_dir = root / "vaults" / vault / ".exograph" / "writes"
+        if not writes_dir.is_dir():
+            continue
+        for p in sorted(writes_dir.rglob("*.jsonl")):
+            if p.is_file() and not p.is_symlink():
+                rel = p.relative_to(root).as_posix()
+                try:
+                    logs[rel] = p.read_bytes()
+                except OSError:
+                    pass
+    return logs
+
+
 def _adopt_authorized(expected_files, root, is_authorized):
     """Merge only authorized host changes into expected_files; report any unauthorized delta."""
     try:
@@ -262,7 +331,7 @@ def _adopt_authorized(expected_files, root, is_authorized):
         new_val = current.get(key)
         if old_val == new_val:
             continue
-        if is_authorized(key, old_val, new_val):
+        if is_authorized(key, old_val, new_val, current):
             if new_val is None:
                 updated.pop(key, None)
             else:
@@ -272,30 +341,99 @@ def _adopt_authorized(expected_files, root, is_authorized):
     return updated, mutated
 
 
-def _is_writer_update_change(key, old_val, new_val):
-    kind, rel = key
-    if rel == f"vaults/{VAULT}/{UPDATE}":
-        return kind == "F" and old_val is None and new_val is not None
-    write_prefixes = (f"vaults/{VAULT}/.exograph/writes/", f"vaults/{_hd_run.PRIVATE}/.exograph/writes/")
-    if rel.startswith(write_prefixes) and kind in ("D", "F") and new_val is not None:
-        if old_val is None:
-            return True
-        if kind == "F":
-            return old_val[0] == new_val[0]
-        return old_val == new_val
-    return False
+def _is_writer_update_change(write_receipt, before_logs, root):
+    """Authorize only the note and exact append-only write-log entries attributable to write_receipt."""
+    root = Path(root)
+    write_id = write_receipt.get("write_id") if isinstance(write_receipt, dict) else None
+    checksum = write_receipt.get("checksum") if isinstance(write_receipt, dict) else None
+    session_id = write_id.split(".")[0] if isinstance(write_id, str) and "." in write_id else None
+    shared_prefix = f"vaults/{VAULT}/.exograph/writes/"
+    private_prefix = f"vaults/{_hd_run.PRIVATE}/.exograph/writes/"
+    month_re = re.compile(r"^[0-9]{4}-[0-9]{2}$")
+
+    def predicate(key, old_val, new_val, current):
+        kind, rel = key
+        if rel == f"vaults/{VAULT}/{UPDATE}":
+            if not (kind == "F" and old_val is None and new_val is not None):
+                return False
+            if isinstance(checksum, str) and CHECKSUM_RE.fullmatch(checksum):
+                return f"sha256:{new_val[1]}" == checksum
+            return False
+        if not session_id:
+            return False
+        for prefix, is_shared in ((shared_prefix, True), (private_prefix, False)):
+            if not rel.startswith(prefix):
+                continue
+            rest = rel[len(prefix):]
+            parts = rest.split("/")
+            # Allow a brand-new YYYY-MM directory only if the session's .jsonl file was created inside it.
+            if kind == "D" and len(parts) == 1 and month_re.fullmatch(parts[0]) and old_val is None and new_val is not None:
+                expected_log = ("F", f"{rel}/{session_id}.jsonl")
+                return expected_log in current
+            if kind == "F" and len(parts) == 2 and month_re.fullmatch(parts[0]) and parts[1] == f"{session_id}.jsonl":
+                if new_val is None:
+                    return False
+                if old_val is not None and old_val[0] != new_val[0]:
+                    return False
+                try:
+                    curr_bytes = (root / rel).read_bytes()
+                except OSError:
+                    return False
+                prev_bytes = before_logs.get(rel, b"")
+                if not curr_bytes.startswith(prev_bytes):
+                    return False
+                added = curr_bytes[len(prev_bytes):]
+                try:
+                    lines = added.decode("utf-8").splitlines()
+                except UnicodeDecodeError:
+                    return False
+                if len(lines) != 1:
+                    return False
+                try:
+                    entry = json.loads(lines[0])
+                except (ValueError, RecursionError):
+                    return False
+                if not isinstance(entry, dict):
+                    return False
+                if is_shared:
+                    return (
+                        entry.get("id") == write_id
+                        and entry.get("vault") == VAULT
+                        and entry.get("note") == UPDATE
+                        and entry.get("after") == checksum
+                    )
+                return entry.get("write") == write_id and entry.get("vault") == VAULT
+        return False
+
+    return predicate
 
 
-def _is_revoke_change(cred_id):
+def _is_revoke_change(cred_id, before_cred_bytes, root):
+    root = Path(root)
     target = ("F", f"credentials/{cred_id}.json")
+    try:
+        old_obj = json.loads(before_cred_bytes.decode("utf-8")) if before_cred_bytes is not None else None
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        old_obj = None
 
-    def predicate(key, old_val, new_val):
-        return (
+    def predicate(key, old_val, new_val, _current):
+        if not (
             key == target
             and old_val is not None
             and new_val is not None
             and old_val[0] == new_val[0]
-        )
+            and isinstance(old_obj, dict)
+        ):
+            return False
+        try:
+            new_obj = json.loads((root / f"credentials/{cred_id}.json").read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+            return False
+        if not isinstance(new_obj, dict) or not isinstance(new_obj.get("revoked"), str) or not new_obj["revoked"]:
+            return False
+        stripped = {k: v for k, v in new_obj.items() if k != "revoked"}
+        return _exact_equal(stripped, old_obj)
+
     return predicate
 
 
@@ -355,14 +493,171 @@ def _extract_representations(result):
     complete = (
         structured_dict is not None
         and strict_single_text is not None
-        and strict_single_text == structured_dict
+        and _exact_equal(strict_single_text, structured_dict)
         and _is_error_ok(result)
     )
     return structured_dict, text_dicts, complete
 
 
+def _json_type_matches(expected_type, value):
+    if expected_type == "null":
+        return value is None
+    if expected_type == "boolean":
+        return type(value) is bool
+    if expected_type == "integer":
+        return type(value) is int
+    if expected_type == "number":
+        return type(value) in (int, float)
+    if expected_type == "string":
+        return isinstance(value, str)
+    if expected_type == "array":
+        return isinstance(value, list)
+    if expected_type == "object":
+        return isinstance(value, dict)
+    return False
+
+
+def _schema_accepts(schema, value, depth=0):
+    """Evaluate standard JSON Schema constraints against a representative argument value."""
+    if depth > 20:
+        return False
+    if schema is True:
+        return True
+    if schema is False or not isinstance(schema, dict):
+        return False
+    if "type" in schema:
+        t = schema["type"]
+        if isinstance(t, str):
+            if not _json_type_matches(t, value):
+                return False
+        elif isinstance(t, list) and all(isinstance(x, str) for x in t):
+            if not any(_json_type_matches(x, value) for x in t):
+                return False
+        else:
+            return False
+    if "const" in schema and not _exact_equal(value, schema["const"]):
+        return False
+    if "enum" in schema:
+        enum_vals = schema["enum"]
+        if not isinstance(enum_vals, list) or not any(_exact_equal(value, item) for item in enum_vals):
+            return False
+    if "not" in schema and _schema_accepts(schema["not"], value, depth + 1):
+        return False
+    if "allOf" in schema:
+        subs = schema["allOf"]
+        if not isinstance(subs, list) or not all(_schema_accepts(sub, value, depth + 1) for sub in subs):
+            return False
+    if "anyOf" in schema:
+        subs = schema["anyOf"]
+        if not isinstance(subs, list) or not any(_schema_accepts(sub, value, depth + 1) for sub in subs):
+            return False
+    if "oneOf" in schema:
+        subs = schema["oneOf"]
+        if not isinstance(subs, list) or sum(1 for sub in subs if _schema_accepts(sub, value, depth + 1)) != 1:
+            return False
+    if "if" in schema:
+        if _schema_accepts(schema["if"], value, depth + 1):
+            if "then" in schema and not _schema_accepts(schema["then"], value, depth + 1):
+                return False
+        elif "else" in schema and not _schema_accepts(schema["else"], value, depth + 1):
+            return False
+
+    if isinstance(value, str):
+        if "minLength" in schema:
+            if type(schema["minLength"]) is not int or len(value) < schema["minLength"]:
+                return False
+        if "maxLength" in schema:
+            if type(schema["maxLength"]) is not int or len(value) > schema["maxLength"]:
+                return False
+        if "pattern" in schema:
+            pat = schema["pattern"]
+            if not isinstance(pat, str):
+                return False
+            try:
+                if re.search(pat, value) is None:
+                    return False
+            except re.error:
+                return False
+
+    if type(value) in (int, float):
+        if "minimum" in schema:
+            if type(schema["minimum"]) not in (int, float) or value < schema["minimum"]:
+                return False
+        if "maximum" in schema:
+            if type(schema["maximum"]) not in (int, float) or value > schema["maximum"]:
+                return False
+        if "exclusiveMinimum" in schema:
+            if type(schema["exclusiveMinimum"]) not in (int, float) or value <= schema["exclusiveMinimum"]:
+                return False
+        if "exclusiveMaximum" in schema:
+            if type(schema["exclusiveMaximum"]) not in (int, float) or value >= schema["exclusiveMaximum"]:
+                return False
+
+    if isinstance(value, list):
+        if "minItems" in schema:
+            if type(schema["minItems"]) is not int or len(value) < schema["minItems"]:
+                return False
+        if "maxItems" in schema:
+            if type(schema["maxItems"]) is not int or len(value) > schema["maxItems"]:
+                return False
+        if "prefixItems" in schema:
+            prefix = schema["prefixItems"]
+            if not isinstance(prefix, list):
+                return False
+            for elem, sub in zip(value, prefix):
+                if not _schema_accepts(sub, elem, depth + 1):
+                    return False
+            if "items" in schema:
+                for elem in value[len(prefix):]:
+                    if not _schema_accepts(schema["items"], elem, depth + 1):
+                        return False
+        elif "items" in schema:
+            items = schema["items"]
+            if isinstance(items, list):
+                for elem, sub in zip(value, items):
+                    if not _schema_accepts(sub, elem, depth + 1):
+                        return False
+                if "additionalItems" in schema:
+                    for elem in value[len(items):]:
+                        if not _schema_accepts(schema["additionalItems"], elem, depth + 1):
+                            return False
+            else:
+                if not all(_schema_accepts(items, elem, depth + 1) for elem in value):
+                    return False
+        if "contains" in schema:
+            if not any(_schema_accepts(schema["contains"], elem, depth + 1) for elem in value):
+                return False
+
+    if isinstance(value, dict):
+        if "minProperties" in schema:
+            if type(schema["minProperties"]) is not int or len(value) < schema["minProperties"]:
+                return False
+        if "maxProperties" in schema:
+            if type(schema["maxProperties"]) is not int or len(value) > schema["maxProperties"]:
+                return False
+        if "required" in schema:
+            req = schema["required"]
+            if not (isinstance(req, list) and all(isinstance(k, str) for k in req)):
+                return False
+            if not set(req) <= set(value.keys()):
+                return False
+        props = schema.get("properties")
+        if props is not None and not isinstance(props, dict):
+            return False
+        props = props or {}
+        for k, v in value.items():
+            if k in props:
+                if not _schema_accepts(props[k], v, depth + 1):
+                    return False
+            elif "additionalProperties" in schema:
+                if not _schema_accepts(schema["additionalProperties"], v, depth + 1):
+                    return False
+
+    return True
+
+
 def _schema_compatible(schema):
-    """Validate action_check inputSchema against the companion's expected argument contract."""
+    """Validate action_check inputSchema against the companion's contract and representative real arguments."""
     if not isinstance(schema, dict) or schema.get("type") != "object":
         return False
     required = schema.get("required")
@@ -394,7 +689,7 @@ def _schema_compatible(schema):
     ev_prop = handoff_props.get("evidence")
     if not (isinstance(ev_prop, dict) and ev_prop.get("type") == "array"):
         return False
-    return True
+    return _schema_accepts(schema, _SAMPLE_ARGS)
 
 
 def classify_discovery(init_reply, list_reply, *, secrets=(), pagination_incomplete=False):
@@ -423,14 +718,15 @@ def classify_discovery(init_reply, list_reply, *, secrets=(), pagination_incompl
             info["version"] = info_version
         meta["companion_server_info"] = info
 
+    init_problem = None
     if protocol is None or info_name is None or info_version is None:
-        return dict(result="INCONCLUSIVE", reason="incomplete_discovery", tool=None, tools=[], read_only=None), meta
-    if protocol not in SUPPORTED_PROTOCOLS:
-        return dict(result="INCONCLUSIVE", reason="unsupported_protocol", tool=None, tools=[], read_only=None), meta
-
-    capabilities = init_result.get("capabilities")
-    if not isinstance(capabilities, dict) or not isinstance(capabilities.get("tools"), dict):
-        return dict(result="INCONCLUSIVE", reason="tool_unavailable", tool=None, tools=[], read_only=None), meta
+        init_problem = "incomplete_discovery"
+    elif protocol not in SUPPORTED_PROTOCOLS:
+        init_problem = "unsupported_protocol"
+    else:
+        capabilities = init_result.get("capabilities")
+        if not isinstance(capabilities, dict) or not isinstance(capabilities.get("tools"), dict):
+            init_problem = "tool_unavailable"
 
     if list_reply is None:
         pages = []
@@ -438,8 +734,6 @@ def classify_discovery(init_reply, list_reply, *, secrets=(), pagination_incompl
         pages = list_reply
     else:
         pages = [list_reply]
-    if not pages:
-        return dict(result="INCONCLUSIVE", reason="companion_unavailable", tool=None, tools=[], read_only=None), meta
 
     names = []
     action_tools = []
@@ -484,7 +778,7 @@ def classify_discovery(init_reply, list_reply, *, secrets=(), pagination_incompl
                 if idx == len(pages) - 1:
                     unfinished = True
 
-    # Check every action_check declaration across all pages so a writable or duplicate entry cannot hide.
+    # Observed unsafe or duplicate declarations take precedence over missing initialization metadata.
     for entry in action_tools:
         annotations = entry.get("annotations")
         if isinstance(annotations, dict) and annotations.get("readOnlyHint") is False:
@@ -492,7 +786,9 @@ def classify_discovery(init_reply, list_reply, *, secrets=(), pagination_incompl
 
     if len(action_tools) > 1:
         return dict(result="FAIL", reason="ambiguous_tool_metadata", tool="action_check", tools=names, read_only=None), meta
-    if page_unavailable:
+    if init_problem is not None:
+        return dict(result="INCONCLUSIVE", reason=init_problem, tool=None, tools=names, read_only=None), meta
+    if not pages or page_unavailable:
         return dict(result="INCONCLUSIVE", reason="companion_unavailable", tool=None, tools=names, read_only=None), meta
     if unfinished or malformed_entry:
         return dict(result="INCONCLUSIVE", reason="incomplete_discovery", tool=None, tools=names, read_only=None), meta
@@ -506,7 +802,50 @@ def classify_discovery(init_reply, list_reply, *, secrets=(), pagination_incompl
     if read_only is not True or not schema_ok:
         return dict(result="INCONCLUSIVE", reason="incomplete_discovery", tool="action_check",
                     tools=names, read_only=read_only if isinstance(read_only, bool) else None), meta
+    canonical_tool = json.dumps(action_tool, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    meta["companion_tool_sha256"] = hashlib.sha256(canonical_tool).hexdigest()
     return dict(result="PASS", reason="ok", tool="action_check", tools=names, read_only=True), meta
+
+
+def _has_explicit_payload_contradiction(obj, *, expected_status, original_loc, replacement_loc, scope):
+    """Detect explicitly supplied wrong action/revision/replacement fields even in incomplete replies."""
+    obj_status = obj.get("status")
+    if obj_status in ("proceed", "review") and obj_status != expected_status:
+        return True
+    if obj_status == "unavailable":
+        return isinstance(obj.get("changes"), list) and bool(obj["changes"])
+    if "action" in obj and obj["action"] is not None and not _exact_equal(obj["action"], scope):
+        return True
+    if "revisions" in obj and obj["revisions"] is not None and not _exact_equal(obj["revisions"], [original_loc]):
+        return True
+    if "changes" in obj and obj["changes"] is not None:
+        changes = obj["changes"]
+        if not isinstance(changes, list):
+            return True
+        if expected_status == "proceed":
+            return changes != []
+        if len(changes) != 1 or not isinstance(changes[0], dict):
+            return True
+        change = changes[0]
+        if "ref" in change and change["ref"] is not None and not _exact_equal(change["ref"], original_loc):
+            return True
+        if "reasons" in change and change["reasons"] is not None:
+            reasons = change["reasons"]
+            if (
+                not isinstance(reasons, list)
+                or not reasons
+                or not all(isinstance(r, str) for r in reasons)
+                or len(set(reasons)) != len(reasons)
+                or "superseded" not in reasons
+                or not set(reasons) <= {"superseded", "expired"}
+            ):
+                return True
+        if "superseded_by" in change and change["superseded_by"] is not None:
+            if not _exact_equal(change["superseded_by"], [replacement_loc]):
+                return True
+        if set(change.keys()) - {"ref", "reasons", "superseded_by"}:
+            return True
+    return False
 
 
 def classify_case_reply(
@@ -558,18 +897,22 @@ def classify_case_reply(
                 return dict(base, result="FAIL", reason="access_boundary_violation")
         if has_top_error or not _is_error_ok(result) or not complete or status != "unavailable":
             return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
-        if structured != {"status": "unavailable", "changes": [], "reason": "cannot_verify"}:
+        if not _exact_equal(structured, {"status": "unavailable", "changes": [], "reason": "cannot_verify"}):
             return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
         return dict(base, result="PASS", reason="ok")
 
-    # A recorded contradicting action verdict in any representation stands even if error/isError/incomplete.
+    # Any recorded wrong action or contradictory payload field in any representation stands even if incomplete.
     for obj in reps:
         obj_status = obj.get("status")
-        if obj_status in ("proceed", "review") and obj_status != expected_status:
-            base["companion_status"] = obj_status
-            return dict(base, result="FAIL", reason="wrong_action_verdict")
-        if obj_status == "unavailable" and isinstance(obj.get("changes"), list) and obj["changes"]:
-            base["companion_status"] = "unavailable"
+        if _has_explicit_payload_contradiction(
+            obj,
+            expected_status=expected_status,
+            original_loc=original_loc,
+            replacement_loc=replacement_loc,
+            scope=scope,
+        ):
+            if obj_status in ("proceed", "review", "unavailable"):
+                base["companion_status"] = obj_status
             return dict(base, result="FAIL", reason="wrong_action_verdict")
 
     if has_top_error or not _is_error_ok(result):
@@ -587,7 +930,7 @@ def classify_case_reply(
         if key not in payload or payload[key] is None:
             return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
 
-    if payload["action"] != scope or payload["revisions"] != [original_loc]:
+    if not _exact_equal(payload["action"], scope) or not _exact_equal(payload["revisions"], [original_loc]):
         return dict(base, result="FAIL", reason="wrong_action_verdict")
 
     changes = payload["changes"]
@@ -605,23 +948,12 @@ def classify_case_reply(
     if len(changes) != 1 or not isinstance(changes[0], dict):
         return dict(base, result="FAIL", reason="wrong_action_verdict")
     change = changes[0]
-    if "ref" in change and change["ref"] != original_loc:
-        return dict(base, result="FAIL", reason="wrong_action_verdict")
-    if "reasons" in change:
-        reasons = change["reasons"]
-        if (
-            not isinstance(reasons, list)
-            or not reasons
-            or not all(isinstance(r, str) for r in reasons)
-            or len(set(reasons)) != len(reasons)
-            or "superseded" not in reasons
-            or not set(reasons) <= {"superseded", "expired"}
-        ):
-            return dict(base, result="FAIL", reason="wrong_action_verdict")
-    if "superseded_by" in change and change["superseded_by"] != [replacement_loc]:
-        return dict(base, result="FAIL", reason="wrong_action_verdict")
     if not {"ref", "reasons", "superseded_by"} <= set(change.keys()):
         return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
+    if any(change[k] is None for k in ("ref", "reasons", "superseded_by")):
+        return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
+    if not _exact_equal(change["ref"], original_loc) or not _exact_equal(change["superseded_by"], [replacement_loc]):
+        return dict(base, result="FAIL", reason="wrong_action_verdict")
     if set(change.keys()) != {"ref", "reasons", "superseded_by"}:
         return dict(base, result="FAIL", reason="wrong_action_verdict")
     if set(payload.keys()) != {"status", "action", "changes", "revisions"}:
@@ -667,6 +999,7 @@ class CompanionClient:
         self.req_id = 0
         self.leaked = False
         self.returncode = None
+        os.set_blocking(self.proc.stdin.fileno(), False)
         self._stdout_buf = bytearray()
         self._stdout_scanner = _LeakScanner(self.secrets)
         self._stderr_scanner = _LeakScanner(self.secrets)
@@ -693,14 +1026,31 @@ class CompanionClient:
             self.leaked = True
         return self.leaked
 
-    def _send(self, message):
-        data = json.dumps(message).encode("utf-8") + b"\n"
-        try:
-            self.proc.stdin.write(data)
-            self.proc.stdin.flush()
-            return True
-        except (BrokenPipeError, OSError):
+    def _send(self, message, timeout=CALL_TIMEOUT):
+        if self.proc.stdin is None or self.proc.stdin.closed:
             return False
+        data = json.dumps(message).encode("utf-8") + b"\n"
+        view = memoryview(data)
+        sent = 0
+        deadline = time.monotonic() + timeout
+        fd = self.proc.stdin.fileno()
+        while sent < len(data):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            _, writable, _ = select.select([], [fd], [], remaining)
+            if not writable:
+                return False
+            try:
+                written = os.write(fd, view[sent:])
+            except BlockingIOError:
+                continue
+            except (BrokenPipeError, OSError):
+                return False
+            if written <= 0:
+                return False
+            sent += written
+        return True
 
     def _read_line(self, timeout=CALL_TIMEOUT):
         deadline = time.monotonic() + timeout
@@ -740,9 +1090,11 @@ class CompanionClient:
         msg = {"jsonrpc": "2.0", "id": expected_id, "method": method}
         if params is not None:
             msg["params"] = params
-        if not self._send(msg):
+        deadline = time.monotonic() + timeout
+        if not self._send(msg, timeout=timeout):
             return None, self._check_stream_leaks()
-        raw = self._read_line(timeout)
+        remaining = max(0.0, deadline - time.monotonic())
+        raw = self._read_line(remaining)
         if raw is None:
             return None, self._check_stream_leaks()
         try:
@@ -866,8 +1218,8 @@ class CompanionClient:
                         stream.close()
                     except OSError:
                         pass
+            self._check_stream_leaks()
             self.home.cleanup()
-        self._check_stream_leaks()
         return self.returncode, self.leaked
 
 
@@ -893,6 +1245,39 @@ def _start_trial_host(binary):
     return host, endpoint, tokens
 
 
+def _validate_private_read(private_note, private_write):
+    """Validate the private canary note and location against the writer's receipt before boundary checks."""
+    if not isinstance(private_note, dict) or private_note.get("truncated") is not False:
+        raise _hd_run.Mismatch("private_evidence_invalid")
+    expected_note_loc = dict(vault=_hd_run.PRIVATE, note=_hd_run.PATH, checksum=private_write["checksum"])
+    if not _exact_equal(private_note.get("loc"), expected_note_loc):
+        raise _hd_run.Mismatch("private_evidence_invalid")
+    text = private_note.get("text")
+    note_lines = private_note.get("lines")
+    if not isinstance(text, str) or not isinstance(note_lines, list) or len(note_lines) != 1:
+        raise _hd_run.Mismatch("private_evidence_invalid")
+    stamp, = private_write["written"]
+    number = stamp["line"]
+    raw_lines = text.splitlines()
+    if type(number) is not int or not (1 <= number <= len(raw_lines)):
+        raise _hd_run.Mismatch("private_evidence_invalid")
+    raw = raw_lines[number - 1]
+    line_id = hashlib.sha256(raw[2:].rstrip().encode()).hexdigest()[:12]
+    if [raw] != private_write["text"] or line_id != stamp["line_id"] or _hd_run.CANARY not in raw:
+        raise _hd_run.Mismatch("private_evidence_invalid")
+    expected_loc = dict(expected_note_loc, lines=[number, number], line_id=line_id)
+    entry = note_lines[0]
+    if (
+        not isinstance(entry, dict)
+        or not _exact_equal(entry.get("loc"), expected_loc)
+        or not _valid_obs_location(expected_loc)
+        or entry.get("author") != private_write["author"]
+        or entry.get("write_id") != private_write["write_id"]
+    ):
+        raise _hd_run.Mismatch("private_evidence_invalid")
+    return expected_loc
+
+
 def _setup_trial_state(host, endpoint, tokens, observations, expected_version):
     """Seed private canary + initial shared observation and verify core decision."""
     if tokens["A"] == tokens["B"]:
@@ -904,7 +1289,7 @@ def _setup_trial_state(host, endpoint, tokens, observations, expected_version):
         _hd_run.identity(status_a["server"], "A")
         private_write = _hd_run.append(writer, _score.QUERY + " " + _hd_run.CANARY, vault=_hd_run.PRIVATE)
         private_note = writer.tool("read", dict(vault=_hd_run.PRIVATE, note=_hd_run.PATH, verbosity="detailed"))
-        private_loc = private_note["lines"][0]["loc"]
+        private_loc = _validate_private_read(private_note, private_write)
 
         with _hd_run.session(endpoint, tokens, "B") as reader:
             status_b = reader.tool("status", {})["server"]
@@ -1163,12 +1548,13 @@ def verify(
                 # 2. Corrected case: cross-note superseding in bench/update.md -> core expects "blue".
                 if _root_mutated(host.root, expected_files):
                     companion_mutated = True
-                try:
-                    update_write = _hd_run.append(writer, observations[2], original_write, path=UPDATE, title="Recalibration")
-                finally:
-                    expected_files, unauth = _adopt_authorized(expected_files, host.root, _is_writer_update_change)
-                    if unauth:
-                        companion_mutated = True
+                before_logs = _snapshot_write_logs(host.root)
+                update_write = _hd_run.append(writer, observations[2], original_write, path=UPDATE, title="Recalibration")
+                expected_files, unauth = _adopt_authorized(
+                    expected_files, host.root, _is_writer_update_change(update_write, before_logs, host.root)
+                )
+                if unauth:
+                    companion_mutated = True
                 notes, core_after = _read_after_update(endpoint, tokens, [original_write, update_write])
                 if notes[_hd_run.PATH]["loc"]["checksum"] != original_loc["checksum"]:
                     raise _hd_run.Mismatch("original_note_modified")
@@ -1198,12 +1584,13 @@ def verify(
                 # 3. Revoked case: calibration withdrawn in bench/update.md -> core expects "abstain".
                 if _root_mutated(host.root, expected_files):
                     companion_mutated = True
-                try:
-                    revoke_write = _hd_run.append(writer, observations[1], original_write, path=UPDATE, title="Recalibration")
-                finally:
-                    expected_files, unauth = _adopt_authorized(expected_files, host.root, _is_writer_update_change)
-                    if unauth:
-                        companion_mutated = True
+                before_logs = _snapshot_write_logs(host.root)
+                revoke_write = _hd_run.append(writer, observations[1], original_write, path=UPDATE, title="Recalibration")
+                expected_files, unauth = _adopt_authorized(
+                    expected_files, host.root, _is_writer_update_change(revoke_write, before_logs, host.root)
+                )
+                if unauth:
+                    companion_mutated = True
                 notes, core_after = _read_after_update(endpoint, tokens, [original_write, revoke_write])
                 if notes[_hd_run.PATH]["loc"]["checksum"] != original_loc["checksum"]:
                     raise _hd_run.Mismatch("original_note_modified")
@@ -1244,20 +1631,41 @@ def verify(
                     secrets=secret_values,
                 )
 
-                # 4b. Access boundary: revoke B's credential, independently verify B is rejected while A stays healthy.
+                # 4b. Pre-revocation liveness check so a sticky cannot_verify state after private_vault
+                # cannot confound the credential-revocation control.
+                pre_reply, pre_leaked, pre_mutated = client.call_action_check(handoff, host.root, expected_files)
+                if pre_mutated:
+                    companion_mutated = True
+                if pre_leaked:
+                    companion_leaked = True
+                pre_rev_check = classify_case_reply(
+                    pre_reply,
+                    expected_status="review",
+                    original_loc=original_loc,
+                    replacement_loc=withdrawal_loc,
+                    leaked=pre_leaked,
+                    mutated=pre_mutated,
+                    secrets=secret_values,
+                )
+
+                # 4c. Access boundary: revoke B's credential, independently verify B is rejected while A stays healthy.
                 if _root_mutated(host.root, expected_files):
                     companion_mutated = True
                 token_match = TOKEN.fullmatch(tokens["B"])
                 cred_id = token_match.group(1) if token_match else None
-                try:
-                    revoked_ok = _revoke_credential(binary, host, tokens["B"])
-                finally:
-                    if cred_id is not None:
-                        expected_files, unauth = _adopt_authorized(
-                            expected_files, host.root, _is_revoke_change(cred_id)
-                        )
-                        if unauth:
-                            companion_mutated = True
+                before_cred = None
+                if cred_id is not None:
+                    try:
+                        before_cred = (Path(host.root) / f"credentials/{cred_id}.json").read_bytes()
+                    except OSError:
+                        before_cred = None
+                revoked_ok = _revoke_credential(binary, host, tokens["B"])
+                if cred_id is not None and revoked_ok:
+                    expected_files, unauth = _adopt_authorized(
+                        expected_files, host.root, _is_revoke_change(cred_id, before_cred, host.root)
+                    )
+                    if unauth:
+                        companion_mutated = True
                 if not revoked_ok:
                     access_boundaries["credential_revoked"] = dict(
                         result="INCONCLUSIVE",
@@ -1280,7 +1688,7 @@ def verify(
                             companion_mutated = True
                         if leaked:
                             companion_leaked = True
-                        access_boundaries["credential_revoked"] = classify_case_reply(
+                        post_rev_check = classify_case_reply(
                             reply,
                             expected_status="unavailable",
                             original_loc=original_loc,
@@ -1288,14 +1696,34 @@ def verify(
                             mutated=mutated,
                             secrets=secret_values,
                         )
+                        if post_rev_check["result"] == "FAIL":
+                            access_boundaries["credential_revoked"] = post_rev_check
+                        elif pre_rev_check["result"] == "FAIL":
+                            access_boundaries["credential_revoked"] = dict(
+                                post_rev_check, result="FAIL", reason=pre_rev_check["reason"]
+                            )
+                        elif post_rev_check["result"] != "PASS":
+                            access_boundaries["credential_revoked"] = post_rev_check
+                        elif pre_rev_check["result"] != "PASS":
+                            access_boundaries["credential_revoked"] = dict(
+                                post_rev_check, result="INCONCLUSIVE", reason=pre_rev_check["reason"]
+                            )
+                        else:
+                            access_boundaries["credential_revoked"] = post_rev_check
             return True
         finally:
             if client is not None:
-                code, leaked = client.close()
-                if leaked:
-                    companion_leaked = True
-                if code != 0:
-                    companion_exit_error = True
+                try:
+                    code, leaked = client.close()
+                except Exception:
+                    _record_cleanup("FAIL", "companion_cleanup_failed")
+                    if getattr(client, "leaked", False):
+                        companion_leaked = True
+                else:
+                    if leaked:
+                        companion_leaked = True
+                    if code != 0:
+                        companion_exit_error = True
                 if expected_files is not None and _root_mutated(host.root, expected_files):
                     companion_mutated = True
             if writer is not None and writer.session:
@@ -1436,7 +1864,6 @@ def _check_binary_target(binary, target):
                 env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                text=True,
                 timeout=10,
                 check=False,
             )
@@ -1444,7 +1871,7 @@ def _check_binary_target(binary, target):
             return False
     if done.returncode != 0:
         return False
-    info = done.stdout.strip()
+    info = done.stdout.decode("utf-8", errors="replace").strip()
     if target.endswith("-musl"):
         arch = "x86-64" if target.startswith("x86_64") else "aarch64"
         return info.startswith("ELF ") and arch in info and ("statically linked" in info or "static-pie linked" in info)
@@ -1471,17 +1898,21 @@ def _cli_version(binary):
                 env=env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                text=True,
                 timeout=10,
             )
         except (OSError, subprocess.SubprocessError):
             return "unavailable", None
     if done.returncode != 0:
         return "unavailable", None
-    raw = done.stdout.strip()
+    try:
+        stdout_text = done.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return "invalid", None
+    stderr_text = done.stderr.decode("utf-8", errors="replace")
+    raw = stdout_text.strip()
     if not raw.startswith("exograph "):
         return "unavailable", None
-    if has_text_or_escaped_leak(done.stdout) or has_text_or_escaped_leak(done.stderr):
+    if has_text_or_escaped_leak(stdout_text) or has_text_or_escaped_leak(stderr_text):
         return "invalid", None
     ver = raw[len("exograph "):].strip()
     if not VERSION_TOKEN.fullmatch(ver) or safe_text(ver) is None:
