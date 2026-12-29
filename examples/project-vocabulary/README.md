@@ -103,6 +103,7 @@ note is left alone.
   its rewrites. For example, a search for "wide slot" can match "Wide slot opens".
   "Wide pane opens" in the same note shares only "wide", so it gets no credit for "slot".
   Matches through aliases, initials and replacement chains still count.
+  Two or three words work better than a sentence.
 
 ## Measurements
 
@@ -210,6 +211,9 @@ in the same calls:
 | unavailable | words | - | - | - | 0 | 0 | 4 | 226 | 1.0 | - | 1.8 |
 | unavailable | finder | - | - | - | 0 | 0 | 4 | 13421 | 2.0 | 71 | 7.6 |
 | unavailable | assisted | - | - | 0 | 0 | 0 | 4 | 13421 | 2.0 | 210 | 7.9 |
+
+With same-note context, the [default finder](../decision-recall/#holdout) gets 2/6
+renames in the first five. Without it, the finder and assisted lookup each get 1/6.
 
 All 12 misses in the first five have no recorded term: 6 synonyms, 5 renames and 1
 distractor. The six synonyms of that issue stay unfound until somebody records their words.

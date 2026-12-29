@@ -75,8 +75,7 @@ class Portable(unittest.TestCase):
         self.assertNotIn("replaces", context)
         search = recall.Search(self.server, "slate")
         matches = recall.find(search, "Swift badges", include_context=False)
-        self.assertEqual(matches["candidates"], [match])
-        self.assertFalse(matches["ambiguous"])
+        self.assertEqual(matches, dict(answer, candidates=[match], ambiguous=False))
 
     def test_future_replacement_and_paged_chain(self):
         old, = self.ask("Oriole", "slate")["candidates"]
@@ -282,6 +281,8 @@ class Limits(unittest.TestCase):
         self.assertEqual(context["reason"], {"kind": "same note", "source": exact["loc"],
                                              "terms": ["tolls"]})
         self.assertNotIn("replaces", context)
+        self.assertEqual(recall.find(search, "Kiln tolls", include_context=False)["candidates"],
+                         [first])
 
         fragment["line"] = {"valid": {"from": "2020", "to": "2021"}}
         self.assertEqual(recall.find(search, "Kiln tolls")["candidates"], [first])

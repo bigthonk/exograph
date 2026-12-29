@@ -221,8 +221,9 @@ positives.
 rename recall from 1/6 to 2/6, level with strict words. Only one rename was
 first. All six exact and six acronym hits stayed first. Wrong first hits
 stayed at four and unavailable false positives at zero. Synonyms stayed
-at 0/6. A pinned line counts even as same-note context. That could explain
-the gain. Aggregate scoring cannot tell us which path recovered a hit or
-why the other four renames missed. The scan still costs two calls and 13,421
+at 0/6. A pinned line counts even as same-note context. Rerunning the
+[same questions without that context](../project-vocabulary/#the-questions-of-874)
+brings top-five rename recall back to 1/6. The aggregate scores do not tell
+us why the other four renames missed. The scan still costs two calls and 13,421
 bytes per question, the same as #874 and considerably more than strict
 words. These results support an opt-in trial only.
