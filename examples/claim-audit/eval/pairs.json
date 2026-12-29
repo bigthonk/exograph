@@ -1,0 +1,11 @@
+{
+  "question": "Which premise did both reports copy last, and where did each first add evidence or change the interpretation?",
+  "cases": [
+    {"tips":["bulletin","dissent"], "common":"brief", "first":["digest","counter"]},
+    {"tips":["dispatch","brief"], "common":"brief", "first":[null,null]},
+    {"tips":["field","bulletin"], "common":"brief", "first":["field","digest"]},
+    {"tips":["summary","notice"], "common":"estimate", "first":["summary","analysis"]},
+    {"tips":["after-choice","bulletin"], "common":"guess", "first":["after-choice","digest"]},
+    {"tips":["bench","field"], "common":null, "first":["bench","field"]}
+  ]
+}

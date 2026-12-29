@@ -1,0 +1,15 @@
+{
+  "cost": 2,
+  "premise": {
+    "kind": "fixture", "name": "day-v1",
+    "citation": {
+      "vault": "org", "note": "sources/runs.md", "lines": [3, 3],
+      "checksum": "sha256:f782c164edd913b785ddf53d937b4d8ff3ab2097b5cbbc5f0a917757032fa5d7"
+    }
+  },
+  "change": {"worker": "second worker"},
+  "predict": {
+    "premise": {"pay": "fail", "garden": "fail", "pay-ok": "pass", "garden-ok": "pass"},
+    "alternative": {"pay": "fail", "garden": "fail", "pay-ok": "pass", "garden-ok": "pass"}
+  }
+}

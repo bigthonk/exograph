@@ -89,7 +89,12 @@ having to choose it for its memory.
 curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
 ```
 
-Once it says `Installed exograph` and a version, make your memory:
+Once it says `Installed exograph`, try `~/.local/bin/exograph demo` for an
+[offline handoff](demo/README.md#try-a-handoff-offline). Two simulated assistants
+use a temporary memory to show how Friday replaced Thursday as launch day.
+You need no account, and the demo registers no clients.
+
+When you're ready, make your own memory:
 
 ```sh
 ~/.local/bin/exograph init
@@ -132,6 +137,12 @@ and a briefing on what changed while you were away. In a new memory it shows how
 your first note. It listens on your own machine only, needs 0.2.0 and is a
 [preview](docs/GUIDE.md#browse-your-memory).
 
+In the separate [Larkspur tour](demo/README.md#larkspur-one-week), Dario and
+Elif both see who moved Heron’s launch. Only Dario can see the platform team’s
+internal note. Select the picture to watch the tour.
+
+[![The Larkspur tour compares the notes Dario and Elif can see side by side.](demo/media/viz-still.png)](demo/media/viz.gif)
+
 ### Add your code
 
 Exograph can also index your repositories, so that a note can point at the code it is about
@@ -157,7 +168,9 @@ agents write more of it. [Why Rust and Rattle](https://exograph.ai/engineering/)
 explains what a proof can catch and how a useless function can still pass one.
 
 The [portable Rust workspace](rattle/rust/) builds Exograph 0.2.0 for macOS and
-Linux with Cargo. The original 0.1.0 code in `src/` stays frozen for comparison.
+Linux with Cargo. It builds a [file index](docs/ARCHITECTURE.md) under
+`index/rattle-v1/`. The original 0.1.0 code in `src/` and its bundled SQLite
+store stay frozen for comparison.
 
 I keep a [native Rattle implementation](rattle/rt/) to ask precise questions about
 the code. For example, can a listing return a note from a vault outside the
@@ -318,7 +331,7 @@ settings, raw answers and offline checks](docs/BENCHMARKS.md).
 |---|---|
 | [Guide](docs/GUIDE.md) | Index code, set up a team, write from the command line, bring notes in, the eight tools |
 | [Why I’m building Exograph](docs/WHY.md) | Collective intelligence, provenance and the questions nobody has asked yet |
-| [Architecture](docs/ARCHITECTURE.md) | How the system works today |
+| [Architecture](docs/ARCHITECTURE.md) | The portable index and the original implementation |
 | [Contract](docs/CONTRACT.md) | File layout, tool signatures, identities and access. Version 2 is frozen |
 | [Evaluation](docs/EVAL.md) | The questions, the scoring and the token gate |
 | [Other tools](docs/landscape/matrix.md) | Nine memory and code-search tools on the same questions |
