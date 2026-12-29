@@ -35,7 +35,9 @@ Set `EXOGRAPH_BINARY` to use another build.
 | Reed returns in a new session with a new credential | `ineligible / participant` | `ineligible / same_actor` |
 | An agent is proposed for publication | `human_required / human_only` | the same, whatever its owner |
 
-Every run also checks that no file under the vaults or credentials changed.
+Each replay that runs the command compares the config and every file under
+the vaults and credentials, outside the vaults' git folders, before and
+after it. The replays that watch the calls see only `status` and `read`.
 
 ## Use it when you verify the reviewer
 
@@ -183,13 +185,15 @@ about the ferry.
 - Ownership by a team and chains through more than one agent are not
   settled here, whoever is first in the chain. For the reviewer they
   give `hold`. For a participant such lines are evidence for nobody. The
-  participant is `unverified`, unless it is the reviewer or the directory
-  lists the reviewer's owner for it.
+  participant is `unverified`, unless it is the reviewer, the directory
+  lists the reviewer's owner for it, or another of its cited lines has a
+  plain record for that owner.
 - A participant known only by name has no chain to compare and is
-  `unverified`, with the same two exceptions. An `unverified` participant
-  holds the result only where the [order above](#read-the-explanation)
-  has not already settled it: the human gate, a shown common owner and a
-  missing role come first. Add the line that records their part as a
+  `unverified`, unless it is the reviewer or the directory lists the
+  reviewer's owner for it. An `unverified` participant holds the result
+  only where the [order above](#read-the-explanation) has not already
+  settled it: the human gate, a shown common owner and a missing role
+  come first. Add the line that records their part as a
   claim. The existing reviewer check accepts the directory alone for
   other participants.
 - A claim's `by` must be the identity that wrote the line. A line written
