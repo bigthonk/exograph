@@ -121,6 +121,45 @@ class Controls(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("--release-version requires --release-dir", done.stderr)
 
+    def test_usage_errors_fail_and_never_look_like_a_missing_prerequisite(self):
+        binary = str(self.binary)
+        cases = {
+            "no source": ([], "one of the arguments --binary --release --release-dir is required"),
+            "invalid profile": (["--binary", binary, "--profile", "windows"], "invalid choice: 'windows'"),
+            "conflicting controls": (
+                ["--binary", binary, "--break-client", "codex", "--stale-client", "codex"],
+                "use only one of --break-client or --stale-client",
+            ),
+            "two sources": (["--binary", binary, "--release", "v0.2.0"], "not allowed with argument"),
+            "unknown option": (["--binary", binary, "--no-such-option"], "unrecognized arguments"),
+            "option without its value": (["--binary"], "expected one argument"),
+            "invalid target": (["--binary", binary, "--target", "sparc-sun-solaris"], "invalid choice"),
+            "invalid control client": (["--binary", binary, "--break-client", "emacs"], "invalid choice"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.json"
+            for name, (argv, message) in cases.items():
+                with self.subTest(name):
+                    done = subprocess.run(
+                        [sys.executable, run.__file__, *argv, "--json-report", str(report)],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(done.returncode, run.EXIT_FAIL, done.stdout + done.stderr)
+                    self.assertIn("usage:", done.stderr)
+                    self.assertIn("run.py: error: ", done.stderr)
+                    self.assertIn(message, done.stderr)
+                    self.assertEqual(done.stdout, "")
+                    self.assertFalse(report.exists(), "a usage error ran no check and writes no report")
+
+    def test_help_exits_zero(self):
+        done = subprocess.run(
+            [sys.executable, run.__file__, "--help"], capture_output=True, text=True,
+        )
+        self.assertEqual(done.returncode, run.EXIT_PASS, done.stdout + done.stderr)
+        self.assertIn("usage:", done.stdout)
+        self.assertIn("--break-client", done.stdout)
+        self.assertEqual(done.stderr, "")
+
     def test_macos_config_paths_and_rosetta(self):
         self.assertEqual(
             clients.client_config_relpath("claude-desktop", platform="darwin"),

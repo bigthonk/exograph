@@ -814,8 +814,16 @@ def print_environment_report(host_info, staging, probe):
         print(f"  - {item}")
 
 
+class UsageParser(argparse.ArgumentParser):
+    """An invalid command line is a failure: argparse's own status 2 means INCOMPLETE here."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_FAIL, f"{self.prog}: error: {message}\n")
+
+
 def build_parser():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = UsageParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--binary", type=Path, help="path to an existing exograph binary")
     source.add_argument(

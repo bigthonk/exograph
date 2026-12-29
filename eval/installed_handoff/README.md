@@ -153,7 +153,9 @@ The harness distinguishes **missing data / absent prerequisites** from a
 - Exit `1` (`FAIL`): a real failure (wrong architecture, SHA-256 checksum
   mismatch, release version mismatch, broken client or `git` installation on
   `PATH`, stale launcher, broken receiver, lost decision, privacy breach or
-  incomplete search).
+  incomplete search). An invalid command line also exits `1`, after the usage
+  text and before any check runs: no source, an unknown option or value, or
+  options that conflict. `--help` exits `0`.
 - Exit `2` (`INCOMPLETE`): no check failed, but one or more requested
   directions could not run because a required client CLI (`claude`, `codex` or
   `git`) was absent on `PATH`. This is reported as a missing prerequisite, not
