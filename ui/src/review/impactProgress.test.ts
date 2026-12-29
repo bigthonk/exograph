@@ -365,29 +365,75 @@ describe('impactProgress', () => {
     };
   }
 
+  /** Refuses any access to browser storage, also to a count of its keys, until the returned function is called. */
+  function refuseStorage(): () => void {
+    const spy = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    return () => {
+      spy.mockRestore();
+    };
+  }
+
+  /** Each action answers whether the removal was taken. */
   const undo = {
-    unmark: (corr: string, dep: string, revision: string) => {
-      setDependentInspected(ada, corr, dep, revision, false);
-    },
-    clear: (corr: string) => {
-      clearCorrectionProgress(ada, corr, readInspected(ada, corr));
-    },
+    unmark: (corr: string, dep: string, revision: string) =>
+      setDependentInspected(ada, corr, dep, revision, false),
+    clear: (corr: string, dep: string, revision: string) =>
+      clearCorrectionProgress(ada, corr, { [dep]: revision }),
   };
 
+  /**
+   * A second page saves a check and is closed: the record is in storage, and this page
+   * gets the storage event unless `announced` is false. Answers the stored value.
+   */
+  function saveOnAnotherPage(corr: string, dep: string, t: number, announced = true): string {
+    const key = dependentStorageKey(ada, corr, dep);
+    const newValue = JSON.stringify({ v: 1, t, r: rev1 });
+    window.localStorage.setItem(key, newValue);
+    if (announced) announce(key, newValue);
+    return newValue;
+  }
+
+  function announce(key: string | null, newValue: string | null = null) {
+    window.dispatchEvent(
+      new StorageEvent('storage', { key, newValue, storageArea: window.localStorage }),
+    );
+  }
+
+  /** The time of the saved check of a dependent. */
+  function savedTime(corr: string, dep: string): number {
+    const raw = window.localStorage.getItem(dependentStorageKey(ada, corr, dep));
+    return (JSON.parse(raw ?? '{}') as { t: number }).t;
+  }
+
+  /** A and B are inspected, on this page and after a restart, and both are saved. */
+  function expectBothKept(corr: string) {
+    const both = { [depA]: rev1, [depB]: rev1 };
+    expect(readInspected(ada, corr)).toEqual(both);
+    resetImpactProgress();
+    expect(readInspected(ada, corr)).toEqual(both);
+    expect(allProgressKeys().sort()).toEqual(
+      [dependentStorageKey(ada, corr, depA), dependentStorageKey(ada, corr, depB)].sort(),
+    );
+  }
+
   describe.each(['unmark', 'clear'] as const)(
-    '%s of a temporary check while storage is blocked',
+    '%s of a temporary check while storage is blocked, on a page that read the saved checks before',
     (action) => {
       it('also removes the saved check of the same revision after recovery, the next edit and a restart', () => {
         const corr = correctionKey(scopeOrg);
         setDependentInspected(ada, corr, depA, rev1, true);
         resetImpactProgress();
+        // Reopened: the page reads the saved check.
+        expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
 
-        // Reopened with reads and writes blocked: the saved check is invisible, so A is marked again.
+        // Reads and writes are blocked: the saved check is invisible, so A is marked again.
         const restore = blockStorage();
         expect(readInspected(ada, corr)).toEqual({});
         setDependentInspected(ada, corr, depA, rev1, true);
         expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
-        undo[action](corr, depA, rev1);
+        expect(undo[action](corr, depA, rev1)).toBe(true);
         expect(readInspected(ada, corr)).toEqual({});
 
         // Recovery: the saved copy of the same revision must not come back.
@@ -409,10 +455,11 @@ describe('impactProgress', () => {
         setDependentInspected(ada, other, depA, rev1, true);
         setDependentInspected(alice, corr, depA, rev1, true);
         resetImpactProgress();
+        expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
 
         const restore = blockStorage();
         setDependentInspected(ada, corr, depA, rev1, true);
-        undo[action](corr, depA, rev1);
+        expect(undo[action](corr, depA, rev1)).toBe(true);
         restore();
 
         // Another tab inspects A at a newer revision before this page edits again.
@@ -432,10 +479,11 @@ describe('impactProgress', () => {
         const corr = correctionKey(scopeOrg);
         setDependentInspected(ada, corr, depA, rev1, true);
         resetImpactProgress();
+        expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
 
         const restore = blockStorage();
         setDependentInspected(ada, corr, depA, rev1, true);
-        undo[action](corr, depA, rev1);
+        expect(undo[action](corr, depA, rev1)).toBe(true);
         restore();
 
         // Writes recover before reads do, and A is marked again: this one is saved.
@@ -450,7 +498,7 @@ describe('impactProgress', () => {
         expect(readInspected(ada, corr)).toEqual({ [depA]: rev1, [depB]: rev1 });
       });
 
-      it('does not let retries for temporary checks displace retries for checks known to be saved', () => {
+      it('removes the 250 checks it had read, and keeps ten that another tab saved unseen', () => {
         const corr = correctionKey(scopeOrg);
         const dep = (kind: string, i: number) => JSON.stringify([`${kind}-${String(i)}.md`, null]);
         const seed = (name: string) => {
@@ -465,24 +513,28 @@ describe('impactProgress', () => {
 
         // The clear of the saved checks fails.
         let restore = blockStorage();
-        clearCorrectionProgress(ada, corr, known);
+        expect(clearCorrectionProgress(ada, corr, known)).toBe(true);
         restore();
         // Another tab saves ten more checks. Here they are marked and undone unseen.
-        for (let i = 0; i < 10; i++) seed(dep('overlap', i));
+        const unseen: Record<string, string> = {};
+        for (let i = 0; i < 10; i++) {
+          seed(dep('overlap', i));
+          unseen[dep('overlap', i)] = rev1;
+        }
         restore = blockStorage();
         for (let i = 0; i < 10; i++) {
           setDependentInspected(ada, corr, dep('overlap', i), rev1, true);
-          if (action === 'unmark') undo.unmark(corr, dep('overlap', i), rev1);
+          expect(undo[action](corr, dep('overlap', i), rev1)).toBe(true);
         }
-        if (action === 'clear') undo.clear(corr);
         restore();
-        expect(readInspected(ada, corr)).toEqual({});
+        // The ten are not this page's to remove, and they displaced no waiting removal.
+        expect(readInspected(ada, corr)).toEqual(unseen);
         setDependentInspected(ada, corr, depC, rev2, true);
         resetImpactProgress();
-        expect(readInspected(ada, corr)).toEqual({ [depC]: rev2 });
+        expect(readInspected(ada, corr)).toEqual({ ...unseen, [depC]: rev2 });
       });
 
-      it('bounds the retries kept for temporary checks to the newest of one correction', () => {
+      it('bounds the retries kept to the newest of one correction', () => {
         const corr = correctionKey(scopeOrg);
         const total = MAX_DEPENDENTS + 10;
         const dep = (i: number) => JSON.stringify([`dep-${String(i)}.md`, null]);
@@ -492,10 +544,11 @@ describe('impactProgress', () => {
             JSON.stringify({ v: 1, t: Date.now(), r: rev1 }),
           );
         }
+        expect(Object.keys(readInspected(ada, corr))).toHaveLength(total);
         const restore = blockStorage();
         for (let i = 0; i < total; i++) {
           setDependentInspected(ada, corr, dep(i), rev1, true);
-          undo[action](corr, dep(i), rev1);
+          expect(undo[action](corr, dep(i), rev1)).toBe(true);
         }
         restore();
         setDependentInspected(ada, corr, depC, rev2, true);
@@ -507,78 +560,160 @@ describe('impactProgress', () => {
     },
   );
 
-  /**
-   * A second page saves a check and is closed: the record is in storage, and this page
-   * gets the storage event unless `announced` is false.
-   */
-  function saveOnAnotherPage(corr: string, dep: string, t: number, announced = true) {
-    const key = dependentStorageKey(ada, corr, dep);
-    const newValue = JSON.stringify({ v: 1, t, r: rev1 });
-    window.localStorage.setItem(key, newValue);
-    if (announced)
-      window.dispatchEvent(
-        new StorageEvent('storage', { key, newValue, storageArea: window.localStorage }),
-      );
-  }
-
-  /** The time of the saved check of a dependent. */
-  function savedTime(corr: string, dep: string): number {
-    const raw = window.localStorage.getItem(dependentStorageKey(ada, corr, dep));
-    return (JSON.parse(raw ?? '{}') as { t: number }).t;
-  }
-
-  /** A and B are inspected, on this page and after a restart, and both are saved. */
-  function expectBothKept(corr: string) {
-    const both = { [depA]: rev1, [depB]: rev1 };
-    expect(readInspected(ada, corr)).toEqual(both);
-    resetImpactProgress();
-    expect(readInspected(ada, corr)).toEqual(both);
-    expect(allProgressKeys().sort()).toEqual(
-      [dependentStorageKey(ada, corr, depA), dependentStorageKey(ada, corr, depB)].sort(),
-    );
-  }
-
   describe.each(['unmark', 'clear'] as const)(
-    '%s that waits for a retry when the check is saved again at the same revision',
+    '%s on a page that has not read the saved checks',
     (action) => {
       it.each(['empty storage', 'a saved check'])(
-        'keeps the check a second page saves after recovery, starting with %s',
+        'removes nothing, keeps nothing for later and leaves the mark, starting with %s',
         (start) => {
           const corr = correctionKey(scopeOrg);
           if (start === 'a saved check') setDependentInspected(ada, corr, depA, rev1, true);
+          const before = window.localStorage.getItem(dependentStorageKey(ada, corr, depA));
           resetImpactProgress();
 
-          // With storage blocked, A is marked and the mark is undone.
-          const restore = blockStorage();
-          setDependentInspected(ada, corr, depA, rev1, true);
-          undo[action](corr, depA, rev1);
+          // Opened while storage cannot be read. A is marked for this page only.
+          const restore = refuseStorage();
           expect(readInspected(ada, corr)).toEqual({});
-          restore();
-
-          // A second page saves A at the same revision. It shows here.
-          saveOnAnotherPage(corr, depA, Date.now());
+          setDependentInspected(ada, corr, depA, rev1, true);
+          expect(undo[action](corr, depA, rev1)).toBe(false);
           expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
-          // The next edit on this page does not remove it, and it is there after a restart.
+
+          // Recovery, the next edit and a restart: what was saved is untouched.
+          restore();
+          expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
           setDependentInspected(ada, corr, depB, rev1, true);
-          expectBothKept(corr);
+          expect(readInspected(ada, corr)).toEqual({ [depA]: rev1, [depB]: rev1 });
+          expect(window.localStorage.getItem(dependentStorageKey(ada, corr, depA))).toBe(before);
+          resetImpactProgress();
+          expect(readInspected(ada, corr)).toEqual(
+            before === null ? { [depB]: rev1 } : { [depA]: rev1, [depB]: rev1 },
+          );
         },
       );
+
+      it('removes the check when asked again once the saved checks can be read', () => {
+        const corr = correctionKey(scopeOrg);
+        setDependentInspected(ada, corr, depA, rev1, true);
+        resetImpactProgress();
+        const restore = refuseStorage();
+        setDependentInspected(ada, corr, depA, rev1, true);
+        expect(undo[action](corr, depA, rev1)).toBe(false);
+        restore();
+
+        expect(undo[action](corr, depA, rev1)).toBe(true);
+        expect(readInspected(ada, corr)).toEqual({});
+        resetImpactProgress();
+        expect(readInspected(ada, corr)).toEqual({});
+        expect(allProgressKeys()).toEqual([]);
+      });
+
+      it('does not go by what it read before its own later save, if it cannot read after it', () => {
+        const corr = correctionKey(scopeOrg);
+        setDependentInspected(ada, corr, depA, rev1, true);
+        expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
+
+        // Reads fail and writes work: A is saved again, and the page cannot read it back.
+        const reads = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+          throw new DOMException('blocked', 'SecurityError');
+        });
+        expect(setDependentInspected(ada, corr, depA, rev1, true)).toBe(true);
+        expect(undo[action](corr, depA, rev1)).toBe(false);
+        reads.mockRestore();
+
+        expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
+        setDependentInspected(ada, corr, depB, rev1, true);
+        expectBothKept(corr);
+      });
+
+      it('knows only the corrections it read most recently', () => {
+        const corr = (i: number) =>
+          correctionKey({ ...scopeOrg, correction: i.toString(16).padStart(12, '0') });
+        for (let i = 0; i <= MAX_CORRECTIONS; i++) {
+          window.localStorage.setItem(
+            dependentStorageKey(ada, corr(i), depA),
+            JSON.stringify({ v: 1, t: Date.now(), r: rev1 }),
+          );
+        }
+        for (let i = 0; i <= MAX_CORRECTIONS; i++) readInspected(ada, corr(i));
+        const restore = blockStorage();
+        expect(undo[action](corr(0), depA, rev1)).toBe(false);
+        expect(undo[action](corr(1), depA, rev1)).toBe(true);
+        restore();
+        setDependentInspected(ada, corr(0), depB, rev1, true);
+        setDependentInspected(ada, corr(1), depB, rev1, true);
+        resetImpactProgress();
+        expect(readInspected(ada, corr(0))).toEqual({ [depA]: rev1, [depB]: rev1 });
+        expect(readInspected(ada, corr(1))).toEqual({ [depB]: rev1 });
+      });
+    },
+  );
+
+  // What tells this page of the later save, before its next edit.
+  const tellings = [
+    'no storage event and no read',
+    'a storage event',
+    'a read',
+    'a storage event that comes after the next edit, as after a return from the back/forward cache',
+  ] as const;
+
+  describe.each(['unmark', 'clear'] as const)(
+    '%s during an outage, when another page saves the check again at the same revision',
+    (action) => {
+      describe.each(['empty storage', 'a saved check'])('starting with %s', (start) => {
+        describe.each(['that read the saved checks before the outage', 'opened during the outage'])(
+          'on a page %s',
+          (page) => {
+            it.each(tellings)(
+              'keeps the later save through the next edit and a restart: %s',
+              (told) => {
+                const corr = correctionKey(scopeOrg);
+                const key = dependentStorageKey(ada, corr, depA);
+                const known = page === 'that read the saved checks before the outage';
+                if (start === 'a saved check') setDependentInspected(ada, corr, depA, rev1, true);
+                const first = start === 'a saved check' ? savedTime(corr, depA) : Date.now();
+                resetImpactProgress();
+                if (known)
+                  expect(readInspected(ada, corr)).toEqual(
+                    start === 'a saved check' ? { [depA]: rev1 } : {},
+                  );
+
+                // With storage out of reach, A is marked and the mark is undone.
+                const restore = refuseStorage();
+                setDependentInspected(ada, corr, depA, rev1, true);
+                expect(undo[action](corr, depA, rev1)).toBe(known);
+                expect(readInspected(ada, corr)).toEqual(known ? {} : { [depA]: rev1 });
+                restore();
+
+                // A second page saves A at the same revision and is closed.
+                const later = saveOnAnotherPage(corr, depA, first + 1, told === 'a storage event');
+                if (told === 'a read') expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
+                // The next edit on this page.
+                setDependentInspected(ada, corr, depB, rev1, true);
+                if (told === tellings[3]) announce(key, later);
+                expect(window.localStorage.getItem(key)).toBe(later);
+                expectBothKept(corr);
+                expect(window.localStorage.getItem(key)).toBe(later);
+              },
+            );
+          },
+        );
+      });
 
       it('keeps the check a second page saves after it emptied storage', () => {
         const corr = correctionKey(scopeOrg);
         setDependentInspected(ada, corr, depA, rev1, true);
+        const first = savedTime(corr, depA);
         resetImpactProgress();
+        expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
         const restore = blockStorage();
         setDependentInspected(ada, corr, depA, rev1, true);
-        undo[action](corr, depA, rev1);
+        expect(undo[action](corr, depA, rev1)).toBe(true);
         restore();
 
         // Only the event of the emptying arrives here.
         window.localStorage.clear();
-        window.dispatchEvent(
-          new StorageEvent('storage', { key: null, storageArea: window.localStorage }),
-        );
-        saveOnAnotherPage(corr, depA, Date.now(), false);
+        announce(null);
+        saveOnAnotherPage(corr, depA, first + 1, false);
         expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
         setDependentInspected(ada, corr, depB, rev1, true);
         expectBothKept(corr);
@@ -588,16 +723,15 @@ describe('impactProgress', () => {
         const corr = correctionKey(scopeOrg);
         setDependentInspected(ada, corr, depA, rev1, true);
         resetImpactProgress();
+        expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
         const restore = blockStorage();
         setDependentInspected(ada, corr, depA, rev1, true);
-        undo[action](corr, depA, rev1);
+        expect(undo[action](corr, depA, rev1)).toBe(true);
         restore();
 
         saveOnAnotherPage(corr, depB, Date.now());
         window.localStorage.setItem('theme', 'dark');
-        window.dispatchEvent(
-          new StorageEvent('storage', { key: 'theme', storageArea: window.localStorage }),
-        );
+        announce('theme');
         expect(readInspected(ada, corr)).toEqual({ [depB]: rev1 });
         setDependentInspected(ada, corr, depC, rev1, true);
         resetImpactProgress();
@@ -615,7 +749,7 @@ describe('impactProgress', () => {
             throw new DOMException('quota exceeded', 'QuotaExceededError');
           }),
         );
-        undo[action](corr, depA, rev1);
+        expect(undo[action](corr, depA, rev1)).toBe(true);
         for (const spy of writes) spy.mockRestore();
 
         // Storage is not read here between the removal and the later save.
@@ -624,27 +758,6 @@ describe('impactProgress', () => {
         setDependentInspected(ada, corr, depB, rev1, true);
         expectBothKept(corr);
       });
-
-      it.each(['empty storage', 'a saved check'])(
-        'keeps a later save after its first sight of storage, without a storage event, starting with %s',
-        (start) => {
-          const corr = correctionKey(scopeOrg);
-          if (start === 'a saved check') setDependentInspected(ada, corr, depA, rev1, true);
-          const first = start === 'a saved check' ? savedTime(corr, depA) : Date.now();
-          resetImpactProgress();
-          const restore = blockStorage();
-          setDependentInspected(ada, corr, depA, rev1, true);
-          undo[action](corr, depA, rev1);
-          restore();
-
-          // Storage is read again: the removal is for what is saved now, or for nothing.
-          expect(readInspected(ada, corr)).toEqual({});
-          saveOnAnotherPage(corr, depA, first + 1, false);
-          expect(readInspected(ada, corr)).toEqual({ [depA]: rev1 });
-          setDependentInspected(ada, corr, depB, rev1, true);
-          expectBothKept(corr);
-        },
-      );
     },
   );
 

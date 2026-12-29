@@ -58,16 +58,36 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
   browser profile can inspect `localStorage` references until cleared. Stored entries are
   bounded across callers and UTF-8 size (up to 20 callers, 100 corrections per caller, 250
   dependents per correction, and a 256 KiB total UTF-8 byte budget across keys and values,
-  favoring recent checks). The browser applies these limits on successful writes. If
-  storage is blocked, a warning appears. Unsaved marks last only for this page. Failed
-  removals are retried on the next edit of the same correction while the page is open.
-  A retry removes only the saved check it was meant for. A check that is saved again
-  later, in this tab or another, stays, also at the same revision. This includes
-  undoing an unsaved mark while storage cannot be read, since the same revision may
-  already be saved. Until the page can read storage again, it learns of a save in
-  another tab from the browser's storage event, and the removal is then dropped.
-  Unsaved marks, failed removals and these possible removals each have the same
-  limits, and the newest are kept. Reloading drops unsaved changes. Concurrent edits
-  to the same dependent are not coordinated between tabs, so use one tab for that item.
+  favoring recent checks). The browser applies these limits on successful writes.
+  Concurrent edits to the same dependent are not coordinated between tabs, so use one tab
+  for that item.
+- **When browser storage is blocked.** A warning appears. A mark that could not be saved
+  lasts only for this page, and reloading drops it.
+  **Mark unresolved** and **Clear progress** remove a saved check only when this page has
+  read it. The page reads the saved checks when the panel opens, after each of its own
+  saves, and again when you ask for a removal. What happens when storage fails at that
+  moment depends on whether the page had read them before:
+  - _It had._ The check is hidden, and the removal is retried on the next edit of the same
+    correction while the page is open. The retry is for the one saved check the page had
+    read before you asked, told by its revision and its time of saving, and the stored
+    value is compared again directly before it is deleted. Any other saved check stays
+    and shows as inspected. That holds for a check saved again later, in this tab or
+    another, also at the same revision, whether or not the browser told this page of the
+    other tab's save. It also holds for a check that another tab had saved again before
+    you asked, if this page had not read it by then. If the page had read that nothing
+    was saved for a dependent, undoing an unsaved mark on it just drops that mark.
+  - _It had not._ This is a page opened while storage could not be read, a page that
+    saved a check and could not read storage afterwards, or a correction that is no
+    longer among the 100 this page read last. Nothing is removed and nothing is kept for
+    later. Every mark stays, also an unsaved one made on this page, and the panel says:
+    "Not removed. Your saved checks cannot be read right now, so what you marked stays.
+    Try again once they can be read." Choose the same action again after storage
+    recovers.
+
+  Unsaved marks and waiting removals have the same limits as saved checks, and the newest
+  are kept. Reloading drops waiting removals, so those checks show again. Two saves of one
+  check in the same millisecond at the same revision are the same stored value and are
+  not told apart.
+
 - **Resuming long lists.** Server pagination cursors are not reused across restarts, so a multi-page review
   reloads from page one before advancing with **Load more links**.

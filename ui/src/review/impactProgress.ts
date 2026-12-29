@@ -58,13 +58,11 @@ interface StoredRecord {
 /**
  * A removal that failed and waits for a retry. It is for one saved record, and
  * for no record saved later at the same revision. `saved` is that record's
- * exact stored value, set the first time this page can read the key: when the
- * removal is asked, or at its first sight of storage after that. Until then
- * the removal is for what was stored when it was asked, so it lapses as soon
- * as another page writes the key.
+ * exact stored value, as this page had read it before the removal was asked.
+ * There is no removal without it.
  */
 interface Removal extends StoredRecord {
-  saved?: string;
+  saved: string;
 }
 
 const encoder = new TextEncoder();
@@ -189,11 +187,10 @@ function parseRecord(raw: string | null): StoredRecord | null {
 // new mark cannot displace a pending clear, even at the dependent limit.
 const marks = new Map<string, StoredRecord>();
 const removals = new Map<string, Removal>();
-// Failed removals of checks known only as temporary marks. While reads fail,
-// the same revision may also be saved, so these are retried too. They have a
-// list of their own so that they cannot displace a retry for a saved check.
-const overlaps = new Map<string, Removal>();
-const pendingRemovals = [removals, overlaps] as const;
+// What this page last read of the saved checks of a caller and correction: the
+// exact stored value of each, by dependent. Only a read of all of them counts.
+// The most recently read corrections are kept.
+const seen = new Map<string, ReadonlyMap<string, string>>();
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -201,25 +198,16 @@ function emit(): void {
 }
 
 function subscribe(listener: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key.startsWith(STORAGE_PREFIX)) listener();
+  };
   listeners.add(listener);
+  window.addEventListener('storage', onStorage);
   return () => {
     listeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
   };
 }
-
-// Another page wrote `key`, or emptied storage (`null`). What is stored there
-// now was saved after every removal waiting here, also at the same revision,
-// so those removals lapse and the mark stays. This runs whether or not a view
-// is open, and before any view reads storage again.
-window.addEventListener('storage', (event: StorageEvent) => {
-  const { key } = event;
-  if (key !== null && !key.startsWith(STORAGE_PREFIX)) return;
-  for (const pending of pendingRemovals) {
-    if (key === null) pending.clear();
-    else pending.delete(key);
-  }
-  emit();
-});
 
 interface Entry {
   key: string;
@@ -301,7 +289,6 @@ function readProgress(caller: string, correction: string) {
   const items = new Map<string, string>();
   const stored = new Map<string, string>();
   let kept = true;
-  let complete = false;
   try {
     const storage = window.localStorage;
     for (let i = 0; i < storage.length; i++) {
@@ -315,29 +302,21 @@ function readProgress(caller: string, correction: string) {
         stored.set(depKey, raw);
       } else kept = false;
     }
-    complete = true;
+    seen.delete(prefix);
+    seen.set(prefix, stored);
+    for (const oldest of seen.keys()) {
+      if (seen.size <= MAX_CORRECTIONS) break;
+      seen.delete(oldest);
+    }
   } catch {
     kept = false;
   }
-  for (const pending of pendingRemovals) {
-    for (const [key, removal] of pending) {
-      if (!key.startsWith(prefix)) continue;
-      const depKey = key.slice(prefix.length);
-      const raw = stored.get(depKey);
-      const sameRevision = raw !== undefined && items.get(depKey) === removal.r;
-      if (removal.saved === undefined && complete) {
-        // The first sight of storage since the removal was asked: it is for the
-        // value found now. With no check of its revision there, it is for none.
-        if (!sameRevision) {
-          pending.delete(key);
-          continue;
-        }
-        removal.saved = raw;
-      }
-      // Hide the one saved record only. Until it is known, the revision decides.
-      if (removal.saved === undefined ? sameRevision : raw === removal.saved) items.delete(depKey);
-      kept = false;
-    }
+  for (const [key, removal] of removals) {
+    if (!key.startsWith(prefix)) continue;
+    const depKey = key.slice(prefix.length);
+    // Hide the one saved record only.
+    if (stored.get(depKey) === removal.saved) items.delete(depKey);
+    kept = false;
   }
   for (const [key, record] of marks) {
     if (!key.startsWith(prefix)) continue;
@@ -351,50 +330,55 @@ export function readInspected(caller: string, correction: string): InspectedMap 
   return readProgress(caller, correction).inspected;
 }
 
-// Remove the one saved record the removal is for: the value it is tied to, or,
-// if this is the first sight of storage since it was asked, the check of its
-// revision. A record saved again later differs from that value, and stays. A
-// failure is kept in `pending` for a retry, or in `removals` once the check is
-// known to be saved.
-function removeMatching(key: string, removal: Removal, pending = removals) {
-  let retry = pending;
+// Remove the one saved record the removal is for. The stored value is compared
+// again directly before the delete: a record saved again later differs from it,
+// and stays. A failure is kept for a retry.
+function removeMatching(key: string, removal: Removal) {
   try {
     const storage = window.localStorage;
-    const raw = storage.getItem(key);
-    if (
-      raw !== null &&
-      (removal.saved === undefined ? parseRecord(raw)?.r === removal.r : raw === removal.saved)
-    ) {
-      removal.saved = raw;
-      retry = removals;
-      storage.removeItem(key);
-    }
-    for (const list of pendingRemovals) list.delete(key);
+    if (storage.getItem(key) === removal.saved) storage.removeItem(key);
+    removals.delete(key);
   } catch {
     // A retry that fails again is already listed.
-    if (retry.get(key) !== removal) remember(retry, key, removal);
+    if (removals.get(key) !== removal) remember(removals, key, removal);
   }
 }
 
-// A temporary check may also be saved at the same revision: while reads fail
-// nobody can tell, so its removal is retried as well, in its own bounded list.
-function forgetMark(key: string, expected: Removal) {
-  const temporary = marks.delete(key);
-  removeMatching(key, expected, temporary ? overlaps : removals);
+// Undo the checks of `expected`, dependent by revision. Each removal is for the
+// stored value this page has read: now, or before if storage cannot be read
+// now. A page that has never read the saved checks of this correction cannot
+// tell what a removal would be for. It then removes nothing and keeps nothing
+// for later, its temporary marks stay, and the answer is false.
+function forget(caller: string, correction: string, expected: InspectedMap): boolean {
+  const prefix = dependentStorageKey(caller, correction, '');
+  readProgress(caller, correction);
+  const read = seen.get(prefix);
+  if (!read) return false;
+  for (const [dependentKey, revision] of Object.entries(expected)) {
+    if (!isValidDependentKey(dependentKey) || !isValidRevision(revision)) continue;
+    const key = prefix + dependentKey;
+    marks.delete(key);
+    const saved = read.get(dependentKey);
+    if (saved !== undefined && parseRecord(saved)?.r === revision)
+      removeMatching(key, { v: 1, t: nextTimestamp(), r: revision, saved });
+  }
+  return true;
 }
 
 // Retry only removals for this caller and correction. A newer inspection,
 // at another revision or at the same one, must survive recovery in a stale tab.
 function retryRemovals(caller: string, correction: string) {
   const prefix = dependentStorageKey(caller, correction, '');
-  for (const pending of pendingRemovals) {
-    for (const [key, record] of pending) {
-      if (key.startsWith(prefix)) removeMatching(key, record, pending);
-    }
+  for (const [key, removal] of removals) {
+    if (key.startsWith(prefix)) removeMatching(key, removal);
   }
 }
 
-/** Set the explicit action chosen on the displayed revision, even if reads fail. */
+/**
+ * Set the explicit action chosen on the displayed revision, even if reads fail.
+ * False when a check was not saved, or when a mark could not be removed because
+ * this page has not read the saved checks. That mark stays.
+ */
 export function setDependentInspected(
   caller: string,
   correction: string,
@@ -414,12 +398,16 @@ export function setDependentInspected(
     try {
       accepted = saveMark(key, record);
       marks.delete(key);
-      for (const pending of pendingRemovals) pending.delete(key);
+      removals.delete(key);
+      // What this page read before is out of date. It reads again, so that this
+      // check can be undone during an outage. If it cannot, it knows no saved check.
+      seen.delete(dependentStorageKey(caller, correction, ''));
+      readProgress(caller, correction);
     } catch {
       remember(marks, key, record);
     }
   } else {
-    forgetMark(key, record);
+    accepted = forget(caller, correction, { [dependentKey]: revision });
   }
   emit();
   return accepted;
@@ -447,26 +435,28 @@ export function toggleDependentInspected(
   );
 }
 
-/** Clear only the revisions the user saw, including marks outside loaded pages. */
+/**
+ * Clear only the revisions the user saw, including marks outside loaded pages.
+ * False when nothing could be removed because this page has not read the saved
+ * checks. Every mark then stays.
+ */
 export function clearCorrectionProgress(
   caller: string,
   correction: string,
   expected: InspectedMap = readInspected(caller, correction),
-): void {
-  if (!caller || !correction) return;
+): boolean {
+  if (!caller || !correction) return false;
   retryRemovals(caller, correction);
-  for (const [dependentKey, revision] of Object.entries(expected)) {
-    if (!isValidDependentKey(dependentKey) || !isValidRevision(revision)) continue;
-    const key = dependentStorageKey(caller, correction, dependentKey);
-    forgetMark(key, { v: 1, t: nextTimestamp(), r: revision });
-  }
+  const removed = forget(caller, correction, expected);
   emit();
+  return removed;
 }
 
 /** Simulate closing the page without clearing browser storage. */
 export function resetImpactProgress(): void {
   marks.clear();
-  for (const pending of pendingRemovals) pending.clear();
+  removals.clear();
+  seen.clear();
   lastTime = 0;
   emit();
 }
@@ -475,6 +465,11 @@ export interface ImpactProgressHandle {
   inspected: InspectedMap;
   /** False when browser storage is unreadable or refused a write for this correction. */
   kept: boolean;
+  /**
+   * False when the last "unresolved" or "clear" removed nothing because this page
+   * has not read the saved checks of this correction. The marks stay.
+   */
+  removed: boolean;
   setInspected: (dependentKey: string, revision: string, checked: boolean) => void;
   clear: (expected: InspectedMap) => void;
 }
@@ -487,6 +482,7 @@ export function useImpactProgress(
   const caller = callerKey(session);
   const correction = correctionKey(scope);
   const [rejected, setRejected] = useState(false);
+  const [removed, setRemoved] = useState(true);
   const snapshot = useSyncExternalStore(
     subscribe,
     useCallback(() => JSON.stringify(readProgress(caller, correction)), [caller, correction]),
@@ -497,16 +493,18 @@ export function useImpactProgress(
   );
   const setInspected = useCallback(
     (dependentKey: string, revision: string, checked: boolean) => {
-      setRejected(!setDependentInspected(caller, correction, dependentKey, revision, checked));
+      const done = setDependentInspected(caller, correction, dependentKey, revision, checked);
+      setRejected(checked && !done);
+      setRemoved(checked || done);
     },
     [caller, correction],
   );
   const clear = useCallback(
     (expected: InspectedMap) => {
-      clearCorrectionProgress(caller, correction, expected);
+      setRemoved(clearCorrectionProgress(caller, correction, expected));
       setRejected(false);
     },
     [caller, correction],
   );
-  return { inspected, kept: kept && !rejected, setInspected, clear };
+  return { inspected, kept: kept && !rejected, removed, setInspected, clear };
 }

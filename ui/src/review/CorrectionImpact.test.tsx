@@ -972,43 +972,76 @@ it('rejects malformed edges missing or forging a checksum or line identifier and
   expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
 });
 
-it.each(['Mark unresolved: seats.md, line 111111111111', 'Clear progress'])(
+const unmarkSeats = 'Mark unresolved: seats.md, line 111111111111';
+const undos = [unmarkSeats, 'Clear progress'];
+const markSeats = { name: 'Mark inspected: seats.md, line 111111111111' };
+const markTickets = { name: 'Mark inspected: tickets.md, line 222222222222' };
+const savedChecks = () =>
+  Object.keys(window.localStorage).filter((key) => key.startsWith(STORAGE_PREFIX));
+
+/** Blocks every read and write of browser storage until the returned function is called. */
+function blockStorage(): () => void {
+  const spies = (['getItem', 'setItem', 'removeItem'] as const).map((method) =>
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    }),
+  );
+  return () => {
+    for (const spy of spies) spy.mockRestore();
+  };
+}
+
+/** Refuses any access to browser storage, also to a count of its keys, until the returned function is called. */
+function refuseStorage(): () => void {
+  const spy = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+    throw new DOMException('blocked', 'SecurityError');
+  });
+  return () => {
+    spy.mockRestore();
+  };
+}
+
+/** What an open page gets when another page has written `key`, or emptied storage (`null`). */
+const storageArea = window.localStorage;
+function announce(key: string | null, newValue: string | null = null) {
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea }));
+  });
+}
+
+it.each(undos)(
   'keeps a saved check unresolved after "%s" on its temporary copy while storage is blocked',
   async (undo) => {
     const both: LinksResult = { more: false, edges: [citation, mention] };
-    const markSeats = { name: 'Mark inspected: seats.md, line 111111111111' };
-    const markTickets = { name: 'Mark inspected: tickets.md, line 222222222222' };
-    const saved = () =>
-      Object.keys(window.localStorage).filter((key) => key.startsWith(STORAGE_PREFIX));
 
     // Save the check of seats.md, then close the page.
     const seeded = openReview(both);
     await screen.findByText(/Set out 80 chairs/);
     await seeded.user.click(screen.getByRole('button', markSeats));
-    expect(saved()).toHaveLength(1);
+    expect(savedChecks()).toHaveLength(1);
     seeded.unmount();
     resetImpactProgress();
 
-    // Reopen with reads and writes blocked: the saved check does not show.
-    const blocked = (['getItem', 'setItem', 'removeItem'] as const).map((method) =>
-      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
-        throw new DOMException('blocked', 'SecurityError');
-      }),
-    );
+    // Reopen: the page reads the saved check. Then reads and writes are blocked, and
+    // the saved check does not show.
     const outage = openReview(both);
     await screen.findByText(/Set out 80 chairs/);
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    const restore = blockStorage();
+    announce(null);
     expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
     await outage.user.click(screen.getByRole('button', markSeats));
     expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
     await outage.user.click(screen.getByRole('button', { name: undo }));
     expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.queryByText(/Not removed/)).toBeNull();
 
     // Storage recovers. The next edit marks tickets.md: seats.md stays unresolved.
-    for (const spy of blocked) spy.mockRestore();
+    restore();
     await outage.user.click(screen.getByRole('button', markTickets));
     expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
     expect(screen.getByRole('button', markSeats)).toBeInTheDocument();
-    expect(saved()).toHaveLength(1);
+    expect(savedChecks()).toHaveLength(1);
     outage.unmount();
     resetImpactProgress();
 
@@ -1024,63 +1057,128 @@ it.each(['Mark unresolved: seats.md, line 111111111111', 'Clear progress'])(
   },
 );
 
-it.each(
-  ['Mark unresolved: seats.md, line 111111111111', 'Clear progress'].flatMap((undo) => [
-    [undo, 'empty storage'],
-    [undo, 'a saved check'],
-  ]),
-)(
-  'keeps a check that a second page saves at the same revision after "%s" while storage is blocked, starting with %s',
-  async (undo, start) => {
+it.each(undos)(
+  'says that "%s" removed nothing on a page opened while storage cannot be read, and removes the check when asked again after recovery',
+  async (undo) => {
     const both: LinksResult = { more: false, edges: [citation, mention] };
-    const markSeats = { name: 'Mark inspected: seats.md, line 111111111111' };
-    const markTickets = { name: 'Mark inspected: tickets.md, line 222222222222' };
-    const saved = () =>
-      Object.keys(window.localStorage).filter((key) => key.startsWith(STORAGE_PREFIX));
+    const notRemoved =
+      'Not removed. Your saved checks cannot be read right now, so what you marked stays. Try again once they can be read.';
+
+    // Save the check of seats.md, then close the page.
+    const seeded = openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    await seeded.user.click(screen.getByRole('button', markSeats));
+    const [key = ''] = savedChecks();
+    const before = window.localStorage.getItem(key);
+    seeded.unmount();
+    resetImpactProgress();
+
+    // Opened during the outage: the saved check does not show, and seats.md is marked again.
+    const restore = refuseStorage();
+    const outage = openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await outage.user.click(screen.getByRole('button', markSeats));
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+
+    // The mark stays, and the reader is told.
+    await outage.user.click(screen.getByRole('button', { name: undo }));
+    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(notRemoved);
+    expect(screen.getByRole('button', { name: unmarkSeats })).toBeInTheDocument();
+
+    // Storage recovers and nothing was removed. Asked again, the check goes.
+    restore();
+    expect(window.localStorage.getItem(key)).toBe(before);
+    await outage.user.click(screen.getByRole('button', { name: undo }));
+    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(savedChecks()).toHaveLength(0);
+    outage.unmount();
+    resetImpactProgress();
+
+    // Restart.
+    openReview(both);
+    await screen.findByText(/Set out 80 chairs/);
+    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  },
+);
+
+// What tells the first page of the later save, before its next edit.
+const tellings = [
+  'no storage event',
+  'a storage event',
+  'a storage event that comes after the next edit, as after a return from the back/forward cache',
+];
+
+it.each(
+  undos.flatMap((undo) =>
+    ['empty storage', 'a saved check'].flatMap((start) =>
+      ['that read the saved checks before', 'opened during the outage'].flatMap((page) =>
+        tellings.map((told) => [undo, start, page, told]),
+      ),
+    ),
+  ),
+)(
+  'keeps a check that a second page saves at the same revision after "%s" while storage is blocked, starting with %s, on a page %s, with %s',
+  async (undo, start, page, told) => {
+    const both: LinksResult = { more: false, edges: [citation, mention] };
+    const known = page === 'that read the saved checks before';
 
     // What a page saves for seats.md, taken from a real save. For a start with empty
     // storage it is undone again.
     const seeded = openReview(both);
     await screen.findByText(/Set out 80 chairs/);
     await seeded.user.click(screen.getByRole('button', markSeats));
-    const [key = ''] = saved();
+    const [key = ''] = savedChecks();
     const record = JSON.parse(window.localStorage.getItem(key) ?? '') as { t: number };
     if (start === 'empty storage')
-      await seeded.user.click(
-        screen.getByRole('button', { name: 'Mark unresolved: seats.md, line 111111111111' }),
-      );
+      await seeded.user.click(screen.getByRole('button', { name: unmarkSeats }));
     seeded.unmount();
     resetImpactProgress();
-    expect(saved()).toHaveLength(start === 'empty storage' ? 0 : 1);
+    const at = start === 'empty storage' ? 0 : 1;
+    expect(savedChecks()).toHaveLength(at);
 
-    // Reopened with reads and writes blocked: seats.md is marked and the mark is undone.
-    const blocked = (['getItem', 'setItem', 'removeItem'] as const).map((method) =>
-      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
-        throw new DOMException('blocked', 'SecurityError');
-      }),
-    );
+    // The first page is open when storage goes out of reach, or is opened after that.
+    let restore = () => {};
+    if (!known) restore = refuseStorage();
     const first = openReview(both);
     await screen.findByText(/Set out 80 chairs/);
+    if (known) {
+      expect(
+        screen.getByText(new RegExp(`${String(at)} of 2 loaded dependents inspected`)),
+      ).toBeInTheDocument();
+      restore = refuseStorage();
+      announce(null);
+    }
+    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
+
+    // seats.md is marked there and the mark is undone. A page that has not read the
+    // saved checks keeps the mark and says so.
     await first.user.click(screen.getByRole('button', markSeats));
     expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
     await first.user.click(screen.getByRole('button', { name: undo }));
-    expect(screen.getByText(/0 of 2 loaded dependents inspected/)).toBeInTheDocument();
-    for (const spy of blocked) spy.mockRestore();
+    expect(
+      screen.getByText(new RegExp(`${known ? '0' : '1'} of 2 loaded dependents inspected`)),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByText(/Not removed/)).toHaveLength(known ? 0 : 1);
+    restore();
 
-    // A second page saves seats.md at the same revision and is closed. It shows here.
+    // A second page saves seats.md at the same revision and is closed.
     const newValue = JSON.stringify({ ...record, t: record.t + 1 });
     window.localStorage.setItem(key, newValue);
-    act(() => {
-      window.dispatchEvent(
-        new StorageEvent('storage', { key, newValue, storageArea: window.localStorage }),
-      );
-    });
-    expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    if (told === 'a storage event') {
+      announce(key, newValue);
+      expect(screen.getByText(/1 of 2 loaded dependents inspected/)).toBeInTheDocument();
+    }
 
     // The next edit on the first page marks tickets.md: the check of seats.md stays.
     await first.user.click(screen.getByRole('button', markTickets));
+    if (told === tellings[2]) announce(key, newValue);
     expect(screen.getByText(/2 of 2 loaded dependents inspected/)).toBeInTheDocument();
-    expect(saved()).toHaveLength(2);
+    expect(savedChecks()).toHaveLength(2);
     expect(window.localStorage.getItem(key)).toBe(newValue);
     first.unmount();
     resetImpactProgress();
@@ -1090,6 +1188,7 @@ it.each(
     await screen.findByText(/Set out 80 chairs/);
     expect(screen.getByText(/2 of 2 loaded dependents inspected/)).toBeInTheDocument();
     expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
+    expect(window.localStorage.getItem(key)).toBe(newValue);
   },
 );
 

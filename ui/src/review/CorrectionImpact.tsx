@@ -162,7 +162,7 @@ function Paths({
   const api = useApi();
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
-  const { inspected, kept, setInspected, clear } = useImpactProgress(session, {
+  const { inspected, kept, removed, setInspected, clear } = useImpactProgress(session, {
     project: source.vault,
     note: source.note,
     line,
@@ -405,6 +405,12 @@ function Paths({
               </Button>
             ) : null}
           </div>
+          {!removed ? (
+            <p role="alert">
+              Not removed. Your saved checks cannot be read right now, so what you marked stays. Try
+              again once they can be read.
+            </p>
+          ) : null}
           {!kept ? (
             <p role="status" className="text-warning">
               Browser storage is unavailable for some changes. Check your progress again after
