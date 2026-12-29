@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../api/generated';
 import { SessionContext } from '../app/session-context';
+import { AtlasCanvas } from '../atlas/AtlasCanvas';
 import { subscribeAtlas } from '../atlas/firing';
 import { evidenceFor } from '../atlas/live/evidence';
 import { LiveOverlay, LiveStory } from '../atlas/liveOverlay';
@@ -19,13 +20,18 @@ import {
   VISIT,
   write,
 } from '../atlas/liveOverlay/testing';
+import type { Scene } from '../atlas/model';
+import { Mount } from '../atlas/onboarding/example/Mount';
+import { LocalMemory, NOTE, SESSION as NEW_MEMORY, WRITTEN } from '../atlas/onboarding/testing';
 import { subscribeActivity } from '../atlas/presentation/stream';
+import { quietCanvas, recordingContext, withPath2D } from '../atlas/test-helpers';
 import { KeyboardContext } from '../keyboard/context';
 import { fakeClient, SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { subscribeLiveEvents } from './bus';
 import { finishedCall } from './fixture';
 import { LiveHost } from './LiveHost';
+import { UNAVAILABLE } from './source';
 import { readLiveState } from './state';
 import type { LiveSource, StreamHandlers } from './types';
 
@@ -66,10 +72,16 @@ function expectClear() {
   expect(session).toBe(status === 'idle' ? false : null);
 }
 
-function host(source?: LiveSource, overlay?: ReactNode, api = fakeClient()) {
+function host(
+  source?: LiveSource,
+  overlay?: ReactNode,
+  api = fakeClient(),
+  signedIn: Session = SESSION,
+) {
   const session = vi.spyOn(api, 'session');
   const signOut = vi.fn();
-  const tree = (current: Session) => (
+  let shown = signedIn;
+  const tree = (current: Session, over = overlay) => (
     <ThemeProvider>
       <SessionContext.Provider
         value={{
@@ -89,15 +101,24 @@ function host(source?: LiveSource, overlay?: ReactNode, api = fakeClient()) {
               openKeyboardMap: vi.fn(),
             }}
           >
-            {overlay}
+            {over}
             <LiveHost {...(source ? { source } : {})} />
           </KeyboardContext.Provider>
         </MemoryRouter>
       </SessionContext.Provider>
     </ThemeProvider>
   );
-  const view = render(tree(SESSION));
-  return { session, signOut, change: (next: Session) => view.rerender(tree(next)) };
+  const view = render(tree(signedIn));
+  return {
+    session,
+    signOut,
+    change: (next: Session) => {
+      shown = next;
+      view.rerender(tree(next));
+    },
+    /** The same frame and session around another map. */
+    over: (next: ReactNode) => view.rerender(tree(shown, next)),
+  };
 }
 
 async function comparing() {
@@ -416,5 +437,191 @@ describe('the trace access boundary', () => {
     expect(
       fetch.mock.calls.some(([url]) => typeof url === 'string' && url.includes('before=')),
     ).toBe(false);
+  });
+
+  it.each(['a narrower answer', 'a refusal', 'another viewer'])(
+    'takes the names of a first write off an empty Atlas on %s, before the map has the note',
+    async (reason) => {
+      quietCanvas();
+      const streams: StreamHandlers[] = [];
+      const { session, change } = host(
+        {
+          start(handlers) {
+            streams.push(handlers);
+            handlers.onOpen();
+          },
+        },
+        // The map answers that it is empty throughout: the note is never indexed.
+        <Mount source={new LocalMemory()} session={NEW_MEMORY} />,
+        fakeClient({}, NEW_MEMORY),
+        NEW_MEMORY,
+      );
+      const stream = streams[0];
+      if (!stream) throw new Error('No live stream');
+      const empty = { name: 'No notes on the map yet' };
+      await screen.findByRole('heading', empty);
+      const written = { ...WRITTEN, t: new Date().toISOString() };
+      act(() => stream.onEvent(written));
+      expect(await screen.findByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+      expect(document.querySelector('[data-onboarding]')).toHaveTextContent(NOTE);
+      const named = /Saved in|fernhill-picnic/;
+      const fewer = { ...NEW_MEMORY, vaults: { read: ['org'], write: [] } };
+      const pending = deferred<Session>();
+      session.mockReturnValueOnce(pending.promise);
+      await act(async () => {
+        if (reason === 'another viewer') {
+          change({ ...NEW_MEMORY, caller: { ...NEW_MEMORY.caller, actor: 'person:bob' } });
+        } else if (reason === 'a refusal') stream.onLost('Access refused', true);
+        else fireEvent(window, new Event('focus'));
+        await Promise.resolve();
+      });
+      // While the answer is awaited, and so before anything says that the vault is gone.
+      expect(document.body).not.toHaveTextContent(named);
+      if (reason === 'a narrower answer') await pending.settle(fewer);
+      expect(document.body).not.toHaveTextContent(named);
+      // The call of the old stream comes again, late.
+      act(() => stream.onEvent({ ...written, seq: written.seq + 1 }));
+      await act(() => new Promise((done) => setTimeout(done, 60)));
+      expect(document.body).not.toHaveTextContent(named);
+      // The map's own answer is all that is said: nothing is on it.
+      expect(screen.getByRole('heading', empty)).toBeVisible();
+    },
+  );
+
+  it.each([
+    { reason: 'a narrower answer', when: 'before the map has the note', early: true },
+    { reason: 'a narrower answer', when: 'while its growth is drawn', early: false },
+    { reason: 'a refusal', when: 'before the map has the note', early: true },
+    { reason: 'a refusal', when: 'while its growth is drawn', early: false },
+  ])(
+    'draws no actor of an earlier write on the canvas after $reason, $when',
+    async ({ reason, early }) => {
+      withPath2D();
+      const recorded = recordingContext();
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorded.ctx);
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 800, 600),
+      );
+      const noop = () => undefined;
+      const map = (scene: Scene) => (
+        <AtlasCanvas
+          live={false}
+          scene={scene}
+          selected={null}
+          focusedVault={null}
+          completeVaults={new Set([VAULT])}
+          neighbourhood={null}
+          filters={NO_FILTERS}
+          asOf={null}
+          treeFocus={null}
+          lineMarks={null}
+          extraEdges={[]}
+          counts={new Map()}
+          onSelectNote={noop}
+          onFocusVault={noop}
+          onFocusNote={noop}
+          onOpenNote={noop}
+          onView={noop}
+        />
+      );
+      const notes = ['pump.md', 'scout.md', 'beds.md'];
+      const streams: StreamHandlers[] = [];
+      const { session, over } = host(
+        {
+          start(handlers) {
+            streams.push(handlers);
+            handlers.onOpen();
+          },
+        },
+        map(mapOf(notes, [])),
+      );
+      const stream = streams[0];
+      if (!stream) throw new Error('No live stream');
+      const frames = () => act(() => new Promise((done) => setTimeout(done, 60)));
+      /** What the canvas wrote from the `from`th call on. */
+      const written = (from = 0) =>
+        recorded.calls
+          .slice(from)
+          .filter(({ name }) => name === 'fillText')
+          .map(({ args }) => String(args[0]));
+      // The map reads the new note a while after the call that wrote it.
+      const index = () => {
+        act(() => {
+          over(map(mapOf([...notes, 'digest.md'], [])));
+        });
+      };
+      await frames();
+      act(() =>
+        stream.onEvent(
+          write({ session: 'private-session', chain: ['agent:private-worker'] }, 'digest.md'),
+        ),
+      );
+      if (!early) {
+        index();
+        await frames();
+        expect(written()).toContain('agent:private-worker   ·   +1 note');
+      }
+      const pending = deferred<Session>();
+      session.mockReturnValueOnce(pending.promise);
+      await act(async () => {
+        if (reason === 'a refusal') stream.onLost('Access refused', true);
+        else fireEvent(window, new Event('focus'));
+        await Promise.resolve();
+      });
+      const from = recorded.calls.length;
+      if (early) index();
+      await frames();
+      // The map's own answer is still told: the note is new, and nobody is named.
+      expect(written(from)).toContain('+1 note');
+      expect(written(from).join('\n')).not.toMatch(/private-/);
+      if (reason === 'a narrower answer') await pending.settle(narrow);
+      await frames();
+      expect(written(from).join('\n')).not.toMatch(/private-/);
+    },
+  );
+
+  it.each([
+    { answer: 'no trace (404)', gone: true },
+    { answer: 'an empty page', gone: false },
+  ])('after hiding a populated trace, a confirmed session and then $answer', async ({ gone }) => {
+    let returned = false;
+    const fetch = vi.fn<typeof globalThis.fetch>((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.includes('/api/trace')) return new Promise(() => undefined);
+      if (!returned) return Promise.resolve(Response.json({ events: [first], newest: 'ab-41' }));
+      return Promise.resolve(
+        gone ? new Response('', { status: 404 }) : Response.json({ events: [] }),
+      );
+    });
+    vi.stubGlobal('fetch', fetch);
+    const { session } = host();
+    await screen.findByText(/private timetable/);
+    fireEvent(window, new Event('pagehide'));
+    expectClear();
+    returned = true;
+    session.mockClear();
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+    const none = 'No calls yet';
+    const handle = await screen.findByRole('button', { name: /Trace/ });
+    await waitFor(() => {
+      expect(handle).toHaveTextContent(gone ? UNAVAILABLE : none);
+    });
+    expect(session).toHaveBeenCalledTimes(1);
+    fireEvent.click(handle);
+    if (!gone) {
+      // Only a page that holds no call says that there were none.
+      expect(await screen.findByText(new RegExp(none))).toBeVisible();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(readLiveState().status).toBe('live');
+      return;
+    }
+    expect(await screen.findByRole('alert')).toHaveTextContent(UNAVAILABLE);
+    expect(document.body).not.toHaveTextContent(new RegExp(none));
+    expect(readLiveState()).toMatchObject({ status: 'lost', session: false });
+    expect(document.body.innerHTML).not.toMatch(/private-|timetable|deadbeef1234/);
+    // Asking again can find it: unavailable is no verdict on what the trace holds.
+    returned = false;
+    click('Try again');
+    expect(await screen.findByText(/private timetable/)).toBeVisible();
   });
 });

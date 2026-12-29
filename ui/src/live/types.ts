@@ -62,7 +62,10 @@ export interface StreamHandlers {
   onReset: () => void;
   onGap: (reason?: 'limit') => void;
   onOpen: (polling?: boolean) => void;
-  /** A refusal (403) ends access to the trace without signing the viewer out. */
+  /**
+   * A refusal (403), or a trace that is not there (404), ends access to the trace
+   * without signing the viewer out.
+   */
   onLost: (message?: string, refused?: boolean) => void;
   onDenied: (message: string, token?: string | null) => void;
 }

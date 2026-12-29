@@ -50,6 +50,10 @@ It also checks when the window regains focus. While **Checking
 trace access** is shown, the drawer hides the evidence and stops replay.
 While a check is pending, the Atlas clears earlier live marks, observed
 calls and reinforced claims. New calls do not light it up during the check.
+The same moment takes away what the Atlas kept from earlier calls: the
+vault and note under **Saved in** on an empty map, and the actor named
+beside a new note. Neither comes back when the check succeeds. The note
+appears once the map has read it, with its count and no actor.
 A successful check restores an open comparison. **Replay** uses
 the visible session without a network request. It waits for any check to
 finish. After a lost connection, **Try again** clears the drawer's history
@@ -61,7 +65,15 @@ A changed identity, vault list or tool list, an incomplete answer or a failed
 check clears the history and comparison. If access could not be confirmed,
 use **Try again** after a network interruption. Reload the page to pick up
 new permissions. Missing history cannot tell you that a search returned
-nothing or that no calls happened.
+nothing or that no calls happened. **No calls yet** follows only a trace
+page without calls. When the server has no trace for this caller (404),
+the drawer says **Trace history unavailable**, keeps nothing from before
+and offers **Try again**.
+
+A view that keeps anything a live call said subscribes with
+`subscribeLiveDiscard` (`bus.ts`) and drops it when called. The trace calls
+`discardLiveEvents` whenever access is no longer confirmed and whenever it
+discards its history.
 
 The stream can filter future calls without telling the tab that permissions
 changed. Already delivered evidence can remain visible until the next check

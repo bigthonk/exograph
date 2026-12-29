@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { subscribeLiveEvents } from '../../live/bus';
+import { subscribeLiveDiscard, subscribeLiveEvents } from '../../live/bus';
 import { WRITE_SETTLE_MS } from '../../live/changes';
 import type { FirstWrite } from './stage';
 
@@ -17,6 +17,16 @@ export function useFirstWrite(readable: readonly string[]): {
 } {
   const [seen, setSeen] = useState<FirstWrite | null>(null);
   const [lateFor, setLateFor] = useState<FirstWrite | null>(null);
+  // The trace cannot confirm any more that these names are the viewer's to see (bus.ts):
+  // they go, and only a later write is named.
+  useEffect(
+    () =>
+      subscribeLiveDiscard(() => {
+        setSeen(null);
+        setLateFor(null);
+      }),
+    [],
+  );
   // Vault ids hold no line break.
   const vaults = readable.join('\n');
   useEffect(() => {

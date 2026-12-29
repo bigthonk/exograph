@@ -10,6 +10,9 @@ import type { LiveSource, StreamHandlers } from './types';
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
 
+/** What the drawer says when GET /api/trace is not there for this caller (404). */
+export const UNAVAILABLE = 'Trace history unavailable';
+
 function backoff(attempt: number): number {
   return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15000;
 }
@@ -77,7 +80,9 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             return;
           }
           if (result.kind === 'missing') {
-            handlers.onOpen();
+            // No answer is not an empty one: only a page says that there are no calls.
+            // Like a refusal it ends this trace, and nothing kept from before stays.
+            handlers.onLost(UNAVAILABLE, true);
             return;
           }
           if (result.kind === 'refused') {

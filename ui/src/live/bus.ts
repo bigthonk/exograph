@@ -15,6 +15,7 @@ export interface LiveEventMeta {
 type Listener = (event: LiveEvent, meta: LiveEventMeta) => void;
 
 const listeners = new Set<Listener>();
+const keepers = new Set<() => void>();
 
 /** Hears each new live event until the returned call. */
 export function subscribeLiveEvents(listener: Listener): () => void {
@@ -22,6 +23,27 @@ export function subscribeLiveEvents(listener: Listener): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+/**
+ * For a listener that keeps anything an event said (a name, an actor, a place) past the
+ * turn it arrived in. It hears when the earlier events stop being the viewer's to see,
+ * and drops all of it in that turn.
+ */
+export function subscribeLiveDiscard(listener: () => void): () => void {
+  keepers.add(listener);
+  return () => {
+    keepers.delete(listener);
+  };
+}
+
+/**
+ * The one place where what earlier events said goes: the trace calls it whenever access
+ * is no longer confirmed (state.ts) and whenever it discards its history (useLiveTrace.ts).
+ * Nothing kept comes back afterwards, also when a check confirms the same access.
+ */
+export function discardLiveEvents() {
+  for (const keeper of [...keepers]) keeper();
 }
 
 export function publishLiveEvent(event: LiveEvent, meta: LiveEventMeta = { replayed: false }) {

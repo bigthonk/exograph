@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { discardLiveEvents } from './bus';
 import type { StreamStatus } from './types';
 
 export interface LiveState {
@@ -51,6 +52,8 @@ export function readLiveState(): LiveState {
 
 /** Keep stream updates private until the same scope has been confirmed. */
 export function withholdLiveState(withhold: boolean) {
+  // Names and actors kept from earlier calls go with the marks, whatever the filter was.
+  if (withhold) discardLiveEvents();
   const before = state;
   state = withhold ? WITHHELD : current;
   if (state === before) return;

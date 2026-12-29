@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { forgetEvidence, isEvidenceLookup } from '../atlas/live/evidence';
 import { publishActivity } from '../atlas/presentation/stream';
-import { publishLiveEvent } from './bus';
+import { discardLiveEvents, publishLiveEvent } from './bus';
 import { publishMemoryChange, WRITE_SETTLE_MS } from './changes';
 import { agentName, spokenSummary } from './format';
 import { isOwnCall } from './own';
@@ -231,6 +231,7 @@ export function useLiveTrace(
     publishLiveState({ status: 'connecting' });
     return () => {
       forgetEvidence();
+      discardLiveEvents();
       resetLiveState();
     };
   }, []);
@@ -239,6 +240,7 @@ export function useLiveTrace(
     // A write visible in both scopes can point into a vault the viewer lost.
     // The Atlas caches those links by token, which can stay the same.
     forgetEvidence();
+    discardLiveEvents();
     epoch.current = undefined;
     seen.current.clear();
     eventsRef.current = [];
