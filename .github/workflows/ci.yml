@@ -372,7 +372,9 @@ jobs:
   # addresses. The runner passes no credential on and blocks nothing. The examples
   # import one another's helpers, so a change to one of them runs them all.
   # scripts/example-tests/README.md says how each file is run and names the few that
-  # are not.
+  # are not. The second build is the import planner of the root package
+  # (examples/import/main.rs). Three tests of examples/import/exposure give its plans
+  # to the exposure report. Without it they skip, and the runner fails their file.
   examples:
     name: examples and evaluations (their own tests)
     needs: scope
@@ -391,6 +393,7 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - run: python3 scripts/example-tests/test_run.py
       - run: cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+      - run: cargo build --locked --example import
       - run: python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
 
   required:
