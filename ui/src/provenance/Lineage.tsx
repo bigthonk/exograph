@@ -32,16 +32,20 @@ import {
 } from './data';
 import { CitationGlyph, CodeGlyph } from './glyphs';
 import { LineText } from './LineRow';
+import { OriginsView } from './Origins';
 import {
   anchorFor,
   authorKindLabel,
+  barePath,
   codeReaderHref,
   describeAnchor,
   identityName,
   inspectHref,
+  noteName,
   parseLine,
   shortOid,
 } from './model';
+import { LINK, Technical } from './parts';
 import {
   currentSentence,
   currentText,
@@ -83,18 +87,6 @@ function Section({
   );
 }
 
-/** Ids, versions and trust labels: closed until asked for, after the facts they back. */
-export function Technical({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <details className="mt-3 text-md">
-      <summary className="w-fit cursor-pointer rounded-sm py-1 text-sm text-fg-muted hover:text-fg">
-        {label}
-      </summary>
-      <div className="mt-2">{children}</div>
-    </details>
-  );
-}
-
 /** A two-column list of facts: term on the left, value on the right. */
 export function Facts({ children }: { children: ReactNode }) {
   return (
@@ -124,8 +116,6 @@ export function Mono({ children, title }: { children: ReactNode; title?: string 
 function Quiet({ children }: { children: ReactNode }) {
   return <p className="text-md text-fg-muted">{children}</p>;
 }
-
-export const LINK = 'rounded-sm text-accent underline underline-offset-2 hover:text-accent-hover';
 
 function TrustLabel({ trust }: { trust: string | undefined }) {
   return trust ? (
@@ -245,10 +235,6 @@ function isCommitEnd(end: LinkEnd): end is CommitLoc {
   return 'commit' in end && !('path' in end);
 }
 
-function noteName(loc: { note: string }): string {
-  return (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
-}
-
 /** Always in the page, so the sentence is announced when a cursor expiry restarts the list. */
 function Restarted({ links }: { links: PagedLinks }) {
   return (
@@ -282,14 +268,6 @@ function MoreButton({ links, label }: { links: PagedLinks; label: string }) {
   );
 }
 
-/** A note path or citation target as the server compares them: no `./`, `/` or `.md`. */
-function barePath(target: string): string {
-  return target
-    .trim()
-    .replace(/^\.?\//, '')
-    .replace(/\.md$/i, '');
-}
-
 /**
  * What to open for a cited source: the path the server resolved it to when that is
  * certain (the line's one source, or one cited by its path), else the title as cited,
@@ -318,19 +296,25 @@ export function EvidenceSection({
   line,
   cited,
   asOf,
+  children,
 }: {
   line: ObsLine;
   /** `links` relation edges out of the line, which say where its sources are. */
   cited?: PagedLinks | undefined;
   /** The day the view shows, kept on every inspector link. */
   asOf?: string | undefined;
+  /** What can be asked about the evidence, after it: where the citations lead back to. */
+  children?: ReactNode;
 }) {
   const nothing =
     line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
+  const endorses = line.pointers.some((p) => p.type === 'endorses');
   return (
     <Section title="Evidence">
       <div className="flex flex-col gap-4">
-        {nothing ? (
+        {nothing && endorses ? (
+          <Quiet>This line cites no source and no code of its own. It endorses another line.</Quiet>
+        ) : nothing ? (
           <p className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-warning">
             This line cites no source and no code, so there is nothing here to check it against.
           </p>
@@ -422,6 +406,7 @@ export function EvidenceSection({
             })}
           </ul>
         ) : null}
+        {children}
       </div>
     </Section>
   );
@@ -906,7 +891,15 @@ export function LineagePanel({
     <div className="flex flex-col gap-6">
       {/* Keyed by line, so a disclosure opened on one line is closed on the next. */}
       <AuthorSection key={`author-${lineKey}`} author={line.author} viewer={viewer} />
-      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={cited} asOf={asOf} />
+      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={cited} asOf={asOf}>
+        {/* Identical lines of two notes share an id, so the key names the note as well. */}
+        <OriginsView
+          key={`${line.loc.vault}/${line.loc.note}#${lineKey}`}
+          line={line}
+          raw={raw}
+          asOf={asOf}
+        />
+      </EvidenceSection>
       <TimeSection line={line} raw={raw} startOf={startOf} />
       <ReplacementSection
         key={`replacement-${lineKey}`}
