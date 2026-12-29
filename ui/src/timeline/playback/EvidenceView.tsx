@@ -48,7 +48,7 @@ function spoken(item: EvidenceItem): string {
 }
 
 function datesLine(item: EvidenceItem): string {
-  if (item.line.category === 'prediction' || item.roles.includes('Prediction')) {
+  if (item.isPrediction) {
     const period =
       item.raw === undefined
         ? 'unknown (line text not read)'
@@ -352,7 +352,14 @@ export function EvidenceView({
           />
           {isEmpty(cards) ? (
             <p className="text-md text-fg">
-              No replaced position and no prediction was found in what was read of this note.
+              {[...availability.after, ...availability.unknown, ...availability.by].some(
+                (item) =>
+                  item.isPrediction ||
+                  item.line.category === 'supersedes' ||
+                  (item.line.superseded_by?.length ?? 0) > 0,
+              )
+                ? 'No reflection card could be built from what was read of this note (lines without a line id are not shown as cards).'
+                : 'No replaced position and no prediction was found in what was read of this note.'}
               {cards.incomplete.length > 0
                 ? ` Not read whole: ${cards.incomplete.join(', ')}.`
                 : ''}

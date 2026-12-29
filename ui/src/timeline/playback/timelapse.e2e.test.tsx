@@ -166,9 +166,12 @@ describe('the late correction', () => {
     expect(byGroup.getByText(/Stamped 2026-02-02 \(on or before 2026-02-16\)\./)).toBeVisible();
     expect(evidence.getByRole('heading', { name: 'Changes of position' })).toBeVisible();
 
-    // Keyboard users can jump straight past the availability list to the reflection cards.
+    // Keyboard users can tab straight to "Jump to reflection cards" and skip the availability list.
+    await user.tab();
+    expect(evidence.getByRole('button', { name: 'Back to the timelapse' })).toHaveFocus();
+    await user.tab();
     const jump = evidence.getByRole('button', { name: 'Jump to reflection cards' });
-    jump.focus();
+    expect(jump).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(
       evidence.getByRole('heading', { name: 'Changes of position' }).closest('[tabindex="-1"]'),
@@ -255,10 +258,62 @@ describe('the late correction', () => {
       'href',
       `/inspect?vault=${encodeURIComponent(HARBOR)}&note=${encodeURIComponent(REFUNDS)}`,
     );
-    await user.click(byGroup.getByRole('button', { name: 'Show 3 more items' }));
+    const links = byGroup.getAllByRole('link');
+    const lastLink = links.at(-1);
+    if (!lastLink) throw new Error('expected Inspector link');
+    lastLink.focus();
+    await user.tab();
+    const more = byGroup.getByRole('button', { name: 'Show 3 more items' });
+    expect(more).toHaveFocus();
+    await user.keyboard('{Enter}');
     const items = byGroup.getAllByRole('listitem');
     expect(items).toHaveLength(15);
     expect(items[12]).toHaveFocus();
+  });
+
+  it('does not contradict a prediction without a line id in the empty-card message', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: REFUNDS,
+          title: 'Harbor refunds',
+          lines: [
+            {
+              id: 'pred-no-id',
+              category: 'prediction',
+              written: '2026-03-10',
+              date: '2026-02-10',
+            },
+          ],
+        },
+      ],
+    };
+    const { user, server } = setup(vaults);
+    const read = server.call.bind(server);
+    server.call = (async (tool: 'read', args: never, options: never) => {
+      const answer = await read(tool, args, options);
+      if ((tool as string) !== 'read') return answer;
+      const lines = (answer as { lines?: Array<{ loc: { line_id?: string } }> }).lines;
+      if (lines?.[0]) delete lines[0].loc.line_id;
+      return answer;
+    }) as typeof server.call;
+    await open(user);
+    await show(user, '2026-02-16', '2026-02-16');
+    await day();
+
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const evidence = within(
+      await screen.findByRole('region', { name: 'Evidence: Harbor refunds' }),
+    );
+    const afterGroup = within(
+      await evidence.findByRole('group', { name: 'Recorded after 2026-02-16 (by stamp)' }),
+    );
+    expect(afterGroup.getByText('line pred-no-id')).toBeVisible();
+    expect(afterGroup.getByRole('link', { name: /Open note in the Inspector/ })).toBeVisible();
+    expect(
+      evidence.getByText(/No reflection card could be built from what was read of this note/),
+    ).toBeVisible();
+    expect(evidence.queryByText(/No replaced position and no prediction was found/)).toBeNull();
   });
 
   it('labels unknown and coarse recording times explicitly without inferring from effective dates', async () => {

@@ -169,6 +169,8 @@ export interface EvidenceItem {
   dates: Dates;
   shortened: boolean;
   status: RecordingAvailability;
+  /** True when the line is a prediction or replaces one, so `@effective` is a forecast period. */
+  isPrediction: boolean;
   /** Whole days after the selected day when `status === 'after'` and both dates are exact days. */
   daysAfter: number | undefined;
   /** True when the line applies on the selected day by effective dates even though its stamp is later. */
@@ -265,17 +267,40 @@ export function evidenceAvailability(
     addEntry(entry, 'Unlinked outcome');
   }
 
-  // Include any remaining observation lines of the selected note itself (not unrelated lines
-  // from other linked notes), so a note without reflection cards still marks late or unknown lines.
+  // Track all read lines and their replacement graph across `evidence.reads`, independent of
+  // `about()` card filtering, so prediction replacements and downstream unread replacements
+  // are classified consistently from any starting note.
+  const starts = new Map<string, string | undefined>();
+  const readByKey = new Map<string, ObsLine>();
+  const replacedBy = new Map<string, ObsLine[]>();
+  for (const read of evidence.reads) {
+    for (const line of read.lines ?? []) {
+      if (line.loc.line_id === undefined) continue;
+      const key = lineKey(line.loc);
+      if (readByKey.has(key)) continue;
+      readByKey.set(key, line);
+      starts.set(key, line.valid?.from);
+    }
+  }
+  for (const before of readByKey.values()) {
+    for (const loc of before.superseded_by ?? []) {
+      if (loc.vault !== before.loc.vault || loc.line_id === undefined) continue;
+      const byKey = lineKey(loc);
+      const list = replacedBy.get(byKey) ?? [];
+      if (!list.includes(before)) replacedBy.set(byKey, [...list, before]);
+    }
+  }
+  const isPredictionLine = (line: ObsLine, seen = new Set<string>()): boolean => {
+    if (line.category === 'prediction') return true;
+    if (line.category !== 'supersedes' || line.loc.line_id === undefined) return false;
+    const key = lineKey(line.loc);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return (replacedBy.get(key) ?? []).some((earlier) => isPredictionLine(earlier, seen));
+  };
   const mainReads = evidence.reads.filter(
     (read) => 'note' in read.loc && read.loc.vault === vault && read.loc.note === evidence.path,
   );
-  const starts = new Map<string, string | undefined>();
-  for (const read of evidence.reads) {
-    for (const line of read.lines ?? []) {
-      if (line.loc.line_id !== undefined) starts.set(lineKey(line.loc), line.valid?.from);
-    }
-  }
   const startOrNull = (loc: NoteLoc) =>
     starts.has(lineKey(loc)) ? (starts.get(lineKey(loc)) ?? null) : undefined;
 
@@ -334,16 +359,13 @@ export function evidenceAvailability(
   const validDay = isDay(day);
   const items: EvidenceItem[] = [...drafts.values()].map((draft) => {
     const status: RecordingAvailability = validDay ? stampedBy(draft.line, day) : 'unclear';
+    const isPrediction = isPredictionLine(draft.line) || draft.roles.includes('Prediction');
     const daysAfter =
       status === 'after' && validDay && isDay(draft.line.written)
         ? daysBetween(day, draft.line.written)
         : undefined;
     const backdatedOnDay =
-      status === 'after' &&
-      validDay &&
-      draft.line.category !== 'prediction' &&
-      !draft.roles.includes('Prediction') &&
-      effectOn(draft.dates, day) === 'applies';
+      status === 'after' && validDay && !isPrediction && effectOn(draft.dates, day) === 'applies';
     return {
       key: draft.key,
       loc: draft.loc,
@@ -355,6 +377,7 @@ export function evidenceAvailability(
       dates: draft.dates,
       shortened: draft.shortened,
       status,
+      isPrediction,
       daysAfter,
       backdatedOnDay,
       lineNumber: draft.lineNumber,
@@ -387,7 +410,14 @@ export function evidenceAvailability(
     .sort(placeOrder);
   const by = items.filter((item) => item.status === 'by').sort(byStampThenPlace);
 
+  const hasUnreadDownstream = [...drafts.values()].some(({ line }) =>
+    (line.superseded_by ?? []).some(
+      (loc) =>
+        loc.vault === line.loc.vault && (loc.line_id === undefined || !readByKey.has(lineKey(loc))),
+    ),
+  );
   const hasUnread =
+    hasUnreadDownstream ||
     cards.withheld.some((item) => item.why === 'unread') ||
     cards.predictions.some((item) => item.unread) ||
     cards.open.some((item) => item.unread);

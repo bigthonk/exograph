@@ -726,6 +726,78 @@ describe('the evidence', () => {
     expect(availabilitySummary(badDay)).toMatch(/not a calendar day/);
   });
 
+  it('keeps prediction classification consistent for a cross-note prediction replacement from both notes', () => {
+    const C = 'cccccccccccc';
+    const three = made({
+      'a.md': [
+        {
+          id: A,
+          text: `[prediction] @effective[2026-03-01,2026-05-01) ${text('Forty crates arrive', '2026-02-01')}`,
+        },
+      ],
+      'b.md': [
+        {
+          id: B,
+          text: `[supersedes] @effective[2026-03-01,2026-05-01) ${text(`[[a#^${A}]] Fifty crates arrive`, '2026-03-10', '#stated', '2026-04-01')}`,
+        },
+      ],
+      'c.md': [
+        {
+          id: C,
+          text: `[outcome] ${text(`fulfilled: fifty crates arrived, for [[b#^${B}]]`, '2026-05-02')}`,
+        },
+      ],
+    });
+    const all = reflect({ reads: three, today: '2026-06-01' });
+    const fromA = evidenceAvailability(
+      { reads: three, path: 'a.md', skipped: 0, failed: 0, unsure: false },
+      about(all, 'team/yard', 'a.md'),
+      'team/yard',
+      '2026-03-15',
+    );
+    const fromB = evidenceAvailability(
+      { reads: three, path: 'b.md', skipped: 0, failed: 0, unsure: false },
+      about(all, 'team/yard', 'b.md'),
+      'team/yard',
+      '2026-03-15',
+    );
+    const bFromA = fromA.after.find((item) => item.loc.line_id === B);
+    const bFromB = fromB.after.find((item) => item.loc.line_id === B);
+    expect(bFromA).toMatchObject({ isPrediction: true, backdatedOnDay: false });
+    expect(bFromB).toMatchObject({ isPrediction: true, backdatedOnDay: false });
+  });
+
+  it('flags an unread downstream replacement even after card filtering drops its card', () => {
+    const C = 'cccccccccccc';
+    const chain = made({
+      'a.md': [{ id: A, text: `[decision] ${text('First limit 50', '2026-02-01')}` }],
+      'b.md': [
+        {
+          id: B,
+          text: `[supersedes] ${text(`[[a#^${A}]] Second limit 70`, '2026-02-10')}`,
+        },
+      ],
+      'c.md': [
+        {
+          id: C,
+          text: `[supersedes] ${text(`[[b#^${B}]] Third limit 80`, '2026-03-10')}`,
+        },
+      ],
+    });
+    // Reading only a.md and b.md leaves c.md unread, while b.md carries `superseded_by` to c.md.
+    const abOnly = chain.slice(0, 2);
+    const cards = about(reflect({ reads: abOnly, today: '2026-06-01' }), 'team/yard', 'a.md');
+    const info = evidenceAvailability(
+      { reads: abOnly, path: 'a.md', skipped: 0, failed: 0, unsure: false },
+      cards,
+      'team/yard',
+      '2026-02-20',
+    );
+    expect(info.hasUnread).toBe(true);
+    expect(info.incomplete).toBe(true);
+    expect(availabilitySummary(info)).toMatch(/some evidence was not read whole/);
+  });
+
   it('distinguishes missing or incomplete data from a negative result', () => {
     const complete = made({
       'plan.md': [{ id: A, text: `[decision] ${text('We paint it red', '2026-03-02')}` }],
