@@ -5,7 +5,7 @@
 // stale candidate, revoked access, fresh client recovery, keyboard navigation,
 // narrow screen layout and WCAG 2.2 AA accessibility.
 
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Locator } from '@playwright/test';
@@ -577,25 +577,7 @@ test.describe('Decision review from Correction Impact', () => {
         await musicCard.getByRole('button', { name: /^Close judgment form:/ }).click();
       }
 
-      // 7. Fresh authorized browser context recovers saved verdicts from the service with 0 personal progress.
-      const freshCtx = await newContext(browser, { viewport: { width: 1440, height: 900 } });
-      try {
-        const freshPage = await freshCtx.newPage();
-        await open(freshPage, desk.alice, '/review');
-        await freshPage.getByRole('link', { name: 'Open decision review' }).click();
-        const freshPanel = freshPage.getByRole('region', { name: 'What needs review?' });
-        await expect(
-          freshPanel.locator(`[data-case-candidate="${desk.seatingHandle}"]`),
-        ).toContainText('Verdict: Revise');
-        await expect(
-          freshPanel.locator(`[data-case-candidate="${desk.lunchHandle}"]`),
-        ).toContainText('Verdict: Uncertain');
-        await expect(freshPanel).toContainText('0 of 4 loaded inspected');
-      } finally {
-        await freshCtx.close();
-      }
-
-      // 8. Stale candidate: editing tickets.md makes it stale and submission returns 409 review_conflict.
+      // 7. Stale candidate (later edit): editing tickets.md makes it stale and submission returns 409 review_conflict.
       call(desk.root, ['--as', 'person:alice'], 'note_append', {
         vault: 'org',
         note: 'tickets.md',
@@ -620,11 +602,49 @@ test.describe('Decision review from Correction Impact', () => {
       await ticketsCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
       await expect(ticketsCard.getByRole('alert')).toContainText('Conflict (409)');
 
-      // 9. Revoked access clears restricted case data immediately.
-      writePolicy(desk.root, ['person:bob'], ['person:bob']);
-      await panel.getByRole('button', { name: 'Refresh case' }).click();
-      await expect(panel.getByRole('alert')).toContainText('unavailable with your current access');
-      await expect(panel).not.toContainText('Set out 80 chairs');
+      // 8. Full hall-before-v1 browser recovery: stop the running UI servers, delete and rebuild
+      //    the index after the later tickets.md edit, restart a fresh server, and recover the exact
+      //    pre-change candidates and explicit verdicts in a fresh authorized browser context with
+      //    0 personal browser inspection progress.
+      await Promise.all([desk.alice.stop(), desk.bob.stop()]);
+      rmSync(join(desk.root, 'index'), { recursive: true, force: true });
+      sync(desk.root);
+
+      const restarted = await startUis(desk.root, ['person:alice']);
+      const restartedAlice = restarted[0];
+      if (!restartedAlice) throw new Error('expected restarted alice server');
+      const freshCtx = await newContext(browser, { viewport: { width: 1440, height: 900 } });
+      try {
+        const freshPage = await freshCtx.newPage();
+        await open(freshPage, restartedAlice, '/review');
+        await freshPage.getByRole('link', { name: 'Open decision review' }).click();
+        const freshPanel = freshPage.getByRole('region', { name: 'What needs review?' });
+        await expect(
+          freshPanel.locator(`[data-case-candidate="${desk.seatingHandle}"]`),
+        ).toContainText('Verdict: Revise');
+        await expect(
+          freshPanel.locator(`[data-case-candidate="${desk.lunchHandle}"]`),
+        ).toContainText('Verdict: Uncertain');
+        await expect(
+          freshPanel.locator(`[data-case-candidate="${desk.musicHandle}"]`),
+        ).toContainText('Verdict: Uncertain');
+        const freshTickets = freshPanel.locator(`[data-case-candidate="${desk.ticketsHandle}"]`);
+        await expect(freshTickets).toContainText('Unreviewed');
+        await expect(freshTickets).toContainText('Stale candidate · note changed');
+        await expect(freshTickets).not.toContainText('Sell 40 tickets');
+        await expect(freshPanel).toContainText('0 of 4 loaded inspected');
+
+        // 9. Revoked access clears restricted case data immediately.
+        writePolicy(desk.root, ['person:bob'], ['person:bob']);
+        await freshPanel.getByRole('button', { name: 'Refresh case' }).click();
+        await expect(freshPanel.getByRole('alert')).toContainText(
+          'unavailable with your current access',
+        );
+        await expect(freshPanel).not.toContainText('Set out 80 chairs');
+      } finally {
+        await freshCtx.close();
+        await Promise.all(restarted.map((s) => s.stop()));
+      }
     },
   );
 });

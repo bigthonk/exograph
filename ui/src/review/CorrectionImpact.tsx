@@ -508,7 +508,7 @@ function VerifiedImpact() {
   );
   const { data, loading, reload, refresh } = useToolQuery(
     'read',
-    readable ? { vault, note, verbosity: 'detailed', max_lines: 2000 } : null,
+    !hasExplicitEvent && readable ? { vault, note, verbosity: 'detailed', max_lines: 2000 } : null,
   );
   useMemoryRefresh(() => {
     if (!loading) setRestarted(false);
@@ -756,17 +756,14 @@ function VerifiedImpact() {
             Revision cases are unavailable in this session.
           </p>
         ) : (
-          <>
-            {replacementNotices}
-            <CaseDecisionReview event={eventParam} showReplacementWarnings={!readable} />
-          </>
+          <CaseDecisionReview event={eventParam} showReplacementWarnings />
         )
       ) : activeCaseEvent ? (
         <>
           {replacementNotices}
           <CaseDecisionReview
             event={activeCaseEvent}
-            showReplacementWarnings={!readable}
+            showReplacementWarnings={false}
             {...(caseLookup.status === 'matched' && caseLookup.listIncomplete
               ? { listIncomplete: caseLookup.listIncomplete }
               : {})}

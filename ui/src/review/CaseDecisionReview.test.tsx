@@ -338,7 +338,7 @@ function installFakeIntersectionObserver() {
   }
   vi.stubGlobal('IntersectionObserver', FakeIO);
   return {
-    intersect(handles: string[]) {
+    intersect(handles: string[], intersectionRatio = 0.5) {
       const entries: IntersectionObserverEntry[] = [];
       for (const el of observed) {
         const handle = (el as HTMLElement).dataset['caseCandidate'] ?? '';
@@ -346,6 +346,7 @@ function installFakeIntersectionObserver() {
           entries.push({
             target: el,
             isIntersecting: true,
+            intersectionRatio,
           } as IntersectionObserverEntry);
         }
       }
@@ -1286,15 +1287,24 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     expect(await screen.findByText(/Reloaded from page 1/)).toBeInTheDocument();
     expCaseRun.unmount();
 
-    // S7: Explicit 410 cursor_expired on CaseList pagination restarts from page 1.
+    // S7 + N1: Explicit 410 cursor_expired on CaseList clears obsolete pages while reloading
+    // and only announces completion once replacement page 1 settles.
     let listExpiredOnce = true;
+    const listCursors: Array<string | undefined> = [];
+    let resolveReloadPage1: ((p: CaseListPage) => void) | undefined;
     const expListRun = setupCaseUi({
       url: '/review',
       cases: {
         listCases: (query) => {
+          listCursors.push(query?.cursor);
           if (query?.cursor && listExpiredOnce) {
             listExpiredOnce = false;
             return Promise.reject(new ApiError(410, 'cursor_expired', 'cursor expired'));
+          }
+          if (!listExpiredOnce && !query?.cursor) {
+            return new Promise<CaseListPage>((resolve) => {
+              resolveReloadPage1 = resolve;
+            });
           }
           return Promise.resolve(
             makeListPage({ cases: [listItem], more: true, cursor: 'c2', status: 'partial' }),
@@ -1304,7 +1314,17 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     });
     await screen.findByText(/Decision review cases \(1\+\)/);
     await expListRun.user.click(screen.getByRole('button', { name: 'Load more cases' }));
+    // While replacement page 1 is pending: reloading notice shown, stale cases and expired Load more gone!
+    expect(await screen.findByText(/reloading from page 1/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more cases' })).toBeNull();
+    expect(screen.queryByText(/reloaded from page 1/)).toBeNull();
+    await act(async () => {
+      resolveReloadPage1?.(makeListPage({ cases: [listItem], more: false, status: 'complete' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(await screen.findByText(/reloaded from page 1/)).toBeInTheDocument();
+    expect(listCursors).toEqual([undefined, 'c2', undefined]);
     expListRun.unmount();
   });
 
@@ -1645,5 +1665,268 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
       expect(screen.getByRole('link', { name: /aaaa1111bbbb/ })).toBeInTheDocument();
       replRun.unmount();
     }
+  });
+
+  it('reconciles retries against newer amendments, marks ambiguous failures unconfirmed, protects submissions from cursor_expired, clears stale notes on refresh, cancels lookup on manual checksum edit, ignores unrelated event URL coords, and ignores zero-area intersections', async () => {
+    // B1 + S5: Exact retry returning an older superseded record MUST NOT resurrect Retain,
+    // and closing an editor after 503 preserves Unconfirmed state + frozen retry payload!
+    const recordA: CaseReview = {
+      id: 'a'.repeat(64),
+      event: EVENT,
+      candidate: LUNCH_H,
+      verdict: 'retain',
+      evidence: corrRev,
+      reviewer: 'person:bea',
+      identity_trust: 'credential',
+      provenance: 'human',
+      recorded_at: '2026-06-04T09:01:00Z',
+    };
+    const recordB: CaseReview = {
+      id: 'b'.repeat(64),
+      event: EVENT,
+      candidate: LUNCH_H,
+      verdict: 'revise',
+      evidence: corrRev,
+      reviewer: 'person:bea',
+      identity_trust: 'credential',
+      provenance: 'human',
+      recorded_at: '2026-06-04T09:02:00Z',
+      amends: recordA.id,
+    };
+    let lunchSubmitCall = 0;
+    let resolveReconcileHistory: ((h: CaseReviewHistory) => void) | undefined;
+    let historyCalls = 0;
+    const retryRun = setupCaseUi({
+      url: `/review?event=${EVENT}`,
+      cases: {
+        readReviews: () => {
+          historyCalls += 1;
+          if (historyCalls === 1) return Promise.resolve({ event: EVENT, reviews: [] });
+          return new Promise<CaseReviewHistory>((resolve) => {
+            resolveReconcileHistory = resolve;
+          });
+        },
+        submitReview: () => {
+          lunchSubmitCall += 1;
+          if (lunchSubmitCall === 1) {
+            return Promise.reject(new ApiError(503, 'case_unavailable', 'lost ack'));
+          }
+          // Rust returns the original committed record A even after another tab amended A -> B!
+          return Promise.resolve(recordA);
+        },
+      },
+    });
+    await screen.findByText(/Serve lentil soup/);
+    const lunchCard = document.querySelector(`[data-case-candidate="${LUNCH_H}"]`) as HTMLElement;
+    await retryRun.user.click(within(lunchCard).getByRole('button', { name: /Record judgment/ }));
+    await retryRun.user.click(within(lunchCard).getByRole('radio', { name: 'Retain' }));
+    await retryRun.user.click(within(lunchCard).getByRole('radio', { name: /Correction line/ }));
+    await retryRun.user.click(
+      within(lunchCard).getByRole('button', { name: 'Review and confirm' }),
+    );
+    await retryRun.user.click(
+      within(lunchCard).getByRole('button', { name: 'Confirm and save judgment' }),
+    );
+    await within(lunchCard).findByRole('button', { name: 'Retry submission' });
+
+    // S5: Close editor instead of retrying -> card MUST show Verdict: Unconfirmed (NOT Unreviewed),
+    // hide Skip, and preserve Retry submission with the exact original request_id!
+    await retryRun.user.click(
+      within(lunchCard).getByRole('button', { name: /^Close judgment form:/ }),
+    );
+    expect(within(lunchCard).getByText('Verdict: Unconfirmed')).toBeInTheDocument();
+    expect(within(lunchCard).queryByText('Unreviewed')).toBeNull();
+    expect(within(lunchCard).queryByRole('button', { name: /^Skip:/ })).toBeNull();
+
+    // B1: Click Retry submission from the card -> Rust returns A while history GET is delayed.
+    // Card MUST show Verdict: Loading… (NOT resurrect Verdict: Retain!), then settle on Verdict: Revise!
+    await retryRun.user.click(within(lunchCard).getByRole('button', { name: 'Retry submission' }));
+    expect(within(lunchCard).getByText('Verdict: Loading…')).toBeInTheDocument();
+    expect(within(lunchCard).queryByText('Verdict: Retain')).toBeNull();
+    expect(retryRun.submitCalls).toHaveLength(2);
+    expect(retryRun.submitCalls[1]?.request_id).toBe(retryRun.submitCalls[0]?.request_id);
+
+    await act(async () => {
+      resolveReconcileHistory?.({ event: EVENT, reviews: [recordA, recordB] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await within(lunchCard).findByText('Verdict: Revise');
+    expect(within(lunchCard).getByText(/Judgment history \(2\)/)).toBeInTheDocument();
+    retryRun.unmount();
+
+    // B2: Load more candidates is disabled during pending POST and any in-flight pagination is aborted!
+    let resolvePage2: ((p: CaseDetailPage) => void) | undefined;
+    let rejectPage2: ((e: Error) => void) | undefined;
+    let resolveSeatsPost: ((r: CaseReview) => void) | undefined;
+    const b2Saved: CaseReview = { ...recordA, candidate: SEATS_H, verdict: 'revise' };
+    const b2History: CaseReview[] = [];
+    const b2Run = setupCaseUi({
+      url: `/review?event=${EVENT}`,
+      cases: {
+        readCase: (_ev, query) => {
+          if (!query?.cursor) {
+            return Promise.resolve(
+              makeDetailPage({ items: [itemSeats], more: true, cursor: 'p2', status: 'partial' }),
+            );
+          }
+          return new Promise<CaseDetailPage>((resolve, reject) => {
+            resolvePage2 = resolve;
+            rejectPage2 = reject;
+          });
+        },
+        readReviews: () => Promise.resolve({ event: EVENT, reviews: [...b2History] }),
+        submitReview: () =>
+          new Promise<CaseReview>((resolve) => {
+            resolveSeatsPost = (r) => {
+              b2History.push(r);
+              resolve(r);
+            };
+          }),
+      },
+    });
+    await screen.findByText(/Set out 80 chairs/);
+    await b2Run.user.click(screen.getByRole('button', { name: 'Load more candidates' }));
+    const sCardB2 = document.querySelector(`[data-case-candidate="${SEATS_H}"]`) as HTMLElement;
+    await b2Run.user.click(within(sCardB2).getByRole('button', { name: /Record judgment/ }));
+    await b2Run.user.click(within(sCardB2).getByRole('radio', { name: 'Revise' }));
+    await b2Run.user.click(within(sCardB2).getByRole('radio', { name: /Correction line/ }));
+    await b2Run.user.click(within(sCardB2).getByRole('button', { name: 'Review and confirm' }));
+    await b2Run.user.click(
+      within(sCardB2).getByRole('button', { name: 'Confirm and save judgment' }),
+    );
+    expect(screen.getByRole('button', { name: 'Load more candidates' })).toBeDisabled();
+    expect(resolvePage2).toBeDefined();
+    // Even if the aborted page-2 request rejects with cursor_expired, it MUST NOT discard the POST!
+    await act(async () => {
+      rejectPage2?.(new ApiError(410, 'cursor_expired', 'cursor expired'));
+      await Promise.resolve();
+      resolveSeatsPost?.(b2Saved);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await within(sCardB2).findByText('Verdict: Revise');
+    b2Run.unmount();
+
+    // S2: Refresh clears obsolete noteReads immediately so old text is NOT shown as fresh while pending!
+    let resolveRefreshedSeating: ((r: ReadResult) => void) | undefined;
+    let seatsReads = 0;
+    const s2Run = setupCaseUi({
+      url: `/review?event=${EVENT}`,
+      onRead: (note) => {
+        if (note === 'seating.md') {
+          seatsReads += 1;
+          if (seatsReads === 1) return defaultReads()['seating.md'] as ReadResult;
+          return new Promise<ReadResult>((resolve) => {
+            resolveRefreshedSeating = resolve;
+          });
+        }
+        return defaultReads()[note] ?? new ApiError(404, 'not_found', note);
+      },
+      cases: {
+        readCase: () => Promise.resolve(makeDetailPage()),
+      },
+    });
+    await screen.findByText(/Set out 80 chairs/);
+    await s2Run.user.click(screen.getByRole('button', { name: 'Refresh case' }));
+    await screen.findByText(/Sell 80 tickets/);
+    const s2Card = document.querySelector(`[data-case-candidate="${SEATS_H}"]`) as HTMLElement;
+    expect(within(s2Card).queryByText(/Set out 80 chairs/)).toBeNull();
+    expect(within(s2Card).getByText(/open in Inspector/i)).toBeInTheDocument();
+    await act(async () => {
+      resolveRefreshedSeating?.({
+        loc: { vault: 'org', note: 'seating.md', checksum: CHECKSUM_SEATS_NEW },
+        text: '\n\n\n\n- [decision] Set out 40 chairs.',
+        truncated: false,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await within(s2Card).findByText(/Stale candidate · note changed/);
+    s2Run.unmount();
+
+    // S3: Delayed lookup must NOT overwrite a manually typed checksum!
+    let resolveSlowPlan: ((r: ReadResult) => void) | undefined;
+    const s3Run = setupCaseUi({
+      url: `/review?event=${EVENT}`,
+      onRead: (note) => {
+        if (note === 'sources/plan.md') {
+          return new Promise<ReadResult>((resolve) => {
+            resolveSlowPlan = resolve;
+          });
+        }
+        return defaultReads()[note] ?? new ApiError(404, 'not_found', note);
+      },
+      cases: {
+        readCase: () => Promise.resolve(makeDetailPage()),
+      },
+    });
+    await screen.findByText(/Set out 80 chairs/);
+    const s3Card = document.querySelector(`[data-case-candidate="${SEATS_H}"]`) as HTMLElement;
+    await s3Run.user.click(within(s3Card).getByRole('button', { name: /Record judgment/ }));
+    await s3Run.user.click(
+      within(s3Card).getByRole('radio', { name: /Another pre-change note in org/ }),
+    );
+    await s3Run.user.type(within(s3Card).getByLabelText(/Note path in org/), 'sources/plan.md');
+    await s3Run.user.click(within(s3Card).getByRole('button', { name: 'Look up revision' }));
+    const manualChecksum = `sha256:${'a'.repeat(64)}`;
+    const csInput = within(s3Card).getByLabelText(/Note checksum/);
+    await s3Run.user.type(csInput, manualChecksum);
+    const planRead = defaultReads()['sources/plan.md'];
+    await act(async () => {
+      if (planRead) resolveSlowPlan?.(planRead);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(csInput).toHaveValue(manualChecksum);
+    s3Run.unmount();
+
+    // S4: Explicit ?event=<A> with unrelated superseded coordinates for other.md MUST NOT show other.md's warning!
+    const otherSupersededReads = defaultReads({
+      'other.md': {
+        loc: { vault: 'org', note: 'other.md', checksum: CHECKSUM },
+        text: '- [fact] Old.\n- [supersedes] Mid.\n- [supersedes] New.',
+        lines: [
+          obsLine({
+            loc: noteLoc(1, '1111aaaa2222', 'org', 'other.md'),
+            superseded_by: [noteLoc(2, '3333bbbb4444', 'org', 'other.md')],
+          }),
+          obsLine({
+            loc: noteLoc(2, '3333bbbb4444', 'org', 'other.md'),
+            category: 'supersedes',
+            superseded_by: [noteLoc(3, '5555cccc6666', 'org', 'other.md')],
+          }),
+        ],
+        truncated: false,
+      },
+    });
+    const s4Run = setupCaseUi({
+      url: `/review?vault=org&note=other.md&line=1111aaaa2222&correction=3333bbbb4444&event=${EVENT}`,
+      reads: otherSupersededReads,
+      cases: {
+        readCase: () => Promise.resolve(makeDetailPage()),
+      },
+    });
+    await screen.findByText(/Set out 80 chairs/);
+    expect(screen.queryByText(/This correction was replaced by a newer correction/)).toBeNull();
+    expect(screen.queryByText(/5555cccc6666/)).toBeNull();
+    s4Run.unmount();
+
+    // N2: Zero-area intersection (isIntersecting=true, intersectionRatio=0) MUST NOT record shown!
+    window.localStorage.clear();
+    resetCaseSession();
+    const io = installFakeIntersectionObserver();
+    const n2Run = setupCaseUi({
+      url: `/review?event=${EVENT}`,
+      cases: {
+        readCase: () => Promise.resolve(makeDetailPage()),
+      },
+    });
+    await screen.findByText(/Set out 80 chairs/);
+    io.intersect([SEATS_H], 0);
+    expect(screen.getByText(/Shown in this review: 0 of 4 loaded/)).toBeInTheDocument();
+    io.intersect([SEATS_H], 0.25);
+    expect(screen.getByText(/Shown in this review: 1 of 4 loaded/)).toBeInTheDocument();
+    n2Run.unmount();
   });
 });

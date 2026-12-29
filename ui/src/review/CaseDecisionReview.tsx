@@ -42,6 +42,7 @@ import {
   candidateDependentKey,
   caseGapMessages,
   checkRevisionFreshness,
+  duplicateLineIdKeys,
   evidenceOptionsForCandidate,
   formatHopKind,
   formatProvenanceLabel,
@@ -137,7 +138,13 @@ function revisionInspectHref(rev: {
   });
 }
 
-function candidateAccessibleName(rev: CaseLineRevision): string {
+function candidateAccessibleName(
+  rev: CaseLineRevision,
+  duplicateIds?: ReadonlySet<string>,
+): string {
+  if (rev.line_id && duplicateIds?.has(`${rev.note}\n${rev.line_id}`)) {
+    return `${rev.note}, line ${rev.line_id} (line ${String(rev.line)})`;
+  }
   if (rev.line_id) return `${rev.note}, line ${rev.line_id}`;
   return `${rev.note}, line ${String(rev.line)}`;
 }
@@ -151,11 +158,44 @@ interface SubmitFailure {
   retryAfter?: number;
 }
 
+interface UnconfirmedSubmission {
+  payload: CaseReviewRequest;
+  message: string;
+  retryAfter?: number;
+}
+
+function isAmbiguousSubmissionError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return true;
+  return (
+    err.code === 'network' ||
+    err.code === 'case_unavailable' ||
+    err.code === 'internal' ||
+    err.status === 429 ||
+    err.status === 503
+  );
+}
+
+function ambiguousSubmissionMessage(err: unknown): { message: string; retryAfter?: number } {
+  if (err instanceof ApiError) {
+    return {
+      message:
+        err.code === 'network'
+          ? 'Could not reach the server. Your request ID is preserved so retrying will not create a duplicate judgment.'
+          : err.message,
+      ...(err.retryAfter !== undefined ? { retryAfter: err.retryAfter } : {}),
+    };
+  }
+  return {
+    message: 'Unexpected error while saving judgment. Retry uses the same request ID.',
+  };
+}
+
 function JudgmentEditor({
   detail,
   projection,
   summary,
   freshness,
+  unconfirmed,
   disabledReason,
   onSubmitReview,
   onConflict,
@@ -167,8 +207,9 @@ function JudgmentEditor({
   projection: CaseCandidateProjection;
   summary: CandidateReviewSummary;
   freshness: RevisionFreshness;
+  unconfirmed: UnconfirmedSubmission | null;
   disabledReason: string | null;
-  onSubmitReview: (payload: CaseReviewRequest) => Promise<CaseReview>;
+  onSubmitReview: (payload: CaseReviewRequest, isRetry: boolean) => Promise<CaseReview>;
   onConflict: (note: string) => Promise<void>;
   onSubmissionNotFound: () => void;
   onExpired: () => void;
@@ -183,21 +224,56 @@ function JudgmentEditor({
   );
   const myCurrent = summary.myCurrent;
 
-  const [verdict, setVerdict] = useState<CaseVerdict | null>(null);
-  const [evidenceMode, setEvidenceMode] = useState<EvidenceMode>('option');
-  const [selectedHandle, setSelectedHandle] = useState('');
-  const [notePath, setNotePath] = useState('');
-  const [noteChecksum, setNoteChecksum] = useState('');
+  const [verdict, setVerdict] = useState<CaseVerdict | null>(
+    () => unconfirmed?.payload.verdict ?? null,
+  );
+  const [evidenceMode, setEvidenceMode] = useState<EvidenceMode>(() => {
+    const ev = unconfirmed?.payload.evidence;
+    if (!ev) return 'option';
+    if (typeof ev !== 'string') return 'note';
+    return options.some((o) => o.handle === ev) ? 'option' : 'manual_handle';
+  });
+  const [selectedHandle, setSelectedHandle] = useState(() => {
+    const ev = unconfirmed?.payload.evidence;
+    return typeof ev === 'string' && options.some((o) => o.handle === ev) ? ev : '';
+  });
+  const [notePath, setNotePath] = useState(() => {
+    const ev = unconfirmed?.payload.evidence;
+    return ev && typeof ev !== 'string' ? ev.note : '';
+  });
+  const [noteChecksum, setNoteChecksum] = useState(() => {
+    const ev = unconfirmed?.payload.evidence;
+    return ev && typeof ev !== 'string' ? ev.checksum : '';
+  });
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const [manualHandle, setManualHandle] = useState('');
-  const [verifiesId, setVerifiesId] = useState('');
-  const [stage, setStage] = useState<'draft' | 'confirm'>('draft');
+  const [manualHandle, setManualHandle] = useState(() => {
+    const ev = unconfirmed?.payload.evidence;
+    return typeof ev === 'string' && !options.some((o) => o.handle === ev) ? ev : '';
+  });
+  const [verifiesId, setVerifiesId] = useState(() => unconfirmed?.payload.verifies ?? '');
+  const [stage, setStage] = useState<'draft' | 'confirm'>(() =>
+    unconfirmed ? 'confirm' : 'draft',
+  );
   // Freeze the complete confirmed request payload so retries resend the exact
   // confirmed operation and never silently amend a newly discovered judgment.
-  const [confirmedPayload, setConfirmedPayload] = useState<CaseReviewRequest | null>(null);
+  const [confirmedPayload, setConfirmedPayload] = useState<CaseReviewRequest | null>(
+    () => unconfirmed?.payload ?? null,
+  );
   const [submitting, setSubmitting] = useState(false);
-  const [failure, setFailure] = useState<SubmitFailure | null>(null);
+  const [failure, setFailure] = useState<SubmitFailure | null>(() =>
+    unconfirmed
+      ? {
+          code: 'unconfirmed',
+          message: unconfirmed.message,
+          retryable: true,
+          ...(unconfirmed.retryAfter !== undefined ? { retryAfter: unconfirmed.retryAfter } : {}),
+        }
+      : null,
+  );
+  const attemptedIdsRef = useRef(
+    new Set<string>(unconfirmed ? [unconfirmed.payload.request_id] : []),
+  );
 
   const firstRadioRef = useRef<HTMLInputElement>(null);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
@@ -429,7 +505,7 @@ function JudgmentEditor({
     setStage('confirm');
   };
 
-  const submit = async () => {
+  const submit = async (forceRetry = false) => {
     if (
       !api.cases ||
       !confirmedPayload ||
@@ -440,11 +516,13 @@ function JudgmentEditor({
       return;
     }
     const payload = confirmedPayload;
+    const isRetry = forceRetry || attemptedIdsRef.current.has(payload.request_id);
+    attemptedIdsRef.current.add(payload.request_id);
     setSubmitting(true);
     setFailure(null);
 
     try {
-      await onSubmitReview(payload);
+      await onSubmitReview(payload, isRetry);
       if (!isMounted()) return;
       setSubmitting(false);
     } catch (err) {
@@ -475,25 +553,19 @@ function JudgmentEditor({
           });
           return;
         }
-        const retryable =
-          err.code === 'network' ||
-          err.code === 'case_unavailable' ||
-          err.code === 'internal' ||
-          err.status === 429 ||
-          err.status === 503;
+        const retryable = isAmbiguousSubmissionError(err);
+        const info = ambiguousSubmissionMessage(err);
         setFailure({
           code: err.code,
-          message:
-            err.code === 'network'
-              ? 'Could not reach the server. Your request ID is preserved so retrying will not create a duplicate judgment.'
-              : err.message,
+          message: retryable ? info.message : err.message,
           retryable,
-          ...(err.retryAfter !== undefined ? { retryAfter: err.retryAfter } : {}),
+          ...(info.retryAfter !== undefined ? { retryAfter: info.retryAfter } : {}),
         });
       } else {
+        const info = ambiguousSubmissionMessage(err);
         setFailure({
           code: 'internal',
-          message: 'Unexpected error while saving judgment. Retry uses the same request ID.',
+          message: info.message,
           retryable: true,
         });
       }
@@ -559,7 +631,7 @@ function JudgmentEditor({
           ) : null}
           {failure.retryable && confirmedMatchesCurrent ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" onClick={() => void submit()} disabled={submitting}>
+              <Button variant="primary" onClick={() => void submit(true)} disabled={submitting}>
                 {submitting ? 'Retrying…' : 'Retry submission'}
               </Button>
               <Button
@@ -728,6 +800,7 @@ function JudgmentEditor({
                       type="text"
                       value={noteChecksum}
                       onChange={(e) => {
+                        cancelNoteLookup();
                         setNoteChecksum(e.target.value);
                         invalidateRequest();
                       }}
@@ -868,7 +941,7 @@ function JudgmentEditor({
             <Button
               ref={confirmButtonRef}
               variant="primary"
-              onClick={() => void submit()}
+              onClick={() => void submit(false)}
               disabled={submitting || disabledReason !== null}
             >
               {submitting ? 'Saving judgment…' : 'Confirm and save judgment'}
@@ -898,15 +971,20 @@ function CandidateCard({
   historyStatus,
   summary,
   editorSummary,
+  depKey,
+  duplicateIds,
   freshness,
   inspectionStatus,
   skipped,
+  unconfirmed,
   editorOpen,
   submissionBusy,
   submitDisabledReason,
   onMarkShown,
   onToggleInspected,
   onToggleSkipped,
+  onRetryUnconfirmed,
+  onReconcileUnconfirmed,
   onOpenEditor,
   onCloseEditor,
   onSubmitReview,
@@ -924,18 +1002,23 @@ function CandidateCard({
   historyStatus: HistoryStatus;
   summary: CandidateReviewSummary | null;
   editorSummary: CandidateReviewSummary;
+  depKey: string;
+  duplicateIds: ReadonlySet<string>;
   freshness: RevisionFreshness;
   inspectionStatus: DependentStatus;
   skipped: boolean;
+  unconfirmed: UnconfirmedSubmission | null;
   editorOpen: boolean;
   submissionBusy: boolean;
   submitDisabledReason: string | null;
   onMarkShown: () => void;
   onToggleInspected: (checked: boolean) => void;
   onToggleSkipped: (nextSkipped: boolean) => void;
+  onRetryUnconfirmed: () => void;
+  onReconcileUnconfirmed: () => void;
   onOpenEditor: () => void;
   onCloseEditor: () => void;
-  onSubmitReview: (payload: CaseReviewRequest) => Promise<CaseReview>;
+  onSubmitReview: (payload: CaseReviewRequest, isRetry: boolean) => Promise<CaseReview>;
   onConflict: (note: string) => Promise<void>;
   onSubmissionNotFound: () => void;
   onExpired: () => void;
@@ -944,7 +1027,7 @@ function CandidateCard({
   verdictStatusRef: (el: HTMLDivElement | null) => void;
 }) {
   const rev = projection.candidate.revision;
-  const label = candidateAccessibleName(rev);
+  const label = candidateAccessibleName(rev, duplicateIds);
   const validText = formatValidInterval(projection.candidate.valid);
   const inspectBadge = INSPECTION_BADGE[inspectionStatus];
 
@@ -992,6 +1075,10 @@ function CandidateCard({
             <span className={`${BADGE} border-danger bg-danger-soft text-danger`}>
               Verdict: Unknown (unavailable)
             </span>
+          ) : unconfirmed ? (
+            <span className={`${BADGE} border-warning bg-warning-soft text-warning`}>
+              Verdict: Unconfirmed
+            </span>
           ) : myCurrent ? (
             <span className={`${BADGE} ${VERDICT_TONE[myCurrent.verdict]}`}>
               Verdict: {VERDICT_LABEL[myCurrent.verdict]}
@@ -999,7 +1086,7 @@ function CandidateCard({
           ) : (
             <span className={`${BADGE} border-line bg-surface-2 text-fg-muted`}>Unreviewed</span>
           )}
-          {historyStatus === 'ready' && !myCurrent && skipped ? (
+          {historyStatus === 'ready' && !myCurrent && !unconfirmed && skipped ? (
             <span className={`${BADGE} border-line-control bg-surface-2 text-fg-muted`}>
               Skipped
             </span>
@@ -1102,6 +1189,26 @@ function CandidateCard({
             Saved judgments are unavailable right now. Retry loading verdicts before recording or
             amending a judgment.
           </p>
+        ) : unconfirmed && !editorOpen ? (
+          <div role="alert" className="flex flex-col gap-2 text-xs text-warning">
+            <p className="font-medium">
+              Submission outcome unconfirmed ({unconfirmed.message}). The server may have already
+              saved your {VERDICT_LABEL[unconfirmed.payload.verdict]} judgment. Retry with the
+              preserved request ID or check saved verdicts before deciding again.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" disabled={submissionBusy} onClick={onRetryUnconfirmed}>
+                Retry submission
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={submissionBusy}
+                onClick={onReconcileUnconfirmed}
+              >
+                Check saved verdicts
+              </Button>
+            </div>
+          </div>
         ) : summary?.revealed && myCurrent ? (
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1182,7 +1289,7 @@ function CandidateCard({
           >
             {actionLabel}
           </Button>
-          {historyStatus === 'ready' && !myCurrent ? (
+          {historyStatus === 'ready' && !myCurrent && !unconfirmed ? (
             <Button
               variant="ghost"
               aria-label={`${skipped ? 'Unskip' : 'Skip'}: ${label}`}
@@ -1195,7 +1302,7 @@ function CandidateCard({
         </div>
         <Button
           variant={inspectionStatus === 'inspected' ? 'ghost' : 'secondary'}
-          data-dependent-toggle={candidateDependentKey(rev)}
+          data-dependent-toggle={depKey}
           aria-label={`${inspectionStatus === 'inspected' ? 'Mark unresolved' : 'Mark inspected'}: ${label}`}
           onClick={() => onToggleInspected(inspectionStatus !== 'inspected')}
         >
@@ -1209,6 +1316,7 @@ function CandidateCard({
           projection={projection}
           summary={editorSummary}
           freshness={freshness}
+          unconfirmed={unconfirmed}
           disabledReason={submitDisabledReason}
           onSubmitReview={onSubmitReview}
           onConflict={onConflict}
@@ -1259,11 +1367,15 @@ export function CaseDecisionReview({
 
   const [openEditorHandle, setOpenEditorHandle] = useState<string | null>(null);
   const [submittingHandle, setSubmittingHandle] = useState<string | null>(null);
+  const [unconfirmedSubmissions, setUnconfirmedSubmissions] = useState<
+    Record<string, UnconfirmedSubmission>
+  >({});
   const [announcement, setAnnouncement] = useState('');
   const [generation, setGeneration] = useState(0);
 
   const mountedRef = useRef(true);
   const generationRef = useRef(generation);
+  const submittingRef = useRef<string | null>(null);
   const loadingMoreRef = useRef<AbortController | null>(null);
   const reviewsSeqRef = useRef(0);
   const reviewsAbortRef = useRef<AbortController | null>(null);
@@ -1360,7 +1472,9 @@ export function CaseDecisionReview({
     setNoteReads({});
     fetchedNotesRef.current.clear();
     setOpenEditorHandle(null);
+    submittingRef.current = null;
     setSubmittingHandle(null);
+    setUnconfirmedSubmissions({});
     setRevalidatingAccess(false);
   }, []);
 
@@ -1590,7 +1704,7 @@ export function CaseDecisionReview({
       (entries) => {
         const visible: string[] = [];
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.1) continue;
           const handle = (entry.target as HTMLElement).dataset['caseCandidate'];
           if (handle) visible.push(handle);
         }
@@ -1716,11 +1830,10 @@ export function CaseDecisionReview({
     };
   }, [api, generation, noteTargetsKey, session.vaults.read]);
 
-  // On external memory edits, refresh note freshness checks without clobbering an open draft.
+  // On external memory edits, refresh all loaded and pending note targets without clobbering an open draft.
   useMemoryRefresh(() => {
-    if (!firstPage) return;
-    const keys = [...fetchedNotesRef.current];
-    for (const key of keys) {
+    if (!firstPage || !noteTargetsKey) return;
+    for (const key of noteTargetsKey.split('\0')) {
       const [vault = '', note = ''] = key.split('\n');
       if (vault && note) void refreshNote(vault, note);
     }
@@ -1751,35 +1864,84 @@ export function CaseDecisionReview({
     reviewsAbortRef.current?.abort();
     reviewsSeqRef.current += 1;
     revalidateAbortRef.current?.abort();
+    for (const c of noteAbortRef.current.values()) c.abort();
+    noteAbortRef.current.clear();
+    noteSeqRef.current.clear();
+    fetchedNotesRef.current.clear();
+    setNoteReads({});
     setReviews(null);
     setLastKnownReviews([]);
     setReviewsError(null);
     setReviewsGen(-1);
+    setUnconfirmedSubmissions({});
     setOpenEditorHandle(null);
     setRestarted(wasExpiredCursor);
     setGeneration((g) => g + 1);
   }, []);
+
+  const clearUnconfirmed = useCallback((handle: string) => {
+    setUnconfirmedSubmissions((prev) => {
+      if (!(handle in prev)) return prev;
+      return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== handle));
+    });
+  }, []);
+
+  const isCaseMounted = () => mountedRef.current;
+  const isSubmittingNow = () => submittingRef.current !== null;
 
   const submitCandidateReview = useCallback(
     async (
       handle: string,
       rev: CaseLineRevision,
       payload: CaseReviewRequest,
+      isRetry: boolean,
     ): Promise<CaseReview> => {
       const casesApi = api.cases;
       if (!casesApi) {
         throw new ApiError(503, 'case_unavailable', 'Revision cases are unavailable.');
       }
       const activeGen = generationRef.current;
-      // Cancel any older background history fetch so its transient failure cannot
-      // disturb state while this submission is in flight.
+      // Abort any in-flight pagination and background history fetch so neither
+      // a cursor_expired restart nor a stale history 503 disturbs this submission.
+      loadingMoreRef.current?.abort();
+      loadingMoreRef.current = null;
+      setLoadingMore(false);
       reviewsAbortRef.current?.abort();
       reviewsSeqRef.current += 1;
+      submittingRef.current = handle;
       setSubmittingHandle(handle);
       try {
         const saved = await casesApi.submitReview(payload);
-        if (!mountedRef.current || activeGen !== generationRef.current) return saved;
+        if (!mountedRef.current) return saved;
+        clearUnconfirmed(handle);
+        // If a generation change raced with settlement, reconcile the active generation.
+        if (activeGen !== generationRef.current) {
+          void fetchReviews(undefined, generationRef.current);
+          return saved;
+        }
         setSubmissionNotice(null);
+        setSkipped(handle, false);
+        if (isRetry) {
+          // An exact retry may return an older already-committed record that has since
+          // been amended elsewhere. Reconcile authoritative history before claiming
+          // which verdict is current.
+          setReviewsGen(-1);
+          const outcome = await fetchReviews(undefined, activeGen);
+          if (!isCaseMounted() || activeGen !== generationRef.current) return saved;
+          if (outcome === 'ok') {
+            setOpenEditorHandle((cur) => {
+              if (cur === handle) {
+                pendingVerdictFocus.current = handle;
+                return null;
+              }
+              return cur;
+            });
+            setAnnouncement(
+              `Acknowledged judgment for ${candidateAccessibleName(rev)}; latest verdict reconciled.`,
+            );
+          }
+          return saved;
+        }
         // Only append optimistically when we hold an authoritative history; if history
         // was unavailable, keep it null until fetchReviews loads the full log.
         setReviews((prev) => {
@@ -1789,7 +1951,6 @@ export function CaseDecisionReview({
         setLastKnownReviews((prev) =>
           prev.some((r) => r.id === saved.id) ? prev : [...prev, saved],
         );
-        setSkipped(handle, false);
         setOpenEditorHandle((cur) => {
           if (cur === handle) {
             pendingVerdictFocus.current = handle;
@@ -1802,19 +1963,45 @@ export function CaseDecisionReview({
         );
         void fetchReviews(undefined, activeGen);
         return saved;
+      } catch (err) {
+        if (mountedRef.current && activeGen === generationRef.current) {
+          if (isAmbiguousSubmissionError(err)) {
+            const info = ambiguousSubmissionMessage(err);
+            setUnconfirmedSubmissions((prev) => ({
+              ...prev,
+              [handle]: {
+                payload,
+                message: info.message,
+                ...(info.retryAfter !== undefined ? { retryAfter: info.retryAfter } : {}),
+              },
+            }));
+          } else {
+            clearUnconfirmed(handle);
+          }
+        }
+        throw err;
       } finally {
+        if (submittingRef.current === handle) submittingRef.current = null;
         if (mountedRef.current) {
           setSubmittingHandle((cur) => (cur === handle ? null : cur));
         }
       }
     },
-    [api.cases, fetchReviews, setSkipped],
+    [api.cases, clearUnconfirmed, fetchReviews, setSkipped],
   );
 
   const loadMore = async () => {
     const casesApi = api.cases;
     const last = pages.at(-1);
-    if (!casesApi || !last?.more || !last.cursor || loadingMoreRef.current) return;
+    if (
+      !casesApi ||
+      !last?.more ||
+      !last.cursor ||
+      loadingMoreRef.current ||
+      submittingRef.current !== null
+    ) {
+      return;
+    }
     const activeGen = generationRef.current;
     const controller = new AbortController();
     loadingMoreRef.current = controller;
@@ -1837,6 +2024,7 @@ export function CaseDecisionReview({
       }
       if (err instanceof ApiError) {
         if (err.code === 'cursor_expired') {
+          if (isSubmittingNow()) return;
           restartCase(true);
           return;
         }
@@ -1966,8 +2154,21 @@ export function CaseDecisionReview({
     shownSet.has(item.candidate.revision.handle),
   ).length;
 
+  const duplicateIds = duplicateLineIdKeys(orderedItems);
+  for (const read of Object.values(noteReads)) {
+    if (!read || !('note' in read.loc) || !read.lines) continue;
+    const seenInNote = new Set<string>();
+    for (const lineEntry of read.lines) {
+      const id = lineEntry.loc.line_id;
+      if (!id) continue;
+      const key = `${read.loc.note}\n${id}`;
+      if (seenInNote.has(key)) duplicateIds.add(key);
+      else seenInNote.add(key);
+    }
+  }
+
   const inspectionRows = orderedItems.map((item) => ({
-    key: candidateDependentKey(item.candidate.revision),
+    key: candidateDependentKey(item.candidate.revision, duplicateIds),
     revision: item.candidate.revision.checksum,
   }));
   const progress = summarizeProgress(inspectionRows, inspected);
@@ -2219,13 +2420,14 @@ export function CaseDecisionReview({
           {orderedItems.map((item, idx) => {
             const rev = item.candidate.revision;
             const handle = rev.handle;
-            const depKey = candidateDependentKey(rev);
+            const depKey = candidateDependentKey(rev, duplicateIds);
             const summary = historyStatus === 'ready' ? (summaries.get(handle) ?? null) : null;
             const editorSummary =
               summary ??
               (openEditorHandle === handle
                 ? summarizeCandidateReviews(lastKnownReviews, handle, session.caller)
                 : EMPTY_SUMMARY);
+            const unconfirmed = unconfirmedSubmissions[handle] ?? null;
             const noteRead = noteReads[`${rev.vault}\n${rev.note}`];
             const freshness = checkRevisionFreshness(rev, noteRead ?? undefined);
             const inspStatus = dependentStatus(inspected, depKey, rev.checksum);
@@ -2240,9 +2442,12 @@ export function CaseDecisionReview({
                 historyStatus={historyStatus}
                 summary={summary}
                 editorSummary={editorSummary}
+                depKey={depKey}
+                duplicateIds={duplicateIds}
                 freshness={freshness}
                 inspectionStatus={inspStatus}
                 skipped={skippedSet.has(handle)}
+                unconfirmed={unconfirmed}
                 editorOpen={openEditorHandle === handle}
                 submissionBusy={submittingHandle !== null}
                 submitDisabledReason={submitDisabledReason}
@@ -2270,13 +2475,15 @@ export function CaseDecisionReview({
                   const res = setSkipped(handle, nextSkipped);
                   if (!res.applied) {
                     setAnnouncement(
-                      `Could not record skip for ${candidateAccessibleName(rev)} because local tracking reached its limit.`,
+                      `Could not record skip for ${candidateAccessibleName(rev, duplicateIds)} because local tracking reached its limit.`,
                     );
                     return;
                   }
                   if (nextSkipped) {
                     setOpenEditorHandle((cur) => (cur === handle ? null : cur));
-                    setAnnouncement(`Skipped ${candidateAccessibleName(rev)}. Still unreviewed.`);
+                    setAnnouncement(
+                      `Skipped ${candidateAccessibleName(rev, duplicateIds)}. Still unreviewed.`,
+                    );
                     const nextItem = orderedItems[idx + 1];
                     if (nextItem) {
                       const nextHandle = nextItem.candidate.revision.handle;
@@ -2284,8 +2491,42 @@ export function CaseDecisionReview({
                       cardRefs.current.get(nextHandle)?.focus();
                     }
                   } else {
-                    setAnnouncement(`Unskipped ${candidateAccessibleName(rev)}.`);
+                    setAnnouncement(`Unskipped ${candidateAccessibleName(rev, duplicateIds)}.`);
                   }
+                }}
+                onRetryUnconfirmed={() => {
+                  if (!unconfirmed || submittingHandle !== null) return;
+                  void submitCandidateReview(handle, rev, unconfirmed.payload, true).catch(
+                    (err: unknown) => {
+                      if (err instanceof ApiError) {
+                        if (err.code === 'case_expired') {
+                          clearRestrictedData();
+                          setCaseError({
+                            kind: 'expired',
+                            message:
+                              'This revision case has expired and can no longer be reviewed.',
+                          });
+                          return;
+                        }
+                        if (err.code === 'not_found') {
+                          void revalidateAfterSubmissionNotFound();
+                          return;
+                        }
+                        if (err.code === 'review_conflict') {
+                          setSubmissionNotice(
+                            'Conflict (409): this candidate changed since capture, or your latest judgment changed elsewhere. Reloaded saved judgments.',
+                          );
+                          void Promise.all([fetchReviews(), refreshNote(rev.vault, rev.note)]);
+                        }
+                      }
+                    },
+                  );
+                }}
+                onReconcileUnconfirmed={() => {
+                  if (submittingHandle !== null) return;
+                  void fetchReviews().then((outcome) => {
+                    if (outcome === 'ok') clearUnconfirmed(handle);
+                  });
                 }}
                 onOpenEditor={() => {
                   if (submittingHandle !== null) return;
@@ -2299,7 +2540,9 @@ export function CaseDecisionReview({
                   setOpenEditorHandle(null);
                   actionButtonRefs.current.get(handle)?.focus();
                 }}
-                onSubmitReview={(payload) => submitCandidateReview(handle, rev, payload)}
+                onSubmitReview={(payload, isRetry) =>
+                  submitCandidateReview(handle, rev, payload, isRetry)
+                }
                 onConflict={async (note) => {
                   await Promise.all([fetchReviews(), refreshNote(rev.vault, note)]);
                 }}
@@ -2333,6 +2576,7 @@ export function CaseDecisionReview({
           <div className="flex flex-wrap items-center gap-2">
             <Button
               ref={loadMoreButtonRef}
+              disabled={submittingHandle !== null}
               onClick={loadingMore ? cancelLoadMore : () => void loadMore()}
             >
               {loadingMore ? 'Cancel' : 'Load more candidates'}

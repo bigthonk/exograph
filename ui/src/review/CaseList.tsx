@@ -41,12 +41,14 @@ export function CaseList() {
     error: string | null;
   }>({ sessionKey, pages: [], error: null });
   const [moreError, setMoreError] = useState<string | null>(null);
+  const [reloadingFromStart, setReloadingFromStart] = useState(false);
   const [restarted, setRestarted] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   const listKey = `${String(attempt)}:${sessionKey}`;
   const listKeyRef = useRef(listKey);
+  const pendingRestartRef = useRef(false);
   const loadingMoreRef = useRef<AbortController | null>(null);
   const loadMoreRef = useRef<HTMLButtonElement>(null);
 
@@ -66,11 +68,18 @@ export function CaseList() {
         if (controller.signal.aborted) return;
         setLoadingMore(false);
         setMoreError(null);
+        setReloadingFromStart(false);
+        if (pendingRestartRef.current) {
+          pendingRestartRef.current = false;
+          setRestarted(true);
+        }
         setLoaded({ sessionKey, pages: [result], error: null });
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         setLoadingMore(false);
+        setReloadingFromStart(false);
+        pendingRestartRef.current = false;
         if (err instanceof ApiError && err.code === 'not_found') {
           setLoaded({ sessionKey, pages: [], error: null });
           return;
@@ -140,7 +149,12 @@ export function CaseList() {
       if (controller.signal.aborted || listKeyRef.current !== activeKey) return;
       if (err instanceof ApiError) {
         if (err.code === 'cursor_expired') {
-          setRestarted(true);
+          // Clear obsolete pages and expired cursor immediately; announce reload
+          // only once the replacement first page actually settles.
+          pendingRestartRef.current = true;
+          setRestarted(false);
+          setReloadingFromStart(true);
+          setLoaded({ sessionKey: activeSessionKey, pages: [], error: null });
           setAttempt((n) => n + 1);
           return;
         }
@@ -202,6 +216,19 @@ export function CaseList() {
       seen.add(item.event);
       allCases.push(item);
     }
+  }
+
+  if (reloadingFromStart && sameSession) {
+    return (
+      <section
+        aria-label="Captured decision review cases"
+        className="mb-6 rounded-lg border border-line bg-surface p-4 text-sm text-fg-muted shadow-sm"
+      >
+        <p role="status">
+          The case list or your access changed while paging; reloading from page 1…
+        </p>
+      </section>
+    );
   }
 
   if (!firstPage || (allCases.length === 0 && complete)) return null;

@@ -198,16 +198,41 @@ export function findMatchingCase(
   return matched;
 }
 
-/** Dependent key compatible with personal inspection progress (`impactProgress.ts`). */
-export function candidateDependentKey(rev: CaseLineRevision): string {
-  return JSON.stringify([rev.note, rev.line_id ?? [rev.line, rev.line]]);
+/** Identifies `(note, line_id)` pairs that appear on more than one candidate line. */
+export function duplicateLineIdKeys(items: readonly CaseCandidateProjection[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const rev = item.candidate.revision;
+    if (!rev.line_id) continue;
+    const key = `${rev.note}\n${rev.line_id}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const duplicates = new Set<string>();
+  for (const [key, count] of counts) {
+    if (count > 1) duplicates.add(key);
+  }
+  return duplicates;
+}
+
+/**
+ * Dependent key compatible with personal inspection progress (`impactProgress.ts`).
+ * Disambiguates duplicate `line_id` occurrences by physical line number.
+ */
+export function candidateDependentKey(
+  rev: CaseLineRevision,
+  duplicateIds?: ReadonlySet<string>,
+): string {
+  if (rev.line_id && !duplicateIds?.has(`${rev.note}\n${rev.line_id}`)) {
+    return JSON.stringify([rev.note, rev.line_id]);
+  }
+  return JSON.stringify([rev.note, [rev.line, rev.line]]);
 }
 
 /**
  * Checks whether a current `read` result still matches a captured line revision.
  * Only extracts line text when the checksum matches `rev.checksum` (or an explicit
  * append-only successor checksum such as the correction commit on the source note),
- * so a newer file revision is never presented as a captured candidate's text.
+ * matching the exact physical line occurrence so duplicate line IDs never cross-match.
  */
 export function checkRevisionFreshness(
   rev: CaseLineRevision,
@@ -224,11 +249,19 @@ export function checkRevisionFreshness(
       currentChecksum: read.loc.checksum,
     };
   }
-  const entry = read.lines?.find(
+  const exactLine = read.lines?.find(
     (l) =>
-      (rev.line_id !== null && l.loc.line_id === rev.line_id) ||
-      (l.loc.lines !== undefined && l.loc.lines[0] === rev.line),
+      l.loc.lines !== undefined &&
+      l.loc.lines[0] === rev.line &&
+      (rev.line_id === null || l.loc.line_id === undefined || l.loc.line_id === rev.line_id),
   );
+  const unnumberedIdMatches =
+    !exactLine && rev.line_id !== null
+      ? (read.lines?.filter((l) => l.loc.line_id === rev.line_id && l.loc.lines === undefined) ??
+        [])
+      : [];
+  const entry =
+    exactLine ?? (unnumberedIdMatches.length === 1 ? unnumberedIdMatches[0] : undefined);
   let text: string | undefined;
   if (entry) {
     const raw = rawLine(read, entry);

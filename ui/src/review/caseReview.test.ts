@@ -13,6 +13,7 @@ import {
   candidateDependentKey,
   caseGapMessages,
   checkRevisionFreshness,
+  duplicateLineIdKeys,
   evidenceOptionsForCandidate,
   findMatchingCase,
   summarizeCandidateReviews,
@@ -257,6 +258,72 @@ describe('caseReview helpers', () => {
     expect(stale.status).toBe('stale');
     expect(stale.lineText).toBeUndefined();
     expect(stale.currentChecksum).toBe(OTHER_CHECKSUM);
+  });
+
+  it('matches duplicate line_id occurrences by exact physical line and disambiguates inspection keys', () => {
+    const firstOcc: CaseLineRevision = {
+      ...seatsRev,
+      handle: 'a'.repeat(64),
+      line: 5,
+      line_id: 'dup111111111',
+    };
+    const secondOcc: CaseLineRevision = {
+      ...seatsRev,
+      handle: 'b'.repeat(64),
+      line: 12,
+      line_id: 'dup111111111',
+    };
+    const dupRead: ReadResult = {
+      loc: { vault: 'org', note: 'seating.md', checksum: CHECKSUM },
+      text: [
+        '',
+        '',
+        '',
+        '',
+        '- [decision] First occurrence at line 5.',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '- [decision] Second occurrence at line 12.',
+      ].join('\n'),
+      lines: [
+        obsLine({ loc: noteLoc(5, 'dup111111111', 'org', 'seating.md') }),
+        obsLine({ loc: noteLoc(12, 'dup111111111', 'org', 'seating.md') }),
+      ],
+      truncated: false,
+    };
+
+    expect(checkRevisionFreshness(firstOcc, dupRead).lineText).toContain('line 5');
+    expect(checkRevisionFreshness(secondOcc, dupRead).lineText).toContain('line 12');
+
+    const dupIds = duplicateLineIdKeys([
+      {
+        candidate: {
+          revision: firstOcc,
+          reason: 'decision',
+          observed: '2026-06-01',
+          valid: ['2026-06-01', null],
+        },
+        paths: [],
+        paths_truncated: false,
+      },
+      {
+        candidate: {
+          revision: secondOcc,
+          reason: 'decision',
+          observed: '2026-06-01',
+          valid: ['2026-06-01', null],
+        },
+        paths: [],
+        paths_truncated: false,
+      },
+    ]);
+    expect(candidateDependentKey(firstOcc, dupIds)).not.toBe(
+      candidateDependentKey(secondOcc, dupIds),
+    );
   });
 
   it('reports every capture, limit, cut, store and pagination gap explicitly', () => {
