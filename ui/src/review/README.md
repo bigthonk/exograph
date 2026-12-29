@@ -87,7 +87,9 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
   Unsaved marks and waiting removals have the same limits as saved checks, and the newest
   are kept. Reloading drops waiting removals, so those checks show again. Two saves of one
   check in the same millisecond at the same revision are the same stored value and are
-  not told apart.
+  not told apart. The browser has no single step that compares and deletes: a save by
+  another tab that the browser has not yet shown to this page at the moment of the
+  comparison is not seen. This is the lack of coordination named above.
 
 - **Resuming long lists.** Server pagination cursors are not reused across restarts, so a multi-page review
   reloads from page one before advancing with **Load more links**.
