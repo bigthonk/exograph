@@ -1724,6 +1724,79 @@ describe('downstream decision breakdown', () => {
     ).toEqual([`memory ${S1}.1`, `used-in ${S2}.1`]);
   });
 
+  it('lists a line that only names a note as written, when the note is open for another reason', () => {
+    // Another session wrote the rule. One line names it and was not served it. Later two
+    // sessions wrote a second line in one second, neither names the rule, and only one of
+    // them was served its note: which of the two was first is not on record.
+    const rule = written(BERTH, `${S1}.1`, '2026-03-03T08:00:00Z', { category: 'rule' });
+    const naming = foundAt(written(FEE, `${S2}.1`, '2026-03-04T08:00:00Z'), 5);
+    const S4 = 'dddddddddddd';
+    const tied = [
+      foundAt(written(PLAN, `${S3}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }), 12),
+      foundAt(written(PLAN, `${S4}.1`, '2026-03-04T09:00:00Z', { category: 'decision' }), 13),
+    ];
+    const names = linkFrom(5, 'relation', FEE, BERTH, 'mentions');
+    const served = linkFrom(12, 'evidence', PLAN, { vault: VAULT, note: BERTH.note });
+    const parts = (value: Value) =>
+      value.state === 'partial'
+        ? value.undecided.map((i) => [
+            i.miss,
+            i.cited
+              .flatMap((c) => (c.kind === 'place' ? [`${c.role} ${String(c.write_id)}`] : []))
+              .sort(),
+          ])
+        : [];
+    // The entry of the note says one thing, and the naming line has no part in that.
+    for (const value of inBothOrders([rule, naming, ...tied], [names, served]).map(reusedOf)) {
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(parts(value)).toEqual([
+        ['time-unknown', [`memory ${S1}.1`, `served ${S3}.1`, `write ${S2}.1`, `write ${S4}.1`]],
+      ]);
+    }
+    // With the naming line alone, the entry says that it names the note unserved.
+    expect(parts(reusedOf(inputOf({ lines: [rule, naming], links: [names] })))).toEqual([
+      ['not-served', [`memory ${S1}.1`, `used-in ${S2}.1`]],
+    ]);
+  });
+
+  it('dates a line by a whole log that does not list it only when both were read at one moment', () => {
+    // A decision of the morning was served the rule note and names it. The note has one
+    // line of another session, stamped with the same day, and the log of the day, read to
+    // its end, does not list that line's write.
+    const since = '2026-03-04T00:00:00Z';
+    const noon = '2026-03-04T12:00:00Z';
+    const later = '2026-03-04T12:01:00Z';
+    const rule = written(BERTH, `${S1}.1`, '2026-03-04T11:00:00Z', { category: 'rule' }).obs;
+    const decision = written(PLAN, `${S2}.1`, '2026-03-04T10:00:00Z', { category: 'decision' });
+    const note = { vault: VAULT, note: BERTH.note };
+    const base = inputOf({
+      lines: [rule, decision],
+      links: [link('evidence', PLAN, note), link('relation', PLAN, note, 'mentions')],
+    });
+    const read = (log: string, notes: string): ValueInput => ({
+      ...base,
+      window: { since, until: noon },
+      writes: { state: 'read', since, until: log, records: [decision.write] },
+      lines: { ...base.lines, at: notes } as ValueInput['lines'],
+      links: { ...base.links, at: notes } as ValueInput['links'],
+    });
+    // One moment: the line was there, its write is not of the day, so it is older.
+    const one = reusedOf(read(noon, noon));
+    expect(one.state === 'complete' && [one.count, one.of]).toEqual([1, 1]);
+    expect(breakdownOf(read(noon, noon)).decisionCitations).toBe(1);
+    // The log read later: the line may be of the day and gone since, with its write. The
+    // notes read later: the line may have been written after the log.
+    for (const input of [read(later, noon), read(noon, later)]) {
+      const value = reusedOf(input);
+      expect(value.state === 'partial' && [value.count, value.of]).toEqual([0, 0]);
+      expect(breakdownOf(input)).toMatchObject({
+        citations: 0,
+        decisions: [],
+        unresolved: [{ place: PLAN, unresolvedReasons: ['time-unknown'] }],
+      });
+    }
+  });
+
   it('leaves a citation of a whole note open when its only other writer is gone from it', () => {
     // The log lists a write of another session to the rule note, and `read` returns nothing
     // of it any more. The decision was served the note and names it as a whole.

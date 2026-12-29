@@ -347,6 +347,8 @@ describe('a decision written twice, from what a real server answered', () => {
     };
     const day = new Date(record.window.until);
     const next = new Date(day.getTime() + 86_400_000).toISOString().slice(0, 10);
+    const decided = Math.max(...record.log.writes.map((write) => Date.parse(write.t)));
+    const second = new Date(decided + 500).toISOString();
     for (const [window, now, clock] of [
       // A past window that ends on the day of the decision, or on the day after it.
       [{}, '2027-01-01T00:00:00Z', true],
@@ -354,6 +356,10 @@ describe('a decision written twice, from what a real server answered', () => {
       // A window to now, opened just after the decision.
       [{ until: null }, record.window.until, true],
       [{ until: null }, record.window.until, false],
+      // The same, opened within the second of the decision: the log on the page lists it,
+      // so it was written by then, whenever the notes were read.
+      [{ until: null }, second, true],
+      [{ until: null }, second, false],
     ] as const) {
       moves = clock;
       // With the write in the log, the rule was there before the decision, which cites it.

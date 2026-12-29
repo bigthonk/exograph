@@ -285,6 +285,12 @@ export function linesOf(input: ValueInput): Lines {
   const entries = new Map<string, NoteEntry[]>();
   const can = reads(input);
   const times = new Map<string, number>();
+  // The write log keeps whole seconds, and what it lists had been written when it ends.
+  const until = (input.writes.state === 'read' && timeOf(input.writes.until)) || Infinity;
+  const listedAt = (t: number): Moment => ({
+    from: t,
+    to: t <= until ? Math.min(t + 999, until) : t + 999,
+  });
   if (input.lines.state === 'read') {
     const at = timeOf(input.lines.at) ?? Infinity;
     if (input.writes.state === 'read') {
@@ -294,25 +300,24 @@ export function linesOf(input: ValueInput): Lines {
       }
     }
     // Activity lists every agent's write of the time it covers. An agent's line that a
-    // whole reading does not list was written before it, when the line was read no later
-    // than the listing ends. A line read after that may have been written after it, and the
-    // listing drops a write whose lines are gone.
+    // whole reading does not list was written before it, when the line was read at the
+    // moment the listing ends. Read later, it may have been written after the listing.
+    // Read earlier, its lines may have gone since, and the listing drops such a write.
     const whole = input.writes.state === 'read' ? wholeSpan(input.writes) : undefined;
-    const listed = whole && at <= whole.until ? whole : undefined;
+    const listed = whole && at === whole.until ? whole : undefined;
     for (const obs of input.lines.records) {
       const { vault, note, line_id } = obs.loc;
       if (!can(vault)) continue;
       const exact = times.get(`${vault}${SEP}${obs.write_id ?? ''}`);
-      // The write log keeps whole seconds.
       const span =
         exact === undefined
           ? (momentOfDay(obs.written) ?? { from: -Infinity, to: Infinity })
-          : { from: exact, to: exact + 999 };
+          : listedAt(exact);
       // What was read had been written.
       const agents = obs.author.kind === 'ai' || obs.author.kind === 'mixed';
       let to = Math.min(span.to, at);
       if (exact === undefined && agents && obs.write_id !== undefined && listed !== undefined) {
-        if (span.from < listed.since && to <= listed.until) to = Math.min(to, listed.since);
+        if (span.from < listed.since) to = Math.min(to, listed.since);
       }
       const when = { from: span.from, to: Math.max(span.from, to) };
       const session = sessionOf(obs.write_id);
@@ -356,7 +361,7 @@ export function linesOf(input: ValueInput): Lines {
       const session = sessionOf(write.write_id);
       const t = timeOf(write.t);
       if (!can(write.vault) || session === undefined || t === undefined) continue;
-      const view = { session, write_id: write.write_id, when: { from: t, to: t + 999 } };
+      const view = { session, write_id: write.write_id, when: listedAt(t) };
       // An entry of its own only when `read` returned nothing of the write to this note.
       const known = entries.get(noteKey(write)) ?? [];
       if (!known.some((e) => e.read && e.write_id === write.write_id)) {

@@ -386,8 +386,17 @@ export function reuseOf(rule: Rule): Reuse {
     const id = `${list}${SEP}${item.key}`;
     const known = items.get(id)?.item;
     const miss = MISSES.find((m) => m === known?.miss || m === item.miss);
+    // Only where the item says that a line names the note and was not served it is that
+    // line the one it was used in. Nowhere else does naming alone give a writing that part.
+    const part = (record: Cited): Cited =>
+      list === 'aside' &&
+      miss !== 'not-served' &&
+      record.kind === 'place' &&
+      record.role === 'used-in'
+        ? { ...record, role: 'write' }
+        : record;
     const cited = new Map(
-      [...(known?.cited ?? []), ...item.cited].map((record) => [JSON.stringify(record), record]),
+      [...(known?.cited ?? []), ...item.cited].map(part).map((r) => [JSON.stringify(r), r]),
     );
     items.set(id, {
       list,
@@ -505,11 +514,8 @@ export function reuseOf(rule: Rule): Reuse {
         MISSES.find((m) => m !== 'not-named' && m !== 'not-served' && said.has(m)) ??
         only ??
         'time-unknown';
-      // Where the item says that a line names the note and was not served it, that line is
-      // the one it was used in. Nowhere else does naming alone give a writing that part.
-      const cited = writes((c) =>
-        served(c) ? 'served' : why === 'not-served' && names(c) ? 'used-in' : 'write',
-      );
+      // What naming alone makes of a writing depends on what the whole item says (`put`).
+      const cited = writes((c) => (served(c) ? 'served' : names(c) ? 'used-in' : 'write'));
       if (why === 'not-named') item('missed', cited, [], why);
       else item('aside', cited, [...new Set(left.flatMap((l) => l?.sources ?? []))], why);
     }

@@ -168,7 +168,9 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   edges show: **Used in** when it names the note and was served it, **Served before
   writing** when it was served a note it does not cite, and else **Written in**. Only where
   the note's entry says that a line names it and no record shows it was served, the line
-  that names it is listed as **Used in**, as before.
+  that names it is listed as **Used in**, as before. An entry stands for every line that
+  speaks of the note: when another of them leaves the note open for a reason that comes
+  first, the entry gives that reason, and the naming line is listed as **Written in**.
 - What a write was served, and what it names, belongs to that write alone. The same words
   written again share a `line_id` and stand on other lines of the note. `links` gives each
   edge with the version of the note (`from.checksum`) and the lines it leaves
@@ -188,8 +190,10 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   rules the citation out, it stays under **Not settled by the records** (`missing-write`)
   and the card is **Incomplete**. A lost write that came after one that was read changes
   no count. The same holds for the note a line names as a whole: when no line that was
-  read confirms the citation, a write of another session that only the log lists leaves it
-  open (`line-missing`), and so it leaves a served note that is not cited.
+  read confirms the citation, a write of another session that only the log lists, and
+  that is not known to have come after the line, leaves it open (`line-missing`), and so
+  it leaves a served note that is not cited. A write that came after the line is no
+  memory to it, read or not.
 - In a snapshot of the write log, a line whose first writing is not one of the listed
   writes is no destination, even when a listed write repeated its words later.
 - The snapshot reads notes and links after it has fixed the end of the window, and gives
@@ -197,8 +201,13 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   not list may have been written after the window, or its write may have dropped out of
   the log since. So the snapshot never dates a line by its absence from the log: only by
   the time the log gives for its write, or by its day stamp, which does not place it
-  before a write of the same day. A direct caller that reads everything at one time, as
-  above, keeps the rule that an agent's line a whole log does not list is older than it.
+  before a write of the same day. What the log does list was written by the end of the
+  time it covers, so a write of the very second in which the snapshot was opened is in
+  the window, whenever the notes were read. A direct caller keeps the rule that an agent's
+  line a whole log does not list is older than the log only when it gives the notes and
+  the log the same time (`lines.at` equal to `writes.until`). With the log read later the
+  line's write may have dropped out of it, and with the notes read later the line may be
+  newer than the log.
 - This covers **Reused across sessions** and its breakdown. **Claims independently
   reinforced** and **New relationships verified**, which the write log does not show,
   still read the edges of a line by its `line_id`, as before.
