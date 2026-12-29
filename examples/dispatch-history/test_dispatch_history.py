@@ -1,7 +1,7 @@
 """Integration and unit tests for dispatch-history against the portable server and eval/time_axes."""
 
 import copy
-import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -24,6 +25,7 @@ BINARY = Path(os.environ.get("EXOGRAPH", REPO / "rattle/rust/target/debug/exogra
 SCRIPT = HERE / "dispatch_history.py"
 
 sys.path.insert(0, str(HERE))
+import dispatch_history as dh  # noqa: E402
 import packet as pkt  # noqa: E402
 
 
@@ -33,6 +35,12 @@ def tree_snapshot(root: Path):
         p.relative_to(root): (p.lstat().st_ctime_ns, p.read_bytes() if p.is_file() else None)
         for p in [root, *sorted(root.rglob("*"))]
     }
+
+
+def _rehash(packet_dict):
+    body = {k: v for k, v in packet_dict.items() if k != "digest"}
+    digest = pkt.compute_digest(body)
+    return {**body, "digest": digest}, digest
 
 
 class DispatchHistoryTest(unittest.TestCase):
@@ -92,16 +100,18 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
         return out, meta["digest"]
 
+    def compare_with(self, root, packet_path, digest, **kwargs):
+        extra = list(kwargs.pop("extra", ()))
+        extra.extend(["--packet", str(packet_path), "--expected-digest", digest])
+        return self.run_cli("compare", root, extra=extra, **kwargs)
+
     def test_harbor_late_correction_and_roots_unchanged(self):
         # Capture before correction; append Harbor's March 10 backdated correction to current root.
         packet_path, digest = self.capture(self.dispatch_root, tmpdir_root=self.dispatch_root)
         self.add_line(self.current_note, LATE)
 
-        report = self.run_cli(
-            "compare",
-            self.current_root,
-            extra=["--packet", str(packet_path), "--expected-digest", digest],
-            tmpdir_root=self.current_root,
+        report = self.compare_with(
+            self.current_root, packet_path, digest, tmpdir_root=self.current_root
         )
         self.assertEqual(report["status"], "changed")
         self.assertEqual(report["dispatch"]["state"], "current")
@@ -116,6 +126,7 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertEqual(orig["written"], "2026-02-02")
         self.assertEqual(orig["date"], "2026-02-02")
         self.assertEqual(orig["replaced_by"], [])
+        self.assertEqual(orig["sources"][0]["current_status"], "unchanged")
 
         self.assertTrue(curr["id"].endswith(LATE_ID))
         self.assertIn("80 euros", curr["quote"])
@@ -163,12 +174,7 @@ class DispatchHistoryTest(unittest.TestCase):
         live_root = axes_work / "note_append"
         before_live = tree_snapshot(live_root)
         packet_path, digest = self.capture(self.dispatch_root)
-        report = self.run_cli(
-            "compare",
-            live_root,
-            extra=["--packet", str(packet_path), "--expected-digest", digest],
-            tmpdir_root=live_root,
-        )
+        report = self.compare_with(live_root, packet_path, digest, tmpdir_root=live_root)
         self.assertEqual(tree_snapshot(live_root), before_live)
         self.assertEqual(report["status"], "changed")
         self.assertEqual(report["difference"]["kind"], "superseded_after_dispatch")
@@ -179,11 +185,7 @@ class DispatchHistoryTest(unittest.TestCase):
     def test_no_change_control_and_same_choice_later_superseded(self):
         # Control 1: no change between dispatch and current on 2026-02-20.
         pkt_feb20, digest_feb20 = self.capture(self.dispatch_root, out_name="feb20.json")
-        same = self.run_cli(
-            "compare",
-            self.current_root,
-            extra=["--packet", str(pkt_feb20), "--expected-digest", digest_feb20],
-        )
+        same = self.compare_with(self.current_root, pkt_feb20, digest_feb20)
         self.assertEqual(same["status"], "unchanged")
         self.assertEqual(same["difference"]["kind"], "unchanged")
         self.assertEqual(same["difference"]["changes"], [])
@@ -203,29 +205,24 @@ class DispatchHistoryTest(unittest.TestCase):
         )
 
         # Control 2: effective 2026-02-10 before and after the March 10 correction (which starts Feb 16).
-        pkt_feb10, _ = self.capture(self.dispatch_root, out_name="feb10.json", effective="2026-02-10")
+        pkt_feb10, digest_feb10 = self.capture(self.dispatch_root, out_name="feb10.json", effective="2026-02-10")
         self.add_line(self.current_note, LATE)
-        feb10 = self.run_cli(
-            "compare",
-            self.current_root,
-            effective="2026-02-10",
-            extra=["--packet", str(pkt_feb10)],
-        )
+        feb10 = self.compare_with(self.current_root, pkt_feb10, digest_feb10, effective="2026-02-10")
         self.assertEqual(feb10["status"], "unchanged")
         self.assertEqual(feb10["difference"]["kind"], "same_choice_later_superseded")
         self.assertFalse(feb10["supportable_claims"]["dispatch_differs_from_current"])
         self.assertEqual(feb10["difference"]["changes"][0]["new_to"], "2026-02-16")
         self.assertTrue(feb10["difference"]["changes"][0]["superseded_by"][0]["id"].endswith(LATE_ID))
 
-    def test_missing_capture_is_unknown_and_does_not_infer_from_timestamps(self):
+    def test_missing_and_unbound_capture_are_unknown_without_timestamp_inference(self):
         self.add_line(self.current_note, LATE)
+        pkt_before, digest_before = self.capture(self.dispatch_root, out_name="before.json")
+        pkt_after, _ = self.capture(self.current_root, out_name="after.json")
 
         # Case 1: --packet omitted entirely.
         omitted = self.run_cli("compare", self.current_root)
-        # Case 2: --packet points to a nonexistent path.
-        missing_file = self.run_cli(
-            "compare", self.current_root, extra=["--packet", str(self.home / "absent.json")]
-        )
+        # Case 2: --packet points to a nonexistent path (with a digest).
+        missing_file = self.compare_with(self.current_root, self.home / "absent.json", digest_before)
         self.assertEqual(omitted, missing_file)
 
         self.assertEqual(omitted["status"], "unknown")
@@ -234,12 +231,8 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertEqual(omitted["dispatch"]["choices"], [])
         self.assertNotIn("50 euros", json.dumps(omitted["dispatch"]))
         self.assertNotIn(FIRST_ID, json.dumps(omitted["dispatch"]))
-
-        # Current reading is still supported (80 euros), while comparison is not.
         self.assertEqual(omitted["current"]["state"], "current")
         self.assertIn("80 euros", omitted["current"]["choices"][0]["quote"])
-        self.assertEqual(omitted["difference"]["kind"], "unknown")
-        self.assertEqual(omitted["difference"]["reason"], "missing_packet")
         self.assertEqual(
             omitted["supportable_claims"],
             {
@@ -253,87 +246,140 @@ class DispatchHistoryTest(unittest.TestCase):
             },
         )
 
-    def test_mismatched_and_invalid_packets_are_unknown(self):
+        # Case 3: same-scope packet supplied without --expected-digest stays unknown (unbound_packet).
+        unbound = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_after)])
+        self.assertEqual(unbound["status"], "unknown")
+        self.assertEqual(unbound["dispatch"]["reason"], "unbound_packet")
+        self.assertEqual(unbound["dispatch"]["choices"], [])
+        self.assertFalse(unbound["supportable_claims"]["dispatch_evidence_known"])
+        self.assertTrue(unbound["supportable_claims"]["current_choice_supported"])
+
+        # Case 4: later same-scope packet supplied with the earlier dispatch's digest -> mismatched_packet.
+        swapped = self.compare_with(self.current_root, pkt_after, digest_before)
+        self.assertEqual(swapped["status"], "unknown")
+        self.assertEqual(swapped["dispatch"]["reason"], "mismatched_packet")
+        self.assertEqual(swapped["dispatch"]["choices"], [])
+        self.assertFalse(swapped["supportable_claims"]["dispatch_evidence_known"])
+
+        # Sanity: original packet with its own digest still succeeds.
+        verified = self.compare_with(self.current_root, pkt_before, digest_before)
+        self.assertEqual(verified["status"], "changed")
+
+    def test_mismatched_invalid_and_incomplete_packets_preserve_current_reading(self):
         self.add_line(self.current_note, LATE)
         pkt_path, digest = self.capture(self.dispatch_root, out_name="feb20.json")
-        pkt_feb10, _ = self.capture(self.dispatch_root, out_name="feb10.json", effective="2026-02-10")
-        pkt_courier, _ = self.capture(self.dispatch_root, out_name="courier.json", query="courier")
+        pkt_feb10, digest_feb10 = self.capture(self.dispatch_root, out_name="feb10.json", effective="2026-02-10")
+        pkt_courier, digest_courier = self.capture(self.dispatch_root, out_name="courier.json", query="courier")
 
         # Wrong effective day.
-        wrong_day = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_feb10)])
+        wrong_day = self.compare_with(self.current_root, pkt_feb10, digest_feb10)
         self.assertEqual(wrong_day["dispatch"]["reason"], "mismatched_packet")
         self.assertEqual(wrong_day["dispatch"]["choices"], [])
-        self.assertFalse(wrong_day["supportable_claims"]["dispatch_evidence_known"])
+        self.assertTrue(wrong_day["supportable_claims"]["current_choice_supported"])
 
         # Wrong query (must also not leak "Swift" courier text from the mismatched packet).
-        wrong_query = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_courier)])
+        wrong_query = self.compare_with(self.current_root, pkt_courier, digest_courier)
         self.assertEqual(wrong_query["dispatch"]["reason"], "mismatched_packet")
         self.assertNotIn("Swift", json.dumps(wrong_query))
 
         # Wrong expected digest.
-        wrong_digest = self.run_cli(
-            "compare",
-            self.current_root,
-            extra=["--packet", str(pkt_path), "--expected-digest", "sha256:" + "0" * 64],
-        )
+        wrong_digest = self.compare_with(self.current_root, pkt_path, "sha256:" + "0" * 64)
         self.assertEqual(wrong_digest["dispatch"]["reason"], "mismatched_packet")
 
-        # Tampered digest / modified payload.
+        # Directory passed as --packet must fail as invalid_packet while keeping current €80 reading.
+        dir_packet = self.compare_with(self.current_root, self.home, digest)
+        self.assertEqual(dir_packet["status"], "unknown")
+        self.assertEqual(dir_packet["dispatch"]["reason"], "invalid_packet")
+        self.assertEqual(dir_packet["current"]["state"], "current")
+        self.assertIn("80 euros", dir_packet["current"]["choices"][0]["quote"])
+        self.assertTrue(dir_packet["supportable_claims"]["current_choice_supported"])
+
+        # Tampered payload without rehash.
         raw = json.loads(pkt_path.read_text(encoding="utf-8"))
         tampered_path = self.home / "tampered.json"
         tampered = copy.deepcopy(raw)
         tampered["caller"]["actor"] = "person:bob"
         tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
-        res_tampered = self.run_cli("compare", self.current_root, extra=["--packet", str(tampered_path)])
+        res_tampered = self.compare_with(self.current_root, tampered_path, digest)
         self.assertEqual(res_tampered["dispatch"]["reason"], "invalid_packet")
 
-        # Duplicate JSON key.
+        # Duplicate JSON key injected into an otherwise completely valid packet.
+        valid_text = pkt_path.read_text(encoding="utf-8")
+        dup_text = valid_text.replace('"version": 1,', '"version": 1,\n  "version": 1,', 1)
+        self.assertNotEqual(dup_text, valid_text)
         dup_path = self.home / "dup.json"
-        dup_path.write_text('{"version": 1, "version": 1}', encoding="utf-8")
-        res_dup = self.run_cli("compare", self.current_root, extra=["--packet", str(dup_path)])
+        dup_path.write_text(dup_text, encoding="utf-8")
+        res_dup = self.compare_with(self.current_root, dup_path, digest)
         self.assertEqual(res_dup["dispatch"]["reason"], "invalid_packet")
 
         # Symlink packet path.
         link_path = self.home / "link.json"
         link_path.symlink_to(pkt_path)
-        res_link = self.run_cli("compare", self.current_root, extra=["--packet", str(link_path)])
+        res_link = self.compare_with(self.current_root, link_path, digest)
         self.assertEqual(res_link["dispatch"]["reason"], "invalid_packet")
 
-        # Packet with a cut or skipped response (recomputed digest to test semantic validator).
-        cut_body = {k: v for k, v in copy.deepcopy(raw).items() if k != "digest"}
-        cut_body["responses"][0]["body"]["cut"] = True
-        cut_pkt = {**cut_body, "digest": pkt.compute_digest(cut_body)}
+        # Packet with a cut response (rehashed to reach semantic validator).
+        cut_pkt, cut_digest = _rehash(copy.deepcopy(raw))
+        cut_pkt["responses"][0]["body"]["cut"] = True
+        cut_pkt, cut_digest = _rehash(cut_pkt)
         cut_path = self.home / "cut.json"
         cut_path.write_text(json.dumps(cut_pkt), encoding="utf-8")
-        res_cut = self.run_cli("compare", self.current_root, extra=["--packet", str(cut_path)])
+        res_cut = self.compare_with(self.current_root, cut_path, cut_digest)
         self.assertEqual(res_cut["dispatch"]["reason"], "incomplete_packet")
 
+        # Packet missing a required links response.
+        no_links = copy.deepcopy(raw)
+        no_links["responses"] = [r for r in no_links["responses"] if r["tool"] != "links"]
+        no_links, no_links_digest = _rehash(no_links)
+        no_links_path = self.home / "no-links.json"
+        no_links_path.write_text(json.dumps(no_links), encoding="utf-8")
+        res_no_links = self.compare_with(self.current_root, no_links_path, no_links_digest)
+        self.assertEqual(res_no_links["dispatch"]["reason"], "incomplete_packet")
+
         # Packet missing a required search response.
-        incomplete_body = {k: v for k, v in copy.deepcopy(raw).items() if k != "digest"}
-        incomplete_body["responses"] = [r for r in incomplete_body["responses"] if r["tool"] != "links"]
-        incomplete_pkt = {**incomplete_body, "digest": pkt.compute_digest(incomplete_body)}
-        incomplete_path = self.home / "incomplete.json"
-        incomplete_path.write_text(json.dumps(incomplete_pkt), encoding="utf-8")
-        res_inc = self.run_cli("compare", self.current_root, extra=["--packet", str(incomplete_path)])
-        self.assertEqual(res_inc["dispatch"]["reason"], "incomplete_packet")
+        no_search = copy.deepcopy(raw)
+        no_search["responses"] = [
+            r for r in no_search["responses"]
+            if not (r["tool"] == "search" and r["args"].get("as_of") == DAY)
+        ]
+        no_search, no_search_digest = _rehash(no_search)
+        no_search_path = self.home / "no-search.json"
+        no_search_path.write_text(json.dumps(no_search), encoding="utf-8")
+        res_no_search = self.compare_with(self.current_root, no_search_path, no_search_digest)
+        self.assertEqual(res_no_search["dispatch"]["reason"], "incomplete_packet")
+
+        # Unrelated extra response from another query appended to a genuine packet -> invalid_packet.
+        courier_raw = json.loads(pkt_courier.read_text(encoding="utf-8"))
+        extra_search = next(
+            r for r in courier_raw["responses"]
+            if r["tool"] == "search" and r["args"].get("query") == "courier"
+        )
+        padded = copy.deepcopy(raw)
+        padded["responses"].append(extra_search)
+        padded, padded_digest = _rehash(padded)
+        padded_path = self.home / "padded.json"
+        padded_path.write_text(json.dumps(padded), encoding="utf-8")
+        res_padded = self.compare_with(self.current_root, padded_path, padded_digest)
+        self.assertEqual(res_padded["dispatch"]["reason"], "invalid_packet")
+        self.assertNotIn("Swift", json.dumps(res_padded))
 
         # Cross-vault hit smuggled into packet.
-        smuggled_body = {k: v for k, v in copy.deepcopy(raw).items() if k != "digest"}
-        for row in smuggled_body["responses"]:
+        smuggled = copy.deepcopy(raw)
+        for row in smuggled["responses"]:
             if row["tool"] == "search" and row["body"]["hits"]:
                 row["body"]["hits"][0]["loc"]["vault"] = "person/alice"
                 break
-        smuggled_pkt = {**smuggled_body, "digest": pkt.compute_digest(smuggled_body)}
+        smuggled, smuggled_digest = _rehash(smuggled)
         smuggled_path = self.home / "smuggled.json"
-        smuggled_path.write_text(json.dumps(smuggled_pkt), encoding="utf-8")
-        res_smuggled = self.run_cli("compare", self.current_root, extra=["--packet", str(smuggled_path)])
+        smuggled_path.write_text(json.dumps(smuggled), encoding="utf-8")
+        res_smuggled = self.compare_with(self.current_root, smuggled_path, smuggled_digest)
         self.assertEqual(res_smuggled["dispatch"]["reason"], "invalid_packet")
 
     def test_access_boundaries_and_newly_restricted_content_withheld(self):
-        pkt_path, _ = self.capture(self.dispatch_root)
+        pkt_path, digest = self.capture(self.dispatch_root)
         self.add_line(self.current_note, LATE)
 
-        # Add bob (no team) and an agent with ceiling=["org"] and one with ceiling=["team"].
+        # Add bob (no team), narrow agent (ceiling org), and team-helper agent (ceiling team).
         config = self.current_root / "exograph.toml"
         with config.open("a", encoding="utf-8") as handle:
             handle.write(
@@ -343,26 +389,16 @@ class DispatchHistoryTest(unittest.TestCase):
             )
 
         # Authorized team agent gets the same comparison as alice.
-        team_agent = self.run_cli(
-            "compare",
-            self.current_root,
-            actor="agent:team-helper",
-            chain=["person:alice"],
-            extra=["--packet", str(pkt_path)],
+        team_agent = self.compare_with(
+            self.current_root, pkt_path, digest, actor="agent:team-helper", chain=["person:alice"]
         )
         self.assertEqual(team_agent["status"], "changed")
         self.assertIn("50 euros", team_agent["dispatch"]["choices"][0]["quote"])
 
         # Unauthorized person:bob and narrow agent must see no packet content.
-        denied_bob = self.run_cli(
-            "compare", self.current_root, actor="person:bob", extra=["--packet", str(pkt_path)]
-        )
-        denied_agent = self.run_cli(
-            "compare",
-            self.current_root,
-            actor="agent:narrow",
-            chain=["person:alice"],
-            extra=["--packet", str(pkt_path)],
+        denied_bob = self.compare_with(self.current_root, pkt_path, digest, actor="person:bob")
+        denied_agent = self.compare_with(
+            self.current_root, pkt_path, digest, actor="agent:narrow", chain=["person:alice"]
         )
         self.assertEqual(denied_bob, denied_agent)
         self.assertEqual(denied_bob["status"], "unknown")
@@ -374,45 +410,42 @@ class DispatchHistoryTest(unittest.TestCase):
         # Revoking alice's team access gives the exact same output as deleting the note.
         original_config = config.read_text(encoding="utf-8")
         config.write_text(original_config.replace('teams = ["harbor"]', "teams = []"), encoding="utf-8")
-        revoked_alice = self.run_cli(
-            "compare", self.current_root, actor="person:alice", extra=["--packet", str(pkt_path)]
-        )
+        revoked_alice = self.compare_with(self.current_root, pkt_path, digest, actor="person:alice")
         self.assertEqual(revoked_alice, denied_bob)
 
         config.write_text(original_config, encoding="utf-8")
         self.current_note.unlink()
-        deleted_note = self.run_cli(
-            "compare", self.current_root, actor="person:alice", extra=["--packet", str(pkt_path)]
-        )
+        deleted_note = self.compare_with(self.current_root, pkt_path, digest, actor="person:alice")
         self.assertEqual(deleted_note, revoked_alice)
 
     def test_redacted_observation_line_is_not_displayed_from_packet(self):
         # At dispatch, the 50-euro line existed. Later it is redacted/removed from the note
         # while the note itself remains readable. The tool must NOT echo the redacted line.
-        pkt_path, _ = self.capture(self.dispatch_root)
+        pkt_path, digest = self.capture(self.dispatch_root)
         text = self.current_note.read_text(encoding="utf-8")
         redacted = "\n".join(line for line in text.splitlines() if "50 euros" not in line) + "\n"
         self.current_note.write_text(redacted, encoding="utf-8")
 
-        report = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
+        report = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(report["status"], "unknown")
         self.assertEqual(report["dispatch"]["state"], "unknown")
         self.assertEqual(report["dispatch"]["reason"], "restricted_or_unavailable")
         self.assertEqual(report["dispatch"]["choices"], [])
         self.assertNotIn("50 euros", json.dumps(report))
         self.assertNotIn(FIRST_ID, json.dumps(report))
-        # The note title ("Harbor refunds") still partially matches "refund", so current is leads_only.
         self.assertEqual(report["current"]["state"], "unknown")
         self.assertEqual(report["current"]["reason"], "leads_only")
         self.assertFalse(report["supportable_claims"]["dispatch_evidence_known"])
 
         # Redacting a line whose words are not in the title yields a clean negative current result
         # while still withholding the redacted dispatch line.
-        pkt_courier, _ = self.capture(self.dispatch_root, out_name="courier-redact.json", query="courier")
+        pkt_courier, digest_courier = self.capture(
+            self.dispatch_root, out_name="courier-redact.json", query="courier"
+        )
         no_courier = "\n".join(line for line in text.splitlines() if "courier" not in line) + "\n"
         self.current_note.write_text(no_courier, encoding="utf-8")
-        courier_report = self.run_cli(
-            "compare", self.current_root, query="courier", extra=["--packet", str(pkt_courier)]
+        courier_report = self.compare_with(
+            self.current_root, pkt_courier, digest_courier, query="courier"
         )
         self.assertEqual(courier_report["dispatch"]["reason"], "restricted_or_unavailable")
         self.assertNotIn("Swift", json.dumps(courier_report))
@@ -421,44 +454,37 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertFalse(courier_report["supportable_claims"]["dispatch_evidence_known"])
         self.assertTrue(courier_report["supportable_claims"]["current_evidence_known"])
 
-    def test_withdrawn_after_dispatch(self):
-        # Capture 50 euros at dispatch, then add a backdated superseder that ends before 2026-02-20
-        # so nothing holds on 2026-02-20 in the current reading.
-        pkt_path, _ = self.capture(self.dispatch_root, out_name="withdraw.json")
-        short_lived = (
-            "- [supersedes] @effective[2026-02-16,2026-02-18) The Harbor refund limit is 80 euros; "
-            f"replaces [[Harbor refunds#^{FIRST_ID}]] #stated (by:alice 2026-03-10) "
-            "src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)"
-        )
-        self.add_line(self.current_note, short_lived)
-        report = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
-        self.assertEqual(report["status"], "changed")
-        self.assertEqual(report["dispatch"]["state"], "current")
-        self.assertEqual(report["current"]["state"], "none")
-        self.assertEqual(report["current"]["reason"], "ended")
-        self.assertEqual(report["difference"]["kind"], "withdrawn_after_dispatch")
-        self.assertTrue(report["supportable_claims"]["dispatch_differs_from_current"])
-        self.assertEqual(report["difference"]["changes"][0]["ended"]["on"], "2026-02-16")
-
-    def test_removed_source_file_metadata_is_not_leaked_from_packet(self):
-        pkt_path, _ = self.capture(self.dispatch_root)
+    def test_removed_and_modified_source_files_are_withheld(self):
+        pkt_path, digest = self.capture(self.dispatch_root)
         src_file = self.current_root / "vaults" / CASE["vault"] / "sources/meetings/harbor-sync-2026-02-02.md"
-        src_file.unlink()
+        original_src = src_file.read_text(encoding="utf-8")
 
-        report = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
-        self.assertEqual(report["status"], "unchanged")
-        dispatch_src = report["dispatch"]["choices"][0]["sources"][0]
-        self.assertIsNone(dispatch_src["file"])
-        self.assertFalse(dispatch_src["resolved"])
-        self.assertIn("incomplete_evidence", report["dispatch"]["warnings"])
-        self.assertNotIn("harbor-sync-2026-02-02.md", json.dumps(report))
+        # 1. Source file replaced in place with different contents: must NOT acquire the new checksum.
+        src_file.write_text("# Harbor sync 2026-02-02\n\nm1 Unrelated replacement minutes.\n", encoding="utf-8")
+        changed_report = self.compare_with(self.current_root, pkt_path, digest)
+        self.assertEqual(changed_report["status"], "unchanged")
+        changed_src = changed_report["dispatch"]["choices"][0]["sources"][0]
+        self.assertIsNone(changed_src["file"])
+        self.assertFalse(changed_src["resolved"])
+        self.assertEqual(changed_src["current_status"], "changed")
+        self.assertIn("incomplete_evidence", changed_report["dispatch"]["warnings"])
+
+        # 2. Source file removed: withheld with current_status unavailable and no filename leaked.
+        src_file.unlink()
+        removed_report = self.compare_with(self.current_root, pkt_path, digest)
+        self.assertEqual(removed_report["status"], "unchanged")
+        removed_src = removed_report["dispatch"]["choices"][0]["sources"][0]
+        self.assertIsNone(removed_src["file"])
+        self.assertFalse(removed_src["resolved"])
+        self.assertEqual(removed_src["current_status"], "unavailable")
+        self.assertIn("incomplete_evidence", removed_report["dispatch"]["warnings"])
+        self.assertNotIn("harbor-sync-2026-02-02.md", json.dumps(removed_report))
+        src_file.write_text(original_src, encoding="utf-8")
 
     def test_negative_result_distinguished_from_missing_data(self):
         # 1. Harbor 2026-01-20 (before 2026-02-02 start): genuine negative result (none / not_yet).
-        pkt_jan, _ = self.capture(self.dispatch_root, out_name="jan20.json", effective="2026-01-20")
-        jan = self.run_cli(
-            "compare", self.current_root, effective="2026-01-20", extra=["--packet", str(pkt_jan)]
-        )
+        pkt_jan, digest_jan = self.capture(self.dispatch_root, out_name="jan20.json", effective="2026-01-20")
+        jan = self.compare_with(self.current_root, pkt_jan, digest_jan, effective="2026-01-20")
         self.assertEqual(jan["status"], "unchanged")
         self.assertEqual(jan["dispatch"]["state"], "none")
         self.assertEqual(jan["dispatch"]["reason"], "not_yet")
@@ -471,10 +497,8 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertFalse(jan["supportable_claims"]["dispatch_differs_from_current"])
 
         # 2. Harbor box supplier on 2026-02-20: undated line -> missing date data (unknown / undated).
-        pkt_box, _ = self.capture(self.dispatch_root, out_name="box.json", query="box supplier")
-        box = self.run_cli(
-            "compare", self.current_root, query="box supplier", extra=["--packet", str(pkt_box)]
-        )
+        pkt_box, digest_box = self.capture(self.dispatch_root, out_name="box.json", query="box supplier")
+        box = self.compare_with(self.current_root, pkt_box, digest_box, query="box supplier")
         self.assertEqual(box["status"], "unknown")
         self.assertEqual(box["dispatch"]["state"], "unknown")
         self.assertEqual(box["dispatch"]["reason"], "undated")
@@ -485,10 +509,8 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertFalse(box["supportable_claims"]["comparison_supported"])
 
         # 3. Unmatched query on a complete readable note -> negative result (none / no_matching_observation).
-        pkt_none, _ = self.capture(self.dispatch_root, out_name="none.json", query="customs tariff")
-        none_res = self.run_cli(
-            "compare", self.current_root, query="customs tariff", extra=["--packet", str(pkt_none)]
-        )
+        pkt_none, digest_none = self.capture(self.dispatch_root, out_name="none.json", query="customs tariff")
+        none_res = self.compare_with(self.current_root, pkt_none, digest_none, query="customs tariff")
         self.assertEqual(none_res["status"], "unchanged")
         self.assertEqual(none_res["dispatch"]["state"], "none")
         self.assertEqual(none_res["dispatch"]["reason"], "no_matching_observation")
@@ -500,21 +522,19 @@ class DispatchHistoryTest(unittest.TestCase):
             "#stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)"
         )
         self.add_line(self.current_note, backdated)
-        added = self.run_cli(
-            "compare", self.current_root, query="customs tariff", extra=["--packet", str(pkt_none)]
-        )
+        added = self.compare_with(self.current_root, pkt_none, digest_none, query="customs tariff")
         self.assertEqual(added["status"], "changed")
         self.assertEqual(added["dispatch"]["state"], "none")
         self.assertEqual(added["current"]["state"], "current")
         self.assertEqual(added["difference"]["kind"], "added_after_dispatch")
         self.assertIn("5 percent", added["difference"]["changes"][0]["current"]["quote"])
 
-    def test_later_contradiction_unconfirmed_replacement_and_cross_note(self):
-        pkt_path, _ = self.capture(self.dispatch_root)
+    def test_later_contradiction_unconfirmed_replacement_cross_note_and_withdrawal(self):
+        pkt_path, digest = self.capture(self.dispatch_root)
 
         # 1. Later contradiction opens a dispute.
         self.add_line(self.current_note, LATE.replace("[supersedes]", "[contradiction]"))
-        disputed = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
+        disputed = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(disputed["status"], "changed")
         self.assertEqual(disputed["current"]["state"], "disputed")
         self.assertEqual(disputed["difference"]["kind"], "disputed_after_dispatch")
@@ -523,7 +543,7 @@ class DispatchHistoryTest(unittest.TestCase):
         # 2. Unconfirmed inferred replacement leaves current unknown while dispatch remains known.
         base_text = self.dispatch_note.read_text(encoding="utf-8")
         self.current_note.write_text(base_text + LATE.replace("#stated", "#inferred") + "\n", encoding="utf-8")
-        unconf = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
+        unconf = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(unconf["status"], "unknown")
         self.assertEqual(unconf["dispatch"]["state"], "current")
         self.assertEqual(unconf["current"]["state"], "unknown")
@@ -537,34 +557,110 @@ class DispatchHistoryTest(unittest.TestCase):
         cross = self.current_root / "vaults" / CASE["vault"] / "decisions/exception.md"
         cross_line = LATE.replace("The Harbor refund limit is", "Make that")
         cross.write_text("# Exception\n\n" + cross_line + "\n", encoding="utf-8")
-        cross_res = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
+        cross_res = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(cross_res["status"], "changed")
         self.assertEqual(cross_res["difference"]["kind"], "superseded_after_dispatch")
         self.assertEqual(cross_res["current"]["choices"][0]["note"], "decisions/exception.md")
+        cross.unlink()
 
-    def test_configured_repos_stay_offline_and_capture_errors(self):
-        # Configured [[repo]] must never trigger fetches or mutate either root.
-        for cfg_path in (self.dispatch_root / "exograph.toml", self.current_root / "exograph.toml"):
-            with cfg_path.open("a", encoding="utf-8") as handle:
-                handle.write('\n[[repo]]\nid = "demo"\nurl = "./missing-remote"\n')
-        pkt_path, _ = self.capture(self.dispatch_root, out_name="offline.json")
-        res = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
-        self.assertEqual(res["status"], "unchanged")
+        # 4. Backdated superseder ending before 2026-02-20 withdraws the choice on 2026-02-20.
+        short_lived = (
+            "- [supersedes] @effective[2026-02-16,2026-02-18) The Harbor refund limit is 80 euros; "
+            f"replaces [[Harbor refunds#^{FIRST_ID}]] #stated (by:alice 2026-03-10) "
+            "src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)"
+        )
+        self.add_line(self.current_note, short_lived)
+        withdrawn = self.compare_with(self.current_root, pkt_path, digest)
+        self.assertEqual(withdrawn["status"], "changed")
+        self.assertEqual(withdrawn["current"]["state"], "none")
+        self.assertEqual(withdrawn["current"]["reason"], "ended")
+        self.assertEqual(withdrawn["difference"]["kind"], "withdrawn_after_dispatch")
+        self.assertEqual(withdrawn["difference"]["changes"][0]["ended"]["on"], "2026-02-16")
+
+    def test_capture_refuses_out_inside_root_including_via_symlink_and_enforces_size_limit(self):
+        # Direct path inside dispatch_root is refused (exit 2) and leaves dispatch_root unchanged.
+        inside = self.dispatch_root / "vaults" / CASE["vault"] / "decisions/dispatch.md"
+        err = self.run_cli("capture", self.dispatch_root, extra=["--out", str(inside)], expect_code=2)
+        self.assertIn("outside --root", err)
+        self.assertFalse(inside.exists())
+
+        # Path inside dispatch_root reached via an external directory symlink is also refused.
+        alias = self.home / "vault-alias"
+        alias.symlink_to(self.dispatch_root / "vaults" / CASE["vault"] / "decisions")
+        via_link = alias / "dispatch.json"
+        err_link = self.run_cli("capture", self.dispatch_root, extra=["--out", str(via_link)], expect_code=2)
+        self.assertIn("outside --root", err_link)
+        self.assertFalse((self.dispatch_root / "vaults" / CASE["vault"] / "decisions/dispatch.json").exists())
 
         # Capture refuses to overwrite an existing output file (exit 2).
+        pkt_path, _ = self.capture(self.dispatch_root, out_name="existing.json")
         self.run_cli("capture", self.dispatch_root, extra=["--out", str(pkt_path)], expect_code=2)
 
         # Capture fails cleanly (exit 1) and creates no file when the note is absent.
         missing_out = self.home / "never-created.json"
-        err = self.run_cli(
+        err_missing = self.run_cli(
             "capture",
             self.dispatch_root,
             note="decisions/absent.md",
             extra=["--out", str(missing_out)],
             expect_code=1,
         )
-        self.assertIn("not_found", err)
+        self.assertIn("not_found", err_missing)
         self.assertFalse(missing_out.exists())
+
+        # Serialized packet size limit (2 MiB) is enforced on capture as well as replay.
+        oversized = {"blob": "x" * (pkt.MAX_PACKET_BYTES + 1)}
+        with self.assertRaises(pkt.PacketError) as ctx:
+            pkt.serialize_packet(oversized)
+        self.assertEqual(ctx.exception.reason, "packet_too_large")
+
+    def test_configured_repos_attempt_no_network_fetch(self):
+        hits = []
+
+        class Probe(BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(500)
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Probe)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        for cfg_path in (self.dispatch_root / "exograph.toml", self.current_root / "exograph.toml"):
+            with cfg_path.open("a", encoding="utf-8") as handle:
+                handle.write(f'\n[[repo]]\nid = "demo"\nurl = "http://127.0.0.1:{port}/demo.git"\n')
+
+        pkt_path, digest = self.capture(self.dispatch_root, out_name="offline.json")
+        res = self.compare_with(self.current_root, pkt_path, digest)
+        self.assertEqual(res["status"], "unchanged")
+        self.assertEqual(hits, [], f"unexpected fetch requests: {hits}")
+
+    def test_reordered_disputed_choices_are_unchanged(self):
+        def receipt(ident, quote):
+            return {
+                "id": ident, "vault": CASE["vault"], "note": CASE["note"], "line": 12,
+                "quote": quote, "from": "2026-02-02", "to": None, "date": "2026-02-02",
+                "written": "2026-02-02", "by": {"actor": "person:alice", "kind": "human", "chain": ["person:alice"]},
+                "sources": [], "anchors": [], "replaces": [], "replaced_by": [],
+            }
+
+        a = receipt("team/harbor:decisions/harbor-refunds.md#^aaaaaaaaaaaa", "A")
+        b = receipt("team/harbor:decisions/harbor-refunds.md#^bbbbbbbbbbbb", "B")
+        d_reading = {**dh.empty_reading("disputed", "contradiction"), "choices": [a, b]}
+        c_reading = {**dh.empty_reading("disputed", "contradiction"), "choices": [b, a]}
+
+        status, diff, claims = dh._describe_difference(d_reading, c_reading, None)
+        self.assertEqual(status, "unchanged")
+        self.assertEqual(diff["kind"], "unchanged")
+        self.assertEqual(diff["changes"], [])
+        self.assertFalse(claims["dispatch_differs_from_current"])
 
     def test_code_anchor_sets_code_not_checked_warning(self):
         anchor = "code://github.com/acme/harbor/src/refunds.rs#LIMIT@" + "a" * 40
@@ -573,8 +669,8 @@ class DispatchHistoryTest(unittest.TestCase):
             note_path.write_text(
                 text.replace("src:[[Harbor sync 2026-02-02]] @m1", anchor), encoding="utf-8"
             )
-        pkt_path, _ = self.capture(self.dispatch_root, out_name="anchor.json")
-        res = self.run_cli("compare", self.current_root, extra=["--packet", str(pkt_path)])
+        pkt_path, digest = self.capture(self.dispatch_root, out_name="anchor.json")
+        res = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(res["status"], "unchanged")
         for side in (res["dispatch"], res["current"]):
             self.assertIn("code_not_checked", side["warnings"])

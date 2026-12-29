@@ -96,12 +96,18 @@ class PacketReplay:
 
     def __init__(self, responses):
         self._responses = {call_key(row["tool"], row["args"]): row for row in responses}
+        self._used = set()
 
     def call(self, tool, args):
-        row = self._responses.get(call_key(tool, args))
+        key = call_key(tool, args)
+        row = self._responses.get(key)
         if row is None:
             raise PacketError("incomplete_packet", f"missing recorded response for {tool}")
+        self._used.add(key)
         return row["ok"], copy.deepcopy(row["body"])
+
+    def unused_keys(self):
+        return sorted(set(self._responses) - self._used)
 
 
 def build_packet(scope, caller, responses):
@@ -123,10 +129,39 @@ def build_packet(scope, caller, responses):
     return {**body, "digest": compute_digest(body)}
 
 
-def write_packet_file(path: Path, packet):
-    """Create a new owner-only packet file without following symlinks or overwriting."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+def serialize_packet(packet):
+    """Serialize packet JSON bytes and enforce the same size limit that replay enforces."""
     payload = (json.dumps(packet, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(payload) > MAX_PACKET_BYTES:
+        raise PacketError("packet_too_large", "captured packet exceeds 2 MiB limit")
+    return payload
+
+
+def validate_out_path(path: Path, root: Path):
+    """Refuse output paths inside root, including paths reached via directory symlinks."""
+    resolved_root = root.resolve()
+    parent = path.parent
+    try:
+        resolved_parent = parent.resolve(strict=True)
+    except OSError as error:
+        raise ValueError(f"output parent directory does not exist: {parent}") from error
+    if not resolved_parent.is_dir():
+        raise ValueError(f"output parent is not a directory: {parent}")
+    if resolved_parent == resolved_root or resolved_parent.is_relative_to(resolved_root):
+        raise ValueError("output path must be outside --root")
+    if path.name in ("", ".", ".."):
+        raise ValueError("output path must name a file")
+    candidate = resolved_parent / path.name
+    if candidate == resolved_root or candidate.is_relative_to(resolved_root):
+        raise ValueError("output path must be outside --root")
+
+
+def write_packet_file(path: Path, packet, *, root: Path | None = None):
+    """Create a new owner-only packet file without following symlinks or overwriting."""
+    if root is not None:
+        validate_out_path(path, root)
+    payload = serialize_packet(packet)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     fd = os.open(path, flags, 0o600)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -140,7 +175,7 @@ def write_packet_file(path: Path, packet):
 
 
 def read_packet_file(path: Path):
-    """Read a bounded regular packet file without following symlinks."""
+    """Read a bounded regular packet file without following a final-component symlink."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         fd = os.open(path, flags)
@@ -148,12 +183,19 @@ def read_packet_file(path: Path):
         raise PacketError("missing_packet", "packet file not found") from error
     except OSError as error:
         raise PacketError("invalid_packet", "packet file could not be opened safely") from error
-    with os.fdopen(fd, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PacketError("invalid_packet", "packet path is not a regular file")
-        raw = handle.read(MAX_PACKET_BYTES + 1)
-        if len(raw) > MAX_PACKET_BYTES:
-            raise PacketError("invalid_packet", "packet exceeds 2 MiB limit")
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            raw = handle.read(MAX_PACKET_BYTES + 1)
+    except OSError as error:
+        raise PacketError("invalid_packet", "packet file could not be read") from error
+    if len(raw) > MAX_PACKET_BYTES:
+        raise PacketError("invalid_packet", "packet exceeds 2 MiB limit")
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as error:

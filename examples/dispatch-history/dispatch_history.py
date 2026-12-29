@@ -22,6 +22,8 @@ from packet import (  # noqa: E402
     PacketReplay,
     build_packet,
     load_and_validate_packet,
+    serialize_packet,
+    validate_out_path,
     write_packet_file,
 )
 from sandbox import (  # noqa: E402
@@ -40,8 +42,8 @@ from sandbox import (  # noqa: E402
 READING_GROUPS = ("choices", "previous", "upcoming", "unconfirmed", "undated")
 LIMITS = [
     "A preserved read packet shows what Exograph served in that scoped read, not what a person noticed, remembered or read elsewhere.",
-    "Missing, mismatched or incomplete packets leave historical dispatch evidence unknown; write timestamps never substitute for a capture.",
-    "Access is enforced against the current root. Newly restricted or absent notes and lines are withheld rather than displayed from an older packet.",
+    "Missing, unbound, mismatched or incomplete packets leave historical dispatch evidence unknown; write timestamps never substitute for a capture.",
+    "Access is enforced against the current root. Newly restricted or absent notes, lines and changed or removed source files are withheld rather than displayed from an older packet.",
     "Offline comparison checks surviving notes in the selected vault without fetching repositories or verifying code anchor drift.",
 ]
 
@@ -78,20 +80,28 @@ def _enrich_and_trim(receipt, line, *, current_files=None):
         file_info = entry.get("file")
         if current_files is not None and file_info is not None:
             note_rel = file_info.get("note")
+            recorded_checksum = file_info.get("checksum")
             if note_rel not in current_files:
                 entry["file"] = None
                 entry["resolved"] = False
+                entry["current_status"] = "unavailable"
             else:
-                # Never expose a stale/old checksum from a removed or modified source file
-                # beyond what the current caller can read.
                 current_checksum = "sha256:" + hashlib.sha256(
                     current_files[note_rel].encode("utf-8")
                 ).hexdigest()
-                entry["file"] = {
-                    "vault": file_info["vault"],
-                    "note": note_rel,
-                    "checksum": current_checksum,
-                }
+                if current_checksum != recorded_checksum:
+                    # Never silently attribute a newer file's checksum to the historical reading
+                    # or retain metadata for a modified/redacted source file.
+                    entry["file"] = None
+                    entry["resolved"] = False
+                    entry["current_status"] = "changed"
+                else:
+                    entry["file"] = {
+                        "vault": file_info["vault"],
+                        "note": note_rel,
+                        "checksum": recorded_checksum,
+                    }
+                    entry["current_status"] = "unchanged"
         sources.append(entry)
     receipt["sources"] = sources
     return receipt
@@ -214,7 +224,10 @@ def capture_packet(binary, root: Path, actor, chain, vault, note, effective, que
                 raise Incomplete
         _verify_root_unchanged(root, vault, original_config, files)
     scope = {"vault": vault, "note": note, "effective": effective, "query": query}
-    return build_packet(scope, caller, recorder.rows())
+    packet = build_packet(scope, caller, recorder.rows())
+    # Enforce the same 2 MiB serialized limit that compare enforces before succeeding.
+    serialize_packet(packet)
+    return packet
 
 
 def _all_dispatch_lines_currently_readable(dispatch_answer, current_reader, current_files, vault):
@@ -321,8 +334,8 @@ def _describe_difference(dispatch_reading, current_reading, current_answer):
 
     d_choices = dispatch_reading["choices"]
     c_choices = current_reading["choices"]
-    d_ids = [item["id"] for item in d_choices]
-    c_ids = [item["id"] for item in c_choices]
+    d_by_id = {item["id"]: item for item in d_choices}
+    c_by_id = {item["id"]: item for item in c_choices}
 
     base_claims = {
         "dispatch_evidence_known": True,
@@ -333,11 +346,13 @@ def _describe_difference(dispatch_reading, current_reading, current_answer):
         "can_infer_dispatch_from_timestamps": False,
     }
 
-    if d_state == c_state and d_ids == c_ids:
-        # Choice(s) for this effective day did not change. Check if a later superseder now
-        # closes an unchanged choice after this effective day (as in Harbor on Feb 10).
+    if d_state == c_state and set(d_by_id) == set(c_by_id) and len(d_choices) == len(c_choices):
+        # Choice(s) for this effective day did not change (independent of presentation order).
+        # Check if a later superseder now closes an unchanged choice after this effective day.
         later_annotations = []
-        for orig, curr in zip(d_choices, c_choices):
+        for choice_id in sorted(d_by_id):
+            orig = d_by_id[choice_id]
+            curr = c_by_id[choice_id]
             new_replacers = sorted(set(curr["replaced_by"]) - set(orig["replaced_by"]))
             if new_replacers or curr["to"] != orig["to"]:
                 replacers = []
@@ -504,6 +519,10 @@ def compare_history(
                 # the current caller's verified access boundary.
                 if packet_path is None:
                     dispatch_reading = empty_reading("unknown", "missing_packet")
+                elif expected_digest is None:
+                    # Scope alone cannot distinguish two captures of the same vault/note/day/query
+                    # taken before and after a correction; require an independently retained digest.
+                    dispatch_reading = empty_reading("unknown", "unbound_packet")
                 else:
                     try:
                         packet = load_and_validate_packet(
@@ -513,6 +532,8 @@ def compare_history(
                         dispatch_raw, dispatch_answer = _resolve_scoped(
                             replay, vault, note, effective, query
                         )
+                        if replay.unused_keys():
+                            raise PacketError("invalid_packet", "packet contains unused responses")
                         if not _all_dispatch_lines_currently_readable(
                             dispatch_answer, current_answer.reader, files, vault
                         ):
@@ -525,6 +546,7 @@ def compare_history(
                         dispatch_reading = empty_reading("unknown", error.reason)
                     except (
                         Incomplete,
+                        OSError,
                         resolver.DamagedText,
                         resolver.Moved,
                         resolver.ToolError,
@@ -622,6 +644,12 @@ def main():
     _validate_common_args(parser, args)
 
     if args.command == "capture":
+        if args.out is not None:
+            try:
+                validate_out_path(args.out, args.root)
+            except (OSError, ValueError) as error:
+                print(f"invalid --out path: {error}", file=sys.stderr)
+                sys.exit(2)
         try:
             packet = capture_packet(
                 args.binary,
@@ -633,11 +661,15 @@ def main():
                 args.effective,
                 args.query,
             )
+            payload = serialize_packet(packet)
         except Unavailable:
             print("capture failed: not_found", file=sys.stderr)
             sys.exit(1)
         except ServerUnavailable:
             print("capture failed: server_unavailable", file=sys.stderr)
+            sys.exit(1)
+        except PacketError as error:
+            print(f"capture failed: {error.reason}", file=sys.stderr)
             sys.exit(1)
         except (
             Incomplete,
@@ -654,13 +686,13 @@ def main():
             sys.exit(1)
         if args.out is not None:
             try:
-                write_packet_file(args.out, packet)
-            except OSError as error:
+                write_packet_file(args.out, packet, root=args.root)
+            except (OSError, ValueError) as error:
                 print(f"cannot write packet file: {error}", file=sys.stderr)
                 sys.exit(2)
             print(json.dumps({"written": str(args.out), "digest": packet["digest"]}, indent=2))
         else:
-            print(json.dumps(packet, indent=2, ensure_ascii=False))
+            sys.stdout.write(payload.decode("utf-8"))
         return
 
     if args.expected_digest is not None and not DIGEST_RE.fullmatch(args.expected_digest):
