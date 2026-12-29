@@ -4118,6 +4118,73 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(before(await status('unverifiable'), note())).toBe(true);
   });
 
+  it('keeps the list layout for a drawer successor in the unread part of a note', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const base = noteWithTerminalB();
+    const text = base.text.split('\n');
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (!args['lines'])
+            return {
+              ...base,
+              text: text.slice(0, 8).join('\n'),
+              lines: base.lines?.slice(0, 1) ?? [],
+              loc: { ...base.loc, lines: [1, 8] },
+              truncated: true,
+              next: [9, 400],
+            };
+          if ((args['lines'] as number[])[1] === 400) return new Promise<ReadResult>(() => {});
+          return {
+            ...base,
+            text: text[8],
+            lines: base.lines?.slice(1, 2),
+            loc: { ...base.loc, lines: [9, 9] },
+          };
+        },
+      }),
+      NOTE_HREF,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    const above = aboveNote();
+    await user.click(option(A_TEXT));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      await within(dialog).findByRole('link', { name: 'Follow applicable successor' }),
+    );
+    const incomplete = await status('unverifiable');
+    expect(dialog).toContainElement(incomplete);
+    expect(incomplete).toHaveAttribute('data-bookmark', 'incomplete');
+    expect(aboveNote()).toBe(above);
+    await user.keyboard('{Escape}');
+    expect(aboveNote()).toBe(above);
+    expect(await status('unverifiable')).toHaveAttribute('data-bookmark', 'incomplete');
+  });
+
+  it('returns focus to the note heading if a refusal removes the last row', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const base = makeTwoHopNote();
+    renderApp(
+      makeClient({
+        read: () => ({
+          ...base,
+          lines: base.lines?.slice(0, 1),
+          text: base.text.split('\n').slice(0, 8).join('\n'),
+        }),
+        links: () => new ApiError(403, 'refused', 'Forbidden'),
+      }),
+      NOTE_HREF,
+    );
+    await screen.findByRole('listbox');
+    await user.click(option(A_TEXT));
+    await status('unverifiable');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Retention policy' })).toHaveFocus();
+  });
+
   it('below 1100px, shows a refusal after the note when the drawer closes', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
@@ -4142,5 +4209,8 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(before(note(), refused)).toBe(true);
     expect(refused.parentElement).toHaveAttribute('role', 'alert');
     expect(document.body.innerHTML).not.toContain(A_TEXT);
+    await user.click(option(B_TEXT));
+    const next = await screen.findByRole('dialog');
+    expect(next).toContainElement(await status('replaced'));
   });
 });

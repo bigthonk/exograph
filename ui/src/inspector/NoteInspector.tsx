@@ -302,14 +302,14 @@ function WatchedNote({
   // Below 1100px the lineage is a modal drawer, opened with Enter, a click, or the
   // Why this line / Inspect historical citation button; j and k only move the selection.
   const wide = useWide();
-  // A click selects the line and opens the drawer at once, but the address names the line
-  // a render later: "opening" waits for it, and only an open drawer closes for want of one.
-  const [drawer, setDrawer] = useState<'closed' | 'opening' | 'open'>('closed');
+  // The address can lag a click by a render. Wait for the requested row so a
+  // refusal of the previous selection cannot cancel this opening.
+  const [drawer, setDrawer] = useState<'closed' | 'open' | number>('closed');
   const drawerHasTarget =
     current !== undefined || (focusedProvisional === undefined && lineParam !== undefined);
-  if (drawer === 'opening' && drawerHasTarget) setDrawer('open');
+  if (drawer === current?.number) setDrawer('open');
   if (drawer === 'open' && !drawerHasTarget) setDrawer('closed');
-  const drawerShown = !wide && drawer !== 'closed' && drawerHasTarget;
+  const drawerShown = !wide && drawer === 'open' && drawerHasTarget;
   // A same-note link followed inside the drawer keeps the layout behind it, even
   // after dismissal. A new address opened outside the drawer gets its own layout.
   const [drawerFromList, setDrawerFromList] = useState(false);
@@ -326,8 +326,9 @@ function WatchedNote({
   const fromList = location.state === 'inspector-list' || drawerEntries.has(location.key);
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const focusList = useCallback(() => {
-    listRef.current?.focus({ preventScroll: true });
+    (listRef.current ?? titleRef.current)?.focus({ preventScroll: true });
   }, []);
   const closeDrawer = useCallback(() => {
     setDrawer('closed');
@@ -604,7 +605,7 @@ function WatchedNote({
   }, [composeOff]);
   // Close the drawer state itself on access denial so global shortcuts (j/k/Escape) stay
   // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
-  if (drawer !== 'closed' && lineAccessDenied) setDrawer('closed');
+  if (drawer === 'open' && lineAccessDenied) setDrawer('closed');
   const effectiveDrawerShown = drawerShown && !lineAccessDenied;
   // A narrow bookmark reserves a scrollable area above the note. Keep its height
   // stable when stepping away from the bookmark, including while the next check runs.
@@ -613,7 +614,7 @@ function WatchedNote({
   const missing =
     !inspectedRow && lineParam && focusedProvisional === undefined && !noteAccessDenied;
   const reserveStatus =
-    Boolean(missing) ||
+    (Boolean(missing) && !fromList) ||
     (inspectedRow !== undefined && (hiddenByDateRow !== undefined || !fromList));
   const asideRef = useRef<HTMLElement>(null);
   const bookmarkRef = useRef<HTMLDivElement>(null);
@@ -625,12 +626,15 @@ function WatchedNote({
     if (bookmarkRef.current) bookmarkRef.current.scrollTop = 0;
   }, []);
   useLayoutEffect(showStatus, [showStatus, inspectedKey]);
-  const openDrawer = useCallback(() => {
-    drawerOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : listRef.current;
-    setDrawerFromList(!reserveStatus);
-    setDrawer('opening');
-  }, [reserveStatus]);
+  const openDrawer = useCallback(
+    (number?: number) => {
+      drawerOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : listRef.current;
+      setDrawerFromList(!reserveStatus);
+      setDrawer(number ?? 'open');
+    },
+    [reserveStatus],
+  );
   const select = useCallback(
     (number: number) => {
       const row = observations.find((o) => o.number === number);
@@ -1095,7 +1099,7 @@ function WatchedNote({
         <div
           ref={bookmarkRef}
           aria-hidden={effectiveDrawerShown || undefined}
-          className="h-[min(16rem,40dvh)] overflow-y-auto"
+          className={`h-[min(16rem,40dvh)] overflow-y-auto ${lineAccessDenied || noteRefused ? 'sticky top-1 z-10' : ''}`}
         >
           {status}
         </div>
@@ -1131,7 +1135,12 @@ function WatchedNote({
                   second, so that the header is as high with a line chosen as without. */}
               <div className="min-w-0 basis-full min-[1100px]:basis-auto">
                 {/* Of a note refused as a whole, only where it is: the address names that. */}
-                <h2 id="inspector-note-title" className="text-lg break-words text-fg">
+                <h2
+                  ref={titleRef}
+                  tabIndex={-1}
+                  id="inspector-note-title"
+                  className="text-lg break-words text-fg"
+                >
                   {noteRefused ? note.path : note.title}
                 </h2>
                 <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
@@ -1179,7 +1188,7 @@ function WatchedNote({
                 </p>
               </div>
               {wide ? null : current && !lineAccessDenied ? (
-                <Button variant="secondary" onClick={openDrawer}>
+                <Button variant="secondary" onClick={() => openDrawer()}>
                   Why this line
                 </Button>
               ) : (
@@ -1361,10 +1370,26 @@ function WatchedNote({
         ) : null}
       </div>
 
-      {/* A refusal closes the drawer. Keep its explanation above the date bar without
-          adding space before a list that had no bookmark. */}
-      {!wide && !reserveStatus && (lineAccessDenied || noteRefused) && status ? (
-        <div role="alert" className="sticky bottom-16 z-10 max-h-[40dvh] overflow-y-auto">
+      {/* An unread or refused row has no drawer opener. Keep the explanation out of
+          flow, so dismissing it at the bottom cannot change the scroll limit. */}
+      {!wide &&
+      !reserveStatus &&
+      !effectiveDrawerShown &&
+      (missing || lineAccessDenied || noteRefused) &&
+      status ? (
+        <div
+          role="alert"
+          className="fixed inset-x-4 bottom-16 z-10 mx-auto max-h-[40dvh] max-w-lg overflow-y-auto rounded-lg bg-surface p-2 shadow-lg"
+        >
+          <Button
+            variant="ghost"
+            onClick={() => {
+              clearSelection();
+              focusList();
+            }}
+          >
+            Dismiss
+          </Button>
           {status}
         </div>
       ) : null}

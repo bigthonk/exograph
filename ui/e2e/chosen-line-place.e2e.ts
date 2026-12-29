@@ -48,7 +48,7 @@ const statuses = (page: Page) => page.getByRole('region', { name: 'Line status' 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Why this line' });
 const drawer = (page: Page) => page.getByRole('dialog', { name: 'Why this line' });
 
-/** The top of `row` in the window, once it is the same in two frames running. */
+/** The top of `row` in the window once two consecutive polls agree. */
 async function topOf(row: Locator): Promise<number> {
   let last = Number.NaN;
   await expect(async () => {
@@ -450,5 +450,59 @@ test.describe('choosing a line leaves it where it is', () => {
     await expect(second).toHaveCount(0);
     await expectStatus(page, page.getByRole('main'), 'unverifiable', 'refused selection');
     expectUnmoved(await stopRefusal(), refusalTop, 'refused selection');
+    await first.click();
+    await expectStatus(page, drawer(page), 'current', 'readable line after refusal');
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/links');
+
+    await page.setViewportSize(NARROW[1]);
+    await open(page, server(), href('long.md'));
+    const bookmark = await line(page, rule(1)).getAttribute('data-line-id');
+    if (!bookmark) throw new Error('missing bookmark');
+    const deniedIds = [
+      await line(page, rule(2)).getAttribute('data-line-id'),
+      await line(page, rule(32)).getAttribute('data-line-id'),
+    ];
+    await page.route('**/api/links', async (route) => {
+      const args = route.request().postDataJSON() as Record<string, unknown>;
+      if (!deniedIds.some((id) => args['line_id'] === id)) return route.continue();
+      await route.fulfill({
+        status: 403,
+        json: { error: { code: 'refused', message: 'Forbidden' } },
+      });
+    });
+    await lines(page).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(line(page, rule(1))).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('ArrowDown');
+    await expect(line(page, rule(2))).toHaveCount(0);
+    const last = line(page, rule(41));
+    await page.getByRole('main').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expectStatus(page, page.getByRole('main'), 'unverifiable', 'refused at bottom');
+    const lastTop = await topOf(last);
+    const stopLast = await watchTop(last);
+    await page.keyboard.press('ArrowUp');
+    await expect(last).toHaveAttribute('aria-selected', 'true');
+    await expect(statuses(page)).toHaveCount(0);
+    expectUnmoved(await stopLast(), lastTop, 'leaving a refusal at the scroll limit');
+    await expectInSight(last, 'last row');
+
+    await open(page, server(), href('long.md', bookmark));
+    await expectStatus(page, page.getByRole('main'), 'current', 'long bookmark');
+    const far = line(page, rule(32));
+    await far.evaluate((el) => {
+      el.scrollIntoView({ block: 'center' });
+    });
+    await far.click();
+    await expect(far).toHaveCount(0);
+    await expect(drawer(page)).toHaveCount(0);
+    await expectStatus(
+      page,
+      page.getByRole('main'),
+      'unverifiable',
+      'refused far below a bookmark',
+    );
   });
 });
