@@ -18,7 +18,7 @@ import {
   withdrawnBy,
   type KnownLineMap,
   type LinksCache,
-  type RefusedCall,
+  type WatchedCall,
 } from './useCurrentState';
 
 const CLEAN_INCOMING: IncomingLinkSummary = {
@@ -1762,9 +1762,13 @@ describe('watchRefusals: every refused read, whoever asked', () => {
       },
     } as unknown as ApiClient;
     const watch = watchRefusals(base);
-    const heard: RefusedCall[] = [];
-    const stop = watch.listen((refused) => heard.push(refused));
-    return { api: watch.api, heard, stop };
+    const asked: WatchedCall[] = [];
+    const heard: WatchedCall[] = [];
+    const stop = watch.listen((call) => {
+      asked.push(call);
+      return () => heard.push(call);
+    });
+    return { api: watch.api, asked, heard, stop };
   }
 
   it.each([
@@ -1789,12 +1793,17 @@ describe('watchRefusals: every refused read, whoever asked', () => {
 
   it('tells of nothing for an answer, for another tool, or once nobody listens', async () => {
     const refusal = new ApiError(403, 'refused', 'Forbidden');
-    const { api, heard, stop } = watched((tool) => (tool === 'read' ? { ok: true } : refusal));
+    const { api, asked, heard, stop } = watched((tool) =>
+      tool === 'read' ? { ok: true } : refusal,
+    );
     await expect(api.call('read', { note: 'decisions/policy.md' })).resolves.toEqual({ ok: true });
     await expect(api.call('status', {})).rejects.toBe(refusal);
+    // The listener is asked as each read is made, and told only of a refusal.
+    expect(asked).toEqual([{ tool: 'read', args: { note: 'decisions/policy.md' } }]);
     expect(heard).toEqual([]);
     stop();
     await expect(api.call('links', { note: 'decisions/policy.md' })).rejects.toBe(refusal);
+    expect(asked).toHaveLength(1);
     expect(heard).toEqual([]);
   });
 });

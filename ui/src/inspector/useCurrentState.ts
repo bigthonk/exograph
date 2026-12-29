@@ -95,14 +95,18 @@ function isHiddenError(error: ApiError): boolean {
   );
 }
 
-/** A `read` or `links` the server refused (403 or 404), with what it was asked. */
-export type RefusedCall = { tool: 'read'; args: ReadArgs } | { tool: 'links'; args: LinksArgs };
+/** A `read` or `links` made through a watched client, with what it asks. */
+export type WatchedCall = { tool: 'read'; args: ReadArgs } | { tool: 'links'; args: LinksArgs };
 
 /** A client, and the way to hear of each read the server refuses it. */
 export interface RefusalWatch {
   api: ApiClient;
-  /** Calls `heard` with each refusal as it arrives, until the returned call. */
-  listen: (heard: (refused: RefusedCall) => void) => () => void;
+  /**
+   * Calls `asked` with each `read` and `links` as it is made, until the returned call.
+   * What `asked` returns is called if the server refuses that request (403 or 404), so a
+   * listener can hold on to how things stood when the request was made.
+   */
+  listen: (asked: (call: WatchedCall) => () => void) => () => void;
 }
 
 /**
@@ -113,7 +117,7 @@ export interface RefusalWatch {
  * asker then shows is ahead of what the refusal withdraws.
  */
 export function watchRefusals(base: ApiClient): RefusalWatch {
-  const listeners = new Set<(refused: RefusedCall) => void>();
+  const listeners = new Set<(call: WatchedCall) => () => void>();
   const api: ApiClient = {
     ...base,
     call<K extends ToolName>(
@@ -121,23 +125,23 @@ export function watchRefusals(base: ApiClient): RefusalWatch {
       args: ToolArgs[K],
       options?: { signal?: AbortSignal; session?: string },
     ): Promise<ToolResult[K]> {
-      const asked = base.call(tool, args, options);
-      if (tool === 'read' || tool === 'links') {
-        asked.then(undefined, (error: unknown) => {
-          if (!(error instanceof ApiError) || !isHiddenError(error)) return;
-          const refused = { tool, args } as RefusedCall;
-          for (const heard of [...listeners]) heard(refused);
-        });
-      }
-      return asked;
+      if (tool !== 'read' && tool !== 'links') return base.call(tool, args, options);
+      const call = { tool, args } as WatchedCall;
+      const refused = [...listeners].map((asked) => asked(call));
+      const answer = base.call(tool, args, options);
+      answer.then(undefined, (error: unknown) => {
+        if (!(error instanceof ApiError) || !isHiddenError(error)) return;
+        for (const tell of refused) tell();
+      });
+      return answer;
     },
   };
   return {
     api,
-    listen: (heard) => {
-      listeners.add(heard);
+    listen: (asked) => {
+      listeners.add(asked);
       return () => {
-        listeners.delete(heard);
+        listeners.delete(asked);
       };
     },
   };
@@ -1590,20 +1594,18 @@ export function useInspectorCurrentState({
   // Every refusal of a read arrives here, whoever asked: the note's own reading or its
   // refresh, the status check, the panel. What it covered is withdrawn everywhere,
   // whatever an earlier answer (a 503, or a read made before access changed) left on the
-  // page.
+  // page. One seen under an earlier revision is of a note or session no longer shown.
   useLayoutEffect(
     () =>
       refusals(({ args }) => {
-        const {
-          revision,
-          open,
-          reading,
-          knownLines: known,
-          verifiedKeys,
-        } = accessFilterRef.current;
-        const withdrawn = withdrawnBy(args, open, known, verifiedKeys ?? []);
-        if (withdrawn.note) setRefusedReading({ reading });
-        reportDenied(revision, withdrawn.keys);
+        const { revision } = accessFilterRef.current;
+        return () => {
+          const now = accessFilterRef.current;
+          if (now.revision !== revision) return;
+          const withdrawn = withdrawnBy(args, now.open, now.knownLines, now.verifiedKeys ?? []);
+          if (withdrawn.note) setRefusedReading({ reading: now.reading });
+          reportDenied(revision, withdrawn.keys);
+        };
       }),
     [refusals, reportDenied],
   );

@@ -487,6 +487,60 @@ describe('a refused read of the whole open note', () => {
   }, 20_000);
 });
 
+describe('a refusal that answers a request made before the note was read again', () => {
+  // The panel's request for D is still unanswered when the memory changes and the note is
+  // read again, without complaint. The refusal that then answers the old request is of the
+  // note as it was before: what the new reading shows stays.
+  it('control: withdraws nothing of the note as it is read now', async () => {
+    let refuse!: (error: ApiError) => void;
+    let wholeReads = 0;
+    renderApp(
+      {
+        read: (args) => {
+          if (args['note'] === NOTE && args['lines'] === undefined) wholeReads += 1;
+          return undefined;
+        },
+        links: (args) =>
+          args['line_id'] === D_ID && args['direction'] === 'out' && !refuse
+            ? new Promise((_resolve, reject) => {
+                refuse = reject;
+              })
+            : undefined,
+      },
+      href(D_ID),
+    );
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'current');
+    });
+    await waitFor(() => {
+      expect(refuse).toBeTypeOf('function');
+    });
+    const before = wholeReads;
+    publishMemoryChange('look');
+    await waitFor(
+      () => {
+        expect(wholeReads).toBeGreaterThan(before);
+      },
+      { timeout: 4000 },
+    );
+    await settle();
+
+    act(() => {
+      refuse(REFUSALS[403]());
+    });
+    await settle();
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'current',
+      );
+    });
+    expect(has(D_TEXT) && has(A_TEXT) && has(B_TEXT)).toBe(true);
+    expect(html()).not.toContain('Access to this decision is unavailable');
+  }, 20_000);
+});
+
 describe('a successor only partly known, mentioned on one page of links and named a replacement on the next', () => {
   // D is current. X, in another note, mentions D on the first page of D's incoming links
   // and replaces it, from a day far ahead, on the second. The panel shows one page of
