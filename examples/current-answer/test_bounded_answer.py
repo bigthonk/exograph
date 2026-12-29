@@ -361,24 +361,29 @@ class Budget(unittest.TestCase):
         self.assertEqual(larger, [pair])
 
     def test_a_plan_comes_with_all_that_withdrew_it_and_with_nothing_else_that_points_at_it(self):
-        """Not with an inference from before its first day, nor with a correction from that day or later."""
+        """Not with a withdrawal that was itself withdrawn, nor with an inference from before its first day,
+        nor with a correction from that day or later."""
         first = Line("fact", "apple 0", "stated", "human", "2026-01-01", None, [])
         plan = Line("supersedes", "apple 1", "stated", "human", "2026-03-01", None, [first])
-        off = Line("supersedes", "apple 2", "stated", "human", "2026-02-15", None, [plan, first])
-        again = Line("supersedes", "apple 3", "stated", "human", "2026-02-20", None, [plan, off])
-        guess = Line("supersedes", "apple 4", "inferred", "ai", "2026-02-25", None, [plan, again])
-        day = Line("supersedes", "apple 5", "stated", "human", "2026-03-01", None, [plan, guess])
-        later = Line("supersedes", "apple 6", "stated", "human", "2026-03-02", None, [plan, day])
-        names = {x.key: name for name, x in dict(first=first, plan=plan, off=off, again=again, guess=guess, day=day, later=later).items()}
-        full = ask_model([first, plan, off, again, guess, day, later])
+        never = Line("supersedes", "apple 2", "stated", "human", "2026-02-10", None, [plan])
+        no = Line("supersedes", "apple 3", "stated", "human", "2026-02-05", None, [never])
+        off = Line("supersedes", "apple 4", "stated", "human", "2026-02-15", None, [plan, first, no])
+        again = Line("supersedes", "apple 5", "stated", "human", "2026-02-20", None, [plan, off])
+        guess = Line("supersedes", "apple 6", "inferred", "ai", "2026-02-25", None, [plan, again])
+        day = Line("supersedes", "apple 7", "stated", "human", "2026-03-01", None, [plan, guess])
+        later = Line("supersedes", "apple 8", "stated", "human", "2026-03-02", None, [plan, day])
+        lines = dict(first=first, plan=plan, never=never, no=no, off=off, again=again, guess=guess, day=day, later=later)
+        names = {x.key: name for name, x in lines.items()}
+        full = ask_model(list(lines.values()))
         told = {names[x["id"]]: x for x in full["current"] + full["previous"]}
-        self.assertEqual((full["state"], [names[x["id"]] for x in full["current"]], len(told)), ("current", ["later"], 7))
-        self.assertEqual(told["plan"]["ended"], {"how": "withdrawn", "on": "2026-02-15"})
-        self.assertEqual([names[x] for x in told["plan"]["replaced_by"]], ["off", "again", "guess", "day", "later"])
+        self.assertEqual((full["state"], [names[x["id"]] for x in full["current"]], len(told)), ("current", ["later"], 9))
+        self.assertEqual((told["plan"]["ended"], told["never"]["ended"]),
+                         ({"how": "withdrawn", "on": "2026-02-15"}, {"how": "withdrawn", "on": "2026-02-05"}))
+        self.assertEqual([names[x] for x in told["plan"]["replaced_by"]], ["never", "off", "again", "guess", "day", "later"])
         short = self.check(full, least(full))
         self.assertEqual(short["previous"], [])
         self.assertEqual([[names[x] for x in group] for group in groups(full, short["omitted"]["previous"])],
-                         [["day"], ["off", "again", "plan"], ["guess"], ["first"]])
+                         [["day"], ["off", "again", "plan"], ["guess"], ["no", "never"], ["first"]])
 
     def test_what_the_smallest_budget_still_shows(self):
         for name, want in LAST.items():
