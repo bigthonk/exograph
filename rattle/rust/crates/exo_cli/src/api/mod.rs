@@ -82,7 +82,8 @@ fn status_of(code: &str) -> u16 {
         "invalid_line" => 422,
         "not_found" => 404,
         "ambiguous" | "stale_checksum" | "not_indexed" => 409,
-        "cursor_expired" => 410,
+        "cursor_expired" | "case_expired" => 410,
+        "case_unavailable" => 503,
         "refused" => 403,
         _ => 500,
     }

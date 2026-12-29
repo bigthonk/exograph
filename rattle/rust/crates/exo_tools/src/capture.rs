@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use exo_access::{OsRandom, VaultId};
+use exo_access::{Chain, OsRandom, VaultId};
 use exo_hash::{Sha256, hex_encode, is_lower_hex, note_checksum, sha256_hex};
 use exo_json::{ObjectBuilder, Value, parse_bytes, to_vec};
 use exo_write::append::Observer;
@@ -23,10 +23,10 @@ use crate::indexer::log_stderr;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const POLICY: &str = "revision-cases.json";
-const STORE: &str = ".revision-cases";
-const FORMAT: &str = "EXOCASE1";
-const GAP: &str = "gap";
-const HEAD: &str = "head.json";
+pub(crate) const STORE: &str = ".revision-cases";
+pub(crate) const FORMAT: &str = "EXOCASE1";
+pub(crate) const GAP: &str = "gap";
+pub(crate) const HEAD: &str = "head.json";
 const NEXT: &str = "next.json";
 const IO: &str = "revision case gap: private storage unavailable";
 const VAULT: &str = "revision case gap: vault scan failed";
@@ -34,11 +34,30 @@ const INVALID: &str = "revision case gap: invalid project policy";
 const MISSING: &str = "revision case gap: missing or damaged boundary";
 const EXTERNAL: &str = "revision case gap: external change or missed write";
 const LIMIT: &str = "revision case gap: capture limit exceeded";
-const MAX_BYTES: u64 = 8 << 20;
-const MAX_PINS: usize = 128;
-const MAX_RETAINED: u64 = 32 << 20;
+const INTERRUPTED: &str = "revision case gap: interrupted or abandoned write";
+const NO_TARGET: &str = "revision case gap: supersession without a line target";
+const PENDING_PUB: &str = "revision case gap: publication pending recovery";
+const LOCK_SKIPPED: &str = "revision case gap: maintenance skipped, write lock unavailable";
+pub(super) const UNRESOLVED: &str = "revision case gap: unresolved supersession";
 
-fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+pub(crate) const KNOWN_GAPS: &[&str] = &[
+    IO,
+    VAULT,
+    INVALID,
+    MISSING,
+    EXTERNAL,
+    LIMIT,
+    INTERRUPTED,
+    NO_TARGET,
+    PENDING_PUB,
+    LOCK_SKIPPED,
+    UNRESOLVED,
+];
+pub(crate) const MAX_BYTES: u64 = 8 << 20;
+pub(crate) const MAX_PINS: usize = 128;
+pub(crate) const MAX_RETAINED: u64 = 32 << 20;
+
+pub(crate) fn read_private(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_file() && m.len() > limit => Err(LIMIT),
         Ok(m) if m.is_file() => fs::read(path).map(Some).map_err(|_| IO),
@@ -47,23 +66,40 @@ fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     }
 }
 
+fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+    read_private(path, limit)
+}
+
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomically(path, bytes, "author", &mut OsRandom).map_err(|_| IO)
 }
 
-struct Policy {
-    scope: VaultId,
-    seconds: i64,
+pub(crate) struct Policy {
+    pub(crate) scope: VaultId,
+    pub(crate) seconds: i64,
+    pub(crate) readers: Vec<Chain>,
 }
 
-fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
-    let Some(bytes) = read(&root.dir().join(POLICY), 4096).map_err(|_| INVALID)? else {
+impl Policy {
+    pub(crate) fn allows_read(&self, chain: &Chain) -> bool {
+        for granted in &self.readers {
+            if granted == chain {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+pub(crate) fn read_policy(root_dir: &Path, principal: &str) -> Result<Option<Policy>> {
+    let Some(bytes) = read(&root_dir.join(POLICY), 4096).map_err(|_| INVALID)? else {
         return Ok(None);
     };
     let v = parse_bytes(&bytes).map_err(|_| INVALID)?;
-    if v.as_object().ok_or(INVALID)?.len() != 3
-        || v["project"].as_str() != Some(root.config.principal.as_str())
-    {
+    let obj = v.as_object().ok_or(INVALID)?;
+    let has_readers = obj.get("readers").is_some();
+    let expected_len = if has_readers { 4 } else { 3 };
+    if obj.len() != expected_len || v["project"].as_str() != Some(principal) {
         return Err(INVALID);
     }
     let scope = VaultId::parse(v["scope"].as_str().ok_or(INVALID)?).map_err(|_| INVALID)?;
@@ -71,7 +107,27 @@ fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
     if !(1..=31_536_000).contains(&seconds) {
         return Err(INVALID);
     }
-    Ok(Some(Policy { scope, seconds }))
+    let mut readers = Vec::new();
+    if let Some(raw) = obj.get("readers") {
+        let list = raw.as_array().ok_or(INVALID)?;
+        for entry in list {
+            let text = entry.as_str().ok_or(INVALID)?;
+            let chain = Chain::parse(text).map_err(|_| INVALID)?;
+            if chain.to_string() != text || readers.contains(&chain) {
+                return Err(INVALID);
+            }
+            readers.push(chain);
+        }
+    }
+    Ok(Some(Policy {
+        scope,
+        seconds,
+        readers,
+    }))
+}
+
+fn policy(root: &Root<'_>) -> Result<Option<Policy>> {
+    read_policy(root.dir(), root.config.principal.as_str())
 }
 
 fn private_dir(root: &Root<'_>, create: bool) -> Result<Option<PathBuf>> {
@@ -163,7 +219,7 @@ fn publish(dir: &Path) -> Result<()> {
     sync_dir(dir).map_err(|_| IO)
 }
 
-fn pin_name(name: &str) -> bool {
+pub(crate) fn pin_name(name: &str) -> bool {
     name.len() == 64 && is_lower_hex(name)
 }
 
@@ -239,8 +295,20 @@ fn load(root: &Root<'_>, path: &Path) -> Result<Option<Value>> {
 // Still enforce stored expiry, including on an unpublished batch. Leave
 // identity and the pending write intact for a later successful recovery.
 fn expire(dir: &Path, now: i64, seconds: Option<i64>) -> Result<()> {
+    expire_saving(dir, now, seconds, &mut save)
+}
+
+/// [`expire`], writing each manifest with `save`. The pending manifest comes first, as
+/// in [`clamp_expiries_saving`] and for its reason: recovery may publish it over the
+/// committed one, so it is never the one left with the longer lifetime.
+fn expire_saving(
+    dir: &Path,
+    now: i64,
+    seconds: Option<i64>,
+    save: &mut dyn FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<()> {
     let mut keep = BTreeSet::new();
-    for file in [HEAD, NEXT] {
+    for file in [NEXT, HEAD] {
         let path = dir.join(file);
         let Some(bytes) = read(&path, 65536)? else {
             continue;
@@ -282,9 +350,12 @@ fn expire(dir: &Path, now: i64, seconds: Option<i64>) -> Result<()> {
     sweep(dir, &keep)
 }
 
-fn lifetime(pin: &Value, seconds: Option<i64>) -> Result<(i64, i64, u64)> {
+pub(crate) fn lifetime(pin: &Value, seconds: Option<i64>) -> Result<(i64, i64, u64)> {
     let at = pin["at"].as_i64().ok_or(MISSING)?;
     let mut expires = pin["expires"].as_i64().ok_or(MISSING)?;
+    if expires <= at {
+        return Err(MISSING);
+    }
     if let Some(seconds) = seconds {
         expires = expires.min(at.saturating_add(seconds));
     }
@@ -313,7 +384,7 @@ fn recover(
         {
             publish(dir)?;
         } else {
-            gap(root, "revision case gap: interrupted or abandoned write");
+            gap(root, INTERRUPTED);
         }
     }
     let mut pins = Vec::new();
@@ -423,10 +494,7 @@ fn prepare(
         .iter()
         .any(|o| exo_vault::parse::canonical_category(&o.category) == "supersedes");
     if request.relations.iter().any(|r| r.type_ == "supersedes") {
-        gap(
-            root,
-            "revision case gap: supersession without a line target",
-        );
+        gap(root, NO_TARGET);
     }
     if correction {
         let mut left = MAX_RETAINED;
@@ -490,9 +558,77 @@ impl Observer for Capture {
 
     fn committed(&mut self, root: &Root<'_>) {
         if self.staged && publish(&root.dir().join(STORE)).is_err() {
-            gap(root, "revision case gap: publication pending recovery");
+            gap(root, PENDING_PUB);
         }
     }
+}
+
+/// Acquires the root write lock, re-reads `revision-cases.json` under the lock, and
+/// durably clamps any pin's stored `expires` in `next.json` and `head.json` down to
+/// `at + current_policy.seconds` so effective expiration is irreversible without a
+/// stale pre-lock retention policy ever shortening a newly committed pin.
+pub(crate) fn clamp_expiries_with_wait(
+    root_dir: &Path,
+    config: &exo_config::Config,
+    wait: Duration,
+) -> Result<()> {
+    clamp_expiries_saving(root_dir, config, wait, &mut save)
+}
+
+/// [`clamp_expiries_with_wait`], writing each manifest with `save`.
+///
+/// The pending manifest is reconciled before the committed one. A reader acknowledges
+/// an expiry from `head.json` alone, and recovery of a logged write publishes
+/// `next.json` over it. Were `head.json` shortened first and the write of `next.json`
+/// then to fail, the next reader would find nothing left to clamp and say `expired`,
+/// and a later recovery would bring the pin back with its old lifetime. In this order a
+/// failure leaves `head.json` as it was, and the next call clamps both again.
+pub(crate) fn clamp_expiries_saving(
+    root_dir: &Path,
+    config: &exo_config::Config,
+    wait: Duration,
+    save: &mut dyn FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let state = RootState::new();
+    let wcfg = config.write_config();
+    let root = Root::open(root_dir, &wcfg, &state).map_err(|_| IO)?;
+    let _lock = WriteLock::acquire_within(&root, wait).map_err(|_| IO)?;
+    let Some(current) = read_policy(root_dir, config.principal.as_str())? else {
+        return Ok(());
+    };
+    let dir = root_dir.join(STORE);
+    for file in [NEXT, HEAD] {
+        let path = dir.join(file);
+        let Some(bytes) = read(&path, 65536)? else {
+            continue;
+        };
+        let Ok(mut v) = parse_bytes(&bytes) else {
+            continue;
+        };
+        let Some(pins) = v.get_mut("pins").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let mut changed = false;
+        let mut updated = Vec::with_capacity(pins.len());
+        for pin in pins.iter() {
+            let (Some(id), Ok((at, stored_expires, size))) =
+                (pin["id"].as_str(), lifetime(pin, None))
+            else {
+                updated.push(pin.clone());
+                continue;
+            };
+            let clamped = stored_expires.min(at.saturating_add(current.seconds));
+            if clamped < stored_expires {
+                changed = true;
+            }
+            updated.push(pin_ref(id, at, clamped, size));
+        }
+        if changed {
+            *pins = updated;
+            save(&path, &to_vec(&v))?;
+        }
+    }
+    Ok(())
 }
 
 // Maintenance cannot race a writer or block the indexer waiting on one.
@@ -520,7 +656,7 @@ pub(super) fn maintain(dir: &Path, config: &exo_config::Config, foreground: bool
     let root = Root::open(dir, &config, &state).map_err(|_| IO)?;
     let Ok(_lock) = WriteLock::acquire_within(&root, Duration::ZERO) else {
         if foreground {
-            return Err("revision case gap: maintenance skipped, write lock unavailable");
+            return Err(LOCK_SKIPPED);
         }
         return Ok(());
     };
@@ -548,4 +684,67 @@ pub(super) fn maintain(dir: &Path, config: &exo_config::Config, foreground: bool
         marked?;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest_of(expires: &[i64]) -> Vec<u8> {
+        let mut pins = Vec::new();
+        for (n, expires) in expires.iter().enumerate() {
+            pins.push(pin_ref(
+                &sha256_hex(format!("pin {n}").as_bytes()),
+                1_000_000,
+                *expires,
+                7,
+            ));
+        }
+        to_vec(&ObjectBuilder::new().field("pins", pins).build())
+    }
+
+    fn expiries(path: &Path) -> Vec<i64> {
+        let manifest = parse_bytes(&fs::read(path).unwrap()).unwrap();
+        manifest["pins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pin| pin["expires"].as_i64().unwrap())
+            .collect()
+    }
+
+    /// `expire` shortens what both manifests store. When the pending one cannot be
+    /// written, the committed one keeps its lifetimes: a reader would take a shortened
+    /// `head.json` as final, and recovery could still publish the longer `next.json`.
+    #[test]
+    fn expire_leaves_the_committed_manifest_alone_when_the_pending_one_cannot_be_written() {
+        let dir = crate::testkit::temp_dir("capture-expire-order");
+        let long = manifest_of(&[1_003_600, 1_003_600]);
+        for file in [HEAD, NEXT] {
+            fs::write(dir.join(file), &long).unwrap();
+        }
+        let mut tried = Vec::new();
+        let refused = expire_saving(&dir, 1_000_030, Some(60), &mut |path, bytes| {
+            tried.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            if path.ends_with(NEXT) {
+                return Err(IO);
+            }
+            fs::write(path, bytes).map_err(|_| IO)
+        });
+        assert_eq!(refused, Err(IO));
+        assert_eq!(tried, vec![NEXT.to_string()]);
+        assert_eq!(expiries(&dir.join(HEAD)), vec![1_003_600, 1_003_600]);
+        assert_eq!(expiries(&dir.join(NEXT)), vec![1_003_600, 1_003_600]);
+
+        // With both writable, both are shortened, the pending one first.
+        let mut written = Vec::new();
+        expire_saving(&dir, 1_000_030, Some(60), &mut |path, bytes| {
+            written.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            fs::write(path, bytes).map_err(|_| IO)
+        })
+        .unwrap();
+        assert_eq!(written, vec![NEXT.to_string(), HEAD.to_string()]);
+        assert_eq!(expiries(&dir.join(HEAD)), vec![1_000_060, 1_000_060]);
+        assert_eq!(expiries(&dir.join(NEXT)), vec![1_000_060, 1_000_060]);
+    }
 }
