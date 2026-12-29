@@ -63,14 +63,16 @@ a test prints for a child of its own counts for nothing. A unittest run that
 a test starts on its own thread is not counted either. Runs on two threads
 are each counted. What a forked copy of the file's process runs is not.
 
-A file that fails is run once more after all the others, with nothing
-beside it. Some tests depend on timing and fail when the processors are
-busy: with four files at a time on four processors, `eval/hosted_restart`
-failed in one of four runs here and passed in the others and alone. A file
-that passes its second run counts as passed and is named at the end. This
-can hide a fault that shows only now and then, so read those lines. It hid
-one in `examples/dev-memory` until the first CI run, where the file failed
-alone too: a test committed to a repository that the later tests index.
+A file that fails is run once more after all the others, with nothing beside
+it. Some tests depend on timing and fail when the processors are busy: with
+four files at a time on four processors, `eval/hosted_restart` failed in one
+of four runs here and passed in the others and alone. With eight at a time
+on a machine that was busy with other work, it failed its first run in three
+of seven runs and passed alone each time. A file that passes its second run
+counts as passed and is named at the end. This can hide a fault that shows
+only now and then, so read those lines. It hid one in `examples/dev-memory`
+until the first CI run, where the file failed alone too: a test committed to
+a repository that the later tests index.
 
 ## The result
 
