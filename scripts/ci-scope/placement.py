@@ -1,6 +1,6 @@
 """Choose which heavy jobs of one CI run go to the self-hosted runners.
 
-Runs in the scope job. Each runs-on checks trust again, so this only balances
+Runs in the placement job. Each runs-on checks trust again, so this only balances
 load. Any doubt or error leaves every job on GitHub's hosted runners.
 """
 

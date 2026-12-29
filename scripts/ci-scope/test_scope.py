@@ -160,7 +160,7 @@ class Required(unittest.TestCase):
             "rewrite": "== 'full'",
             "props": "== 'full'",
         }.items():
-            self.assertIn("    needs: scope\n", self.jobs[name])
+            self.assertIn("    needs: [scope, place]\n", self.jobs[name])
             self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
 
     def test_workflow_cancels_superseded_pull_request_and_main_runs(self):
@@ -236,13 +236,13 @@ class Placement(unittest.TestCase):
         for name, key in placement.NAMES.items():
             if not key.startswith("web"):
                 self.assertIn(f"  {key}:\n    name: {name}\n", ci)
-                self.assertIn(f"contains(needs.scope.outputs.self_hosted, ',{key},')", ci)
+                self.assertIn(f"contains(needs.place.outputs.self_hosted, ',{key},')", ci)
         # GitHub names a called job "<caller job id> / <called job name>" when the
         # caller has no name of its own. strategy.job-index counts the parts from 0.
         ci_scope = f"  scope:\n    name: {placement.SCOPE}\n"
         self.assertIn(ci_scope, ci)
         self.assertIn("shellcheck scripts/ci-scope/runner-gate.sh\n", ci)
-        self.assertIn("  web:\n    needs: scope\n    if: needs.scope.outputs.route != 'editorial'\n"
+        self.assertIn("  web:\n    needs: [scope, place]\n    if: needs.scope.outputs.route != 'editorial'\n"
                       "    uses: ./.github/workflows/web.yml\n", ci)
         self.assertIn("    name: web (${{ matrix.part }})\n", web)
         self.assertIn("contains(inputs.self_hosted, format(',web{0},', strategy.job-index))", web)
@@ -274,7 +274,7 @@ class Placement(unittest.TestCase):
             text = (self.root / ".github/workflows" / path).read_text()
             for job in re.split(r"^  [\w-]+:\n", text.split("\njobs:\n", 1)[1], flags=re.M):
                 if '"rattle-builder"' in job:
-                    self.assertRegex(job, r"\n    timeout-minutes: (30\n|\$\{\{ contains\(needs\.scope"
+                    self.assertRegex(job, r"\n    timeout-minutes: (30\n|\$\{\{ contains\(needs\.place"
                                           r"\.outputs\.self_hosted, ',\w+,'\) && \d+ \|\| 360 \}\}\n)")
 
     def test_output_marks_each_job_once(self):

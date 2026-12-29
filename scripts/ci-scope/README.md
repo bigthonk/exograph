@@ -176,7 +176,7 @@ journeys. Actual savings need comparable post-change runs.
 
 When the repository owner has self-hosted runners available, the repository
 variable `SELF_HOSTED_CI_RUNNERS` holds how many there are, from 1 to 99. Any
-other value, or none, keeps every job on GitHub's hosted runners. The scope job
+other value, or none, keeps every job on GitHub's hosted runners. The placement job
 then reads the unfinished jobs of up to 16 other CI runs with
 [placement.py](placement.py) and sends each Cargo and Web job to whichever pool
 should finish it sooner. If reading the queue fails, that run stays on hosted
@@ -184,7 +184,7 @@ runners. Which checks run does not change. Pull request runs use the workflow
 of their merge commit, so once this change is on `main` it also covers new runs
 of older pull requests.
 
-The scope job has read access to Actions for this. In a public repository those
+The placement job has read access to Actions for this. In a public repository those
 runs, jobs and logs are public anyway, and the access allows no writes.
 
 ### Who can use them

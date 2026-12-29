@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 # Where jobs run. The heavy jobs (the Cargo suites and Web) can move to the self-hosted
-# runners labelled rattle-builder. The scope job chooses which ones by the queue it sees
+# runners labelled rattle-builder. The placement job chooses which ones by the queue it sees
 # (scripts/ci-scope/placement.py), and chooses none unless the repository variable
 # SELF_HOSTED_CI_RUNNERS is a number from 1 to 99, the runners in use. Each runs-on
 # also requires that variable to be on and the run to be a push to main or a pull
@@ -427,7 +427,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [scope, rust, rewrite, props, deny, scripts, comparison, demo, content, checks, web]
+    needs: [scope, place, rust, rewrite, props, deny, scripts, comparison, demo, content, checks, web]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
