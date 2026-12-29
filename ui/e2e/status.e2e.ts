@@ -4,7 +4,15 @@
 import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { removeRoot, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
+import {
+  call,
+  removeRoot,
+  run,
+  startUi,
+  sync,
+  tempRoot,
+  type UiServer,
+} from './support/exograph.ts';
 import { expect, expectAccessible, open, test } from './support/test.ts';
 import { CONFIG } from './support/vaults.ts';
 
@@ -133,6 +141,114 @@ test('a config the server cannot read is named as the cause, and the pages retur
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(page.getByRole('heading', { name: 'Status', level: 1 })).toBeVisible();
     await expect(page.getByText(/No repository is configured/)).toBeVisible();
+  } finally {
+    await server?.stop();
+    removeRoot(root);
+  }
+});
+
+// Issue 1489. What `exograph init` makes for one person has no note, no repository and no
+// team vault, and none of that is a fault: the page a person opens to see whether the setup
+// worked must not open on red and amber.
+test('Status of a memory that init has just made shows no fault: no notes yet, and what is optional not set up', async ({
+  page,
+}) => {
+  const root = tempRoot('new-memory');
+  const assistant = ['--as', 'agent:claude-code', '--for', 'person:dana'];
+  let server: UiServer | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'dana', '--no-clients']);
+    server = await startUi(root, 'person:dana');
+    const ui = server;
+    const counts = async () => (await ui.api('status', {})).body;
+    // What the verdicts below rest on.
+    await expect.poll(counts, { timeout: 60_000 }).toMatchObject({
+      server: { write_vaults: ['person/dana', 'org'] },
+      totals: { repos: 0 },
+      repos: [],
+      vault: { notes: 0, drifted: 0, skipped: { oversize: 0, unreadable: 0 } },
+    });
+
+    await open(page, server, '/status');
+    const card = page.locator('section').filter({
+      has: page.getByRole('heading', { level: 2, name: 'Readiness for this connection' }),
+    });
+    const task = (name: string) => card.getByRole('article', { name });
+    const verdict = (name: string) => task(name).locator('h3 + span');
+    const notes = 'Reading notes';
+    const pins = 'Checking code pins';
+    const shared = 'Saving a shared decision';
+    const fault = /Blocked|caveats|Unconfirmed/;
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 1280, height: 720 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(verdict(notes)).toHaveText('No notes yet');
+      await expect(verdict(pins)).toHaveText('Not set up');
+      await expect(verdict(shared)).toHaveText('Not set up');
+      await expect(card).not.toContainText(fault);
+      // Neither red nor amber anywhere in the panel.
+      await expect(card.locator('.text-danger, .text-warning')).toHaveCount(0);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await expectAccessible(page, `Status of a new memory, ${String(size.width)} px wide`);
+    }
+    await expect(task(pins)).toContainText('A repository is optional');
+    await expect(task(shared)).toContainText('A team vault is optional');
+
+    // The first prompt is where the panel says.
+    await task(notes).getByRole('link', { name: 'Atlas' }).click();
+    await expect(page).toHaveURL(/\/atlas$/);
+    await page.getByRole('button', { name: 'Open Atlas' }).click();
+    await expect(page.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+
+    // An assistant saves a note: the notes are ready, and the rest is still only not set up.
+    call(root, assistant, 'note_append', {
+      vault: 'person/dana',
+      note: 'kestrel.md',
+      title: 'Kestrel',
+      observations: [
+        {
+          category: 'fact',
+          text: 'Kestrel launches on Thursday',
+          provenance: 'stated',
+          unsourced: 'said so',
+        },
+      ],
+    });
+    await expect.poll(counts, { timeout: 60_000 }).toMatchObject({ vault: { notes: 1 } });
+    await open(page, server, '/status');
+    await expect(verdict(notes)).toHaveText('Ready on this connection');
+    await expect(verdict(pins)).toHaveText('Not set up');
+    await expect(verdict(shared)).toHaveText('Not set up');
+    await expect(card).not.toContainText(fault);
+
+    // Red is for what should work and does not: a note now pins code, and no repository is there
+    // to check the pin against.
+    call(root, assistant, 'note_append', {
+      vault: 'person/dana',
+      note: 'retries.md',
+      title: 'Retries',
+      observations: [
+        {
+          category: 'fact',
+          text: 'The retry loop is in code://example.test/acme/api/src/lib.rs#retry@bf11ab6321f2831be5390fdd71ab0bb2edbd9ed5',
+          provenance: 'inferred',
+        },
+      ],
+    });
+    await expect
+      .poll(counts, { timeout: 60_000 })
+      .toMatchObject({ totals: { repos: 0 }, vault: { notes: 2, drifted: 1 } });
+    await page.getByRole('main').getByRole('button', { name: 'Refresh' }).click();
+    await expect(verdict(pins)).toHaveText('Blocked on this connection');
+    await expect(verdict(pins)).toHaveClass(/text-danger/);
+    await expect(task(pins)).toContainText('1 code anchor has drifted');
+    await expect(verdict(notes)).toHaveText('Ready on this connection');
+    await expect(verdict(shared)).toHaveText('Not set up');
   } finally {
     await server?.stop();
     removeRoot(root);

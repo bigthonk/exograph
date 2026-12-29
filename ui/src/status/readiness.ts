@@ -6,7 +6,12 @@ import type { RepoStatus, Session, StatusResult } from '../api/generated';
 
 export type ReadinessTaskId = 'read-notes' | 'check-code-pins' | 'save-shared-decision';
 
-export type ReadinessState = 'ready' | 'caveats' | 'blocked' | 'unconfirmed';
+/**
+ * `not-set-up` and `no-notes` are neither a fault nor a doubt: an optional part is absent,
+ * or the memory is new. A fault in the same task takes the state instead.
+ */
+export type ReadinessState =
+  'ready' | 'caveats' | 'blocked' | 'unconfirmed' | 'not-set-up' | 'no-notes';
 
 export type WarningCategory =
   | 'identity-conflict'
@@ -15,6 +20,8 @@ export type WarningCategory =
   | 'write-reach'
   | 'access-reach'
   | 'not-configured'
+  | 'optional'
+  | 'new-memory'
   | 'integrity';
 
 export type StatusSectionId =
@@ -29,11 +36,16 @@ export type StatusSectionId =
 
 export type NextCheckLink =
   | { kind: 'section'; target: StatusSectionId; label: string }
-  | { kind: 'route'; to: '/setup' | '/review'; label: string };
+  | { kind: 'route'; to: '/setup' | '/review' | '/atlas'; label: string };
 
 export interface ReadinessWarning {
   id: string;
   category: WarningCategory;
+  /**
+   * Nothing is wrong: an optional part is not set up, or the memory is new. The task is
+   * `caveats` or `blocked` only for an entry without this.
+   */
+  neutral?: true;
   /** Underlying status or session field name(s) that triggered this warning. */
   field: string;
   /** Plain explanation of what this connection observed (or could not observe). */
@@ -143,6 +155,11 @@ export function missingSkipCounts(repos: readonly RepoStatus[]): Set<string> {
   const missing = new Set(repos.filter((row) => row.indexed).map((row) => row.repo));
   for (const row of repos) if (row.skipped) missing.delete(row.repo);
   return missing;
+}
+
+/** An entry that says something is wrong or unknown, and not only that a part is absent. */
+function isFault(warning: ReadinessWarning): boolean {
+  return !warning.neutral;
 }
 
 function uniqueRepos(repos: readonly RepoStatus[]): string[] {
@@ -425,6 +442,7 @@ function evaluateReadNotes(
   const warnings: ReadinessWarning[] = [];
   const readVaults = status.server.vaults;
   const missingReadTools = ['read', 'search'].filter((tool) => !session.tools.includes(tool));
+  const canSave = session.tools.includes('note_append') && status.server.write_vaults.length > 0;
   const canPhraseCheck = session.vaults.read.some((vault) => readVaults.includes(vault));
 
   if (!sameSet(session.vaults.read, readVaults)) {
@@ -526,7 +544,24 @@ function evaluateReadNotes(
       });
     }
 
-    if (status.vault.notes === 0) {
+    // No note, no source and nothing left out: what the Atlas takes for a memory without a
+    // first note (`countsOf`). With an entry left out, the count of 0 may hide a note.
+    if (status.vault.notes === 0 && unreadable + oversize === 0) {
+      warnings.push({
+        id: 'read-notes-none-yet',
+        category: 'new-memory',
+        neutral: true,
+        field: 'vault.notes',
+        detail:
+          'No note is saved yet in the vaults this connection reads, and the index left nothing out. A new memory looks like this. A note in a vault outside this connection’s reach is not counted here.',
+        nextCheck: canSave
+          ? 'Ask an assistant to save a first note: the Atlas has a prompt to copy. If one was saved just now, choose Refresh.'
+          : 'A note shows here once it is saved in a vault this connection reads. If one was saved just now, choose Refresh.',
+        links: canSave
+          ? [{ kind: 'route', to: '/atlas', label: 'Atlas' }]
+          : [{ kind: 'section', target: 'status-read-vaults', label: 'Vaults you read' }],
+      });
+    } else if (status.vault.notes === 0) {
       const links: NextCheckLink[] = [
         { kind: 'section', target: 'status-read-vaults', label: 'Vaults you read' },
         { kind: 'section', target: 'status-notes', label: 'Notes' },
@@ -546,16 +581,24 @@ function evaluateReadNotes(
     }
   }
 
-  const state: ReadinessState = blockReason ? 'blocked' : warnings.length ? 'caveats' : 'ready';
+  const state: ReadinessState = blockReason
+    ? 'blocked'
+    : warnings.some(isFault)
+      ? 'caveats'
+      : warnings.length
+        ? 'no-notes'
+        : 'ready';
 
   const summary =
     state === 'ready'
       ? 'Readable vaults are indexed with no skipped records, defects, or rejected authors observed on this connection.'
-      : blockReason === 'tools'
-        ? `Blocked: this connection does not expose ${missingReadTools.join(' and ')} needed to look up and read notes.`
-        : blockReason === 'no-vaults'
-          ? 'Blocked: this connection cannot read notes from any vault.'
-          : 'Notes are readable on this connection, with caveats that can omit or weaken search results.';
+      : state === 'no-notes'
+        ? 'No notes yet in the vaults this connection reads. The index left nothing out.'
+        : blockReason === 'tools'
+          ? `Blocked: this connection does not expose ${missingReadTools.join(' and ')} needed to look up and read notes.`
+          : blockReason === 'no-vaults'
+            ? 'Blocked: this connection cannot read notes from any vault.'
+            : 'Notes are readable on this connection, with caveats that can omit or weaken search results.';
 
   const scopeFact =
     readVaults.length === 0
@@ -589,6 +632,7 @@ function evaluateCodePins(
   const skippedCodeRepos = uniqueRepos(repos.filter(hasSkippedCode));
   const missingSkips = missingSkipCounts(repos);
   const missingRows = uniqueRepos(repos).length < totals.repos;
+  const noRepository = totals.repos === 0 && repos.length === 0;
   const allRefsUnindexed = !missingRows && repos.length > 0 && repos.every(isUnindexedRef);
   const explainedBehindRepos = new Set([...failingRepos, ...uniqueRepos(unindexedRefs)]).size;
 
@@ -602,6 +646,22 @@ function evaluateCodePins(
       detail: `This connection does not expose ${missingCodeTools.join(' and ')} needed to check code pins.`,
       nextCheck: 'Check server capabilities and caller permissions.',
       links: [{ kind: 'section', target: 'status-server', label: 'Server' }],
+    });
+  } else if (noRepository && status.vault.drifted === 0) {
+    // An anchor into a repository that is not configured counts as drifted (`unresolved`),
+    // so none of the notes in reach has a code pin: there is nothing here to check.
+    warnings.push({
+      id: 'code-pins-not-set-up',
+      category: 'optional',
+      neutral: true,
+      field: 'totals.repos',
+      detail:
+        'No repository is added to this memory, and no note this connection reads has a code pin (code:// anchor). A repository is optional: notes are saved and read without one.',
+      nextCheck:
+        session.mode === 'hosted'
+          ? 'To use code pins, ask whoever runs this server to add a repository.'
+          : 'To use code pins, add a repository with the command under Repositories.',
+      links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
     });
   } else if (totals.repos === 0) {
     blockReason = 'no-repos';
@@ -769,22 +829,26 @@ function evaluateCodePins(
     ? 'blocked'
     : missingRows
       ? 'unconfirmed'
-      : warnings.length
+      : warnings.some(isFault)
         ? 'caveats'
-        : 'ready';
+        : warnings.length
+          ? 'not-set-up'
+          : 'ready';
 
   const summary =
     state === 'ready'
       ? 'Configured repositories are up to date with no drifted code anchors observed in readable vaults.'
-      : blockReason === 'tools'
-        ? `Blocked: this connection does not expose ${missingCodeTools.join(' and ')} needed to check code pins.`
-        : blockReason === 'no-repos'
-          ? 'Blocked: 0 repositories are configured on this server to check code pins against.'
-          : blockReason === 'unindexed'
-            ? 'Blocked: configured repositories have no indexed commits yet to check code pins against.'
-            : missingRows
-              ? 'Some repositories lack the ref details needed to check code pins.'
-              : 'Check freshness, drift and coverage before relying on individual code pins.';
+      : state === 'not-set-up'
+        ? 'No repository is added, which is optional. The notes this connection reads have no code pin to check.'
+        : blockReason === 'tools'
+          ? `Blocked: this connection does not expose ${missingCodeTools.join(' and ')} needed to check code pins.`
+          : blockReason === 'no-repos'
+            ? 'Blocked: 0 repositories are configured on this server to check code pins against.'
+            : blockReason === 'unindexed'
+              ? 'Blocked: configured repositories have no indexed commits yet to check code pins against.'
+              : missingRows
+                ? 'Some repositories lack the ref details needed to check code pins.'
+                : 'Check freshness, drift and coverage before relying on individual code pins.';
 
   const scopeFact =
     totals.repos === 0
@@ -820,6 +884,13 @@ function evaluateSaveSharedDecision(
   const blindWriteTeamVaults = writableTeamVaults.filter((v) => !readVaults.includes(v));
   const blindWriteOrg = writableOrg && !readVaults.includes('org');
   const defaultWriteVault = writeVaults[0];
+  // A shared vault that is read and cannot be written is one this connection has and cannot
+  // use. With none in reach, nothing shows that one was ever meant for it.
+  const readOnlyShared = readVaults.filter((v) => isSharedVault(v) && !writeVaults.includes(v));
+  const teamNextStep =
+    session.mode === 'hosted'
+      ? 'If you expected a team vault here, ask whoever runs this server to check your teams.'
+      : 'To share with a team, give its people a team in exograph.toml (teams under [people.<name>]), then reload the page.';
 
   if (!sameOrder(session.vaults.write, writeVaults)) {
     warnings.push({
@@ -834,6 +905,7 @@ function evaluateSaveSharedDecision(
   }
 
   let blockReason: 'tool' | 'no-write' | 'no-shared-write' | null = null;
+  let notSetUp: 'no-shared-vault' | 'no-team-vault' | null = null;
   if (!hasWriteTool) {
     blockReason = 'tool';
     warnings.push({
@@ -862,12 +934,23 @@ function evaluateSaveSharedDecision(
         { kind: 'route', to: '/setup', label: 'Setup' },
       ],
     });
+  } else if (writableTeamVaults.length === 0 && !writableOrg && readOnlyShared.length === 0) {
+    notSetUp = 'no-shared-vault';
+    warnings.push({
+      id: 'save-shared-none-in-reach',
+      category: 'optional',
+      neutral: true,
+      field: 'server.vaults, server.write_vaults',
+      detail: `No team or org vault is in this connection’s reach, so what it saves stays in ${formatList(writeVaults)}. A shared vault is optional.`,
+      nextCheck: teamNextStep,
+      links: [
+        { kind: 'section', target: 'status-write-vaults', label: 'Vaults you write to' },
+        { kind: 'route', to: '/setup', label: 'Setup' },
+      ],
+    });
   } else if (writableTeamVaults.length === 0 && !writableOrg) {
     blockReason = 'no-shared-write';
-    const roNote =
-      readOnlyTeamVaults.length > 0
-        ? ` Readable team vaults (${formatList(readOnlyTeamVaults)}) are read-only here.`
-        : '';
+    const roNote = ` Readable shared vaults (${formatList(readOnlyShared)}) are read-only here.`;
     warnings.push({
       id: 'save-shared-no-team-or-org',
       category: 'write-reach',
@@ -875,6 +958,21 @@ function evaluateSaveSharedDecision(
       detail: `No writable team or org vault on this connection. Actual write reach is limited to ${formatList(writeVaults)}.${roNote}`,
       nextCheck:
         'Keep personal or agent notes private. Verify team membership or agent ceiling in exograph.toml, and have the other assistant call status to check its own server.write_vaults.',
+      links: [
+        { kind: 'section', target: 'status-write-vaults', label: 'Vaults you write to' },
+        { kind: 'route', to: '/setup', label: 'Setup' },
+      ],
+    });
+  } else if (writableTeamVaults.length === 0 && writableOrg && readOnlyTeamVaults.length === 0) {
+    notSetUp = 'no-team-vault';
+    warnings.push({
+      id: 'save-shared-no-team-vault',
+      category: 'optional',
+      neutral: true,
+      field: 'server.vaults, server.write_vaults',
+      detail:
+        'No team vault is in this connection’s reach. A team vault is optional: a decision meant for others can be saved to org, which the whole organisation can read.',
+      nextCheck: teamNextStep,
       links: [
         { kind: 'section', target: 'status-write-vaults', label: 'Vaults you write to' },
         { kind: 'route', to: '/setup', label: 'Setup' },
@@ -940,18 +1038,30 @@ function evaluateSaveSharedDecision(
     });
   }
 
-  const state: ReadinessState = blockReason ? 'blocked' : warnings.length ? 'caveats' : 'ready';
+  const state: ReadinessState = blockReason
+    ? 'blocked'
+    : warnings.some(isFault)
+      ? 'caveats'
+      : warnings.length
+        ? 'not-set-up'
+        : 'ready';
 
   const summary =
     state === 'ready'
       ? 'At least one team vault is readable and writable on this connection with no commit or author failures observed.'
-      : blockReason === 'tool'
-        ? 'Blocked: this connection does not expose note_append to save decisions.'
-        : blockReason === 'no-write'
-          ? 'Blocked: this connection has no write access to any vault.'
-          : blockReason === 'no-shared-write'
-            ? 'Blocked: this connection cannot write to any team or org vault.'
-            : 'Shared write access exists on this connection, with scope or persistence caveats.';
+      : state === 'not-set-up' && notSetUp === 'no-team-vault'
+        ? 'No team vault is set up, which is optional. This connection can save a shared decision to org.'
+        : state === 'not-set-up'
+          ? 'No shared vault is set up for this connection, which is optional. What it saves stays in its own vaults.'
+          : blockReason === 'tool'
+            ? 'Blocked: this connection does not expose note_append to save decisions.'
+            : blockReason === 'no-write'
+              ? 'Blocked: this connection has no write access to any vault.'
+              : blockReason === 'no-shared-write'
+                ? 'Blocked: this connection cannot write to any team or org vault.'
+                : notSetUp === 'no-shared-vault'
+                  ? 'No shared vault is in this connection’s reach, and its own write access has caveats.'
+                  : 'Shared write access exists on this connection, with scope or persistence caveats.';
 
   const defaultNote =
     defaultWriteVault && !isSharedVault(defaultWriteVault)

@@ -26,14 +26,37 @@ session and a detailed `status` response to assess three tasks.
 Each warning labels its category (**Missing observation**, **Stale data**,
 **Identity conflict**, **Write reach**, **Access reach**, **Not configured** or **Integrity**), names the
 underlying status field and links to a safe next check (the matching Status card,
-**Review**, **Setup** or the phrase check below).
+**Review**, **Setup** or the phrase check below). An entry marked **Optional** or
+**New memory** is no warning. It names its field too, and gives a next step.
 
 ### Workflow and limitations
 
 **Ready** means the relevant checks passed on the last response. **Ready with
 caveats** means some results may be incomplete or stale. **Blocked** identifies
 a missing tool, resource or permission. **Unconfirmed** means the evidence is
-missing or inconsistent. Status performs no test write and checks no individual
+missing or inconsistent.
+
+**Not set up** and **No notes yet** are grey, and say that nothing is wrong: an
+optional part is absent, or the memory is new. A memory that `exograph init` has
+just made for one person shows all three tasks that way. A fault in the same task
+takes the verdict, and the entry stays in the list.
+
+| Verdict          | Task                     | When                                                                                                                                                          |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **No notes yet** | Reading notes            | `vault.notes = 0` and nothing was left out of the index, which is how the Atlas tells a memory without a first note. The Atlas has the prompt for a first one |
+| **Not set up**   | Checking code pins       | No repository (`totals.repos = 0`, no refs) and `vault.drifted = 0`                                                                                           |
+| **Not set up**   | Saving a shared decision | The connection writes some vault, no `team/<name>` vault is in its reach, and `org` is writable or out of reach as well                                       |
+
+What this connection has and cannot use stays amber or red. With no repository,
+an anchor in a note counts as drifted (`unresolved`), so `vault.drifted > 0` means
+that notes hold code pins with nothing to check them against: **Blocked**. A team
+vault or `org` that is read and cannot be written is **Blocked** when no shared
+vault is writable, and a caveat when only `org` is. No notes beside an entry left
+out of the index stays a caveat, because the note that is missed may be that entry.
+A connection sees its own reach only: **Not set up** for a shared vault does not
+say that the server has no team, and the entry says whom to ask.
+
+Status performs no test write and checks no individual
 pin. Read a specific anchor before citing it and confirm the intended audience
 before saving. Commit failures only cover readable vaults. **Check two assistants**
 in local Setup uses a disposable shared note and requires a separate, explicit test.
@@ -51,8 +74,9 @@ in local Setup uses a disposable shared note and requires a separate, explicit t
   manual or automatic `status` refresh fails, if live `status` conflicts with the
   cached sign-in identity or omits the chain or trust, or if the server truncates part of the response
   (`cut: true`), affected tasks show **Unconfirmed**.
-  Zero visible notes (`vault.notes = 0`) is also flagged as a caveat because notes may
-  still be indexing or live in vaults outside this connection’s read reach.
+  Zero visible notes (`vault.notes = 0`) beside an entry left out of the index is also
+  flagged as a caveat. With nothing left out it reads **No notes yet**, and the entry says
+  that a note in a vault outside this connection’s read reach is not counted.
 - **Preserve access boundaries.** Never broaden vault permissions, share credentials
   or copy private notes into `team/*` or `org` vaults to clear a warning. On a hosted
   server ask the vault owner to check skipped entries. On a local root, when

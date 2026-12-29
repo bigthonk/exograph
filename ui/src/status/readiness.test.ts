@@ -115,7 +115,7 @@ describe('readiness helpers', () => {
     );
   });
 
-  it('exercises no repos: blocks code pins while notes and shared writes remain ready', () => {
+  it('exercises no repos: code pins are not set up while notes and shared writes remain ready', () => {
     const noRepos: StatusResult = {
       ...READY_STATUS,
       totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
@@ -137,14 +137,24 @@ describe('readiness helpers', () => {
     expect(taskById(localReport.tasks, 'read-notes').state).toBe('ready');
     expect(taskById(localReport.tasks, 'save-shared-decision').state).toBe('ready');
     const pins = taskById(localReport.tasks, 'check-code-pins');
-    expect(pins.state).toBe('blocked');
-    expect(pins.summary).toContain('0 repositories are configured');
-    expect(pins.warnings).toHaveLength(1);
-    expect(pins.warnings[0]).toMatchObject({
-      category: 'not-configured',
-      field: 'totals.repos',
-    });
-    expect(pins.warnings[0]?.nextCheck).toContain('exograph repo add .');
+    expect(pins.state).toBe('not-set-up');
+    expect(pins.summary).toBe(
+      'No repository is added, which is optional. The notes this connection reads have no code pin to check.',
+    );
+    expect(pins.scopeFact).toBe('0 configured repositories.');
+    expect(pins.warnings).toEqual([
+      {
+        id: 'code-pins-not-set-up',
+        category: 'optional',
+        neutral: true,
+        field: 'totals.repos',
+        detail:
+          'No repository is added to this memory, and no note this connection reads has a code pin (code:// anchor). A repository is optional: notes are saved and read without one.',
+        nextCheck: 'To use code pins, add a repository with the command under Repositories.',
+        links: [{ kind: 'section', target: 'status-repositories', label: 'Repositories' }],
+      },
+    ]);
+    // The Repositories card has these words. Said twice, the page's own tests could not tell them apart.
     expect(pins.warnings[0]?.detail).not.toContain('No repository is configured');
     expect(localReport.scope.limitation).toContain('Local identities are self-reported');
 
@@ -154,9 +164,63 @@ describe('readiness helpers', () => {
       loading: false,
       error: undefined,
     });
-    expect(taskById(hostedReport.tasks, 'check-code-pins').warnings[0]?.nextCheck).toContain(
-      'server operator',
+    const hostedPins = taskById(hostedReport.tasks, 'check-code-pins');
+    expect(hostedPins.state).toBe('not-set-up');
+    expect(hostedPins.warnings[0]?.nextCheck).toBe(
+      'To use code pins, ask whoever runs this server to add a repository.',
     );
+    expect(hostedPins.warnings[0]?.nextCheck).not.toContain('exograph repo add');
+  });
+
+  it('keeps no repos blocked when notes hold code pins, or when status lists refs all the same', () => {
+    const noRepos: StatusResult = {
+      ...READY_STATUS,
+      totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
+      repos: [],
+    };
+    // An anchor into a repository that is not configured is `unresolved`, which `drifted` counts.
+    const pinned = taskById(
+      evaluateReadiness({
+        session: READY_SESSION,
+        status: { ...noRepos, vault: { ...noRepos.vault, drifted: 2 } },
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'check-code-pins',
+    );
+    expect(pinned.state).toBe('blocked');
+    expect(pinned.summary).toContain('0 repositories are configured');
+    expect(pinned.warnings.map((w) => [w.id, w.category, w.neutral])).toEqual([
+      ['code-pins-no-repos', 'not-configured', undefined],
+      ['code-pins-drifted', 'stale-data', undefined],
+    ]);
+    expect(pinned.warnings[0]?.nextCheck).toContain('server operator');
+
+    // A count of 0 beside rows is no ground for "not set up".
+    const rows = taskById(
+      evaluateReadiness({
+        session: READY_SESSION,
+        status: { ...READY_STATUS, totals: { repos: 0, behind: 0, max_lag_seconds: 0 } },
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'check-code-pins',
+    );
+    expect(rows.state).toBe('blocked');
+    expect(rows.warnings.map((w) => w.id)).toEqual(['code-pins-no-repos']);
+
+    // A missing tool is the reason given, whatever is configured.
+    const noTool = taskById(
+      evaluateReadiness({
+        session: { ...READY_SESSION, tools: READY_SESSION.tools.filter((t) => t !== 'links') },
+        status: noRepos,
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'check-code-pins',
+    );
+    expect(noTool.state).toBe('blocked');
+    expect(noTool.warnings.map((w) => w.id)).toEqual(['code-pins-no-tools']);
   });
 
   it('exercises fresh notes with lagging code: keeps reading notes ready while flagging stale code', () => {
@@ -360,7 +424,97 @@ describe('readiness helpers', () => {
     expect(personalTask.state).toBe('blocked');
     expect(personalTask.scopeFact).toContain('Actual write reach: person/alice');
     expect(personalTask.warnings[0]?.detail).toContain('No writable team or org vault');
-    expect(personalTask.warnings[0]?.detail).toContain('team/platform');
+    expect(personalTask.warnings[0]?.detail).toContain(
+      'Readable shared vaults (team/platform) are read-only here.',
+    );
+    expect(personalTask.warnings[0]?.neutral).toBeUndefined();
+
+    // The same with org: read, and not written.
+    const orgReadOnly = taskById(
+      evaluateReadiness({
+        session: {
+          ...READY_SESSION,
+          vaults: { read: ['person/alice', 'org'], write: ['person/alice'] },
+        },
+        status: {
+          ...READY_STATUS,
+          server: {
+            ...READY_STATUS.server,
+            vaults: ['person/alice', 'org'],
+            write_vaults: ['person/alice'],
+          },
+        },
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'save-shared-decision',
+    );
+    expect(orgReadOnly.state).toBe('blocked');
+    expect(orgReadOnly.summary).toBe(
+      'Blocked: this connection cannot write to any team or org vault.',
+    );
+    expect(orgReadOnly.warnings[0]?.detail).toBe(
+      'No writable team or org vault on this connection. Actual write reach is limited to person/alice. Readable shared vaults (org) are read-only here.',
+    );
+
+    // With no shared vault in reach at all, nothing shows that one was meant for this connection.
+    const alone = (mode: Session['mode'], failed_commits?: number) =>
+      taskById(
+        evaluateReadiness({
+          session: {
+            ...READY_SESSION,
+            mode,
+            vaults: { read: ['person/alice'], write: ['person/alice'] },
+          },
+          status: {
+            ...READY_STATUS,
+            server: {
+              ...READY_STATUS.server,
+              vaults: ['person/alice'],
+              write_vaults: ['person/alice'],
+            },
+            vault: { ...READY_STATUS.vault, ...(failed_commits ? { failed_commits } : {}) },
+          },
+          loading: false,
+          error: undefined,
+        }).tasks,
+        'save-shared-decision',
+      );
+    const aloneTask = alone('local');
+    expect(aloneTask.state).toBe('not-set-up');
+    expect(aloneTask.summary).toBe(
+      'No shared vault is set up for this connection, which is optional. What it saves stays in its own vaults.',
+    );
+    expect(aloneTask.scopeFact).toBe('Actual write reach: person/alice (no team/* or org vault)');
+    expect(aloneTask.warnings).toEqual([
+      {
+        id: 'save-shared-none-in-reach',
+        category: 'optional',
+        neutral: true,
+        field: 'server.vaults, server.write_vaults',
+        detail:
+          'No team or org vault is in this connection’s reach, so what it saves stays in person/alice. A shared vault is optional.',
+        nextCheck:
+          'To share with a team, give its people a team in exograph.toml (teams under [people.<name>]), then reload the page.',
+        links: [
+          { kind: 'section', target: 'status-write-vaults', label: 'Vaults you write to' },
+          { kind: 'route', to: '/setup', label: 'Setup' },
+        ],
+      },
+    ]);
+    expect(alone('hosted').warnings[0]?.nextCheck).toBe(
+      'If you expected a team vault here, ask whoever runs this server to check your teams.',
+    );
+    // A fault beside it takes the state, and the summary claims no shared write access.
+    const aloneFailing = alone('local', 3);
+    expect(aloneFailing.state).toBe('caveats');
+    expect(aloneFailing.summary).toBe(
+      'No shared vault is in this connection’s reach, and its own write access has caveats.',
+    );
+    expect(aloneFailing.warnings.map((w) => [w.id, w.neutral])).toEqual([
+      ['save-shared-none-in-reach', true],
+      ['save-shared-failed-commits', undefined],
+    ]);
 
     const orgOnlySession: Session = {
       ...READY_SESSION,
@@ -383,12 +537,58 @@ describe('readiness helpers', () => {
       }).tasks,
       'save-shared-decision',
     );
-    expect(orgTask.state).toBe('caveats');
+    expect(orgTask.state).toBe('not-set-up');
+    expect(orgTask.summary).toBe(
+      'No team vault is set up, which is optional. This connection can save a shared decision to org.',
+    );
     expect(orgTask.scopeFact).toContain('org only (no team/* vault)');
-    expect(orgTask.warnings[0]).toMatchObject({
-      category: 'write-reach',
-      field: 'server.write_vaults',
-    });
+    expect(orgTask.warnings).toEqual([
+      {
+        id: 'save-shared-no-team-vault',
+        category: 'optional',
+        neutral: true,
+        field: 'server.vaults, server.write_vaults',
+        detail:
+          'No team vault is in this connection’s reach. A team vault is optional: a decision meant for others can be saved to org, which the whole organisation can read.',
+        nextCheck:
+          'If you expected a team vault here, ask whoever runs this server to check your teams.',
+        links: [
+          { kind: 'section', target: 'status-write-vaults', label: 'Vaults you write to' },
+          { kind: 'route', to: '/setup', label: 'Setup' },
+        ],
+      },
+    ]);
+
+    // A team vault that is read and cannot be written is one this connection has and cannot use.
+    const orgAndReadOnlyTeam = taskById(
+      evaluateReadiness({
+        session: {
+          ...READY_SESSION,
+          vaults: {
+            read: ['person/alice', 'team/platform', 'org'],
+            write: ['person/alice', 'org'],
+          },
+        },
+        status: {
+          ...READY_STATUS,
+          server: {
+            ...READY_STATUS.server,
+            vaults: ['person/alice', 'team/platform', 'org'],
+            write_vaults: ['person/alice', 'org'],
+          },
+        },
+        loading: false,
+        error: undefined,
+      }).tasks,
+      'save-shared-decision',
+    );
+    expect(orgAndReadOnlyTeam.state).toBe('caveats');
+    expect(orgAndReadOnlyTeam.warnings.map((w) => [w.id, w.neutral])).toEqual([
+      ['save-shared-org-only', undefined],
+    ]);
+    expect(orgAndReadOnlyTeam.warnings[0]?.detail).toContain(
+      'Readable team vaults (team/platform) are read-only here.',
+    );
 
     const roSession: Session = {
       ...READY_SESSION,
@@ -434,6 +634,200 @@ describe('readiness helpers', () => {
       'server.vaults, server.write_vaults',
       'vault.failed_commits',
     ]);
+  });
+
+  // What `exograph init` makes for one person (issue 1489): four agent vaults, a personal
+  // vault and org, no team, no repository, no note.
+  const INIT_VAULTS = [
+    'agent/claude-code',
+    'agent/claude-desktop',
+    'agent/codex',
+    'agent/cursor',
+    'org',
+    'person/dana',
+  ];
+  const INIT_SESSION: Session = {
+    ...READY_SESSION,
+    mode: 'local',
+    caller: { actor: 'person:dana', chain: ['person:dana'], identity_trust: 'local' },
+    vaults: { read: INIT_VAULTS, write: ['person/dana', 'org'] },
+  };
+  const INIT_STATUS: StatusResult = {
+    server: {
+      version: '0.2.0-test',
+      schema: 2,
+      role: 'indexer',
+      principal: 'dana',
+      chain: ['person:dana'],
+      identity_trust: 'local',
+      vaults: INIT_VAULTS,
+      write_vaults: ['person/dana', 'org'],
+    },
+    totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
+    repos: [],
+    vault: {
+      notes: 0,
+      lines: 0,
+      defects: 0,
+      drifted: 0,
+      rejected_authors: 0,
+      skipped: { oversize: 0, unreadable: 0 },
+    },
+  };
+  const states = (session: Session, status: StatusResult) =>
+    evaluateReadiness({ session, status, loading: false, error: undefined }).tasks.map(
+      (task) => task.state,
+    );
+
+  it('reads a new personal memory as fine: no notes yet, and what is optional not set up', () => {
+    // The three memories of the issue's table: just made, five notes, five notes and a repository.
+    const report = evaluateReadiness({
+      session: INIT_SESSION,
+      status: INIT_STATUS,
+      loading: false,
+      error: undefined,
+    });
+    expect(report.tasks.map((t) => t.state)).toEqual(['no-notes', 'not-set-up', 'not-set-up']);
+    for (const task of report.tasks) {
+      expect(task.warnings).toHaveLength(1);
+      expect(task.warnings[0]?.neutral).toBe(true);
+      expect(task.summary).not.toMatch(/blocked|caveat/i);
+    }
+    expect(report.tasks.map((t) => t.warnings[0]?.id)).toEqual([
+      'read-notes-none-yet',
+      'code-pins-not-set-up',
+      'save-shared-no-team-vault',
+    ]);
+    expect(taskById(report.tasks, 'save-shared-decision').warnings[0]?.nextCheck).toBe(
+      'To share with a team, give its people a team in exograph.toml (teams under [people.<name>]), then reload the page.',
+    );
+
+    const fiveNotes: StatusResult = {
+      ...INIT_STATUS,
+      vault: { ...INIT_STATUS.vault, notes: 5, lines: 40 },
+    };
+    expect(states(INIT_SESSION, fiveNotes)).toEqual(['ready', 'not-set-up', 'not-set-up']);
+
+    const withRepository: StatusResult = {
+      ...fiveNotes,
+      totals: READY_STATUS.totals,
+      repos: READY_STATUS.repos,
+    };
+    expect(states(INIT_SESSION, withRepository)).toEqual(['ready', 'ready', 'not-set-up']);
+
+    // An assistant of that person reaches the same vaults.
+    const agent = ['person:dana', 'agent:claude-code'];
+    expect(
+      states(
+        {
+          ...INIT_SESSION,
+          caller: { ...INIT_SESSION.caller, actor: agent[1] ?? '', chain: agent },
+        },
+        { ...INIT_STATUS, server: { ...INIT_STATUS.server, chain: agent } },
+      ),
+    ).toEqual(['no-notes', 'not-set-up', 'not-set-up']);
+  });
+
+  it('says how to save a first note in an empty memory, and only to a caller that can save', () => {
+    const notes = (session: Session, status: StatusResult) =>
+      taskById(
+        evaluateReadiness({ session, status, loading: false, error: undefined }).tasks,
+        'read-notes',
+      );
+    const empty = notes(INIT_SESSION, INIT_STATUS);
+    expect(empty.state).toBe('no-notes');
+    expect(empty.summary).toBe(
+      'No notes yet in the vaults this connection reads. The index left nothing out.',
+    );
+    expect(empty.scopeFact).toContain('0 indexed notes');
+    expect(empty.warnings).toEqual([
+      {
+        id: 'read-notes-none-yet',
+        category: 'new-memory',
+        neutral: true,
+        field: 'vault.notes',
+        detail:
+          'No note is saved yet in the vaults this connection reads, and the index left nothing out. A new memory looks like this. A note in a vault outside this connection’s reach is not counted here.',
+        nextCheck:
+          'Ask an assistant to save a first note: the Atlas has a prompt to copy. If one was saved just now, choose Refresh.',
+        links: [{ kind: 'route', to: '/atlas', label: 'Atlas' }],
+      },
+    ]);
+
+    // Without a vault to write, or without the tool, the prompt would lead nowhere.
+    const readOnly = [
+      notes(
+        { ...INIT_SESSION, vaults: { read: INIT_VAULTS, write: [] } },
+        { ...INIT_STATUS, server: { ...INIT_STATUS.server, write_vaults: [] } },
+      ),
+      notes(
+        { ...INIT_SESSION, tools: INIT_SESSION.tools.filter((t) => t !== 'note_append') },
+        INIT_STATUS,
+      ),
+    ];
+    for (const task of readOnly) {
+      expect(task.state).toBe('no-notes');
+      expect(task.warnings[0]?.nextCheck).toBe(
+        'A note shows here once it is saved in a vault this connection reads. If one was saved just now, choose Refresh.',
+      );
+      expect(task.warnings[0]?.links).toEqual([
+        { kind: 'section', target: 'status-read-vaults', label: 'Vaults you read' },
+      ]);
+    }
+
+    // An entry left out of the index may be the note that is missed: the count of 0 stays a caveat.
+    for (const skipped of [
+      { oversize: 1, unreadable: 0 },
+      { oversize: 0, unreadable: 1 },
+    ]) {
+      const leftOut = notes(INIT_SESSION, {
+        ...INIT_STATUS,
+        vault: { ...INIT_STATUS.vault, skipped },
+      });
+      expect(leftOut.state).toBe('caveats');
+      expect(leftOut.warnings.map((w) => w.id)).toEqual([
+        skipped.oversize ? 'read-notes-oversize' : 'read-notes-unreadable',
+        'read-notes-empty',
+      ]);
+      expect(leftOut.warnings.every((w) => !w.neutral)).toBe(true);
+    }
+
+    // A fault takes the state, and the empty memory is still said.
+    const stale = notes(
+      { ...INIT_SESSION, vaults: { ...INIT_SESSION.vaults, read: ['person/dana'] } },
+      INIT_STATUS,
+    );
+    expect(stale.state).toBe('caveats');
+    expect(stale.warnings.map((w) => [w.id, w.neutral])).toEqual([
+      ['read-notes-vault-drift', undefined],
+      ['read-notes-none-yet', true],
+    ]);
+    const rejected = notes(INIT_SESSION, {
+      ...INIT_STATUS,
+      vault: { ...INIT_STATUS.vault, rejected_authors: 1 },
+    });
+    expect(rejected.state).toBe('caveats');
+
+    // What blocks or withholds a verdict still does, in an empty memory too.
+    expect(
+      states(
+        { ...INIT_SESSION, vaults: { read: [], write: [] } },
+        { ...INIT_STATUS, server: { ...INIT_STATUS.server, vaults: [], write_vaults: [] } },
+      ),
+    ).toEqual(['blocked', 'not-set-up', 'blocked']);
+    expect(states(INIT_SESSION, { ...INIT_STATUS, cut: true })).toEqual([
+      'unconfirmed',
+      'unconfirmed',
+      'unconfirmed',
+    ]);
+    expect(
+      evaluateReadiness({
+        session: INIT_SESSION,
+        status: undefined,
+        loading: false,
+        error: new ApiError(409, 'not_indexed', 'index not ready'),
+      }).tasks.map((t) => t.state),
+    ).toEqual(['unconfirmed', 'unconfirmed', 'unconfirmed']);
   });
 
   it('exercises failed status refresh as missing observation rather than ready or negative', () => {
