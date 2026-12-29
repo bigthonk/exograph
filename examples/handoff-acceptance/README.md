@@ -326,6 +326,53 @@ to resume an accepted handoff. To preview a further refusal, add `--preview`
 to the revision command. That reply covers only the revised checklist and
 omits the comparison, even when that leaves `issues` empty.
 
+## Compare two independent repairs
+
+Suppose one sender fixed the rehearsal and another fixed the backup. As
+the receiver, keep the same original and private refusal from “Check a repair”.
+Get each sender's full revised checklist and the `withheld_for` value they
+say it repairs. Set `LEFT` and `RIGHT` separately from those messages, including
+the `sha256:` prefix. Use only authorised channels. Keep the entire comparison
+private, including the output, which can reveal approval positions and results.
+
+```sh
+python3 examples/handoff-acceptance/reconcile.py --root "$ROOT" --as agent:reader --for person:omar \
+  --revision "$PRIVATE/refused.json" --predecessor handoff.json \
+  --left "$LEFT" rehearsal.json --right "$RIGHT" backup.json
+```
+
+Each revision goes through the existing receiver check in a new session.
+Both fingerprints must match the receiver's original. The same refusal,
+caller, scope and action are required throughout. Keep the input files fixed
+during the run. As with a single revision, the sender's claim is unsigned.
+
+- `left.checks` and `right.checks` use **original** positions even after a
+  reorder. `removed` lists missing original positions. `introduced` gives
+  results at new positions in that repair. Either change requires separate
+  policy review.
+- `covered` lists which sides supply the passing pin for each original
+  position, including unchanged checks. A single replacement takes precedence
+  over the original. If the selected check still blocks, it is `outstanding`.
+  For example, `unavailable` says nothing about the result. Only `failed` and
+  `rejected` establish explicit negatives.
+- `conflicting` lists removed obligations, two different replacements for
+  the same pin (even if both pass), or differing results for identical pins.
+  Resolve these with the senders before trying again.
+
+Comparison alone always exits 1 on valid inputs. To test a combination,
+review and assemble a complete v1 checklist yourself and repeat the command
+with `--combined proposed.json`. The checker reads **every** proposed pin
+again, including every approval. Read `combined.checks` in proposal order.
+`combined.matches` requires compatible repairs and exactly their selected
+pins and obligations. Only exit 0 passes, with a match, nothing outstanding
+and a fresh passing check. Exit 1 withholds even an otherwise passing proposal
+if it ignores a conflict. Exit 2 stops the comparison on invalid input,
+session or receipt. This command writes no receipt and produces no sender
+preview. Use the ordinary acceptance workflow above to save a new receipt.
+
+Run `EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/handoff-acceptance/test_reconcile.py -v`
+to replay the repairs and an approval expiring just before the combined check.
+
 ## Limits
 
 - The manifest is unsigned. The sender defines the checklist and can omit

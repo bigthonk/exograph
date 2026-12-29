@@ -288,18 +288,16 @@ and run `exograph credential revoke --root shared <id>`. See the
 people, a team and an agent, to show what the access rules do.
 [examples/team](../examples/team/README.md) is a script that adds a person and a team to
 one person's memory, lets one of them leave, and checks what each identity sees; it also
-says what to add to a memory that `init` made. To build the original Rust
-implementation from a checkout instead of installing, you need Rust 1.100 or later,
-a C compiler (the build compiles SQLite and the tree-sitter grammars) and `git`:
+says what to add to a memory that `init` made. To build the portable CLI from
+a checkout, use the pinned Rust toolchain, a linker and Git.
 
 ```sh
-cargo build --release          # the binary is target/release/exograph
-export PATH="$PWD/target/release:$PATH"   # so the steps below can say `exograph`
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+export PATH="$PWD/rattle/rust/target/release:$PATH"
 ```
 
 `demo/` and `eval/` also need Python 3.9 or later, and the optional check of the
-visualization uses Chrome. Built and run on macOS (arm64) and on Linux (arm64, glibc and
-musl, in containers); CI runs on `ubuntu-latest`. The demo scripts need a Unix shell.
+visualization uses Chrome. The demo scripts need a Unix shell.
 
 **1. Make a root,** a directory for the config, vaults, mirrors and index. Run
 `mkdir myroot` and put this in `myroot/exograph.toml`:
@@ -329,8 +327,8 @@ instead (`gh auth login`, say), so it keeps the token in its own store. Do not p
 password in a repository URL: git's command line would show it. The variables that do
 reach git are listed in `docs/ASSUMPTIONS.md`, "Git runs with a cleared environment".
 
-**2. Index it.** The first sync clones memchr and indexes it: 14 s on 2026-12-11 on an
-Apple M4 Max, 52 s on an earlier day. It prints nothing until it is done.
+**2. Index it.** The first sync clones memchr and indexes it. The original Rust
+implementation took 14 s on 2026-12-11 on an Apple M4 Max, 52 s on an earlier day.
 
 ```sh
 exograph sync --root myroot
@@ -406,6 +404,10 @@ exograph call --root myroot --as person:alice note_append \
 
 To add to a note that exists, leave out `title` and give the note's checksum as
 `expected_checksum`: `read` returns it, and it is `sha256:` and the SHA-256 of the file.
+If the reply disappears, pause writes and
+[check whether the append landed](guides/append-recovery.md).
+The local check needs a baseline from **before** the write. Hosted writers
+can check the note through the same service.
 
 **Editing a note by hand is not supported.** The server cannot tell who typed a line.
 A line with no stamp is given to the author in the note's frontmatter: in a note an

@@ -1,0 +1,153 @@
+{
+  "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb": {
+    "project": "Quill",
+    "stage": "novel",
+    "project_decision": "decision:quill-retry-durability",
+    "budget_owner": "budget:quill-storage",
+    "intervention": {
+      "action": "drop_ack_and_retry_once",
+      "retry_policy": "refresh_once",
+      "target": "decision_save"
+    },
+    "population": {
+      "cohort": "desktop-sync-v1",
+      "fixture": "empty-v1",
+      "storage": "local-vault-v1"
+    },
+    "observable_outcome": {
+      "measurement_point": "after_rebuild",
+      "metric": "durable_copy_count",
+      "unit": "copies"
+    },
+    "decision_threshold": {
+      "operator": ">=",
+      "unit": "copies",
+      "value": 2
+    }
+  },
+  "explore-62b1b16618744780ac779b32d3584e124a626ffbe600bf3444860e15e9b0299a": {
+    "project": "Quill",
+    "stage": "novel",
+    "project_decision": "decision:quill-rename-search",
+    "budget_owner": "budget:quill-search",
+    "intervention": {
+      "action": "rename_unique_title_and_sync",
+      "target": "document_title"
+    },
+    "population": {
+      "cohort": "desktop-sync-v1",
+      "fixture": "empty-v1",
+      "storage": "local-vault-v1"
+    },
+    "observable_outcome": {
+      "measurement_point": "after_sync",
+      "metric": "old_title_index_hits",
+      "unit": "hits"
+    },
+    "decision_threshold": {
+      "operator": ">=",
+      "unit": "hits",
+      "value": 1
+    }
+  },
+  "planned-northstar-retry-dup": {
+    "project": "Northstar",
+    "stage": "planned",
+    "project_decision": "decision:northstar-write-idempotency",
+    "budget_owner": "budget:northstar-core",
+    "intervention": {
+      "action": "drop_ack_and_retry_once",
+      "retry_policy": "refresh_once",
+      "target": "decision_save"
+    },
+    "population": {
+      "cohort": "desktop-sync-v1",
+      "fixture": "empty-v1",
+      "storage": "local-vault-v1"
+    },
+    "observable_outcome": {
+      "measurement_point": "after_rebuild",
+      "metric": "durable_copy_count",
+      "unit": "copies"
+    },
+    "decision_threshold": {
+      "operator": ">=",
+      "unit": "copies",
+      "value": 2
+    }
+  },
+  "planned-harbor-mobile-retry": {
+    "project": "Harbor",
+    "stage": "planned",
+    "project_decision": "decision:harbor-mobile-retries",
+    "budget_owner": "budget:harbor-mobile",
+    "intervention": {
+      "action": "drop_ack_and_retry_once",
+      "retry_policy": "refresh_once",
+      "target": "decision_save"
+    },
+    "population": {
+      "cohort": "mobile-offline-v2",
+      "fixture": "empty-v1",
+      "storage": "local-vault-v1"
+    },
+    "observable_outcome": {
+      "measurement_point": "after_rebuild",
+      "metric": "durable_copy_count",
+      "unit": "copies"
+    },
+    "decision_threshold": {
+      "operator": ">=",
+      "unit": "copies",
+      "value": 2
+    }
+  },
+  "planned-cedar-retry-threshold": {
+    "project": "Cedar",
+    "stage": "planned",
+    "project_decision": "decision:cedar-replication-fanout",
+    "budget_owner": "budget:cedar-platform",
+    "intervention": {
+      "action": "drop_ack_and_retry_once",
+      "retry_policy": "refresh_once",
+      "target": "decision_save"
+    },
+    "population": {
+      "cohort": "desktop-sync-v1",
+      "fixture": "empty-v1",
+      "storage": "local-vault-v1"
+    },
+    "observable_outcome": {
+      "measurement_point": "after_rebuild",
+      "metric": "durable_copy_count",
+      "unit": "copies"
+    },
+    "decision_threshold": {
+      "operator": ">=",
+      "unit": "copies",
+      "value": 3
+    }
+  },
+  "planned-beacon-missing-threshold": {
+    "project": "Beacon",
+    "stage": "planned",
+    "project_decision": "decision:beacon-retry-triage",
+    "budget_owner": "budget:beacon-ops",
+    "intervention": {
+      "action": "drop_ack_and_retry_once",
+      "retry_policy": "refresh_once",
+      "target": "decision_save"
+    },
+    "population": {
+      "cohort": "desktop-sync-v1",
+      "fixture": "empty-v1",
+      "storage": "local-vault-v1"
+    },
+    "observable_outcome": {
+      "measurement_point": "after_rebuild",
+      "metric": "durable_copy_count",
+      "unit": "copies"
+    },
+    "decision_threshold": null
+  }
+}
