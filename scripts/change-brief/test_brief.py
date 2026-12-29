@@ -30,6 +30,10 @@ def size(answer):
     return len(json.dumps(answer, separators=(",", ":")).encode())
 
 
+def rev(repo):
+    return subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+
+
 class Brief(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -43,7 +47,7 @@ class Brief(unittest.TestCase):
         h = cls.h = Handoff(str(BINARY), base)
         cls.repo = base / "code"
         cls.config = base / "scout.json"
-        cls.old = cls.rev()
+        cls.old = rev(cls.repo)
         h.git("mv", "src/overview.py", "src/interim.py")
         h.git("commit", "-qm", "Move overview")
         h.git("mv", "src/interim.py", FILE)
@@ -52,7 +56,7 @@ class Brief(unittest.TestCase):
         (cls.repo / DEPENDENT).write_text("from .map import repo_markers\n")
         h.git("add", "README.md", "icon.bin", DEPENDENT)
         h.git("commit", "-qm", "Rename overview")
-        cls.base = cls.rev()
+        cls.base = rev(cls.repo)
         shutil.copytree(cls.repo, base / "other")
         with (h.root / "exograph.toml").open("a") as out:
             out.write(f'\n[[repo]]\nurl = "file://{base}/other"\nid = "{OTHER}"\nrefs = ["main"]\n')
@@ -95,10 +99,6 @@ class Brief(unittest.TestCase):
                  f"Exclude archived [[direct.md#^{line_id(direct)}]] #inferred (2022-01-01)\n")
         h.sync()
 
-    @classmethod
-    def rev(cls):
-        return subprocess.check_output(["git", "-C", cls.repo, "rev-parse", "HEAD"], text=True).strip()
-
     def invoke(self, *args, base="HEAD", repo=PROJECT, config=None, checkout=None, error=False):
         done = subprocess.run([sys.executable, HERE / "brief.py", "--config", config or self.config,
                                "--repo", repo, "--base", base, *args], cwd=checkout or self.repo,
@@ -118,6 +118,149 @@ class Brief(unittest.TestCase):
         saved = self.h.base / "before.json"
         saved.write_text(json.dumps(prior))
         return self.invoke("--diff", "--compare", saved, *args, **kwargs)
+
+    def topic(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.h = Handoff(str(BINARY), root)
+        self.repo, self.config = root / "code", root / "scout.json"
+        (self.repo / DEPENDENT).write_text("# Render\n")
+        self.h.git("add", DEPENDENT)
+        self.h.git("commit", "-qm", "Add renderer")
+        self.h.sync()
+        self.h.git("branch", "topic")
+        return rev(self.repo)
+
+    def test_integration(self):
+        base = self.topic()
+        old, new = "src/overview.py", "src/atlas.py"
+        self.h.source(f"{TEAM}/original.md", "# Original\n\n"
+                      f"- [rule] Keep labels code://{PROJECT}/{old}@{base} #stated (2020-01-01)\n")
+        self.h.sync()
+        prior = self.invoke("--path", old, "--path", "theme.py")
+        self.h.git("mv", old, new)
+        (self.repo / "theme.py").write_text("# Palette\n")
+        (self.repo / "README.md").write_text("# Unrelated\n")
+        self.h.git("add", "-A")
+        self.h.git("commit", "-qm", "Rename the overview and add a theme")
+        head = rev(self.repo)
+        self.h.git("checkout", "-q", "topic")
+        (self.repo / old).write_text("# PATCH_BODY\n")
+        self.h.git("commit", "-qam", "Update the overview")
+        (self.repo / DEPENDENT).write_text("# staged\n")
+        self.h.git("add", DEPENDENT)
+        (self.repo / DEPENDENT).write_text("# PATCH_BODY\n")
+        (self.repo / "untracked").touch()
+        pin = f"code://{PROJECT}/{new}@{head}"
+        self.h.source(f"{TEAM}/added.md", "# Added\n\n"
+                      f"- [decision] Use contrast {pin} code://{PROJECT}/{DEPENDENT}@{head} #stated (2021-01-01)\n")
+        for name, path in (("theme", "theme.py"), ("unrelated", "README.md")):
+            self.h.source(f"{TEAM}/{name}.md", f"# Note\n\n- [rule] Check {name} "
+                          f"code://{PROJECT}/{path}@{head} #stated (2021-01-01)\n")
+        self.h.source("person/mara/hidden.md", f"# Hidden\n\n- [rule] Private only {pin} #stated (2021-01-01)\n")
+        self.h.sync()
+        saved = self.h.base / "before.json"
+        saved.write_text(json.dumps(prior))
+
+        def state():
+            return (rev(self.repo), saved.read_bytes(), self.h.files(),
+                    {p.relative_to(self.repo): p.read_bytes() for p in self.repo.rglob("*") if p.is_file()})
+
+        before = state()
+        args = ("--diff", "--compare", saved, "--integration-base", "main")
+        result = self.invoke(*args, base=base)
+        self.assertEqual(state(), before)
+        self.assertEqual(result["base"], base)
+        self.assertEqual(result["indexed"], head)
+        self.assertEqual(result["paths"], [old, DEPENDENT])
+        self.assertEqual(result["integration"], {"base": head, "upstream_changes": [
+            {"path": old, "status": "R", "renamed_to": new}, {"path": "theme.py", "status": "A"}]})
+        self.assertFalse(result["gaps"])
+        self.assertNotIn("README.md", str(result))
+        self.assertNotIn("hidden.md", str(result))
+        delta = result["comparison"]
+        self.assertEqual(delta["untouched_paths"], ["theme.py"])
+        self.assertEqual(delta["new_paths"], [DEPENDENT])
+        added, original = result["decisions"]
+        theme, = delta["untouched_decisions"]
+        self.assertEqual([row["loc"]["note"] for row in (added, original, theme)],
+                         ["added.md", "original.md", "theme.md"])
+        self.assertEqual(added["via"]["renamed_to"], new)
+        self.assertEqual(added["applies_to"], [old, DEPENDENT])
+        self.assertEqual(theme["applies_to"], ["theme.py"])
+        self.assertEqual(delta["new_decisions"], [added["loc"], theme["loc"]])
+        self.assertEqual(delta["changed_evidence"], [{"loc": original["loc"], "fields": ["via"]}])
+        print(f"integration: {len(delta['new_decisions'])} new, {size(result)} bytes", flush=True)
+        shutil.rmtree(self.h.root / "index")
+        self.h.sync()
+        self.assertEqual(self.invoke(*args, base=base), result)
+        self.assertEqual(state(), before)
+
+    def test_integration_history_and_access(self):
+        base = self.topic()
+        path = "src/overview.py"
+        self.h.source("person/mara/hidden.md", "# Hidden\n\n"
+                      f"- [rule] Formerly visible code://{PROJECT}/{path}@{base} #stated (2020-01-01)\n")
+        self.h.sync()
+        public = self.invoke("--path", path)
+        private = self.invoke("--path", path, config=self.h.base / "helper.json")
+        self.assertIn("hidden.md", str(private))
+        self.h.git("commit", "--allow-empty", "-qm", "Intermediate")
+        middle = rev(self.repo)
+        (self.repo / "README.md").write_text("# Upstream only\n")
+        self.h.git("commit", "-qam", "Guide")
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        (self.repo / path).write_text("# PATCH_BODY\n")
+        self.h.git("commit", "-qam", "Topic")
+        args = ("--integration-base", "main")
+        result = self.compare(public, *args, base=base)
+        self.assertEqual(result["paths"], [path])
+        self.assertEqual(result["no_visible_pin"], [path])
+        self.assertFalse(result["gaps"] or result["integration"]["upstream_changes"])
+        self.assertFalse(any(result["comparison"].values()))
+        restricted = self.compare(private, *args, base=base)
+        self.assertIn("Prior reference unavailable in current lookup", restricted["gaps"])
+        self.assertNotIn("hidden.md", str(restricted))
+        self.assertNotIn("Formerly visible", str(restricted))
+        self.invoke("--diff", *args, error=True)
+        self.compare(public, *args, base="main", error=True)
+        self.compare(public, "--integration-base", "missing", base=base, error=True)
+        self.compare(public, "--integration-base", middle, base=base, error=True)
+        # Same repo and visible index, but the saved base is on a different branch.
+        divergent = self.invoke("--path", path)
+        self.compare(divergent, *args, error=True)
+        self.h.git("checkout", "-q", "main")
+        self.compare(public, *args, base=base, error=True)
+
+    def test_integration_from_saved_diff(self):
+        base = self.topic()
+        old, new = "src/overview.py", "src/map.py"
+        self.h.git("checkout", "-q", "topic")
+        (self.repo / old).write_text("# PATCH_BODY\n")
+        (self.repo / DEPENDENT).write_text("# PATCH_BODY\n")
+        self.h.git("commit", "-qam", "Topic")
+        prior = self.invoke("--diff", base=base)
+        self.h.git("checkout", "-q", "main")
+        self.h.git("mv", old, new)
+        self.h.git("rm", "-q", DEPENDENT)
+        self.h.git("commit", "-qm", "Move overview and retire renderer")
+        head = rev(self.repo)
+        self.h.source(f"{TEAM}/moved.md", "# Map\n\n"
+                      f"- [rule] Include legend code://{PROJECT}/{new}@{head} #stated (2021-01-01)\n")
+        self.h.sync()
+        self.h.git("checkout", "-q", "topic")
+        self.assertFalse(self.compare(prior, base=base)["decisions"])
+        result = self.compare(prior, "--integration-base", head, base=base)
+        self.assertEqual(result["integration"]["upstream_changes"], [
+            {"path": old, "status": "R", "renamed_to": new}, {"path": DEPENDENT, "status": "D"}])
+        self.assertIn("Upstream deletion or undetected rename", result["gaps"])
+        self.assertEqual(result["no_visible_pin"], [DEPENDENT])
+        row, = result["decisions"]
+        self.assertEqual(row["loc"]["note"], "moved.md")
+        self.assertEqual(row["applies_to"], [old])
+        self.assertEqual(result["comparison"]["new_decisions"], [row["loc"]])
 
     def test_compare_after_edit(self):
         prior = self.invoke("--path", FILE, "--path", "README.md", "--limit", "20")
