@@ -1,0 +1,3 @@
+id	class	query	task
+handoff	synonym	weekly rotation	When do we rotate signing keys?
+audit	synonym	weekly rotation audit log	Who checks the signing key change?

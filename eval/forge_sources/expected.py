@@ -228,6 +228,52 @@ def items_of(export):
     return refs
 
 
+def identities(case, exports, dispatch, person):
+    """An independent key for the two readers, including every visible revision."""
+    visible, threads = {}, set()
+
+    def inventory(vault, export):
+        places = {}
+        for ref in items_of(export):
+            item = item_of(export, ref)
+            revision = revision_of(item)
+            note = "sources/%s/%s/%s/%s/%s.md" % (
+                case["collection"], export["forge"], export["repository"], ref, revision)
+            place = {"vault": vault, "note": note, "checksum": checksum_of(item["file"](revision).encode())}
+            visible[vault, note] = places[ref] = place
+            if ref.endswith("/description"):
+                threads.add(threads_of(export, ref)[2])
+        return places
+
+    local = inventory(case["identity"]["vault"], dispatch)
+    answers = {"unqualified": {"status": "ambiguous"}, "shorthand": {"status": "ambiguous"},
+               "missing": {"status": "unavailable"}}
+    quote = {"place": local["pull-14/review-comment-3101"], "seconds": 45}
+    if person == "sam":
+        first = inventory(case["vault"], exports["first.json"])
+        second = inventory(case["vault"], exports["second.json"])
+        # The dispatch review quoted Mara before her correction. Both issue statements
+        # were made on dispatch, including the one moved to a new number on webhooks.
+        for key, origin, target in (
+                ("copy", first["pull-14/review-comment-3001"], "pull/14"),
+                ("link", local["issue-12/comment-2101"], "issues/12"),
+                ("transfer", local["issue-16/description"], "issues/18")):
+            answers[key] = {"status": "attributed", "origin": origin,
+                            "affects": "https://%s/%s" % (case["repository"], target)}
+        original = {"place": first["pull-14/review-comment-3001"], "seconds": 45}
+        correction = {"place": second["pull-14/review-comment-3001"], "seconds": 30}
+        override = {"status": "adopted", "place": local["pull-14/comment-2103"], "seconds": 60}
+        history = {"status": "traced", "quote": quote, "original": original, "local": {"status": "unrecorded"}}
+        answers["quoted"] = dict(history, upstream=original)
+        answers["corrected"] = dict(history, upstream=correction)
+        answers["overridden"] = dict(history, upstream=correction, local=override)
+    else:
+        answers.update({key: {"status": "unavailable"} for key in ("copy", "link", "transfer")})
+        for key in ("quoted", "corrected", "overridden"):
+            answers[key] = {"status": "unavailable", "quote": quote}
+    return {"visible": [visible[k] for k in sorted(visible)], "threads": sorted(threads), "answers": answers}
+
+
 def wordings(case, exports, upto):
     """Every file the readings up to `upto` make: (item, the first reading that had it so,
     its texts, the whole file but for its revision). Two readings give one file when the

@@ -1,0 +1,7 @@
+{
+  "support/handoff": "pager handoff",
+  "keys/handoff": "signing keys",
+  "keys/audit": "audit log",
+  "paraphrase/01": "shift change",
+  "museum/loans": "dispatch docket"
+}

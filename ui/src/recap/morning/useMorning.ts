@@ -8,6 +8,7 @@ import type { Session } from '../../api/generated';
 import { useApi, useReadySession } from '../../app/session-context';
 import { quietFailure } from '../../live/changes';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
+import { reminders, storageKey } from './deferred';
 import { accessOf, readMorning, type Reading } from './read';
 import { readSeen, viewerOf } from './seen';
 
@@ -34,7 +35,7 @@ export interface Morning {
 }
 
 /** The viewer's access, asked for again whenever the memory may have changed. */
-function useAccess() {
+function useAccess(onChange: () => void) {
   const tab = useReadySession();
   const api = useApi();
   const [session, setSession] = useState(tab);
@@ -65,20 +66,34 @@ function useAccess() {
   }, [api, tab]);
   useMemoryRefresh(() => {
     void ask();
+    if (reminders(viewerOf(session)).length) onChange();
   });
   return { session, ask };
 }
 
 export function useMorning(): Morning {
   const api = useApi();
-  const { session, ask: askAccess } = useAccess();
-  const access = accessOf(session);
   const [ask, setAsk] = useState({ turn: 0, further: 1 });
+  const { session, ask: askAccess } = useAccess(() =>
+    setAsk((prev) => ({ ...prev, turn: prev.turn + 1 })),
+  );
+  const access = accessOf(session);
   const request = JSON.stringify([access, ask]);
   const [settled, setSettled] = useState<{ request: string; error?: Error } | null>(null);
   // It stays while another reading runs, and when another fails, but never past the access
   // it was read with.
   const [good, setGood] = useState<{ access: string; reading: Reading } | null>(null);
+
+  // A different tab can defer a question from before this tab's seen cutoff.
+  useEffect(() => {
+    const key = storageKey(viewerOf(session));
+    const changed = (event: StorageEvent) => {
+      if (event.key === key || event.key === null)
+        setAsk((prev) => ({ ...prev, turn: prev.turn + 1 }));
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [session]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -88,6 +103,7 @@ export function useMorning(): Morning {
       root: window.location.origin,
       now: Date.now(),
       acknowledged: readSeen(viewerOf(session)),
+      saved: reminders(viewerOf(session)),
       further: ask.further,
       signal,
     }).then(

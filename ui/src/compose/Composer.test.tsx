@@ -120,7 +120,7 @@ describe('Correct and Supersede', () => {
     // Opening the composer opened a write session and read the note in it.
     expect(transport.calls.slice(0, 2)).toEqual([
       { op: 'open', session: 's1' },
-      { op: 'read', session: 's1', args: { vault: VAULT, note: NOTE, verbosity: 'concise' } },
+      { op: 'read', session: 's1', args: { vault: VAULT, note: NOTE, verbosity: 'detailed' } },
     ]);
     expect(within(dialog).getByText('person:ada')).toBeInTheDocument();
     expect(within(dialog).getByText('trust local')).toBeInTheDocument();
@@ -341,7 +341,7 @@ describe('New observation', () => {
     expect(transport.calls.filter((c) => c.op === 'read').at(-1)).toEqual({
       op: 'read',
       session: 's1',
-      args: { vault: VAULT, note: 'notes/refunds.md', verbosity: 'concise' },
+      args: { vault: VAULT, note: 'notes/refunds.md', verbosity: 'detailed' },
     });
     const title = within(dialog).getByLabelText('Title');
     expect(title).toBeEnabled();

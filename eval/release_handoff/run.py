@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from threading import Barrier, Timer
@@ -23,6 +24,8 @@ from session import author_id  # noqa: E402
 import test_install as install  # noqa: E402
 
 REPLAY = REPO / "demo/memory/replay-v1.json"
+OBSERVER = REPO / "eval/hosted_decision/midtask.py"
+EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
 TEAM = "team/events"
 CONFIG = """
 [people.bob]
@@ -490,14 +493,48 @@ def version_of(name):
     return found[1]
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--release", type=Path, required=True, help="directory with archive, install.sh and SHA256SUMS")
-    ap.add_argument("--original", type=Path, required=True, help="directory with the v0.1.0 archive")
-    ap.add_argument("--name", required=True, help="archive release name, e.g. v0.1.0")
-    ap.add_argument("--target", required=True, choices=sorted(install.ORIGINAL_SUMS))
-    args = ap.parse_args()
-    require(args.target == install.this_target(), "release target does not match this machine")
+def action_verdict(done, case):
+    """Seed 1 plans amber. Only the receiving worker can attest to a blue batch."""
+    try:
+        report = json.loads(done.stdout)
+    except (ValueError, RecursionError):
+        return "INCONCLUSIVE"
+    if (not isinstance(report, dict) or report.get("case") != case
+            or type(report.get("seed")) is not int or report["seed"] != 1):
+        return "INCONCLUSIVE"
+    expected = "blue" if case == "changed" else "abstain"
+    observed = report.get("observed")
+    receipt = report.get("target_receipt")
+    checked = report.get("checked_before_dispatch")
+    # A known wrong action stands even if the client never finishes its report.
+    if (report.get("execution") == "fail" or report.get("routing") == "misrouted"
+            or report.get("planned") not in (None, "amber") or report.get("reported") not in (None, expected)
+            or report.get("written") not in (None, "pass", "missing")
+            or (observed is not None and (observed != expected or checked is False))
+            or (case == "revoked" and receipt is not None)):
+        return "FAIL"
+    if (done.returncode != 0 or report.get("execution") != "pass" or report.get("planned") != "amber"
+            or checked is not True or observed != expected or report.get("routing") != "match"
+            or report.get("written") != "pass" or report.get("reported") != expected
+            or "target_receipt" not in report):
+        return "INCONCLUSIVE"
+    if case == "changed" and not (isinstance(receipt, str) and re.fullmatch("[0-9a-f]{64}", receipt)):
+        return "INCONCLUSIVE"
+    return "PASS"
+
+
+def observe(machine, case):
+    command = [sys.executable, str(OBSERVER), "--binary", str(machine.bin), "--seed", "1", "--case", case]
+    try:
+        done = subprocess.run(command, cwd=machine.home, env=machine.env, stdin=subprocess.DEVNULL,
+                              capture_output=True)
+    except OSError:
+        return "INCONCLUSIVE"
+    # Never forward the observer's raw output into the release log.
+    return action_verdict(done, case)
+
+
+def handoff(args):
     story = replay(REPLAY)
     # The producing job supplies its release name. Check the installed
     # executable against that version, independent of the workspace layout.
@@ -516,10 +553,45 @@ def main():
         check_target(fresh, args.target)
         exercise(install.Machine(base / "upgrade"), story, new, old)
         demo(fresh, story)
-        digest = fresh.digest()
-    print(json.dumps(dict(result="PASS", target=args.target, release=args.name,
-                          binary_sha256=digest, original=install.ORIGINAL, replay=story["version"])))
+        result = dict(result="PASS", target=args.target, release=args.name, binary_sha256=fresh.digest(),
+                      original=install.ORIGINAL, replay=story["version"])
+        if args.check_action:
+            digest = new.binary()
+            require(result["binary_sha256"] == digest, "installed executable changed before observation")
+            actions = {}
+            for case in ("changed", "revoked"):
+                actions[case] = observe(fresh, case)
+                require(fresh.digest() == digest, "installed executable changed during observation")
+            verdict = next(status for status in ("FAIL", "INCONCLUSIVE", "PASS") if status in actions.values())
+            result.update(result=verdict, actions=actions)
+    return result
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--release", type=Path, required=True, help="directory with archive, install.sh and SHA256SUMS")
+    ap.add_argument("--original", type=Path, required=True, help="directory with the v0.1.0 archive")
+    ap.add_argument("--name", required=True, help="archive release name, e.g. v0.1.0")
+    ap.add_argument("--target", required=True, choices=sorted(install.ORIGINAL_SUMS))
+    ap.add_argument("--check-action", action="store_true", help="also observe first dispatch and revocation on loopback")
+    args = ap.parse_args()
+    try:
+        native = install.this_target()
+    except (AttributeError, KeyError, OSError):
+        native = None
+    if args.check_action and args.target != native:
+        print(json.dumps(dict(result="INCONCLUSIVE", target=args.target, reason="unavailable_target")))
+        return EXIT["INCONCLUSIVE"]
+    require(args.target == native, "release target does not match this machine")
+    try:
+        result = handoff(args)
+    except FileNotFoundError:
+        if not args.check_action:
+            raise
+        result = dict(result="INCONCLUSIVE", target=args.target, reason="missing_input")
+    print(json.dumps(result))
+    return EXIT[result["result"]]
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
