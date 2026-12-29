@@ -110,6 +110,61 @@ during recovery. It does not resolve chains, future changes, manual edits, withd
 competing corrections. A first write without a preceding acknowledgement lacks this proof.
 Keep the result unknown and ask a person in doubtful cases.
 
+## Which members of a recovered batch still hold?
+
+After the [local capture and check workflow](../../rattle/rust/crates/exograph/cargo/reconcile.md),
+keep the `matched` result with the approved request. This reader expects a batch
+of 2 to 50 observations. For one observation, see the receipt check above.
+**Do not resend any part of the batch.** A match establishes delivery.
+Before reusing the observations, read
+the original note again at detailed verbosity as the authorized reader. Compare
+every line with that write ID to `written`, in order, by both line number and
+line ID. An incomplete read or a mismatch leaves the members unavailable.
+Neither `unchanged` nor `unresolved` proves the request failed.
+
+Run this separate check with the portable binary built above, as a user who
+cannot read a file with all permission bits cleared. It uses a disposable root
+and takes no personal notes or credentials.
+
+```sh
+python3 -B eval/interrupted_writes/batch_test.py
+home=$(mktemp -d)
+env -i PATH="$PATH" HOME="$home" python3 -B eval/interrupted_writes/batch.py \
+  --binary rattle/rust/target/release/exograph > batch.json
+rm -r "$home"
+```
+
+The sender captures a baseline, sends three decisions once and closes the pipes
+without reading the answer. `batch.py` passes the CLI check result to `Batch`.
+Each report uses a fresh session. The judge compares citations with the durable
+checksum chain and checks that recovery leaves every vault file unchanged.
+The first and last lines have identical text and line IDs. Their different line
+numbers keep them separate.
+
+| Stage in `batch.json` | Delivery | First | Middle | Last |
+| --- | --- | --- | --- | --- |
+| lost reply | delivered | current | current | current |
+| corrected | delivered | current | replaced | current |
+| rebuilt | delivered | current | replaced | current |
+| restricted | delivered | current | unavailable | current |
+| challenged correction | delivered | current | contested | current |
+
+Use only a member's `current` citation. For a replaced member this points to
+the last verified correction. `original` identifies the delivered occurrence
+when readable. Incoming `links` must agree with the detailed read, including
+both supersession lists. The reader checks each replacement's exact location,
+resolved pointer back and validity dates. Competing replacements or a
+`contradicts` edge require review. A cycle, an incomplete page, missing data
+or more than four hops withholds the answer.
+
+The example covers dated decisions in Log and Night in the same team vault,
+as of 2026-12-10, with a quiet, indexed root and append-only history. It treats
+future changes and other pointer forms conservatively. Access is vault-wide,
+so the fixture restricts just Night with file permissions. The tools may then
+omit even the pointer from Log. Keep the same `Batch` across reads so a review
+that disappears cannot revive the old line. A new reader cannot detect a
+correction hidden from the outset. If access or history is uncertain, withhold
+action and ask a person. Never widen access to look for a missing line.
 
 ## What happens
 
