@@ -43,22 +43,45 @@ HOME="$work" python3 -B -m unittest discover -v -s eval/exploration_handoff
 ## What changes the answer?
 
 Each arm starts [the same reader](reader.py) in a fresh Python process
-with its own empty home. It sees only coverage, current flags, failure
-flags and sources for this question. It gets no proposal, verdict, arm
-name, state path or expected answer. Counts are copies after the first
-save, after retrying and after rebuilding. Each citation must identify
-the exact request, attempt and result, with counts and limitations.
+with its own empty home. It sees the proposed `action`, coverage and
+each finding's protocol, current flag, failure flag and source. It gets
+no verdict, arm name, state path or expected answer. The protocol comes
+from the known procedures. The v1 request and result stay unchanged.
+
+Read `arms["create first"].answer` and `arms["append first"].answer`
+in `first.json`. The two experiments have the **same request ID**.
+
+| What to compare | Proposed retry and [append trial](../../examples/investigations/retry.py) | [Factory control](https://github.com/bigthonk/factory/pull/256) |
+| --- | --- | --- |
+| Operation | Append a decision with `note_append` | Create a file exclusively |
+| After the lost reply | Read the latest checksum and retry once | Repeat the same exclusive create once |
+| Persistence check | Count copies after rebuilding the index | Reopen the closed file and read the saved IDs |
+| Revision | SHA-256 of the approved executable | Factory replay at [c0e29db](https://github.com/bigthonk/factory/tree/c0e29db99a7f069e18e5e861bbd71a3461c5d09d/examples/proposal_roundtrip) |
+
+Follow `comparisons` to each current source. Compare the fields in
+`different` with `action` and check `missing` for unknowns. The append's
+`citation` identifies the request, attempt, result, counts and limitations.
+Its counts cover the first save, retry and rebuild. The [control](create.json)
+preserves the public replay's `authorized.artifact` fields, including the
+executor, source revisions and single saved ID. The control has no rebuild
+count. A reader accepting that single ID as a refutation would recommend
+a blind append. The `test_receipt_only_reader_and_dropped_control_fail_scoring`
+test shows the scorer rejecting that answer and rejecting a correct choice
+that drops the other observation.
 
 | Evidence | Expected recommendation |
 | --- | --- |
 | Complete view with no result, or only a superseded result | Defer without a citation |
-| Current `[1, 2, 2]` | Check first, citing the duplicate |
-| Current `[1, 1, 1]`, even beside a superseded duplicate | Consider one retry, citing the single copy |
+| Matching `[1, 2, 2]`, with the file control in either position or absent | Check first, citing the duplicate |
+| Matching `[1, 1, 1]`, even beside a superseded duplicate | Consider one retry, citing the single copy |
+| File control alone, even renamed, or another build | Defer with the differences |
+| Missing operation on an otherwise matching trial | Defer with the gap |
 | Inconclusive counts or a failed attempt | Defer and cite the limitation |
-| Partial view or competing current findings | Defer and flag incomplete or ambiguous evidence |
+| Two matching trials, including contradictory counts | Defer for review with both sources |
+| Partial view | Defer without exposing findings |
 
-Only `measured` uses the real executor. The nine other arms are synthetic
-controls in separate scenarios. The report shows the v1 `result` and
+One execution supplies `measured` and the two orderings. The other arms
+use separate controls. The report shows the v1 `result` and
 the selector's matching `prior`. It counts well-shaped reader replies
 (`exchanges`) separately from exact decisions with evidence (`correct`).
 A stale citation fails even with the right recommendation. A run exits
@@ -69,14 +92,14 @@ even when the reader correctly defers. Nothing adopts a policy.
 
 1. In the [memory workflow](../../examples/memory-workflow/WORKFLOW.md),
    verify identity, access, current lines, coverage and original sources
-   first. Use one audience throughout. This evaluation uses only the public
-   [exploration sample](../../examples/exploration/sample.json). Its
-   request cites Quill, Atlas and Loft. No decision is attached.
-2. The [investigation CLI](../../examples/investigations/README.md) only
-   runs its own approved request. It binds a different ID and evidence to
-   an existing decision and allows two attempts. The direct-run test
-   reproduces its rejection. The bridge keeps the original v1 request
-   and one-attempt limit, calls the same [executor](../../examples/investigations/retry.py)
+   first. Use one audience throughout. The public
+   [exploration sample](../../examples/exploration/sample.json) cites
+   Quill, Atlas and Loft. No decision is attached.
+2. The [investigation CLI](../../examples/investigations/README.md)'s
+   default plan binds a different ID and evidence to an existing decision
+   and allows two attempts. The direct-run test reproduces its rejection
+   of the exploration request. The bridge keeps the original v1 request
+   and one-attempt limit, calls the same executor
    and uses the investigation's interpretation and result functions.
    The executor discards a local reply and compares fresh reads with
    disk. It has a 60-second timeout.
@@ -84,8 +107,21 @@ even when the reader correctly defers. Nothing adopts a policy.
    directory. The bridge reserves the attempt before execution, verifies
    the receipt on replay and returns it to the selector as history at
    event 9, after the sample's eight events. A failed or interrupted trial
-   also spends the budget. A reader can recommend a change. Only an owner
-   can authorize a separate correction through the workflow.
+   also spends the budget. Compare the actual operation, retry steps,
+   persistence check and revision with the intended action before using
+   a result. Keep any unreadable sources out of the view and mark incomplete
+   coverage. Only an owner can authorize a separate correction.
+
+The comparison uses exact labels supplied by this fixture. It cannot
+authenticate a source or infer compatibility between revisions. It never
+runs Factory. To check the transcription, run `python3 -B -m examples.proposal_roundtrip`
+in the pinned Factory checkout with a disposable home and compare
+`authorized.artifact` with the corresponding fields in `create.json`.
+The [absence](../../examples/negative-results/ABSENCE.md) and
+[retest](../../examples/reproduction-check/README.md) examples also ask
+the reader about hypothetical append counts alone. That shorthand accepts
+only a single source containing just `counts` without action or protocol
+metadata. All scored trials specify an action and require protocol evidence.
 
 This is a deterministic test of evidence transfer. It assumes trusted,
 stable fixture code, executable, scope and state. The approval token is

@@ -110,8 +110,88 @@ until somebody replaces it. To see pinned and current code side by side, use
 - `SET ASIDE` has the findings about lines that do not hold on the day (`superseded`, `ended`,
   `withdrawn` before its first day, or `upcoming`), apart from the open work.
 - It also has code that a person has rechecked: a stated `[endorsed]` line that points at the
-  decision and pins the same place as it is now. If that code changes again, the decision is
-  back in the queue. A person's endorsement also answers `no_evidence`. An agent's does neither.
+  decision and pins the same place as it is now, or reconciles a `code_gone` pin with its exact
+  replacement pin (see below). If that code changes again, the decision is back in the queue. A
+  person's endorsement also answers `no_evidence`. An agent's does neither.
+
+## Endorsing a moved symbol
+
+If a pinned symbol is gone, check the replacement yourself. Use `read` on the old and new
+`code://` anchors. If the decision still holds, use `note_append` in the decision's vault
+as a person. Choose category `endorsed`, provenance `stated` and a date. In the observation's
+`text`, include the following references.
+
+- Point at the active statement with `[[Note Title#^<line_id>]]`.
+- Pin one exact replacement at the same granularity (symbol, line span or file). It must be
+  a new location for every statement named. If two pins merge into one already on the
+  decision, write a `[supersedes]` line instead.
+- If any statement cites several pins, include the exact old pin as well. Every statement
+  named must cite that old pin. Use separate endorsements for different moves.
+
+In the print shop, `exports.py#columns` became `exports.py#fields`. Both active statements in
+`org/exports.md` cite the old pin. Noor can call `note_append` with
+these arguments in a fresh copy of the shop. First `read` the note in the `org` vault and
+check that its `loc.checksum` matches `expected_checksum`. If the note has changed, review
+the current statements and use the checksum from that read.
+
+```json
+{
+  "vault": "org",
+  "note": "exports.md",
+  "expected_checksum": "sha256:dd457819da95ac0293a2b101d5f616cff6a6e89734058ac42b51f5d8a1f53c75",
+  "observations": [
+    {
+      "category": "endorsed",
+      "provenance": "stated",
+      "date": "2026-10-09",
+      "text": "Columns became fields [[Exports#^032c21a16d5f]] [[Exports#^90718e1b3cb0]] code://example.test/copperplate/shop/exports.py#columns@097a2112b055717843e1b4fec6d1eaafee91bca9 code://example.test/copperplate/shop/exports.py#fields@84ea6507fa044bf2327b4ef85014af2328619ba1",
+      "sources": [
+        {
+          "title": "Planning"
+        }
+      ]
+    }
+  ]
+}
+```
+
+After the note is indexed, run the queue again. The original pin still reports `code_gone`.
+Its finding moves to `SET ASIDE` and drops out of `--grouped` repairs. The dispute stays
+open. The queue shows the old and new locations (`cited` and `moved_to` in JSON) and the
+supporting review (`rechecked_by`). You can pass either anchor to `read`. If the queue
+shortened one at 2,000 characters (`…` in text, `cited_cut` or `moved_to_cut` in JSON), use
+`read` on the note line named by `lines` or `rechecked_by` to recover it. Historical
+statements stay set aside without move information.
+
+### When the pin stays open
+
+- **Copies.** The queue never infers a move from matching content. A copy without an
+  endorsement has no effect. When the original symbol still exists, an endorsement
+  pointing to a copy cannot clear a change to the original.
+- **Ambiguity.** A review with several possible replacements cannot establish a move.
+  If active reviews suggest different places for the same pin, even at different
+  granularities, supersede the conflicting reviews or replace the decision. Separate
+  explicit pairs for different old pins can be reviewed independently. A review without
+  an old pin can conflict with any of them. An unresolved or unrelated target on a joint
+  endorsement prevents reconciliation for the statements it names.
+- **Later edits.** A change to the replacement, or its disappearance, reopens the old
+  finding. After checking the edit, endorse the statement again with the replacement
+  at its new revision. Include the exact original pin again for a multi-pin statement.
+- **Authorship and scope.** Only dated, active `#stated` endorsements by a human count.
+  Pointers stay in their vault. Each reader sees only the vaults they may read, including
+  in counts, repairs and `SET ASIDE`.
+- **Granularity.** A symbol requires a parsed replacement with `basis: symbol`. An
+  unparsed file comparison cannot verify it. A file move requires a file path under
+  the longest matching configured repository. A whole commit cannot stand in for a file.
+- **Unavailable code.** An unresolved original pin stays `code_unavailable`. If the server
+  cannot compare a proposed replacement, the open `code_gone` finding points to the
+  review (`replacement_unavailable_at` in JSON). A complete note scan can still report
+  unavailable code.
+- **Partial coverage.** A cut or incomplete scan of decisions, endorsements or replacements
+  can hide a conflict. The queue withholds moves and explains why under `Coverage: PARTIAL`.
+  This also applies to inconsistent scans, missing successors, failed or inconsistent
+  link checks, skipped notes, configuration errors and indexes reported behind. Incomplete
+  detailed repository status prevents file moves. Run the queue again after resolving the gap.
 
 ## Before and after
 
@@ -130,12 +210,13 @@ function returns the same. The server still gives that decision as holding, and 
 python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 ```
 
-- It calls `search`, `status` and, where two notes of a vault hold the same line, `links`. It never
-  writes, endorses, supersedes, syncs or fetches. To act on an item, a person writes the
-  line with `note_append`.
+- It calls `search` and `status`. It uses `links` to distinguish identical lines in different
+  notes and to verify endorsement targets when coverage is partial or repeated scans disagree.
+  Each call starts a server process. The queue never writes, endorses, supersedes, syncs or fetches.
 - It reads all endorsements, then all replacements and objections, then the decisions, at most
   2,000 lines of each of these three (`--scan`, up to 20,000). At the end it reads all but the
-  decisions a second time, to notice a line written meanwhile.
+  decisions a second time. It compares the detailed lines, including changes in
+  pointers, authorship and code drift that can occur without editing the note.
 - It shows 10 decisions (`--limit`, up to 50), and `--skip` passes over the first ones. A list
   inside an item stops at 10 and a line at 400 characters. What was left out is counted.
 - `Coverage: PARTIAL` comes with the reasons: the scan stopped, an answer was cut, a note changed
@@ -154,8 +235,9 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 - "Complete" speaks of the lines the caller may read. It does not say that there are vaults they
   may not.
 - With no date at all, a line counts as holding, and a replacement ends nothing. Both are then shown.
-- Code that moved or was renamed cannot be rechecked with an endorsement that pins its new place.
-  It is another place to this client. Write a replacement of the decision with the new pin.
+- An endorsed move reconciles only `code_gone` pins with a single unambiguous replacement pin of
+  the same basis. It does not infer moves, change drift detection, or rewrite the original
+  decision. To replace the wording or permanently repin a decision, write a `[supersedes]` line.
 - An objection to or replacement of a line that is no `[decision]`, or one that points at no line
   at all, is only counted (`lines_that_name_no_decision`).
 - Where an unconfirmed line replaces only a change or objection still to come, this shows it as
@@ -173,6 +255,12 @@ them. A test keeps that comparison.
 missing revision twice each and two independent unresolved short pins. The individual
 queue has 31 items. The eight repairs cover 27 decisions, with one revision check first
 for all 20 and two separate unknowns last.
+
+*Does an endorsed move clear the old pin without hiding copies or later edits?* In the print shop,
+an explicit human endorsement moves a renamed export symbol and a moved billing symbol into
+`SET ASIDE` with both locations and the supporting review, while an unapproved identical copy
+stays open, a second edit reopens both moved decisions, and Kit sees no trace of the billing
+vault's decision or endorsement.
 
 ```sh
 python3 examples/memory-review/test_memory_review.py

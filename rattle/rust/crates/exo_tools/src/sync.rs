@@ -310,6 +310,9 @@ pub(crate) fn sync_with(
             return Err(not_found(&format!("no such repository: {only}")));
         }
     }
+    if let Err(reason) = crate::capture::maintain(root_dir, config, true) {
+        crate::indexer::log_stderr(reason);
+    }
     let mut report = SyncReport::default();
     for repo in &config.repos {
         if let Some(only) = &options.repo {

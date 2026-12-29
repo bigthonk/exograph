@@ -68,7 +68,8 @@ def compare(session, question, alternate, glossary, filters, correction):
     return results, traces
 
 
-def experiment(binary, alternates):
+def checked_cases(binary, alternates, *, detailed=False):
+    """Pair each retrieval score with the final pages that passed all copy checks."""
     pair = scopes.rotation_pair(HERE / "glossary.json")
     used = set()
     cases = []
@@ -76,6 +77,8 @@ def experiment(binary, alternates):
     def project(name, folder, *, stage=None, filters=None, **selection):
         # Freeze the proposal of scopes.py before looking at any of these answers.
         glossary = pair if name == "support" else None
+        if detailed:
+            filters = dict(filters or {}, verbosity="detailed")
 
         def measure(root, questions, caller, first):
             if stage == "withheld" and first:
@@ -108,7 +111,9 @@ def experiment(binary, alternates):
                     raise run.Broken("invalid search response")
             return rows, traces
 
-        cases.extend(run.checked_copies(folder, measure, **selection)[0])
+        rows, traces = run.checked_copies(folder, measure, **selection)
+        for row, trace in zip(rows, traces):
+            cases.append((row, {way: body["hits"] for way, (body, _) in trace.items()}))
 
     for team in ("support", "keys"):
         project(team, scopes.TEAMS, cases=scopes.TEAMS / team)
@@ -120,6 +125,11 @@ def experiment(binary, alternates):
                 filters=dict(path="records/**", since="2026-01-01", until=end, as_of=end))
     if used != alternates.keys():
         raise ValueError("unknown alternate id")
+    return cases
+
+
+def experiment(binary, alternates):
+    cases = [row for row, _ in checked_cases(binary, alternates)]
     return {"limit": recall.LIMIT, "cases": cases}
 
 
