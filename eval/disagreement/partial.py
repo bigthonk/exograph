@@ -58,10 +58,10 @@ def digest(*records):
 
 
 RESTRICTED_MARKERS = (
-    "team/harbor",
-    "Harbor Late Shift",
-    "Cedar late shift restricted note",
-    "sources/harbor.md",
+    ("vault_name", "team/harbor"),
+    ("restricted_note_title", "Harbor Late Shift"),
+    ("restricted_note_body", "Cedar late shift restricted note"),
+    ("restricted_source_path", "sources/harbor.md"),
 )
 
 
@@ -75,9 +75,9 @@ def check_no_restricted_leak(result, markers=RESTRICTED_MARKERS):
             for i, item in enumerate(value):
                 scan(item, f"{path}[{i}]")
         elif isinstance(value, str):
-            for marker in markers:
+            for label, marker in markers:
                 if marker in value:
-                    raise AssertionError(f"restricted vault leaked at {path}: {value!r}")
+                    raise AssertionError(f"restricted marker {label!r} matched at {path}")
 
     for i, call in enumerate(result["calls"]):
         scan(call["body"], f"calls[{i}].body")

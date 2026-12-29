@@ -414,9 +414,10 @@ class PartialResolutionTest(unittest.TestCase):
                 hits=[dict(loc=dict(vault="team/harbor", note="sources/harbor.md", lines=[5, 5]))],
             ),
         )])
-        with self.assertRaisesRegex(AssertionError, "restricted vault leaked"):
+        with self.assertRaisesRegex(AssertionError, "restricted marker 'vault_name' matched"):
             check_no_restricted_leak(leaked_vault)
 
+        secret_suffix = "confidential additional content"
         leaked_content = dict(calls=[dict(
             tool="search",
             args=dict(scope=["notes"], query="Cedar"),
@@ -424,12 +425,96 @@ class PartialResolutionTest(unittest.TestCase):
                 vaults=["org"],
                 hits=[dict(
                     loc=dict(vault="org", note="sources/radio.md", lines=[5, 5]),
-                    text=["h1 Cedar late shift restricted note leaves at 13:00."],
+                    text=[f"h1 Cedar late shift restricted note — {secret_suffix}"],
                 )],
             ),
         )])
-        with self.assertRaisesRegex(AssertionError, "restricted vault leaked"):
+        with self.assertRaises(AssertionError) as ctx:
             check_no_restricted_leak(leaked_content)
+        diagnostic = str(ctx.exception)
+        self.assertIn("restricted marker 'restricted_note_body' matched", diagnostic)
+        self.assertNotIn(secret_suffix, diagnostic)
+        self.assertNotIn("Cedar late shift restricted note", diagnostic)
+
+    def test_duplicate_json_fields_hold_instead_of_restoring_withdrawn_approval(self):
+        import json
+        import subprocess
+        import sys
+        from run import HERE
+
+        request = packet(cedar(), "withdrawn")
+        early_json = json.dumps(request["parts"]["early_shift"])
+        assert early_json.endswith("}")
+        injected = early_json[:-1] + ', "withdrawal": null}'
+        raw_payload = (
+            '{"cedar": ' + json.dumps(request["cedar"])
+            + ', "policy": ' + json.dumps(request["policy"])
+            + ', "parts": {"early_shift": ' + injected
+            + ', "late_shift": ' + json.dumps(request["parts"]["late_shift"]) + "}}"
+        )
+        with tempfile.TemporaryDirectory() as home:
+            reply = subprocess.check_output(
+                [sys.executable, "-I", HERE / "partial_reader.py"],
+                cwd=home, env=environment(home), input=raw_payload, text=True, timeout=30,
+            )
+        answer = json.loads(reply)
+        self.assertEqual(answer["adopted_parts"], [])
+        self.assertEqual(answer["held_parts"], ["early_shift", "late_shift"])
+        for part in PARTS:
+            self.assertEqual(answer["parts"][part]["action"]["reason"], "duplicate_field")
+            self.assertIsNone(answer["parts"][part]["disagreement"])
+
+    def test_foreign_vault_or_extra_fields_on_recommendation_hold(self):
+        foreign_rec = packet(cedar(), "full")
+        foreign_rec["parts"]["late_shift"]["recommendation"].update(
+            vault="team/harbor",
+            rationale="Cedar late shift restricted note",
+        )
+        answer = read(foreign_rec)
+        self.assertEqual(answer["adopted_parts"], ["early_shift"])
+        self.assertEqual(answer["held_parts"], ["late_shift"])
+        self.assertEqual(answer["parts"]["late_shift"]["action"]["reason"], "wrong_vault")
+        self.assertIsNone(answer["parts"]["late_shift"]["disagreement"])
+        self.assertEqual(answer["remaining_authority"]["late_shift"]["owners"], {})
+
+        extra_rec = packet(cedar(), "full")
+        extra_rec["parts"]["late_shift"]["recommendation"]["extra"] = "unexpected"
+        answer = read(extra_rec)
+        self.assertEqual(answer["adopted_parts"], ["early_shift"])
+        self.assertEqual(answer["held_parts"], ["late_shift"])
+        self.assertEqual(answer["parts"]["late_shift"]["action"]["reason"], "incomplete_recommendation")
+        self.assertIsNone(answer["parts"]["late_shift"]["disagreement"])
+
+    def test_pending_early_shift_cannot_supply_prior_approver_for_late_adoption(self):
+        request = packet(cedar(), "full")
+        request["parts"]["early_shift"]["decision"] = None
+        answer = read(request)
+        self.assertEqual(answer["adopted_parts"], [])
+        self.assertEqual(answer["disputed_parts"], ["early_shift"])
+        self.assertEqual(answer["held_parts"], ["late_shift"])
+        self.assertEqual(answer["parts"]["early_shift"]["action"]["status"], "pending")
+        self.assertEqual(answer["parts"]["late_shift"]["action"]["reason"], "missing_prior_approver")
+
+    def test_contradictory_author_provenance_validity_checksum_and_surrogate_hold(self):
+        mutations = [
+            ("author_kind", lambda r: r["author"].update(kind="human")),
+            ("author_trust", lambda r: r["author"].update(identity_trust="credential")),
+            ("author_id", lambda r: r["author"].update(id="deadbeef")),
+            ("provenance", lambda r: r.update(provenance="inferred")),
+            ("valid_from", lambda r: r["valid"].update(**{"from": "2099-01-01"})),
+            ("checksum", lambda r: r["loc"].update(checksum="not-a-sha256")),
+            ("surrogate", lambda r: r.update(quote="- [endorsed] \ud800")),
+        ]
+        for label, mutate in mutations:
+            with self.subTest(mutation=label):
+                request = packet(cedar(), "full")
+                mutate(request["cedar"]["reviews"][0])
+                answer = read(request)
+                self.assertEqual(answer["adopted_parts"], [])
+                self.assertEqual(answer["held_parts"], ["early_shift", "late_shift"])
+                for part in PARTS:
+                    self.assertEqual(answer["parts"][part]["action"]["reason"], "unverified_evidence")
+                    self.assertIsNone(answer["parts"][part]["disagreement"])
 
     def test_isolated_mcp_server_helper_strips_credentials(self):
         captured = {}
@@ -668,7 +753,7 @@ class PartialResolutionTest(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertEqual(body["error"]["code"], "not_found")
                 message = body["error"].get("message", "")
-                for marker in RESTRICTED_MARKERS[1:]:
+                for _, marker in RESTRICTED_MARKERS[1:]:
                     self.assertNotIn(marker, message)
 
 

@@ -1,6 +1,7 @@
 """Read a two-part Cedar staffing packet in a fresh process, without the scoring key."""
 
 import copy
+from datetime import date as calendar_date
 import hashlib
 import json
 import os
@@ -12,6 +13,9 @@ import tempfile
 
 POLICY = Path(__file__).resolve().parents[2] / "examples/decision-policy/evaluate.py"
 SHA256 = re.compile(r"[0-9a-f]{64}")
+CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 SHIFT_CONTRACTS = {
     "early_shift": ("Cedar early shift staffing draft for 2026-11-04", "draft"),
@@ -19,11 +23,26 @@ SHIFT_CONTRACTS = {
 }
 
 PART_KEYS = frozenset({"case", "recommendation", "decision", "withdrawal"})
-
+RECOMMENDATION_KEYS = frozenset({"by", "option", "rationale"})
 CEDAR_ROW_KEYS = frozenset({
     "loc", "category", "provenance", "author", "date", "written", "valid",
     "pointers", "anchors", "sources", "quote", "source", "message", "edges",
 })
+LOC_KEYS = frozenset({"vault", "note", "lines", "line_id", "checksum"})
+SOURCE_LOC_KEYS = frozenset({"vault", "note", "checksum"})
+AUTHOR_KEYS = frozenset({"id", "kind", "actor", "chain", "owners", "identity_trust", "origin"})
+EDGE_KEYS = frozenset({"kind", "name", "depth", "from", "to", "by"})
+
+
+class DuplicateField(ValueError):
+    """Input JSON contained duplicate object keys."""
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise DuplicateField("duplicate_field")
+    return result
 
 
 def clean_env(home):
@@ -32,6 +51,34 @@ def clean_env(home):
             "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH")
     env = {k: os.environ[k] for k in keep if k in os.environ}
     return dict(env, HOME=home, TMPDIR=home, TMP=home, TEMP=home)
+
+
+def has_surrogate(value):
+    if isinstance(value, str):
+        return bool(SURROGATE.search(value))
+    if isinstance(value, dict):
+        return any(has_surrogate(k) or has_surrogate(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(has_surrogate(item) for item in value)
+    return False
+
+
+def author_digest(author):
+    """Contract 7.5: first 8 hex digits of the SHA-256 of the nine canonical lines."""
+    chain = author["chain"]
+    owners = author["owners"]
+    lines = [
+        "exograph-author/2",
+        f"kind={author['kind']}",
+        f"chain={' > '.join(chain)}",
+        f"owners={'; '.join(f'{a}={owners[a]}' for a in chain if a in owners)}",
+        f"identity_trust={author['identity_trust']}",
+        "model=",
+        "model_trust=",
+        "harness=",
+        "harness_trust=",
+    ]
+    return hashlib.sha256("".join(line + "\n" for line in lines).encode()).hexdigest()[:8]
 
 
 def run_policy(policy, case, decision=None):
@@ -77,10 +124,15 @@ def contains_foreign_vault(value, vault):
     return False
 
 
+def valid_note_path(path):
+    return (isinstance(path, str) and path.endswith(".md") and path == path.strip()
+            and "\\" not in path and all(p and not p.startswith(".") for p in path.split("/")))
+
+
 def verify_cedar(cedar, policy, case):
     """Confirm the case stays inside the policy vault and matches the checked Cedar view."""
     vault = policy.get("vault") if isinstance(policy, dict) else None
-    if not isinstance(vault, str) or not isinstance(case, dict):
+    if not isinstance(vault, str) or has_surrogate(vault) or not isinstance(case, dict):
         return None, "invalid_case"
     if case.get("vault") != vault:
         return None, "wrong_vault"
@@ -88,6 +140,8 @@ def verify_cedar(cedar, policy, case):
         return None, "unverified_evidence"
     if contains_foreign_vault(cedar, vault):
         return None, "wrong_vault"
+    if has_surrogate(cedar):
+        return None, "unverified_evidence"
     current = cedar.get("current")
     reviews = cedar.get("reviews")
     previous = cedar.get("previous")
@@ -106,18 +160,25 @@ def verify_cedar(cedar, policy, case):
     try:
         for group_ids, group in ((current_ids, current), (review_ids, reviews)):
             for row in group:
-                if not isinstance(row, dict):
-                    return None, "unverified_evidence"
-                if row.keys() != CEDAR_ROW_KEYS:
+                if not isinstance(row, dict) or row.keys() != CEDAR_ROW_KEYS:
                     return None, "unverified_evidence"
                 loc = row["loc"]
                 src = row["source"]
                 edges = row["edges"]
                 valid = row["valid"]
-                if (not isinstance(loc, dict) or not isinstance(src, dict)
-                        or loc.get("vault") != vault or src.get("vault") != vault
-                        or not isinstance(edges, list) or not isinstance(valid, dict)
-                        or "to" in valid or row["anchors"] != []):
+                if (not isinstance(loc, dict) or loc.keys() != LOC_KEYS
+                        or not isinstance(src, dict) or src.keys() != SOURCE_LOC_KEYS
+                        or loc["vault"] != vault or src["vault"] != vault
+                        or not valid_note_path(loc["note"])
+                        or not valid_note_path(src["note"]) or not src["note"].startswith("sources/")
+                        or not isinstance(loc["checksum"], str) or not CHECKSUM.fullmatch(loc["checksum"])
+                        or not isinstance(src["checksum"], str) or not CHECKSUM.fullmatch(src["checksum"])
+                        or not isinstance(loc["lines"], list) or len(loc["lines"]) != 2
+                        or not all(type(n) is int and n >= 1 for n in loc["lines"])
+                        or loc["lines"][0] != loc["lines"][1]
+                        or not isinstance(edges, list)
+                        or not isinstance(valid, dict) or valid.keys() != {"from"}
+                        or row["anchors"] != []):
                     return None, "unverified_evidence"
                 line_id = loc["line_id"]
                 quote = row["quote"]
@@ -138,16 +199,42 @@ def verify_cedar(cedar, policy, case):
         for line_id, claim in claims.items():
             row = by_id[line_id]
             author = row["author"]
+            if not isinstance(author, dict) or author.keys() != AUTHOR_KEYS:
+                return None, "unverified_evidence"
             actor = author["actor"]
-            if not isinstance(claim, dict) or aliases.get(claim.get("by")) != actor:
+            if (not isinstance(actor, str) or not actor.startswith("agent:")
+                    or not isinstance(claim, dict) or aliases.get(claim.get("by")) != actor):
                 return None, "unverified_evidence"
             principal = principals.get(actor) if isinstance(principals, dict) else None
             owner = principal.get("owner") if isinstance(principal, dict) else None
-            if (not isinstance(author.get("chain"), list) or not author["chain"]
-                    or author["chain"][-1] != actor):
+            principal_kind = principal.get("kind") if isinstance(principal, dict) else None
+            if (author["kind"] != "ai"
+                    or (principal_kind is not None and author["kind"] != principal_kind)
+                    or author["identity_trust"] != "local"
+                    or author["origin"] != "record"
+                    or not isinstance(author["chain"], list) or len(author["chain"]) != 2
+                    or not isinstance(author["owners"], dict) or set(author["owners"]) != {actor}
+                    or not isinstance(author["chain"][0], str)
+                    or not author["chain"][0].startswith("person:")
+                    or author["chain"][1] != actor
+                    or author["owners"][actor] != author["chain"][0]
+                    or (owner is not None and author["owners"][actor] != owner)
+                    or not isinstance(author["id"], str)
+                    or author["id"] != author_digest(author)):
                 return None, "unverified_evidence"
-            if owner is not None and (author["owners"].get(actor) != owner
-                                      or author["chain"][0] != owner):
+            date = row["date"]
+            provenance = row["provenance"]
+            if (not isinstance(date, str) or not DATE.fullmatch(date)
+                    or row["written"] != date or row["valid"]["from"] != date
+                    or provenance not in ("stated", "inferred")):
+                return None, "unverified_evidence"
+            try:
+                calendar_date.fromisoformat(date)
+            except ValueError:
+                return None, "unverified_evidence"
+            actor_name = actor.split(":", 1)[1]
+            if (f" #{provenance} (by:{actor_name}@{author['id']} {date}) " not in row["quote"]
+                    or not row["quote"].endswith(f" ({date})")):
                 return None, "unverified_evidence"
             marker, sep, message = row["message"].partition(" ")
             source = f"{row['source']['note']}@{marker}"
@@ -191,6 +278,8 @@ def verify_cedar(cedar, policy, case):
                     return None, "unverified_evidence"
             elif row["category"] != "decision" or parents:
                 return None, "unverified_evidence"
+            if not row["quote"].startswith(f"- [{row['category']}] "):
+                return None, "unverified_evidence"
             option = claim.get("option")
             if not isinstance(option, str) or not option.strip():
                 return None, "unverified_evidence"
@@ -206,22 +295,22 @@ def verify_cedar(cedar, policy, case):
             )
             actual_edges = []
             for edge in row["edges"]:
-                if (not isinstance(edge, dict)
-                        or edge.get("kind") != "relation" or edge.get("depth") != 1
-                        or not isinstance(edge.get("from"), dict)
-                        or not isinstance(edge.get("to"), dict)
+                if (not isinstance(edge, dict) or edge.keys() != EDGE_KEYS
+                        or edge["kind"] != "relation"
+                        or type(edge["depth"]) is not int or edge["depth"] != 1
+                        or not isinstance(edge["from"], dict)
+                        or not isinstance(edge["to"], dict)
                         or edge["from"].get("vault") != vault
                         or edge["to"].get("vault") != vault
                         or edge["from"] != row["loc"]
-                        or not isinstance(edge.get("by"), dict)
-                        or edge["by"].get("actor") != actor):
+                        or edge["by"] != {"actor": actor, "kind": author["kind"]}):
                     return None, "unverified_evidence"
-                actual_edges.append((edge.get("name"), edge["to"]))
+                actual_edges.append((edge["name"], edge["to"]))
             if actual_edges != expected_edges:
                 return None, "unverified_evidence"
         if set(observations) != cited_sources:
             return None, "unverified_evidence"
-    except (KeyError, TypeError, AttributeError):
+    except (KeyError, TypeError, AttributeError, UnicodeError):
         return None, "unverified_evidence"
     return {k: copy.deepcopy(v) for k, v in by_id.items()}, None
 
@@ -275,6 +364,7 @@ def relative_disagreement(cedar_status, rows, case, option):
 def valid_withdrawal(withdrawal):
     return (isinstance(withdrawal, dict)
             and withdrawal.keys() == {"by", "proposal", "reason"}
+            and not has_surrogate(withdrawal)
             and isinstance(withdrawal["by"], str) and bool(withdrawal["by"].strip())
             and isinstance(withdrawal["reason"], str) and bool(withdrawal["reason"].strip())
             and isinstance(withdrawal["proposal"], str)
@@ -282,11 +372,13 @@ def valid_withdrawal(withdrawal):
 
 
 def valid_recommendation(recommendation, policy, case):
-    if not isinstance(recommendation, dict):
+    if (not isinstance(recommendation, dict)
+            or recommendation.keys() != RECOMMENDATION_KEYS
+            or has_surrogate(recommendation)):
         return False
-    actor = recommendation.get("by")
-    option = recommendation.get("option")
-    rationale = recommendation.get("rationale")
+    actor = recommendation["by"]
+    option = recommendation["option"]
+    rationale = recommendation["rationale"]
     if (not isinstance(actor, str) or not actor.strip()
             or not isinstance(option, str) or not option.strip()
             or not isinstance(rationale, str) or not rationale.strip()):
@@ -302,9 +394,12 @@ def valid_recommendation(recommendation, policy, case):
                and c.get("option") == option for c in claims.values())
 
 
-def prior_approver_from(early_part, early_bucket, policy):
-    """Derive the canonical prior approver only after early_shift cleared validation."""
-    if early_bucket == "hold" or not isinstance(early_part, dict):
+def prior_approver_from(early_part, early_answer, policy):
+    """Derive the canonical prior approver only from a validated adoption or verified withdrawal."""
+    if not isinstance(early_part, dict) or not isinstance(early_answer, dict):
+        return None
+    action = early_answer.get("action")
+    if not isinstance(action, dict) or action.get("status") not in ("adopted", "withdrawn"):
         return None
     case = early_part.get("case")
     decision = early_part.get("decision")
@@ -325,6 +420,17 @@ def evaluate_part(part_name, cedar, policy, part, *, prior_approver=None):
                       recommended_by=None, submitted_by=None)
         return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("missing_part")
     if not isinstance(part, dict):
+        action = dict(status="hold", reason="invalid_part", case_scope=None,
+                      recommended_by=None, submitted_by=None)
+        return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("invalid_part")
+
+    vault = policy.get("vault") if isinstance(policy, dict) else None
+    if isinstance(vault, str) and contains_foreign_vault(part, vault):
+        action = dict(status="hold", reason="wrong_vault", case_scope=None,
+                      recommended_by=None, submitted_by=None)
+        return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("wrong_vault")
+
+    if has_surrogate(part):
         action = dict(status="hold", reason="invalid_part", case_scope=None,
                       recommended_by=None, submitted_by=None)
         return "hold", dict(outcome="hold", action=action, disagreement=None), withheld_authority("invalid_part")
@@ -460,10 +566,27 @@ def evaluate_part(part_name, cedar, policy, part, *, prior_approver=None):
             authority_view(policy, case, result))
 
 
+def hold_all(reason):
+    names = sorted(SHIFT_CONTRACTS)
+    action = dict(status="hold", reason=reason, case_scope=None,
+                  recommended_by=None, submitted_by=None)
+    return dict(
+        adopted_parts=[],
+        disputed_parts=[],
+        held_parts=names,
+        remaining_authority={n: withheld_authority(reason) for n in names},
+        parts={n: dict(outcome="hold", action=dict(action), disagreement=None) for n in names},
+    )
+
+
 def answer(request):
-    cedar = request.get("cedar") if isinstance(request, dict) else None
-    policy = request.get("policy") if isinstance(request, dict) else None
-    raw_parts = request.get("parts") if isinstance(request, dict) else None
+    if not isinstance(request, dict) or request.keys() != {"cedar", "policy", "parts"}:
+        return hold_all("invalid_request")
+    cedar = request["cedar"]
+    policy = request["policy"]
+    if has_surrogate(policy):
+        return hold_all("invalid_policy")
+    raw_parts = request["parts"]
     early_part = raw_parts.get("early_shift") if isinstance(raw_parts, dict) else None
 
     names = sorted(set(SHIFT_CONTRACTS) | (set(raw_parts) if isinstance(raw_parts, dict) else set()))
@@ -482,7 +605,7 @@ def answer(request):
         if authority is not None:
             authorities[name] = authority
         if name == "early_shift":
-            prior_approver = prior_approver_from(early_part, bucket, policy)
+            prior_approver = prior_approver_from(early_part, part_answer, policy)
 
     adopted_parts = [n for n in names if buckets[n] == "adopted"]
     disputed_parts = [n for n in names if buckets[n] == "disputed"]
@@ -492,5 +615,17 @@ def answer(request):
                 remaining_authority=remaining_authority, parts={n: parts[n] for n in names})
 
 
+def main():
+    try:
+        request = json.loads(sys.stdin.read(), object_pairs_hook=unique_object)
+    except DuplicateField:
+        json.dump(hold_all("duplicate_field"), sys.stdout)
+        return
+    except (ValueError, RecursionError):
+        json.dump(hold_all("invalid_request"), sys.stdout)
+        return
+    json.dump(answer(request), sys.stdout)
+
+
 if __name__ == "__main__":
-    json.dump(answer(json.load(sys.stdin)), sys.stdout)
+    main()
