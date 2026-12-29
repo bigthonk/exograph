@@ -61,17 +61,19 @@ canonical output.
    or share a measurement should they arrange separate procedure approvals and
    reuse authorization before budgeting or scheduling anything. When all
    participating questions are registered `examples/exploration/` (`explore-`)
-   proposals with canonical questions, hypotheses and empty `decision_refs`,
-   reviewers can record explicit grants in
+   proposals with canonical questions, hypotheses, empty `decision_refs`, and
+   at most one current request per registered `test_id`, reviewers can record
+   explicit grants in
    [examples/exploration_portfolio](../exploration_portfolio/README.md)
    (`allowed.json`) to compare measurement portfolios under a credit budget.
    Externally planned requests (such as `planned-*` exports with custom
    `test_id`s or nonempty `decision_refs`, like Cedar in the synthetic fixture)
-   cannot be fed directly into `portfolio.py`: coordinate their shared procedure
-   and budget approval outside `portfolio.py` or align them on registered
-   exploration proposals first. This tool produces a read-only explanation: it
-   does not merge questions, reassign decisions or budgets, grant reuse
-   permission, execute tests or write to memory.
+   or multiple `explore-` proposals sharing the same registered `test_id`
+   cannot be fed directly into a single `portfolio.py` report: coordinate their
+   shared procedure and budget approval outside `portfolio.py` or consolidate
+   into at most one registered proposal per `test_id` first. This tool produces
+   a read-only explanation: it does not merge questions, reassign decisions or
+   budgets, grant reuse permission, execute tests or write to memory.
 
 ## Classification rules
 
@@ -107,20 +109,23 @@ so hidden projects cannot affect or appear in the output.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `project` | yes | Nonblank project name (1..256 printable chars, no surrounding whitespace) |
-| `project_decision` | yes | Opaque reference or label for this project's decision record |
+| `project` | yes | Project name label |
+| `project_decision` | yes | Opaque label or reference for this project's decision record |
 | `budget_owner` | yes | Opaque label for this project's budget owner (never a credential) |
 | `stage` | no | Optional `"novel"` or `"planned"` tag for human review only; never affects classification |
-| `intervention` | nullable | Nonempty map (1..16 keys) of exact `str`, `int`, or `bool` fields, or `null`/omitted when unknown |
-| `population` | nullable | Nonempty map (1..16 keys) of exact `str`, `int`, or `bool` fields, or `null`/omitted when unknown |
-| `observable_outcome` | nullable | Nonempty map (1..16 keys) of exact `str`, `int`, or `bool` fields, or `null`/omitted when unknown |
-| `decision_threshold` | nullable | Nonempty map (1..16 keys) of exact `str`, `int`, or `bool` fields, or `null`/omitted when unknown |
+| `intervention` | nullable | Nonempty map (1..16 keys) of exact label string, `int`, or `bool` values, or `null`/omitted when unknown |
+| `population` | nullable | Nonempty map (1..16 keys) of exact label string, `int`, or `bool` values, or `null`/omitted when unknown |
+| `observable_outcome` | nullable | Nonempty map (1..16 keys) of exact label string, `int`, or `bool` values, or `null`/omitted when unknown |
+| `decision_threshold` | nullable | Nonempty map (1..16 keys) of exact label string, `int`, or `bool` values, or `null`/omitted when unknown |
 
-Floats are rejected inside condition maps to avoid representation ambiguity
-(`1` vs `1.0`, NaN); use exact integers (such as counts or milliseconds) or
-canonical strings. `bool` and `int` are compared by type and value (`1 != true`).
-Unknown keys (such as an attempted `authorization` field or a misspelled
-condition name) are rejected with exit code `2`.
+Every label (`project`, `project_decision`, `budget_owner`, condition map keys,
+and condition map string values) must be a nonblank UTF-8 string of 1..256
+printable characters with no leading or trailing whitespace. Floats are
+rejected inside condition maps to avoid representation ambiguity (`1` vs `1.0`,
+NaN); use exact integers (such as counts or milliseconds) or canonical strings.
+`bool` and `int` are compared by type and value (`1 != true`). Unknown keys
+(such as an attempted `authorization` field or a misspelled condition name) are
+rejected with exit code `2`.
 
 ## Exit codes and access boundaries
 
@@ -134,10 +139,11 @@ condition name) are rejected with exit code `2`.
   incomplete, all pair comparisons are suppressed so partial views cannot leak
   or produce misleading comparisons.
 - **Exit 2 (invalid input):** Malformed or duplicate-key JSON, inputs over
-  256 KiB, more than 16 exports or 32 visible questions, duplicate `request.id`,
-  a tampered `explore-` digest, missing ownership fields on a present
-  declaration, empty condition maps, or unknown keys. Diagnostics on stderr do
-  not echo input values or project names.
+  256 KiB, more than 16 exports, more than 32 visible executable questions or
+  more than 32 skipped premise reviews, duplicate `request.id`, a tampered
+  `explore-` digest, missing ownership fields on a present declaration, empty
+  condition maps, or unknown keys. Diagnostics on stderr do not echo input
+  values, CLI arguments or project names.
 
 ## Limitations
 
@@ -161,9 +167,11 @@ condition name) are rejected with exit code `2`.
   excluded from pairwise question overlap.
 - **Portfolio compatibility boundary:** `examples/exploration_portfolio/portfolio.py`
   only accepts registered `examples/exploration/` proposals (`explore-` IDs with
-  canonical questions, hypotheses and empty `decision_refs`). External planned
-  proposals with custom `test_id`s, paraphrased wording or nonempty
-  `decision_refs` can be compared here, but require separate coordination rather
-  than direct input to `portfolio.py`.
+  canonical questions, hypotheses and empty `decision_refs`) and allows at most
+  one current request per registered `test_id` in a portfolio report. External
+  planned proposals with custom `test_id`s, paraphrased wording or nonempty
+  `decision_refs` — as well as pairs of `explore-` proposals that share the same
+  registered `test_id` — can be compared here, but require separate coordination
+  rather than direct input to `portfolio.py`.
 - **Read-only:** Output never authorizes reuse, merges project decisions,
   transfers budget ownership, or schedules execution.

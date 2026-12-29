@@ -414,6 +414,33 @@ class QuestionOverlapTests(unittest.TestCase):
             overlap.compare([one_incomplete], self.declarations)["status"], "incomplete"
         )
 
+        # Skipped premise reviews are bounded at MAX_QUESTIONS (32 passes, 33 fails).
+        def review_export(count_reviews):
+            return {
+                "coverage": "complete",
+                "candidates": [
+                    {
+                        "review": {
+                            "test_id": "retry_after_ack_loss",
+                            "request_id": f"rev-{i}",
+                            "closed_ref": f"org/exploration/history.md#^{i:012x}",
+                            "evidence_refs": [f"org/exploration/Quill.md#^{i:012x}"],
+                        },
+                        "novelty_reason": "Review applicability after a change.",
+                        "estimated_resources": {"minutes": 6},
+                        "stop_condition": "Stop at review.",
+                    }
+                    for i in range(count_reviews)
+                ],
+                "prior": [],
+            }
+
+        at_limit = overlap.compare([review_export(overlap.MAX_QUESTIONS)], {})
+        self.assertEqual(at_limit["status"], "complete")
+        self.assertEqual(len(at_limit["skipped_reviews"]), overlap.MAX_QUESTIONS)
+        with self.assertRaises(ValueError):
+            overlap.compare([review_export(overlap.MAX_QUESTIONS + 1)], {})
+
     def test_type_strict_comparison_and_extra_qualifier_mismatch(self):
         planned = deepcopy(self.planned)
         planned["candidates"] = [
@@ -541,6 +568,7 @@ class QuestionOverlapTests(unittest.TestCase):
             {"stage": "approved"},
             {"intervention": {}},
             {"population": {"cohort": " padded "}},
+            {"population": {"cohort": "x" * 257}},
             {"decision_threshold": {"value": 2.5}},
             {"decision_threshold": {"value": ["a"]}},
             {"budget_owner": "   "},
