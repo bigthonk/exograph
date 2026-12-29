@@ -33,18 +33,32 @@ SHOWN = 10  # findings of one kind, and ids in one finding, before "and N more"
 FIXED = ("kind", "vault", "record folder")
 LINK = "a link, which Exograph does not follow"
 
-# What the files alone never show (eval/integrity/README.md, "What can be detected").
+# What the files alone never show (eval/integrity/README.md, "What can be detected"), each
+# with what must also be gone for it to leave no trace.
 WITHOUT_BASELINE = [
-    "the end of a log together with the notes it wrote, or a whole vault, when nothing left "
-    "refers to them and no later write of their sessions is left",
+    "the last writes in a vault's order together with the notes they wrote, when no read "
+    "record names them and no later write of their sessions is left. A write of any session "
+    "that is left after them in that order leaves a gap, and the gap is reported",
+    "a whole vault, when no read record elsewhere names its writes and no later write of its "
+    "sessions is left. If a write that is left had read a note there and left it out, that "
+    "write is reported with fewer read records than the notes it left out. That shows that "
+    "something is gone, and not which vault",
     "an author record that no log entry or signed line names",
     "a deleted note, or a line deleted from one: its write record looks like that of a write "
     "that was interrupted",
     "a lost read record of a write whose lines were edited out of the note since",
-    "lost writes at the end of a log, once new writes have used their numbers again, if no "
-    "read record, signed line or later write of their session is left",
+    "the last writes in a vault's order, once new writes have used their numbers again, if "
+    "no read record, signed line or later write of their sessions is left",
 ]
-WITH_BASELINE = ["anything that was already gone when the inventory was saved"]
+# The files are checked in the same way with an inventory, so only the comparison is blind.
+WITH_BASELINE = [
+    "by comparing with the inventory: anything that was already gone when the inventory was "
+    "saved. The files themselves are still checked, so such a loss is reported if they show "
+    "it. What they never show is listed when this is run without --previous",
+]
+# For the places that could not be checked, under "unchecked" in `next_steps`.
+UNCHECKED = ("Run this as the account that runs Exograph. Where a link stands, put the file or "
+             "folder itself, and move what is no vault out of vaults/. Then check again.")
 
 TITLES = {
     "author_record": "Author records",
@@ -338,7 +352,8 @@ def examine(check, root, previous, paths):
 def no_verdict(reason, places=()):
     return dict(verdict=NAMES[UNVERIFIABLE], exit_status=UNVERIFIABLE, reason=reason,
                 compared=False, missing=[], unexplained=[], unchecked=list(places),
-                next_steps={}, vaults={}, cannot_detect=[])
+                next_steps={"unchecked": UNCHECKED} if places else {}, vaults={},
+                cannot_detect=[])
 
 
 # ---------------------------------------------------------------------------
@@ -365,9 +380,7 @@ def written(report, paths):
             (f"{item['vault']}: " if item["vault"] else "")
             + (quoted(item["file"]) if item["file"] else f"{item['what']}, name withheld")
             + f": {item['why']}" for item in report["unchecked"])
-        out += [wrapped("Next: Run this as the account that runs Exograph. Where a link stands, "
-                        "put the file or folder itself, and move what is no vault out of "
-                        "vaults/. Then check again.")]
+        out += [wrapped(f"Next: {report['next_steps']['unchecked']}")]
     for level, heading in (("missing", "MISSING"), ("unexplained", "CANNOT TELL")):
         for kind in dict.fromkeys(item["kind"] for item in report[level]):
             out += ["", f"{heading}  {TITLES[kind]}"]

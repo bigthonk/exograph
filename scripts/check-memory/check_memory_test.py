@@ -30,6 +30,11 @@ BODY = "Quokka"         # in every text, which nothing may print
 NOTE = f"org/{SECRET}.md"
 
 
+def said(text):
+    """A paragraph of the output or of the README, without its line breaks."""
+    return " ".join(text.split())
+
+
 class CommandTest(unittest.TestCase):
     put, record, note, log, read = (getattr(check_test.CheckTest, name)
                                     for name in ("put", "record", "note", "log", "read"))
@@ -65,7 +70,8 @@ class CommandTest(unittest.TestCase):
 
     def run_it(self, *args):
         """The status, the kinds found and the printed text. In both forms of the output:
-        the same verdict, no secret, nothing that steers a terminal, and the root as it was."""
+        the same verdict, next steps and limits, no secret, nothing that steers a terminal,
+        and the root as it was."""
         before = state(self.root)
         code, text = self.main(*args)
         json_code, data = self.main("--json", *args)
@@ -74,6 +80,11 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((json_code, self.report["exit_status"]), (code, code))
         self.assertEqual(text.split("  ")[0], self.report["verdict"])
         self.assertEqual(self.report["verdict"], check_memory.NAMES[code])
+        self.assertEqual({said(block.split("\n  Next: ")[1]) for block in text.split("\n\n")
+                          if "\n  Next: " in block}, set(self.report["next_steps"].values()))
+        self.assertEqual([said(item) for item in
+                          text.partition("\nNOT DETECTABLE")[2].split("\n  - ")[1:]],
+                         self.report["cannot_detect"])
         for output in (text, data):
             self.assertTrue(output.isascii() and output.replace("\n", "").isprintable(), output)
             self.assertNotIn(BODY, output)
@@ -329,7 +340,8 @@ class CommandTest(unittest.TestCase):
         self.save()
         code, _, text = self.run_it("--previous", self.saved)
         self.assertEqual(code, 0)
-        self.assertIn("NOT DETECTABLE\n  - anything that was already gone when", text)
+        self.assertIn("NOT DETECTABLE\n  - by comparing with the inventory: anything that was "
+                      "already gone when", text)
         # The whole of what Alex wrote is gone, and nothing refers to it.
         shutil.rmtree(self.root / "vaults")
         self.note("- [fact] Other (2026-10-01)", name="org/other.md")
@@ -392,7 +404,117 @@ class CommandTest(unittest.TestCase):
             loss()
             self.assertEqual(self.run_it()[:2], (0, []), loss)
             self.assertNotEqual(self.run_it("--previous", self.saved)[0], 0, loss)
-        self.assertEqual(len(check_memory.WITHOUT_BASELINE), 5)
+        # Five of the six listed. The sixth is a whole vault, which has its own test below.
+        self.assertEqual(len(check_memory.WITHOUT_BASELINE), 6)
+
+    def test_a_later_write_in_the_vault_shows_a_lost_log(self):
+        logs = [self.org / f".exograph/writes/2026-12/{SESSION}.jsonl",
+                self.root / f"vaults/person/alex/.exograph/writes/2026-12/{SESSION}.jsonl"]
+        # All of Alex's session is gone with its note, and no read record names its write.
+        for later, found in ((False, (0, [])), (True, (1, ["write_entry"]))):
+            self.whole()
+            if later:   # Sam's session wrote to the vault after it, and that is left.
+                self.record("sam")
+                self.note(stamped("later", SAM), name="org/later.md")
+                self.log(self.entry(1, 2, stamped("later", SAM), session=OTHER, author=SAM,
+                                    note="later.md"), session=OTHER)
+                self.assertEqual(self.run_it()[:2], (0, []))
+            for path in (*logs, self.root / "vaults" / NOTE):
+                path.unlink()
+            code, kinds, text = self.run_it()
+            self.assertEqual((code, kinds), found)
+        self.assertIn("MISSING  Write records\n  org: at least 1, places in the vault's order "
+                      "1\n", text)
+        self.assertEqual(self.report["missing"], [dict(
+            kind="write_entry", vault="org", at_least=1, orders=[[1, 1]], writes=[])])
+        # So the list of what leaves no trace has the condition, in the text as well (run_it).
+        self.assertEqual(self.report["cannot_detect"][0], (
+            "the last writes in a vault's order together with the notes they wrote, when no "
+            "read record names them and no later write of their sessions is left. A write of "
+            "any session that is left after them in that order leaves a gap, and the gap is "
+            "reported"))
+
+    def test_a_lost_vault_shows_in_what_a_write_left_out(self):
+        # Alex's vault held the read record of the shared write, and is gone whole.
+        shutil.rmtree(self.root / "vaults/person")
+        code, kinds, text = self.run_it()
+        self.assertEqual((code, kinds), (3, ["read_line"]))
+        self.assertIn(f"CANNOT TELL  Read records\n  org: write {SESSION}.1 left out 1 note that "
+                      "it read, and read records name 0\n", text)
+        self.assertEqual(self.report["unexplained"], [dict(
+            kind="read_line", vault="org", write=f"{SESSION}.1", named=0, expected=1)])
+        self.assertNotIn("person/alex", text + json.dumps(self.report))
+        self.assertEqual(self.report["cannot_detect"][1], (
+            "a whole vault, when no read record elsewhere names its writes and no later write "
+            "of its sessions is left. If a write that is left had read a note there and left "
+            "it out, that write is reported with fewer read records than the notes it left "
+            "out. That shows that something is gone, and not which vault"))
+        # A vault that no write elsewhere had read from leaves no trace.
+        self.whole()
+        self.put(f"team/ovens/.exograph/authors/{SAM}.md",
+                 self.record("sam").read_text())
+        (self.org / f".exograph/authors/{SAM}.md").unlink()
+        self.note(stamped("c", SAM), name="team/ovens/c.md")
+        self.log(dict(self.entry(1, 1, stamped("c", SAM), session=OTHER, author=SAM,
+                                 note="c.md"), vault="team/ovens"),
+                 vault="team/ovens", session=OTHER)
+        self.save()
+        self.assertEqual(self.run_it()[:2], (0, []))
+        self.assertEqual(self.report["vaults"]["team/ovens"]["write_entries"], 1)
+        shutil.rmtree(self.root / "vaults/team")
+        self.assertEqual(self.run_it()[:2], (0, []))
+        self.assertEqual(self.run_it("--previous", self.saved)[0], 1)
+
+    def test_an_inventory_does_not_hide_what_the_files_show(self):
+        limit = ("by comparing with the inventory: anything that was already gone when the "
+                 "inventory was saved. The files themselves are still checked, so such a loss "
+                 "is reported if they show it. What they never show is listed when this is run "
+                 "without --previous")
+        # The record was gone before the inventory was saved. The log still names it.
+        (self.org / f".exograph/authors/{ALEX}.md").unlink()
+        self.save()
+        code, kinds, text = self.run_it("--previous", self.saved)
+        self.assertEqual((code, kinds), (1, ["author_record"]))
+        self.assertIn(f"MISSING  Author records\n  org: {ALEX}, named by 1 write and 1 line\n",
+                      text)
+        self.assertEqual((self.report["compared"], self.report["cannot_detect"]), (True, [limit]))
+        self.assertEqual(said(text.partition("\nNOT DETECTABLE\n")[2]), f"- {limit}")
+        # What the files do not show either stays unseen: the write, its note and its log.
+        self.whole()
+        for path in (self.org / f".exograph/writes/2026-12/{SESSION}.jsonl",
+                     self.root / f"vaults/person/alex/.exograph/writes/2026-12/{SESSION}.jsonl",
+                     self.root / "vaults" / NOTE):
+            path.unlink()
+        self.save()
+        self.assertEqual(self.run_it("--previous", self.saved)[:2], (0, []))
+        self.assertEqual(self.report["cannot_detect"], [limit])
+
+    def test_both_forms_give_the_next_step_for_what_was_not_checked(self):
+        step = ("Run this as the account that runs Exograph. Where a link stands, put the file "
+                "or folder itself, and move what is no vault out of vaults/. Then check again.")
+        self.assertNotIn("unchecked", check.RECOVER)    # no kind of finding has this name
+        record = self.org / f".exograph/authors/{ALEX}.md"
+        kept = self.root / "kept"
+        record.rename(kept)
+        record.symlink_to(kept)
+        code, kinds, text = self.run_it()
+        self.assertEqual((code, kinds), (3, []))
+        self.assertEqual(self.report["unchecked"], [dict(
+            vault="org", what="author record", why="a link, which Exograph does not follow",
+            file=f"vaults/org/.exograph/authors/{ALEX}.md")])
+        self.assertEqual(self.report["next_steps"], {"unchecked": step})
+        self.assertEqual(said(text.partition("\n  Next: ")[2]), step)
+        # Without such a place there is no such step, in either form.
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+        code, _, text = self.run_it()
+        self.assertEqual((code, self.report["unchecked"], self.report["next_steps"]), (3, [], {}))
+        self.assertNotIn("Next:", text)
+
+    def test_the_readme_lists_the_same_limits(self):
+        readme = said((HERE / "README.md").read_text().replace("`", ""))
+        for limit in (*check_memory.WITHOUT_BASELINE, *check_memory.WITH_BASELINE):
+            self.assertTrue(limit in readme, limit)
 
     def test_a_changed_file_is_not_called_damage(self):
         self.save()

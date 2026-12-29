@@ -55,7 +55,8 @@ a lost record from the name on a line. If no copy exists, leave it missing.
 The output holds no text of a note. Names of notes are withheld too, because a path often
 says what a note is about. `--paths` adds them. What is always printed are vault names (so
 the names of people, teams and agents), ids and counts. `--json` prints the same report with
-every finding; the text shows ten of a kind.
+every finding; the text shows ten of a kind. Its `next_steps` holds the step for each kind
+of finding and, under `unchecked`, the one for places that could not be checked.
 
 **Access.** The command shows nothing that the account running it cannot read already, and
 it does not ask Exograph who may read a vault. It looks at every vault of the root, private
@@ -101,17 +102,25 @@ missing. Notes added since are not compared, and logs may have grown.
 **Without a baseline**, the files show no trace of these, and the answer can be 0. These are
 the known cases, and there may be others:
 
-- the end of a log together with the notes it wrote, or a whole vault, when nothing left
-  refers to them and no later write of their sessions is left;
+- the last writes in a vault's order together with the notes they wrote, when no read
+  record names them and no later write of their sessions is left. A write of any session
+  that is left after them in that order leaves a gap, and the gap is reported;
+- a whole vault, when no read record elsewhere names its writes and no later write of its
+  sessions is left. If a write that is left had read a note there and left it out, that
+  write is reported with fewer read records than the notes it left out. That shows that
+  something is gone, and not which vault;
 - an author record that no log entry or signed line names;
-- a deleted note, or a line deleted from one. Its write record looks like that of a write
+- a deleted note, or a line deleted from one: its write record looks like that of a write
   that was interrupted;
 - a lost read record of a write whose lines were edited out of the note since;
-- lost writes at the end of a log, once new writes have used their numbers again, if no read
-  record, signed line or later write of their session is left.
+- the last writes in a vault's order, once new writes have used their numbers again, if no
+  read record, signed line or later write of their sessions is left.
 
-**With a baseline**, whatever was already gone when the inventory was saved stays unseen. An
-inventory says which file changed, not what was in it.
+**With a baseline**, less stays unseen. Not detectable by comparing with the inventory:
+anything that was already gone when the inventory was saved. The files themselves are still
+checked, so such a loss is reported if they show it. What they never show is listed when
+this is run without `--previous`: it is the list above. An inventory says which file
+changed, not what was in it.
 
 **Either way:**
 
