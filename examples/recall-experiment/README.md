@@ -140,10 +140,11 @@ python3 examples/recall-experiment/decisions.py --binary rattle/rust/target/rele
 python3 examples/recall-experiment/decisions_test.py --binary rattle/rust/target/release/exograph
 ```
 
-Each packet has **five places** after merging, including titles. Each search
+Each packet has **up to five hits** after merging, including titles. Each search
 also has a five-hit cap. Direct, two queries and project glossary made 7, 14 and
 8 calls respectively across the seven cases, excluding verification repeats.
-The budget equalises final places only. Calls and reply bytes vary. All methods
+No final packet filled the budget. The largest held three hits. A second query
+can supply more evidence as well as change the order. Reply bytes vary. All methods
 ask for detailed hits under the same caller and filters as above. The reader sees
 only the returned lines and their locations in order, with no follow-up reads.
 The same isolated home, rebuild and hidden-vault checks apply. Missing text on a
@@ -173,6 +174,9 @@ all totals except `missing`.
 
 `effect` compares target rank to direct. `decision_effect` compares a correct
 cited answer, then a justified abstention, then an error, in descending order.
+A wrong value, obsolete citation or unjustified abstention counts as an error.
+`decision_on_rank_gain` counts improvements, ties and regressions among judged
+cases where rank rose.
 The corrected museum case is the only judged rank gain without a decision gain.
 The reader went from abstaining to making a wrong choice. For keys, Friday
 dropped from first to third without changing the cited answer. The separate
@@ -180,9 +184,11 @@ dropped from first to third without changing the cited answer. The separate
 when the correction comes first. The control is null if either hit is absent
 and never enters the totals.
 
-These rules recognise a few English phrases in public synthetic notes. They
-measure one reader's sensitivity to ordering. They cannot predict how a person
-or model handles corrections or estimate accuracy on other projects.
+These rules recognise a few English phrases in public synthetic notes. The
+reader never sees the question, so it could choose a reviewer when asked for
+a weekday. This measures one reader's sensitivity to ordering. It cannot
+predict how a person or model handles corrections or estimate accuracy on
+other projects.
 
 ## The glossary
 

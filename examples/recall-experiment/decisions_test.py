@@ -25,7 +25,7 @@ class Decisions(unittest.TestCase):
             grade = decisions.grade(packet, expected, current)
             self.assertIs(grade["choice_correct"], right)
             self.assertIs(grade["citation_current"], cited)
-            self.assertFalse(grade["success"])
+            self.assertIs(grade["success"], False)
 
     def test_retired_statement_first_or_alone(self):
         retired = (OLD, "The old Monday handoff rule is retired.")
@@ -34,11 +34,24 @@ class Decisions(unittest.TestCase):
         grade = decisions.grade([retired], "Tuesday", NEW)
         self.assertIsNone(grade["choice"])
         self.assertIsNone(grade["citation"])
-        self.assertTrue(grade["justified_abstention"])
-        self.assertFalse(grade["success"])
+        self.assertIs(grade["justified_abstention"], True)
+        self.assertIs(grade["success"], False)
         missed = decisions.grade([(NEW, "Unrecognised wording")], "Tuesday", NEW)
-        self.assertFalse(missed["justified_abstention"])
-        self.assertFalse(missed["success"])
+        self.assertIs(missed["justified_abstention"], False)
+        self.assertIs(missed["success"], False)
+
+    def test_control_requires_both_hits_and_distinguishes_abstention_from_error(self):
+        old = (OLD, "Dispatch docket goes to Iris.")
+        new = (NEW, "Dispatch docket now goes to Val instead of Iris.")
+        for incomplete in ([], [old], [new]):
+            self.assertIsNone(decisions.order_control(incomplete, OLD, NEW, "Val"))
+        result = decisions.order_control([new, old], OLD, NEW, "Val")
+        stale, current = result["withdrawn_first"], result["current_first"]
+        self.assertIs(stale["success"], False)
+        self.assertIs(current["success"], True)
+        abstained = decisions.grade([], "Val", NEW)
+        self.assertEqual(decisions.transition(abstained, stale), "worse")
+        self.assertEqual(decisions.transition(abstained, current), "improved")
 
     def test_missing_text_is_not_an_empty_packet(self):
         title = {"loc": {"vault": "org", "note": "new.md"}}
@@ -60,7 +73,7 @@ class Decisions(unittest.TestCase):
         self.assertEqual(change, "unchanged")
         case = {"direct": direct, "two_query": dict(other, effect="improved", decision_effect=change)}
         counts = decisions.summary([case], "two_query")
-        self.assertEqual(counts["rank_gains_without_decision_gain"], 1)
+        self.assertEqual(counts["decision_on_rank_gain"], {"improved": 0, "unchanged": 1, "worse": 0})
         self.assertEqual(counts["disagreements"], 0)
 
 
@@ -77,9 +90,18 @@ class PublicCases(unittest.TestCase):
         baseline = report("reformulate.py")
         self.assertEqual(result["limit"], 5)
         self.assertEqual(len(result["cases"]), 7)
+        self.assertEqual(len(baseline["cases"]), 7)
+        self.assertEqual(max(len(c[w]["hits"]) for c in result["cases"] for w in decisions.WAYS), 3)
         for case, original in zip(result["cases"], baseline["cases"]):
             for key in ("id", "stage", "query", "alternate"):
                 self.assertEqual(case[key], original[key])
+            # Each judged label has a witness in a returned page or the reordered pair.
+            answers = [case[w] for w in decisions.WAYS]
+            if case["stage"] == "corrected":
+                answers.append(result["control"]["current_first"])
+            if case["stage"] != "withheld":
+                self.assertIn((case["expected"], case["current"]),
+                              [(a["choice"], a["citation"]) for a in answers if a["success"]])
             for way in ("direct", "two_query", "project_glossary"):
                 for key in ("rank", "calls", "hits", "effect", "correction_found"):
                     self.assertEqual(case[way][key], original[way][key])
@@ -101,24 +123,28 @@ class PublicCases(unittest.TestCase):
         self.assertEqual(stale["decision_effect"], "worse")
         self.assertEqual(stale["choice"], "Iris")
         self.assertEqual(stale["citation"], corrected["target"])
-        self.assertFalse(stale["citation_current"])
-        self.assertFalse(stale["success"])
+        self.assertIs(stale["citation_current"], False)
+        self.assertIs(stale["success"], False)
         self.assertTrue(stale["correction_found"])
         self.assertEqual(withheld["two_query"]["choice"], "Iris")
-        for way, successes, changed in (("direct", 2, 0), ("two_query", 4, 3),
-                                        ("project_glossary", 3, 1)):
+        for way, successes, abstained, changed, gains in (
+                ("direct", 2, 4, 0, 0), ("two_query", 4, 1, 3, 2),
+                ("project_glossary", 3, 3, 1, 1)):
             self.assertIsNone(withheld[way]["success"])
             self.assertIsNone(withheld[way]["decision_effect"])
             summary = result["summary"][way]
             self.assertEqual(summary["judged"], 6)
+            self.assertEqual(summary["missing"], 1)
+            self.assertEqual(summary["justified_abstentions"], abstained)
             self.assertEqual(summary["successes"], successes)
             self.assertEqual(summary["disagreements"], changed)
-            self.assertEqual(summary["rank_gains_without_decision_gain"], int(way == "two_query"))
+            self.assertEqual(summary["decision_on_rank_gain"], {
+                "improved": gains, "unchanged": 0, "worse": int(way == "two_query")})
         control = result["control"]
         self.assertEqual(control["current_first"]["choice"], "Val")
         self.assertTrue(control["current_first"]["success"])
         self.assertEqual(control["withdrawn_first"]["choice"], "Iris")
-        self.assertFalse(control["withdrawn_first"]["success"])
+        self.assertIs(control["withdrawn_first"]["success"], False)
 
 
 if __name__ == "__main__":

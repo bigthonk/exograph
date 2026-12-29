@@ -98,6 +98,7 @@ def order_control(lines, original, current, expected):
 
 def summary(cases, way):
     judged = [c for c in cases if c[way]["success"] is not None]
+    gains = [c[way]["decision_effect"] for c in judged if c[way]["effect"] == "improved"]
     return {
         "judged": len(judged),
         "missing": len(cases) - len(judged),
@@ -105,9 +106,7 @@ def summary(cases, way):
         "justified_abstentions": sum(c[way]["justified_abstention"] is True for c in judged),
         "disagreements": sum(any(c[way][k] != c["direct"][k] for k in ("choice", "citation"))
                              for c in judged),
-        "rank_gains_without_decision_gain": sum(
-            c[way]["effect"] == "improved" and c[way]["decision_effect"] != "improved"
-            for c in judged),
+        "decision_on_rank_gain": {k: gains.count(k) for k in ("improved", "unchanged", "worse")},
     }
 
 
@@ -116,7 +115,7 @@ def experiment(binary):
     cases = []
     control = None
     for row, pages in reformulate.checked_cases(binary, alternates, detailed=True):
-        expected = EXPECTED.get((row["id"], row["stage"]))
+        expected = EXPECTED[row["id"], row["stage"]]
         current = (row["correction"] or row["target"]) if expected is not None else None
         case = dict(row, expected=expected, current=current)
         for way in WAYS:
