@@ -162,8 +162,9 @@ A dependency is a line of its own, in any note of the same vault.
   answer, an unsupported record and an exhausted limit all look the
   same. Usage errors exit 2.
 - All references share one vault, where pointers resolve. The report
-  quotes only lines that this caller's `read` returned. Keep it within
-  that audience. A dependency recorded in another vault is invisible.
+  names only lines that this caller's `read` or `links` returned. Keep
+  it within that audience. A dependency recorded in another vault is
+  invisible.
 - Dependencies are human assertions, and so is the `measurable: `
   marker. The command cannot tell a measured answer from a stated one,
   authenticate an author or find a dependency nobody wrote down.
