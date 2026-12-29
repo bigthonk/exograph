@@ -216,10 +216,12 @@ ends the run before the next request. The ceiling is 24 MCP tool calls with
 both filters named and 16 with one.
 
 A line that can't be read gives the same unavailable message and exit 1 as
-any other missing data. That covers a hidden, missing or changed reference and
-an incomplete answer. No search runs after a failed first read. A JSON report
-exits 0 and is about a line this caller read. Its `miss` is a negative result
-of an exhausted search.
+any other missing data. That covers a hidden or missing reference, a read that
+describes another line, a change during the run and an incomplete answer. No
+search runs after a failed first read. A note edited before the run gives a
+report about the line as it is now, unless `--checksum` pins the revision. A
+JSON report exits 0 and is about a line this caller read. Its `miss` is a
+negative result of an exhausted search.
 
 Limits to keep in mind.
 

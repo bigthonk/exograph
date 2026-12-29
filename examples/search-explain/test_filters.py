@@ -24,6 +24,14 @@ PAGE = dict(hits=[], more=False, vaults=["org"])
 HIT = dict(loc=LOC, scope="notes", score=1)
 TITLE = dict(loc={k: v for k, v in LOC.items() if k != "lines"}, scope="notes", score=1)
 MORE = dict(PAGE, hits=[TITLE], more=True, cursor="next")
+# What a detailed read says about an observation, here with a validity interval.
+OBSERVED = dict(
+    anchors=[], category="decision", date="2026-10-11", written="2026-10-11", pointers=[],
+    provenance="stated", sources=[], unsourced="session 2026-10-11",
+    author=dict(actor="person:ira", chain=["person:ira"], id="61868b84", kind="human",
+                identity_trust="local", origin="implicit", owners={}),
+    loc=dict(LOC, line_id="c0a6d3d154a3"), valid={"from": "2026-10-11", "to": "2026-11-01"})
+DATED = dict(READ, drift=[], lines=[OBSERVED])
 # The mock line has no validity, so the read says that any date filter excludes it.
 SEARCH = dict(scope=["notes"], query="blue", mode="words", limit=1, vault=["org"],
               path="ochre", as_of="2026-11-01")
@@ -167,6 +175,9 @@ class Bounded(unittest.TestCase):
             [READ, PAGE, READ, PAGE, READ, PAGE, changed],
             [READ, PAGE, READ, PAGE, READ, PAGE, READ, PAGE, changed],
             [READ, PAGE, READ, wider],
+            # More pages are on offer, and none is asked for from a wider search.
+            [READ, PAGE, READ, dict(MORE, vaults=["org", "person/zoe"])],
+            [READ, PAGE, READ, PAGE, READ, dict(MORE, vaults=[])],
             [READ, PAGE, READ, PAGE, READ, dict(PAGE, vaults=[])],
             [READ, PAGE, READ, MORE, wider],
             [READ, PAGE, READ, dict(PAGE, hits=[stale])],
@@ -194,6 +205,32 @@ class Bounded(unittest.TestCase):
             explain.filter_report(server, SEARCH, REF, BOTH)
         self.assertEqual(server.call.call_count, 2)
 
+    def test_validity_counts_only_from_the_read_line_itself(self):
+        found = dict(PAGE, hits=[HIT])
+        cobalt = dict(SEARCH, path="cobalt")
+        read = ("read", dict(REF, verbosity="detailed"))
+        self.assertEqual(explain.mcp.check(*read, True, DATED), [])
+        for day, evidence, assessment in [("2026-11-01", "ended", "date_filter"),
+                                          ("2026-10-10", "before_start", "date_filter"),
+                                          ("2026-10-31", "within", "unexplained")]:
+            server, report = run([DATED, PAGE, DATED, found, DATED, PAGE, DATED],
+                                 search=dict(cobalt, as_of=day))
+            self.assertEqual(report["evidence"], dict(as_of=evidence, path="inside"))
+            self.assertEqual(report["assessment"], assessment)
+        elsewhere = [dict(LOC, lines=[4, 4]), dict(LOC, note="cobalt/other.md"),
+                     dict(LOC, checksum="sha256:" + "b" * 64), dict(LOC, vault="person/ira")]
+        rows = [[dict(OBSERVED, loc=dict(loc, line_id="c0a6d3d154a3"))] for loc in elsewhere]
+        for lines in [*rows, [OBSERVED, OBSERVED], [OBSERVED, rows[0][0]]]:
+            with self.subTest(lines=lines):
+                server = Mock()
+                # The answers after the first would make a date_filter report from this read.
+                other = dict(DATED, lines=lines)
+                server.call.side_effect = [(True, reply, 0) for reply in
+                                           [other, PAGE, other, found, other, PAGE, other]]
+                with self.assertRaises((explain.Unavailable, ValueError)):
+                    explain.filter_report(server, cobalt, REF, BOTH)
+                self.assertEqual(sent(server), [read])
+
     def test_first_read_decides_before_any_search(self):
         for ok, body, checksum in [
             (False, {"error": {"code": "not_found"}}, None),
@@ -211,8 +248,12 @@ class Bounded(unittest.TestCase):
 class Judged(unittest.TestCase):
     def test_line_evidence_at_each_boundary(self):
         def found(valid, **search):
-            line = {"valid": valid} if valid else {}
+            line = dict(loc=LOC, valid=valid) if valid else dict(loc=LOC)
             return filters.evidence(search, dict(loc=LOC, lines=[line]))
+
+        for body in (dict(loc=LOC), dict(loc=LOC, lines=[])):
+            self.assertEqual(filters.evidence(dict(as_of="2026-10-11"), body),
+                             dict(as_of="no_validity"))
 
         span = {"from": "2026-10-11", "to": "2026-10-12"}
         for valid, day, expected in [
@@ -381,6 +422,12 @@ class Workflow(Isolated):
             responsible=["as_of"], cost=dict(searches=3, reads=4, calls=7, max_calls=24)))
         alone = self.run_cli("Dune permits", 14, "--as-of", "2026-10-12", "--isolate", "as-of")
         self.assertEqual(alone["assessment"], "date_filter")
+        ok, line, _ = self.session().call("read", dict(vault="org", note=self.note,
+                                                       lines=[14, 14]))
+        self.assertTrue(ok)
+        self.assertEqual(alone, self.run_cli("Dune permits", 14, "--as-of", "2026-10-12",
+                                             "--isolate", "as-of", "--checksum",
+                                             line["loc"]["checksum"]))
         self.assertEqual(alone["evidence"], dict(as_of="ended"))
         self.assertEqual(alone["cost"], dict(searches=2, reads=3, calls=5, max_calls=16))
         # The day before the end still finds the line, so there is nothing to explain.

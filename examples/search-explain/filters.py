@@ -37,11 +37,20 @@ def observation(scan):
                 more=scan.more, partial_match=scan.fallback)
 
 
+def own_validity(body):
+    """The interval of the read line itself. Another line's interval is no evidence."""
+    rows = body.get("lines", [])
+    if len(rows) > 1 or any(row["loc"][key] != body["loc"][key] for row in rows
+                            for key in ("vault", "note", "checksum", "lines")):
+        raise ValueError
+    return rows[0].get("valid") if rows else None
+
+
 def evidence(search, body):
     """What the readable line says about each date or path filter of the search."""
     found = {}
     if "as_of" in search:
-        day, valid = search["as_of"], snapshots.validity(body)
+        day, valid = search["as_of"], own_validity(body)
         if not valid:
             found["as_of"] = "no_validity"
         elif day < valid["from"]:
@@ -75,8 +84,7 @@ def assess(original, in_vaults, trials, found):
     return NAMED[tuple(excluding)], excluding
 
 
-def report(search, selected, body, original, in_vaults, trials, ceiling):
-    found = evidence(search, body)
+def report(search, selected, found, original, in_vaults, trials, ceiling):
     assessment, responsible = assess(original, in_vaults, trials, found)
     searches = original["page"] + sum(trial["searches"] for trial in trials)
     reads = 2 + len(trials)

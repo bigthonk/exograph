@@ -54,13 +54,16 @@ class Scan(NamedTuple):
     more: bool
 
 
-def locate(server, search, target, max_pages=MAX_PAGES):
+def locate(server, search, target, max_pages=MAX_PAGES, vaults=None):
     """Count actual hits (including titles) until the target or the end."""
     args = search.copy()
     rank = 0
     for page in range(1, max_pages + 1):
         body = checked(server, "search", args)
         if page == 1:
+            # A search that must stay within known vaults stops at its first answer.
+            if vaults is not None and body["vaults"] != vaults:
+                raise Unavailable
             vaults = body["vaults"]
             fallback = body.get("match") == "partial"
         elif body["vaults"] != vaults or (body.get("match") == "partial") != fallback:
@@ -141,7 +144,12 @@ def snapshot_report(server, search, ref, args, flags):
 
 def filter_report(server, search, ref, selected, checksum=None):
     """Remove the selected filters in bounded trials for the same line. Saves nothing."""
-    body, scan = observe(server, search, ref, checksum)
+    body = read_line(server, ref)
+    if checksum is not None and body["loc"]["checksum"] != checksum:
+        raise Unavailable
+    # A read that describes another line is refused here, before any search.
+    found = filters.evidence(search, body)
+    scan = locate(server, search, body["loc"])
     if read_line(server, ref) != body:
         raise Unavailable
     original = filters.observation(scan)
@@ -150,12 +158,13 @@ def filter_report(server, search, ref, selected, checksum=None):
     for names in filters.steps(selected) if original["result"] == "miss" and in_vaults else []:
         if len(names) > 1 and not filters.together(trials):
             break
-        trial = locate(server, filters.without(search, names), body["loc"], filters.TRIAL_PAGES)
         # The caller and the vault filter never change, so the searched vaults must not.
-        if trial.vaults != scan.vaults or read_line(server, ref) != body:
+        trial = locate(server, filters.without(search, names), body["loc"], filters.TRIAL_PAGES,
+                       scan.vaults)
+        if read_line(server, ref) != body:
             raise Unavailable
         trials.append(dict(without=names, **filters.observation(trial), searches=trial.page))
-    return filters.report(search, selected, body, original, in_vaults, trials,
+    return filters.report(search, selected, found, original, in_vaults, trials,
                           filters.max_calls(selected, MAX_PAGES))
 
 
