@@ -32,7 +32,7 @@ def review_key(kind, loc):
 
 
 class Batch:
-    """One trusted reconcile-append check result. Never retain a note between reports."""
+    """One trusted reconcile-append result for 2–50 observations. Never retain a note between reports."""
 
     def __init__(self, result):
         self.result = result
@@ -113,14 +113,12 @@ class Batch:
         return reviews
 
     def follow(self, member, row, note, incoming):
-        visited = set()
+        # The same bound stops cycles and long chains, even within one note.
         for depth in range(MAX_HOPS + 1):
             loc = row["loc"]
             path, ident = loc["note"], loc["line_id"]
-            key = (path, ident)
-            if key in visited or not effective(row["valid"]["from"]):
+            if not effective(row["valid"]["from"]):
                 return
-            visited.add(key)
             reviews = self.reviews_at(note(path), row, incoming)
             if reviews is None:
                 return

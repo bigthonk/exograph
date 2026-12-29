@@ -153,6 +153,45 @@ class Batch(unittest.TestCase):
         new["pointers"][0]["target"] = "Another"
         self.check("current unavailable current")
 
+    def test_only_effective_lines_are_current(self):
+        for validity in ({"from": "2026-12-01", "to": "2026-12-02"},
+                         {"from": "12/02"}, {"from": "2026-12-20"}):
+            self.rows[1]["valid"] = validity
+            self.check("current unavailable current")
+
+    def test_future_and_backdated_corrections(self):
+        new, = self.note(run.NEW, ["next"])
+        self.replace(self.rows[1], new)
+        for day in ("2026-12-20", "2026-11-30"):
+            new["valid"]["from"] = self.rows[1]["valid"]["to"] = day
+            self.check("current unavailable current")
+
+    def test_replacement_needs_its_category_and_write_id(self):
+        new, = self.note(run.NEW, ["next"])
+        self.replace(self.rows[1], new)
+        for changes in (dict(category="decision"), dict(write_id="bad")):
+            self.notes[run.NEW]["lines"] = [dict(new, **changes)]
+            self.check("current unavailable current")
+
+    def test_missing_summary_or_duplicate_edge(self):
+        new, = self.note(run.NEW, ["next"])
+        self.replace(self.rows[1], new)
+        self.edges *= 2
+        self.check("current unavailable current")
+        self.edges.pop()
+        del self.notes[run.LOG]["superseded"]
+        self.check("current unavailable current")
+
+    def test_incomplete_or_unrelated_links(self):
+        new, = self.note(run.NEW, ["next"])
+        self.replace(self.rows[1], new)
+        edge, = self.edges
+        for changes in (dict(cut=True), dict(kind="evidence"), dict(to=dict(edge["to"], checksum="stale"))):
+            self.edges = [dict(edge, **changes)]
+            self.check("current unavailable current")
+        self.incoming = Mock(return_value=dict(edges=[], more=False, vaults=[]))
+        self.check("unavailable unavailable unavailable")
+
     def test_does_not_follow_another_vault(self):
         new, = self.note(run.NEW, ["next"])
         self.replace(self.rows[1], new)
@@ -162,9 +201,13 @@ class Batch(unittest.TestCase):
 
     def test_bound_applies_even_inside_one_note(self):
         old = self.rows[1]
-        for day, new in enumerate(self.note(run.NEW, list("abcde")), 2):
+        rows = self.note(run.NEW, list("abcde"))
+        for day, new in enumerate(rows[:4], 2):
             self.replace(old, new, "2026-12-%02d" % day)
             old = new
+        middle = self.check("current replaced current")[1]
+        self.assertEqual(middle["current"], batch.citation(rows[3]))
+        self.replace(old, rows[4], "2026-12-06")
         self.check("current unavailable current")
 
     def test_cycle_stops_without_a_winner(self):

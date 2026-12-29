@@ -113,8 +113,10 @@ Keep the result unknown and ask a person in doubtful cases.
 ## Which members of a recovered batch still hold?
 
 After the [local capture and check workflow](../../rattle/rust/crates/exograph/cargo/reconcile.md),
-keep the `matched` result with the approved request. **Do not resend any part of
-the batch.** A match establishes delivery. Before reusing the observations, read
+keep the `matched` result with the approved request. This reader expects a batch
+of 2 to 50 observations. For one observation, see the receipt check above.
+**Do not resend any part of the batch.** A match establishes delivery.
+Before reusing the observations, read
 the original note again at detailed verbosity as the authorized reader. Compare
 every line with that write ID to `written`, in order, by both line number and
 line ID. An incomplete read or a mismatch leaves the members unavailable.
@@ -142,10 +144,10 @@ numbers keep them separate.
 | Stage in `batch.json` | Delivery | First | Middle | Last |
 | --- | --- | --- | --- | --- |
 | lost reply | delivered | current | current | current |
-| corrected in Night | delivered | current | replaced | current |
-| rebuilt index | delivered | current | replaced | current |
-| Night unreadable | delivered | current | unavailable | current |
-| access restored, correction challenged | delivered | current | contested | current |
+| corrected | delivered | current | replaced | current |
+| rebuilt | delivered | current | replaced | current |
+| restricted | delivered | current | unavailable | current |
+| challenged correction | delivered | current | contested | current |
 
 Use only a member's `current` citation. For a replaced member this points to
 the last verified correction. `original` identifies the delivered occurrence
