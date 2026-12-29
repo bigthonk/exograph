@@ -1404,6 +1404,306 @@ class LiveExecutorMappingTests(unittest.TestCase):
                 self.assertEqual(passes[0], passes[1])
                 self.assertEqual((rep["status"], rep["reasons"]), ("unknown", ["incomplete"]))
 
+    def test_partial_visibility_never_supports_a_destination_the_spec_cannot_confirm(self):
+        # Approvals in a vault everyone reads commit to destination a1/Peak. c1 lies in
+        # team/ash, which person:alex cannot read, so Alex cannot check the complete spec.
+        shared_pairs = [
+            ("a1", ("team/executor", "Quill"), ("team/peak", "Peak")),
+            ("b1", ("team/executor", "Atlas"), ("team/peak", "River")),
+            ("c1", ("team/executor", "Loft"), ("team/ash", "Pine")),
+        ]
+        shared_mapping = self.fx.approve_mapping(
+            mapping_id="map-shared-dest-v1",
+            issuer="person:carol",
+            ev_vault="org",
+            ev_note="mappings/shared-dest.md",
+            ev_title="Shared Destination Approvals",
+            source_rel="sources/shared-dest-review.md",
+            source_title="Shared Destination Review",
+            source_text="Cross-register approval in org with destination Peak.",
+            valid_from="2025-05-01",
+            valid_to="2099-01-01",
+            obs_date="2025-05-07",
+            operation=replay.OPERATION,
+            pairs=shared_pairs,
+            dest_alias="a1",
+        )
+        self.fx.sync()
+        shared_handoff = copy.deepcopy(self.fx.peak_handoff)
+        shared_handoff["aliases"][2]["receiving_project"] = {
+            "principal": replay.PRINCIPAL, "vault": "team/ash", "project": "Pine",
+        }
+        shared_handoff["aliases"][2]["receiving_finding_ref"] = self.fx.ash_findings["Pine"]
+
+        # Both submitted destinations switched from Peak to b1/River; approvals unchanged.
+        river_handoff = copy.deepcopy(shared_handoff)
+        river_handoff["receiving"]["destination"]["project"] = "River"
+        river_mapping = copy.deepcopy(shared_mapping)
+        river_mapping["destination"] = {
+            "alias": "b1",
+            "executor_project": copy.deepcopy(shared_mapping["aliases"][1]["executor_project"]),
+            "receiving_project": copy.deepcopy(shared_mapping["aliases"][1]["receiving_project"]),
+        }
+
+        reports = {}
+        for name, handoff, mapping in (
+            ("approved_peak", shared_handoff, shared_mapping),
+            ("unapproved_river", river_handoff, river_mapping),
+        ):
+            with self.subTest(destination=name):
+                code, report, err = self.fx.run_verify(handoff, mapping, actor="person:alex")
+                reports[name] = report
+                self.assertEqual(
+                    (err, code, report["status"], report["coverage"]),
+                    ("", 2, "unknown", "incomplete"),
+                )
+                evidence = report["mapping_evidence"]
+                self.assertEqual(
+                    evidence["destination"], {"status": "unknown", "reason": "unavailable"}
+                )
+                self.assertEqual(evidence["supported_aliases"], ["a1", "b1"])
+                self.assertEqual(evidence["rejected_aliases"], [])
+                self.assertEqual(evidence["unknown_aliases"], ["c1"])
+                self.assertEqual(
+                    evidence["aliases"][2],
+                    {"alias": "c1", "status": "unknown", "reason": "unavailable"},
+                )
+                for row in evidence["aliases"]:
+                    self.assertNotIn("is_destination", row)
+                for hidden in ("team/ash", "Ash", "Pine"):
+                    self.assertNotIn(hidden, json.dumps(report))
+                self.assert_never_grants(report)
+
+        # The answer does not tell the approved destination from the unapproved one.
+        self.assertEqual(reports["unapproved_river"], reports["approved_peak"])
+
+        # Hidden-row isolation holds with the switched destination as well.
+        river_mapping_elm = copy.deepcopy(river_mapping)
+        river_mapping_elm["aliases"][2]["receiving_project"]["project"] = "Elm"
+        code, report_elm, err = self.fx.run_verify(
+            river_handoff, river_mapping_elm, actor="person:alex"
+        )
+        self.assertEqual((err, code), ("", 2))
+        self.assertEqual(report_elm, reports["unapproved_river"])
+
+        # A definite negative on visible input stays a negative: the two submitted
+        # destinations disagree, whatever the hidden row holds.
+        code, report, err = self.fx.run_verify(river_handoff, shared_mapping, actor="person:alex")
+        self.assertEqual((err, code, report["status"]), ("", 2, "unknown"))
+        dest = report["mapping_evidence"]["destination"]
+        self.assertEqual((dest["status"], dest["reason"]), ("rejected", "destination_mismatch"))
+        self.assertNotIn("evidenced_receiving_project", dest)
+
+        # Control with the complete spec in view: the same switch is rejected by the spec
+        # digest, and the approved destination is still affirmed.
+        river_full_handoff = copy.deepcopy(self.fx.peak_handoff)
+        river_full_handoff["receiving"]["destination"]["project"] = "River"
+        river_full_mapping = copy.deepcopy(self.fx.peak_mapping)
+        river_full_mapping["destination"] = {
+            "alias": "b1",
+            "executor_project": copy.deepcopy(self.fx.peak_mapping["aliases"][1]["executor_project"]),
+            "receiving_project": copy.deepcopy(self.fx.peak_mapping["aliases"][1]["receiving_project"]),
+        }
+        code, report, err = self.fx.run_verify(river_full_handoff, river_full_mapping)
+        self.assertEqual((err, code, report["status"]), ("", 1, "rejected"))
+        self.assertEqual(report["reasons"], ["evidence_mismatch"])
+        self.assertEqual(report["mapping_evidence"]["supported_aliases"], [])
+        self.assertNotEqual(report["mapping_evidence"]["destination"]["status"], "supported")
+
+        code, report, err = self.fx.run_verify(self.fx.peak_handoff, self.fx.peak_mapping)
+        self.assertEqual((err, code, report["status"]), ("", 0, "verified"))
+        self.assertEqual(report["mapping_evidence"]["destination"]["status"], "supported")
+        self.assertEqual(
+            [row["is_destination"] for row in report["mapping_evidence"]["aliases"]],
+            [True, False, False],
+        )
+
+    def test_missing_cited_finding_is_unknown_whatever_else_would_reject(self):
+        # Delete the executor finding cited by a1 and keep Quill's [project] marker.
+        quill_note = self.fx.root / "vaults/team/executor/exploration/Quill.md"
+        orig_quill = quill_note.read_text(encoding="utf-8")
+        kept = [line for line in orig_quill.splitlines() if not line.startswith("- [finding] ")]
+        self.assertTrue(any(line.startswith("- [project] Quill ") for line in kept))
+        quill_note.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        self.fx.sync()
+
+        handoff = self.fx.peak_handoff
+        mapping = self.fx.peak_mapping
+
+        other_operation = copy.deepcopy(handoff)
+        other_operation["operation"] = "note_append"
+
+        other_receiving_endpoint = copy.deepcopy(handoff)
+        other_receiving_endpoint["aliases"][0]["receiving_project"]["project"] = "River"
+
+        foreign_receiving_vault = copy.deepcopy(handoff)
+        foreign_receiving_vault["aliases"][0]["receiving_project"]["vault"] = "team/ash"
+
+        unmapped = copy.deepcopy(mapping)
+        unmapped["aliases"] = unmapped["aliases"][1:]
+
+        many_to_one = copy.deepcopy(handoff)
+        many_to_one["aliases"][0]["receiving_project"] = copy.deepcopy(
+            handoff["aliases"][1]["receiving_project"]
+        )
+        many_to_one["aliases"][0]["receiving_finding_ref"] = handoff["aliases"][1][
+            "receiving_finding_ref"
+        ]
+
+        unscheduled_finding = self.fx.add_register_line(
+            "team/peak", "Peak", "finding", f"99 {replay.TEST_ID} duplicate_save", "2025-05-07"
+        )
+        self.fx.sync()
+        not_in_request = copy.deepcopy(handoff)
+        not_in_request["aliases"][0]["receiving_finding_ref"] = unscheduled_finding
+
+        # (name, handoff, mapping, receiving register status). The last two cases cite a
+        # receiving finding set that the scheduled request does not have, which rejects the
+        # receiving register itself. The executor register, where the finding is missing,
+        # is verified in every case.
+        cases = (
+            ("missing_only", handoff, mapping, "verified"),
+            ("operation_mismatch", other_operation, mapping, "verified"),
+            ("receiving_endpoint_mismatch", other_receiving_endpoint, mapping, "verified"),
+            ("receiving_endpoint_other_vault", foreign_receiving_vault, mapping, "verified"),
+            ("unmapped_alias", handoff, unmapped, "verified"),
+            ("ambiguous_alias", many_to_one, mapping, "rejected"),
+            ("finding_not_in_request", not_in_request, mapping, "rejected"),
+        )
+        for name, case_handoff, case_mapping, receiving_status in cases:
+            with self.subTest(other_reason=name):
+                code, report, err = self.fx.run_verify(case_handoff, case_mapping)
+                self.assertEqual(
+                    (err, code, report["status"], report["coverage"]),
+                    ("", 2, "unknown", "incomplete"),
+                )
+                self.assertEqual(report["reasons"], ["unavailable"])
+                evidence = report["mapping_evidence"]
+                self.assertEqual(
+                    evidence["aliases"][0],
+                    {**case_handoff["aliases"][0], "status": "unknown", "reason": "unavailable"},
+                )
+                self.assertIn("a1", evidence["unknown_aliases"])
+                self.assertNotIn("a1", evidence["rejected_aliases"])
+                self.assertNotIn("a1", evidence["supported_aliases"])
+                self.assertEqual(evidence["registers"]["executor"]["status"], "verified")
+                self.assertEqual(evidence["registers"]["receiving"]["status"], receiving_status)
+                self.assert_never_grants(report)
+
+        # The same holds for a receiving finding that is gone while the request still cites it.
+        quill_note.write_text(orig_quill, encoding="utf-8")
+        river_note = self.fx.root / "vaults/team/peak/exploration/River.md"
+        orig_river = river_note.read_text(encoding="utf-8")
+        river_note.write_text(
+            "\n".join(
+                line for line in orig_river.splitlines() if not line.startswith("- [finding] ")
+            ) + "\n",
+            encoding="utf-8",
+        )
+        self.fx.sync()
+        code, report, err = self.fx.run_verify(other_operation, mapping)
+        self.assertEqual(
+            (err, code, report["status"], report["coverage"]), ("", 2, "unknown", "incomplete")
+        )
+        self.assertEqual(report["reasons"], ["unavailable"])
+        evidence = report["mapping_evidence"]
+        self.assertEqual(evidence["unknown_aliases"], ["b1"])
+        self.assertEqual(evidence["rejected_aliases"], ["a1", "c1"])
+        self.assertEqual(
+            evidence["aliases"][1],
+            {**other_operation["aliases"][1], "status": "unknown", "reason": "unavailable"},
+        )
+
+        # Control: with every cited finding back in place the other reason is a negative again.
+        river_note.write_text(orig_river, encoding="utf-8")
+        self.fx.sync()
+        code, report, err = self.fx.run_verify(other_operation, mapping)
+        self.assertEqual(
+            (err, code, report["status"], report["coverage"]), ("", 1, "rejected", "complete")
+        )
+        self.assertEqual(report["reasons"], ["operation_mismatch"])
+        self.assertEqual(report["mapping_evidence"]["rejected_aliases"], ["a1", "b1", "c1"])
+
+    def test_request_and_test_ids_are_printed_only_when_the_records_confirm_them(self):
+        secret_request_id = "explore-Ash-confidential-req"
+        secret_test_id = "ash_confidential_trigger"
+
+        # 1. Restricted Ash handoff with Peak's vault and request reference substituted, the
+        #    Ash projects and the confidential ids kept. The register is rejected on its scope.
+        substituted = copy.deepcopy(self.fx.ash_handoff)
+        substituted["request_id"] = secret_request_id
+        substituted["test_id"] = secret_test_id
+        substituted["receiving"]["vault"] = "team/peak"
+        substituted["receiving"]["request_ref"] = self.fx.peak_request_ref
+        pass_calls, report = self.record_calls("person:alex", substituted, self.fx.ash_mapping)
+        self.assertEqual((report["status"], report["coverage"]), ("unknown", "incomplete"))
+        self.assertEqual(
+            report["mapping_evidence"]["registers"]["receiving"],
+            {"status": "rejected", "reason": "register_mismatch"},
+        )
+        queried = 0
+        for calls in pass_calls:
+            for tool, args, _ in calls:
+                queried += 1
+                if tool in ("read", "links"):
+                    self.assertNotEqual(args.get("vault"), "team/ash")
+                if tool == "search":
+                    self.assertNotIn("team/ash", args.get("vault", []))
+        self.assertGreater(queried, 0)
+        dumped = json.dumps(report)
+        for hidden in (
+            secret_request_id, secret_test_id, "team/ash", "Ash", "Elm", "Pine", "map-ash-v1",
+            self.fx.ash_request_ref, *self.fx.ash_findings.values(),
+        ):
+            self.assertNotIn(hidden, dumped)
+        for field in ("request_id", "test_id", "proposed_operation"):
+            self.assertNotIn(field, report["mapping_evidence"])
+        self.assert_never_grants(report)
+
+        # 2. The same through the command line, as the caller sees it.
+        code, cli_report, err = self.fx.run_verify(
+            substituted, self.fx.ash_mapping, actor="person:alex"
+        )
+        self.assertEqual((err, code, cli_report), ("", 2, report))
+
+        # 3. Ids that the readable records contradict are not printed either.
+        for field, value in (("request_id", "explore-not-the-scheduled-one"),
+                             ("test_id", "not_the_scheduled_trigger")):
+            with self.subTest(contradicted=field):
+                wrong = copy.deepcopy(self.fx.peak_handoff)
+                wrong[field] = value
+                code, report, err = self.fx.run_verify(wrong, self.fx.peak_mapping)
+                self.assertEqual((err, code, report["status"]), ("", 1, "rejected"))
+                self.assertEqual(report["reasons"], ["register_mismatch"])
+                self.assertNotIn(value, json.dumps(report))
+                self.assertNotIn("request_id", report["mapping_evidence"])
+                self.assertNotIn("test_id", report["mapping_evidence"])
+
+        # 4. A rejected executor register leaves the test id unconfirmed on that side.
+        wrong_exec_scope = copy.deepcopy(self.fx.peak_handoff)
+        wrong_exec_scope["executor"]["projects"] = ["Quill", "Atlas"]
+        code, report, err = self.fx.run_verify(wrong_exec_scope, self.fx.peak_mapping)
+        self.assertEqual((err, code, report["status"]), ("", 1, "rejected"))
+        self.assertEqual(report["mapping_evidence"]["registers"]["executor"]["status"], "rejected")
+        self.assertEqual(report["mapping_evidence"]["request_id"], replay.REQUEST_ID)
+        self.assertNotIn("test_id", report["mapping_evidence"])
+        self.assertNotIn("proposed_operation", report["mapping_evidence"])
+
+        # 5. Control: ids confirmed by the scheduled request are printed, also when the
+        #    result is negative for another reason.
+        swapped = copy.deepcopy(self.fx.peak_handoff)
+        swapped["receiving"]["destination"]["project"] = "Delta"
+        for name, handoff, status in (
+            ("verified", self.fx.peak_handoff, "verified"),
+            ("destination_mismatch", swapped, "rejected"),
+        ):
+            with self.subTest(confirmed=name):
+                _, report, _ = self.fx.run_verify(handoff, self.fx.peak_mapping)
+                self.assertEqual(report["status"], status)
+                self.assertEqual(report["mapping_evidence"]["request_id"], replay.REQUEST_ID)
+                self.assertEqual(report["mapping_evidence"]["test_id"], replay.TEST_ID)
+                self.assertEqual(report["mapping_evidence"]["proposed_operation"], replay.OPERATION)
+
     def test_replay_script_isolates_every_subprocess_env_under_optimization(self):
         # Instrument the exograph binary via a wrapper script that logs HOME and XDG_CONFIG_HOME
         # for EVERY spawned exograph process (sync, note_append serve, verify serve).

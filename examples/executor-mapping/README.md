@@ -131,7 +131,12 @@ The JSON report always separates three top-level sections:
   verified register summaries. On `destination_mismatch`, the mapping's
   unverified target is labeled `claimed_receiving_project` and any verified
   Exograph approval target is reported separately as
-  `evidenced_receiving_project`.
+  `evidenced_receiving_project`. A supported alias carries `is_destination`
+  only when the complete `spec` digest was checked. `request_id` is printed
+  only when the receiving register is `verified`, which means its scheduled
+  `[request]` entry holds exactly this id and test id. `test_id` and
+  `proposed_operation` are printed only when both registers are `verified`.
+  Ids from the handoff that no record confirms are never repeated.
 - `access_rights`: the caller's read-only session visibility from `status`
   (`principal`, `caller_chain`, `identity_trust`, `readable_vaults`,
   `writable_vaults`) with `"grants_access": false`.
@@ -143,7 +148,7 @@ The JSON report always separates three top-level sections:
 | --- | --- | ---: | --- |
 | `verified` | `complete` | 0 | Both endpoints, register records, destination, active interval, issuer, operation, complete mapping `spec` digest, single approval record, and cited evidence (including complete source digest verification) checked out across two identical read passes. |
 | `rejected` | `complete` | 1 | A definitive negative result on visible records: `ambiguous_alias` (many-to-one, one-to-many, or duplicate), `expired`, `not_yet_valid`, `interval_mismatch`, `revoked`, `destination_mismatch`, `operation_mismatch`, `issuer_mismatch`, `endpoint_mismatch`, `unmapped_alias`, `checksum_mismatch`, `source_mismatch`, `evidence_mismatch`, or `register_mismatch`. |
-| `unknown` | `incomplete` | 2 | Missing (including absent `[scope]` or `[project]` markers), inaccessible, disputed (`contradicts`, always taking precedence over rejections such as `supersedes`, checksum drift, operation mismatch, or endpoint mismatch on visible aliases), truncated, cut, skipped, inconsistent, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
+| `unknown` | `incomplete` | 2 | Missing (including absent `[scope]` or `[project]` markers, and a cited finding that a verified register does not hold, which is reported before any rejection of the same alias such as `operation_mismatch`, `endpoint_mismatch`, `unmapped_alias` or `ambiguous_alias`), inaccessible, disputed (`contradicts`, always taking precedence over rejections such as `supersedes`, checksum drift, operation mismatch, or endpoint mismatch on visible aliases), truncated, cut, skipped, inconsistent, unstable, or invalid input/session data. Never treated as a negative result and never passes. |
 
 Visibility requires BOTH `principal == status.server.principal` AND
 `vault in status.server.vaults`. Effective visibility is computed per joined
@@ -154,6 +159,16 @@ grouping, full-request set checks, and complete `spec` digest comparisons
 (while still enforcing per-alias request membership and shared `spec` digest
 consistency on every visible row), omits unverified mapping/request metadata,
 and emits only `{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
+
+Only the complete `spec` digest commits the approvals to a destination. When
+it cannot be checked because a row is outside the caller's view, no
+destination is reported as `supported`: `destination` is
+`{"status": "unknown", "reason": "unavailable"}`, the same answer as for a
+destination the caller cannot see, and no alias carries `is_destination`.
+Visible pairs are still reported as `supported` on their own approvals, and a
+definite negative on visible input (for example two submitted destinations
+that disagree, or a rejected destination alias) is still reported as
+`rejected`.
 
 ## Limitations
 
@@ -181,6 +196,19 @@ and emits only `{"alias": "...", "status": "unknown", "reason": "unavailable"}`.
   attribution, missing/unknown relation name, out-of-traversal relation edge,
   or missing/stale relation locator fails closed as `unknown`. Still recheck
   immediately before acting.
+- **Server answers are checked against each other, not proved complete.**
+  Every `search` hit and `links` edge that comes back is held against the
+  notes that were read. What the server leaves out is not found: an active
+  approval for the same `mapping_id` that `search` does not return, or a
+  `contradicts` relation that `links` does not return while `read` still
+  shows its pointer. For a search hit outside the pinned approvals, the
+  validity interval is taken from the hit's metadata and not compared with
+  the `@effective` text of the line. Register entries that the mapping does
+  not use (`[receipt]`, `[closed]`, `[premise]`, `[endorsed]`,
+  `[supersedes]`) get metadata, date and validity checks, not the full body
+  validation of the exploration collector. A cited finding is looked up only
+  in a register that verified; in a register that is itself rejected the
+  answer stays `rejected`.
 - **No transitive or inferred mappings.** Every alias must be explicitly
   approved in one-to-one correspondence under one `spec` digest and approval
   note. The verifier checks exact canonical wording and digests, not free-form

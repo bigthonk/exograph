@@ -965,6 +965,15 @@ def verify_register(server, reg_cfg, readable_vaults, server_principal, today,
     return reg_report, findings, request_evidence_refs
 
 
+def cited_finding_missing(reg_report, reg_cfg, findings, finding_ref):
+    """True when finding_ref points into a verified register and names no finding there."""
+    ref_vault, ref_note, _ = finding_ref
+    return (reg_report["status"] == "verified"
+            and ref_vault == reg_cfg["vault"]
+            and ref_note in {f"exploration/{project}.md" for project in reg_cfg["projects"]}
+            and finding_ref not in findings)
+
+
 def find_visible_ambiguities(visible_handoff_aliases, visible_mapping_aliases):
     """Detect duplicate, many-to-one, and one-to-many conflicts strictly among visible rows."""
     ambiguous = set()
@@ -1328,6 +1337,9 @@ def run_pass(server, expected_chain, handoff, mapping, today):
     # Compute complete spec_digest ONLY when all aliases are visible so hidden endpoints
     # can never influence visible alias results (B1).
     expected_spec_digest = mapping_spec_digest(mapping) if all_aliases_visible else None
+    # Only the complete spec digest commits the approvals to a destination. Without it no
+    # alias is called the destination and no destination is reported as supported.
+    spec_checked = expected_spec_digest is not None
 
     # Inspect approval evidence for EVERY visible mapping row upfront so disputed/unavailable/
     # incomplete evidence is never masked by earlier negative checks (S4).
@@ -1396,6 +1408,17 @@ def run_pass(server, expected_chain, handoff, mapping, today):
         if record_state == "unknown":
             alias_results.append({
                 **visible_base, "status": "unknown", "reason": record_reason,
+            })
+            continue
+
+        # A cited finding that a verified register does not hold is missing data. Report it
+        # before any rejection below, so that no other reason turns it into a negative.
+        if (cited_finding_missing(exec_reg, handoff["executor"], exec_findings,
+                                  h_alias["executor_finding_ref"])
+                or cited_finding_missing(recv_reg, handoff["receiving"], recv_findings,
+                                         h_alias["receiving_finding_ref"])):
+            alias_results.append({
+                **visible_base, "status": "unknown", "reason": "unavailable",
             })
             continue
 
@@ -1475,12 +1498,14 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             })
             continue
 
-        alias_results.append({
+        supported_row = {
             **visible_base,
             "status": "supported",
-            "is_destination": alias_id == dest_alias_id,
             "evidence": ev_result["evidence"],
-        })
+        }
+        if spec_checked:
+            supported_row["is_destination"] = alias_id == dest_alias_id
+        alias_results.append(supported_row)
 
     # Destination verification (require principal + vault visibility before echoing anything).
     dest_m_entries = mapping_by_alias.get(dest_alias_id, [])
@@ -1541,8 +1566,12 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             dest_result = {**dest_base, "status": "rejected", "reason": dest_alias_row["reason"]}
         elif (len(dest_m_entries) != 1
               or dest_m_entries[0]["executor_project"] != claimed_exec
-              or dest_m_entries[0]["receiving_project"] != claimed_dest
-              or evidenced_dest_row is None):
+              or dest_m_entries[0]["receiving_project"] != claimed_dest):
+            dest_result = dest_mismatch_report()
+        elif not spec_checked:
+            # Same answer as for a destination outside the caller's view.
+            dest_result = {"status": "unknown", "reason": "unavailable"}
+        elif evidenced_dest_row is None:
             dest_result = dest_mismatch_report()
         else:
             dest_result = {**dest_base, "status": "supported"}
@@ -1604,9 +1633,11 @@ def run_pass(server, expected_chain, handoff, mapping, today):
             "valid_from": mapping["valid_from"],
             "valid_to": mapping["valid_to"],
         })
-    if recv_reg["status"] != "unknown":
+    # Print the handoff's request and test ids only once the records confirm them: a verified
+    # receiving register holds the scheduled request with exactly this id and test id.
+    if recv_reg["status"] == "verified":
         mapping_evidence["request_id"] = handoff["request_id"]
-    if exec_reg["status"] != "unknown" and recv_reg["status"] != "unknown":
+    if exec_reg["status"] == "verified" and recv_reg["status"] == "verified":
         mapping_evidence["test_id"] = handoff["test_id"]
         mapping_evidence["proposed_operation"] = handoff["operation"]
 
