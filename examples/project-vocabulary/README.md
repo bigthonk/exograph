@@ -99,8 +99,11 @@ note is left alone.
   search gave five, `more_possible` is true.
 - An incomplete scan gives an error and no candidates, as in decision-recall. Narrow it
   with `--project`.
-- decision-recall needs every word of a question on one line, and that holds after a term
-  is put in. Two or three words work better than a sentence.
+- The lookup skips decision-recall's optional same-note context for both the question and
+  its rewrites. For example, a search for "wide slot" can match "Wide slot opens".
+  "Wide pane opens" in the same note shares only "wide", so it gets no credit for "slot".
+  Matches through aliases, initials and replacement chains still count.
+  Two or three words work better than a sentence.
 
 ## Measurements
 
@@ -112,14 +115,16 @@ python3 "$example/evaluate.py" --binary "$EXOGRAPH" --set paraphrase
 ```
 
 Three methods get the same question and directory. **words** is `search` in mode `words`
-without its partial matches. **finder** is decision-recall. Both run on a copy without the
+without its partial matches. **finder** is decision-recall with the same context setting
+as the lookup (`include_context=False`). Both run on a copy without the
 vocabulary notes, which is the project before anyone recorded a term. **assisted** is this
 lookup, scored on `candidates` followed by `assisted`.
 
 "By term" counts the lines found in the first five only because of a term. The rest of
 R@5 is unaided. "Wrong 1st" is a first line other than the expected one. "FP" is any
 line for a question that has no answer. "Read" is the mean size of the answers from the
-server in bytes, and "Printed" that of what the finder or the lookup prints. Times are
+server in bytes. "Printed" measures the context-free finder result formatted as in
+`recall.py`, or the lookup's own output, in bytes. Times are
 from one run of a debug build on Linux and will differ.
 
 The run stops if the lookup's `candidates` are not exactly those of the finder, if a
@@ -207,6 +212,9 @@ in the same calls:
 | unavailable | words | - | - | - | 0 | 0 | 4 | 226 | 1.0 | - | 1.8 |
 | unavailable | finder | - | - | - | 0 | 0 | 4 | 13421 | 2.0 | 71 | 7.6 |
 | unavailable | assisted | - | - | 0 | 0 | 0 | 4 | 13421 | 2.0 | 210 | 7.9 |
+
+With same-note context, the [default finder](../decision-recall/README.md#holdout) gets 2/6
+renames in the first five. Without it, the finder and assisted lookup each get 1/6.
 
 All 12 misses in the first five have no recorded term: 6 synonyms, 5 renames and 1
 distractor. The six synonyms of that issue stay unfound until somebody records their words.
