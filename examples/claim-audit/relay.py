@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+DECISIONS = ("shutdown", "hold", "derate", "inspect", "resume")
 
 
 def sync(binary, root, env):
@@ -29,7 +30,7 @@ def seed(binary, root, env):
 
 def command(binary, root, actor, tip, compare=None, as_of=None, incident=None):
     def report(name):
-        note = "sources/choices.md" if name == "shutdown" else "sources/reports.md"
+        note = "sources/choices.md" if name in DECISIONS else "sources/reports.md"
         return ["org", note, name]
 
     other = ["--compare", *report(compare)] if compare is not None else []
