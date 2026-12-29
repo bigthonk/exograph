@@ -314,6 +314,13 @@ The same trust and timing limits apply. These are synthetic local jobs on
 a temporary service. The trial cannot verify model reasoning, a deployment
 or changes between the final read and the batch.
 
+## Compare with and without the evidence
+
+None of the trials above has a control. After `chained.py`,
+[`paired_actions`](../paired_actions/README.md) starts one client command
+twice on the same task, once without the verified notes, and reports how the
+first dispatch changes.
+
 ## Optional redacted client receipt
 
 Keep the successful JSON report as a trusted reference outside the receiving

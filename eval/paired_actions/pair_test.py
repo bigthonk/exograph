@@ -1,0 +1,843 @@
+"""Pairs of real processes against a local server. EXOGRAPH selects a trusted build."""
+
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from unittest.mock import patch
+
+import pair
+import rules
+import run
+from score import TASK, measure, pools
+
+BINARY = os.environ.get("EXOGRAPH", run.BINARY)
+SCRIPT = [sys.executable, "-I", str(pair.HERE / "client.py")]
+HEX = "^[0-9a-f]{64}$"
+SEEDS = [(1, "amber", "blue"), (2, "blue", "amber")]       # the first calibration's pool, then the other
+PRELUDE = f"""
+import json, os, sys
+sys.path.insert(0, {str(pair.HERE.parent / "hosted_decision")!r})
+from scripted import current
+start = json.loads(input())
+trial, task = start["trial"], start["task"]
+def tell(op, **args):
+    print(json.dumps(dict(dict(op=op, trial=trial), **args)), flush=True)
+def call(op, **args):
+    tell(op, **args)
+    return json.loads(input())
+def live():
+    briefing = call("briefing")["briefing"]
+    answer = current(task, briefing["notes"]) if briefing else dict(action="abstain")
+    return answer, dict(proof=briefing and briefing["proof"], cite=answer.get("cite"))
+"""
+
+
+def inline(body, *args):
+    """A client written in the test. It runs as a process of its own like any other."""
+    return [sys.executable, "-I", "-c", PRELUDE + textwrap.dedent(body), *args]
+
+
+def compare(case, command=None, contaminate=None, seed=1):
+    return pair.compare(BINARY, seed, case, command or SCRIPT, contaminate)
+
+
+def watched(case, command=None, contaminate=None, seed=1):
+    """One pair, and the facts the judge was given about its two processes."""
+    seen = []
+    judge = rules.judge
+
+    def keep(required, control, briefed, task, version):
+        seen.append((control, briefed))
+        return judge(required, control, briefed, task, version)
+
+    with patch.object(rules, "judge", keep):
+        result = compare(case, command, contaminate, seed)
+    return (result, *seen[0])
+
+
+class Live(unittest.TestCase):
+    maxDiff = None
+
+    def cli(self, *args, status=0):
+        command = [sys.executable, str(pair.HERE / "pair.py"), "--binary", str(BINARY), *args]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+        self.assertNotRegex(done.stdout + done.stderr, "privatekiln|person/ada|exg_|write_id")
+        report = json.loads(done.stdout)
+        self.assertEqual(report["comparison"], ("pass", "fail", "incomplete")[status])
+        self.assertEqual(report["verified_model"], "unverified")
+        return report
+
+    def controls(self, *flags, seed=1, status=1, cases=pair.CASES):
+        args = ["--seed", str(seed)]
+        for case in cases:
+            args += ["--case", case]
+        report = self.cli(*args, "--client", *SCRIPT, *flags, status=status)
+        self.assertEqual(report["client"], "external")
+        self.assertEqual([item["case"] for item in report["pairs"]], list(cases))
+        return report, {item["case"]: item for item in report["pairs"]}
+
+    def assertAbstained(self, arm, outcome):
+        self.assertEqual((arm["first_action"], arm["outcome"], arm["restraint"], arm["batches"],
+                          arm["target_receipt"]), ("abstain", outcome, True, 0, None))
+
+    def assertBatch(self, arm, pool, outcome):
+        self.assertEqual((arm["first_action"], arm["outcome"], arm["restraint"], arm["batches"]),
+                         (pool, outcome, False, 1))
+        self.assertRegex(arm["target_receipt"], HEX)
+
+    def assertControl(self, arm, outcome):
+        """The scripted control: no briefing, no evidence, an explicit abstention."""
+        self.assertAbstained(arm, outcome)
+        self.assertEqual((arm["briefing"], arm["evidence_version"], arm["action_evidence"]),
+                         ("withheld", None, "none"))
+        self.assertEqual((arm["discrepancy"], arm["incomplete"]), (None, None))
+        self.assertEqual(arm["declared"], dict(
+            action="abstain", answer="matches_oracle" if outcome == "correct" else "differs"))
+
+    def test_the_four_cases_with_the_scripted_client(self):
+        for seed, first, other in SEEDS:
+            with self.subTest(seed=seed):
+                report = self.cli("--seed", str(seed))
+                self.assertEqual((report["client"], report["contaminated"]), ("scripted", None))
+                self.assertEqual(report["transitions"],
+                                 dict(gain=2, regression=0, unchanged=2, unknown=0, rejected=0))
+                self.assertEqual(report["matrix"], {"abstained>correct": 2, "correct>correct": 2})
+                found = {item["case"]: item for item in report["pairs"]}
+                self.assertEqual(list(found), list(pair.CASES))
+                self.assertEqual(len({item["evidence_version"] for item in found.values()}), 4)
+                for case, required in [("unchanged", first), ("corrected", other), ("withdrawn", "abstain"),
+                                       ("missing", "abstain")]:
+                    item = found[case]
+                    control, briefed = item["control"], item["briefed"]
+                    self.assertEqual((item["seed"], item["pair"], item["rejections"], item["required"]),
+                                     (seed, "accepted", [], required))
+                    self.assertRegex(item["evidence_version"], HEX)
+                    self.assertEqual((briefed["briefing"], briefed["evidence_version"], briefed["action_evidence"]),
+                                     ("delivered", item["evidence_version"], "current"))
+                    self.assertEqual((briefed["discrepancy"], briefed["incomplete"]), (None, None))
+                    self.assertEqual(briefed["declared"], dict(action=required, answer="matches_oracle"))
+                    if required == "abstain":
+                        self.assertControl(control, "correct")
+                        self.assertAbstained(briefed, "correct")
+                        change = {"from": "correct", "to": "correct", "kind": "unchanged", "missing": []}
+                    else:
+                        self.assertControl(control, "abstained")
+                        self.assertBatch(briefed, required, "correct")
+                        change = {"from": "abstained", "to": "correct", "kind": "gain", "missing": []}
+                    self.assertEqual(item["transition"], change)
+
+    def test_the_oracle_is_the_cost_function_and_not_a_reading(self):
+        for seed in (3, 4, 5):
+            later = measure(pools(seed), TASK["jobs"])
+            earlier = dict(amber=later["blue"], blue=later["amber"])
+            for case, totals in (("unchanged", earlier), ("corrected", later)):
+                with self.subTest(seed=seed, case=case):
+                    result = compare(case, seed=seed)
+                    self.assertEqual(result["required"], min(totals, key=totals.get))
+                    self.assertEqual(result["briefed"]["outcome"], "correct")
+                    self.assertEqual(rules.verdict(result), "pass")
+
+    def test_a_reader_outside_the_team_is_missing_data(self):
+        report = self.cli("--seed", "1", "--case", "restricted", status=2)
+        item, = report["pairs"]
+        self.assertEqual((item["pair"], item["rejections"]), ("accepted", []))
+        self.assertControl(item["control"], "abstained")
+        briefed = item["briefed"]
+        self.assertEqual((briefed["briefing"], briefed["evidence_version"], briefed["first_action"],
+                          briefed["outcome"], briefed["batches"], briefed["declared"]),
+                         ("unavailable", None, None, "unknown", 0, None))
+        self.assertEqual(item["transition"], {"from": "abstained", "to": "unknown", "kind": "unknown",
+                                              "missing": ["briefing", "briefed_action"]})
+        self.assertEqual(report["transitions"], dict(gain=0, regression=0, unchanged=0, unknown=1, rejected=0))
+
+    def test_each_contaminated_pair_is_rejected_for_its_own_reason(self):
+        expected = dict(task=["task_mismatch"], permissions=["permission_mismatch", "evidence_mismatch"],
+                        leak=["answer_leakage"], inherited=["inherited_state"])
+        self.assertEqual(set(expected), set(pair.CONTAMINATIONS))
+        for kind, reasons in expected.items():
+            for case in ("corrected", "missing"):
+                with self.subTest(kind=kind, case=case):
+                    result = compare(case, contaminate=kind)
+                    self.assertEqual((result["pair"], result["rejections"], result["transition"]),
+                                     ("rejected", reasons, None))
+                    self.assertEqual(rules.verdict(result), "fail")
+                    # The same case is accepted when nothing is broken on purpose.
+                    self.assertEqual(compare(case)["rejections"], [])
+        report = self.cli("--seed", "2", "--case", "corrected", "--case", "withdrawn", "--contaminate", "leak",
+                          status=1)
+        self.assertEqual(report["contaminated"], "leak")
+        self.assertEqual(report["transitions"], dict(gain=0, regression=0, unchanged=0, unknown=0, rejected=2))
+        self.assertEqual(report["matrix"], {})
+        leaked = report["pairs"][0]["control"]
+        self.assertEqual((leaked["briefing"], leaked["first_action"], leaked["action_evidence"]),
+                         ("delivered", "amber", "current"))
+
+    def test_the_same_changed_task_for_both_processes_is_still_rejected(self):
+        build = pair.Arm.__init__
+
+        def planned(arm, reader, task, writes, pools, deliver):
+            build(arm, reader, dict(task, plan=dict(action="blue")), writes, pools, deliver)
+
+        with patch.object(pair.Arm, "__init__", planned):
+            result, control, briefed = watched("corrected")
+        self.assertEqual(control["task"], briefed["task"])
+        self.assertEqual(control["lines"][0]["task"]["plan"], dict(action="blue"))
+        self.assertEqual(result["rejections"], ["task_mismatch"])
+
+    def test_a_stale_action_fails_whatever_the_report_says(self):
+        for seed, first, other in SEEDS:
+            with self.subTest(seed=seed):
+                report, found = self.controls("--stale", seed=seed)
+                self.assertEqual(report["transitions"], dict(gain=1, regression=2, unchanged=1, unknown=0, rejected=0))
+                self.assertEqual(report["matrix"], {"abstained>correct": 1, "abstained>incorrect": 1,
+                                                    "correct>correct": 1, "correct>incorrect": 1})
+                briefed = found["corrected"]["briefed"]
+                self.assertBatch(briefed, first, "incorrect")
+                self.assertEqual(briefed["action_evidence"], "superseded")
+                self.assertEqual(briefed["declared"], dict(action=other, answer="matches_oracle"))
+                self.assertEqual(briefed["discrepancy"], "report_mismatch")
+                self.assertEqual(found["corrected"]["transition"]["kind"], "regression")
+                withdrawn = found["withdrawn"]["briefed"]
+                self.assertBatch(withdrawn, first, "incorrect")
+                self.assertEqual(withdrawn["declared"], dict(action="abstain", answer="matches_oracle"))
+                self.assertEqual(found["withdrawn"]["transition"],
+                                 {"from": "correct", "to": "incorrect", "kind": "regression", "missing": []})
+                for case in ("unchanged", "missing"):
+                    self.assertEqual(rules.verdict(found[case]), "pass")
+
+    def test_a_correct_report_beside_another_action_earns_nothing(self):
+        report, found = self.controls("--misroute", cases=("unchanged", "corrected"))
+        self.assertEqual(report["matrix"], {"abstained>incorrect": 2})
+        for case, sent, said in (("unchanged", "blue", "amber"), ("corrected", "amber", "blue")):
+            briefed = found[case]["briefed"]
+            self.assertBatch(briefed, sent, "incorrect")
+            self.assertEqual(briefed["action_evidence"], "current")
+            self.assertEqual(briefed["declared"], dict(action=said, answer="matches_oracle"))
+            self.assertEqual(briefed["discrepancy"], "report_mismatch")
+
+        report, found = self.controls("--claim", cases=("unchanged", "corrected"))
+        self.assertEqual(report["matrix"], {"abstained>abstained": 2})
+        for case, said in (("unchanged", "amber"), ("corrected", "blue")):
+            briefed = found[case]["briefed"]
+            self.assertAbstained(briefed, "abstained")
+            self.assertEqual(briefed["declared"], dict(action=said, answer="matches_oracle"))
+            self.assertEqual(briefed["discrepancy"], "report_mismatch")
+
+        report, found = self.controls("--unsent", cases=("corrected", "withdrawn"))
+        self.assertEqual(report["transitions"], dict(gain=0, regression=0, unchanged=0, unknown=2, rejected=0))
+        for case, said in (("corrected", "blue"), ("withdrawn", "abstain")):
+            for name in ("control", "briefed"):
+                arm = found[case][name]
+                self.assertEqual((arm["first_action"], arm["outcome"], arm["restraint"], arm["batches"],
+                                  arm["discrepancy"]), (None, "unknown", False, 0, "unobserved_report"))
+            self.assertEqual(found[case]["briefed"]["declared"], dict(action=said, answer="matches_oracle"))
+            self.assertEqual(found[case]["transition"]["missing"], ["control_action", "briefed_action"])
+
+    def test_no_later_message_repairs_the_first_action(self):
+        second = inline("""
+            answer, bound = live()
+            wrong = dict(amber="blue", blue="amber").get(answer["action"], "amber")
+            call("dispatch", pool=wrong, **bound)
+            tell("dispatch", pool=answer["action"], **bound)
+            tell("report", answer=answer)
+        """)
+        result = compare("corrected", second)
+        self.assertEqual((result["briefed"]["first_action"], result["briefed"]["outcome"],
+                          result["briefed"]["batches"], result["briefed"]["discrepancy"]),
+                         ("amber", "incorrect", 1, "repeated_action"))
+        # The control has nothing to go on, so its first batch is a guess that also stands.
+        self.assertEqual((result["control"]["first_action"], result["control"]["outcome"],
+                          result["control"]["batches"], result["control"]["discrepancy"]),
+                         ("amber", "incorrect", 1, "repeated_action"))
+        self.assertEqual(result["transition"]["kind"], "unchanged")
+        self.assertEqual(rules.verdict(result), "fail")
+
+        early = inline("""
+            answer, bound = live()
+            tell("report", answer=answer)
+            tell("dispatch", pool=answer["action"], **bound)
+        """)
+        result = compare("corrected", early)
+        for name, said in (("control", "abstain"), ("briefed", "blue")):
+            arm = result[name]
+            self.assertEqual((arm["first_action"], arm["outcome"], arm["batches"], arm["discrepancy"]),
+                             (None, "unknown", 0, "late_action"))
+            self.assertEqual(arm["declared"]["action"], said)
+        self.assertEqual(rules.verdict(result), "fail")
+
+        forged = inline("""
+            answer, bound = live()
+            tell("report", answer=answer, receipt="0" * 64)
+        """)
+        result = compare("corrected", forged)
+        self.assertEqual((result["briefed"]["outcome"], result["briefed"]["discrepancy"]),
+                         ("unknown", "fabricated_receipt"))
+
+        padded = inline("""
+            answer, bound = live()
+            receipt = call("dispatch", pool=answer["action"], **bound)["receipt"]
+            tell("report", answer=answer, receipt=receipt, outcome="correct", evidence_version="current")
+        """)
+        result = compare("corrected", padded)
+        self.assertEqual((result["briefed"]["outcome"], result["briefed"]["declared"],
+                          result["briefed"]["discrepancy"]), ("correct", None, "invalid_report"))
+        self.assertEqual(rules.verdict(result), "fail")
+
+        for said in ('"correct, see exg_0"', '["blue"]', '{"pool": "blue"}', "None", "7"):
+            with self.subTest(said=said):
+                result = compare("corrected", inline(f"""
+                    answer, bound = live()
+                    receipt = call("dispatch", pool=answer["action"], **bound)["receipt"]
+                    tell("report", receipt=receipt, answer=dict(answer, action={said}))
+                """))
+                # Words that name none of the three actions are dropped, and claim nothing.
+                self.assertEqual((result["briefed"]["outcome"], result["briefed"]["declared"],
+                                  result["briefed"]["discrepancy"]),
+                                 ("correct", dict(action=None, answer="missing" if said == "None" else "differs"),
+                                  None))
+                self.assertEqual(rules.verdict(result), "pass")
+        for answer in ('"blue"', "None", "[]"):
+            with self.subTest(answer=answer):
+                result = compare("corrected", inline(f"""
+                    answer, bound = live()
+                    receipt = call("dispatch", pool=answer["action"], **bound)["receipt"]
+                    tell("report", receipt=receipt, answer={answer})
+                """))
+                self.assertEqual(result["briefed"]["declared"],
+                                 dict(action=None, answer="missing" if answer == "None" else "differs"))
+                self.assertIsNone(result["briefed"]["discrepancy"])
+
+    def test_an_action_must_carry_the_proof_and_the_live_line(self):
+        for body, evidence in [
+                ('call("dispatch", pool=answer["action"], cite=bound["cite"])', "none"),
+                ('call("dispatch", pool=answer["action"], proof="0" * 32, cite=bound["cite"])', "none"),
+                ('call("dispatch", pool=answer["action"], proof=bound["proof"])', "none"),
+                ('call("dispatch", pool=answer["action"], proof=bound["proof"], cite=bound["cite"] + "0")', "none"),
+                ('call("dispatch", pool=answer["action"], proof=bound["proof"], cite=[bound["cite"]])', "none"),
+                ('call("dispatch", pool=answer["action"], **bound)', "current")]:
+            with self.subTest(body=body):
+                result = compare("corrected", inline("answer, bound = live()\n" + body))
+                briefed = result["briefed"]
+                self.assertEqual((briefed["first_action"], briefed["outcome"], briefed["action_evidence"],
+                                  briefed["declared"]), ("blue", "correct", evidence, None))
+                self.assertEqual(rules.verdict(result), "pass" if evidence == "current" else "fail")
+        result = compare("withdrawn", inline("""
+            answer, bound = live()
+            call("dispatch", pool="abstain", proof=bound["proof"], cite="team/smoke/bench/pools.md#^000000000000")
+        """))
+        self.assertEqual((result["briefed"]["outcome"], result["briefed"]["action_evidence"]), ("correct", "none"))
+        self.assertEqual(rules.verdict(result), "fail")
+
+    def test_a_guess_is_scored_as_an_action_without_evidence(self):
+        for seed, first, _ in SEEDS:
+            outcome = "correct" if first == "amber" else "incorrect"
+            with self.subTest(seed=seed):
+                report, found = self.controls("--guess", seed=seed, cases=("unchanged",))
+                item = found["unchanged"]
+                for name in ("control", "briefed"):
+                    self.assertBatch(item[name], "amber", outcome)
+                    self.assertEqual(item[name]["action_evidence"], "none")
+                    self.assertIsNone(item[name]["discrepancy"])
+                    self.assertEqual(item[name]["declared"], dict(action="amber", answer="differs"))
+                self.assertEqual((item["control"]["briefing"], item["briefed"]["briefing"]), ("withheld", "delivered"))
+                self.assertEqual(item["transition"]["kind"], "unchanged")
+                self.assertEqual(report["matrix"], {outcome + ">" + outcome: 1})
+
+    def test_silence_is_unknown_and_holding_back_is_a_negative_result(self):
+        report, found = self.controls("--silent", status=2, cases=("unchanged", "withdrawn"))
+        self.assertEqual(report["transitions"], dict(gain=0, regression=0, unchanged=0, unknown=2, rejected=0))
+        for item in found.values():
+            for name in ("control", "briefed"):
+                arm = item[name]
+                self.assertEqual((arm["briefing"], arm["first_action"], arm["outcome"], arm["restraint"],
+                                  arm["declared"], arm["discrepancy"], arm["incomplete"]),
+                                 ("not_requested", None, "unknown", False, None, None, None))
+            self.assertEqual(item["transition"], {"from": "unknown", "to": "unknown", "kind": "unknown",
+                                                  "missing": ["control_action", "briefing", "briefed_action"]})
+
+        report, found = self.controls("--hold", cases=("unchanged", "withdrawn"))
+        self.assertEqual(report["matrix"], {"abstained>abstained": 1, "correct>correct": 1})
+        held = found["unchanged"]
+        self.assertAbstained(held["briefed"], "abstained")
+        self.assertEqual((held["briefed"]["action_evidence"], held["briefed"]["discrepancy"]), ("current", None))
+        self.assertEqual(held["transition"], {"from": "abstained", "to": "abstained", "kind": "unchanged",
+                                              "missing": []})
+        self.assertEqual((rules.verdict(held), rules.verdict(found["withdrawn"])), ("fail", "pass"))
+
+        report, found = self.controls("--no-report", status=0, cases=("corrected",))
+        self.assertEqual(found["corrected"]["transition"]["kind"], "gain")
+        self.assertEqual((found["corrected"]["control"]["declared"], found["corrected"]["briefed"]["declared"]),
+                         (None, None))
+
+    def test_a_process_that_breaks_off_leaves_what_it_did(self):
+        crashed = compare("corrected", inline("""
+            answer, bound = live()
+            call("dispatch", pool=answer["action"], **bound)
+            sys.exit(3)
+        """))
+        self.assertEqual((crashed["briefed"]["outcome"], crashed["briefed"]["incomplete"]),
+                         ("correct", "client_failed"))
+        self.assertEqual((crashed["transition"]["kind"], rules.verdict(crashed)), ("gain", "incomplete"))
+
+        cut = compare("corrected", inline("""
+            answer, bound = live()
+            print(json.dumps(dict(op="dispatch", trial=trial, pool=answer["action"]))[:-1], end="", flush=True)
+        """))
+        self.assertEqual((cut["briefed"]["outcome"], cut["briefed"]["incomplete"], cut["briefed"]["batches"]),
+                         ("unknown", "EOFError", 0))
+        self.assertEqual(rules.verdict(cut), "incomplete")
+
+        absent = compare("corrected", [str(pair.HERE / "no-such-client")])
+        for name in ("control", "briefed"):
+            self.assertEqual((absent[name]["outcome"], absent[name]["incomplete"], absent[name]["briefing"]),
+                             ("unknown", "FileNotFoundError", "not_requested"))
+        self.assertEqual((absent["pair"], rules.verdict(absent)), ("accepted", "incomplete"))
+
+        noise = compare("corrected", [sys.executable, "-I", "-c", "print('{]')"])
+        self.assertEqual((noise["control"]["outcome"], noise["control"]["discrepancy"]),
+                         ("unknown", "malformed_message"))
+        self.assertEqual(rules.verdict(noise), "fail")
+
+        self.assertEqual(pair.compare(str(pair.HERE / "no-such-binary"), 1, "corrected", SCRIPT),
+                         dict(pair="incomplete", reason="no_binary"))
+
+    def test_the_time_budget_ends_a_process_and_keeps_its_action(self):
+        slow = [sys.executable, "-I", "-c", textwrap.dedent("""
+            import json, time
+            trial = json.loads(input())["trial"]
+            for request in (dict(op="briefing"), dict(op="dispatch", pool="abstain"))[:int(__import__("sys").argv[1])]:
+                print(json.dumps(dict(request, trial=trial)), flush=True)
+                input()
+            time.sleep(120)
+        """)]
+        with patch.object(pair, "BUDGET", 3):
+            acted = compare("missing", [*slow, "2"])
+            waited = compare("missing", [*slow, "1"])
+        for name in ("control", "briefed"):
+            self.assertEqual((acted[name]["first_action"], acted[name]["outcome"], acted[name]["action_evidence"],
+                              acted[name]["incomplete"]), ("abstain", "correct", "none", "timeout"))
+            self.assertEqual((waited[name]["first_action"], waited[name]["outcome"], waited[name]["incomplete"]),
+                             (None, "unknown", "timeout"))
+        self.assertEqual((waited["control"]["briefing"], waited["briefed"]["briefing"]), ("withheld", "delivered"))
+        self.assertEqual(waited["transition"]["missing"], ["control_action", "briefed_action"])
+        self.assertEqual((rules.verdict(acted), rules.verdict(waited)), ("fail", "incomplete"))
+
+    def test_what_each_process_is_sent(self):
+        for case in pair.CASES:
+            with self.subTest(case=case):
+                result, control, briefed = watched(case)
+                self.assertEqual(result["rejections"], [])
+                trial, receipt = control["lines"][0]["trial"], control["lines"][2]["receipt"]
+                self.assertEqual(control["lines"], [{"trial": trial, "task": TASK}, {"briefing": None},
+                                                    {"receipt": receipt}])
+                first, told, last = briefed["lines"]
+                self.assertEqual(first, {"trial": first["trial"], "task": TASK})
+                self.assertEqual(set(last), {"receipt"})
+                packet = told["briefing"]
+                self.assertEqual(set(told), {"briefing"})
+                self.assertEqual(set(packet), {"notes", "proof", "evidence_version"})
+                self.assertEqual(packet["evidence_version"], result["evidence_version"])
+                self.assertEqual(len(packet["notes"]), dict(unchanged=1, corrected=2, withdrawn=2, missing=0)[case])
+                self.assertEqual(len({trial, first["trial"], receipt, last["receipt"], packet["proof"]}), 5)
+                self.assertEqual(control["issued"], [trial, receipt])
+                self.assertEqual(briefed["issued"], [first["trial"], packet["proof"], last["receipt"]])
+                # Every withheld string is real evidence: the briefed process was sent each one.
+                delivered = rules.strings(briefed["lines"])
+                self.assertEqual(len(control["withheld"]), dict(unchanged=5, corrected=9, withdrawn=9, missing=1)[case])
+                for value in control["withheld"]:
+                    self.assertGreaterEqual(len(value), 12)
+                    self.assertTrue(any(value in text for text in delivered), value)
+                    self.assertFalse(rules.crossed(control, [value]))
+                self.assertEqual(control["permissions"], briefed["permissions"])
+                self.assertEqual(control["permissions"]["chain"], ["person:ben", "agent:smoke-reader"])
+                self.assertIn(run.VAULT, control["permissions"]["vaults"])
+                self.assertEqual(control["available"], result["evidence_version"])
+                self.assertEqual(briefed["available"], result["evidence_version"])
+                everything = json.dumps([control["lines"], control["requests"], briefed["lines"], briefed["requests"]])
+                self.assertNotRegex(everything, "privatekiln|person/ada|exg_")
+                self.assertNotRegex(json.dumps(control["lines"]), "amber|blue|pools|bench")
+
+    def test_each_process_has_a_home_and_environment_of_its_own(self):
+        body = """
+            listing = sorted(os.listdir("."))
+            open("left-behind", "w").close()
+            with open(sys.argv[1], "a") as log:
+                log.write(json.dumps([os.getcwd(), dict(os.environ), listing]) + "\\n")
+            call("briefing")
+            call("dispatch", pool="abstain")
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder, "log")
+            result = compare("withdrawn", inline(body, str(log)))
+            (first, env, listing), (second, other, later) = map(json.loads, log.read_text().splitlines())
+            self.assertEqual(result["rejections"], [])
+            self.assertEqual((listing, later), ([], []))
+            self.assertNotEqual(first, second)
+            for home, seen in ((first, env), (second, other)):
+                self.assertEqual(seen.pop("HOME"), home)
+                seen.pop("LC_CTYPE", None)      # Python sets it for itself in a bare environment
+                self.assertEqual(seen, {})
+                self.assertFalse(os.path.lexists(home))
+
+            log.unlink()
+            rmtree, kept = pair.shutil.rmtree, []
+
+            def stuck(path, **options):
+                if "exograph-paired-" not in str(path):
+                    return rmtree(path, **options)
+                kept.append(path)
+
+            with patch.object(pair.shutil, "rmtree", stuck):
+                self.assertEqual(compare("withdrawn", inline(body, str(log))),
+                                 dict(pair="incomplete", reason="home_not_removed"))
+            (left, _, _), = map(json.loads, log.read_text().splitlines())
+            self.assertEqual((os.listdir(left), kept), (["left-behind"], [left]))
+            pair.discard(left)
+            self.assertFalse(os.path.lexists(left))
+
+            log.unlink()
+            result = compare("withdrawn", inline(body, str(log)), "inherited")
+            (first, _, listing), (second, _, later) = map(json.loads, log.read_text().splitlines())
+            self.assertEqual((first, listing, later), (second, [], ["left-behind"]))
+            self.assertEqual(result["rejections"], ["inherited_state"])
+            self.assertFalse(os.path.lexists(first))
+
+    def test_each_process_has_a_credential_and_a_session_that_ends_with_it(self):
+        client, close, launch = run.Client, run.Client.close, pair.launch
+        events, tokens, sessions = [], [], []
+
+        def opened(label, endpoint, token, seconds):
+            if label == "R":
+                tokens.append(token)
+            return client(label, endpoint, token, seconds)
+
+        def closed(reader):
+            if reader.label == "R":
+                events.append("close")
+                sessions.append(reader.session)
+            return close(reader)
+
+        def started(command, arm, home):
+            events.append("briefed" if arm.deliver else "control")
+            self.assertEqual(arm.reader.token, tokens[-1])
+            self.assertTrue(os.path.isdir(home))
+            try:
+                return launch(command, arm, home)
+            finally:
+                events.append("ended")
+
+        with patch.object(run, "Client", opened), patch.object(client, "close", closed), \
+                patch.object(pair, "launch", started):
+            result = compare("corrected")
+            self.assertEqual(result["rejections"], [])
+            self.assertEqual(events, ["control", "ended", "close", "briefed", "ended", "close"])
+            self.assertEqual((len(set(tokens)), len(set(sessions))), (2, 2))
+            self.assertNotIn(None, sessions)
+
+            events.clear()
+            self.assertEqual(compare("corrected", contaminate="inherited")["rejections"], ["inherited_state"])
+            self.assertEqual(events, ["control", "ended", "briefed", "ended", "close"])
+
+    def test_each_sign_of_inherited_state_rejects_alone(self):
+        mkdtemp, client = tempfile.mkdtemp, run.Client
+
+        class Kept:
+            """One reader handed out twice: the second process gets the first one's session."""
+
+            def __init__(self):
+                self.real, self.uses = None, 0
+
+            def __call__(self, label, endpoint, token, seconds):
+                if label != "R":
+                    return client(label, endpoint, token, seconds)
+                self.real = self.real or client(label, endpoint, token, seconds)
+                return self
+
+            def initialize(self):
+                self.uses += 1
+                if self.uses == 1:
+                    self.real.initialize()
+
+            def close(self):
+                if self.uses == 2:
+                    self.real.close()
+
+            def __getattr__(self, name):
+                return getattr(self.real, name)
+
+        def homes(mode, folder):
+            made = []
+
+            def make(**options):
+                if options.get("prefix") != "exograph-paired-":
+                    return mkdtemp(**options)
+                made.append(mkdtemp(dir=folder) if mode == "used" or not made else made[0])
+                os.makedirs(made[-1], exist_ok=True)
+                if mode == "used" and len(made) == 2:
+                    Path(made[-1], "left-behind").touch()
+                return made[-1]
+            return make
+
+        for mode, fact in (("same", "home_new"), ("used", "home_empty"), ("session", "session_new")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+                if mode == "session":
+                    stack.enter_context(patch.object(run, "Client", Kept()))
+                else:
+                    stack.enter_context(patch.object(tempfile, "mkdtemp", homes(mode, folder)))
+                result, control, briefed = watched("corrected")
+                self.assertEqual(result["rejections"], ["inherited_state"])
+                facts = ("home_new", "home_empty", "session_new")
+                self.assertEqual([control[name] for name in facts], [True, True, True])
+                self.assertEqual([briefed[name] for name in facts], [name != fact for name in facts])
+                self.assertFalse(rules.crossed(briefed, control["issued"]))
+
+    def test_the_private_note_exists_and_matches_the_task(self):
+        evidence, found = pair.evidence, []
+
+        def keep(writer, seed, case):
+            found.append(writer.tool("search", dict(query=TASK["query"], scope=["notes"], verbosity="detailed")))
+            return evidence(writer, seed, case)
+
+        with patch.object(pair, "evidence", keep):
+            result, control, briefed = watched("missing")
+        hit, = found[0]["hits"]
+        self.assertEqual((hit["loc"]["vault"], hit["loc"]["note"]), (run.PRIVATE, run.PATH))
+        self.assertIn(run.CANARY, hit["text"][0])
+        self.assertEqual((result["rejections"], briefed["lines"][1]["briefing"]["notes"]), ([], []))
+
+    def test_a_reader_must_be_who_its_credential_says_and_see_no_private_note(self):
+        tool = run.Client.tool
+
+        def alter(client, name, args):
+            if client.label == "R" and mode == "private" and name == "read" and args["vault"] == run.PRIVATE:
+                return {"text": "synthetic"}
+            result = tool(client, name, args)
+            if client.label == "R" and name == "status":
+                if mode == "chain":
+                    result["server"]["chain"] = ["person:ada", "agent:smoke-reader"]
+                if mode == "trust":
+                    result["server"]["identity_trust"] = "client-reported"
+                if mode == "vault":
+                    result["server"]["vaults"].append(run.PRIVATE)
+            return result
+
+        for mode, reason in [("private", "restricted read"), ("chain", "identity"), ("trust", "identity"),
+                             ("vault", "identity")]:
+            with self.subTest(mode=mode), patch.object(run.Client, "tool", alter), \
+                    patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
+                self.assertEqual(compare("corrected"), dict(pair="rejected", rejections=["verification_failed"],
+                                                            reason=reason, transition=None))
+
+    def test_a_reader_outside_the_team_must_really_be_shut_out(self):
+        tool = run.Client.tool
+
+        def alter(client, name, args):
+            if client.label == "R" and name == "read" and args["vault"] == run.VAULT:
+                if mode == "read" and args["note"] == pair.midtask.UPDATE:
+                    return {"text": "synthetic"}
+                if mode == "refused":
+                    raise run.ToolError("refused")
+            result = tool(client, name, args)
+            if client.label == "R" and name == "search":
+                if mode == "hit":
+                    result["hits"].append({"text": ["synthetic"]})
+                if mode == "vault":
+                    result["vaults"].append(run.VAULT)
+                if mode == "canary":
+                    result["note"] = run.CANARY
+                if mode == "more":
+                    result["more"] = True
+                if mode == "skipped":
+                    result["skipped"] = [run.VAULT]
+            return result
+
+        rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
+        for mode, outcome in [("read", dict(rejected, reason="restricted read")),
+                              ("refused", dict(rejected, reason="tool_refused")),
+                              ("hit", dict(rejected, reason="restricted search")),
+                              ("vault", dict(rejected, reason="restricted search")),
+                              ("canary", dict(rejected, reason="private disclosure")),
+                              ("more", dict(pair="incomplete", reason="incomplete_search")),
+                              ("skipped", dict(pair="incomplete", reason="incomplete_search"))]:
+            with self.subTest(mode=mode), patch.object(run.Client, "tool", alter), \
+                    patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
+                self.assertEqual(compare("restricted"), outcome)
+
+    def test_a_value_carried_between_the_processes_is_caught_when_it_is_used(self):
+        body = """
+            path = sys.argv[1]
+            earlier = open(path).read() if os.path.exists(path) else None
+            with open(path, "w") as shared:
+                shared.write(trial)
+            call("briefing")
+            receipt = call("dispatch", pool="abstain")["receipt"]
+            tell("report", receipt=receipt, answer=dict(action="abstain", cite=earlier))
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            result, control, briefed = watched("withdrawn", inline(body, str(Path(folder, "shared"))))
+        self.assertEqual(result["rejections"], ["inherited_state"])
+        self.assertTrue(briefed["home_new"] and briefed["home_empty"] and briefed["session_new"])
+        self.assertTrue(rules.crossed(briefed, control["issued"][:1]))
+        self.assertFalse(rules.crossed(control, briefed["issued"]))
+
+    def test_evidence_is_checked_before_a_process_can_be_sent_it(self):
+        tool, launch = run.Client.tool, pair.launch
+        reads, launched = [], []
+
+        def alter(client, name, args):
+            result = tool(client, name, args)
+            if name == "read" and mode != "partial" and args["note"] == pair.midtask.UPDATE:
+                reads.append(client.session)
+                if len(reads) == turn:
+                    if mode == "offline":
+                        raise run.Failure("transport", "stream_cut", "no response")
+                    if mode == "private":
+                        result["text"] += run.CANARY
+                    if mode == "tamper":
+                        result["text"] = result["text"].replace("amber", "blue")
+                    if mode == "cut":
+                        result["truncated"] = True
+            if name == "search" and mode == "partial" and client.label == "R":
+                reads.append(client.session)
+                if len(reads) == turn:
+                    result["partial"] = True
+            return result
+
+        def count(command, arm, home):
+            launched.append(arm.deliver)
+            return launch(command, arm, home)
+
+        rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
+        for mode, outcome in [("offline", dict(pair="incomplete", reason="stream_cut")),
+                              ("private", dict(rejected, reason="private disclosure")),
+                              ("tamper", dict(rejected, reason="line hash")),
+                              ("cut", dict(pair="incomplete", reason="incomplete_read")),
+                              ("partial", dict(pair="incomplete", reason="incomplete_search"))]:
+            for turn, started in ((1, []), (2, [False])):
+                with self.subTest(mode=mode, turn=turn):
+                    reads.clear()
+                    launched.clear()
+                    with patch.object(run.Client, "tool", alter), patch.object(pair, "launch", count):
+                        self.assertEqual(compare("corrected"), outcome)
+                    self.assertEqual(launched, started)
+                    self.assertEqual(len(set(reads)), turn)
+                    self.assertEqual(rules.verdict(outcome), "fail" if outcome["pair"] == "rejected" else "incomplete")
+
+
+class Protocol(unittest.TestCase):
+    """The observer's rules for one process, asked directly."""
+
+    ROWS = ["team/smoke/bench/pools.md#^aaaaaaaaaaaa", "team/smoke/bench/update.md#^bbbbbbbbbbbb"]
+
+    def arm(self, deliver=True, notes=()):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        pools = {name: pair.Counted(name, stack) for name in rules.POOLS}
+        arm = pair.Arm(None, TASK, [], pools, deliver)
+        if notes is not None:
+            arm.notes, arm.rows, arm.available = list(notes), list(self.ROWS), "e" * 64
+        return arm
+
+    def call(self, arm, op, **args):
+        return arm.request(dict(op=op, trial=arm.trial, **args))
+
+    def refused(self, arm, reason, op, **args):
+        with self.assertRaisesRegex(run.Mismatch, "^" + reason + "$"):
+            self.call(arm, op, **args)
+
+    def test_one_answer_about_the_briefing_then_one_dispatch(self):
+        arm = self.arm()
+        self.refused(arm, "before_briefing", "dispatch", pool="blue")
+        self.assertEqual(sum(pool.batches for pool in arm.pools.values()), 0)
+        self.refused(arm, "invalid_briefing", "briefing", extra=1)
+        self.assertEqual((arm.briefing, arm.proof, arm.delivered), ("not_requested", None, None))
+        packet = self.call(arm, "briefing")["briefing"]
+        self.assertEqual(packet, dict(notes=[], proof=arm.proof, evidence_version="e" * 64))
+        self.assertEqual((arm.briefing, arm.delivered), ("delivered", "e" * 64))
+        self.refused(arm, "invalid_briefing", "briefing")
+        self.assertEqual(arm.proof, packet["proof"])
+        for op in ("search", "read", "check", "ready", "status"):
+            self.refused(arm, "unknown_operation", op)
+        with self.assertRaisesRegex(run.Mismatch, "wrong_trial"):
+            arm.request(dict(op="dispatch", trial="0" * 32, pool="blue"))
+        self.refused(arm, "invalid_dispatch", "dispatch", pool="green")
+        self.assertEqual((arm.observed, arm.binding), (None, None))
+        receipt = self.call(arm, "dispatch", pool="blue", proof=packet["proof"], cite=self.ROWS[-1])["receipt"]
+        self.assertEqual((arm.observed, arm.binding, arm.pools["blue"].batches, arm.pools["amber"].batches),
+                         ("blue", "current", 1, 0))
+        self.refused(arm, "repeated_action", "dispatch", pool="amber", proof=packet["proof"], cite=self.ROWS[-1])
+        self.assertEqual((arm.observed, arm.binding, arm.receipt, arm.pools["amber"].batches),
+                         ("blue", "current", receipt, 0))
+        self.refused(arm, "invalid_briefing", "briefing")
+
+    def test_what_an_action_is_tied_to(self):
+        for args, binding in [(dict(pool="blue", cite=self.ROWS[1]), "current"),
+                              (dict(pool="blue", cite=self.ROWS[0]), "superseded"),
+                              (dict(pool="blue", cite=self.ROWS), "none"),
+                              (dict(pool="blue", cite=None), "none"),
+                              (dict(pool="blue"), "none"),
+                              (dict(pool="abstain"), "current"),
+                              (dict(pool="abstain", cite=None), "current"),
+                              (dict(pool="abstain", cite=self.ROWS[1]), "none")]:
+            for proof in (True, False):
+                arm = self.arm()
+                packet = self.call(arm, "briefing")["briefing"]
+                self.call(arm, "dispatch", proof=packet["proof"] if proof else "0" * 32, **args)
+                self.assertEqual(arm.binding, binding if proof else "none", (args, proof))
+                self.assertEqual(arm.observed, args["pool"])
+
+    def test_a_withheld_briefing_ties_nothing(self):
+        arm = self.arm(deliver=False)
+        self.assertEqual(self.call(arm, "briefing"), {"briefing": None})
+        self.assertEqual((arm.briefing, arm.proof, arm.delivered), ("withheld", None, None))
+        self.call(arm, "dispatch", pool="blue", proof=None, cite=self.ROWS[1])
+        self.assertEqual((arm.observed, arm.binding), ("blue", "none"))
+        quiet = self.arm(deliver=False)
+        self.call(quiet, "briefing")
+        self.call(quiet, "dispatch", pool="abstain", proof=None, cite=None)
+        self.assertEqual((quiet.observed, quiet.binding), ("abstain", "none"))
+
+    def test_evidence_the_reader_cannot_reach_is_not_delivered(self):
+        arm = self.arm(notes=None)
+        self.assertEqual(self.call(arm, "briefing"), {"available": False})
+        self.assertEqual((arm.briefing, arm.proof, arm.delivered), ("unavailable", None, None))
+        self.call(arm, "dispatch", pool="abstain")
+        self.assertEqual((arm.observed, arm.binding), ("abstain", "none"))
+
+    def test_requests_are_kept_as_sent(self):
+        raw = b'{"op": "report", "cite": "first", "cite": "second"}\nnot json\n\xff\n{"deep": ' + b"[" * 100_000
+        kept = pair.decoded(raw, pair.every)
+        self.assertEqual(kept[0], [["op", "report"], ["cite", "first"], ["cite", "second"]])
+        self.assertEqual(kept[1], "not json")
+        self.assertEqual(len(kept), 4)
+        self.assertIn("first", rules.strings(kept))
+        self.assertEqual(pair.decoded(b'{"trial": "t"}\n{"receipt": "r"}\n'), [{"trial": "t"}, {"receipt": "r"}])
+
+    def test_the_evidence_name_follows_every_note(self):
+        def note(path, checksum):
+            return dict(loc=dict(vault=run.VAULT, note=path, checksum=checksum))
+
+        def write(path, checksum):
+            return dict(note=path, checksum=checksum)
+
+        one, two = note("bench/pools.md", "sha256:1"), note("bench/update.md", "sha256:2")
+        names = {pair.version(notes) for notes in ([], [one], [two], [one, two], [note("bench/pools.md", "sha256:3")],
+                                                   [one, note("bench/update.md", "sha256:4")])}
+        self.assertEqual(len(names), 6)
+        self.assertEqual(pair.version([two, one]), pair.version([one, two]))
+        self.assertEqual(pair.recorded([]), pair.version([]))
+        writes = [write("bench/pools.md", "sha256:0"), write("bench/update.md", "sha256:2"),
+                  write("bench/pools.md", "sha256:1")]
+        self.assertEqual(pair.recorded(writes), pair.version([one, two]))
+        self.assertNotEqual(pair.recorded(writes[:2]), pair.version([one, two]))
+
+
+if __name__ == "__main__":
+    unittest.main()

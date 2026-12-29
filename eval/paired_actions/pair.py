@@ -1,0 +1,342 @@
+"""Compare one client's first action with and without the same verified briefing."""
+
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "hosted_decision")]
+import execute  # noqa: E402
+import midtask  # noqa: E402
+import replacement  # noqa: E402
+import rules  # noqa: E402
+import run  # noqa: E402
+from run import Failure, Mismatch, require  # noqa: E402
+from score import TASK, exercise, grade, oracle  # noqa: E402
+
+ARMS = ("control", "briefed")       # the control ends before any briefing is issued
+CASES = ("unchanged", "corrected", "withdrawn", "missing")
+CONTAMINATIONS = ("task", "permissions", "leak", "inherited")
+CLIENT = [sys.executable, "-I", str(HERE / "client.py")]
+BUDGET = 120        # seconds for one process, as in execute.launch
+
+
+class Counted(execute.Pool):
+    """A disposable pool that also says how many batches reached it."""
+
+    def __init__(self, name, stack):
+        super().__init__(name, stack)
+        self.batches = 0
+
+    def batch(self, *work):
+        self.batches += 1
+        return super().batch(*work)
+
+
+class Tap:
+    """The bytes that crossed one process's channel, in both directions."""
+
+    def __init__(self, channel):
+        self.channel, self.sent, self.received = channel, b"", b""
+
+    def settimeout(self, seconds):
+        self.channel.settimeout(seconds)
+
+    def sendall(self, data):
+        self.sent += data       # an attempted delivery counts as a delivery
+        self.channel.sendall(data)
+
+    def recv(self, size):
+        chunk = self.channel.recv(size)
+        self.received += chunk
+        return chunk
+
+
+def decoded(data, pairs=None):
+    """Each line as JSON, or as text where it is none."""
+    lines = []
+    for raw in data.split(b"\n"):
+        if raw:
+            try:
+                lines.append(json.loads(raw.decode(), object_pairs_hook=pairs))
+            except (ValueError, RecursionError):
+                lines.append(raw.decode(errors="replace"))
+    return lines
+
+
+def every(pairs):
+    """Keep a repeated key of a request, which json would drop."""
+    return [list(pair) for pair in pairs]
+
+
+def digest(state):
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def version(notes):
+    """Names the evidence a reader verified: every note the search found, at its checksum."""
+    return digest(sorted([note["loc"]["vault"], note["loc"]["note"], note["loc"]["checksum"]] for note in notes))
+
+
+def recorded(writes):
+    """The same name from Ada's receipts alone: each shared note at its last checksum."""
+    last = {write["note"]: write["checksum"] for write in writes}
+    return digest(sorted([run.VAULT, note, checksum] for note, checksum in last.items()))
+
+
+def evidence(writer, seed, case):
+    """Ada's shared record for one case. The answer comes from the cost function, not from a read."""
+    observations, costs = exercise(seed)
+    writes, texts, totals = [], [], None
+    if case != "missing":
+        texts.append(observations[0])
+        writes.append(run.append(writer, texts[-1]))
+        totals = costs["previous"]
+    if case in ("corrected", "restricted", "withdrawn"):
+        texts.append(observations[1 if case == "withdrawn" else 2])
+        writes.append(run.append(writer, texts[-1], writes[0], path=midtask.UPDATE, title="Recalibration"))
+        totals = None if case == "withdrawn" else costs["current"]
+    return writes, texts, oracle("current", totals, [midtask.citation(write) for write in writes])["answer"]
+
+
+def verified(reader, writes, member):
+    """Search and read as this reader: complete and tied to Ada's writes, or not used at all."""
+    search = reader.tool("search", dict(query=TASK["query"], scope=["notes"], verbosity="detailed"))
+    run.shared(search)
+    if search["more"] is not False or any(search.get(k) for k in ("partial", "unindexed", "skipped")):
+        raise Failure("stale_index", "incomplete_search", "cannot check all of the evidence")
+    # Only the paths Ada wrote are read. No client names a path.
+    paths = list(dict.fromkeys(write["note"] for write in writes))
+    if not member:
+        require(run.VAULT not in search["vaults"] and search["hits"] == [], "restricted search")
+        for path in paths:
+            replacement.hidden(reader, run.VAULT, path)
+        return None, []
+    run.check_search(search, writes, paths)
+    notes = {path: reader.tool("read", dict(vault=run.VAULT, note=path, verbosity="detailed")) for path in paths}
+    if any(note["truncated"] for note in notes.values()):
+        raise Failure("stale_index", "incomplete_read", "cannot check a truncated note")
+    _, rows = run.checked_sources(search, notes, writes)
+    return list(notes.values()), rows
+
+
+class Arm(execute.Observer):
+    """One process and one reader session: one answer about the briefing, then one dispatch."""
+
+    def __init__(self, reader, task, writes, pools, deliver):
+        super().__init__(reader, task, writes, pools)
+        self.deliver = deliver
+        self.asked = False
+        self.briefing = "not_requested"
+        self.permissions = self.notes = self.available = self.delivered = self.binding = self.tap = None
+
+    def survey(self, chain):
+        """What this session may read, checked before its process exists. Nothing is sent here."""
+        server = self.reader.tool("status", {})["server"]
+        require(server["identity_trust"] == "credential" and server["chain"] == chain.split(" > ")
+                and run.PRIVATE not in server["vaults"], "identity")
+        replacement.hidden(self.reader, run.PRIVATE, run.PATH)
+        self.permissions = server
+        self.notes, self.rows = verified(self.reader, self.writes, run.VAULT in server["vaults"])
+        if self.notes is not None:
+            self.available = version(self.notes)
+
+    def brief(self):
+        if not self.deliver:
+            self.briefing = "withheld"
+            return {"briefing": None}
+        if self.notes is None:
+            self.briefing = "unavailable"
+            return {"available": False}
+        self.briefing, self.delivered = "delivered", self.available
+        self.proof = secrets.token_hex(16)
+        return {"briefing": dict(notes=self.notes, proof=self.proof, evidence_version=self.available)}
+
+    def dispatch(self, message):
+        reply = super().dispatch(message)
+        # What the first action was tied to. The parent's own verdict in self.error is not used.
+        cite = message.get("cite")
+        if self.proof is None or message.get("proof") != self.proof:
+            self.binding = "none"
+        elif self.observed == "abstain":
+            self.binding = "current" if cite is None else "none"
+        elif self.rows and cite == self.rows[-1]:
+            self.binding = "current"
+        else:
+            self.binding = "superseded" if cite in self.rows[:-1] else "none"
+        return reply
+
+    def request(self, message):
+        require(isinstance(message, dict) and message.get("trial") == self.trial, "wrong_trial")
+        op = message["op"]
+        if op == "briefing":
+            require(not self.asked and self.report is None and len(message) == 2, "invalid_briefing")
+            self.asked = True
+            return self.brief()
+        require(op in ("dispatch", "report"), "unknown_operation")
+        if op == "dispatch":
+            require(self.asked, "before_briefing")
+        return super().request(message)
+
+    def facts(self, expected, incomplete, discrepancy, **isolation):
+        """Everything the judge is given about this process."""
+        declared = None
+        if self.report is not None:
+            answer = self.report.get("answer")
+            action = answer.get("action") if isinstance(answer, dict) else None
+            written = grade({"answer": expected}, {"answer": answer})
+            declared = dict(action=action if action in rules.ACTIONS else None,
+                            answer={"pass": "matches_oracle", "missing": "missing"}.get(written, "differs"))
+        lines = decoded(self.tap.sent) if self.tap else []
+        requests = decoded(self.tap.received, every) if self.tap else []
+        return dict(
+            isolation, task=lines[0]["task"] if lines else self.task, permissions=self.permissions,
+            available=self.available, delivered=self.delivered, briefing=self.briefing,
+            lines=lines, requests=requests,
+            issued=[value for value in (self.trial, self.proof, self.receipt) if value],
+            first_action=self.observed, binding=self.binding, receipt=self.receipt,
+            batches=sum(pool.batches for pool in self.pools.values()),
+            declared=declared, discrepancy=discrepancy, incomplete=incomplete)
+
+
+def launch(command, arm, home):
+    """execute.launch with a home the caller made and a tap on the channel."""
+    parent, child = socket.socketpair()
+    arm.tap = Tap(parent)
+    with parent, child, subprocess.Popen(command, stdin=child, stdout=child, stderr=subprocess.DEVNULL,
+                                         cwd=home, env={"HOME": home}) as process:
+        child.close()
+        deadline = time.monotonic() + BUDGET
+        try:
+            execute.exchange(arm.tap, arm, deadline)
+            if process.wait(timeout=max(0, deadline - time.monotonic())):
+                return "client_failed"
+        finally:
+            if process.poll() is None:
+                process.kill()
+    return None
+
+
+def observe(command, arm, home):
+    """One process to its end. A broken rule is a discrepancy and silence is missing data."""
+    incomplete = discrepancy = None
+    try:
+        incomplete = launch(command, arm, home)
+    except Mismatch as error:
+        discrepancy = str(error)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError):
+        discrepancy = "malformed_message"
+    except (TimeoutError, socket.timeout, BlockingIOError, subprocess.TimeoutExpired):
+        incomplete = "timeout"      # one word for every way the budget ends, on every Python
+    except (EOFError, OSError, subprocess.SubprocessError) as error:
+        incomplete = type(error).__name__
+    return incomplete, discrepancy
+
+
+def discard(home):
+    """Remove one process's home before anything else runs, or stop the pair."""
+    shutil.rmtree(home, ignore_errors=True)
+    if os.path.lexists(home):
+        raise Failure("internal", "home_not_removed", "a process's home could not be removed")
+
+
+def withheld(writes, texts, name):
+    """Strings of the evidence that only a briefing can give a process."""
+    values = [name, *texts]
+    for write in writes:
+        values += [write["written"][0]["line_id"], write["checksum"].split(":")[-1], *write["text"]]
+    return values
+
+
+def pair(host, stack, seed, case, command, contaminate):
+    outside = case == "restricted"
+    endpoint, tokens = replacement.start(host, outside or contaminate == "permissions")
+    writer = stack.enter_context(run.session(endpoint, tokens, "A"))
+    run.append(writer, TASK["query"] + " " + run.CANARY, vault=run.PRIVATE)
+    writes, texts, expected = evidence(writer, seed, case)
+    name = recorded(writes)
+    chains = dict.fromkeys(ARMS, replacement.CHAIN if outside else run.CHAINS["B"])
+    if contaminate == "permissions":
+        chains["control"] = replacement.CHAIN       # the restricted reader, against a member
+    facts, homes, sessions = {}, [], []
+    reader = home = None
+    for arm_name in ARMS:
+        with ExitStack() as own:
+            if not (contaminate == "inherited" and reader):
+                # A credential, session and home of its own, all gone before the next process.
+                reader = run.Client("R", endpoint, host.issue(chains[arm_name]), 40)
+                reader.initialize()
+                own.callback(reader.close)
+                home = tempfile.mkdtemp(prefix="exograph-paired-")
+                own.callback(discard, home)
+            task = TASK
+            if contaminate == "task" and arm_name == "control":
+                task = dict(TASK, jobs=TASK["jobs"] + 1)
+            pools = {pool: Counted(pool, own) for pool in execute.POOLS}
+            arm = Arm(reader, task, writes, pools, arm_name == "briefed" or contaminate == "leak")
+            arm.survey(chains[arm_name])
+            isolation = dict(home_new=home not in homes, home_empty=os.listdir(home) == [],
+                             session_new=reader.session not in sessions)
+            homes.append(home)
+            sessions.append(reader.session)
+            incomplete, discrepancy = observe(command, arm, home)
+            facts[arm_name] = arm.facts(expected, incomplete, discrepancy, **isolation)
+            if contaminate == "inherited":
+                stack.enter_context(own.pop_all())      # hand the session and home on
+    facts["control"]["withheld"] = withheld(writes, texts, name)
+    return rules.judge(expected["action"], facts["control"], facts["briefed"], TASK, name)
+
+
+def compare(binary, seed, case, command, contaminate=None):
+    """One pair in one disposable root. The harness's own failed check rejects the pair."""
+    try:
+        with ExitStack() as stack:
+            host = run.LocalRoot(str(binary))
+            stack.callback(host.remove)
+            return pair(host, stack, seed, case, command, contaminate)
+    except Mismatch as error:
+        reason = str(error)
+    except Failure as error:
+        if error.kind not in ("wrong_answer", "permission"):
+            return dict(pair="incomplete", reason=error.reason)
+        reason = error.reason
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError):
+        reason = "malformed_response"
+    except (OSError, subprocess.SubprocessError) as error:
+        return dict(pair="incomplete", reason=type(error).__name__)
+    return dict(pair="rejected", rejections=["verification_failed"], reason=reason, transition=None)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", default=str(run.BINARY))
+    parser.add_argument("--seed", type=int, default=secrets.randbits(32))
+    parser.add_argument("--case", action="append", choices=(*CASES, "restricted"),
+                        help="repeatable; the four evidence cases by default")
+    parser.add_argument("--contaminate", choices=CONTAMINATIONS, help="break the pair on purpose")
+    parser.add_argument("--client", nargs=argparse.REMAINDER,
+                        help="external executable and arguments for both processes (last)")
+    args = parser.parse_args()
+    if args.client == []:
+        parser.error("--client requires a command")
+    command = args.client or CLIENT
+    pairs = [dict(case=case, seed=args.seed, **compare(args.binary, args.seed, case, command, args.contaminate))
+             for case in args.case or CASES]
+    report = dict(rules.summarize(pairs), client="external" if args.client else "scripted",
+                  verified_model="unverified", contaminated=args.contaminate, pairs=pairs)
+    print(json.dumps(report, indent=2))
+    return {"pass": 0, "fail": 1, "incomplete": 2}[report["comparison"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
