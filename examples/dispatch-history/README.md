@@ -180,5 +180,6 @@ invalid CLI arguments.
   serialized dispatch packet is capped at 2 MiB on both `capture` and `compare`.
   Packet reads and writes enforce `O_NOFOLLOW` on the final pathname component (parent
   directories are trusted by the caller, except that `--out` must never resolve inside
-  `--root`, verified by both lexical containment and ancestor `(st_dev, st_ino)` identity
-  to catch symlinks, case-insensitive aliases and bind mounts).
+  `--root`, verified by both lexical containment and `(st_dev, st_ino)` identity checks
+  across `--root` and its subdirectories to catch symlinks, case-insensitive aliases and
+  descendant bind mounts).

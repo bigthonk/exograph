@@ -160,9 +160,90 @@ def _normalize_reading(raw, answer, *, current_files=None):
     }
 
 
+class StrictClient:
+    """Enforce the same search completeness checks on live reads as on replayed packets."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def call(self, tool, args):
+        ok, body = self.client.call(tool, args)
+        if ok and tool == "search" and any(k in body for k in ("skipped", "unindexed", "partial")):
+            raise Incomplete
+        return ok, body
+
+
+def _fence_of(line):
+    """Match exo_vault::parse::fence_of for backtick/tilde code fences."""
+    trimmed = line.lstrip(" \t")
+    if len(trimmed) < 3 or trimmed[0] not in ("`", "~"):
+        return None
+    ch = trimmed[0]
+    length = 0
+    while length < len(trimmed) and trimmed[length] == ch:
+        length += 1
+    if length < 3:
+        return None
+    rest = trimmed[length:]
+    if ch == "`" and "`" in rest:
+        return None
+    return ch, length, bool(rest.strip())
+
+
+def _is_observation_line(line):
+    """Match exo_vault::parse::observation_head for Markdown observation lines."""
+    rest = line.lstrip(" \t")
+    if not rest.startswith("- ["):
+        return False
+    close = rest.find("]", 3)
+    if close == -1:
+        return False
+    category = rest[3:close]
+    if not category.strip() or category in ("x", "X", "-"):
+        return False
+    after = rest[close + 1:]
+    return after.startswith(" ") and bool(after.strip())
+
+
+def _raw_observation_numbers(rows):
+    """Return line numbers of every observation line outside YAML frontmatter and code fences."""
+    ordered = [rows[n] for n in sorted(rows)]
+    nums = sorted(rows)
+    front_end = 0
+    if ordered and ordered[0].lstrip("\ufeff").rstrip() == "---":
+        for idx in range(1, len(ordered)):
+            if ordered[idx].rstrip() in ("---", "..."):
+                front_end = idx + 1
+                break
+    open_fence = None
+    out = []
+    for idx, (num, line) in enumerate(zip(nums, ordered)):
+        if idx < front_end:
+            continue
+        fence = _fence_of(line)
+        if open_fence is None:
+            if fence is not None:
+                open_fence = (fence[0], fence[1])
+                continue
+            if _is_observation_line(line):
+                out.append(num)
+        else:
+            if fence is not None and fence[0] == open_fence[0] and fence[1] >= open_fence[1] and not fence[2]:
+                open_fence = None
+    return out
+
+
+def _materialize_referenced_notes(answer):
+    """Ensure every observation line in the resolution has its full note cached for access checks."""
+    for line in sorted(answer.reader.lines.values(), key=lambda x: x.key):
+        answer.reader.places(line)
+    if answer.reader.full:
+        raise Incomplete
+
+
 def _resolve_scoped(client, vault, note, effective, query, note_checksum=None):
     """Run current_answer.Answer on one exact note and ensure the note itself is read whole."""
-    reader = resolver.Reader(client)
+    reader = resolver.Reader(StrictClient(client))
     loc = {"vault": vault, "note": note}
     where = {"vault": [vault], "path": resolver.within(loc)}
 
@@ -183,6 +264,7 @@ def _resolve_scoped(client, vault, note, effective, query, note_checksum=None):
         raw = answer.result()
         if len(reader.asked) == asked:
             break
+    _materialize_referenced_notes(answer)
     if reader.full or raw["reason"] in ("incomplete", "damaged_text", "no_vault", "no_such_project"):
         raise Incomplete
     return raw, answer
@@ -226,25 +308,40 @@ def _verify_packet_consistency(packet, dispatch_answer, vault, note, query):
             elif existing != obs:
                 raise PacketError("invalid_packet", "inconsistent observation metadata across responses")
 
-    # 2. Full-note contents must agree with search results so forged empty searches cannot
-    # manufacture a false negative result when matching observations exist in the note.
+    # 2. Full-note observation metadata must cover every raw observation line in the note,
+    # and search results must agree with those observations under both substring (Reader.matches)
+    # and whole-word (Contract 3.1) matching so forged empty searches cannot fake a negative.
     note_key = resolver.note_of({"vault": vault, "note": note})
     whole = dispatch_answer.reader.notes.get(note_key)
     if whole is None:
         raise PacketError("incomplete_packet", "target note was not read whole")
     rows, found = whole
+    for num in _raw_observation_numbers(rows):
+        if num not in found or found[num]["loc"]["line_id"] != resolver.line_id(rows[num]):
+            raise PacketError("invalid_packet", "full-note read omits or mismatches observation metadata")
+
     seed_keys = {seed.key for seed in dispatch_answer.seeds}
+    lead_keys = {
+        resolver.key_of(hit["loc"])
+        for hit in dispatch_answer.leads
+        if isinstance(hit, dict) and isinstance(hit.get("loc"), dict) and "line_id" in hit["loc"]
+    }
     query_words = [resolver.fold(w) for w in resolver.words_of(query)]
     stem = note.rsplit("/", 1)[-1].removesuffix(".md")
     full_text = "\n".join(rows[n] for n in sorted(rows))
     title = resolver.title_in(full_text, True, stem) or ""
+    folded_title = resolver.fold(title)
     title_words = {resolver.fold(w) for w in resolver.words_of(title)}
     for num, obs in found.items():
         row_text = rows.get(num, "")
+        obs_key = resolver.key_of(obs["loc"])
+        folded_combined = resolver.fold(row_text) + " " + folded_title
         row_words = {resolver.fold(w) for w in resolver.words_of(row_text)} | title_words
         if all(word in row_words for word in query_words):
-            obs_key = resolver.key_of(obs["loc"])
             if obs_key not in seed_keys:
+                raise PacketError("invalid_packet", "search responses omit matching observation in note")
+        elif all(word in folded_combined for word in query_words):
+            if obs_key not in seed_keys and obs_key not in lead_keys:
                 raise PacketError("invalid_packet", "search responses omit matching observation in note")
 
 
@@ -411,22 +508,28 @@ def _describe_difference(dispatch_reading, current_reading, current_answer):
         for choice_id in sorted(d_by_id):
             orig = d_by_id[choice_id]
             curr = c_by_id[choice_id]
-            new_replacers = sorted(set(curr["replaced_by"]) - set(orig["replaced_by"]))
-            confirmed_replacers = []
-            if current_answer is not None:
-                for rid in new_replacers:
-                    rline = current_answer.reader.lines.get(rid)
-                    if rline is not None and current_answer.confirmed(rline) and not current_answer.void(rline):
-                        rec = _enrich_and_trim(current_answer.receipt(rline), rline)
-                        confirmed_replacers.append(_citation_brief(rec))
-            if confirmed_replacers or curr["to"] != orig["to"]:
+            # Only report same_choice_later_superseded when the choice's effective end
+            # actually changed, and cite only confirmed replacements that set that new end.
+            if curr["to"] != orig["to"]:
+                closing_replacers = []
+                if current_answer is not None and curr["to"] is not None:
+                    for rid in sorted(set(curr["replaced_by"])):
+                        rline = current_answer.reader.lines.get(rid)
+                        if (
+                            rline is not None
+                            and current_answer.confirmed(rline)
+                            and not current_answer.void(rline)
+                            and rline.start == curr["to"]
+                        ):
+                            rec = _enrich_and_trim(current_answer.receipt(rline), rline)
+                            closing_replacers.append(_citation_brief(rec))
                 later_annotations.append(
                     {
                         "relation": "later_superseded",
                         "original": _citation_brief(orig),
                         "current": _citation_brief(curr),
                         "new_to": curr["to"],
-                        "superseded_by": confirmed_replacers,
+                        "superseded_by": closing_replacers,
                     }
                 )
         kind = "same_choice_later_superseded" if later_annotations else "unchanged"
@@ -488,17 +591,26 @@ def _describe_difference(dispatch_reading, current_reading, current_answer):
         prev_by_id = {item["id"]: item for item in current_reading["previous"]}
         for orig in d_choices:
             now_prev = prev_by_id.get(orig["id"])
+            ended = now_prev.get("ended") if now_prev else None
             closers = []
-            if now_prev is not None:
-                for rid in now_prev.get("replaced_by", []):
-                    rline = current_answer.reader.lines.get(rid)
-                    if rline is not None:
-                        closers.append(_citation_brief(_enrich_and_trim(current_answer.receipt(rline), rline)))
+            if (
+                now_prev is not None
+                and ended is not None
+                and ended.get("how") in ("replaced", "withdrawn")
+                and current_answer is not None
+                and orig["id"] in current_answer.reader.lines
+            ):
+                orig_line = current_answer.reader.lines[orig["id"]]
+                for rline in current_answer.replacements(orig_line):
+                    if current_answer.confirmed(rline) and rline.start == ended.get("on"):
+                        closers.append(
+                            _citation_brief(_enrich_and_trim(current_answer.receipt(rline), rline))
+                        )
             changes.append(
                 {
                     "relation": "withdrawn_or_ended",
                     "original": _citation_brief(orig),
-                    "ended": now_prev.get("ended") if now_prev else None,
+                    "ended": ended,
                     "closed_by": closers,
                 }
             )
@@ -747,7 +859,8 @@ def main():
                 sys.exit(2)
             print(json.dumps({"written": str(args.out), "digest": packet["digest"]}, indent=2))
         else:
-            sys.stdout.write(payload.decode("utf-8"))
+            sys.stdout.buffer.write(payload)
+            sys.stdout.buffer.flush()
         return
 
     if args.expected_digest is not None and not DIGEST_RE.fullmatch(args.expected_digest):

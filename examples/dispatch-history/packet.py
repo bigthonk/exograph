@@ -157,10 +157,53 @@ def _stat_id(path: Path):
     return (info.st_dev, info.st_ino)
 
 
+def _root_dir_ids(root: Path):
+    """Collect (st_dev, st_ino) of root and every non-symlink subdirectory under root."""
+    ids = set()
+    root_id = _stat_id(root)
+    if root_id is None:
+        return ids
+    ids.add(root_id)
+
+    def walk(fd, depth):
+        if depth > 64 or len(ids) >= 1000:
+            return
+        try:
+            names = os.listdir(fd)
+        except OSError:
+            return
+        for name in names:
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            ids.add((info.st_dev, info.st_ino))
+            try:
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError:
+                continue
+            try:
+                walk(child, depth + 1)
+            finally:
+                os.close(child)
+
+    try:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return ids
+    try:
+        walk(root_fd, 0)
+    finally:
+        os.close(root_fd)
+    return ids
+
+
 def validate_out_path(path: Path, root: Path):
     """Refuse output paths inside root, including via symlinks or filesystem aliases."""
     resolved_root = root.resolve()
-    root_id = _stat_id(root)
+    root_ids = _root_dir_ids(root)
     parent = path.parent
     try:
         resolved_parent = parent.resolve(strict=True)
@@ -170,18 +213,18 @@ def validate_out_path(path: Path, root: Path):
         raise ValueError(f"output parent is not a directory: {parent}")
     if resolved_parent == resolved_root or resolved_parent.is_relative_to(resolved_root):
         raise ValueError("output path must be outside --root")
-    if root_id is not None:
-        # Check (st_dev, st_ino) on parent and every ancestor to catch case-insensitive
-        # filesystem aliases and bind mounts that lexical path comparison cannot detect.
+    if root_ids:
+        # Check (st_dev, st_ino) on parent and every ancestor against root and all its
+        # subdirectories to catch case-insensitive aliases and descendant bind mounts.
         for ancestor in (resolved_parent, *resolved_parent.parents):
-            if _stat_id(ancestor) == root_id:
+            if _stat_id(ancestor) in root_ids:
                 raise ValueError("output path must be outside --root")
     if path.name in ("", ".", ".."):
         raise ValueError("output path must name a file")
     candidate = resolved_parent / path.name
     if candidate == resolved_root or candidate.is_relative_to(resolved_root):
         raise ValueError("output path must be outside --root")
-    if root_id is not None and _stat_id(candidate) == root_id:
+    if root_ids and _stat_id(candidate) in root_ids:
         raise ValueError("output path must be outside --root")
 
 

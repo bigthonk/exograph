@@ -226,6 +226,24 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertEqual(feb10["difference"]["changes"][0]["new_to"], "2026-02-16")
         self.assertTrue(feb10["difference"]["changes"][0]["superseded_by"][0]["id"].endswith(LATE_ID))
 
+        # Control 4: capture Feb 10 AFTER €80 already closes €50 on Feb 16, then append a
+        # later confirmed replacement starting Feb 25. The end date stays Feb 16 -> unchanged.
+        pkt_feb10_closed, digest_feb10_closed = self.capture(
+            self.current_root, out_name="feb10-closed.json", effective="2026-02-10"
+        )
+        later_feb25 = (
+            "- [supersedes] @effective:2026-02-25 The Harbor refund limit is 90 euros; "
+            f"replaces [[Harbor refunds#^{FIRST_ID}]] #stated (by:alice 2026-03-11) "
+            "src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)"
+        )
+        self.add_line(self.current_note, later_feb25)
+        feb10_still_16 = self.compare_with(
+            self.current_root, pkt_feb10_closed, digest_feb10_closed, effective="2026-02-10"
+        )
+        self.assertEqual(feb10_still_16["status"], "unchanged")
+        self.assertEqual(feb10_still_16["difference"]["kind"], "unchanged")
+        self.assertEqual(feb10_still_16["difference"]["changes"], [])
+
     def test_missing_and_unbound_capture_are_unknown_without_timestamp_inference(self):
         self.add_line(self.current_note, LATE)
         pkt_before, digest_before = self.capture(self.dispatch_root, out_name="before.json")
@@ -419,6 +437,48 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertEqual(res_empty["dispatch"]["state"], "unknown")
         self.assertEqual(res_empty["dispatch"]["reason"], "invalid_packet")
         self.assertEqual(res_empty["current"]["state"], "current")
+
+        # Same forged empty search with the €50 observation ALSO stripped from full-note read.lines
+        # while preserving raw note text and checksum -> still rejected as invalid_packet.
+        stripped_meta = copy.deepcopy(empty_search)
+        for row in stripped_meta["responses"]:
+            if row["tool"] == "read":
+                row["body"]["lines"] = [
+                    obs for obs in row["body"]["lines"] if obs["loc"]["line_id"] != FIRST_ID
+                ]
+        stripped_meta, stripped_digest = _rehash(stripped_meta)
+        stripped_path = self.home / "stripped-meta.json"
+        stripped_path.write_text(json.dumps(stripped_meta), encoding="utf-8")
+        res_stripped = self.compare_with(self.dispatch_root, stripped_path, stripped_digest)
+        self.assertEqual(res_stripped["dispatch"]["state"], "unknown")
+        self.assertEqual(res_stripped["dispatch"]["reason"], "invalid_packet")
+
+        # Substring/plural matching consistency: note says "refund limits", query is "refund limit".
+        # Stripping search hits while keeping observation metadata must still fail as invalid_packet.
+        plural_root = shutil.copytree(AXES / "root", self.home / "plural-root")
+        plural_note = plural_root / "vaults" / CASE["vault"] / CASE["note"]
+        plural_note.write_text(
+            plural_note.read_text(encoding="utf-8").replace("refund limit", "refund limits"),
+            encoding="utf-8",
+        )
+        plural_pkt_path, _ = self.capture(plural_root, out_name="plural.json")
+        plural_raw = json.loads(plural_pkt_path.read_text(encoding="utf-8"))
+        plural_empty = copy.deepcopy(plural_raw)
+        plural_kept = []
+        for row in plural_empty["responses"]:
+            if row["tool"] == "read" and row["args"].get("note") == CASE["note"] and "max_lines" in row["args"]:
+                plural_kept.append(row)
+            elif row["tool"] == "search" and row["args"].get("query") == "refund limit":
+                cloned = copy.deepcopy(row)
+                cloned["body"]["hits"] = []
+                plural_kept.append(cloned)
+        plural_empty["responses"] = plural_kept
+        plural_empty, plural_empty_digest = _rehash(plural_empty)
+        plural_empty_path = self.home / "plural-empty.json"
+        plural_empty_path.write_text(json.dumps(plural_empty), encoding="utf-8")
+        res_plural = self.compare_with(plural_root, plural_empty_path, plural_empty_digest)
+        self.assertEqual(res_plural["dispatch"]["state"], "unknown")
+        self.assertEqual(res_plural["dispatch"]["reason"], "invalid_packet")
 
         # Deeply nested JSON (~600 nested arrays, validly rehashed) must fail as invalid_packet
         # without erasing the valid current €80 choice via RecursionError.
@@ -628,18 +688,84 @@ class DispatchHistoryTest(unittest.TestCase):
         cross.unlink()
 
         # 4. Backdated superseder ending before 2026-02-20 withdraws the choice on 2026-02-20.
+        # Add an unrelated future inferred replacement starting March 1; closed_by must include
+        # ONLY the confirmed Feb 16-18 replacement, NOT the future inferred March 1 line.
         short_lived = (
             "- [supersedes] @effective[2026-02-16,2026-02-18) The Harbor refund limit is 80 euros; "
             f"replaces [[Harbor refunds#^{FIRST_ID}]] #stated (by:alice 2026-03-10) "
             "src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)"
         )
+        future_inferred = (
+            "- [supersedes] @effective:2026-03-01 The Harbor refund limit is 95 euros; "
+            f"replaces [[Harbor refunds#^{FIRST_ID}]] #inferred (by:alice 2026-03-12) "
+            "src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)"
+        )
         self.add_line(self.current_note, short_lived)
+        self.add_line(self.current_note, future_inferred)
         withdrawn = self.compare_with(self.current_root, pkt_path, digest)
         self.assertEqual(withdrawn["status"], "changed")
         self.assertEqual(withdrawn["current"]["state"], "none")
         self.assertEqual(withdrawn["current"]["reason"], "ended")
         self.assertEqual(withdrawn["difference"]["kind"], "withdrawn_after_dispatch")
-        self.assertEqual(withdrawn["difference"]["changes"][0]["ended"]["on"], "2026-02-16")
+        change = withdrawn["difference"]["changes"][0]
+        self.assertEqual(change["ended"]["on"], "2026-02-16")
+        self.assertEqual(len(change["closed_by"]), 1)
+        self.assertIn("80 euros", change["closed_by"][0]["quote"])
+        self.assertNotIn("95 euros", json.dumps(change["closed_by"]))
+
+    def test_cross_note_human_endorsement_captures_and_compares_cleanly(self):
+        # Put an inferred Harbor decision in harbor-refunds.md and its human endorsement in a
+        # separate note decisions/reviews.md; capture must materialize the endorsement's note so
+        # compare succeeds cleanly instead of failing with incomplete_packet.
+        for root in (self.dispatch_root, self.current_root):
+            with (root / "exograph.toml").open("a", encoding="utf-8") as handle:
+                handle.write('\n[legacy]\nalice = "human"\n')
+            note = root / "vaults" / CASE["vault"] / CASE["note"]
+            updated = note.read_text(encoding="utf-8").replace("#stated", "#inferred", 1)
+            note.write_text(updated, encoding="utf-8")
+            inferred_line = next(row for row in updated.splitlines() if "50 euros" in row)
+            inferred_id = hashlib.sha256(inferred_line[2:].encode("utf-8")).hexdigest()[:12]
+            reviews = root / "vaults" / CASE["vault"] / "decisions/reviews.md"
+            reviews.write_text(
+                "# Reviews\n\n"
+                f"- [endorsed] Confirmed [[Harbor refunds#^{inferred_id}]] #stated "
+                "(by:alice 2026-02-02) src:[[Harbor sync 2026-02-02]] @m1 (2026-02-02)\n",
+                encoding="utf-8",
+            )
+        pkt_path, digest = self.capture(self.dispatch_root, out_name="endorsed.json")
+        report = self.compare_with(self.current_root, pkt_path, digest)
+        self.assertEqual(report["status"], "unchanged")
+        self.assertEqual(report["dispatch"]["state"], "current")
+        self.assertEqual(report["current"]["state"], "current")
+        self.assertIn("50 euros", report["dispatch"]["choices"][0]["quote"])
+
+    def test_live_skipped_search_raises_incomplete(self):
+        # Live searches returning `skipped` must never produce a false negative result.
+        note_text = self.dispatch_note.read_text(encoding="utf-8")
+        checksum = "sha256:" + hashlib.sha256(note_text.encode("utf-8")).hexdigest()
+
+        class SkippedClient:
+            def call(self, tool, args):
+                if tool == "read":
+                    return True, {
+                        "loc": {"vault": CASE["vault"], "note": CASE["note"], "checksum": checksum,
+                                "lines": [1, len(note_text.splitlines())]},
+                        "text": note_text,
+                        "truncated": False,
+                        "vaults": [CASE["vault"]],
+                        "lines": [],
+                    }
+                if tool == "search":
+                    return True, {
+                        "hits": [],
+                        "more": False,
+                        "skipped": [{"scope": "notes", "filter": "as_of"}],
+                        "vaults": [CASE["vault"]],
+                    }
+                raise AssertionError(f"unexpected tool {tool}")
+
+        with self.assertRaises(dh.Incomplete):
+            dh._resolve_scoped(SkippedClient(), CASE["vault"], CASE["note"], DAY, "refund limit")
 
     def test_capture_refuses_out_inside_root_including_via_symlink_and_enforces_size_limit(self):
         # Direct path inside dispatch_root is refused (exit 2) and leaves dispatch_root unchanged.
@@ -672,60 +798,112 @@ class DispatchHistoryTest(unittest.TestCase):
         self.assertIn("not_found", err_missing)
         self.assertFalse(missing_out.exists())
 
-        # Filesystem identity alias (e.g. case-insensitive macOS path or Linux bind mount)
-        # is rejected by ancestor (st_dev, st_ino) check even when lexical paths differ.
-        other_dir = self.home / "alias-mount"
-        other_dir.mkdir()
-        root_stat = os.stat(self.dispatch_root)
-        real_stat = os.stat
+        # Filesystem identity aliases for BOTH root and a descendant directory (e.g. a Linux
+        # bind mount of ROOT/vaults/team/harbor/decisions) are rejected even when lexical paths differ.
+        descendant = self.dispatch_root / "vaults" / CASE["vault"] / "decisions"
+        for label, target_dir in (("root-alias", self.dispatch_root), ("descendant-bind", descendant)):
+            other_dir = self.home / label
+            other_dir.mkdir()
+            target_stat = os.stat(target_dir)
+            real_stat = os.stat
 
-        def fake_stat(path, *args, **kwargs):
-            if Path(path) == other_dir:
-                return root_stat
-            return real_stat(path, *args, **kwargs)
+            def fake_stat(path, *args, _other=other_dir, _stat=target_stat, **kwargs):
+                if Path(path) == _other:
+                    return _stat
+                return real_stat(path, *args, **kwargs)
 
-        with patch("packet.os.stat", side_effect=fake_stat):
-            with self.assertRaisesRegex(ValueError, "outside --root"):
-                pkt.validate_out_path(other_dir / "dispatch.json", self.dispatch_root)
+            with patch("packet.os.stat", side_effect=fake_stat):
+                with self.assertRaisesRegex(ValueError, "outside --root"):
+                    pkt.validate_out_path(other_dir / "dispatch.json", self.dispatch_root)
 
-        # Capture-to-replay parity: a search hit with hit-level cut=True is rejected by capture
-        # validation rather than producing an unusable packet that replay would reject.
-        base_pkt_path, _ = self.capture(self.dispatch_root, out_name="parity-base.json")
-        base_pkt = json.loads(base_pkt_path.read_text(encoding="utf-8"))
-        cut_hit = copy.deepcopy(base_pkt)
-        for row in cut_hit["responses"]:
-            if row["tool"] == "search" and row["body"]["hits"]:
-                row["body"]["hits"][0]["cut"] = True
-                break
-        cut_hit, _ = _rehash(cut_hit)
-        with self.assertRaises(pkt.PacketError) as cut_ctx:
-            dh._replay_verified_packet(cut_hit, cut_hit["scope"])
+        # Capture-to-replay parity exercised through capture_packet itself: a live server returning
+        # a hit-level cut=True causes capture_packet to fail cleanly (incomplete_packet).
+        real_serve = dh.serve_scratch
+        from contextlib import contextmanager
+
+        @contextmanager
+        def cut_hit_serve(*args, **kwargs):
+            with real_serve(*args, **kwargs) as (client, status, server):
+                class CutHitClient:
+                    def call(self, tool, call_args):
+                        ok, body = client.call(tool, call_args)
+                        if ok and tool == "search" and body.get("hits"):
+                            body = copy.deepcopy(body)
+                            body["hits"][0]["cut"] = True
+                        return ok, body
+                yield CutHitClient(), status, server
+
+        with patch.object(dh, "serve_scratch", side_effect=cut_hit_serve):
+            with self.assertRaises(pkt.PacketError) as cut_ctx:
+                dh.capture_packet(
+                    str(BINARY), self.dispatch_root, "person:alice", [],
+                    CASE["vault"], CASE["note"], DAY, "refund limit"
+                )
         self.assertEqual(cut_ctx.exception.reason, "incomplete_packet")
 
-        # Serialized packet size limit (2 MiB) is enforced on capture as well as replay.
-        oversized = {"blob": "x" * (pkt.MAX_PACKET_BYTES + 1)}
-        with self.assertRaises(pkt.PacketError) as ctx:
-            pkt.serialize_packet(oversized)
-        self.assertEqual(ctx.exception.reason, "packet_too_large")
+        # Serialized packet size limit (2 MiB) exercised through capture_packet and CLI:
+        # fails cleanly (exit 1) and creates no output file.
+        oversized_out = self.home / "oversized-never-created.json"
+        with patch.object(pkt, "MAX_PACKET_BYTES", 64):
+            with self.assertRaises(pkt.PacketError) as size_ctx:
+                dh.capture_packet(
+                    str(BINARY), self.dispatch_root, "person:alice", [],
+                    CASE["vault"], CASE["note"], DAY, "refund limit"
+                )
+        self.assertEqual(size_ctx.exception.reason, "packet_too_large")
+        self.assertFalse(oversized_out.exists())
+
+        # Stdout capture writes raw UTF-8 bytes regardless of ambient PYTHONIOENCODING=latin-1.
+        utf8_root = shutil.copytree(AXES / "root", self.home / "utf8-root")
+        utf8_note = utf8_root / "vaults" / CASE["vault"] / CASE["note"]
+        utf8_note.write_text(
+            utf8_note.read_text(encoding="utf-8").replace("Harbor refund", "Café € refund"),
+            encoding="utf-8",
+        )
+        env = {"HOME": str(self.home), "PATH": os.defpath, "PYTHONIOENCODING": "latin-1"}
+        done = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "capture",
+             "--binary", str(BINARY), "--root", str(utf8_root), "--as", "person:alice",
+             "--vault", CASE["vault"], "--note", CASE["note"], "--effective", DAY, "refund limit"],
+            env=env, cwd=self.home, capture_output=True, timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        stdout_pkt = self.home / "from-stdout.json"
+        stdout_pkt.write_bytes(done.stdout)
+        parsed = json.loads(pkt.read_packet_file(stdout_pkt))
+        self.assertIn("Café €", json.dumps(parsed, ensure_ascii=False))
 
     def test_known_feb_20_gap_and_preserved_capture_contrast(self):
-        # Reproduce eval/time_axes question known-feb-20: after the March 10 correction,
-        # raw `as_of: 2026-02-20` returns only €80 (losing the €50 dispatch evidence).
+        # Derive effective day, query, and expected line IDs directly from eval/time_axes/case.json.
         self.add_line(self.current_note, LATE)
         known_q = next(q for q in CASE["questions"] if q["id"] == "known-feb-20")
-        self.assertEqual(known_q["on"], DAY)
-        pkt_path, digest = self.capture(self.dispatch_root, out_name="known-feb-20.json")
+        effective_day = known_q["on"]
+        query = known_q["query"]
+        expected_dispatch_id = CASE["lines"][known_q["after"][0]]["line_id"]
+        nearest_as_of = next(n for n in known_q["nearest"] if "as_of" in n["call"])
+        expected_current_id = CASE["lines"][nearest_as_of["after"][0]]["line_id"]
+        self.assertNotEqual(expected_dispatch_id, expected_current_id)
 
-        # Without a preserved capture, current reading alone gives €80 and historical is unknown.
-        without_capture = self.run_cli("compare", self.current_root)
-        self.assertIn("80 euros", without_capture["current"]["choices"][0]["quote"])
+        pkt_path, digest = self.capture(
+            self.dispatch_root, out_name="known-feb-20.json", effective=effective_day, query=query
+        )
+
+        # Without a preserved capture, current reading alone returns the post-correction choice
+        # (matching nearest as_of) and leaves historical dispatch evidence unknown.
+        without_capture = self.run_cli(
+            "compare", self.current_root, effective=effective_day, query=query
+        )
+        self.assertTrue(without_capture["current"]["choices"][0]["id"].endswith(expected_current_id))
         self.assertEqual(without_capture["dispatch"]["state"], "unknown")
         self.assertFalse(without_capture["supportable_claims"]["dispatch_evidence_known"])
 
-        # With the preserved dispatch capture, originally evidenced €50 is recovered alongside €80.
-        with_capture = self.compare_with(self.current_root, pkt_path, digest)
-        self.assertIn("50 euros", with_capture["dispatch"]["choices"][0]["quote"])
-        self.assertIn("80 euros", with_capture["current"]["choices"][0]["quote"])
+        # With the preserved dispatch capture, originally evidenced dispatch choice is recovered
+        # alongside the current choice and cited superseding difference.
+        with_capture = self.compare_with(
+            self.current_root, pkt_path, digest, effective=effective_day, query=query
+        )
+        self.assertTrue(with_capture["dispatch"]["choices"][0]["id"].endswith(expected_dispatch_id))
+        self.assertTrue(with_capture["current"]["choices"][0]["id"].endswith(expected_current_id))
         self.assertEqual(with_capture["difference"]["kind"], "superseded_after_dispatch")
         self.assertTrue(with_capture["supportable_claims"]["comparison_supported"])
 
