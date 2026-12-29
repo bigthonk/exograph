@@ -16,3 +16,17 @@ No version of this exercise changes the decisions.
 Run the [tests](../README.md) for the public synthetic notes and scoring.
 The test supplies the human assessments. These are variants with two
 standing endorsements, separate from the original Kestrel withdrawals.
+
+## Which assignment must change?
+
+Give both Alder and Birch a cleared South route on the first tide.
+Both are assigned North, both may switch, and both must keep Dispatch.
+What is the fewest route changes that let everyone sail? Cite the roles
+and sources and show every tie. The ordinary conflict check finds one
+working combination. Expect **two** one-change plans, moving either
+Alder or Birch to South. Protect Alder's berth and only Birch can move.
+
+Add Fir alongside Cedar on the next tide, with the same permissions.
+Expect four two-change plans, one move per tide. Fix both second-tide
+assignments and no permitted repair remains. A missing South inspection
+is different from a failed one. It leaves the question open.
