@@ -2,13 +2,20 @@
 
 The examples import one another's helpers, and the evaluations import the
 examples. A change to one helper can break another folder's tests while its
-own stay green. Build the portable binary and run all of them from the
-repository root.
+own stay green. Build the portable binary and the import planner, and run
+all of them from the repository root.
 
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+cargo build --locked --example import
 python3 scripts/example-tests/run.py --binary rattle/rust/target/debug/exograph
 ```
+
+The second build is `target/debug/examples/import`, the planner of the root
+package that [examples/import/plan](../../examples/import/plan) starts. Three
+tests of `examples/import/exposure` give its plans to the exposure report.
+Without it they skip, and the runner fails their file for skips that are not
+listed.
 
 Use Linux with Git. The runs recorded here used Python 3.12. The tests are
 written to need no account, model or credential. To run less, name folders
@@ -126,8 +133,8 @@ repository, so a plain copy of the files fails it.
 
 ## In CI
 
-The `examples` job of [ci.yml](../../.github/workflows/ci.yml) builds the
-debug binary and runs the command at the top. It runs on the
+The `examples` job of [ci.yml](../../.github/workflows/ci.yml) makes the
+two debug builds and runs the command at the top. It runs on the
 [full route](../ci-scope/README.md): every push to `main`, and every pull
 request that changes anything outside the editorial and UI paths, which
 includes `examples/`, `eval/`, `scripts/` and both Rust workspaces. It runs
