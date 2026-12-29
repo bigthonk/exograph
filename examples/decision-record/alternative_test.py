@@ -206,6 +206,35 @@ class Alternative(unittest.TestCase):
             self.assertEqual(self.lookup("overnight", project=project, code=2), {"status": "unavailable"})
             self.assertEqual(self.lookup("Wednesday", project=project)["status"], "found")
 
+    def test_correction_with_another_original_outside_the_lookup(self):
+        run.seed(BINARY, self.root, self.scenario)
+        other = "- [alternative] Midnight #stated (2026-12-01)"
+        fact = "- [fact] Budget approved #stated (2026-12-01)"
+        self.note("outside/other.md", "Other", other)
+        self.note("decisions/facts.md", "Facts", fact)
+        for title, target in (("Other", other), ("Facts", fact)):
+            option = "- [rejected] Overnight %s #stated (2026-12-01)" % title
+            self.note("decisions/plan-" + title + ".md", "Plan " + title, option,
+                      "- [supersedes] Evening [[Plan %s#^%s]] [[%s#^%s]] #stated (2026-12-02)"
+                      % (title, record.line_id(option), title, record.line_id(target)))
+        run.sync(BINARY, self.root)
+        for words in ("Overnight Other", "Overnight Facts", "Evening"):
+            with self.subTest(words=words):
+                self.assertEqual(self.lookup(words, code=2), {"status": "unavailable"})
+
+    def test_reopening_with_only_a_stamp(self):
+        run.seed(BINARY, self.root, self.scenario)
+        option = "- [rejected] Weekend #stated (2026-12-01)"
+        self.note("decisions/options.md", "Options", option,
+                  "- [supersedes] Reopened [[Options#^%s]] #stated (by:alice 2026-12-02) "
+                  "(unsourced - owner fiat, dispatch)" % record.line_id(option))
+        run.sync(BINARY, self.root)
+        old, new = self.lookup("weekend")["matches"][0]["option"]
+        self.assertFalse(old["latest"])
+        self.assertEqual(new["written"], "2026-12-02")
+        self.assertIsNone(new["date"])
+        self.assertEqual(new["valid"], {})
+
     def test_direct_statement_and_absent_evidence_on_options_and_decisions(self):
         run.seed(BINARY, self.root, self.scenario)
         for title, marker in (("Direct", " (unsourced - owner fiat, call with Alice)"), ("Bare", "")):

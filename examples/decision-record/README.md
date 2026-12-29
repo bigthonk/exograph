@@ -197,7 +197,10 @@ alone creates only the sources and configuration.
   other rejections are `unconfirmed`, and an `[alternative]` is only `discussed`.
   Read the later versions too. Record a reopening or changed premise by correcting the
   affected line, or a condition for reconsidering it as a `[next]` pointing at the
-  decision. `latest` means nothing replaced that line. Check `valid` for when it holds.
+  decision. `latest` means nothing replaced that line. Check `valid` for its recorded
+  period and `written` for the writer's stamp. A correction with only a stamp can
+  end the previous line even when it has no observation date of its own. Before
+  acting on an endorsement, use [preflight](#before-acting-on-a-decision-and-an-endorsement).
   A `[contradiction]` pointing at a displayed line appears under `contradictions`,
   including corrections of that objection. It disputes the line without replacing it.
   The lookup stops there, without following objections to objections.
@@ -219,8 +222,8 @@ alone creates only the sources and configuration.
   path and line order. `more` means narrow the words. `no_match` (exit 1) means none in
   the visible records matched. `unavailable` (exit 2) covers missing or inaccessible
   records, incomplete searches, ambiguous source titles and exceeded limits. It also
-  covers a history in the answer that has a replacement outside the project or a
-  correction of two distinct parts. Unrelated histories can still be read. Check the
+  covers a history in the answer that crosses the project boundary or a correction
+  of two distinct parts. Unrelated histories can still be read. Check the
   identity, vault and directory or try a smaller project. The lookup is for small
   projects with up to 200 record search hits, 100 lines shown and 64 KiB of output.
 

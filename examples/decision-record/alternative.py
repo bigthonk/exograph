@@ -90,12 +90,21 @@ class Project(record.Memory):
         return out
 
     def evidence(self, line, reason=False):
-        if len(self.owners[record.key_of(line)]) != 1 or any(k not in self.lines for k in line["replaced_by"]):
+        key = record.key_of(line)
+        owners = self.owners[key]
+        if len(owners) != 1 or any(k not in self.lines for k in line["replaced_by"]):
             raise record.Stop("ambiguous or incomplete correction")
+        if line["category"] == "supersedes":
+            # A correction can also point outside the project or at a non-record
+            # line. Neither contributes a root above. Only allow joins of
+            # branches of the same part, without reading outside the project.
+            older = self.note(line["vault"], line["note"])["replaces"].get(key)
+            if not older or any(self.owners.get(k) != owners for k in older):
+                raise record.Stop("correction of another part")
         self.remaining -= 1
         if self.remaining < 0:
             raise record.Stop("too many lines to show")
-        out = {k: line[k] for k in ("note", "line_id", "date", "valid", "label", "category", "by")}
+        out = {k: line[k] for k in ("note", "line_id", "date", "written", "valid", "label", "category", "by")}
         out["latest"] = not line["replaced_by"]
         if reason and line["label"] != "stated":
             return dict(out, status="guess")
