@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 from contextlib import contextmanager
+from datetime import date
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -14,7 +15,9 @@ import mcp  # noqa: E402
 
 PAGE = 50
 MAX_CALLS = 12
+MAX_BYTES = 1024 * 1024
 MAX_CHAIN = 8
+MAX_SUCCESSORS = 8
 ALIAS = re.compile(r'Alias: "([^"]{1,80})" = "([^"]{1,80})"', re.I)
 # Contract 4.2. Metadata can appear in noncanonical order or without provenance.
 METADATA = re.compile(
@@ -74,7 +77,7 @@ class Search:
             body = result["structuredContent"]
             text, = result["content"]
             self.size += len(text["text"].encode())
-            if (result.get("isError") or json.loads(text["text"]) != body
+            if (self.size > MAX_BYTES or result.get("isError") or json.loads(text["text"]) != body
                     or any(body.get(k) for k in ("partial", "unindexed", "skipped"))
                     or cut(body) or mcp.check("search", args, True, body)):
                 raise Incomplete
@@ -85,6 +88,8 @@ class Search:
                 if mode != "words":
                     raise Incomplete
                 return []  # Strict words baseline withholds the entire fallback.
+            if len(body["hits"]) > PAGE:
+                raise Incomplete
             for hit in body["hits"]:
                 loc = hit["loc"]
                 key = loc["vault"], loc["note"]
@@ -127,8 +132,7 @@ def location(loc):
             loc.get("line_id"), loc["checksum"])
 
 
-def match(query, text, aliases, capitals):
-    words = tokens(text)
+def match(query, text, words, aliases, capitals):
     terms = set(words)
     if contains(words, query):
         return 0, {"kind": "phrase"}
@@ -140,7 +144,7 @@ def match(query, text, aliases, capitals):
         for i in range(len(query) - len(source) + 1):
             if query[i:i+len(source)] == source and contains(words, target):
                 if set(query[:i] + query[i+len(source):]) <= terms:
-                    return 2, {"kind": "recorded alias", "source": loc,
+                    return 4, {"kind": "recorded alias", "source": loc,
                                "from": " ".join(source), "to": " ".join(target)}
 
     initials = "".join(word[0] for word in words)
@@ -153,7 +157,7 @@ def match(query, text, aliases, capitals):
             continue
         start = initials.find(short)
         if start >= 0:
-            return 3, {"kind": "initials", "from": short,
+            return 5, {"kind": "initials", "from": short,
                        "to": " ".join(words[start:start+len(short)])}
 
     # The question can also spell out an acronym used in the note.
@@ -162,8 +166,49 @@ def match(query, text, aliases, capitals):
             phrase = query[i:i+len(short)]
             if ("".join(word[0] for word in phrase) == short.lower()
                     and set(query[:i] + query[i+len(short):]) <= terms):
-                return 3, {"kind": "initials", "from": " ".join(phrase), "to": short}
+                return 5, {"kind": "initials", "from": " ".join(phrase), "to": short}
     return None
+
+
+def start(hit):
+    line = hit.get("line", {})
+    return line.get("valid", {}).get("from") or line.get("written", "")
+
+
+def expired(hit, today):
+    end = hit.get("line", {}).get("valid", {}).get("to")
+    return end and end <= today
+
+
+def started_hits(hits, today):
+    """Remove only visibly future links, before separating aliases and claims."""
+    future = {location(hit["loc"]) for hit in hits
+              if "lines" in hit["loc"] and start(hit) > today}
+    for hit in hits:
+        if "lines" not in hit["loc"] or start(hit) > today:
+            continue
+        links = hit.get("superseded_by", [])
+        # Leave oversized forks unresolved without examining their targets.
+        if future and 0 < len(links) <= MAX_SUCCESSORS:
+            hit = dict(hit, superseded_by=[loc for loc in links if location(loc) not in future])
+        yield hit
+
+
+def follow(hit, lines):
+    """Only the server's visible forward edges can join two claims (contract 4.4)."""
+    chain = []
+    while replacements := hit.get("superseded_by"):
+        if len(replacements) != 1:
+            raise Incomplete
+        successor = lines.get(location(replacements[0]))
+        if (not successor or project(successor["loc"]) != project(hit["loc"])
+                or not start(successor)):
+            raise Incomplete
+        if len(chain) == MAX_CHAIN or hit["loc"] in chain:
+            raise Incomplete
+        chain.append(hit["loc"])
+        hit = successor
+    return hit, chain
 
 
 def find(search, question):
@@ -178,14 +223,13 @@ def find(search, question):
     # eligible for ranking. Nothing learned here survives this invocation.
     lines = {}
     aliases = defaultdict(list)
-    for hit in search.hits(".", "regex"):
+    today = date.today().isoformat()
+    for hit in started_hits(search.hits(".", "regex"), today):
         loc = hit["loc"]
-        if "lines" not in loc:  # Title.
-            continue
         text = claim(hit)
         declaration = ALIAS.fullmatch(text)
         if declaration:
-            if not hit.get("superseded_by"):
+            if not hit.get("superseded_by") and not expired(hit, today):
                 left, right = map(tokens, declaration.groups())
                 pairs = aliases[project(loc)]
                 if len(pairs) >= 64:
@@ -196,30 +240,69 @@ def find(search, question):
         lines[location(loc)] = hit
 
     ranked = {}
+    wanted = set(query)
+    direct = {}
+    fragments = []
+    incomplete = False
     for hit in lines.values():
-        evidence = match(query, claim(hit), aliases[project(hit["loc"])], capitals)
+        source = hit["loc"]
+        text = claim(hit)
+        words = tokens(text)
+        evidence = match(query, text, words, aliases[project(source)], capitals)
         if not evidence:
+            shared = wanted.intersection(words)
+            if not shared:
+                continue
+            if not hit.get("superseded_by"):
+                if not expired(hit, today) and 2 * len(shared) >= len(wanted):
+                    fragments.append((source, text, sorted(shared)))
+                continue
+        try:
+            hit, chain = follow(hit, lines)
+        except Incomplete:
+            # The scan was complete. Only this path lacks usable evidence.
+            incomplete = True
             continue
-        rank, reason = evidence
-        reason.setdefault("source", hit["loc"])
-        chain = []
-        while replacements := hit.get("superseded_by"):
-            if len(replacements) != 1 or len(chain) == MAX_CHAIN:
-                raise Incomplete
-            chain.append(hit["loc"])
-            hit = lines.get(location(replacements[0]))
-            if hit is None:
-                raise Incomplete
-        key = location(hit["loc"])
-        # For the same destination and match quality, prefer direct evidence.
+        if expired(hit, today):
+            continue
+        loc = hit["loc"]
+        key = location(loc)
+        if evidence:
+            rank, reason = evidence
+            reason.setdefault("source", source)
+            if rank <= 1:
+                if chain:
+                    rank += 2
+                else:
+                    direct.setdefault(key[:2], loc)
+        else:
+            # A former name and a new qualifier can live on different lines.
+            # Require every missing word on this path's destination.
+            if not chain or not (wanted - shared).issubset(tokens(claim(hit))):
+                continue
+            rank, reason = 6, {"kind": "replacement", "source": source,
+                               "from": sorted(shared), "to": sorted(wanted - shared)}
         if key not in ranked or (rank, len(chain)) < ranked[key][:2]:
-            candidate = {"loc": hit["loc"], "text": claim(hit), "reason": reason}
+            candidate = {"loc": loc, "text": claim(hit), "reason": reason}
             if chain:
                 candidate["replaces"] = chain
             ranked[key] = rank, len(chain), candidate
+
+    # Words search can also return other lines of a note holding the full
+    # query. Keep that context below all matches, without inferring a rename.
+    for loc, text, shared in fragments:
+        key = location(loc)
+        if key[:2] in direct and key not in ranked:
+            reason = {"kind": "same note", "source": direct[key[:2]], "terms": shared}
+            ranked[key] = 7, 0, {"loc": loc, "text": text, "reason": reason}
     ordered = sorted(ranked, key=lambda key: (ranked[key][0], key))
-    return {"current_answer": None, "ambiguous": len(ordered) > 1,
-            "candidates": [ranked[key][2] for key in ordered[:5]]}
+    answer = {"current_answer": None, "ambiguous": len(ordered) > 1,
+              "candidates": [ranked[key][2] for key in ordered[:5]]}
+    if incomplete:
+        if not ordered:
+            raise Incomplete
+        answer["incomplete"] = True
+    return answer
 
 
 def main():

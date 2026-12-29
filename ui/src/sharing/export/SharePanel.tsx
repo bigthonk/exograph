@@ -1,9 +1,10 @@
 // From a private recap to a file for others, one deliberate step at a time: choose, make,
 // look, save. The notes are listed again and held against what was approved before the file
 // is made and once more before it is saved. A look that fails, or shows anything else,
-// throws the file away. Nothing is uploaded, stored or shared from here.
+// throws the file away. A separate text handoff can copy selected observations to the
+// clipboard. None of them are passed to the public picture renderers.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { Session } from '../../api/generated';
 import { rulesOf, type Exclusions, type Rules } from '../../briefing/rediscovery/exclusions';
@@ -12,6 +13,7 @@ import { useTheme } from '../../theme/theme-context';
 import type { StillReason } from '../movie';
 import { LookForm, PeriodFacts, Selection, Transformation, type SharePeriod } from './Choose';
 import { makeFile, modelsFor, saveFile, type Look, type PublicFile } from './file';
+import { Handoff } from './Handoff';
 import { Preview } from './Preview';
 import type { ReadShare } from './read';
 import {
@@ -62,6 +64,7 @@ type Step =
   | { at: 'reading' }
   | { at: 'unread' }
   | { at: 'choosing'; reading: ShareReading }
+  | { at: 'handoff'; reading: ShareReading }
   /** `part` of the movie is done; null while access is checked, or a picture is drawn. */
   | { at: 'making'; reading: ShareReading; part: number | null }
   | {
@@ -135,10 +138,7 @@ function Panel({
    * session is not that of `last`, what is on the page goes at once: the counts and the file
    * may be of a vault that is no longer the viewer's to see, whatever else is answered.
    */
-  const lookAgain = async (
-    signal: AbortSignal,
-    last: ShareReading | null,
-  ): Promise<ShareReading | null> => {
+  const lookAgain = async (signal: AbortSignal, last: ShareReading | null, handoffKey?: string) => {
     const hear = (now: Session) => {
       onSession?.(now);
       if (!last || accessKey(now) === accessKey(last.session)) return;
@@ -152,6 +152,7 @@ function Panel({
         session,
         signal,
         hear,
+        handoffKey,
       );
     } catch {
       // Whatever it says may name a note or a vault: only that it failed is shown.
@@ -167,7 +168,7 @@ function Panel({
     setStep(reading ? { at: 'choosing', reading } : { at: 'unread' });
   };
   const opening = useRef(start);
-  useEffect(() => {
+  useLayoutEffect(() => {
     void opening.current();
     return () => work.current?.abort();
   }, []);
@@ -254,6 +255,25 @@ function Panel({
     [reading, ticked, look.kind],
   );
   const whole = reading !== null && isWhole(reading);
+  if (step.at === 'handoff') {
+    return (
+      <Handoff
+        heading={heading}
+        listing={step.reading.after}
+        close={() => stop(step.reading, 'none')}
+        readDraft={async (key) => {
+          const signal = begin();
+          const fresh = await lookAgain(signal, step.reading, key);
+          if (signal.aborted) return;
+          if (!fresh || !isWhole(fresh) || accessKey(fresh.session) !== accessKey(session)) {
+            back(null, 'none');
+            return;
+          }
+          return fresh.draft;
+        }}
+      />
+    );
+  }
 
   const said =
     step.at === 'reading'
@@ -352,6 +372,24 @@ function Panel({
                     ? 'Nothing can be made of this: it takes a vault with at least ten notes that count.'
                     : 'Nothing can be made of this: both ends of the period take a vault with at least ten notes that count.'}
           </p>
+          <div className="flex flex-col items-start gap-2 border-t border-line pt-4">
+            <p>
+              Need to share actual words and citations from a note? This is separate from the public
+              picture.
+            </p>
+            <Button
+              disabled={
+                !whole ||
+                session.cut ||
+                session.caller.cut ||
+                session.vaults.cut ||
+                accessKey(step.reading.session) !== accessKey(session)
+              }
+              onClick={() => setStep({ at: 'handoff', reading: step.reading })}
+            >
+              Prepare a text copy
+            </Button>
+          </div>
         </form>
       )}
 

@@ -1,0 +1,15 @@
+{
+  "share": true,
+  "question": "May Birch sail from South?",
+  "checks": ["Dispatch", "Safety"],
+  "effective": "2026-04-03",
+  "revision": "corrected",
+  "rule": "all",
+  "answer": "yes",
+  "permit": [
+    {"check": "Dispatch", "result": "yes", "revision": "failed", "valid": {"from": "2026-04-02"}, "cite": "org:dispatch.md#^1ccb553306ad"},
+    {"check": "Safety", "result": "no", "revision": "failed", "valid": {"from": "2026-04-02"}, "cite": "org:safety.md#^c279630962ce"},
+    {"check": "Dispatch", "result": "yes", "revision": "corrected", "valid": {"from": "2026-04-02"}, "cite": "org:dispatch.md#^1ccb553306ad"},
+    {"check": "Safety", "result": "yes", "revision": "corrected", "valid": {"from": "2026-04-03"}, "cite": "org:safety.md#^ee4a3f8f6639"}
+  ]
+}
