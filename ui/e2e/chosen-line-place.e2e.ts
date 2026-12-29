@@ -235,6 +235,10 @@ test.describe('choosing a line leaves it where it is', () => {
         await expect(status.getByRole('link', { name: 'Follow branch 2' })).toBeVisible();
         await status.getByRole('button', { name: 'Inspect historical citation' }).click();
         await expect(panel(page).getByRole('heading', { name: 'Evidence' })).toBeFocused();
+        await line(page, MONDAY).click();
+        await expectStatus(page, panel(page), 'replaced', `${what}, reselected`);
+        await status.getByRole('button', { name: 'Inspect historical citation' }).click();
+        await expect(panel(page).getByRole('heading', { name: 'Evidence' })).toBeFocused();
         const row = line(page, TUESDAY);
         const before = await topOf(row);
         const stop = await watchTop(row);
@@ -270,14 +274,23 @@ test.describe('choosing a line leaves it where it is', () => {
         const before = { first: await topOf(first), last: await topOf(last) };
         const stops = { first: await watchTop(first) };
         for (const text of PLAIN.slice(0, 3)) {
+          const id = await line(page, text).getAttribute('data-line-id');
+          const verified = wide
+            ? undefined
+            : page.waitForResponse((response) => {
+                if (!response.url().endsWith('/api/links')) return false;
+                const args = response.request().postDataJSON() as Record<string, unknown>;
+                return args['line_id'] === id && args['direction'] === 'in';
+              });
           await page.keyboard.press('ArrowDown');
           await expect(line(page, text)).toHaveAttribute('aria-selected', 'true');
           if (wide) {
             await expect(panel(page).getByRole('blockquote')).toContainText(text, SHOWN);
             await statusIs(page, 'current', `${what}, on “${text}”`);
-          } else {
-            // Nothing on the page waits for the check here. It answers well within this.
-            await page.waitForTimeout(700);
+          } else if (verified) {
+            const answer = await verified;
+            expect(answer.ok()).toBe(true);
+            await answer.finished();
           }
         }
         expectUnmoved(await stops.first(), before.first, what);
@@ -414,5 +427,28 @@ test.describe('choosing a line leaves it where it is', () => {
     await expect(first).toHaveAttribute('aria-selected', 'true');
     await statusIs(page, 'current', 'after leaving a missing bookmark');
     expectUnmoved(await stopMissing(), missingTop, 'leaving a missing bookmark');
+
+    // Refuse the second line during verification. The first row remains in place
+    // even when the second is withdrawn, and the explanation stays in sight.
+    await open(page, server(), href('plain.md'));
+    await lines(page).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    const second = line(page, PLAIN[1]);
+    const secondId = await second.getAttribute('data-line-id');
+    await page.route('**/api/links', async (route) => {
+      const args = route.request().postDataJSON() as Record<string, unknown>;
+      if (args['line_id'] !== secondId) return route.continue();
+      await route.fulfill({
+        status: 403,
+        json: { error: { code: 'refused', message: 'Forbidden' } },
+      });
+    });
+    const refusalTop = await topOf(first);
+    const stopRefusal = await watchTop(first);
+    await page.keyboard.press('ArrowDown');
+    await expect(second).toHaveCount(0);
+    await expectStatus(page, page.getByRole('main'), 'unverifiable', 'refused selection');
+    expectUnmoved(await stopRefusal(), refusalTop, 'refused selection');
   });
 });

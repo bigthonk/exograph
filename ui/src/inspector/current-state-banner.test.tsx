@@ -4069,7 +4069,56 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(before(await status('current'), note())).toBe(true);
   });
 
-  it('below 1100px, says above the note that a line chosen here was refused, since its drawer closes', async () => {
+  it('returns focus to the list when Back disables the drawer opener', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const router = renderApp(makeClient({}), NOTE_HREF);
+    const list = await screen.findByRole('listbox');
+    list.focus();
+    await user.keyboard('{ArrowDown}');
+    const button = screen.getByRole('button', { name: 'Why this line' });
+    await user.click(button);
+    await screen.findByRole('dialog');
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toBeDisabled();
+    expect(list).toHaveFocus();
+  });
+
+  it('keeps an incomplete bookmark distinct from an absent line inside the drawer on Back', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const router = renderApp(
+      makeClient({
+        read: (args) =>
+          args['lines'] === undefined
+            ? {
+                ...makeTwoHopNote(),
+                loc: { vault: VAULT, note: POLICY_NOTE, checksum: CHECKSUM, lines: [1, 13] },
+                truncated: true,
+                next: [14, 400],
+              }
+            : new Promise<ReadResult>(() => {}),
+      }),
+      policyHref('ffffffffffff'),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    await user.click(option(A_TEXT));
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    const banner = await status('unverifiable');
+    expect(dialog).toContainElement(banner);
+    expect(banner).toHaveAttribute('data-bookmark', 'incomplete');
+    expect(dialog).not.toHaveTextContent('is not in this note');
+    await user.keyboard('{Escape}');
+    expect(before(await status('unverifiable'), note())).toBe(true);
+  });
+
+  it('below 1100px, shows a refusal after the note when the drawer closes', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
     renderApp(
@@ -4090,7 +4139,8 @@ describe('where the status of a line is shown (issue 1518)', () => {
     expect(refused).toHaveTextContent(
       'Access to this line is unavailable under your current permissions.',
     );
-    expect(before(refused, note())).toBe(true);
+    expect(before(note(), refused)).toBe(true);
+    expect(refused.parentElement).toHaveAttribute('role', 'alert');
     expect(document.body.innerHTML).not.toContain(A_TEXT);
   });
 });

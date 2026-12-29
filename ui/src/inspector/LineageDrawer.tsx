@@ -44,7 +44,7 @@ export function LineageDrawer({
   onClose: () => void;
   /** What gets the focus back on close: the line list, or the button that opened it. */
   returnFocus: RefObject<HTMLElement | null>;
-  fallbackFocus: RefObject<HTMLElement | null>;
+  fallbackFocus: () => void;
   children: ReactNode;
 }) {
   // The frame's keys (g chords, /, ?) go quiet behind it, as the view's own do.
@@ -67,13 +67,14 @@ export function LineageDrawer({
 
   useEffect(() => {
     const back = returnFocus.current;
-    const list = fallbackFocus.current;
     panel.current?.focus();
     return () => {
       // Without scrolling: the opener is where it was when the drawer opened, and a list
       // higher than the window would be moved by taking the focus (issue 1518).
-      const target = back?.isConnected ? back : list;
-      if (target?.isConnected) target.focus({ preventScroll: true });
+      if (back?.isConnected && !back.matches(':disabled')) back.focus({ preventScroll: true });
+      if (!back || document.activeElement !== back) {
+        fallbackFocus();
+      }
     };
   }, [panel, returnFocus, fallbackFocus]);
 

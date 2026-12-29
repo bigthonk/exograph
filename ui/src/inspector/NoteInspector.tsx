@@ -326,6 +326,9 @@ function WatchedNote({
   const fromList = location.state === 'inspector-list' || drawerEntries.has(location.key);
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
+  const focusList = useCallback(() => {
+    listRef.current?.focus({ preventScroll: true });
+  }, []);
   const closeDrawer = useCallback(() => {
     setDrawer('closed');
   }, []);
@@ -611,8 +614,17 @@ function WatchedNote({
     !inspectedRow && lineParam && focusedProvisional === undefined && !noteAccessDenied;
   const reserveStatus =
     Boolean(missing) ||
-    (inspectedRow !== undefined &&
-      (lineAccessDenied || noteRefused || hiddenByDateRow !== undefined || !fromList));
+    (inspectedRow !== undefined && (hiddenByDateRow !== undefined || !fromList));
+  const asideRef = useRef<HTMLElement>(null);
+  const bookmarkRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  // A click on the same line after reading Evidence also returns to its status.
+  const showStatus = useCallback(() => {
+    const panel = asideRef.current ?? drawerRef.current;
+    if (panel) panel.scrollTop = 0;
+    if (bookmarkRef.current) bookmarkRef.current.scrollTop = 0;
+  }, []);
+  useLayoutEffect(showStatus, [showStatus, inspectedKey]);
   const openDrawer = useCallback(() => {
     drawerOpener.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : listRef.current;
@@ -623,6 +635,7 @@ function WatchedNote({
     (number: number) => {
       const row = observations.find((o) => o.number === number);
       if (!row) return;
+      showStatus();
       setSelectedNumber(number);
       setActiveProvisional(undefined);
       // A new line is a new entry in the history, so Back returns to the last one (spec 2).
@@ -636,7 +649,7 @@ function WatchedNote({
       );
       document.getElementById(optionId(number))?.scrollIntoView({ block: 'nearest' });
     },
-    [observations, update, reserveStatus],
+    [observations, update, reserveStatus, showStatus],
   );
 
   const effectiveRequest: ComposeRequest | undefined = request && !composeOff ? request : undefined;
@@ -698,16 +711,6 @@ function WatchedNote({
       : note;
 
   // Focusing the historical citation (Evidence section) from the current-state banner.
-  const asideRef = useRef<HTMLElement>(null);
-  const bookmarkRef = useRef<HTMLDivElement>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
-  // After reading Evidence, the next line's status should still be in sight. Scroll
-  // only the panel, leaving the note and the marked line where they are.
-  useLayoutEffect(() => {
-    const panel = asideRef.current ?? drawerRef.current;
-    if (panel) panel.scrollTop = 0;
-    if (bookmarkRef.current) bookmarkRef.current.scrollTop = 0;
-  }, [inspectedKey]);
   const focusCitationInDrawer = useRef(false);
   const focusEvidenceIn = useCallback((container: ParentNode | null) => {
     if (!container) return false;
@@ -1049,17 +1052,20 @@ function WatchedNote({
     </SessionContext.Provider>
   );
 
-  const status = inspectedRow ? (
-    <CurrentStateBanner
-      line={inspectedRow.line}
-      raw={lineAccessDenied || noteRefused ? undefined : inspectedRow.raw}
-      asOf={asOf}
-      hiddenByDate={hiddenByDateRow !== undefined}
-      accessDenied={lineAccessDenied || noteRefused}
-      query={currentState}
-      onInspectCitation={inspectCitation}
-    />
-  ) : null;
+  const status =
+    !wide && missing && lineParam ? (
+      <MissingLineBanner lineId={lineParam} asOf={asOf} complete={whole} />
+    ) : inspectedRow ? (
+      <CurrentStateBanner
+        line={inspectedRow.line}
+        raw={lineAccessDenied || noteRefused ? undefined : inspectedRow.raw}
+        asOf={asOf}
+        hiddenByDate={hiddenByDateRow !== undefined}
+        accessDenied={lineAccessDenied || noteRefused}
+        query={currentState}
+        onInspectCitation={inspectCitation}
+      />
+    ) : null;
 
   return (
     <div className="flex flex-col">
@@ -1091,11 +1097,7 @@ function WatchedNote({
           aria-hidden={effectiveDrawerShown || undefined}
           className="h-[min(16rem,40dvh)] overflow-y-auto"
         >
-          {missing && lineParam ? (
-            <MissingLineBanner lineId={lineParam} asOf={asOf} complete={whole} />
-          ) : (
-            status
-          )}
+          {status}
         </div>
       ) : null}
 
@@ -1359,6 +1361,13 @@ function WatchedNote({
         ) : null}
       </div>
 
+      {/* A refusal closes the drawer. Keep its explanation above the date bar without
+          adding space before a list that had no bookmark. */}
+      {!wide && !reserveStatus && (lineAccessDenied || noteRefused) && status ? (
+        <div role="alert" className="sticky bottom-16 z-10 max-h-[40dvh] overflow-y-auto">
+          {status}
+        </div>
+      ) : null}
       {bar}
 
       {effectiveDrawerShown ? (
@@ -1366,10 +1375,10 @@ function WatchedNote({
           panel={drawerRef}
           onClose={closeDrawer}
           returnFocus={drawerOpener}
-          fallbackFocus={listRef}
+          fallbackFocus={focusList}
         >
           {status}
-          {lineage}
+          {missing ? null : lineage}
         </LineageDrawer>
       ) : null}
       {effectiveRequest ? (
