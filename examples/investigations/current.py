@@ -30,6 +30,12 @@ def scope(args):
                 chain=args.principals + [args.actor])
 
 
+def plain(entry):
+    """read_note gives each entry's whole line. Only its pointers matter here."""
+    _, category, text, line = entry
+    return category, text, line["pointers"]
+
+
 def snapshot(call, vault, view):
     # read_note checks the search and detailed read against each other and
     # the physical lines, including dates, checksums, line IDs and replacements.
@@ -41,20 +47,21 @@ def snapshot(call, vault, view):
             raise Stale
         marker, finding = entries
         expected = "{seq} {trigger} {symptom}".format(**row)
-        if marker[1:] != ("project", project, []) or finding[1:] != ("finding", expected, []):
+        if plain(marker) != ("project", project, []) or plain(finding) != ("finding", expected, []):
             raise Stale
         pins[row["ref"]] = finding[0]
 
     _, entries = collect.read_note(call, vault, "permission")
     if len(entries) != 1:
         raise Stale
-    (loc, category, text, pointers), = entries
+    entry, = entries
+    category, text, pointers = plain(entry)
     request = view["request"]
     operation = f"run {request['test_id']} {request['id']}"
     action, _, expires = text.rpartition(" ")
     if category != "allow" or action != operation or pointers:
         raise Stale
-    return dict(premises=pins, permission=loc, operation=operation, expires=expires)
+    return dict(premises=pins, permission=entry[0], operation=operation, expires=expires)
 
 
 def check_expiry(pins):

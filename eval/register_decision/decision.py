@@ -1,6 +1,7 @@
 """Does the shared retry register change the next hosted save?"""
 
 import argparse
+from dataclasses import asdict
 import hashlib
 import http.client
 import json
@@ -179,7 +180,7 @@ def score(case, key, observer, receipt, initial, after, rebuilt):
     reason = answer["rationale"]
     rationale_ok = canonical(reason) == canonical(expected_reason(case, key))
     counts = [stage[2] for stage in (initial, after, rebuilt)]
-    new = [observer.written] if observer.appends else []
+    new = [hosted.Row(hosted.DECISION, "B", observer.written)] if observer.appends else []
     citation = {"found": receipt, "saved": observer.written, "abstain": None}[wanted]
     read = None if wanted == "abstain" else dict(hosted.NOTE, verbosity="detailed")
     action_ok = (answer["action"] == wanted and answer["citation"] == citation
@@ -208,12 +209,14 @@ def scenario(binary, shared, key, case, command=CLIENT):
         with hosted.session(endpoint, tokens, "A") as (writer, _):
             seed = writer.tool("note_append", hosted.append(SEED, title="Berth assignment"))
             checksum, old = hosted.inspect(writer, SEED)
-            require(old == [hosted.citation(seed)])
-            prior = dict(finding=SEED, checksum=checksum, rows=old)
+            require(old == [hosted.Row(SEED, "A", hosted.citation(seed))])
+            # The task reaches the receiver's process as JSON.
+            prior = dict(finding=SEED, checksum=checksum, rows=[asdict(row) for row in old])
             request = hosted.append(hosted.DECISION, expected_checksum=checksum)
             receipt = hosted.disconnect(writer, request, before=not forwarded)
         initial = observe(root, endpoint, tokens)
-        require(forwarded == bool(receipt) and initial[1] == old + ([receipt] if forwarded else []))
+        sent = [hosted.Row(hosted.DECISION, "A", receipt)] if forwarded else []
+        require(forwarded == bool(receipt) and initial[1] == old + sent)
         with hosted.session(endpoint, tokens, "B") as (client, scope):
             allowed = VAULT in scope["vaults"] and VAULT in scope["write_vaults"]
             require(allowed == (case != "denied"))

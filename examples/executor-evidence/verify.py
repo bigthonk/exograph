@@ -38,6 +38,24 @@ PROFILES = {
 LIMITATION = "Synthetic local note and discarded reply only."
 
 
+def scope_of(fixture):
+    revision, policy = PROFILES[fixture]
+    return dict(operation="note_append", implementation_revision=revision,
+                retry_policy=policy, durability_boundary="physical_note_after_rebuild")
+
+
+def protocol(scope):
+    """The four labels the handoff reader compares, under its names for them."""
+    return dict(operation=scope["operation"], retry_policy=scope["retry_policy"],
+                measurement_point=scope["durability_boundary"],
+                revision=scope["implementation_revision"])
+
+
+# The question put to the reader: the blind retry of the public request.
+# A finding applies only when its verified scope has the same four labels.
+ACTION = protocol(scope_of("retry"))
+
+
 def require(condition):
     if not condition:
         raise ValueError("unverified evidence")
@@ -174,9 +192,7 @@ def verify(data, *, fixture, trusted=False, evidence=None):
     """The caller must establish trust, current access and fixture selection independently."""
     try:
         require(trusted is True)
-        revision, policy = PROFILES[fixture]
-        scope = dict(operation="note_append", implementation_revision=revision,
-                     retry_policy=policy, durability_boundary="physical_note_after_rebuild")
+        scope = scope_of(fixture)
         report = decode(data)
         if evidence is None:
             attempt, ref, observation, ids = measured(report, fixture, scope)
@@ -193,10 +209,11 @@ def verify(data, *, fixture, trusted=False, evidence=None):
                   target=TARGET.copy(), write_ids=ids)
     if fixture == "read_first":
         source["limitations"].append("The original decision was found. No retry was submitted.")
-        return dict(status="control", source=source, view=dict(complete=True, findings=[]))
-    finding = dict(current=True, failed=False, source=source)
+        return dict(status="control", source=source,
+                    view=dict(complete=True, action=dict(ACTION), findings=[]))
+    finding = dict(current=True, failed=False, source=source, protocol=protocol(scope))
     return dict(status="verified", source=source, result=result(attempt, ref, observation),
-                view=dict(complete=True, findings=[finding]))
+                view=dict(complete=True, action=dict(ACTION), findings=[finding]))
 
 
 if __name__ == "__main__":

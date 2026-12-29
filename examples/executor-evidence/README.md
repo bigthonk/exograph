@@ -64,7 +64,12 @@ control saved one ID by exclusive create. It cannot answer a question about
    No path, executable or authority comes from JSON.
 3. Inspect `status` and `source`. The command exits 1 on `unknown`. Its
    incomplete `view` still tells the reader to defer. Only `verified` has a
-   v1 `result` and a current finding. Use the view for this single current
+   v1 `result` and a current finding. A complete view names the proposed
+   retry as its `action`. The finding's `protocol` is the verified scope
+   under the reader's names: operation, retry policy, `measurement_point`
+   for the durability boundary and `revision` for the implementation
+   revision. The reader compares the four labels exactly and defers on a
+   difference or a gap. Use the view for this single current
    trial only. If there is a dispute or incomplete history, defer and
    review all the evidence together. No state, work or policy is created.
 
