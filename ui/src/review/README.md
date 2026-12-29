@@ -93,3 +93,46 @@ later from its Review URL (`?vault=<vault>&note=<path>&line=<id>&correction=<id>
 
 - **Resuming long lists.** Server pagination cursors are not reused across restarts, so a multi-page review
   reloads from page one before advancing with **Load more links**.
+
+## Evidence-backed decision review (captured cases)
+
+When revision case capture (`revision-cases.json`) is enabled and the signed-in caller
+has case read access (`readers`) and vault read access to the configured `scope`,
+**Review** lists active captured correction cases (**Decision review cases**) and
+**What needs review?** opens the captured pre-change case for a matching correction URL
+(or `?event=<64-hex-event-id>`).
+
+- **Separate states.** Personal browser inspection (**Inspected** / **Not inspected**)
+  stays independent of service verdicts (**Unreviewed**, **Revise**, **Retain**,
+  **Uncertain**). **Skip** defers a candidate locally without submitting a verdict.
+  Viewing a page, following links, marking inspected, or skipping never submits a
+  verdict and never edits graph notes.
+- **Explicit evidence and confirmation.** Choosing **Record judgment** or
+  **Amend judgment** requires selecting a verdict, selecting or looking up an explicit
+  evidence reference (a captured handle or a pre-change `{ project, vault, note, checksum }`
+  reference — never note body text), and confirming before sending `POST /api/cases/review`.
+- **Independent review.** Other reviewers' judgments, disagreements, and
+  `agent_reported` verdicts remain hidden for each candidate until the signed-in reviewer
+  submits their own judgment for that candidate.
+- **Presentation order and exposure.** Assigned candidate presentation order, skipped
+  handles, and which candidates actually entered the viewport or were interacted with
+  (`shown`) are stored locally under `exograph.review.case-session.1.` using opaque
+  64-hex handles only, strictly separate from service verdicts. Verdicts are never
+  stored in browser storage and are recovered from `GET /api/cases/reviews` by any fresh
+  authorized client.
+- **Retries, conflicts, stale revisions and access loss.** Ambiguous submission failures
+  (network, 429, 503, 500) mark the candidate **Unconfirmed** and keep the frozen
+  confirmed payload and its 32-hex `request_id` in tab memory across editor close,
+  pagination restarts, transient read failures, history checks and case refreshes.
+  While a save is pending, the panel blocks navigation and incoming sign-in links
+  for up to 30 seconds. A timeout leaves the outcome unknown and permits an exact
+  retry or confirmed departure. Signing out always clears the panel and the retry
+  immediately, even during a save. Reloading or closing the tab can discard the
+  retry even if the browser cannot show its warning. Access loss and case expiry
+  clear it immediately. A successful POST ends the wait to leave. History reads
+  have their own 30-second limit and determine the current verdict, so a later
+  amendment is never overwritten. `409 review_conflict` immediately
+  invalidates cached verdicts and reloads history and note freshness without silently
+  retargeting or overwriting history. On submission `404 not_found`, restricted case data
+  is immediately withheld until read authorization is re-verified, and failed or revoked
+  revalidation keeps it cleared.

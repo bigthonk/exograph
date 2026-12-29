@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  canonicalReviewerChain,
+  isCaseChecksum,
+  isCaseHandle,
+  isCaseVerdict,
+  isReviewRequestId,
+  newReviewRequestId,
+} from './cases';
+import {
   ApiError,
   SESSION_HEADER,
   createClient,
@@ -425,5 +433,119 @@ describe('a server that cannot read its config', () => {
     expect(why(503, 'internal: the server is busy')).toBeUndefined();
     expect(why(503, `${REFUSAL}y`)).toBeUndefined();
     expect(why(500, REFUSAL)).toBeUndefined();
+  });
+});
+
+describe('the revision cases adapter (cases-v1)', () => {
+  const event = 'a'.repeat(64);
+  const candidate = 'b'.repeat(64);
+  const evidence = 'c'.repeat(64);
+  const requestId = 'd'.repeat(32);
+
+  it('lists cases, reads a case page, reads review history, and submits a verdict without a write session', async () => {
+    const fetch = respond(200, { ok: true });
+    const client = createClient({ getToken: () => 'exgui_tok', fetch });
+    expect(client.cases).toBeDefined();
+
+    await client.cases?.listCases({ cursor: 'cur1', limit: 25 });
+    await client.cases?.readCase(event, { cursor: 'cur2', limit: 10 });
+    await client.cases?.readReviews(event);
+    await client.cases?.submitReview({
+      event,
+      candidate,
+      verdict: 'revise',
+      evidence,
+      request_id: requestId,
+    });
+
+    expect(fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['/api/cases?cursor=cur1&limit=25', 'GET'],
+      [`/api/cases?event=${event}&cursor=cur2&limit=10`, 'GET'],
+      [`/api/cases/reviews?event=${event}`, 'GET'],
+      ['/api/cases/review', 'POST'],
+    ]);
+    for (const [, init] of fetch.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('Authorization')).toBe('Bearer exgui_tok');
+      expect(headers.has(SESSION_HEADER)).toBe(false);
+      expect(init?.credentials).toBe('omit');
+      expect(init?.cache).toBe('no-store');
+    }
+    const postInit = fetch.mock.calls[3]?.[1];
+    expect(new Headers(postInit?.headers).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(typeof postInit?.body === 'string' ? postInit.body : '')).toEqual({
+      event,
+      candidate,
+      verdict: 'revise',
+      evidence,
+      request_id: requestId,
+    });
+  });
+
+  it('preserves cases-v1 error codes, Retry-After and 401 notifications', async () => {
+    for (const [status, code] of [
+      [409, 'review_conflict'],
+      [410, 'case_expired'],
+      [410, 'cursor_expired'],
+      [503, 'case_unavailable'],
+      [404, 'not_found'],
+    ] as const) {
+      const client = createClient({
+        getToken: () => 't',
+        fetch: respond(
+          status,
+          { error: { code, message: `failed: ${code}` } },
+          status === 503 ? { 'Retry-After': '12' } : {},
+        ),
+      });
+      await expect(client.cases?.readReviews(event)).rejects.toMatchObject({
+        status,
+        code,
+        message: `failed: ${code}`,
+        ...(status === 503 ? { retryAfter: 12 } : {}),
+      });
+    }
+
+    const onUnauthorized = vi.fn();
+    const denied = createClient({
+      getToken: () => 'revoked_tok',
+      onUnauthorized,
+      fetch: respond(401, { error: { code: 'refused', message: 'unauthorized' } }),
+    });
+    await expect(denied.cases?.listCases()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledWith('revoked_tok');
+    await expect(
+      denied.cases?.submitReview({
+        event,
+        candidate,
+        evidence,
+        verdict: 'retain',
+        request_id: requestId,
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenLastCalledWith('revoked_tok', 'review');
+  });
+
+  it('validates handles, request IDs, checksums, verdicts and canonical chains', () => {
+    expect(isCaseHandle(event)).toBe(true);
+    expect(isCaseHandle('A'.repeat(64))).toBe(false);
+    expect(isCaseHandle('a'.repeat(63))).toBe(false);
+
+    expect(isReviewRequestId(requestId)).toBe(true);
+    expect(isReviewRequestId('d'.repeat(31))).toBe(false);
+    expect(isReviewRequestId(newReviewRequestId())).toBe(true);
+
+    expect(isCaseChecksum(`sha256:${'0'.repeat(64)}`)).toBe(true);
+    expect(isCaseChecksum('sha256:short')).toBe(false);
+
+    expect(isCaseVerdict('revise')).toBe(true);
+    expect(isCaseVerdict('retain')).toBe(true);
+    expect(isCaseVerdict('uncertain')).toBe(true);
+    expect(isCaseVerdict('skip')).toBe(false);
+
+    expect(canonicalReviewerChain(['person:bea'])).toBe('person:bea');
+    expect(canonicalReviewerChain(['person:bea', 'agent:helper'])).toBe(
+      'person:bea > agent:helper',
+    );
   });
 });

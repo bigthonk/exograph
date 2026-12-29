@@ -219,6 +219,26 @@
       "areas": ["graph", "search"]
     },
     {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › clears prior judgments on sign-out during a stalled save and explains a refused token",
+      "areas": ["review", "access"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › preserves a confirmed judgment through write contention and a failed cursor restart",
+      "areas": ["review", "access"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › records, retries, amends, isolates independent reviews, handles stale candidates and revoked access, and recovers on a fresh client",
+      "areas": ["review", "attribution", "access", "accessibility"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › passes the faithful hall-before-v1 browser evaluation across backdated seating supersession, index rebuild, and page-size-1 cursor recovery",
+      "areas": ["review", "attribution", "access"]
+    },
+    {
       "file": "disposable-index.e2e.ts",
       "title": "deleting the index and rebuilding it loses nothing a person or an agent wrote",
       "areas": ["disposable index"]
