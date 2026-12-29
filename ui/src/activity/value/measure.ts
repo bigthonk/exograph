@@ -9,6 +9,8 @@ import {
   buildDownstreamBreakdown,
   destinationCandidatesFor,
   evaluateDestinationCandidates,
+  namesEdge,
+  ownEdgesOf,
   unreadDestinationsFor,
   writeViewOf,
 } from './breakdown';
@@ -224,8 +226,10 @@ function reused(ctx: Context): Value {
     const primary = candidates[0] as Line;
     const inside = anyOf(candidates.map((c) => isWithin(c.when, window)));
     if (inside === 'no') continue;
-    const served = edges.served(rep);
-    const named = edges.relations(rep).filter(({ name }) => name !== 'src');
+    // Each write is judged by its own edges: what a later writing of the same words was
+    // served, or names, says nothing of the first.
+    const own = ownEdgesOf(edges, rep, candidates, unread);
+    const { served, named } = own;
     const anySession = candidates.some((c) => c.session !== undefined);
     if (!anySession && (served.size === 0 || named.length === 0)) continue;
     const about = new Map<string, NoteRef>();
@@ -249,11 +253,26 @@ function reused(ctx: Context): Value {
       };
       const earlierEach = candidates.map((c) => earlierFor(viewOf(c)));
       const earlier = anyOf([...earlierEach, ...unread.map((u) => earlierFor(writeViewOf(u)))]);
+      const servedEach = candidates.map((c) => own.of(c).served.has(key));
+      // No write of the line was served the note: its naming is then judged as it stands,
+      // to say whether the note may belong to the denominator.
+      const servedNone = !served.has(key);
 
       // Use the shared eligibility evaluator so source-note counting and the downstream
       // breakdown agree on every confirmed, excluded, and unresolved edge.
       const outcomes = targets.map((edge) =>
-        evaluateDestinationCandidates(candidates, edge, true, window, lines, can, unread),
+        evaluateDestinationCandidates(
+          candidates,
+          edge,
+          {
+            of: (c) => namesEdge(own.of(c), edge) && (servedNone || own.of(c).served.has(key)),
+            unread: true,
+          },
+          window,
+          lines,
+          can,
+          unread,
+        ),
       );
       const confirmed = outcomes.filter(
         (o): o is Extract<(typeof outcomes)[number], { status: 'confirmed' }> =>
@@ -280,7 +299,7 @@ function reused(ctx: Context): Value {
         citeLine(confirmed.length === 0 && unresolved.length === 0 ? 'served' : 'used-in', primary),
       ];
 
-      if (!served.has(key)) {
+      if (servedNone) {
         if (confirmed.length > 0 || unresolved.length > 0) {
           tally.add('aside', { key, place, miss: 'not-served', cited });
         }
@@ -290,9 +309,12 @@ function reused(ctx: Context): Value {
         tally.add('undecided', { key, place, miss, cited });
       } else if (
         // A miss is definite when every write that can be the line's first shows it by
-        // itself, however many are tied. A write that was not read shows nothing.
+        // itself, however many are tied: that write was served the note, and another
+        // session had written the note before. A write that was not read shows nothing.
         unread.length === 0 &&
-        candidates.every((c, i) => isWithin(c.when, window) === 'yes' && earlierEach[i] === 'yes')
+        candidates.every(
+          (c, i) => servedEach[i] && isWithin(c.when, window) === 'yes' && earlierEach[i] === 'yes',
+        )
       ) {
         tally.add('missed', { key, place, miss: 'not-named', cited });
       } else {

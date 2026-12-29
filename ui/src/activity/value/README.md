@@ -158,6 +158,17 @@ what was. A value that needs an unread feed says so, and is never shown as zero.
   time for a line with several possible first writes, and **Show the records** lists each
   of them. A line that was linked and not read is judged in the same way from every write
   the log lists for it.
+- What a write was served, and what it names, belongs to that write alone. The same words
+  written again share a `line_id` and stand on another line of the note, and `links` gives
+  each edge with the lines it leaves (`from.lines`), as `read` gives each line. Each write
+  that can be the first is asked by itself whether it was served the note and names it,
+  and only then are the answers put together: a later writing that was served the note
+  lends the first one nothing, and two tied writers of which one was served it leave the
+  note undecided. An edge that gives no lines, or that `links` found in another version of
+  the note than `read` (the checksums differ), has only the `line_id` to go by and is
+  taken as said of every writing of the line. The server gives the lines with every edge
+  out of a line, so the first needs made-up data, and the second a note with a repeated
+  line that changed between the two calls.
 - In the Activity write-log snapshot, a write that Activity lists and `read` no longer
   returns, because the note changed in between, confirms nothing. While it can be the
   first writing of its line, the line's citations stay under **Not settled by the

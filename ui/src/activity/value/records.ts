@@ -437,11 +437,28 @@ export function citeLine(role: Role, line: Line): Cited {
 
 // ---- edges out of lines ----
 
+/** What one writing of a line shows by itself. */
+export interface OwnEdges {
+  /** The notes the writer of this writing had been served. */
+  served: ReadonlySet<string>;
+  /** The ends of the relation edges out of this writing. */
+  relations: ReadonlyArray<{ name: string; to: PlaceRef }>;
+}
+
 export interface Edges {
-  /** The ends of the relation edges of one name out of a line. */
+  /** The ends of the relation edges out of a line id, in whichever writing of the line. */
   relations: (line: Line) => ReadonlyArray<{ name: string; to: PlaceRef }>;
-  /** The notes the line's writer had been served. */
+  /**
+   * The notes the writer of any writing of the line had been served. Not what this
+   * writing was served: `ofWrite` says that.
+   */
   served: (line: Line) => ReadonlySet<string>;
+  /**
+   * The edges out of this writing of the line alone. The same words written again share a
+   * `line_id`, and what one of the writes was served or names says nothing of another:
+   * whoever judges one write reads its edges here.
+   */
+  ofWrite: (line: Line) => OwnEdges;
   /** The code the line is anchored to. */
   code: (line: Line) => ReadonlyArray<CodeLoc | CommitLoc>;
   /** Every relation edge of this name whose two ends are lines. */
@@ -453,9 +470,36 @@ function placeOf(loc: NoteLoc): PlaceRef {
   return line_id === undefined ? { vault, note } : { vault, note, line_id };
 }
 
+/**
+ * Whether an edge out of a line id leaves this writing of it. `links` and `read` both say
+ * at which lines of the note they found a line, so within one version of the note the
+ * lines decide. An edge or a line that gives none, or two versions of the note, leave the
+ * `line_id` alone to go by: the edge is then taken as said of every writing of the line.
+ */
+function leaves(from: NoteLoc, line: Line): boolean {
+  const at = line.obs.loc;
+  if (from.lines === undefined || at.lines === undefined) return true;
+  if (from.checksum && at.checksum && from.checksum !== at.checksum) return true;
+  return from.lines[0] === at.lines[0] && from.lines[1] === at.lines[1];
+}
+
+interface PlacedEdge {
+  from: NoteLoc;
+  /** An evidence edge: the note that was served. */
+  served?: string;
+  relation?: { name: string; to: PlaceRef };
+}
+
 export function edgesOf(input: ValueInput): Edges {
   const relations = new Map<string, Map<string, { name: string; to: PlaceRef }>>();
   const served = new Map<string, Set<string>>();
+  /** Each relation and evidence edge out of a line id, with where `links` found its line. */
+  const placed = new Map<string, PlacedEdge[]>();
+  const place = (key: string, edge: PlacedEdge) => {
+    const list = placed.get(key);
+    if (list) list.push(edge);
+    else placed.set(key, [edge]);
+  };
   const code = new Map<string, Map<string, CodeLoc | CommitLoc>>();
   const between = new Map<string, Map<string, { from: PlaceRef; to: PlaceRef }>>();
   if (input.links.state === 'read') {
@@ -470,9 +514,11 @@ export function edgesOf(input: ValueInput): Edges {
         if (link.kind === 'evidence') {
           const set = served.get(key) ?? new Set();
           served.set(key, set.add(noteKey(to)));
+          place(key, { from: link.from, served: noteKey(to) });
         } else if (link.kind === 'relation' && link.name !== undefined) {
           const map = relations.get(key) ?? new Map<string, { name: string; to: PlaceRef }>();
           relations.set(key, map.set(`${link.name}${SEP}${placeKey(to)}`, { name: link.name, to }));
+          place(key, { from: link.from, relation: { name: link.name, to } });
           if (to.line_id !== undefined) {
             const pairs =
               between.get(link.name) ?? new Map<string, { from: PlaceRef; to: PlaceRef }>();
@@ -488,6 +534,18 @@ export function edgesOf(input: ValueInput): Edges {
   return {
     relations: (line) => [...(relations.get(line.key)?.values() ?? [])],
     served: (line) => served.get(line.key) ?? new Set(),
+    ofWrite: (line) => {
+      const notes = new Set<string>();
+      const named = new Map<string, { name: string; to: PlaceRef }>();
+      for (const edge of placed.get(line.key) ?? []) {
+        if (!leaves(edge.from, line)) continue;
+        if (edge.served !== undefined) notes.add(edge.served);
+        if (edge.relation) {
+          named.set(`${edge.relation.name}${SEP}${placeKey(edge.relation.to)}`, edge.relation);
+        }
+      }
+      return { served: notes, relations: [...named.values()] };
+    },
     code: (line) => [...(code.get(line.key)?.values() ?? [])],
     between: (name) => [...(between.get(name)?.values() ?? [])],
   };

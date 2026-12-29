@@ -19,6 +19,7 @@ import {
   type Line,
   type Lines,
   type Moment,
+  type OwnEdges,
   type Window,
   type WriteView,
 } from './records';
@@ -62,6 +63,71 @@ export interface DestinationMeta {
   when?: Moment;
   isCut: boolean;
   hasLine: boolean;
+}
+
+/**
+ * Whether a write was served the note an edge leads to and names it by that edge. Evidence
+ * belongs to one write, so each candidate is asked by itself and the answers are combined
+ * only afterwards.
+ */
+export interface EdgeEvidence {
+  /** For one writing of the line that was read: by the edges out of that writing alone. */
+  of: (line: Line) => boolean;
+  /**
+   * For a selected write that was not read, which has no edges of its own on record:
+   * whether any writing of the line shows it. Such a write confirms nothing.
+   */
+  unread: boolean;
+}
+
+/**
+ * What each candidate writing of a line shows by itself, with the edges any of them names
+ * and the notes any of them was served. A selected write that was not read (`unread`) has
+ * no edges of its own on record: what any writing of the line shows may be its, so with
+ * one of those every edge out of the line id is listed, and `unreadServed` says what such a
+ * write may have been served. A later writing of the same words lends nothing else.
+ */
+export function ownEdgesOf(
+  edges: Edges,
+  rep: Line,
+  candidates: readonly Line[],
+  unread: readonly DestinationMeta[],
+): {
+  of: (line: Line) => OwnEdges;
+  named: ReadonlyArray<{ name: string; to: PlaceRef }>;
+  served: ReadonlySet<string>;
+  unreadServed: ReadonlySet<string>;
+} {
+  const own = new Map<Line, OwnEdges>(candidates.map((c) => [c, edges.ofWrite(c)]));
+  const anyWriting: OwnEdges | undefined =
+    unread.length > 0 ? { served: edges.served(rep), relations: edges.relations(rep) } : undefined;
+  const named = new Map<string, { name: string; to: PlaceRef }>();
+  const served = new Set<string>();
+  for (const { relations, served: notes } of [
+    ...own.values(),
+    ...(anyWriting ? [anyWriting] : []),
+  ]) {
+    for (const edge of relations) {
+      if (edge.name !== 'src') named.set(edgeKey(edge), edge);
+    }
+    for (const note of notes) served.add(note);
+  }
+  return {
+    of: (line) => own.get(line) ?? edges.ofWrite(line),
+    named: [...named.values()],
+    served,
+    unreadServed: anyWriting?.served ?? new Set(),
+  };
+}
+
+function edgeKey(edge: { name: string; to: PlaceRef }): string {
+  return `${edge.name}${SEP}${placeKey(edge.to)}`;
+}
+
+/** Whether a writing names the source by this very edge. */
+export function namesEdge(own: OwnEdges, edge: { name: string; to: PlaceRef }): boolean {
+  const key = edgeKey(edge);
+  return own.relations.some((r) => edgeKey(r) === key);
 }
 
 export type EdgeOutcome =
@@ -518,8 +584,9 @@ export function evaluateCitationEdge(
 
 /**
  * Evaluate an edge across all tied/overlapping destination candidates for one observation
- * identity. If candidates disagree on eligibility (e.g. tied writes by different sessions),
- * returns `unresolved` (`time-unknown`) — 100% permutation-invariant.
+ * identity. Each candidate is judged by its own evidence. If candidates disagree on
+ * eligibility (e.g. tied writes by different sessions, or one that was served the note and
+ * one that was not), returns `unresolved` (`time-unknown`) — 100% permutation-invariant.
  *
  * `unread` are the selected writes of the line that the read did not return and that can
  * be its first writing. The log and the read then disagree on who wrote the line first, so
@@ -529,7 +596,7 @@ export function evaluateCitationEdge(
 export function evaluateDestinationCandidates(
   candidates: readonly Line[],
   edge: { name: string; to: PlaceRef },
-  served: boolean,
+  evidence: EdgeEvidence,
   window: Window,
   lines: Lines,
   can: (vault: string | undefined) => boolean,
@@ -547,12 +614,13 @@ export function evaluateDestinationCandidates(
       isCut: isCutObs(line.obs),
       hasLine: true,
     };
-    return evaluateCitationEdge(dest, edge, served, window, lines, can);
+    return evaluateCitationEdge(dest, edge, evidence.of(line), window, lines, can);
   });
   const combined = combineOutcomes(outcomes, fallbackCitation);
   if (unread.length === 0) return combined;
   const ruledOut = unread.every(
-    (dest) => evaluateCitationEdge(dest, edge, served, window, lines, can).status === 'excluded',
+    (dest) =>
+      evaluateCitationEdge(dest, edge, evidence.unread, window, lines, can).status === 'excluded',
   );
   if (combined.status === 'excluded') {
     return ruledOut
@@ -592,18 +660,20 @@ export function buildDownstreamBreakdown(
   // Evaluates all possible-first destination candidates (or verified snapshot writes) so
   // tied destinations cannot manufacture a confirmed decision.
   for (const rep of lines.all) {
-    const served = edges.served(rep);
-    const named = edges.relations(rep).filter(({ name }) => name !== 'src');
-    if (named.length === 0) continue;
-
     const candidates = destinationCandidatesFor(input, lines, rep.place);
     if (candidates.length === 0) continue;
+    const unread = unreadDestinationsFor(input, rep.place, candidates);
+    // What a write was served and what it names are read from its own edges. A later
+    // writing of the same words lends the first one nothing.
+    const own = ownEdgesOf(edges, rep, candidates, unread);
+    const { named } = own;
+    if (named.length === 0) continue;
+
     const primary = candidates[0] as Line;
     const anyCut = candidates.some((c) => isCutObs(c.obs));
     const categories = new Set(candidates.map((c) => c.obs.category));
     const singleCategory = categories.size === 1 ? primary.obs.category : undefined;
     const replaced = candidates.some((c) => hasVisibleReplacement(c.obs, can));
-    const unread = unreadDestinationsFor(input, rep.place, candidates);
     // The write and time of the line are shown only when one write alone can be its first.
     const single = candidates.length === 1 && unread.length === 0;
     const lineTime = single ? timeOfLine(primary) : undefined;
@@ -618,10 +688,14 @@ export function buildDownstreamBreakdown(
     };
 
     for (const edge of named) {
+      const note = noteKey(noteOf(edge.to));
       const outcome = evaluateDestinationCandidates(
         candidates,
         edge,
-        served.has(noteKey(noteOf(edge.to))),
+        {
+          of: (c) => own.of(c).served.has(note) && namesEdge(own.of(c), edge),
+          unread: own.unreadServed.has(note),
+        },
         window,
         lines,
         can,

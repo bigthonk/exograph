@@ -1134,4 +1134,127 @@ describe('Inspect recall and citations in the write log', () => {
       expect(reuse).not.toHaveTextContent('Write ff83a7d384a9.2');
     },
   );
+
+  it.each([
+    ['only the later writing was served the note, earlier write listed first', 13, true],
+    ['only the later writing was served the note, later write listed first', 13, false],
+    ['the first writing was served the note, earlier write listed first', 12, true],
+    ['the first writing was served the note, later write listed first', 12, false],
+  ])(
+    'judges the first writing of a repeated decision by its own evidence (%s)',
+    async (_case, servedLine, earlierFirst) => {
+      const user = userEvent.setup();
+      const baseWrite = answers.activity.writes[0];
+      const berthRead = answers.reads.find((r) => r.loc.note === 'berths.md');
+      const craneRead = answers.reads.find((r) => r.loc.note === 'crane.md');
+      if (!baseWrite || !berthRead || !craneRead) throw new Error('missing captured fixtures');
+      const berthLine = berthRead.lines[0];
+      const craneLine = craneRead.lines[0];
+      if (!berthLine || !craneLine) throw new Error('missing captured lines');
+
+      // Scout wrote A yesterday. Today, within one second, relay wrote decision D naming the
+      // whole of A, wrote a line of its own to A, and wrote D again. The two writings of D
+      // share a line id and stand on lines 12 and 13 of the note. `links` gives each edge
+      // with the line it leaves, and only one of the writings was served A.
+      const t = '2026-12-25T09:00:00Z';
+      const relay = { ...baseWrite, author: craneLine.author, t };
+      const decision = {
+        line_id: craneLine.loc.line_id,
+        category: 'decision',
+        provenance: 'stated',
+        text: '- [decision] Decision naming A #stated',
+      };
+      const own = { ...decision, line_id: 'd07d47ab38cf', category: 'rule' };
+      const listed = [
+        { ...relay, note: 'crane.md', write_id: 'b6a299afd7b6.1', lines: [decision] },
+        { ...relay, note: 'berths.md', write_id: 'b6a299afd7b6.2', lines: [own] },
+        { ...relay, note: 'crane.md', write_id: 'b6a299afd7b6.3', lines: [decision] },
+      ];
+      if (!earlierFirst) listed.reverse();
+      const at = (line: number) => ({ ...craneLine.loc, lines: [line, line] });
+      const rule = { vault: 'org', note: 'berths.md' };
+      const edges = [
+        { from: at(12), to: rule, kind: 'relation', name: 'mentions', depth: 1 },
+        { from: at(13), to: rule, kind: 'relation', name: 'mentions', depth: 1 },
+        { from: at(servedLine), to: rule, kind: 'evidence', depth: 1 },
+      ];
+      const copies = [
+        { ...craneLine, loc: at(12), write_id: 'b6a299afd7b6.1' },
+        { ...craneLine, loc: at(13), write_id: 'b6a299afd7b6.3' },
+      ];
+      const api = server((route, args) => {
+        const { note, line_id } = args as { note?: string; line_id?: string };
+        if (route === 'activity' && (args as { since?: string }).since) {
+          return { more: false, writes: listed };
+        }
+        if (route === 'activity') {
+          return {
+            more: false,
+            writes: [
+              {
+                vault: 'org',
+                note: 'berths.md',
+                author: berthLine.author,
+                write_id: 'ff83a7d384a9.1',
+                lines: [],
+                t: '2026-12-24T08:00:00Z',
+              },
+              ...listed,
+            ],
+          };
+        }
+        if (route === 'links') {
+          const found = line_id === craneLine.loc.line_id ? edges : [];
+          return { more: false, edges: earlierFirst ? found : [...found].reverse() };
+        }
+        if (route === 'read' && note === 'berths.md') {
+          return {
+            loc: rule,
+            truncated: false,
+            lines: [
+              { ...berthLine, write_id: 'ff83a7d384a9.1', written: '2026-12-24' },
+              {
+                ...berthLine,
+                loc: { ...berthLine.loc, line_id: own.line_id, lines: [13, 13] },
+                author: craneLine.author,
+                write_id: 'b6a299afd7b6.2',
+              },
+            ],
+          };
+        }
+        if (route === 'read' && note === 'crane.md') {
+          return {
+            loc: { vault: 'org', note: 'crane.md' },
+            truncated: false,
+            lines: earlierFirst ? copies : [...copies].reverse(),
+          };
+        }
+        return undefined;
+      });
+
+      render(
+        signedIn(<ActivityPage />, {
+          api,
+          path: '/activity?vault=org&since=2026-12-25&until=2026-12-25',
+        }),
+      );
+      await user.click(await screen.findByRole('button', { name: /Inspect recall/ }));
+      const reuse = await screen.findByRole('article', { name: 'Reused across sessions' });
+      const summary = within(reuse).getByRole('region', { name: 'Downstream breakdown' });
+      if (servedLine === 13) {
+        // When relay first wrote D it had not been served A, and when it was, A was its own.
+        expect(summary).toHaveTextContent(
+          'None found so far: no cross-session citations in the checked visible records.',
+        );
+        expect(summary).not.toHaveTextContent('Distinct downstream decisions');
+        expect(summary).not.toHaveTextContent('Not settled by the records');
+        expect(reuse).not.toHaveTextContent('1 of 1');
+      } else {
+        expect(reuse).toHaveAttribute('data-state', 'complete');
+        expect(reuse).toHaveTextContent('1 of 1');
+        expect(summary).toHaveTextContent('Distinct downstream decisions1(1 citation)');
+        expect(summary).not.toHaveTextContent('Not settled by the records');
+      }
+    },
+  );
 });
