@@ -175,6 +175,12 @@ export interface EvidenceItem {
   daysAfter: number | undefined;
   /** True when the line applies on the selected day by effective dates even though its stamp is later. */
   backdatedOnDay: boolean;
+  /**
+   * True where `backdatedOnDay` would hold, but the line is a replacement and not all of what
+   * it replaces was read: it may replace a prediction, and its dates would then be a forecast
+   * period. Nothing is claimed of backdating then.
+   */
+  backdatingUnknown: boolean;
   /** 1-based line number in the note when known, for deterministic ordering. */
   lineNumber: number;
 }
@@ -199,17 +205,22 @@ const lineKey = (loc: Pick<NoteLoc, 'vault' | 'note' | 'line_id'>) =>
   `${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`;
 
 /**
- * Classifies every evidence line shown for `evidence` (reflection card entries about the note
- * plus any other observation lines of the note itself) against the selected historical `day`.
+ * Classifies every evidence line of `evidence` against the selected historical `day`: the
+ * entries of the cards about the note, any other observation line of the note itself, the
+ * lines read that replace one of these at any remove, and what the cards hold on such a
+ * replacement (its outcomes and what disputes it), whichever note it is in.
+ * `all` is `reflect` over everything read. The cards about the note are chosen here, as
+ * `about` chooses them for the screen.
  * Uses each line's stamp (`written`) only, never effective or observation dates.
  */
 export function evidenceAvailability(
   evidence: Evidence,
-  cards: Reflections,
+  all: Reflections,
   vault: string,
   day: string,
 ): EvidenceAvailability {
   type Entry = Reflections['unlinked'][number];
+  const cards = about(all, vault, evidence.path);
   interface Draft {
     key: string;
     loc: NoteLoc;
@@ -289,6 +300,8 @@ export function evidenceAvailability(
   const allNormalizedLines: ObsLine[] = [];
   const mainKey = `${vault}\n${evidence.path}`;
   let mainViewFound = false;
+  /** A shortened line has no whole list of its replacements: one more may be unknown. */
+  let shortList = false;
 
   for (const [gkey, group] of groups) {
     const view = buildNote(group);
@@ -300,6 +313,14 @@ export function evidenceAvailability(
     const completeBy = new Map(
       group.flatMap((r) => (r.superseded ?? []).filter((s) => !s.cut).map((s) => [s.line, s.by])),
     );
+    // A list that the server cut is short, and still names replacements: `readEvidence` read
+    // their notes for it.
+    const partBy = new Map<number, NoteLoc[]>();
+    for (const read of group) {
+      for (const entry of read.superseded ?? []) {
+        if (entry.cut) partBy.set(entry.line, [...(partBy.get(entry.line) ?? []), ...entry.by]);
+      }
+    }
     const noteTitle = view
       ? view.text.has(1)
         ? view.title
@@ -314,8 +335,21 @@ export function evidenceAvailability(
       number: number,
       fallbackIndex: number,
     ) => {
+      const numbered = rawLine.cut === true && number < Number.MAX_SAFE_INTEGER;
+      const whole = numbered ? completeBy.get(number) : undefined;
+      const part = numbered && !whole ? partBy.get(number) : undefined;
+      if (rawLine.cut && !whole) shortList = true;
+      // Without a whole list, every replacement that either short list names, each once.
+      const named = part ? [...(rawLine.superseded_by ?? []), ...part] : [];
       const restored =
-        rawLine.cut && number < Number.MAX_SAFE_INTEGER ? completeBy.get(number) : undefined;
+        whole ??
+        (part
+          ? [
+              ...new Map(
+                named.map((loc) => [loc.line_id === undefined ? loc : lineKey(loc), loc]),
+              ).values(),
+            ]
+          : undefined);
       const line = restored ? { ...rawLine, superseded_by: restored } : rawLine;
       allNormalizedLines.push(line);
       const id = line.loc.line_id;
@@ -365,14 +399,46 @@ export function evidenceAvailability(
     }
   }
 
+  /** The line as it was normalized above, for one that a card gave. */
+  const normal = (line: ObsLine) =>
+    line.loc.line_id !== undefined ? (readDraftByKey.get(lineKey(line.loc))?.line ?? line) : line;
+
+  // What the cards of any note read hold on a line: a prediction's outcomes, counted or not,
+  // and what disputes it, them, or either side of a replacement. `about` keeps a card for the
+  // screen only when it shows a line of the note, so the card of a replacement in another
+  // note is not among `cards`.
+  const heldOn = new Map<string, Array<{ entry: Entry; role: string }>>();
+  const unreadOn = new Set<string>();
+  const hold = (key: string, entry: Entry, role: string) => {
+    const held = heldOn.get(key);
+    if (held) held.push({ entry, role });
+    else heldOn.set(key, [{ entry, role }]);
+  };
+  for (const card of all.predictions) {
+    for (const outcome of card.outcomes) hold(card.prediction.key, outcome.entry, 'Outcome');
+  }
+  for (const card of [...all.predictions, ...all.open]) {
+    const { key } = card.prediction;
+    hold(key, card.prediction, 'Prediction');
+    for (const aside of card.aside) hold(key, aside.entry, 'Outcome not counted');
+    for (const dispute of card.disputes) hold(key, dispute.entry, 'Dispute');
+    if (card.unread) unreadOn.add(key);
+  }
+  for (const card of [...all.changes, ...all.withheld]) {
+    for (const { entry, against } of card.disputes) {
+      const side = against === 'before' ? card.before : card.after;
+      if (side) hold(side.key, entry, 'Dispute');
+    }
+  }
+
   // Walk all transitively reachable same-vault replacements from every displayed item:
   // add any read downstream replacements (even if `about()` dropped their own card) so a
-  // later-recorded replacement is never omitted from availability, and flag any unread hop.
+  // later-recorded replacement is never omitted from availability, with what the cards hold
+  // on it, and flag any unread hop.
   let hasUnreadDownstream = false;
   const walked = new Set<string>();
-  const reachQueue: ObsLine[] = [...drafts.values()].map(({ line }) =>
-    line.loc.line_id !== undefined ? (readDraftByKey.get(lineKey(line.loc))?.line ?? line) : line,
-  );
+  const reached = new Set<string>();
+  const reachQueue: ObsLine[] = [...drafts.values()].map(({ line }) => normal(line));
   for (const current of reachQueue) {
     const currentKey = current.loc.line_id !== undefined ? lineKey(current.loc) : undefined;
     if (currentKey !== undefined) {
@@ -395,37 +461,74 @@ export function evidenceAvailability(
         drafts.set(nextKey, { ...nextDraft, roles: ['Replacement'] });
       }
       if (!walked.has(nextKey)) reachQueue.push(nextDraft.line);
-    }
-  }
-
-  // Compute prediction ancestry once via iterative BFS from every known prediction (including
-  // predictions without a `line_id` and cut predictions whose replacements were restored above),
-  // avoiding recursion depth limits on long supersession chains.
-  const predictionKeys = new Set<string>();
-  const predVisited = new Set<ObsLine>();
-  const predQueue: ObsLine[] = [];
-  for (const line of allNormalizedLines) {
-    if (line.category === 'prediction') predQueue.push(line);
-  }
-  for (const card of [...cards.predictions, ...cards.open]) {
-    const normalized =
-      card.prediction.line.loc.line_id !== undefined
-        ? (readDraftByKey.get(lineKey(card.prediction.line.loc))?.line ?? card.prediction.line)
-        : card.prediction.line;
-    predQueue.push(normalized);
-  }
-  for (const current of predQueue) {
-    if (predVisited.has(current)) continue;
-    predVisited.add(current);
-    if (current.loc.line_id !== undefined) predictionKeys.add(lineKey(current.loc));
-    for (const loc of current.superseded_by ?? []) {
-      if (loc.vault !== current.loc.vault || loc.line_id === undefined) continue;
-      const next = readDraftByKey.get(lineKey(loc))?.line;
-      if (next && next.category === 'supersedes' && !predVisited.has(next)) {
-        predQueue.push(next);
+      if (reached.has(nextKey)) continue;
+      reached.add(nextKey);
+      if (unreadOn.has(nextKey)) hasUnreadDownstream = true;
+      for (const { entry, role } of heldOn.get(nextKey) ?? []) {
+        // A line that comes in here can have replacements of its own.
+        if (!drafts.has(entry.key)) reachQueue.push(normal(entry.line));
+        addEntry(entry, role);
       }
     }
   }
+
+  /** `seeds`, and every `supersedes` line read that replaces one of them, at any remove. */
+  const withReplacements = (seeds: readonly ObsLine[]): Set<ObsLine> => {
+    const met = new Set<ObsLine>();
+    const queue = [...seeds];
+    // Iterative: a long chain of replacements must not reach the depth limit of recursion.
+    for (const current of queue) {
+      if (met.has(current)) continue;
+      met.add(current);
+      for (const loc of current.superseded_by ?? []) {
+        if (loc.vault !== current.loc.vault || loc.line_id === undefined) continue;
+        const next = readDraftByKey.get(lineKey(loc))?.line;
+        if (next && next.category === 'supersedes' && !met.has(next)) queue.push(next);
+      }
+    }
+    return met;
+  };
+
+  // Prediction ancestry, once, from every known prediction (including predictions without a
+  // `line_id` and cut predictions whose replacements were restored above).
+  const predictionKeys = new Set<string>();
+  const predicted = withReplacements([
+    ...allNormalizedLines.filter((line) => line.category === 'prediction'),
+    ...[...cards.predictions, ...cards.open].map((card) => normal(card.prediction.line)),
+  ]);
+  for (const line of predicted) {
+    if (line.loc.line_id !== undefined) predictionKeys.add(lineKey(line.loc));
+  }
+
+  // A replacement is a forecast when a line it replaces is one. That is known of it only when
+  // every line it replaces was read: each one its pointers name must be a line read that
+  // names it in turn, and a shortened replacement may point at more than it shows. Where it
+  // is not known, it is not known of the lines that replace that one either.
+  const earlierOf = new Map<string, ObsLine[]>();
+  for (const line of allNormalizedLines) {
+    for (const loc of line.superseded_by ?? []) {
+      if (loc.vault !== line.loc.vault || loc.line_id === undefined) continue;
+      const earlier = earlierOf.get(lineKey(loc));
+      if (earlier) earlier.push(line);
+      else earlierOf.set(lineKey(loc), [line]);
+    }
+  }
+  const unresolved = withReplacements(
+    allNormalizedLines
+      .filter((line) => {
+        if (line.category !== 'supersedes') return false;
+        const earlier =
+          line.loc.line_id === undefined ? [] : (earlierOf.get(lineKey(line.loc)) ?? []);
+        const read = (id: string) =>
+          earlier.some((e) => e.loc.line_id === undefined || e.loc.line_id === id);
+        return (
+          line.cut === true ||
+          earlier.length === 0 ||
+          line.pointers.some((p) => p.type === 'supersedes' && !read(p.line_id))
+        );
+      })
+      .map(normal),
+  );
 
   const validDay = isDay(day);
   const items: EvidenceItem[] = [...drafts.values()].map((draft) => {
@@ -438,8 +541,9 @@ export function evidenceAvailability(
       status === 'after' && validDay && isDay(draft.line.written)
         ? daysBetween(day, draft.line.written)
         : undefined;
-    const backdatedOnDay =
+    const applies =
       status === 'after' && validDay && !isPrediction && effectOn(draft.dates, day) === 'applies';
+    const ancestryUnknown = unresolved.has(normal(draft.line));
     return {
       key: draft.key,
       loc: draft.loc,
@@ -453,7 +557,8 @@ export function evidenceAvailability(
       status,
       isPrediction,
       daysAfter,
-      backdatedOnDay,
+      backdatedOnDay: applies && !ancestryUnknown,
+      backdatingUnknown: applies && ancestryUnknown,
       lineNumber: draft.lineNumber,
     };
   });
@@ -503,6 +608,7 @@ export function evidenceAvailability(
     evidence.unsure ||
     evidence.skipped > 0 ||
     evidence.failed > 0 ||
+    shortList ||
     hasUnread;
 
   return {
@@ -533,7 +639,9 @@ export function itemRecordingText(item: EvidenceItem, day: string): string {
         item.daysAfter === undefined ? `after ${day}` : `${dayCount(item.daysAfter)} after ${day}`;
       const backdated = item.backdatedOnDay
         ? ` Applies on ${day} by effective dates (backdated).`
-        : '';
+        : item.backdatingUnknown
+          ? ' Not marked as backdated: what it replaces was not read whole, so its effective dates may be a forecast period.'
+          : '';
       return `Stamped ${written ?? ''} (${gap}).${backdated}`;
     }
     case 'by':

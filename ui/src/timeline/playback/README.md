@@ -56,10 +56,14 @@ and activate **Evidence** beside that note.
 - **Evidence availability for `<day>`** classifies every read evidence line for the note
   (its reflection-card items, including linked replacements, outcomes and disputes, plus any
   other observation lines of the note itself) against the selected day using **only each
-  line's stamp (`written`)**:
+  line's stamp (`written`)**. A line that replaces one of these in a linked note that was
+  read is listed too, with its outcomes and what disputes it, although the cards below stay
+  those of the note:
   - **Recorded after `<day>` (by stamp)**: lines whose stamp falls strictly after the
     selected day, noting when a non-prediction line applies on that day by effective dates
-    (backdated).
+    (backdated). A replacement is not marked as backdated when a line it replaces was not
+    read, or when the server shortened it: it may replace a prediction, whose dates are a
+    forecast period, and the item says that this is not known.
   - **Recording time unknown**: lines with no stamp, an unreadable stamp, or a coarse
     month/year stamp that spans the selected day. Recording time is never inferred from an
     effective (`valid`) or observation (`date`) date.
@@ -122,7 +126,8 @@ ends with the sheet.
   vault. The sheet says how many it did not read, and when more may be linked than it knows.
   When any part of the note or its linked evidence was skipped, failed, cut, truncated, or
   left an unread replacement, the availability summary says that evidence is incomplete rather
-  than reporting a negative result.
+  than reporting a negative result. A replacement that a shortened list still names is listed
+  when its note was read, and the evidence stays incomplete: the list may have held more.
 - Availability compares each line's stamp (`written`) against the selected day; a stamp is
   what the line says about when it was written down and does not prove when the vault first
   held it. Endorsements and withdrawals outside reflection cards are not evaluated here.

@@ -293,15 +293,20 @@ export function EvidenceView({
 
   const settled = got?.round === round ? got : null;
   const evidence = settled && 'evidence' in settled ? settled.evidence : undefined;
-  const cards = useMemo(() => {
+  const all = useMemo(() => {
     if (!evidence) return undefined;
     const written = evidence.reads.flatMap((read) => (read.lines ?? []).map((l) => l.written));
-    const all = reflect({ reads: evidence.reads, today: currentDay(written) });
-    return about(all, note.vault, evidence.path);
-  }, [evidence, note.vault]);
+    return reflect({ reads: evidence.reads, today: currentDay(written) });
+  }, [evidence]);
+  // The cards on screen are those of the note. Availability is worked out from all of them:
+  // an outcome of a line that replaces one of the note's is on a card of another note.
+  const cards = useMemo(
+    () => (evidence && all ? about(all, note.vault, evidence.path) : undefined),
+    [evidence, all, note.vault],
+  );
   const availability = useMemo(
-    () => (evidence && cards ? evidenceAvailability(evidence, cards, note.vault, day) : undefined),
-    [evidence, cards, note.vault, day],
+    () => (evidence && all ? evidenceAvailability(evidence, all, note.vault, day) : undefined),
+    [evidence, all, note.vault, day],
   );
 
   return (

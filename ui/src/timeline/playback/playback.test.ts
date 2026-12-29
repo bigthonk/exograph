@@ -1104,4 +1104,253 @@ describe('the evidence', () => {
     expect(unread.incomplete).toBe(true);
     expect(availabilitySummary(unread)).toMatch(/some evidence was not read whole/);
   });
+
+  it('claims no backdating for a replacement when a line it replaces was not read', () => {
+    const C = 'cccccccccccc';
+    const period = '@effective[2026-03-01,2026-05-01)';
+    const forecasts = made({
+      'a.md': [
+        { id: A, text: `[prediction] ${period} ${text('Forty crates arrive', '2026-02-01')}` },
+      ],
+      'b.md': [
+        {
+          id: B,
+          text: `[supersedes] ${period} ${text(`[[a#^${A}]] Fifty crates arrive`, '2026-03-10', '#stated', '2026-04-01')}`,
+        },
+      ],
+      'c.md': [
+        {
+          id: C,
+          text: `[supersedes] ${period} ${text(`[[b#^${B}]] Sixty crates arrive`, '2026-03-12', '#stated', '2026-04-05')}`,
+        },
+      ],
+    });
+    const [readA, readB, readC] = forecasts;
+    if (!readA || !readB || !readC) throw new Error('expected three reads');
+    const opened = (reads: typeof forecasts, failed: number) =>
+      evidenceAvailability(
+        { reads, path: 'b.md', skipped: 0, failed, unsure: false },
+        reflect({ reads, today: '2026-06-01' }),
+        'team/yard',
+        '2026-03-15',
+      );
+    const idsAfter = (info: ReturnType<typeof opened>) => info.after.map((i) => i.loc.line_id);
+
+    // Without the prediction, nothing says whether its replacements are forecasts. Their
+    // stamps still place both after the day; the period is not called a backdated range,
+    // here or one replacement further on.
+    const withoutA = opened([readB, readC], 1);
+    expect(idsAfter(withoutA)).toEqual([B, C]);
+    expect(withoutA.incomplete).toBe(true);
+    expect(withoutA.after.map((item) => item.backdatedOnDay)).toEqual([false, false]);
+    const [lateB, lateC] = withoutA.after;
+    if (!lateB || !lateC) throw new Error('expected two late items');
+    expect(itemRecordingText(lateB, '2026-03-15')).toBe(
+      'Stamped 2026-04-01 (17 days after 2026-03-15). Not marked as backdated: what it replaces was not read whole, so its effective dates may be a forecast period.',
+    );
+    expect(itemRecordingText(lateC, '2026-03-15')).toMatch(/^Stamped 2026-04-05 .*Not marked as/);
+    for (const item of withoutA.after) {
+      expect(item).toMatchObject({ isPrediction: false, backdatingUnknown: true });
+    }
+
+    // With it, both are forecasts: their period is no backdating, and nothing is left open.
+    const withA = opened([readB, readA, readC], 0);
+    expect(idsAfter(withA)).toEqual([B, C]);
+    for (const item of withA.after) {
+      expect(item).toMatchObject({
+        isPrediction: true,
+        backdatedOnDay: false,
+        backdatingUnknown: false,
+      });
+      expect(itemRecordingText(item, '2026-03-15')).toMatch(
+        /^Stamped 2026-04-0[15] \(\d+ days after 2026-03-15\)\.$/,
+      );
+    }
+
+    // Once the stamps are reached there is nothing to say of backdating either way.
+    const later = evidenceAvailability(
+      { reads: [readB, readC], path: 'b.md', skipped: 0, failed: 1, unsure: false },
+      reflect({ reads: [readB, readC], today: '2026-06-01' }),
+      'team/yard',
+      '2026-04-05',
+    );
+    expect(later.after).toEqual([]);
+    expect(later.by.map((item) => [item.loc.line_id, item.backdatingUnknown])).toEqual([
+      [B, false],
+      [C, false],
+    ]);
+
+    // The same holds when the earlier line was not a prediction as far as anyone can tell:
+    // a replacement of a decision that was read is backdated, of one that was not is unknown.
+    const decided = made({
+      'a.md': [{ id: A, text: `[decision] ${text('Limit is 50 euros', '2026-02-02')}` }],
+      'b.md': [
+        {
+          id: B,
+          text: `[supersedes] @effective[2026-02-16,) ${text(`[[a#^${A}]] Limit is 80 euros`, '2026-02-13', '#stated', '2026-03-10')}`,
+        },
+      ],
+    });
+    const [decisionA, decisionB] = decided;
+    if (!decisionA || !decisionB?.lines?.[0]) throw new Error('expected two reads');
+    const limit = (reads: typeof decided) =>
+      evidenceAvailability(
+        { reads, path: 'b.md', skipped: 0, failed: 0, unsure: false },
+        reflect({ reads, today: '2026-06-01' }),
+        'team/yard',
+        '2026-02-20',
+      ).after.find((item) => item.loc.line_id === B);
+    expect(limit([decisionB, decisionA])).toMatchObject({
+      backdatedOnDay: true,
+      backdatingUnknown: false,
+    });
+    expect(limit([decisionB])).toMatchObject({ backdatedOnDay: false, backdatingUnknown: true });
+    // A shortened replacement may name fewer lines than it replaces.
+    const shortB = { ...decisionB, lines: [{ ...decisionB.lines[0], cut: true as const }] };
+    expect(limit([shortB, decisionA])).toMatchObject({
+      backdatedOnDay: false,
+      backdatingUnknown: true,
+    });
+  });
+
+  it('keeps a read replacement that only a shortened list of replacements names', async () => {
+    const X = 'cccccccccccc';
+    const limits = made({
+      'a.md': [{ id: A, text: `[decision] ${text('Limit is 50 euros', '2026-02-01')}` }],
+      'x.md': [
+        { id: X, text: `[supersedes] ${text(`[[a#^${A}]] Limit is 60 euros`, '2026-02-10')}` },
+      ],
+      'b.md': [
+        { id: B, text: `[supersedes] ${text(`[[a#^${A}]] Limit is 80 euros`, '2026-03-10')}` },
+      ],
+    });
+    const [readA, readX, readB] = limits;
+    const first = readA?.lines?.[0];
+    if (!readA || !readX || !readB || !first) throw new Error('expected three reads');
+    const [locX, locB] = first.superseded_by ?? [];
+    if (!locX || !locB) throw new Error('expected two replacements');
+    expect([locX.line_id, locB.line_id]).toEqual([X, B]);
+    const number = first.loc.lines?.[0] ?? 0;
+    /** `a.md` as the server cuts it: `inline` on the line, `listed` in the note's own list. */
+    const shortened = (inline: (typeof locX)[], listed: (typeof locX)[]) => ({
+      ...readA,
+      lines: [{ ...first, cut: true as const, superseded_by: inline }],
+      superseded: [{ line: number, by: listed, cut: true as const }],
+    });
+    const opened = async (cutA: ReturnType<typeof shortened>) => {
+      const asked: string[] = [];
+      const client = {
+        call: ((tool: string, { note: name }: { note: string }) => {
+          if (tool === 'links') return Promise.resolve(linked([]));
+          asked.push(name);
+          return Promise.resolve(
+            [cutA, readX, readB].find((r) => 'note' in r.loc && r.loc.note === name),
+          );
+        }) as never,
+      };
+      const found = await readEvidence(
+        client,
+        { vault: 'team/yard', path: 'a.md', title: 'a' },
+        signal,
+        quiet,
+      );
+      const all = reflect({ reads: found.reads, today: '2026-06-01' });
+      return { asked, info: evidenceAvailability(found, all, 'team/yard', '2026-02-20') };
+    };
+
+    // The line keeps one replacement and the note's list two: both notes are read, and the
+    // one stamped on 10 March is not lost on the way.
+    const both = await opened(shortened([locX], [locX, locB]));
+    expect(both.asked).toEqual(['a.md', 'x.md', 'b.md']);
+    expect(both.info.after.map((item) => [item.loc.line_id, item.roles])).toEqual([
+      [B, ['Replacement']],
+    ]);
+    expect(both.info.by.map((item) => item.loc.line_id)).toEqual([A, X]);
+    expect(both.info.unknown).toEqual([]);
+    expect(both.info.total).toBe(3);
+    expect(both.info.incomplete).toBe(true);
+    expect(availabilitySummary(both.info)).toBe(
+      '1 item stamped after 2026-02-20; 2 items stamped on or before 2026-02-20. Some evidence was not read whole, so more items from after 2026-02-20 or with unknown recording time may be missing.',
+    );
+
+    // The line keeps none, and the note's list only the later one.
+    const one = await opened(shortened([], [locB]));
+    expect(one.asked).toEqual(['a.md', 'b.md']);
+    expect(one.info.after.map((item) => item.loc.line_id)).toEqual([B]);
+    expect(one.info.by.map((item) => item.loc.line_id)).toEqual([A]);
+    expect(one.info.incomplete).toBe(true);
+  });
+
+  it('lists what the cards hold on a replacement in another note, and nothing unrelated', () => {
+    const [C, D, E, F, G, H] = ['c', 'd', 'e', 'f', '1', '2'].map((c) => c.repeat(12));
+    if (!C || !D || !E || !F || !G || !H) throw new Error('expected ids');
+    const crates = made({
+      'a.md': [{ id: A, text: `[prediction] ${text('Forty crates arrive', '2026-02-01')}` }],
+      'b.md': [
+        { id: B, text: `[supersedes] ${text(`[[a#^${A}]] Fifty crates arrive`, '2026-02-10')}` },
+        {
+          id: C,
+          text: `[outcome] ${text(`fulfilled: fifty crates arrived, for [[b#^${B}]]`, '2026-03-10')}`,
+        },
+        {
+          id: D,
+          text: `[outcome] ${text(`unclear: a rumour, for [[b#^${B}]]`, '2026-03-11', '#inferred')}`,
+        },
+        { id: E, text: `[contradiction] ${text(`disputes [[b#^${C}]]`, '2026-03-12')}` },
+        // None of these is about a line of a.md, or about one that replaces it.
+        { id: F, text: `[fact] ${text('It rained', '2026-03-13')}` },
+        { id: G, text: `[prediction] ${text('Ten vans come', '2026-02-11')}` },
+        {
+          id: H,
+          text: `[outcome] ${text(`fulfilled: ten vans came, for [[b#^${G}]]`, '2026-03-14')}`,
+        },
+      ],
+    });
+    const all = reflect({ reads: crates, today: '2026-06-01' });
+    // The cards on screen stay those of the note: the outcome is on a card of b.md.
+    const shown = about(all, 'team/yard', 'a.md');
+    expect(shown.changes.map((c) => [c.before.line.loc.line_id, c.after.line.loc.line_id])).toEqual(
+      [[A, B]],
+    );
+    expect(shown.predictions).toEqual([]);
+    expect(all.predictions.map((c) => c.prediction.line.loc.line_id).sort()).toEqual([G, B]);
+
+    const info = evidenceAvailability(
+      { reads: crates, path: 'a.md', skipped: 0, failed: 0, unsure: false },
+      all,
+      'team/yard',
+      '2026-02-20',
+    );
+    expect(info.by.map((item) => item.loc.line_id)).toEqual([A, B]);
+    expect(info.after.map((item) => [item.loc.line_id, item.roles])).toEqual([
+      [C, ['Outcome']],
+      [D, ['Outcome not counted']],
+      [E, ['Dispute']],
+    ]);
+    expect(info.unknown).toEqual([]);
+    expect(info.incomplete).toBe(false);
+    expect(availabilitySummary(info)).toBe(
+      '3 items stamped after 2026-02-20; 2 items stamped on or before 2026-02-20.',
+    );
+
+    // What disputes a replacement two steps on is evidence of the note as well.
+    const limits = made({
+      'a.md': [{ id: A, text: `[decision] ${text('First limit 50', '2026-02-01')}` }],
+      'b.md': [
+        { id: B, text: `[supersedes] ${text(`[[a#^${A}]] Second limit 70`, '2026-02-10')}` },
+        { id: C, text: `[supersedes] ${text(`[[b#^${B}]] Third limit 80`, '2026-02-12')}` },
+        { id: D, text: `[contradiction] ${text(`disputes [[b#^${C}]]`, '2026-03-10')}` },
+        { id: E, text: `[contradiction] ${text(`disputes [[b#^${F}]]`, '2026-03-11')}` },
+        { id: F, text: `[decision] ${text('Gate opens at nine', '2026-02-03')}` },
+      ],
+    });
+    const chain = evidenceAvailability(
+      { reads: limits, path: 'a.md', skipped: 0, failed: 0, unsure: false },
+      reflect({ reads: limits, today: '2026-06-01' }),
+      'team/yard',
+      '2026-02-20',
+    );
+    expect(chain.by.map((item) => item.loc.line_id)).toEqual([A, B, C]);
+    expect(chain.after.map((item) => [item.loc.line_id, item.roles])).toEqual([[D, ['Dispute']]]);
+  });
 });
