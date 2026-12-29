@@ -122,10 +122,12 @@ has case read access (`readers`) and vault read access to the configured `scope`
   authorized client.
 - **Retries, conflicts, stale revisions and access loss.** Ambiguous submission failures
   (network, 429, 503, 500) mark the candidate **Unconfirmed** and keep the frozen
-  confirmed payload and its 32-hex `request_id` in tab memory (across editor close and
-  automatic pagination cursor restarts) for idempotent retry or history reconciliation;
-  frozen retry payloads are cleared once reconciled, on explicit refresh, or on access
-  loss/expiry. Exact retries reconcile authoritative history before reporting the current
+  confirmed payload and its 32-hex `request_id` in tab memory across editor close,
+  pagination restarts, transient read failures, history checks and case refreshes.
+  While a save is pending, the panel blocks navigation and voluntary session changes.
+  Leaving with an unconfirmed judgment asks for confirmation. Reloading or closing the
+  tab can discard the retry even if the browser cannot show its warning. Access loss
+  and case expiry clear it immediately. Exact retries reconcile history before reporting the current
   verdict so a later amendment is never overwritten. `409 review_conflict` immediately
   invalidates cached verdicts and reloads history and note freshness without silently
   retargeting or overwriting history. On submission `404 not_found`, restricted case data

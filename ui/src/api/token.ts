@@ -32,13 +32,16 @@ export function captureTokenFromLocation(
   location: Location = window.location,
   history: History = window.history,
   storage: Storage = window.sessionStorage,
+  canChangeSession: (() => boolean) | null = null,
 ): string | null {
   const hash = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
   const params = new URLSearchParams(hash);
   const token = params.get('token');
   if (!token) return null;
   // Stored before it leaves the address bar: if storage fails, the link still holds it.
-  storage.setItem(KEY, token.trim());
+  // A declined link must still be scrubbed from the address bar.
+  const accepted = canChangeSession?.() ?? true;
+  if (accepted) storage.setItem(KEY, token.trim());
   params.delete('token');
   const rest = params.toString();
   history.replaceState(
@@ -46,7 +49,7 @@ export function captureTokenFromLocation(
     '',
     location.pathname + location.search + (rest ? `#${rest}` : ''),
   );
-  return token.trim();
+  return accepted ? token.trim() : null;
 }
 
 export function readToken(storage: Storage = window.sessionStorage): string | null {

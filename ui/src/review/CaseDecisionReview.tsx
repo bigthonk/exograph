@@ -15,8 +15,17 @@
 // - Explicit evidence reference and explicit confirmation before saving, freezing
 //   the exact confirmed payload for idempotent request_id retries.
 
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Link, useBlocker, useSearchParams } from 'react-router';
 
 import {
   isCaseChecksum,
@@ -33,7 +42,7 @@ import {
 } from '../api/cases';
 import { ApiError } from '../api/client';
 import type { NoteLoc, ReadResult } from '../api/generated';
-import { useApi, useReadySession } from '../app/session-context';
+import { useApi, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { useKeyboard } from '../keyboard/context';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
@@ -1192,6 +1201,10 @@ function CandidateCard({
               saved your {VERDICT_LABEL[unconfirmed.payload.verdict]} judgment. Retry with the
               preserved request ID or check saved verdicts before deciding again.
             </p>
+            <p>
+              Last loaded judgment: {myCurrent ? VERDICT_LABEL[myCurrent.verdict] : 'None'}. Retry
+              to confirm this submission.
+            </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" disabled={submissionBusy} onClick={onRetryUnconfirmed}>
                 Retry submission
@@ -1388,6 +1401,37 @@ export function CaseDecisionReview({
   const pendingVerdictFocus = useRef<string | null>(null);
   const fetchedNotesRef = useRef(new Set<string>());
 
+  // Close, links, other cases and Back all navigate through the router. A new
+  // session or document would also destroy the only copy of a frozen retry.
+  const { sessionChangeGuardRef } = useSession();
+  const hasUnconfirmed = Object.keys(unconfirmedSubmissions).length > 0;
+  const canLeave = useCallback(() => {
+    if (submittingRef.current !== null) return false;
+    return (
+      !hasUnconfirmed ||
+      window.confirm(
+        'A judgment is unconfirmed. Leaving discards the retry request. Stay to retry with the same request ID, or leave and check saved verdicts later.',
+      )
+    );
+  }, [hasUnconfirmed]);
+  const blocker = useBlocker(() => !canLeave());
+  useEffect(() => {
+    if (blocker.state === 'blocked') blocker.reset();
+  }, [blocker]);
+
+  useLayoutEffect(() => {
+    if (submittingHandle === null && !hasUnconfirmed) return;
+    if (sessionChangeGuardRef) sessionChangeGuardRef.current = canLeave;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      if (sessionChangeGuardRef) sessionChangeGuardRef.current = null;
+    };
+  }, [canLeave, hasUnconfirmed, sessionChangeGuardRef, submittingHandle]);
+
   useEffect(() => {
     mountedRef.current = true;
     const noteAborts = noteAbortRef.current;
@@ -1458,7 +1502,7 @@ export function CaseDecisionReview({
     setActive,
   } = useCaseSession(session, caseScope);
 
-  const clearRestrictedData = useCallback(() => {
+  const clearRestrictedData = useCallback((reason: 'unavailable' | 'access' | 'expired') => {
     loadingMoreRef.current?.abort();
     loadingMoreRef.current = null;
     setLoadingMore(false);
@@ -1478,7 +1522,9 @@ export function CaseDecisionReview({
     setOpenEditorHandle(null);
     submittingRef.current = null;
     setSubmittingHandle(null);
-    setUnconfirmedSubmissions({});
+    // Withhold the case on any read failure. Only access loss or expiry
+    // invalidates a confirmed request for this session and event.
+    if (reason !== 'unavailable') setUnconfirmedSubmissions({});
     setRevalidatingAccess(false);
   }, []);
 
@@ -1486,7 +1532,7 @@ export function CaseDecisionReview({
     (err: unknown) => {
       if (err instanceof ApiError) {
         if (err.code === 'not_found') {
-          clearRestrictedData();
+          clearRestrictedData('access');
           setCaseError({
             kind: 'access',
             message:
@@ -1496,21 +1542,21 @@ export function CaseDecisionReview({
           return;
         }
         if (err.code === 'case_expired') {
-          clearRestrictedData();
+          clearRestrictedData('expired');
           setCaseError({
             kind: 'expired',
             message: 'This revision case has expired and can no longer be reviewed.',
           });
           return;
         }
-        clearRestrictedData();
+        clearRestrictedData('unavailable');
         setCaseError({
           kind: 'unavailable',
           message: err.message,
         });
         return;
       }
-      clearRestrictedData();
+      clearRestrictedData('unavailable');
       setCaseError({
         kind: 'unavailable',
         message: 'Could not load this revision case.',
@@ -1525,6 +1571,7 @@ export function CaseDecisionReview({
     async (
       externalSignal?: AbortSignal,
       forGeneration?: number,
+      acknowledgement = '',
     ): Promise<'ok' | 'fatal' | 'error' | 'aborted'> => {
       const casesApi = api.cases;
       if (!casesApi) return 'error';
@@ -1566,10 +1613,9 @@ export function CaseDecisionReview({
           return 'fatal';
         }
         setReviews(null);
+        const reason = err instanceof ApiError ? ` (${err.message})` : '';
         setReviewsError(
-          err instanceof ApiError
-            ? `Saved verdicts could not be loaded (${err.message}). Do not assume this case is unreviewed.`
-            : 'Saved verdicts could not be loaded. Do not assume this case is unreviewed.',
+          `${acknowledgement}Saved verdicts could not be loaded${reason}. Do not assume this case is unreviewed.`,
         );
         return 'error';
       } finally {
@@ -1598,7 +1644,7 @@ export function CaseDecisionReview({
         return;
       }
       if (historyOutcome !== 'ok') {
-        clearRestrictedData();
+        clearRestrictedData('unavailable');
         setCaseError({
           kind: 'unavailable',
           message:
@@ -1616,7 +1662,7 @@ export function CaseDecisionReview({
         handleFatalCaseError(err);
         return;
       }
-      clearRestrictedData();
+      clearRestrictedData('unavailable');
       setCaseError({
         kind: 'unavailable',
         message:
@@ -1862,32 +1908,16 @@ export function CaseDecisionReview({
     return () => window.removeEventListener('keydown', onKey);
   }, [cancelLoadMore, loadingMore, overlayOpen]);
 
-  const restartCase = useCallback((wasExpiredCursor: boolean) => {
-    loadingMoreRef.current?.abort();
-    loadingMoreRef.current = null;
-    setLoadingMore(false);
-    reviewsAbortRef.current?.abort();
-    reviewsSeqRef.current += 1;
-    revalidateAbortRef.current?.abort();
-    for (const c of noteAbortRef.current.values()) c.abort();
-    noteAbortRef.current.clear();
-    noteSeqRef.current.clear();
-    fetchedNotesRef.current.clear();
-    setNoteReads({});
-    setReviews(null);
-    setLastKnownReviews([]);
-    setReviewsError(null);
-    reviewsGenRef.current = -1;
-    setReviewsGen(-1);
-    // Preserve unconfirmed retry payloads across automatic cursor_expired restarts;
-    // clear them on explicit user-initiated refresh.
-    if (!wasExpiredCursor) {
-      setUnconfirmedSubmissions({});
-    }
-    setOpenEditorHandle(null);
-    setRestarted(wasExpiredCursor);
-    setGeneration((g) => g + 1);
-  }, []);
+  const restartCase = useCallback(
+    (wasExpiredCursor: boolean) => {
+      if (submittingRef.current !== null) return;
+      clearRestrictedData('unavailable');
+      setReviewsError(null);
+      setRestarted(wasExpiredCursor);
+      setGeneration((g) => g + 1);
+    },
+    [clearRestrictedData],
+  );
 
   const clearUnconfirmed = useCallback((handle: string) => {
     setUnconfirmedSubmissions((prev) => {
@@ -1940,15 +1970,16 @@ export function CaseDecisionReview({
         }
         setSubmissionNotice(null);
         setSkipped(handle, false);
+        const acknowledgement = `The service saved your ${VERDICT_LABEL[saved.verdict]} judgment for ${candidateAccessibleName(rev)}. `;
         if (isRetry) {
           // An exact retry may return an older already-committed record that has since
           // been amended elsewhere. Reconcile authoritative history before claiming
           // which verdict is current.
           reviewsGenRef.current = -1;
           setReviewsGen(-1);
-          const outcome = await fetchReviews(undefined, activeGen);
+          const outcome = await fetchReviews(undefined, activeGen, acknowledgement);
           if (!isCaseMounted() || activeGen !== generationRef.current) return saved;
-          if (outcome === 'ok') {
+          if (outcome === 'ok' || outcome === 'error') {
             setOpenEditorHandle((cur) => {
               if (cur === handle) {
                 pendingVerdictFocus.current = handle;
@@ -1956,6 +1987,8 @@ export function CaseDecisionReview({
               }
               return cur;
             });
+          }
+          if (outcome === 'ok') {
             setAnnouncement(
               `Acknowledged judgment for ${candidateAccessibleName(rev)}; latest verdict reconciled.`,
             );
@@ -1981,7 +2014,7 @@ export function CaseDecisionReview({
         setAnnouncement(
           `Saved ${VERDICT_LABEL[saved.verdict]} judgment for ${candidateAccessibleName(rev)}.`,
         );
-        void fetchReviews(undefined, activeGen);
+        void fetchReviews(undefined, activeGen, acknowledgement);
         return saved;
       } catch (err) {
         if (mountedRef.current && activeGen === generationRef.current) {
@@ -2085,6 +2118,9 @@ export function CaseDecisionReview({
         className="flex flex-col gap-2 rounded-md border border-danger bg-danger-soft p-3 text-sm text-danger"
       >
         <p>{caseError.message}</p>
+        {hasUnconfirmed ? (
+          <p>A judgment is still unconfirmed. Choose Try again to recover the same request ID.</p>
+        ) : null}
         {caseError.kind !== 'expired' ? (
           <div>
             <Button variant="secondary" onClick={() => restartCase(false)}>
@@ -2220,6 +2256,18 @@ export function CaseDecisionReview({
           Refresh case
         </Button>
       </div>
+
+      {submittingHandle !== null ? (
+        <p role="status" className="text-sm text-fg-muted">
+          Please wait for the judgment to finish saving before leaving this case.
+        </p>
+      ) : null}
+      {historyStatus === 'ready' &&
+      Object.keys(unconfirmedSubmissions).length > unconfirmedCount ? (
+        <p role="alert" className="text-sm text-warning">
+          An unconfirmed judgment is outside the loaded candidates. Load its page to retry.
+        </p>
+      ) : null}
 
       {showReplacementWarnings && directReplacements.length > 0 ? (
         <div
@@ -2517,7 +2565,7 @@ export function CaseDecisionReview({
                     (err: unknown) => {
                       if (err instanceof ApiError) {
                         if (err.code === 'case_expired') {
-                          clearRestrictedData();
+                          clearRestrictedData('expired');
                           setCaseError({
                             kind: 'expired',
                             message:
@@ -2534,6 +2582,8 @@ export function CaseDecisionReview({
                             'Conflict (409): this candidate changed since capture, or your latest judgment changed elsewhere. Reloaded saved judgments.',
                           );
                           void Promise.all([fetchReviews(), refreshNote(rev.vault, rev.note)]);
+                        } else if (!isAmbiguousSubmissionError(err)) {
+                          setSubmissionNotice(`Judgment not saved: ${err.message}`);
                         }
                       }
                     },
@@ -2541,9 +2591,9 @@ export function CaseDecisionReview({
                 }}
                 onReconcileUnconfirmed={() => {
                   if (submittingHandle !== null) return;
-                  void fetchReviews().then((outcome) => {
-                    if (outcome === 'ok') clearUnconfirmed(handle);
-                  });
+                  // History has no request IDs. Only an exact retry can
+                  // establish whether this submission was committed.
+                  void fetchReviews();
                 }}
                 onOpenEditor={() => {
                   if (submittingHandle !== null) return;
@@ -2567,7 +2617,7 @@ export function CaseDecisionReview({
                   void revalidateAfterSubmissionNotFound();
                 }}
                 onExpired={() => {
-                  clearRestrictedData();
+                  clearRestrictedData('expired');
                   setCaseError({
                     kind: 'expired',
                     message: 'This revision case has expired and can no longer be reviewed.',

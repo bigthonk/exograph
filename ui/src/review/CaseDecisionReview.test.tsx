@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -15,6 +15,8 @@ import type {
 } from '../api/cases';
 import { ApiError } from '../api/client';
 import type { ReadResult, Session } from '../api/generated';
+import { SessionContext } from '../app/session-context';
+import { KeyboardContext } from '../keyboard/context';
 import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { CHECKSUM, noteLoc, obsLine } from '../provenance/testing';
 import { CaseList } from './CaseList';
@@ -418,16 +420,46 @@ function setupCaseUi({
   };
 
   const api = { ...base, cases: casesClient };
-  const rendered = render(
-    signedIn(
-      <Routes>
-        <Route path="/review" element={<ReviewPage />} />
-        <Route path="/inspect" element={<h1>Inspector</h1>} />
-      </Routes>,
-      { api, path: url, session },
-    ),
+  const router = createMemoryRouter(
+    [
+      { path: '/review', element: <ReviewPage /> },
+      { path: '/inspect', element: <h1>Inspector</h1> },
+    ],
+    { initialEntries: ['/inspect', url] },
   );
-  return { ...rendered, api, base, submitCalls, user: userEvent.setup() };
+  const rendered = render(
+    <SessionContext.Provider
+      value={{
+        api,
+        state: { status: 'ready', session },
+        signIn: vi.fn(),
+        signOut: vi.fn(),
+        retry: vi.fn(),
+      }}
+    >
+      <KeyboardContext.Provider
+        value={{
+          characterKeys: true,
+          setCharacterKeys: vi.fn(),
+          overlayOpen: false,
+          openKeyboardMap: vi.fn(),
+        }}
+      >
+        <RouterProvider router={router} />
+      </KeyboardContext.Provider>
+    </SessionContext.Provider>,
+  );
+  return { ...rendered, router, api, base, submitCalls, user: userEvent.setup() };
+}
+
+async function submitSeating(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByText(/Set out 80 chairs/);
+  const card = within(document.querySelector(`[data-case-candidate="${SEATS_H}"]`) as HTMLElement);
+  await user.click(card.getByRole('button', { name: /Record judgment/ }));
+  await user.click(card.getByRole('radio', { name: 'Revise' }));
+  await user.click(card.getByRole('radio', { name: /Correction line/ }));
+  await user.click(card.getByRole('button', { name: 'Review and confirm' }));
+  await user.click(card.getByRole('button', { name: 'Confirm and save judgment' }));
 }
 
 afterEach(() => {
@@ -770,6 +802,145 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     ).toBeNull();
     secondRun.unmount();
   });
+
+  it.each([200, 503])(
+    'keeps a pending judgment through navigation until POST %i settles',
+    async (status) => {
+      const history: CaseReview[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { user, router, submitCalls } = setupCaseUi({
+        cases: {
+          readReviews: () => Promise.resolve({ event: EVENT, reviews: [...history] }),
+          submitReview: async () => {
+            await gate;
+            if (status === 503 && submitCalls.length === 1)
+              throw new ApiError(503, 'case_unavailable', 'busy');
+            const saved: CaseReview = {
+              id: 'a'.repeat(64),
+              event: EVENT,
+              candidate: SEATS_H,
+              verdict: 'revise',
+              evidence: corrRev,
+              reviewer: 'person:bea',
+              identity_trust: 'credential',
+              provenance: 'human',
+              recorded_at: '2026-06-04T09:05:00Z',
+            };
+            history.push(saved);
+            return saved;
+          },
+        },
+      });
+      await submitSeating(user);
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      expect(screen.getByText('Saving judgment…')).toBeVisible();
+      await user.click(screen.getByRole('link', { name: 'Original (before correction)' }));
+      await act(() => router.navigate(-1));
+      await act(() => router.navigate('/review?event=' + 'b'.repeat(64)));
+      expect(screen.getByText('Saving judgment…')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Refresh case' })).toBeDisabled();
+      const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+      expect(unload()).toBe(false);
+      await act(async () => {
+        release();
+        await gate;
+      });
+      if (status === 503) {
+        expect(await screen.findByText('Verdict: Unconfirmed')).toBeVisible();
+        const leave = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        await user.click(screen.getByRole('button', { name: 'Close' }));
+        expect(leave).toHaveBeenCalled();
+        await user.click(screen.getByRole('button', { name: 'Retry submission' }));
+        expect(submitCalls[1]).toEqual(submitCalls[0]);
+      }
+      expect(await screen.findByText('Verdict: Revise')).toBeVisible();
+      expect(history).toHaveLength(1);
+      expect(unload()).toBe(true);
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      expect(screen.queryByText('Verdict: Revise')).toBeNull();
+    },
+  );
+
+  it('retains the frozen retry through cursor expiry, failed page one, Try again and history reads', async () => {
+    let reads = 0;
+    const { user, submitCalls } = setupCaseUi({
+      url: `/review?event=${EVENT}`,
+      cases: {
+        readCase: (_, query) => {
+          if (query?.cursor) return Promise.reject(new ApiError(410, 'cursor_expired', 'expired'));
+          if (++reads === 2)
+            return Promise.reject(new ApiError(503, 'case_unavailable', 'page one busy'));
+          return Promise.resolve(
+            makeDetailPage({
+              items: [itemSeats],
+              more: true,
+              cursor: 'next',
+              status: 'partial',
+            }),
+          );
+        },
+        submitReview: () => Promise.reject(new ApiError(503, 'case_unavailable', 'busy')),
+      },
+    });
+    await submitSeating(user);
+    await user.click(screen.getByRole('button', { name: /^Close judgment form:/ }));
+    await user.click(screen.getByRole('button', { name: 'Load more candidates' }));
+    expect(await screen.findByText('page one busy')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Verdict: Unconfirmed')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Refresh case' }));
+    await user.click(await screen.findByRole('button', { name: 'Check saved verdicts' }));
+    expect(screen.getByText('Verdict: Unconfirmed')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Retry submission' }));
+    expect(submitCalls).toHaveLength(2);
+    expect(submitCalls[1]).toEqual(submitCalls[0]);
+  });
+
+  it.each([200, 400])(
+    'reports a card retry response of %i even without fresh history',
+    async (status) => {
+      let submitted = false;
+      const { user } = setupCaseUi({
+        cases: {
+          readReviews: () =>
+            submitted
+              ? Promise.reject(new ApiError(503, 'case_unavailable', 'history busy'))
+              : Promise.resolve({ event: EVENT, reviews: [] }),
+          submitReview: () => {
+            if (!submitted) {
+              submitted = true;
+              return Promise.reject(new ApiError(503, 'case_unavailable', 'busy'));
+            }
+            if (status === 400)
+              return Promise.reject(new ApiError(400, 'invalid_argument', 'invalid evidence'));
+            return Promise.resolve({
+              id: 'a'.repeat(64),
+              event: EVENT,
+              candidate: SEATS_H,
+              verdict: 'revise',
+              evidence: corrRev,
+              reviewer: 'person:bea',
+              identity_trust: 'credential',
+              provenance: 'human',
+              recorded_at: '2026-06-04T09:05:00Z',
+            });
+          },
+        },
+      });
+      await submitSeating(user);
+      await user.click(screen.getByRole('button', { name: /^Close judgment form:/ }));
+      await user.click(screen.getByRole('button', { name: 'Retry submission' }));
+      if (status === 200) {
+        expect(screen.getByText(/The service saved your Revise judgment/)).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Retry loading verdicts' })).toBeVisible();
+      } else {
+        expect(screen.getByText(/Judgment not saved: invalid evidence/)).toBeVisible();
+      }
+    },
+  );
 
   it('prevents older history responses from overwriting newer saved verdicts and blocks switching editors during pending submission', async () => {
     const historyResolvers: Array<(h: CaseReviewHistory) => void> = [];

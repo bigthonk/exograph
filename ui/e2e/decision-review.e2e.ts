@@ -5,7 +5,8 @@
 // stale candidate, revoked access, fresh client recovery, keyboard navigation,
 // narrow screen layout and WCAG 2.2 AA accessibility.
 
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { closeSync, openSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Locator } from '@playwright/test';
@@ -650,6 +651,110 @@ test.describe('Decision review from Correction Impact', () => {
         await freshCtx.close();
         await Promise.all(restarted.map((s) => s.stop()));
       }
+    },
+  );
+
+  hall(
+    'preserves a confirmed judgment through write contention and a failed cursor restart',
+    async ({ page, desk }) => {
+      // The child locks the inherited open file description. Closing our copy releases it.
+      const holdWriter = () => {
+        const fd = openSync(join(desk.root, '.lock'), 'a');
+        try {
+          execFileSync('python3', ['-c', 'import fcntl; fcntl.flock(3, fcntl.LOCK_EX)'], {
+            stdio: ['ignore', 'ignore', 'pipe', fd],
+            timeout: 5000,
+          });
+          return fd;
+        } catch (err) {
+          closeSync(fd);
+          throw err;
+        }
+      };
+      const readers = ['person:alice', 'person:bob'];
+      const statuses: number[] = [];
+      await page.route('**/api/cases?*', async (route) => {
+        const url = new URL(route.request().url());
+        if (!url.searchParams.has('event')) return route.continue();
+        url.searchParams.set('limit', '1');
+        // Shorten retention again on the automatic restart so the read needs the lock.
+        const failedRestart = statuses.at(-1) === 410;
+        const lock = failedRestart ? holdWriter() : null;
+        try {
+          if (failedRestart) writePolicy(desk.root, readers, readers, 3600);
+          const response = await route.fetch({ url: url.href });
+          statuses.push(response.status());
+          await route.fulfill({ response });
+        } finally {
+          if (lock !== null) closeSync(lock);
+        }
+      });
+      await open(page, desk.alice, '/review');
+      await page.locator(`a[href*="event=${desk.eventId}"]`).click();
+      const panel = page.getByRole('region', { name: 'What needs review?' });
+      const card = panel.locator('[data-case-candidate]');
+      await card.getByRole('button', { name: /^Record judgment:/ }).click();
+      await card.getByRole('radio', { name: 'Revise' }).check();
+      await card.getByRole('radio', { name: /Correction line/ }).check();
+      await card.getByRole('button', { name: 'Review and confirm' }).click();
+      const posts: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route('**/api/cases/review', async (route) => {
+        posts.push(route.request().postData() ?? '');
+        const response = await route.fetch();
+        if (response.status() === 200) await gate;
+        await route.fulfill({ response });
+      });
+      const writer = holdWriter();
+      try {
+        const first = page.waitForResponse('**/api/cases/review');
+        await card.getByRole('button', { name: 'Confirm and save judgment' }).click();
+        await panel.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(panel).toBeVisible();
+        expect((await first).status()).toBe(503);
+        await expect(card).toContainText('Verdict: Unconfirmed');
+      } finally {
+        closeSync(writer);
+      }
+      const history = async () => {
+        const response = await desk.bob.get('cases/reviews', { event: desk.eventId });
+        expect(response.status).toBe(200);
+        return (response.body as { reviews: unknown[] }).reviews;
+      };
+      expect(await history()).toHaveLength(0);
+      await card.getByRole('button', { name: /^Close judgment form:/ }).click();
+      writePolicy(desk.root, readers, readers, 7200);
+      await panel.getByRole('button', { name: 'Load more candidates' }).click();
+      await panel.getByRole('button', { name: 'Try again' }).click();
+      await expect(card).toContainText('Verdict: Unconfirmed');
+      expect(statuses).toEqual([200, 410, 503, 200]);
+      try {
+        await card.getByRole('button', { name: 'Retry submission' }).click();
+        await expect.poll(history).toHaveLength(1);
+        expect(posts).toHaveLength(2);
+        expect(posts[1]).toBe(posts[0]);
+        await panel.getByRole('button', { name: 'Close', exact: true }).click();
+        await page.evaluate(() => {
+          window.history.back();
+        });
+        await expect(panel).toBeVisible();
+        if (identityTrust() === 'credential') {
+          await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+          await expect(panel).toBeVisible();
+        }
+        await page.evaluate(() => {
+          location.hash = 'token=unused';
+        });
+        await expect.poll(() => new URL(page.url()).hash).toBe('');
+        await expect(panel).toBeVisible();
+      } finally {
+        release();
+      }
+      await expect(card).toContainText('Verdict: Revise');
+      expect(await history()).toHaveLength(1);
     },
   );
 

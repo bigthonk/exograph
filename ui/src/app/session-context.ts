@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type RefObject } from 'react';
 
 import type { ApiClient } from '../api/client';
 import type { Session } from '../api/generated';
@@ -16,6 +16,8 @@ export interface SessionValue {
   api: ApiClient;
   /** Keeps `token` for this tab and asks the server who it names. */
   signIn: (token: string) => void;
+  /** A pending write may guard voluntary changes. Access revocation always wins. */
+  sessionChangeGuardRef?: RefObject<(() => boolean) | null>;
   /** Forgets the tab's token. */
   signOut: () => void;
   /** Asks the server again, after it could not be reached or answered with an error. */

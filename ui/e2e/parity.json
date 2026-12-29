@@ -215,6 +215,11 @@
     },
     {
       "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › preserves a confirmed judgment through write contention and a failed cursor restart",
+      "areas": ["review", "access"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
       "title": "Decision review from Correction Impact › records, retries, amends, isolates independent reviews, handles stale candidates and revoked access, and recovers on a fresh client",
       "areas": ["review", "attribution", "access", "accessibility"]
     },

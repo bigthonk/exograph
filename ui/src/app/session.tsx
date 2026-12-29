@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { ApiError, createClient, type ApiClient } from '../api/client';
 import { captureTokenFromLocation, clearToken, readToken, storeToken } from '../api/token';
@@ -20,6 +20,7 @@ export function SessionProvider({
       ? { status: 'loading' }
       : { status: 'signed-out', reason: 'none' },
   );
+  const sessionChangeGuardRef = useRef<(() => boolean) | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   const api = useMemo(
@@ -90,7 +91,12 @@ export function SessionProvider({
   // fragment, so the page does not load again: take the token from it here.
   useEffect(() => {
     const onHash = () => {
-      const token = captureTokenFromLocation();
+      const token = captureTokenFromLocation(
+        window.location,
+        window.history,
+        window.sessionStorage,
+        sessionChangeGuardRef.current,
+      );
       if (token) signIn(token);
     };
     window.addEventListener('hashchange', onHash);
@@ -109,7 +115,7 @@ export function SessionProvider({
   }, []);
 
   const value = useMemo<SessionValue>(
-    () => ({ state, api, signIn, signOut, retry }),
+    () => ({ state, api, signIn, signOut, retry, sessionChangeGuardRef }),
     [state, api, signIn, signOut, retry],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
