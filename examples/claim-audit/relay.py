@@ -26,14 +26,18 @@ def seed(binary, root, env):
     sync(binary, root, env)
 
 
-def command(binary, root, actor, tip, compare=None, as_of=None):
+def command(binary, root, actor, tip, compare=None, as_of=None, incident=None):
     def report(name):
         note = "sources/choices.md" if name == "shutdown" else "sources/reports.md"
         return ["org", note, name]
 
     other = ["--compare", *report(compare)] if compare is not None else []
     if as_of is not None:
-        other.extend(["--as-of", as_of, "--history", "org", "sources/history.md"])
+        # The incident log repeats the history and dates four decisions.
+        log = "sources/history.md" if incident is None else "sources/incident.md"
+        other.extend(["--as-of", as_of, "--history", "org", log])
+    if incident is not None:
+        other.extend(["--incident", *incident])
     return [sys.executable, "-B", HERE / "audit.py", "--binary", binary, "--root", root,
             "--as", actor, "--tip", *report(tip), *other,
             "--claims", "org", "sources/reports.md", "--claims", "person/alex", "sources/bridge.md",
@@ -48,11 +52,15 @@ if __name__ == "__main__":
     parser.add_argument("--tip", default="bulletin")
     parser.add_argument("--compare")
     parser.add_argument("--as-of", metavar="YYYY-MM-DD")
+    parser.add_argument("--incident", nargs=2, metavar=("FROM", "THROUGH"))
     args = parser.parse_args()
     if args.as_of is not None and args.compare is None:
         parser.error("--as-of requires --compare")
+    if args.incident is not None and args.as_of is None:
+        parser.error("--incident requires --as-of")
     with tempfile.TemporaryDirectory() as directory:
         env = {"HOME": directory, "PATH": os.environ["PATH"]}
         seed(args.binary, Path(directory), env)
-        cmd = command(args.binary, directory, args.actor, args.tip, args.compare, args.as_of)
+        cmd = command(args.binary, directory, args.actor, args.tip, args.compare, args.as_of,
+                      args.incident)
         sys.exit(subprocess.call(cmd, env=env))
