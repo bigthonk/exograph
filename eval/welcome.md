@@ -27,3 +27,23 @@ notes never ask for a first one.
 A root made with `exograph init --repo .` is a new root too (#809). Before that issue its
 Atlas had no prompt, no way to Setup and no sample, so the tests of "a memory with a repository
 and nothing else" and the journeys "made with a repository" fail there.
+
+**welcome-3.** Can a first-time or returning user follow a changed decision in a clearly
+labeled disposable local project — choosing an action, following the correction to dependent
+work, inspecting why the old inferred answer no longer holds (including distinguishing a
+missing record from a negative result), reading an accessible text alternative, and reopening
+the walkthrough in a populated root — without modifying real vaults or leaking sample items
+into recent items? (#973)
+
+Run from the repository root:
+
+```sh
+(cd ui && npx vitest run src/welcome/Sample.test.tsx src/welcome/Welcome.test.tsx)
+EXOGRAPH_BIN="$PWD/target/portable/debug/exograph" \
+  node --experimental-strip-types ui/src/welcome/check-walkthrough.mjs
+```
+
+Running `check-walkthrough.mjs` with `EXOGRAPH_BIN` pointed at a binary built from
+`da96ac42a` fails because `/atlas?walkthrough=1` does not open the walkthrough and the
+three-step controls, evidence comparison and accessible text alternative do not exist
+there; both commands pass after #973. No model runs.
