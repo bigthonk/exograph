@@ -412,15 +412,23 @@ test.describe('Decision review from Correction Impact', () => {
       await expect(seatsCard).toContainText('person:bob');
       await expect(seatsCard).toContainText('Judgment history (2)');
 
-      // 4. Retry on transient failure (503) preserves request_id, then amend without overwriting history.
+      // 4. Lost-acknowledgment idempotent retry: forward the first POST to the real Rust service
+      //    so it commits, withhold its 200 response with a synthetic 503, then retry with the
+      //    identical request_id and verify the service returns the original review ID with no duplicate.
       const lunchCard = panel.locator(`[data-case-candidate="${desk.lunchHandle}"]`);
       const seenRequestIds: string[] = [];
-      let failOnce = true;
+      let committedReviewId: string | undefined;
+      let retryReviewId: string | undefined;
+      let dropFirstAck = true;
       await page.route('**/api/cases/review', async (route) => {
         const post = route.request().postDataJSON() as { request_id?: string };
         if (post.request_id) seenRequestIds.push(post.request_id);
-        if (failOnce) {
-          failOnce = false;
+        const upstream = await route.fetch();
+        const bodyText = await upstream.text();
+        if (dropFirstAck) {
+          dropFirstAck = false;
+          expect(upstream.status()).toBe(200);
+          committedReviewId = (JSON.parse(bodyText) as { id: string }).id;
           await route.fulfill({
             status: 503,
             contentType: 'application/json',
@@ -431,7 +439,9 @@ test.describe('Decision review from Correction Impact', () => {
           });
           return;
         }
-        await route.continue();
+        expect(upstream.status()).toBe(200);
+        retryReviewId = (JSON.parse(bodyText) as { id: string }).id;
+        await route.fulfill({ response: upstream, body: bodyText });
       });
       try {
         await lunchCard.getByRole('button', { name: /^Record judgment:/ }).click();
@@ -448,6 +458,19 @@ test.describe('Decision review from Correction Impact', () => {
         await expect(lunchCard).toContainText('Verdict: Retain');
         expect(seenRequestIds).toHaveLength(2);
         expect(seenRequestIds[1]).toBe(seenRequestIds[0]);
+        expect(committedReviewId).toBeDefined();
+        expect(retryReviewId).toBe(committedReviewId);
+
+        // Confirm on server that retrying an already-committed request created exactly one record.
+        const afterRetry = await desk.alice.get('cases/reviews', { event: desk.eventId });
+        expect(afterRetry.status).toBe(200);
+        const aliceLunchReviews = (
+          afterRetry.body as {
+            reviews: Array<{ id: string; candidate: string; reviewer: string }>;
+          }
+        ).reviews.filter((r) => r.candidate === desk.lunchHandle && r.reviewer === 'person:alice');
+        expect(aliceLunchReviews).toHaveLength(1);
+        expect(aliceLunchReviews[0]?.id).toBe(committedReviewId);
       } finally {
         await page.unroute('**/api/cases/review');
       }

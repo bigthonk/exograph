@@ -16,7 +16,7 @@
 //   the exact confirmed payload for idempotent request_id retries.
 
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import {
   isCaseChecksum,
@@ -32,12 +32,12 @@ import {
   type CaseVerdict,
 } from '../api/cases';
 import { ApiError } from '../api/client';
-import type { ReadResult } from '../api/generated';
+import type { NoteLoc, ReadResult } from '../api/generated';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { useKeyboard } from '../keyboard/context';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
-import { inspectHref } from '../provenance';
+import { inspectHref, inspectLineHref } from '../provenance';
 import {
   candidateDependentKey,
   caseGapMessages,
@@ -85,6 +85,44 @@ const INSPECTION_BADGE: Record<DependentStatus, { label: string; tone: string }>
 
 const PAGE_LIMIT = 50;
 
+const EMPTY_SUMMARY: CandidateReviewSummary = {
+  myReviews: [],
+  myCurrent: null,
+  revealed: false,
+  otherCurrent: [],
+  history: [],
+  hasConflict: false,
+  distinctVerdicts: [],
+  supersededIds: new Set<string>(),
+  verifiableReviews: [],
+};
+
+function replacementSearch(
+  current: URLSearchParams,
+  target: { vault: string; note: string; line: string; correction: string },
+): string {
+  const next = new URLSearchParams();
+  const kind = current.get('kind');
+  if (kind) next.set('kind', kind);
+  next.set('vault', target.vault);
+  next.set('note', target.note);
+  next.set('line', target.line);
+  next.set('correction', target.correction);
+  return `?${next.toString()}`;
+}
+
+function uniqueReplacementLocs(locs: readonly NoteLoc[]): NoteLoc[] {
+  const seen = new Set<string>();
+  const out: NoteLoc[] = [];
+  for (const loc of locs) {
+    const key = JSON.stringify([loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(loc);
+  }
+  return out;
+}
+
 type HistoryStatus = 'loading' | 'ready' | 'error';
 
 function revisionInspectHref(rev: {
@@ -119,8 +157,7 @@ function JudgmentEditor({
   summary,
   freshness,
   disabledReason,
-  onSubmittingChange,
-  onSaved,
+  onSubmitReview,
   onConflict,
   onSubmissionNotFound,
   onExpired,
@@ -131,8 +168,7 @@ function JudgmentEditor({
   summary: CandidateReviewSummary;
   freshness: RevisionFreshness;
   disabledReason: string | null;
-  onSubmittingChange: (submitting: boolean) => void;
-  onSaved: (review: CaseReview) => void;
+  onSubmitReview: (payload: CaseReviewRequest) => Promise<CaseReview>;
   onConflict: (note: string) => Promise<void>;
   onSubmissionNotFound: () => void;
   onExpired: () => void;
@@ -169,12 +205,25 @@ function JudgmentEditor({
   const lookupSeqRef = useRef(0);
   const lookupAbortRef = useRef<AbortController | null>(null);
   const latestNotePathRef = useRef(notePath);
+  const latestEvidenceModeRef = useRef(evidenceMode);
   const mountedRef = useRef(true);
   const isMounted = () => mountedRef.current;
 
   useEffect(() => {
     latestNotePathRef.current = notePath;
   }, [notePath]);
+
+  useEffect(() => {
+    latestEvidenceModeRef.current = evidenceMode;
+  }, [evidenceMode]);
+
+  const cancelNoteLookup = useCallback(() => {
+    lookupAbortRef.current?.abort();
+    lookupAbortRef.current = null;
+    lookupSeqRef.current += 1;
+    setLookupBusy(false);
+    setLookupError(null);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -319,6 +368,7 @@ function JudgmentEditor({
         controller.signal.aborted ||
         !mountedRef.current ||
         seq !== lookupSeqRef.current ||
+        latestEvidenceModeRef.current !== 'note' ||
         latestNotePathRef.current.trim() !== clean
       ) {
         return;
@@ -334,6 +384,7 @@ function JudgmentEditor({
         controller.signal.aborted ||
         !mountedRef.current ||
         seq !== lookupSeqRef.current ||
+        latestEvidenceModeRef.current !== 'note' ||
         latestNotePathRef.current.trim() !== clean
       ) {
         return;
@@ -356,6 +407,7 @@ function JudgmentEditor({
 
   const enterConfirm = () => {
     if (validationReason || !verdict || !evidenceRef) return;
+    if (evidenceMode !== 'note') cancelNoteLookup();
     setFailure(null);
     const matchesExisting =
       confirmedPayload !== null &&
@@ -389,18 +441,14 @@ function JudgmentEditor({
     }
     const payload = confirmedPayload;
     setSubmitting(true);
-    onSubmittingChange(true);
     setFailure(null);
 
     try {
-      const saved = await api.cases.submitReview(payload);
+      await onSubmitReview(payload);
       if (!isMounted()) return;
-      onSubmittingChange(false);
       setSubmitting(false);
-      onSaved(saved);
     } catch (err) {
       if (!isMounted()) return;
-      onSubmittingChange(false);
       setSubmitting(false);
       if (err instanceof ApiError) {
         if (err.code === 'case_expired') {
@@ -593,6 +641,7 @@ function JudgmentEditor({
                       className="mt-1 shrink-0"
                       checked={checked}
                       onChange={() => {
+                        cancelNoteLookup();
                         setEvidenceMode('option');
                         setSelectedHandle(option.handle);
                         invalidateRequest();
@@ -650,12 +699,9 @@ function JudgmentEditor({
                         type="text"
                         value={notePath}
                         onChange={(e) => {
-                          lookupAbortRef.current?.abort();
-                          lookupSeqRef.current += 1;
-                          setLookupBusy(false);
+                          cancelNoteLookup();
                           setNotePath(e.target.value);
                           setNoteChecksum('');
-                          setLookupError(null);
                           invalidateRequest();
                         }}
                         placeholder="sources/plan.md"
@@ -712,6 +758,7 @@ function JudgmentEditor({
                   className="mt-1 shrink-0"
                   checked={evidenceMode === 'manual_handle'}
                   onChange={() => {
+                    cancelNoteLookup();
                     setEvidenceMode('manual_handle');
                     invalidateRequest();
                   }}
@@ -850,6 +897,7 @@ function CandidateCard({
   totalLoaded,
   historyStatus,
   summary,
+  editorSummary,
   freshness,
   inspectionStatus,
   skipped,
@@ -861,8 +909,7 @@ function CandidateCard({
   onToggleSkipped,
   onOpenEditor,
   onCloseEditor,
-  onSubmittingChange,
-  onSaved,
+  onSubmitReview,
   onConflict,
   onSubmissionNotFound,
   onExpired,
@@ -876,6 +923,7 @@ function CandidateCard({
   totalLoaded: number;
   historyStatus: HistoryStatus;
   summary: CandidateReviewSummary | null;
+  editorSummary: CandidateReviewSummary;
   freshness: RevisionFreshness;
   inspectionStatus: DependentStatus;
   skipped: boolean;
@@ -887,8 +935,7 @@ function CandidateCard({
   onToggleSkipped: (nextSkipped: boolean) => void;
   onOpenEditor: () => void;
   onCloseEditor: () => void;
-  onSubmittingChange: (submitting: boolean) => void;
-  onSaved: (review: CaseReview) => void;
+  onSubmitReview: (payload: CaseReviewRequest) => Promise<CaseReview>;
   onConflict: (note: string) => Promise<void>;
   onSubmissionNotFound: () => void;
   onExpired: () => void;
@@ -907,7 +954,7 @@ function CandidateCard({
     : myCurrent
       ? 'Amend judgment'
       : 'Record judgment';
-  const actionBlocked = submissionBusy || historyStatus !== 'ready';
+  const actionBlocked = submissionBusy || (!editorOpen && historyStatus !== 'ready');
 
   return (
     <li
@@ -1034,9 +1081,7 @@ function CandidateCard({
             ))}
           </ul>
         ) : (
-          <p className="mt-1 text-sm text-fg-muted">
-            No captured path to the corrected line (unlinked decision).
-          </p>
+          <p className="mt-1 text-sm text-fg-muted">No captured path to the corrected line.</p>
         )}
         {projection.paths_truncated ? (
           <p role="status" className="mt-1 text-xs text-warning">
@@ -1158,15 +1203,14 @@ function CandidateCard({
         </Button>
       </div>
 
-      {editorOpen && summary ? (
+      {editorOpen ? (
         <JudgmentEditor
           detail={detail}
           projection={projection}
-          summary={summary}
+          summary={editorSummary}
           freshness={freshness}
           disabledReason={submitDisabledReason}
-          onSubmittingChange={onSubmittingChange}
-          onSaved={onSaved}
+          onSubmitReview={onSubmitReview}
           onConflict={onConflict}
           onSubmissionNotFound={onSubmissionNotFound}
           onExpired={onExpired}
@@ -1181,19 +1225,23 @@ export function CaseDecisionReview({
   event,
   listIncomplete,
   listGap,
+  showReplacementWarnings = true,
   onAccessLost,
 }: {
   event: string;
   listIncomplete?: readonly CaseListIncompleteReason[];
   listGap?: string;
+  showReplacementWarnings?: boolean;
   onAccessLost?: () => void;
 }) {
   const api = useApi();
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
+  const [params] = useSearchParams();
 
   const [pages, setPages] = useState<CaseDetailPage[]>([]);
   const [settledGen, setSettledGen] = useState(-1);
+  const [reviewsGen, setReviewsGen] = useState(-1);
   const [caseError, setCaseError] = useState<{
     kind: 'access' | 'expired' | 'unavailable';
     message: string;
@@ -1201,10 +1249,11 @@ export function CaseDecisionReview({
   const [revalidatingAccess, setRevalidatingAccess] = useState(false);
   const [submissionNotice, setSubmissionNotice] = useState<string | null>(null);
   const [restarted, setRestarted] = useState(false);
-  const [loadingMore, setLoadingMore] = useState<AbortController | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState<string | null>(null);
 
   const [reviews, setReviews] = useState<CaseReview[] | null>(null);
+  const [lastKnownReviews, setLastKnownReviews] = useState<CaseReview[]>([]);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [noteReads, setNoteReads] = useState<Record<string, ReadResult | null>>({});
 
@@ -1213,16 +1262,34 @@ export function CaseDecisionReview({
   const [announcement, setAnnouncement] = useState('');
   const [generation, setGeneration] = useState(0);
 
+  const mountedRef = useRef(true);
   const generationRef = useRef(generation);
+  const loadingMoreRef = useRef<AbortController | null>(null);
   const reviewsSeqRef = useRef(0);
   const reviewsAbortRef = useRef<AbortController | null>(null);
   const revalidateAbortRef = useRef<AbortController | null>(null);
+  const noteSeqRef = useRef(new Map<string, number>());
+  const noteAbortRef = useRef(new Map<string, AbortController>());
   const loadMoreButtonRef = useRef<HTMLButtonElement>(null);
   const cardRefs = useRef(new Map<string, HTMLLIElement | null>());
   const actionButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const verdictStatusRefs = useRef(new Map<string, HTMLDivElement | null>());
   const pendingVerdictFocus = useRef<string | null>(null);
   const fetchedNotesRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const noteAborts = noteAbortRef.current;
+    return () => {
+      mountedRef.current = false;
+      loadingMoreRef.current?.abort();
+      loadingMoreRef.current = null;
+      reviewsAbortRef.current?.abort();
+      revalidateAbortRef.current?.abort();
+      for (const c of noteAborts.values()) c.abort();
+      noteAborts.clear();
+    };
+  }, []);
 
   useEffect(() => {
     generationRef.current = generation;
@@ -1277,18 +1344,25 @@ export function CaseDecisionReview({
   } = useCaseSession(session, caseScope);
 
   const clearRestrictedData = useCallback(() => {
-    loadingMore?.abort();
-    setLoadingMore(null);
+    loadingMoreRef.current?.abort();
+    loadingMoreRef.current = null;
+    setLoadingMore(false);
     reviewsAbortRef.current?.abort();
     reviewsSeqRef.current += 1;
+    revalidateAbortRef.current?.abort();
+    for (const c of noteAbortRef.current.values()) c.abort();
+    noteAbortRef.current.clear();
+    noteSeqRef.current.clear();
     setPages([]);
     setReviews(null);
+    setLastKnownReviews([]);
+    setReviewsGen(-1);
     setNoteReads({});
     fetchedNotesRef.current.clear();
     setOpenEditorHandle(null);
     setSubmittingHandle(null);
     setRevalidatingAccess(false);
-  }, [loadingMore]);
+  }, []);
 
   const handleFatalCaseError = useCallback(
     (err: unknown) => {
@@ -1330,7 +1404,10 @@ export function CaseDecisionReview({
   // Sequenced and cancellable history read so older responses can never
   // overwrite newer saved judgments.
   const fetchReviews = useCallback(
-    async (externalSignal?: AbortSignal): Promise<'ok' | 'fatal' | 'error' | 'aborted'> => {
+    async (
+      externalSignal?: AbortSignal,
+      forGeneration?: number,
+    ): Promise<'ok' | 'fatal' | 'error' | 'aborted'> => {
       const casesApi = api.cases;
       if (!casesApi) return 'error';
       reviewsAbortRef.current?.abort();
@@ -1339,15 +1416,32 @@ export function CaseDecisionReview({
       const onExternalAbort = () => controller.abort();
       externalSignal?.addEventListener('abort', onExternalAbort);
       const seq = ++reviewsSeqRef.current;
+      const activeGen = forGeneration ?? generationRef.current;
 
       try {
         const history = await casesApi.readReviews(event, { signal: controller.signal });
-        if (controller.signal.aborted || seq !== reviewsSeqRef.current) return 'aborted';
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          seq !== reviewsSeqRef.current ||
+          activeGen !== generationRef.current
+        ) {
+          return 'aborted';
+        }
         setReviews(history.reviews);
+        setLastKnownReviews(history.reviews);
         setReviewsError(null);
+        setReviewsGen(activeGen);
         return 'ok';
       } catch (err) {
-        if (controller.signal.aborted || seq !== reviewsSeqRef.current) return 'aborted';
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          seq !== reviewsSeqRef.current ||
+          activeGen !== generationRef.current
+        ) {
+          return 'aborted';
+        }
         if (err instanceof ApiError && (err.code === 'not_found' || err.code === 'case_expired')) {
           handleFatalCaseError(err);
           return 'fatal';
@@ -1434,7 +1528,7 @@ export function CaseDecisionReview({
         setRevalidatingAccess(false);
         setPages([page]);
         setSettledGen(generation);
-        await fetchReviews(controller.signal);
+        await fetchReviews(controller.signal, generation);
       } catch (err) {
         if (controller.signal.aborted) return;
         setSettledGen(generation);
@@ -1446,13 +1540,6 @@ export function CaseDecisionReview({
       controller.abort();
     };
   }, [api.cases, event, fetchReviews, generation, handleFatalCaseError]);
-
-  useEffect(() => {
-    return () => {
-      reviewsAbortRef.current?.abort();
-      revalidateAbortRef.current?.abort();
-    };
-  }, []);
 
   useEffect(() => {
     const target = pendingVerdictFocus.current;
@@ -1495,8 +1582,9 @@ export function CaseDecisionReview({
   }, [caseScope, orderedHandles, recordOrder]);
 
   // Track actual viewport exposure separately from assigned order using IntersectionObserver.
+  // Reconnect whenever the card list remounts after loading or access revalidation.
   useEffect(() => {
-    if (!caseScope || !orderedHandlesKey) return;
+    if (!caseScope || !orderedHandlesKey || caseLoading || revalidatingAccess) return;
     if (typeof globalThis.IntersectionObserver !== 'function') return;
     const observer = new globalThis.IntersectionObserver(
       (entries) => {
@@ -1517,27 +1605,52 @@ export function CaseDecisionReview({
     return () => {
       observer.disconnect();
     };
-  }, [caseScope, orderedHandlesKey, recordShown]);
+  }, [caseLoading, caseScope, orderedHandlesKey, recordShown, revalidatingAccess]);
 
-  // Read authorized note contents to display exact pre-change text when fresh
-  // and detect stale candidates when a note has changed since capture.
+  // Read authorized note contents with per-note sequencing/cancellation shared across
+  // initial loads, 409 conflict refreshes, and external memory edits so older reads
+  // never overwrite newer freshness checks.
   const refreshNote = useCallback(
-    async (vault: string, note: string, signal?: AbortSignal) => {
+    async (vault: string, note: string, externalSignal?: AbortSignal) => {
       if (!session.vaults.read.includes(vault)) return;
       const key = `${vault}\n${note}`;
+      noteAbortRef.current.get(key)?.abort();
+      const controller = new AbortController();
+      noteAbortRef.current.set(key, controller);
+      const onExternalAbort = () => controller.abort();
+      externalSignal?.addEventListener('abort', onExternalAbort);
+      const seq = (noteSeqRef.current.get(key) ?? 0) + 1;
+      noteSeqRef.current.set(key, seq);
       try {
         const result = await api.call(
           'read',
           { vault, note, verbosity: 'detailed', max_lines: 2000 },
-          signal ? { signal } : undefined,
+          { signal: controller.signal },
         );
-        if (signal?.aborted) return;
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          noteSeqRef.current.get(key) !== seq
+        ) {
+          return;
+        }
         fetchedNotesRef.current.add(key);
         setNoteReads((prev) => ({ ...prev, [key]: result }));
       } catch {
-        if (signal?.aborted) return;
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          noteSeqRef.current.get(key) !== seq
+        ) {
+          return;
+        }
         fetchedNotesRef.current.add(key);
         setNoteReads((prev) => ({ ...prev, [key]: null }));
+      } finally {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+        if (noteAbortRef.current.get(key) === controller) {
+          noteAbortRef.current.delete(key);
+        }
       }
     },
     [api, session.vaults.read],
@@ -1558,28 +1671,45 @@ export function CaseDecisionReview({
   useEffect(() => {
     if (!noteTargetsKey) return;
     const controller = new AbortController();
+    const noteSeq = noteSeqRef.current;
+    const noteAborts = noteAbortRef.current;
     for (const key of noteTargetsKey.split('\0')) {
       if (fetchedNotesRef.current.has(key)) continue;
       const [vault = '', note = ''] = key.split('\n');
       if (!vault || !note || !session.vaults.read.includes(vault)) continue;
+      noteAborts.get(key)?.abort();
+      const reqController = new AbortController();
+      noteAborts.set(key, reqController);
+      const onOuterAbort = () => reqController.abort();
+      controller.signal.addEventListener('abort', onOuterAbort);
+      const seq = (noteSeq.get(key) ?? 0) + 1;
+      noteSeq.set(key, seq);
       void api
         .call(
           'read',
           { vault, note, verbosity: 'detailed', max_lines: 2000 },
-          { signal: controller.signal },
+          { signal: reqController.signal },
         )
         .then(
           (result) => {
-            if (controller.signal.aborted) return;
+            if (reqController.signal.aborted || !mountedRef.current || noteSeq.get(key) !== seq) {
+              return;
+            }
             fetchedNotesRef.current.add(key);
             setNoteReads((prev) => ({ ...prev, [key]: result }));
           },
           () => {
-            if (controller.signal.aborted) return;
+            if (reqController.signal.aborted || !mountedRef.current || noteSeq.get(key) !== seq) {
+              return;
+            }
             fetchedNotesRef.current.add(key);
             setNoteReads((prev) => ({ ...prev, [key]: null }));
           },
-        );
+        )
+        .finally(() => {
+          controller.signal.removeEventListener('abort', onOuterAbort);
+          if (noteAborts.get(key) === reqController) noteAborts.delete(key);
+        });
     }
     return () => {
       controller.abort();
@@ -1596,13 +1726,12 @@ export function CaseDecisionReview({
     }
   });
 
-  useEffect(() => () => loadingMore?.abort(), [loadingMore]);
-
   const cancelLoadMore = useCallback(() => {
-    loadingMore?.abort();
-    setLoadingMore(null);
+    loadingMoreRef.current?.abort();
+    loadingMoreRef.current = null;
+    setLoadingMore(false);
     loadMoreButtonRef.current?.focus();
-  }, [loadingMore]);
+  }, []);
 
   useEffect(() => {
     if (!loadingMore || overlayOpen) return;
@@ -1615,24 +1744,81 @@ export function CaseDecisionReview({
     return () => window.removeEventListener('keydown', onKey);
   }, [cancelLoadMore, loadingMore, overlayOpen]);
 
-  const restartCase = useCallback(
-    (wasExpiredCursor: boolean) => {
-      loadingMore?.abort();
-      setLoadingMore(null);
-      setOpenEditorHandle(null);
-      setRestarted(wasExpiredCursor);
-      setGeneration((g) => g + 1);
+  const restartCase = useCallback((wasExpiredCursor: boolean) => {
+    loadingMoreRef.current?.abort();
+    loadingMoreRef.current = null;
+    setLoadingMore(false);
+    reviewsAbortRef.current?.abort();
+    reviewsSeqRef.current += 1;
+    revalidateAbortRef.current?.abort();
+    setReviews(null);
+    setLastKnownReviews([]);
+    setReviewsError(null);
+    setReviewsGen(-1);
+    setOpenEditorHandle(null);
+    setRestarted(wasExpiredCursor);
+    setGeneration((g) => g + 1);
+  }, []);
+
+  const submitCandidateReview = useCallback(
+    async (
+      handle: string,
+      rev: CaseLineRevision,
+      payload: CaseReviewRequest,
+    ): Promise<CaseReview> => {
+      const casesApi = api.cases;
+      if (!casesApi) {
+        throw new ApiError(503, 'case_unavailable', 'Revision cases are unavailable.');
+      }
+      const activeGen = generationRef.current;
+      // Cancel any older background history fetch so its transient failure cannot
+      // disturb state while this submission is in flight.
+      reviewsAbortRef.current?.abort();
+      reviewsSeqRef.current += 1;
+      setSubmittingHandle(handle);
+      try {
+        const saved = await casesApi.submitReview(payload);
+        if (!mountedRef.current || activeGen !== generationRef.current) return saved;
+        setSubmissionNotice(null);
+        // Only append optimistically when we hold an authoritative history; if history
+        // was unavailable, keep it null until fetchReviews loads the full log.
+        setReviews((prev) => {
+          if (prev === null) return null;
+          return prev.some((r) => r.id === saved.id) ? prev : [...prev, saved];
+        });
+        setLastKnownReviews((prev) =>
+          prev.some((r) => r.id === saved.id) ? prev : [...prev, saved],
+        );
+        setSkipped(handle, false);
+        setOpenEditorHandle((cur) => {
+          if (cur === handle) {
+            pendingVerdictFocus.current = handle;
+            return null;
+          }
+          return cur;
+        });
+        setAnnouncement(
+          `Saved ${VERDICT_LABEL[saved.verdict]} judgment for ${candidateAccessibleName(rev)}.`,
+        );
+        void fetchReviews(undefined, activeGen);
+        return saved;
+      } finally {
+        if (mountedRef.current) {
+          setSubmittingHandle((cur) => (cur === handle ? null : cur));
+        }
+      }
     },
-    [loadingMore],
+    [api.cases, fetchReviews, setSkipped],
   );
 
   const loadMore = async () => {
     const casesApi = api.cases;
     const last = pages.at(-1);
-    if (!casesApi || !last?.more || !last.cursor || loadingMore) return;
+    if (!casesApi || !last?.more || !last.cursor || loadingMoreRef.current) return;
     const activeGen = generationRef.current;
     const controller = new AbortController();
-    setLoadingMore(controller);
+    loadingMoreRef.current = controller;
+    setLoadingMore(true);
     setMoreFailed(null);
     try {
       const nextPage = await casesApi.readCase(
@@ -1640,11 +1826,15 @@ export function CaseDecisionReview({
         { cursor: last.cursor, limit: PAGE_LIMIT },
         { signal: controller.signal },
       );
-      if (controller.signal.aborted || generationRef.current !== activeGen) return;
+      if (controller.signal.aborted || !mountedRef.current || generationRef.current !== activeGen) {
+        return;
+      }
       setPages((prev) => [...prev, nextPage]);
       setRestarted(false);
     } catch (err) {
-      if (controller.signal.aborted || generationRef.current !== activeGen) return;
+      if (controller.signal.aborted || !mountedRef.current || generationRef.current !== activeGen) {
+        return;
+      }
       if (err instanceof ApiError) {
         if (err.code === 'cursor_expired') {
           restartCase(true);
@@ -1659,8 +1849,9 @@ export function CaseDecisionReview({
         setMoreFailed('Could not load the next page of candidates.');
       }
     } finally {
-      if (!controller.signal.aborted && generationRef.current === activeGen) {
-        setLoadingMore(null);
+      if (loadingMoreRef.current === controller) {
+        loadingMoreRef.current = null;
+        if (mountedRef.current) setLoadingMore(false);
       }
     }
   };
@@ -1695,7 +1886,7 @@ export function CaseDecisionReview({
 
   const historyStatus: HistoryStatus = reviewsError
     ? 'error'
-    : reviews === null
+    : reviews === null || reviewsGen !== generation
       ? 'loading'
       : 'ready';
 
@@ -1717,6 +1908,46 @@ export function CaseDecisionReview({
   );
   const corrFresh = checkRevisionFreshness(firstPage.correction.revision, corrRead ?? undefined);
 
+  // Replacement warnings when opened via a bare ?event=<id> URL (without route coordinates
+  // that CorrectionImpact already inspects).
+  const corrRev = firstPage.correction.revision;
+  const priorRev = firstPage.before.prior;
+  const sameCorrNote = (loc: NoteLoc) =>
+    loc.vault === corrRev.vault && loc.note === corrRev.note && !loc.cut;
+  const readableRepl = (loc: NoteLoc) =>
+    !loc.cut &&
+    session.vaults.read.includes(loc.vault) &&
+    !(sameCorrNote(loc) && corrRev.line_id && loc.line_id === corrRev.line_id);
+  const liveCorrLine =
+    showReplacementWarnings && corrRev.line_id
+      ? corrRead?.lines?.find((l) => sameCorrNote(l.loc) && l.loc.line_id === corrRev.line_id)
+      : undefined;
+  const livePriorLine =
+    showReplacementWarnings && priorRev.line_id
+      ? priorRead?.lines?.find(
+          (l) =>
+            l.loc.vault === priorRev.vault &&
+            l.loc.note === priorRev.note &&
+            !l.loc.cut &&
+            l.loc.line_id === priorRev.line_id,
+        )
+      : undefined;
+  const directReplacements = uniqueReplacementLocs(
+    (liveCorrLine?.superseded_by ?? []).filter(readableRepl),
+  );
+  const directReplIds = new Set(
+    directReplacements.map((loc) =>
+      JSON.stringify([loc.vault, loc.note, loc.line_id ?? loc.lines ?? null]),
+    ),
+  );
+  const otherReplacements = uniqueReplacementLocs(
+    (livePriorLine?.superseded_by ?? []).filter(
+      (loc) =>
+        readableRepl(loc) &&
+        !directReplIds.has(JSON.stringify([loc.vault, loc.note, loc.line_id ?? loc.lines ?? null])),
+    ),
+  );
+
   const summaries = new Map<string, CandidateReviewSummary>();
   let judgedCount = 0;
   let skippedUnreviewedCount = 0;
@@ -1729,6 +1960,7 @@ export function CaseDecisionReview({
       else if (skippedSet.has(handle)) skippedUnreviewedCount += 1;
     }
   }
+
   const unreviewedCount = orderedItems.length - judgedCount;
   const shownLoadedCount = orderedItems.filter((item) =>
     shownSet.has(item.candidate.revision.handle),
@@ -1740,11 +1972,12 @@ export function CaseDecisionReview({
   }));
   const progress = summarizeProgress(inspectionRows, inspected);
 
-  const submitDisabledReason = reviewsError
-    ? 'Reload saved verdicts before submitting so existing history is not missed.'
-    : reviews === null
-      ? 'Waiting for saved verdicts to load.'
-      : null;
+  const submitDisabledReason =
+    historyStatus === 'error'
+      ? 'Reload saved verdicts before submitting so existing history is not missed.'
+      : historyStatus === 'loading'
+        ? 'Waiting for saved verdicts to load.'
+        : null;
 
   return (
     <div className="flex flex-col gap-4" data-case-event={firstPage.case.event}>
@@ -1767,6 +2000,93 @@ export function CaseDecisionReview({
           Refresh case
         </Button>
       </div>
+
+      {showReplacementWarnings && directReplacements.length > 0 ? (
+        <div
+          role="status"
+          className="flex flex-col gap-2 rounded-md border border-warning bg-warning-soft p-3 text-sm text-fg"
+        >
+          <p className="font-medium text-warning">
+            This correction was replaced by a newer correction.
+          </p>
+          <p>
+            Personal progress from this correction does not carry over. Check the replacement
+            correction to review dependents against the latest decision.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {directReplacements.map((by) =>
+              sameCorrNote(by) && by.line_id && corrRev.line_id ? (
+                <Link
+                  key={`${by.vault}\n${by.note}\n${by.line_id}`}
+                  className={LINK}
+                  to={{
+                    search: replacementSearch(params, {
+                      vault: corrRev.vault,
+                      note: corrRev.note,
+                      line: corrRev.line_id,
+                      correction: by.line_id,
+                    }),
+                  }}
+                >
+                  Check replacement correction ({by.line_id})
+                </Link>
+              ) : (
+                <Link
+                  key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
+                  className={LINK}
+                  to={inspectLineHref(by)}
+                >
+                  Inspect replacement in {by.note}
+                </Link>
+              ),
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {showReplacementWarnings && otherReplacements.length > 0 ? (
+        <div
+          role="status"
+          className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-sm text-fg"
+        >
+          <p>
+            Another replacement exists for the original line. Personal progress is tracked
+            separately for each correction.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {otherReplacements.map((by) =>
+              by.vault === priorRev.vault &&
+              by.note === priorRev.note &&
+              !by.cut &&
+              by.line_id &&
+              priorRev.line_id ? (
+                <Link
+                  key={`${by.vault}\n${by.note}\n${by.line_id}`}
+                  className={LINK}
+                  to={{
+                    search: replacementSearch(params, {
+                      vault: priorRev.vault,
+                      note: priorRev.note,
+                      line: priorRev.line_id,
+                      correction: by.line_id,
+                    }),
+                  }}
+                >
+                  Check replacement correction ({by.line_id})
+                </Link>
+              ) : (
+                <Link
+                  key={`${by.vault}\n${by.note}\n${by.line_id ?? by.lines?.join('-') ?? ''}`}
+                  className={LINK}
+                  to={inspectLineHref(by)}
+                >
+                  Inspect replacement in {by.note}
+                </Link>
+              ),
+            )}
+          </div>
+        </div>
+      ) : null}
 
       {restarted ? (
         <p
@@ -1901,6 +2221,11 @@ export function CaseDecisionReview({
             const handle = rev.handle;
             const depKey = candidateDependentKey(rev);
             const summary = historyStatus === 'ready' ? (summaries.get(handle) ?? null) : null;
+            const editorSummary =
+              summary ??
+              (openEditorHandle === handle
+                ? summarizeCandidateReviews(lastKnownReviews, handle, session.caller)
+                : EMPTY_SUMMARY);
             const noteRead = noteReads[`${rev.vault}\n${rev.note}`];
             const freshness = checkRevisionFreshness(rev, noteRead ?? undefined);
             const inspStatus = dependentStatus(inspected, depKey, rev.checksum);
@@ -1914,6 +2239,7 @@ export function CaseDecisionReview({
                 totalLoaded={orderedItems.length}
                 historyStatus={historyStatus}
                 summary={summary}
+                editorSummary={editorSummary}
                 freshness={freshness}
                 inspectionStatus={inspStatus}
                 skipped={skippedSet.has(handle)}
@@ -1973,31 +2299,7 @@ export function CaseDecisionReview({
                   setOpenEditorHandle(null);
                   actionButtonRefs.current.get(handle)?.focus();
                 }}
-                onSubmittingChange={(busy) => {
-                  setSubmittingHandle(busy ? handle : null);
-                }}
-                onSaved={(saved) => {
-                  // Cancel any older in-flight history read so it cannot clobber the new verdict.
-                  reviewsAbortRef.current?.abort();
-                  reviewsSeqRef.current += 1;
-                  setSubmissionNotice(null);
-                  setReviews((prev) => {
-                    const list = prev ?? [];
-                    return list.some((r) => r.id === saved.id) ? list : [...list, saved];
-                  });
-                  setSkipped(handle, false);
-                  setOpenEditorHandle((cur) => {
-                    if (cur === handle) {
-                      pendingVerdictFocus.current = handle;
-                      return null;
-                    }
-                    return cur;
-                  });
-                  setAnnouncement(
-                    `Saved ${VERDICT_LABEL[saved.verdict]} judgment for ${candidateAccessibleName(rev)}.`,
-                  );
-                  void fetchReviews();
-                }}
+                onSubmitReview={(payload) => submitCandidateReview(handle, rev, payload)}
                 onConflict={async (note) => {
                   await Promise.all([fetchReviews(), refreshNote(rev.vault, note)]);
                 }}

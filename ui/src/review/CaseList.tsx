@@ -34,16 +34,20 @@ export function CaseList() {
   const session = useReadySession();
   const { overlayOpen } = useKeyboard();
   const [params] = useSearchParams();
-  const [pages, setPages] = useState<CaseListPage[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const sessionKey = JSON.stringify([session.mode, session.caller, session.vaults]);
+  const [loaded, setLoaded] = useState<{
+    sessionKey: string;
+    pages: CaseListPage[];
+    error: string | null;
+  }>({ sessionKey, pages: [], error: null });
   const [moreError, setMoreError] = useState<string | null>(null);
   const [restarted, setRestarted] = useState(false);
-  const [loadingMore, setLoadingMore] = useState<AbortController | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const sessionKey = JSON.stringify([session.mode, session.caller, session.vaults]);
   const listKey = `${String(attempt)}:${sessionKey}`;
   const listKeyRef = useRef(listKey);
+  const loadingMoreRef = useRef<AbortController | null>(null);
   const loadMoreRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -53,39 +57,44 @@ export function CaseList() {
   useEffect(() => {
     const casesApi = api.cases;
     if (!casesApi) return;
+    loadingMoreRef.current?.abort();
+    loadingMoreRef.current = null;
     const controller = new AbortController();
     void casesApi
       .listCases({ limit: LIST_LIMIT }, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
-        setError(null);
+        setLoadingMore(false);
         setMoreError(null);
-        setPages([result]);
+        setLoaded({ sessionKey, pages: [result], error: null });
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
+        setLoadingMore(false);
         if (err instanceof ApiError && err.code === 'not_found') {
-          setPages([]);
-          setError(null);
+          setLoaded({ sessionKey, pages: [], error: null });
           return;
         }
-        setPages([]);
-        setError(
-          err instanceof ApiError ? err.message : 'Revision cases are currently unavailable.',
-        );
+        setLoaded({
+          sessionKey,
+          pages: [],
+          error:
+            err instanceof ApiError ? err.message : 'Revision cases are currently unavailable.',
+        });
       });
     return () => {
       controller.abort();
+      loadingMoreRef.current?.abort();
+      loadingMoreRef.current = null;
     };
   }, [api.cases, attempt, sessionKey]);
 
-  useEffect(() => () => loadingMore?.abort(), [loadingMore]);
-
   const cancelLoadMore = useCallback(() => {
-    loadingMore?.abort();
-    setLoadingMore(null);
+    loadingMoreRef.current?.abort();
+    loadingMoreRef.current = null;
+    setLoadingMore(false);
     loadMoreRef.current?.focus();
-  }, [loadingMore]);
+  }, []);
 
   useEffect(() => {
     if (!loadingMore || overlayOpen) return;
@@ -98,15 +107,22 @@ export function CaseList() {
     return () => window.removeEventListener('keydown', onKey);
   }, [cancelLoadMore, loadingMore, overlayOpen]);
 
+  // Never show pages or errors belonging to a previous session during an in-place switch.
+  const sameSession = loaded.sessionKey === sessionKey;
+  const pages = sameSession ? loaded.pages : [];
+  const error = sameSession ? loaded.error : null;
+
   const firstPage = pages[0];
   const lastPage = pages.at(-1);
 
   const loadMore = async () => {
     const casesApi = api.cases;
-    if (!casesApi || !lastPage?.more || !lastPage.cursor || loadingMore) return;
+    if (!casesApi || !lastPage?.more || !lastPage.cursor || loadingMoreRef.current) return;
     const activeKey = listKeyRef.current;
+    const activeSessionKey = sessionKey;
     const controller = new AbortController();
-    setLoadingMore(controller);
+    loadingMoreRef.current = controller;
+    setLoadingMore(true);
     setMoreError(null);
     try {
       const next = await casesApi.listCases(
@@ -114,7 +130,11 @@ export function CaseList() {
         { signal: controller.signal },
       );
       if (controller.signal.aborted || listKeyRef.current !== activeKey) return;
-      setPages((prev) => [...prev, next]);
+      setLoaded((prev) =>
+        prev.sessionKey === activeSessionKey
+          ? { sessionKey: activeSessionKey, pages: [...prev.pages, next], error: null }
+          : prev,
+      );
       setRestarted(false);
     } catch (err) {
       if (controller.signal.aborted || listKeyRef.current !== activeKey) return;
@@ -125,8 +145,7 @@ export function CaseList() {
           return;
         }
         if (err.code === 'not_found') {
-          setPages([]);
-          setError(null);
+          setLoaded({ sessionKey: activeSessionKey, pages: [], error: null });
           return;
         }
         setMoreError(err.message);
@@ -134,7 +153,10 @@ export function CaseList() {
         setMoreError('Could not load more revision cases.');
       }
     } finally {
-      if (!controller.signal.aborted) setLoadingMore(null);
+      if (loadingMoreRef.current === controller) {
+        loadingMoreRef.current = null;
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -149,9 +171,10 @@ export function CaseList() {
           <Button
             variant="secondary"
             onClick={() => {
-              loadingMore?.abort();
-              setLoadingMore(null);
-              setError(null);
+              loadingMoreRef.current?.abort();
+              loadingMoreRef.current = null;
+              setLoadingMore(false);
+              setLoaded({ sessionKey, pages: [], error: null });
               setRestarted(false);
               setAttempt((n) => n + 1);
             }}
