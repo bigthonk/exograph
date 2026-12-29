@@ -50,7 +50,8 @@ the record in a temporary folder of its own, apart from the test's home.
   A file with no result after `--timeout` seconds (1200) fails.
 - When a file ends or runs out of time, what is left of its process group is
   killed, so a server that a test started and forgot does not stay. A
-  process that moved to a session of its own is not found.
+  process that moved to another process group or to a session of its own is
+  not found.
 
 A file passes when it exits 0, every unittest run that began in its process
 ended and passed, at least one test ran that was not skipped, and the number

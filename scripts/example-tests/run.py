@@ -187,6 +187,27 @@ def run(repo, name, entry, binary, limit):
     return name, problem, report, time.monotonic() - started
 
 
+def in_threads(work, names, jobs):
+    """Run each file on a worker thread, `jobs` at a time. Their results as they come.
+
+    An interrupt reaches the main thread only, and that thread waits here: it halts the
+    files that are running and starts no other. No file is started on the main thread,
+    where an interrupt could come between the start of a process and the wait for it.
+    """
+    found = []
+    with ThreadPoolExecutor(jobs) as pool:
+        try:
+            pending = [pool.submit(work, name) for name in names]
+            for done in as_completed(pending):
+                found.append(done.result())
+        except BaseException:
+            # Interrupted. Each running file sees this and ends its process group.
+            HALTED.set()
+            pool.shutdown(cancel_futures=True)
+            raise
+    return found
+
+
 def chosen(files, only):
     for path in only:
         if not any(name == path or name.startswith(path.rstrip("/") + "/") for name in files):
@@ -231,24 +252,13 @@ def main(argv=None, repo=REPO, listed=EXCEPTIONS):
     def show(name, problem, report):
         print(f"\n=== {name}: {problem}\n{report[-SHOWN:].rstrip()}\n=== end of {name}\n", flush=True)
 
-    first = []
-    with ThreadPoolExecutor(args.jobs) as pool:
-        try:
-            pending = [pool.submit(one, name) for name in tests]
-            for done in as_completed(pending):
-                if done.result()[1]:
-                    first.append(done.result())
-        except BaseException:
-            # Interrupted. Each running file sees this and ends its process group.
-            HALTED.set()
-            pool.shutdown(cancel_futures=True)
-            raise
+    first = [result for result in in_threads(one, tests, args.jobs) if result[1]]
     # Some tests depend on timing and fail on busy processors. A file that failed
     # gets one more run with nothing beside it, and both runs are shown.
     failed, alone = [], []
     for name, problem, report in sorted(first):
         show(name, problem, report)
-        _, second, report = one(name)
+        (_, second, report), = in_threads(one, [name], 1)
         if second:
             show(name, second, report)
         (failed if second else alone).append((name, second or problem))

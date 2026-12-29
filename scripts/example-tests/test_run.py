@@ -662,6 +662,50 @@ class Interrupted(Tree):
         self.ended(*seen)
 
 
+    def test_an_interrupt_as_a_second_run_starts_ends_it(self):
+        # The file fails at once and would sleep through its second run. The interrupt
+        # comes when that run's process exists and the runner does not hold it yet.
+        self.write("examples/a/test_twice.py", """
+            import time, unittest
+            class T(unittest.TestCase):
+                def test_one(self):
+                    with open("runs.txt", "a") as log:
+                        log.write("x")
+                    self.assertGreater(len(open("runs.txt").read()), 1, "first run")
+                    time.sleep(20)
+        """)
+        (self.repo / "exceptions.json").write_text("{}")
+        code = """
+import pathlib, signal, subprocess, sys, threading
+import run
+
+class Launch(subprocess.Popen):
+    count = 0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        Launch.count += 1
+        if Launch.count == 2:
+            pathlib.Path(sys.argv[2], "second.txt").write_text(f"{self.pid}\\n")
+            signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+
+subprocess.Popen = Launch
+repo = pathlib.Path(sys.argv[2])
+sys.exit(run.main(["--binary", sys.argv[1]], repo, repo / "exceptions.json"))
+"""
+        runner = subprocess.Popen([sys.executable, "-B", "-c", code, str(self.binary), str(self.repo)],
+                                  cwd=Path(run.__file__).parent, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True)
+        self.addCleanup(runner.kill)
+        out, err = runner.communicate(timeout=60)
+        self.assertEqual(runner.returncode, -signal.SIGINT, err)
+        self.assertIn("KeyboardInterrupt", err)
+        self.assertEqual(self.runs(out), [("examples/a/test_twice.py", False)])
+        self.assertIn("AssertionError: 1 not greater than 1 : first run", out)
+        self.assertNotIn("test files passed", out)
+        second = int((self.repo / "second.txt").read_text())
+        self.ended(second)
+
     def test_halting_ends_what_runs_and_starts_nothing_more(self):
         slow = self.write("examples/a/test_slow.py", """
             import time, unittest
