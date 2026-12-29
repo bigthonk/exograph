@@ -16,6 +16,8 @@ import {
   answered,
   binary,
   call,
+  identityTrust,
+  issue,
   removeRoot,
   startUis,
   sync,
@@ -51,6 +53,7 @@ async function makeHallRoot(name: string): Promise<{
   priorLineId: string;
   correctionLineId: string;
   eventId: string;
+  correctionHandle: string;
   seatingHandle: string;
   ticketsHandle: string;
   lunchHandle: string;
@@ -63,15 +66,30 @@ async function makeHallRoot(name: string): Promise<{
     mkdirSync(join(root, 'vaults', 'org', 'sources'), { recursive: true });
     writeFileSync(
       join(root, 'exograph.toml'),
-      ['schema = 2', 'organisation = "fair"', '', '[people.alice]', '', '[people.bob]', ''].join(
-        '\n',
-      ),
+      [
+        'schema = 2',
+        'organisation = "fair"',
+        '',
+        '[people.alice]',
+        'teams = ["ops"]',
+        '',
+        '[people.bob]',
+        'teams = ["ops"]',
+        '',
+        '[agents.helper]',
+        'owner = "team:ops"',
+        '',
+      ].join('\n'),
     );
     writeFileSync(
       join(root, 'vaults', 'org', 'sources', 'plan.md'),
       '---\ntitle: Plan\n---\n# Plan\n\nHall venue plan.\n',
     );
-    writePolicy(root, ['person:alice', 'person:bob'], ['person:alice', 'person:bob']);
+    writePolicy(
+      root,
+      ['person:alice', 'person:bob', 'person:bob > agent:helper'],
+      ['person:alice', 'person:bob', 'person:bob > agent:helper'],
+    );
     sync(root);
 
     const append = (args: object) => {
@@ -196,6 +214,7 @@ async function makeHallRoot(name: string): Promise<{
     const [probe] = await startUis(root, ['person:alice']);
     if (!probe) throw new Error('probe server failed');
     let eventId = '';
+    let correctionHandle = '';
     let seatingHandle = '';
     let ticketsHandle = '';
     let lunchHandle = '';
@@ -208,11 +227,12 @@ async function makeHallRoot(name: string): Promise<{
       expect(eventId).toMatch(/^[0-9a-f]{64}$/);
       const detail = await probe.get('cases', { event: eventId });
       expect(detail.status).toBe(200);
-      const items = (
-        detail.body as {
-          items: Array<{ candidate: { revision: { note: string; handle: string } } }>;
-        }
-      ).items;
+      const detailBody = detail.body as {
+        correction: { revision: { handle: string } };
+        items: Array<{ candidate: { revision: { note: string; handle: string } } }>;
+      };
+      correctionHandle = detailBody.correction.revision.handle;
+      const items = detailBody.items;
       seatingHandle =
         items.find((i) => i.candidate.revision.note === 'seating.md')?.candidate.revision.handle ??
         '';
@@ -236,6 +256,7 @@ async function makeHallRoot(name: string): Promise<{
       priorLineId: cap.lineId,
       correctionLineId: corr.lineId,
       eventId,
+      correctionHandle,
       seatingHandle,
       ticketsHandle,
       lunchHandle,
@@ -284,6 +305,10 @@ test.describe('Decision review from Correction Impact', () => {
       const digestBefore = vaultDigest(desk.root);
 
       // 1. Bob submits an independent Retain verdict on seating.md before Alice opens the case.
+      //    In hosted mode (credentialed trust), Bob also submits Uncertain on lunch.md (eligible
+      //    for independent verification by Alice) and a shared team agent acting for Bob submits
+      //    Uncertain on music.md (agent-reported, ineligible for verification by Alice because
+      //    agent:helper may act for Alice via team:ops).
       const bobSubmit = await desk.bob.api('cases/review', {
         event: desk.eventId,
         candidate: desk.seatingHandle,
@@ -297,6 +322,39 @@ test.describe('Decision review from Correction Impact', () => {
         request_id: 'b'.repeat(32),
       });
       expect(bobSubmit.status).toBe(200);
+
+      let bobLunchReviewId: string | undefined;
+      let helperMusicReviewId: string | undefined;
+      if (identityTrust() === 'credential') {
+        const bobLunch = await desk.bob.api('cases/review', {
+          event: desk.eventId,
+          candidate: desk.lunchHandle,
+          verdict: 'uncertain',
+          evidence: desk.correctionHandle,
+          request_id: 'c'.repeat(32),
+        });
+        expect(bobLunch.status).toBe(200);
+        bobLunchReviewId = (bobLunch.body as { id: string }).id;
+
+        const helperToken = issue(desk.root, 'agent:helper', 'person:bob');
+        const helperMusic = await page.request.post(`${desk.bob.origin}/api/cases/review`, {
+          headers: {
+            authorization: `Bearer ${helperToken}`,
+            'content-type': 'application/json',
+          },
+          data: {
+            event: desk.eventId,
+            candidate: desk.musicHandle,
+            verdict: 'uncertain',
+            evidence: desk.correctionHandle,
+            request_id: 'd'.repeat(32),
+          },
+        });
+        expect(helperMusic.status()).toBe(200);
+        const helperBody = (await helperMusic.json()) as { id: string; provenance: string };
+        expect(helperBody.provenance).toBe('agent_reported');
+        helperMusicReviewId = helperBody.id;
+      }
 
       // 2. Alice opens Correction Impact on desktop: viewing, inspecting, and skipping NEVER submit verdicts.
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -325,6 +383,8 @@ test.describe('Decision review from Correction Impact', () => {
       await expect(ticketsCard).toContainText('Unreviewed');
 
       const musicCard = panel.locator(`[data-case-candidate="${desk.musicHandle}"]`);
+      // Agent-reported verdicts from other chains also remain hidden until Alice submits.
+      await expect(musicCard).not.toContainText('agent:helper');
       await musicCard.getByRole('button', { name: /^Skip:/ }).click();
       await expect(musicCard).toContainText('Skipped');
       await expect(musicCard).toContainText('Unreviewed');
@@ -392,15 +452,26 @@ test.describe('Decision review from Correction Impact', () => {
         await page.unroute('**/api/cases/review');
       }
 
-      // Amend Lunch from Retain to Uncertain.
+      // Amend Lunch from Retain to Uncertain. In hosted mode, explicitly verify Bob's matching
+      // credentialed Uncertain judgment so the real Rust service records `independently_verified`.
       await lunchCard.getByRole('button', { name: /^Amend judgment:/ }).click();
       await lunchCard.getByRole('radio', { name: 'Uncertain' }).check();
       await lunchCard.getByRole('radio', { name: /Correction line/ }).check();
+      if (bobLunchReviewId) {
+        await lunchCard
+          .getByLabel('Optional independent verification')
+          .selectOption(bobLunchReviewId);
+      }
       await lunchCard.getByRole('button', { name: 'Review and confirm' }).click();
       await lunchCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
       await expect(lunchCard).toContainText('Verdict: Uncertain');
       await expect(lunchCard).toContainText('Amended (2 versions)');
-      await expect(lunchCard).toContainText('Judgment history (2)');
+      if (bobLunchReviewId) {
+        await expect(lunchCard).toContainText('Independently verified');
+        await expect(lunchCard).toContainText('Judgment history (3)');
+      } else {
+        await expect(lunchCard).toContainText('Judgment history (2)');
+      }
 
       // No graph notes were modified by any review judgment!
       expect(vaultDigest(desk.root)).toEqual(digestBefore);
@@ -419,11 +490,69 @@ test.describe('Decision review from Correction Impact', () => {
         'Skipped',
       );
 
-      // 6. Narrow screen verification (360x740): zero horizontal overflow and accessible.
+      // 6. Narrow screen (360x740) + keyboard-only entry, Escape cancel, focus restoration,
+      //    confirmation and accessibility scan WITH the judgment form open!
       await page.setViewportSize({ width: 360, height: 740 });
       await expectNoHorizontalOverflow(page);
       await expectAccessible(page, 'Correction Impact decision review (360px mobile)');
+
+      // Keyboard-only flow on music.md at 360px: open -> Escape restores focus -> reopen ->
+      // select Uncertain + Correction line -> confirm -> verify 360px open form has no overflow
+      // and passes axe-core -> submit via keyboard!
+      const musicCardNarrow = panel.locator(`[data-case-candidate="${desk.musicHandle}"]`);
+      const musicRecordBtn = musicCardNarrow.getByRole('button', { name: /^Record judgment:/ });
+      await musicRecordBtn.scrollIntoViewIfNeeded();
+      await musicRecordBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(musicCardNarrow.getByRole('radio', { name: 'Revise' })).toBeFocused();
+      await expect(
+        musicCardNarrow.getByRole('button', { name: /^Close judgment form:/ }),
+      ).toBeVisible();
+      await expectNoHorizontalOverflow(page);
+      await expectAccessible(page, 'Correction Impact judgment form open (360px mobile)');
+      await page.keyboard.press('Escape');
+      await expect(musicRecordBtn).toBeFocused();
+
+      // Reopen via keyboard, pick Uncertain + Correction line, review & confirm, save!
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await expect(musicCardNarrow.getByRole('radio', { name: 'Uncertain' })).toBeChecked();
+      await musicCardNarrow.getByRole('radio', { name: /Correction line/ }).focus();
+      await page.keyboard.press('Space');
+      await musicCardNarrow.getByRole('button', { name: 'Review and confirm' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(
+        musicCardNarrow.getByRole('button', { name: 'Confirm and save judgment' }),
+      ).toBeFocused();
+      await expectNoHorizontalOverflow(page);
+      await page.keyboard.press('Enter');
+      await expect(musicCardNarrow).toContainText('Verdict: Uncertain');
+
       await page.setViewportSize({ width: 1440, height: 900 });
+
+      // 6b. In hosted mode, verify that the real Rust service rejects verification against a
+      //     shared team agent authorized to act for Alice with 409 review_conflict and the UI
+      //     explains delegation eligibility accurately.
+      if (helperMusicReviewId) {
+        await expect(musicCard).toContainText('person:bob > agent:helper');
+        await musicCard.getByRole('button', { name: /^Amend judgment:/ }).click();
+        await musicCard.getByRole('radio', { name: 'Uncertain' }).check();
+        await musicCard.getByRole('radio', { name: /Correction line/ }).check();
+        await expect(musicCard).toContainText(
+          'Verification eligibility (including agent delegation rules) is enforced by the server on submission.',
+        );
+        await musicCard
+          .getByLabel('Optional independent verification')
+          .selectOption(helperMusicReviewId);
+        await musicCard.getByRole('button', { name: 'Review and confirm' }).click();
+        await musicCard.getByRole('button', { name: 'Confirm and save judgment' }).click();
+        await expect(musicCard.getByRole('alert')).toContainText('Conflict (409)');
+        await expect(musicCard.getByRole('alert')).toContainText(
+          'not eligible for independent verification',
+        );
+        await musicCard.getByRole('button', { name: /^Close judgment form:/ }).click();
+      }
 
       // 7. Fresh authorized browser context recovers saved verdicts from the service with 0 personal progress.
       const freshCtx = await newContext(browser, { viewport: { width: 1440, height: 900 } });

@@ -12,7 +12,7 @@
 //
 // No note text, paths, titles, verdicts, evidence bodies or tokens are ever stored.
 
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { isCaseHandle } from '../api/cases';
 import type { Session } from '../api/generated';
@@ -21,8 +21,9 @@ import { callerKey } from './impactProgress';
 export const CASE_SESSION_PREFIX = 'exograph.review.case-session.1.';
 export const MAX_CASE_CALLERS = 20;
 export const MAX_CASES_PER_CALLER = 100;
-export const MAX_HANDLES_PER_CASE = 500;
-export const MAX_CASE_SESSION_BYTES = 256 * 1024;
+/** Matches the service's hard per-batch event bound so normal cases never truncate. */
+export const MAX_HANDLES_PER_CASE = 4096;
+export const MAX_CASE_SESSION_BYTES = 1024 * 1024;
 
 export interface CaseSessionScope {
   project: string;
@@ -44,6 +45,15 @@ interface StoredCaseSession {
   shown: string[];
   skipped: string[];
   active?: string;
+}
+
+export interface CaseSessionWriteResult {
+  /** False when browser storage was unavailable or refused the write. */
+  kept: boolean;
+  /** True when one or more handles could not be stored because MAX_HANDLES_PER_CASE was reached. */
+  truncated: boolean;
+  /** True when the requested update was applied (false when rejected due to cap or invalid input). */
+  applied: boolean;
 }
 
 const EMPTY_STATE: CaseSessionState = { order: [], shown: [], skipped: [] };
@@ -225,13 +235,17 @@ function readRaw(caller: string, scopeKey: string): { state: StoredCaseSession; 
 function updateSession(
   caller: string,
   scopeKey: string,
-  mutate: (current: StoredCaseSession) => StoredCaseSession | null,
-): boolean {
-  if (!caller || !scopeKey) return false;
+  mutate: (current: StoredCaseSession) => {
+    next: StoredCaseSession | null;
+    truncated: boolean;
+    applied: boolean;
+  },
+): CaseSessionWriteResult {
+  if (!caller || !scopeKey) return { kept: false, truncated: false, applied: false };
   const key = caseSessionStorageKey(caller, scopeKey);
-  const { state } = readRaw(caller, scopeKey);
-  const next = mutate(state);
-  if (!next) return true;
+  const { state, kept: readKept } = readRaw(caller, scopeKey);
+  const { next, truncated, applied } = mutate(state);
+  if (!next) return { kept: readKept, truncated, applied };
   const stamped: StoredCaseSession = {
     v: 1,
     t: nextTimestamp(),
@@ -252,19 +266,26 @@ function updateSession(
     rememberFallback(key, stamped);
   }
   emit();
-  return kept;
+  return { kept, truncated, applied };
 }
 
-function appendUniqueHandles(existing: readonly string[], incoming: readonly string[]): string[] {
+function appendUniqueHandles(
+  existing: readonly string[],
+  incoming: readonly string[],
+): { list: string[]; truncated: boolean } {
   const seen = new Set(existing);
   const next = [...existing];
+  let truncated = false;
   for (const handle of incoming) {
     if (!isCaseHandle(handle) || seen.has(handle)) continue;
-    if (next.length >= MAX_HANDLES_PER_CASE) break;
+    if (next.length >= MAX_HANDLES_PER_CASE) {
+      truncated = true;
+      continue;
+    }
     seen.add(handle);
     next.push(handle);
   }
-  return next;
+  return { list: next, truncated };
 }
 
 export function readCaseSession(
@@ -292,11 +313,13 @@ export function recordAssignedOrder(
   caller: string,
   scopeKey: string,
   handles: readonly string[],
-): boolean {
+): CaseSessionWriteResult {
   return updateSession(caller, scopeKey, (current) => {
-    const order = appendUniqueHandles(current.order, handles);
-    if (order.length === current.order.length) return null;
-    return { ...current, order };
+    const { list: order, truncated } = appendUniqueHandles(current.order, handles);
+    if (order.length === current.order.length) {
+      return { next: null, truncated, applied: !truncated };
+    }
+    return { next: { ...current, order }, truncated, applied: true };
   });
 }
 
@@ -308,32 +331,51 @@ export function recordShownCandidates(
   caller: string,
   scopeKey: string,
   handles: readonly string[],
-): boolean {
+): CaseSessionWriteResult {
   return updateSession(caller, scopeKey, (current) => {
-    const order = appendUniqueHandles(current.order, handles);
-    const shown = appendUniqueHandles(current.shown, handles);
-    if (order.length === current.order.length && shown.length === current.shown.length) return null;
-    return { ...current, order, shown };
+    const orderRes = appendUniqueHandles(current.order, handles);
+    const shownRes = appendUniqueHandles(current.shown, handles);
+    const truncated = orderRes.truncated || shownRes.truncated;
+    if (
+      orderRes.list.length === current.order.length &&
+      shownRes.list.length === current.shown.length
+    ) {
+      return { next: null, truncated, applied: !truncated };
+    }
+    return {
+      next: { ...current, order: orderRes.list, shown: shownRes.list },
+      truncated,
+      applied: true,
+    };
   });
 }
 
 /**
  * Records or clears a local skip on a candidate. Never submits a verdict.
+ * Reports `applied: false, truncated: true` if MAX_HANDLES_PER_CASE blocks recording.
  */
 export function setCandidateSkipped(
   caller: string,
   scopeKey: string,
   handle: string,
   skipped: boolean,
-): boolean {
-  if (!isCaseHandle(handle)) return false;
+): CaseSessionWriteResult {
+  if (!isCaseHandle(handle)) return { kept: false, truncated: false, applied: false };
   return updateSession(caller, scopeKey, (current) => {
     const has = current.skipped.includes(handle);
-    if (has === skipped) return null;
-    const nextSkipped = skipped
-      ? appendUniqueHandles(current.skipped, [handle])
-      : current.skipped.filter((h) => h !== handle);
-    return { ...current, skipped: nextSkipped };
+    if (has === skipped) return { next: null, truncated: false, applied: true };
+    if (skipped) {
+      const added = appendUniqueHandles(current.skipped, [handle]);
+      if (added.truncated) {
+        return { next: null, truncated: true, applied: false };
+      }
+      return { next: { ...current, skipped: added.list }, truncated: false, applied: true };
+    }
+    return {
+      next: { ...current, skipped: current.skipped.filter((h) => h !== handle) },
+      truncated: false,
+      applied: true,
+    };
   });
 }
 
@@ -344,10 +386,12 @@ export function setActiveCandidate(
   caller: string,
   scopeKey: string,
   handle: string | undefined,
-): boolean {
-  if (handle !== undefined && !isCaseHandle(handle)) return false;
+): CaseSessionWriteResult {
+  if (handle !== undefined && !isCaseHandle(handle)) {
+    return { kept: false, truncated: false, applied: false };
+  }
   return updateSession(caller, scopeKey, (current) => {
-    if (current.active === handle) return null;
+    if (current.active === handle) return { next: null, truncated: false, applied: true };
     const next: StoredCaseSession = {
       v: 1,
       t: current.t,
@@ -356,7 +400,7 @@ export function setActiveCandidate(
       skipped: current.skipped,
       ...(handle ? { active: handle } : {}),
     };
-    return next;
+    return { next, truncated: false, applied: true };
   });
 }
 
@@ -396,10 +440,12 @@ export function resetCaseSession(): void {
 export interface CaseSessionHandle {
   session: CaseSessionState;
   kept: boolean;
-  recordOrder: (handles: readonly string[]) => void;
-  recordShown: (handles: readonly string[]) => void;
-  setSkipped: (handle: string, skipped: boolean) => void;
-  setActive: (handle: string | undefined) => void;
+  /** True when a local presentation/shown/skip update hit MAX_HANDLES_PER_CASE. */
+  truncated: boolean;
+  recordOrder: (handles: readonly string[]) => CaseSessionWriteResult;
+  recordShown: (handles: readonly string[]) => CaseSessionWriteResult;
+  setSkipped: (handle: string, skipped: boolean) => CaseSessionWriteResult;
+  setActive: (handle: string | undefined) => CaseSessionWriteResult;
 }
 
 export function useCaseSession(
@@ -408,6 +454,7 @@ export function useCaseSession(
 ): CaseSessionHandle {
   const caller = callerKey(userSession);
   const scopeKey = scope ? caseSessionScopeKey(scope) : '';
+  const [truncated, setTruncated] = useState(false);
   const snapshot = useSyncExternalStore(
     subscribe,
     useCallback(() => JSON.stringify(readCaseSession(caller, scopeKey)), [caller, scopeKey]),
@@ -418,27 +465,37 @@ export function useCaseSession(
   );
   const recordOrder = useCallback(
     (handles: readonly string[]) => {
-      if (scopeKey) recordAssignedOrder(caller, scopeKey, handles);
+      if (!scopeKey) return { kept: true, truncated: false, applied: false };
+      const res = recordAssignedOrder(caller, scopeKey, handles);
+      if (res.truncated) setTruncated(true);
+      return res;
     },
     [caller, scopeKey],
   );
   const recordShown = useCallback(
     (handles: readonly string[]) => {
-      if (scopeKey) recordShownCandidates(caller, scopeKey, handles);
+      if (!scopeKey) return { kept: true, truncated: false, applied: false };
+      const res = recordShownCandidates(caller, scopeKey, handles);
+      if (res.truncated) setTruncated(true);
+      return res;
     },
     [caller, scopeKey],
   );
   const setSkipped = useCallback(
     (handle: string, skipped: boolean) => {
-      if (scopeKey) setCandidateSkipped(caller, scopeKey, handle, skipped);
+      if (!scopeKey) return { kept: true, truncated: false, applied: false };
+      const res = setCandidateSkipped(caller, scopeKey, handle, skipped);
+      if (res.truncated) setTruncated(true);
+      return res;
     },
     [caller, scopeKey],
   );
   const setActive = useCallback(
     (handle: string | undefined) => {
-      if (scopeKey) setActiveCandidate(caller, scopeKey, handle);
+      if (!scopeKey) return { kept: true, truncated: false, applied: false };
+      return setActiveCandidate(caller, scopeKey, handle);
     },
     [caller, scopeKey],
   );
-  return { session, kept, recordOrder, recordShown, setSkipped, setActive };
+  return { session, kept, truncated, recordOrder, recordShown, setSkipped, setActive };
 }

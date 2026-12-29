@@ -1,19 +1,21 @@
-// Authorized list of captured correction cases on the Review page so a fresh
-// authorized client can open and revisit decision reviews directly.
+// Authorized paginated list of captured correction cases on the Review page so a
+// fresh authorized client can open and revisit decision reviews directly.
 // Renders nothing when capture is disabled or the caller lacks case read access (404).
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
-import type { CaseListPage } from '../api/cases';
+import type { CaseListItem, CaseListPage } from '../api/cases';
 import { ApiError } from '../api/client';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
+import { useKeyboard } from '../keyboard/context';
 import { shortId } from './caseReview';
 
 const LINK = 'font-medium text-accent underline underline-offset-2';
+const LIST_LIMIT = 20;
 
-function caseHref(current: URLSearchParams, item: CaseListPage['cases'][number]): string {
+function caseHref(current: URLSearchParams, item: CaseListItem): string {
   const next = new URLSearchParams();
   const kind = current.get('kind');
   if (kind) next.set('kind', kind);
@@ -30,32 +32,44 @@ function caseHref(current: URLSearchParams, item: CaseListPage['cases'][number])
 export function CaseList() {
   const api = useApi();
   const session = useReadySession();
+  const { overlayOpen } = useKeyboard();
   const [params] = useSearchParams();
-  const [page, setPage] = useState<CaseListPage | null>(null);
+  const [pages, setPages] = useState<CaseListPage[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const [restarted, setRestarted] = useState(false);
+  const [loadingMore, setLoadingMore] = useState<AbortController | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   const sessionKey = JSON.stringify([session.mode, session.caller, session.vaults]);
+  const listKey = `${String(attempt)}:${sessionKey}`;
+  const listKeyRef = useRef(listKey);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    listKeyRef.current = listKey;
+  }, [listKey]);
 
   useEffect(() => {
     const casesApi = api.cases;
     if (!casesApi) return;
     const controller = new AbortController();
     void casesApi
-      .listCases({ limit: 20 }, { signal: controller.signal })
+      .listCases({ limit: LIST_LIMIT }, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
         setError(null);
-        setPage(result);
+        setMoreError(null);
+        setPages([result]);
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         if (err instanceof ApiError && err.code === 'not_found') {
-          setPage(null);
+          setPages([]);
           setError(null);
           return;
         }
-        setPage(null);
+        setPages([]);
         setError(
           err instanceof ApiError ? err.message : 'Revision cases are currently unavailable.',
         );
@@ -64,6 +78,65 @@ export function CaseList() {
       controller.abort();
     };
   }, [api.cases, attempt, sessionKey]);
+
+  useEffect(() => () => loadingMore?.abort(), [loadingMore]);
+
+  const cancelLoadMore = useCallback(() => {
+    loadingMore?.abort();
+    setLoadingMore(null);
+    loadMoreRef.current?.focus();
+  }, [loadingMore]);
+
+  useEffect(() => {
+    if (!loadingMore || overlayOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Escape') return;
+      event.preventDefault();
+      cancelLoadMore();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cancelLoadMore, loadingMore, overlayOpen]);
+
+  const firstPage = pages[0];
+  const lastPage = pages.at(-1);
+
+  const loadMore = async () => {
+    const casesApi = api.cases;
+    if (!casesApi || !lastPage?.more || !lastPage.cursor || loadingMore) return;
+    const activeKey = listKeyRef.current;
+    const controller = new AbortController();
+    setLoadingMore(controller);
+    setMoreError(null);
+    try {
+      const next = await casesApi.listCases(
+        { cursor: lastPage.cursor, limit: LIST_LIMIT },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || listKeyRef.current !== activeKey) return;
+      setPages((prev) => [...prev, next]);
+      setRestarted(false);
+    } catch (err) {
+      if (controller.signal.aborted || listKeyRef.current !== activeKey) return;
+      if (err instanceof ApiError) {
+        if (err.code === 'cursor_expired') {
+          setRestarted(true);
+          setAttempt((n) => n + 1);
+          return;
+        }
+        if (err.code === 'not_found') {
+          setPages([]);
+          setError(null);
+          return;
+        }
+        setMoreError(err.message);
+      } else {
+        setMoreError('Could not load more revision cases.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setLoadingMore(null);
+    }
+  };
 
   if (error) {
     return (
@@ -76,7 +149,10 @@ export function CaseList() {
           <Button
             variant="secondary"
             onClick={() => {
+              loadingMore?.abort();
+              setLoadingMore(null);
               setError(null);
+              setRestarted(false);
               setAttempt((n) => n + 1);
             }}
           >
@@ -87,7 +163,25 @@ export function CaseList() {
     );
   }
 
-  if (!page || (page.cases.length === 0 && page.complete)) return null;
+  const allCases: CaseListItem[] = [];
+  const seen = new Set<string>();
+  let complete = true;
+  const incompleteReasons = new Set<string>();
+  let gap: string | undefined;
+  for (const page of pages) {
+    if (!page.complete) {
+      complete = false;
+      for (const reason of page.incomplete_reasons ?? []) incompleteReasons.add(reason);
+      if (page.gap) gap = page.gap;
+    }
+    for (const item of page.cases) {
+      if (seen.has(item.event)) continue;
+      seen.add(item.event);
+      allCases.push(item);
+    }
+  }
+
+  if (!firstPage || (allCases.length === 0 && complete)) return null;
 
   return (
     <section
@@ -96,27 +190,35 @@ export function CaseList() {
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="captured-cases-title" className="text-base font-semibold text-fg">
-          Decision review cases ({String(page.cases.length)}
-          {page.more ? '+' : ''})
+          Decision review cases ({String(allCases.length)}
+          {lastPage?.more ? '+' : ''})
         </h2>
         <span className="text-xs text-fg-muted">
-          {page.project} · {page.scope}
+          {firstPage.project} · {firstPage.scope}
         </span>
       </div>
 
-      {!page.complete ? (
+      {restarted ? (
         <p
           role="status"
           className="rounded-sm border border-warning bg-warning-soft px-3 py-2 text-xs text-warning"
         >
-          Store history is incomplete ({(page.incomplete_reasons ?? []).join(', ')})
-          {page.gap ? ` — ${page.gap}` : ''}.
+          The case list or your access changed while paging; reloaded from page 1.
         </p>
       ) : null}
 
-      {page.cases.length > 0 ? (
+      {!complete ? (
+        <p
+          role="status"
+          className="rounded-sm border border-warning bg-warning-soft px-3 py-2 text-xs text-warning"
+        >
+          Store history is incomplete ({[...incompleteReasons].join(', ')}){gap ? ` — ${gap}` : ''}.
+        </p>
+      ) : null}
+
+      {allCases.length > 0 ? (
         <ul className="flex flex-col gap-2">
-          {page.cases.map((item) => (
+          {allCases.map((item) => (
             <li
               key={item.event}
               className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface-2 px-3 py-2 text-sm"
@@ -134,6 +236,30 @@ export function CaseList() {
             </li>
           ))}
         </ul>
+      ) : null}
+
+      {lastPage?.more ? (
+        <div className="flex flex-col gap-2">
+          {moreError ? (
+            <p role="alert" className="text-xs text-danger">
+              Could not load more cases: {moreError}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              ref={loadMoreRef}
+              variant="secondary"
+              onClick={loadingMore ? cancelLoadMore : () => void loadMore()}
+            >
+              {loadingMore ? 'Cancel' : 'Load more cases'}
+            </Button>
+            {loadingMore ? (
+              <span role="status" className="text-xs text-fg-muted">
+                Loading more cases… Press Escape to cancel.
+              </span>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </section>
   );

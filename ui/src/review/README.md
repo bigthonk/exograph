@@ -115,11 +115,15 @@ has case read access (`readers`) and vault read access to the configured `scope`
   `agent_reported` verdicts remain hidden for each candidate until the signed-in reviewer
   submits their own judgment for that candidate.
 - **Presentation order and exposure.** Assigned candidate presentation order, skipped
-  handles, and which candidates were actually shown are stored locally under
-  `exograph.review.case-session.1.` using opaque 64-hex handles only, strictly separate
-  from service verdicts. Verdicts are never stored in browser storage and are recovered
-  from `GET /api/cases/reviews` by any fresh authorized client.
+  handles, and which candidates actually entered the viewport or were interacted with
+  (`shown`) are stored locally under `exograph.review.case-session.1.` using opaque
+  64-hex handles only, strictly separate from service verdicts. Verdicts are never
+  stored in browser storage and are recovered from `GET /api/cases/reviews` by any fresh
+  authorized client.
 - **Retries, conflicts, stale revisions and access loss.** Transient submission failures
-  preserve the 32-hex `request_id` for idempotent retry. `409 review_conflict` reloads
-  review history and note freshness without silently retargeting or overwriting history.
-  Revoked access (`404 not_found`) immediately clears restricted case data.
+  preserve the frozen confirmed payload and its 32-hex `request_id` for idempotent retry
+  (requiring fresh confirmation if the underlying amendment or verification target
+  changes). `409 review_conflict` reloads review history and note freshness without
+  silently retargeting or overwriting history. On submission `404 not_found`, restricted
+  case data is immediately withheld until read authorization is re-verified, and failed
+  or revoked revalidation keeps it cleared.

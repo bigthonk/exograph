@@ -459,6 +459,7 @@ export default function ReviewPage() {
             }));
             if (kind === 'replace') {
               const next = new URLSearchParams(params);
+              next.delete('event');
               next.set('vault', item.vault);
               next.set('note', item.note);
               next.set('line', item.line_id);

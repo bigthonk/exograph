@@ -486,6 +486,7 @@ type CaseLookup =
       status: 'none';
       listIncomplete?: readonly CaseListIncompleteReason[];
       listGap?: string;
+      lookupTruncated?: boolean;
     }
   | { status: 'error'; message: string };
 
@@ -527,6 +528,7 @@ function VerifiedImpact() {
         let listIncomplete: readonly CaseListIncompleteReason[] | undefined;
         let listGap: string | undefined;
         let matched: CaseListItem | undefined;
+        let lookupTruncated = false;
         for (let i = 0; i < MAX_CASE_LOOKUP_PAGES; i++) {
           const page = await casesApi.listCases(cursor ? { cursor, limit: 50 } : { limit: 50 }, {
             signal: controller.signal,
@@ -539,6 +541,10 @@ function VerifiedImpact() {
           const found = findMatchingCase(page.cases, { vault, note, line, correction });
           if (found && (!matched || found.commit > matched.commit)) matched = found;
           if (!page.more || !page.cursor) break;
+          if (i === MAX_CASE_LOOKUP_PAGES - 1) {
+            lookupTruncated = true;
+            break;
+          }
           cursor = page.cursor;
         }
         if (controller.signal.aborted) return;
@@ -554,6 +560,7 @@ function VerifiedImpact() {
             status: 'none',
             ...(listIncomplete ? { listIncomplete } : {}),
             ...(listGap ? { listGap } : {}),
+            ...(lookupTruncated ? { lookupTruncated: true } : {}),
           });
         }
       } catch (err) {
@@ -749,6 +756,16 @@ function VerifiedImpact() {
               Revision case store history is incomplete ({caseLookup.listIncomplete.join(', ')})
               {caseLookup.listGap ? ` — ${caseLookup.listGap}` : ''}. No captured case matched this
               correction; showing live incoming links below.
+            </p>
+          ) : null}
+          {caseLookup.status === 'none' && caseLookup.lookupTruncated ? (
+            <p
+              role="status"
+              className="rounded-md border border-warning bg-warning-soft p-3 text-sm text-warning"
+            >
+              Automatic case lookup stopped at {String(MAX_CASE_LOOKUP_PAGES)} pages and more active
+              revision cases remain. Open the captured case from Decision review cases or its event
+              URL; showing live incoming links below.
             </p>
           ) : null}
           {restarted ? (
