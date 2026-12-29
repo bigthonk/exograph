@@ -51,14 +51,22 @@ Optional flags:
   report does not inspect the destination directory, suppresses destination-derived
   plan metadata (conflicts, existing matches, ambiguous titles), and returns the
   same unresolved result whether the vault is configured for other readers or
-  does not exist on disk. The collection is held to the same reach: one that
-  lies in a vault of this root which the caller cannot read, anywhere else in
-  the root, or in the `vaults/` of another root, is not read
-  (`source_not_in_caller_reach`), and neither is one that cannot be opened, so
-  the answer does not say whether a folder exists. A planned file that goes into
-  the `vaults/` of a root inside the collection keeps its row and loses its
-  title. Without `--as` the report reads what the person running it can read,
-  as `examples/import/plan` does.
+  does not exist on disk. The collection is held to the same reach, one folder
+  at a time from the top: inside this root it must lie in a vault that the
+  caller reads, no folder between the root and the collection may be a root of
+  its own (one that holds an `exograph.toml`), and below the vault each folder
+  must be one the server reads (no leading dot, no backslash). A vault that the
+  caller reads does not answer for a second root or a hidden folder inside it,
+  however deep. A collection in the `vaults/` of another root is not the
+  caller's either, and one outside every root is. Every refusal is the same
+  answer, byte for byte (`source_not_in_caller_reach`), and so is the one for a
+  collection that cannot be opened: the walk stops before the first folder that
+  is not the caller's, opens and lists nothing inside it, and does not say
+  whether a folder exists. A planned file that goes into the `vaults/` of a
+  root inside the collection keeps its row and loses its title, and where the
+  collection lies in a vault of this root, so does a file below any folder that
+  the collection itself could not have been. Without `--as` the report reads
+  what the person running it can read, as `examples/import/plan` does.
 - `--json`: emit structured JSON instead of text (in either local or
   `--shareable` mode).
 
@@ -156,6 +164,10 @@ inventory, source verification, and plan freshness):
   vault directory cannot be listed, or its listing gives nothing but an error,
   the report stops with exit status 2 as the planner does, instead of comparing
   the plan with nothing.
+- **`--as` refuses more than the server does**: a second root in a visible
+  folder of a vault is refused with everything below it, although the outer
+  root serves those notes to the vault's readers. A refusal means "not shown
+  to be the caller's", never "nobody else can read it".
 - **No symlink traversal or parent traversal**: `..` segments are rejected for
   plan, collection, vault, and root paths; plan files, collection, and root
   directories are opened step-by-step with `O_DIRECTORY | O_NOFOLLOW` /

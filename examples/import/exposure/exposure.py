@@ -453,10 +453,15 @@ def _read_planned_title(
     collection_fd: int,
     planned: PlannedFile,
     refuse_managed: bool = False,
+    served_only: bool = False,
 ) -> tuple[str | None, str | None, str]:
     """Read `planned.source` relative to `collection_fd`, verify checksum, and parse title."""
     raw, err = read_regular_file_at(
-        collection_fd, planned.source, MAX_NOTE_BYTES, refuse_managed=refuse_managed
+        collection_fd,
+        planned.source,
+        MAX_NOTE_BYTES,
+        refuse_managed=refuse_managed,
+        served_only=served_only,
     )
     if raw is None:
         return None, None, err or "unreadable_source_file"
@@ -672,7 +677,10 @@ def build_report(
         all_titles_ok = True
         for planned in plan.files:
             title, title_source, title_status = _read_planned_title(
-                collection_fd, planned, refuse_managed=caller_chain is not None
+                collection_fd,
+                planned,
+                refuse_managed=caller_chain is not None,
+                served_only=audience.source_managed,
             )
             candidate_titles[planned.source] = (title, title_source, title_status)
             if title_status != "ok":

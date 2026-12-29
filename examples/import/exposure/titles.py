@@ -576,6 +576,33 @@ def enters_managed_vaults(dir_fd: int, name: str) -> bool:
     return (target.st_dev, target.st_ino) == (vaults.st_dev, vaults.st_ino)
 
 
+def served_folder_name(name: str) -> bool:
+    """Whether the server reads the notes of a folder called `name` inside a vault
+    (`exo_vault::path::is_folder_name`): UTF-8, not empty, no leading dot, and no `/`, `\\`
+    or NUL. What lies in any other folder is served to nobody.
+    """
+    if not name or name.startswith(".") or any(ch in name for ch in "/\\\0"):
+        return False
+    try:
+        name.encode("utf-8", errors="strict")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def holds_config(dir_fd: int) -> bool:
+    """Whether the directory at `dir_fd` is an Exograph root of its own: it has an entry
+    `exograph.toml`. One that cannot be looked at counts as one. Opens and lists nothing.
+    """
+    try:
+        os.lstat("exograph.toml", dir_fd=dir_fd)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def _read_fd_bounded(fd: int, max_bytes: int) -> tuple[bytes | None, str | None]:
     try:
         st = os.fstat(fd)
@@ -604,11 +631,16 @@ def read_regular_file_at(
     max_bytes: int = MAX_NOTE_BYTES,
     *,
     refuse_managed: bool = False,
+    served_only: bool = False,
 ) -> tuple[bytes | None, str | None]:
     """Read a regular file at `/`-separated `rel` relative to `root_fd` without following symlinks.
 
     With `refuse_managed`, a path that goes into the `vaults/` of an Exograph root below
     `root_fd` is not opened: a caller's reach in one root says nothing about another's vaults.
+
+    With `served_only`, `root_fd` lies in a vault and is read for a caller of its root. Each
+    folder on the way down is then held to the rule that led to `root_fd`: one the server
+    does not read, or one that is a root of its own, is not entered.
     """
     if not rel or rel.startswith("/") or "\0" in rel:
         return None, "invalid_source_path"
@@ -622,6 +654,8 @@ def read_regular_file_at(
     try:
         for seg in segments[:-1]:
             if refuse_managed and enters_managed_vaults(cur_fd, seg):
+                return None, "source_not_in_caller_reach"
+            if served_only and not served_folder_name(seg):
                 return None, "source_not_in_caller_reach"
             try:
                 nxt = os.open(seg, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW, dir_fd=cur_fd)
@@ -645,6 +679,8 @@ def read_regular_file_at(
                 os.close(owned_fd)
             owned_fd = nxt
             cur_fd = nxt
+            if served_only and holds_config(cur_fd):
+                return None, "source_not_in_caller_reach"
 
         leaf = segments[-1]
         try:

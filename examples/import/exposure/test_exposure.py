@@ -1339,6 +1339,365 @@ class SourceReachTests(unittest.TestCase):
         text = self._run(plan, shelf)
         self.assertNotIn(self.CANARY, text.stdout.decode() + text.stderr.decode())
 
+    MEMO = b"---\ntitle: Nested Severance Canary\n---\nBody.\n"
+
+    def _second_root(self, at: Path, vault: str = "person/alex") -> Path:
+        """A root of its own at `at` that knows `person:bob` and his team too, and one of its vaults."""
+        collection = at / "vaults" / vault
+        collection.mkdir(parents=True)
+        (at / "exograph.toml").write_text(
+            'schema = 2\norganisation = "second"\n\n[people.alex]\n\n[people.bob]\nteams = ["public-team"]\n',
+            encoding="utf-8",
+        )
+        return collection
+
+    def _nestings(self) -> dict[str, tuple[Path, Path, bool]]:
+        """Collections that `person:bob` may not read although he reads `team/public-team`.
+
+        Each row is `(collection, stop, entered)`: `stop` is the first folder on the way down
+        that is not his, and `entered` says whether the walk may open that folder itself to
+        see that it is a root. Every collection holds the same one note.
+        """
+        public = self.public_vault
+        far = self.base / "far"
+        behind_link = self._second_root(far)
+        (public / "link").symlink_to(far, target_is_directory=True)
+        first = public / "one"
+        second = self._second_root(first, "team/public-team") / "two"
+        low = public / "deep/.h/one"
+        lower = self._second_root(low, "person/bob") / "two"
+        nested = public / "nested"
+        rows = {
+            "root in a vault the caller cannot read": (
+                self._second_root(self.alice_vault / "inner", "person/bob"), self.alice_vault, False,
+            ),
+            "root in a hidden folder": (self._second_root(public / ".other"), public / ".other", False),
+            "root in a plain folder": (self._second_root(nested), nested, True),
+            "the second root itself": (nested, nested, True),
+            "plain folder of the second root": (nested / "plain", nested, True),
+            "two levels": (self._second_root(second, "person/bob"), first, True),
+            "two levels below a hidden folder": (
+                self._second_root(lower, "person/bob"), public / "deep/.h", False,
+            ),
+            "a link between them": (public / "link/vaults/person/alex", far, False),
+            "the target of the link by its own path": (behind_link, far / "vaults", False),
+            "root next to the vaults": (
+                self._second_root(self.root / "side", "person/bob"), self.root / "side", False,
+            ),
+            "root among the vaults": (
+                self._second_root(self.root / "vaults/side", "person/bob"), self.root / "vaults/side", False,
+            ),
+            "hidden folder": (public / ".stash", public / ".stash", False),
+            "folder below a hidden folder": (public / ".stash/sub", public / ".stash", False),
+            "folder name the server does not read": (public / "back\\slash", public / "back\\slash", False),
+        }
+        for collection, _, _ in rows.values():
+            collection.mkdir(parents=True, exist_ok=True)
+            (collection / "memo.md").write_bytes(self.MEMO)
+        return rows
+
+    def _memo_plan(self) -> tuple[dict, Path]:
+        """One plan for every row, made where Bob may read: a plain folder of his team's vault."""
+        control = self.public_vault / "open/deep"
+        control.mkdir(parents=True)
+        (control / "memo.md").write_bytes(self.MEMO)
+        plan = make_plan_for_collection(control, self.bob_vault, "notes")
+        self.assertEqual([(f["source"], f["status"]) for f in plan["files"]], [("memo.md", "copy")])
+        self.assertNotIn(self.CANARY, json.dumps(plan))
+        return plan, control
+
+    def test_no_vault_answers_for_a_root_or_a_hidden_folder_inside_it(self):
+        rows = self._nestings()
+        plan, control = self._memo_plan()
+        modes = [
+            (*root_flags, *flags)
+            for root_flags in ([], ["--root", str(self.root)])
+            for flags in ([], ["--json"], ["--shareable"], ["--shareable", "--json"])
+        ]
+        before = snapshot(self.base)
+
+        # The one refusal: what a folder that does not exist anywhere gives.
+        refusal = {}
+        for mode in modes:
+            res = self._run(plan, self.base / "no-such-collection", *mode)
+            refusal[mode] = (res.returncode, res.stdout, res.stderr)
+            self.assertEqual(res.returncode, 0, res.stderr.decode())
+            self.assertNotIn(self.CANARY, res.stdout.decode() + res.stderr.decode())
+        for root_flags in ((), ("--root", str(self.root))):
+            body = json.loads(refusal[(*root_flags, "--json")][1])
+            self.assertEqual(body["destination"]["unresolved_reasons"], ["source_not_in_caller_reach"])
+            self.assertEqual(body["destination"]["policy_source"], "denied")
+            self.assertFalse(body["completeness"]["complete"])
+            for key in (
+                "proposed_additions", "already_present", "refused", "ambiguous_titles",
+                "existing_shared_entries", "existing_personal_entries",
+                "existing_unresolved_entries", "observed_existing_entries",
+            ):
+                self.assertIsNone(body[key], key)
+            # No count comes from the disk: two are the plan's own, the rest are unknown.
+            counts = json.loads(refusal[(*root_flags, "--shareable", "--json")][1])["counts"]
+            from_the_plan = {
+                "planned_files_total": len(plan["files"]),
+                "excluded": len(plan["ignored"]),
+                "excluded_by_reason": {},
+            }
+            self.assertEqual(plan["ignored"], [])
+            for key, value in counts.items():
+                self.assertEqual(value, from_the_plan.get(key), key)
+
+        def assert_refused(name: str, state: str, path: Path) -> None:
+            for mode in modes:
+                res = self._run(plan, path, *mode)
+                self.assertEqual(
+                    (res.returncode, res.stdout, res.stderr), refusal[mode], f"{name}, {state}, {mode}"
+                )
+
+        for name, (collection, _, _) in rows.items():
+            self.assertTrue((collection / "memo.md").is_file(), name)
+            assert_refused(name, "present", collection)
+            absent = collection.parent / "no-such-folder"
+            self.assertFalse(absent.exists(), name)
+            assert_refused(name, "absent", absent)
+
+        # The same plan and caller in a plain folder of the same vault: the refusals above
+        # come from the place, and from nothing else.
+        for root_flags in ([], ["--root", str(self.root)]):
+            body = json.loads(self._run(plan, control, *root_flags, "--json").stdout)
+            self.assertTrue(body["completeness"]["complete"], body["completeness"])
+            self.assertEqual([item["title"] for item in body["proposed_additions"]], ["Nested Severance Canary"])
+
+        # Without `--as` there is no caller to hold the collection to: the person at the
+        # keyboard reads their own disk, as the planner does. A link is never followed.
+        for name, (collection, _, _) in rows.items():
+            local = run_cli(
+                "-", str(collection), str(self.bob_vault), "--json", stdin_bytes=json.dumps(plan).encode()
+            )
+            if name == "a link between them":
+                self.assertEqual(local.returncode, 2, name)
+                self.assertNotIn(self.CANARY, local.stdout.decode() + local.stderr.decode())
+                continue
+            self.assertEqual(local.returncode, 0, name + local.stderr.decode())
+            body = json.loads(local.stdout)
+            self.assertIsNone(body["destination"]["caller_chain"], name)
+            self.assertEqual(body["destination"]["unresolved_reasons"], [], name)
+            self.assertEqual(
+                [item["title"] for item in body["proposed_additions"]], ["Nested Severance Canary"], name
+            )
+        self.assertEqual(before, snapshot(self.base))
+
+        # A collection that is there and cannot be opened is the third state.
+        if os.geteuid() == 0:
+            return
+        for name, (collection, _, _) in rows.items():
+            os.chmod(collection, 0)
+            try:
+                with self.assertRaises(PermissionError):
+                    os.listdir(collection)
+                assert_refused(name, "unreadable", collection)
+            finally:
+                os.chmod(collection, 0o755)
+
+    def test_the_walk_stops_before_the_first_folder_that_is_not_the_callers(self):
+        rows = self._nestings()
+
+        def place_of(target) -> tuple[int, int]:
+            st = os.fstat(target) if isinstance(target, int) else os.stat(target)
+            return st.st_dev, st.st_ino
+
+        real_open, real_listdir, real_scandir = os.open, os.listdir, os.scandir
+        fd_dir = Path("/proc/self/fd")
+        for name, (collection, stop, entered) in rows.items():
+            below = {place_of(path) for path in stop.rglob("*") if path.is_dir() and not path.is_symlink()}
+            self.assertTrue(below or collection == stop, name)
+            opened: set[tuple[int, int]] = set()
+            listed: set[tuple[int, int]] = set()
+
+            def spy_open(path, flags, mode=0o777, *, dir_fd=None):
+                fd = real_open(path, flags, mode, dir_fd=dir_fd)
+                opened.add(place_of(fd))
+                return fd
+
+            def spy_listdir(path="."):
+                listed.add(place_of(path))
+                return real_listdir(path)
+
+            def spy_scandir(path="."):
+                listed.add(place_of(path))
+                return real_scandir(path)
+
+            before_fds = len(list(fd_dir.iterdir())) if fd_dir.is_dir() else None
+            with (
+                mock.patch.object(os, "open", spy_open),
+                mock.patch.object(os, "supports_dir_fd", os.supports_dir_fd | {spy_open}),
+                mock.patch.object(os, "listdir", spy_listdir),
+                mock.patch.object(os, "scandir", spy_scandir),
+            ):
+                result = audience.resolve_audience(
+                    self.bob_vault, caller_chain=[("person", "bob")], source_dir=collection
+                )
+            after_fds = len(list(fd_dir.iterdir())) if fd_dir.is_dir() else None
+            self.assertEqual(result.unresolved_reasons, ["source_not_in_caller_reach"], name)
+            self.assertFalse(result.vault_access_allowed, name)
+            self.assertIsNone(result.source_fd, name)
+            self.assertIsNone(result.vault_fd, name)
+            self.assertEqual(before_fds, after_fds, f"{name}: a refusal left a descriptor open")
+            # The walk did run: it opened the root on its way.
+            self.assertIn(place_of(self.root), opened, name)
+            self.assertFalse(below & (opened | listed), f"{name}: something inside {stop.name} was opened or listed")
+            self.assertNotIn(place_of(stop), listed, name)
+            if not entered:
+                self.assertNotIn(place_of(stop), opened, name)
+            self.assertFalse(result.source_managed, name)
+
+    def _resolve(self, collection: Path) -> tuple[list[str], bool]:
+        """Bob's answer for `collection` from `resolve_audience`: its reasons, and whether the
+        collection was opened as one of the root's."""
+        result = audience.resolve_audience(
+            self.bob_vault, caller_chain=[("person", "bob")], source_dir=collection
+        )
+        for fd in (result.vault_fd, result.source_fd):
+            if fd is not None:
+                os.close(fd)
+        return result.unresolved_reasons, result.source_fd is not None and result.source_managed
+
+    def test_a_relative_path_is_walked_from_the_top_too(self):
+        hidden = self._second_root(self.public_vault / ".other")
+        (hidden / "memo.md").write_bytes(self.MEMO)
+        refused = (["source_not_in_caller_reach"], False)
+        self.addCleanup(os.chdir, os.getcwd())
+        for cwd, collection, expected in (
+            (self.public_vault, Path("drafts"), ([], True)),
+            (self.public_vault, Path("."), ([], True)),
+            (self.base, Path("root/vaults/team/public-team/drafts"), ([], True)),
+            (hidden, Path("."), refused),
+            (hidden.parent, Path("alex"), refused),
+            (self.public_vault / ".other", Path("vaults/person/alex"), refused),
+            (self.public_vault, Path(".other/vaults/person/alex"), refused),
+            (self.base, Path("root/vaults/team/public-team/.other/vaults/person/alex"), refused),
+            (self.alice_vault, Path("sources"), refused),
+            (self.root, Path("."), refused),
+            (self.root, Path("vaults"), refused),
+            (self.root, Path("vaults/team"), refused),
+        ):
+            os.chdir(cwd)
+            self.assertEqual(self._resolve(collection), expected, f"{collection} from {cwd}")
+
+    def test_the_walk_takes_no_name_on_trust(self):
+        drafts = self.public_vault / "drafts"
+        self.assertEqual(self._resolve(drafts), ([], True))
+        refused = (["source_not_in_caller_reach"], False)
+        root_place = (self.root.stat().st_dev, self.root.stat().st_ino)
+        drafts_place = (drafts.stat().st_dev, drafts.stat().st_ino)
+
+        # The place that was reached is looked at once more from below. Ancestors that are
+        # unknown, or that hold another root with the collection in its vaults, are a refusal.
+        for seen in (None, ([drafts_place], []), ([drafts_place, root_place], [root_place, (0, 0)])):
+            with mock.patch.object(audience, "ancestry", side_effect=[([root_place], []), seen]):
+                self.assertEqual(self._resolve(drafts), refused, seen)
+        loose = self.base / "loose"
+        loose.mkdir()
+        self.assertEqual(self._resolve(loose), ([], False))
+        loose_place = (loose.stat().st_dev, loose.stat().st_ino)
+        for seen in (None, ([loose_place], [(0, 0)]), ([loose_place, root_place], [])):
+            with mock.patch.object(audience, "ancestry", side_effect=[([root_place], []), seen]):
+                self.assertEqual(self._resolve(loose), refused, seen)
+
+        # The vault that the names spell must be the one the root holds under that name.
+        real_open_vault = audience._open_vault_relative_to_root
+
+        def another_vault(root_fd: int, vault_id: str):
+            return real_open_vault(root_fd, "person/bob" if vault_id == "team/public-team" else vault_id)
+
+        with mock.patch.object(audience, "_open_vault_relative_to_root", another_vault):
+            self.assertEqual(self._resolve(drafts), refused)
+        with mock.patch.object(
+            audience, "_open_vault_relative_to_root",
+            lambda root_fd, vault_id: (
+                (None, "vault_case_mismatch", "") if vault_id == "team/public-team" else real_open_vault(root_fd, vault_id)
+            ),
+        ):
+            self.assertEqual(self._resolve(drafts), refused)
+
+        # A folder between the root and the vault is held to the rule as well.
+        for folder in (self.root / "vaults", self.root / "vaults/team", self.public_vault, drafts):
+            config = folder / "exograph.toml"
+            config.write_text('schema = 2\norganisation = "between"\n', encoding="utf-8")
+            self.assertEqual(self._resolve(drafts), refused, folder)
+            config.unlink()
+            self.assertEqual(self._resolve(drafts), ([], True), folder)
+
+    def test_planned_files_follow_the_rule_that_led_to_the_collection(self):
+        # The collection is all of a vault that Bob reads. A plan written by hand names files
+        # in a folder of it that the server serves to nobody, and in a root of its own.
+        public = self.public_vault
+        nested = public / "nested"
+        in_its_vault = self._second_root(nested)
+        for folder in (public / "back\\slash", public / ".stash", nested / "plain"):
+            folder.mkdir()
+        for folder in (public / "back\\slash", public / ".stash", in_its_vault, nested / "plain", nested):
+            (folder / "memo.md").write_bytes(self.MEMO)
+        kept = {
+            "back\\slash/memo.md", "back\\slash/no-such-note.md", "nested/memo.md",
+            "nested/plain/memo.md", "nested/vaults/person/alex/memo.md",
+        }
+        plan = {
+            "version": 1,
+            "subtree": "sources/notes",
+            "files": [
+                {
+                    "source": source,
+                    "destination": f"sources/notes/{source}",
+                    "size": len(raw),
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "status": "copy",
+                }
+                for source, raw in sorted(
+                    [(source, self.MEMO) for source in kept] + [("drafts/open.md", b"# Open Draft\n")]
+                )
+            ],
+            "ignored": [],
+            "ambiguous_titles": [],
+        }
+        self.assertNotIn(self.CANARY, json.dumps(plan))
+        for root_flags in ([], ["--root", str(self.root)]):
+            for flags in ([], ["--json"], ["--shareable"], ["--shareable", "--json"]):
+                res = self._run(plan, public, *root_flags, *flags)
+                self.assertEqual(res.returncode, 0, res.stderr.decode())
+                self.assertNotIn(self.CANARY, res.stdout.decode() + res.stderr.decode(), flags)
+            body = json.loads(self._run(plan, public, *root_flags, "--json").stdout)
+            rows = {item["source"]: item for item in body["proposed_additions"]}
+            self.assertEqual(sorted(rows), sorted(kept | {"drafts/open.md"}))
+            self.assertEqual(rows["drafts/open.md"]["title"], "Open Draft")
+            self.assertEqual(rows["drafts/open.md"]["title_status"], "ok")
+            for source in kept:
+                # One answer for a note that is there and one that is not.
+                self.assertIsNone(rows[source]["title"], source)
+                self.assertEqual(rows[source]["title_status"], "source_not_in_caller_reach", source)
+            self.assertFalse(body["completeness"]["complete"])
+            self.assertIn("source_not_in_caller_reach", body["completeness"]["missing_data_reasons"])
+            share = json.loads(self._run(plan, public, *root_flags, "--shareable", "--json").stdout)
+            self.assertIsNone(share["counts"]["newly_discoverable_titles"])
+
+        # A plan cannot name a hidden folder. The reader refuses one all the same, there or not.
+        vault_fd = titles.open_plain_directory(public)
+        try:
+            for note in (".stash/memo.md", ".stash/no-such-note.md"):
+                self.assertEqual(
+                    titles.read_regular_file_at(vault_fd, note, served_only=True),
+                    (None, "source_not_in_caller_reach"),
+                )
+            self.assertEqual(titles.read_regular_file_at(vault_fd, ".stash/memo.md"), (self.MEMO, None))
+        finally:
+            os.close(vault_fd)
+
+        # A collection that no root manages is the caller's own business, as before.
+        loose = self.base / "loose"
+        (loose / "back\\slash").mkdir(parents=True)
+        (loose / "back\\slash/memo.md").write_bytes(self.MEMO)
+        plan["files"] = [item for item in plan["files"] if item["source"] == "back\\slash/memo.md"]
+        body = json.loads(self._run(plan, loose, "--json").stdout)
+        self.assertEqual([item["title"] for item in body["proposed_additions"]], ["Nested Severance Canary"])
+
 
 class EnclosingRootTests(unittest.TestCase):
     """B2: a vault of a root that lies in the `vaults/` of another root is read by that

@@ -13,7 +13,8 @@ the exact same root directory object.
 A root that lies in the `vaults/` of another root is read by that root's readers too. Its
 vaults are reported as unresolved, and a caller named with `--as` is refused, because one
 root's `exograph.toml` cannot say who the other lets in. With `--as`, the collection is
-opened here as well, and only where the caller's reach covers it.
+opened here as well, and only where the caller's reach covers it: it is reached folder by
+folder from the top, and the walk stops before the first folder that is not the caller's.
 """
 
 from __future__ import annotations
@@ -26,7 +27,15 @@ import stat
 import tomllib
 import unicodedata
 
-from titles import ancestry, open_plain_directory, reject_parent_traversal, rust_strip
+from titles import (
+    ancestry,
+    enters_managed_vaults,
+    holds_config,
+    open_plain_directory,
+    reject_parent_traversal,
+    rust_strip,
+    served_folder_name,
+)
 
 MAX_CHAIN_LEN = 8
 MAX_U64 = (1 << 64) - 1
@@ -645,52 +654,109 @@ def _open_vault_relative_to_root(root_fd: int, vault_id: str) -> tuple[int | Non
             os.close(owned_fd)
 
 
-def _source_within_reach(root_fd: int, read_vaults: frozenset[str], source_fd: int) -> bool:
-    """Whether a caller with `read_vaults` in the root at `root_fd` may read `source_fd`.
+def _vault_spelled(below_root: list[str]) -> tuple[str, int] | None:
+    """The vault id that the folder names below a root spell, and how many names it takes."""
+    if below_root[:2] == ["vaults", "org"]:
+        return "org", 2
+    if len(below_root) >= 3 and below_root[0] == "vaults" and below_root[1] in ("team", "person", "agent"):
+        return f"{below_root[1]}/{below_root[2]}", 3
+    return None
 
-    A directory that no root manages is the caller's own business. One inside this root must
-    lie in a vault the caller reads. One in the `vaults/` of any other root is refused: the
-    caller's identity means nothing there. Directories are told apart by device and inode,
-    so another spelling of a path gives the same answer.
+
+def _walk_to_source(root_fd: int, read_vaults: frozenset[str], source_dir: Path) -> tuple[int, bool] | None:
+    """Walk down to the collection one folder at a time, for a caller with `read_vaults` in
+    the root at `root_fd`. Returns its descriptor and whether it lies in that root, or None
+    at the first folder that is not the caller's to enter. Nothing in that folder has then
+    been opened or listed. Raises `OSError` or `ValueError` where a folder cannot be opened.
+
+    Above the root, and beside it, a folder is the caller's own business unless it is the
+    `vaults/` of some root: the caller's identity means nothing there. From the root down,
+    the names must spell a vault that the caller reads, as the root holds it on disk. No
+    folder below the root may be a root of its own, whatever the vault around it says, and
+    below the vault each must be one the server reads. So an outer vault never answers for a
+    root or a hidden folder inside it. The root is known by device and inode, and the place
+    reached is checked against its ancestors the same way.
     """
-    placed = ancestry(source_fd)
-    if placed is None:
-        return False
-    chain, managing_roots = placed
+    reject_parent_traversal(source_dir)
+    path = source_dir if source_dir.is_absolute() else Path(os.getcwd()) / source_dir
+    names = list(path.parts[1:])
     root_st = os.fstat(root_fd)
-    if (root_st.st_dev, root_st.st_ino) not in chain:
-        return not managing_roots
-    for vault_id in sorted(read_vaults):
-        vault_fd, _, _ = _open_vault_relative_to_root(root_fd, vault_id)
-        if vault_fd is None:
-            continue
-        try:
-            vault_st = os.fstat(vault_fd)
-        finally:
-            os.close(vault_fd)
-        if (vault_st.st_dev, vault_st.st_ino) in chain:
-            return True
-    return False
+    root_place = (root_st.st_dev, root_st.st_ino)
+    flags = os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW
+
+    fd = os.open(path.parts[0], flags)
+
+    def place() -> tuple[int, int]:
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode):
+            raise ValueError("expected a plain directory, without symlinks")
+        return st.st_dev, st.st_ino
+
+    def enter(name: str) -> None:
+        nonlocal fd
+        entered = os.open(name, flags, dir_fd=fd)
+        left, fd = fd, entered
+        os.close(left)
+
+    try:
+        inside = place() == root_place
+        while names and not inside:
+            name = names.pop(0)
+            if enters_managed_vaults(fd, name):
+                return None
+            enter(name)
+            inside = place() == root_place
+
+        if inside:
+            spelled = _vault_spelled(names)
+            if spelled is None or spelled[0] not in read_vaults:
+                return None
+            vault_id, vault_depth = spelled
+            vault_fd, _, _ = _open_vault_relative_to_root(root_fd, vault_id)
+            if vault_fd is None:
+                return None
+            try:
+                vault_st = os.fstat(vault_fd)
+            finally:
+                os.close(vault_fd)
+            for depth, name in enumerate(names, start=1):
+                if depth > vault_depth and not served_folder_name(name):
+                    return None
+                enter(name)
+                if holds_config(fd):
+                    return None
+                if depth == vault_depth and place() != (vault_st.st_dev, vault_st.st_ino):
+                    return None
+
+        placed = ancestry(fd)
+        if placed is None:
+            return None
+        chain, managing_roots = placed
+        if inside:
+            if managing_roots != [root_place]:
+                return None
+        elif managing_roots or root_place in chain:
+            return None
+        source_fd, fd = fd, -1
+        return source_fd, inside
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
-def _open_source_within_reach(root_fd: int, read_vaults: frozenset[str], source_dir: Path) -> int | None:
-    """Open the collection for a caller and return its descriptor, which the caller owns.
+def _open_source_within_reach(
+    root_fd: int, read_vaults: frozenset[str], source_dir: Path
+) -> tuple[int, bool] | None:
+    """Open the collection for a caller. Returns its descriptor, which the caller owns, and
+    whether it lies in a vault of the root.
 
     None when the caller's reach does not cover it, and also when it cannot be opened or
     placed. One answer for all of these: a refusal must not say whether a folder exists.
     """
     try:
-        source_fd = open_plain_directory(source_dir)
-    except ValueError:
+        return _walk_to_source(root_fd, read_vaults, source_dir)
+    except (OSError, ValueError):
         return None
-    try:
-        allowed = _source_within_reach(root_fd, read_vaults, source_fd)
-    except OSError:
-        allowed = False
-    if not allowed:
-        os.close(source_fd)
-        return None
-    return source_fd
 
 
 @dataclass(frozen=True)
@@ -723,6 +789,7 @@ class AudienceResult:
     caller_chain: list[str] | None
     vault_fd: int | None = None
     source_fd: int | None = None
+    source_managed: bool = False  # the collection lies in a vault of the root
 
 
 def _compute_known_readers(org: OrgConfig, vault_id: str) -> KnownReaders:
@@ -791,6 +858,7 @@ def resolve_audience(
     collection outside the caller's reach is a refusal with nothing opened for reading.
     """
     caller_names = [format_identity(i) for i in caller_chain] if caller_chain else None
+    source_managed = False
     candidate_root, vault_id, vault_kind, loc_code, loc_detail = _locate_vault_lexical(vault_path, explicit_root)
 
     def unresolved(
@@ -821,6 +889,7 @@ def resolve_audience(
             caller_chain=caller_names,
             vault_fd=bound_vault_fd,
             source_fd=bound_source_fd,
+            source_managed=source_managed and bound_source_fd is not None,
         )
 
     root_fd: int | None = None
@@ -984,7 +1053,9 @@ def resolve_audience(
         source_fd: int | None = None
         try:
             if caller_chain is not None and source_dir is not None:
-                source_fd = _open_source_within_reach(root_fd, caller_reach[0], source_dir)
+                opened = _open_source_within_reach(root_fd, caller_reach[0], source_dir)
+                if opened is not None:
+                    source_fd, source_managed = opened
                 if source_fd is None:
                     os.close(bound_vault_fd)
                     return unresolved(
@@ -1077,6 +1148,7 @@ def resolve_audience(
                 caller_chain=caller_names,
                 vault_fd=bound_vault_fd,
                 source_fd=source_fd,
+                source_managed=source_managed,
             )
         except BaseException:
             os.close(bound_vault_fd)
