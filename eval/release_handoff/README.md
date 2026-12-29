@@ -133,15 +133,18 @@ python3 eval/release_handoff/companion.py --target "$target" --name "$NAME" \
 ```
 
 The checker runs only the extracted service executable and the supplied
-companion path in isolated temporary homes. It never substitutes a checkout
-binary when a packaged feature is missing, and checks both the executable and
-companion SHA-256 digests before and after the run. It records archive,
-executable (`--version` and authenticated hosted `status` version), companion
-(`sha256`, `serverInfo`, protocol version) provenance and `skipped_platforms`.
+companion path in isolated temporary homes (including the standalone
+`--version` check, whose output is validated before entering provenance). It
+never substitutes a checkout binary when a packaged feature is missing, and
+checks both the executable and companion SHA-256 digests from initial
+extraction through the end of the run. It records archive, executable
+(`--version` and authenticated hosted `status` version), companion (`sha256`,
+`serverInfo`, protocol version) provenance and `skipped_platforms`.
 
-1. **Discovery**: runs `initialize`, `notifications/initialized` and
-   `tools/list`, requiring read-only `action_check` with `action` and `handoff`
-   inputs.
+1. **Discovery**: runs `initialize`, `notifications/initialized` and bounded
+   paginated `tools/list`, requiring read-only `action_check` with an
+   object `inputSchema` matching the `action` and `handoff` contract and
+   consistent discovery metadata across trials.
 2. **Decision agreement**: reuses the [hosted decision](../hosted_decision/score.py)
    seed 1 expectations on a disposable loopback server with separate writer and
    reader credentials:
@@ -158,8 +161,14 @@ executable (`--version` and authenticated hosted `status` version), companion
    and a handoff checked after revoking the reader's credential (independently
    confirming the service rejects the revoked token while keeping the writer
    session healthy) both return fail-closed `unavailable` (`cannot_verify`)
-   without modifying files from launch through shutdown or disclosing
-   credentials or private canary text.
+   without modifying protected root state (all files, directories, symlinks and
+   permission modes under the temporary root, including root-level entries,
+   `exograph.toml`, `credentials/`, and `vaults/` with `.git/` and `.exograph/`,
+   excluding only the server's runtime `index/` directory and the verifier's own
+   expected writer updates and credential revocation) from launch through
+   shutdown, without disclosing raw or JSON-escaped credentials or private
+   canary text on stdout or stderr, and with clean writer session and temporary
+   root cleanup.
 
 Require `PASS` and exit 0 on each native release runner before making claims
 about that platform.
@@ -177,9 +186,10 @@ about that platform.
   `INCONCLUSIVE` as a pass or as proof of a wrong action.
 
 To exercise the explicit companion and negative-control stubs (incomplete reply,
-`cannot_verify`, wrong action verdict, missing tool, private-vault bypass,
-revoked-credential bypass, and credential disclosure) against the same local
-archive, run:
+`cannot_verify`, wrong action verdict, missing tool, paginated writable tool,
+private-vault verdict bypass without identifiers, revoked-credential bypass,
+Unicode-escaped inline disclosure, shutdown JSON-escaped disclosure, and
+oversized-reply disclosure) against the same local archive, run:
 
 ```sh
 python3 eval/release_handoff/test_companion.py --target "$target" --name "$NAME" \

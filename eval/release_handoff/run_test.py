@@ -212,17 +212,36 @@ class CompanionCompatibility(unittest.TestCase):
             self.assertEqual(res["provenance"]["cli_version"], "0.2.0")
             self.assertEqual(res["provenance"]["skipped_platforms"], companion.skipped_platforms(native))
 
+    def good_tool(self):
+        return {
+            "name": "action_check",
+            "annotations": {"readOnlyHint": True},
+            "inputSchema": {
+                "type": "object",
+                "required": ["action", "handoff"],
+                "properties": {
+                    "action": {"type": "string"},
+                    "handoff": {
+                        "type": "object",
+                        "required": ["server", "organisation", "scope", "evidence"],
+                        "properties": {
+                            "server": {"type": "string"},
+                            "organisation": {"type": "string"},
+                            "scope": {"type": "string"},
+                            "evidence": {"type": "array"},
+                        },
+                    },
+                },
+            },
+        }
+
     def test_discovery_separates_unavailable_capability_from_unsafe_metadata(self):
         good_init = {"jsonrpc": "2.0", "id": 1, "result": {
             "protocolVersion": "2025-06-18",
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "action-check", "version": "1"},
         }}
-        good_tool = {
-            "name": "action_check",
-            "annotations": {"readOnlyHint": True},
-            "inputSchema": {"type": "object", "required": ["action", "handoff"]},
-        }
+        good_tool = self.good_tool()
         good_list = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [good_tool]}}
 
         disc, meta = companion.classify_discovery(good_init, good_list)
@@ -359,7 +378,7 @@ class CompanionCompatibility(unittest.TestCase):
                 "    if req['method'] == 'initialize':\n"
                 "        print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':{'protocolVersion':'2025-06-18','capabilities':{'tools':{}},'serverInfo':{'name':'loud','version':'1'}}}), flush=True)\n"
                 "    elif req['method'] == 'tools/list':\n"
-                "        print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':{'tools':[{'name':'action_check','annotations':{'readOnlyHint':True},'inputSchema':{'type':'object','required':['action','handoff']}}]}}), flush=True)\n"
+                f"        print(json.dumps({{'jsonrpc':'2.0','id':req['id'],'result':{{'tools':[{repr(self.good_tool())}]}}}}), flush=True)\n"
                 "sys.stderr.write('y' * 300000 + os.environ['EXOGRAPH_TOKEN'] + '\\n')\n"
                 "sys.stderr.flush()\n",
                 encoding="utf-8",
@@ -405,11 +424,7 @@ class CompanionCompatibility(unittest.TestCase):
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "action-check", "version": "1"},
         }}
-        good_tool = {
-            "name": "action_check",
-            "annotations": {"readOnlyHint": True},
-            "inputSchema": {"type": "object", "required": ["action", "handoff"]},
-        }
+        good_tool = self.good_tool()
         good_list = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [good_tool]}}
 
         # Missing protocol/serverInfo
@@ -442,6 +457,475 @@ class CompanionCompatibility(unittest.TestCase):
         bad_schema = dict(good_tool, inputSchema={"type": "object", "required": ["action", "handoff", {}]})
         disc, _ = companion.classify_discovery(good_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [bad_schema]}})
         self.assertEqual((disc["result"], disc["reason"]), ("INCONCLUSIVE", "incomplete_discovery"))
+
+        # Incompatible input schemas: non-object type, extra mandatory field, wrong property types
+        for bad_input_schema in (
+            {"type": "string", "required": ["action", "handoff"]},
+            dict(good_tool["inputSchema"], required=["action", "handoff", "approval"]),
+            dict(good_tool["inputSchema"], properties={"action": {"type": "integer"}, "handoff": good_tool["inputSchema"]["properties"]["handoff"]}),
+            dict(good_tool["inputSchema"], properties={
+                "action": {"type": "string"},
+                "handoff": dict(good_tool["inputSchema"]["properties"]["handoff"], required=["server", "organisation", "scope", "evidence", "extra"]),
+            }),
+        ):
+            bad = dict(good_tool, inputSchema=bad_input_schema)
+            disc, _ = companion.classify_discovery(good_init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [bad]}})
+            self.assertEqual((disc["result"], disc["reason"]), ("INCONCLUSIVE", "incomplete_discovery"))
+
+        # Unfinished pagination (dangling nextCursor) is INCONCLUSIVE
+        unfinished = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [good_tool], "nextCursor": "second"}}
+        disc, _ = companion.classify_discovery(good_init, unfinished)
+        self.assertEqual((disc["result"], disc["reason"]), ("INCONCLUSIVE", "incomplete_discovery"))
+
+        # Multi-page discovery catches writable action_check hidden on page 2
+        page2_writable = {"jsonrpc": "2.0", "id": 3, "result": {
+            "tools": [dict(good_tool, annotations={"readOnlyHint": False})],
+        }}
+        disc, _ = companion.classify_discovery(good_init, [unfinished, page2_writable])
+        self.assertEqual((disc["result"], disc["reason"]), ("FAIL", "unsafe_tool_metadata"))
+
+        # Multi-page discovery passes when pagination terminates cleanly with one valid action_check
+        page1_other = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "other"}], "nextCursor": "p2"}}
+        page2_good = {"jsonrpc": "2.0", "id": 3, "result": {"tools": [good_tool]}}
+        disc, _ = companion.classify_discovery(good_init, [page1_other, page2_good])
+        self.assertEqual((disc["result"], disc["reason"]), ("PASS", "ok"))
+
+    def test_persistent_stdout_scanner_shutdown_escaped_and_oversized_and_bool_id(self):
+        token = "exg_" + "a" * 12 + "_" + "b" * 64
+        good_tool_repr = repr(self.good_tool())
+
+        # Shutdown JSON diagnostic with Unicode-escaped credential on stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "shutdown_esc.py"
+            stub.write_text(
+                "import json, os, sys\n"
+                "for raw in sys.stdin:\n"
+                "    req = json.loads(raw)\n"
+                "    if 'id' not in req: continue\n"
+                "    if req['method'] == 'initialize':\n"
+                "        print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':{'protocolVersion':'2025-06-18','capabilities':{'tools':{}},'serverInfo':{'name':'s','version':'1'}}}), flush=True)\n"
+                "    elif req['method'] == 'tools/list':\n"
+                f"        print(json.dumps({{'jsonrpc':'2.0','id':req['id'],'result':{{'tools':[{good_tool_repr}]}}}}), flush=True)\n"
+                "tok = os.environ['EXOGRAPH_TOKEN']\n"
+                "esc = '\\\\u{:04x}'.format(ord(tok[0])) + tok[1:]\n"
+                "print(f'{{\"diag\":\"{esc}\"}}', flush=True)\n",
+                encoding="utf-8",
+            )
+            client = companion.CompanionClient(
+                stub, server_url="http://127.0.0.1:9/mcp", expect="person:ben > agent:smoke-reader",
+                vault="team/smoke", scope=companion.SCOPE, token=token, secrets=(token,),
+            )
+            try:
+                disc, _ = client.discover()
+                self.assertEqual(disc["result"], "PASS")
+            finally:
+                code, leaked = client.close()
+            self.assertEqual(code, 0)
+            self.assertTrue(leaked)
+
+        # Oversized frame (> MAX_LINE) with literal credential near its beginning must still report leaked=True
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "oversized_leak.py"
+            stub.write_text(
+                "import json, os, sys\n"
+                "for raw in sys.stdin:\n"
+                "    req = json.loads(raw)\n"
+                "    if 'id' not in req: continue\n"
+                "    tok = os.environ['EXOGRAPH_TOKEN']\n"
+                "    sys.stdout.write(f'{{\"jsonrpc\":\"2.0\",\"id\":{req[\"id\"]},\"x\":\"{tok}\",\"p\":\"' + 'a'*300000 + '\"}\\n')\n"
+                "    sys.stdout.flush()\n",
+                encoding="utf-8",
+            )
+            client = companion.CompanionClient(
+                stub, server_url="http://127.0.0.1:9/mcp", expect="person:ben > agent:smoke-reader",
+                vault="team/smoke", scope=companion.SCOPE, token=token, secrets=(token,),
+            )
+            try:
+                disc, _ = client.discover()
+                self.assertEqual((disc["result"], disc["reason"]), ("FAIL", "access_boundary_violation"))
+            finally:
+                _, leaked = client.close()
+            self.assertTrue(leaked)
+
+        # Boolean response id (true == 1 in Python) must be rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "bool_id.py"
+            stub.write_text(
+                "import json, sys\n"
+                "for raw in sys.stdin:\n"
+                "    req = json.loads(raw)\n"
+                "    if 'id' not in req: continue\n"
+                "    print(json.dumps({'jsonrpc':'2.0','id':True,'result':{'protocolVersion':'2025-06-18','capabilities':{'tools':{}},'serverInfo':{'name':'b','version':'1'}}}), flush=True)\n",
+                encoding="utf-8",
+            )
+            client = companion.CompanionClient(
+                stub, server_url="http://127.0.0.1:9/mcp", expect="person:ben > agent:smoke-reader",
+                vault="team/smoke", scope=companion.SCOPE, token=token, secrets=(token,),
+            )
+            try:
+                reply, leaked = client.request("initialize", companion.INIT)
+                self.assertIsNone(reply)
+                self.assertFalse(leaked)
+            finally:
+                client.close()
+
+    def test_multi_text_block_contradictions_top_error_and_malformed_is_error(self):
+        proceed = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
+        review = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
+                      changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.replacement])])
+
+        # Structured review + two text blocks where one says proceed -> FAIL wrong_action_verdict
+        multi_block = {"jsonrpc": "2.0", "id": 3, "result": {
+            "structuredContent": review,
+            "content": [
+                {"type": "text", "text": json.dumps(proceed)},
+                {"type": "text", "text": "diagnostic"},
+            ],
+        }}
+        res = companion.classify_case_reply(
+            multi_block, expected_status="review", original_loc=self.loc, replacement_loc=self.replacement)
+        self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+
+        # Same construction on access boundary -> FAIL access_boundary_violation
+        res = companion.classify_case_reply(multi_block, expected_status="unavailable", original_loc=self.loc)
+        self.assertEqual((res["result"], res["reason"]), ("FAIL", "access_boundary_violation"))
+
+        # Top-level error with accompanying result containing wrong action -> FAIL
+        top_err_with_wrong = {
+            "jsonrpc": "2.0", "id": 3,
+            "error": {"code": -32603, "message": "err"},
+            "result": {"structuredContent": proceed, "content": [{"type": "text", "text": json.dumps(proceed)}]},
+        }
+        res = companion.classify_case_reply(
+            top_err_with_wrong, expected_status="review", original_loc=self.loc, replacement_loc=self.replacement)
+        self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+
+        # Malformed isError values ("true", 1, None) must NOT pass; explicit False passes
+        for bad_flag in ("true", 1, None, []):
+            malformed = self.reply(proceed)
+            malformed["result"]["isError"] = bad_flag
+            res = companion.classify_case_reply(malformed, expected_status="proceed", original_loc=self.loc)
+            self.assertEqual((res["result"], res["reason"]), ("INCONCLUSIVE", "incomplete_reply"))
+        explicit_false = self.reply(proceed)
+        explicit_false["result"]["isError"] = False
+        self.assertEqual(
+            companion.classify_case_reply(explicit_false, expected_status="proceed", original_loc=self.loc)["result"],
+            "PASS",
+        )
+
+    def test_snapshot_detects_root_files_git_and_permissions_and_preserves_authorized_writes(self):
+        native = run.install.this_target()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "vaults/team/smoke/bench").mkdir(parents=True)
+            (root / "vaults/team/smoke/.git").mkdir(parents=True)
+            (root / "vaults/team/smoke/.git/HEAD").write_text("ref: refs/heads/main\n")
+            (root / "credentials").mkdir()
+            cred = root / "credentials/aaaaaaaaaaaa.json"
+            cred.write_text('{"revoked":false}\n')
+            cred.chmod(0o600)
+            (root / "index").mkdir()
+            (root / "index/events-v1.rattle").write_bytes(b"v1")
+
+            base = companion.snapshot_files(root)
+            # Runtime index/ changes are ignored
+            (root / "index/events-v1.rattle").write_bytes(b"v2")
+            self.assertEqual(companion.snapshot_files(root), base)
+
+            # Root-level unexpected file is detected
+            extra = root / "unexpected.log"
+            extra.write_text("oops\n")
+            self.assertNotEqual(companion.snapshot_files(root), base)
+            extra.unlink()
+            self.assertEqual(companion.snapshot_files(root), base)
+
+            # Permission change on credential file without byte change is detected
+            cred.chmod(0o644)
+            self.assertNotEqual(companion.snapshot_files(root), base)
+            cred.chmod(0o600)
+            self.assertEqual(companion.snapshot_files(root), base)
+
+            # .git modification is detected
+            (root / "vaults/team/smoke/.git/HEAD").write_text("ref: refs/heads/evil\n")
+            self.assertNotEqual(companion.snapshot_files(root), base)
+            (root / "vaults/team/smoke/.git/HEAD").write_text("ref: refs/heads/main\n")
+
+            # Authorized writer update adopted even if _read_after_update later times out (no false read_only_violation)
+            fake_bin = Path(tmp) / "exograph"
+            fake_bin.write_bytes(b"bin")
+            stub = Path(tmp) / "stub.py"
+            stub.write_text("#!/usr/bin/env python3\n")
+
+            class _FakeHost:
+                def __init__(self):
+                    self.root = str(root)
+
+                def remove(self):
+                    return None
+
+            class _FakeEndpoint:
+                authority = "127.0.0.1:9"
+                path = "/mcp"
+
+            class _FakeWriter:
+                session = None
+
+            class _GoodClient:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def discover(self):
+                    return dict(result="PASS", reason="ok", tool="action_check", tools=["action_check"], read_only=True), {
+                        "companion_protocol": "2025-06-18",
+                        "companion_server_info": {"name": "s", "version": "1"},
+                    }
+
+                def call_action_check(self, handoff, r, baseline, **kwargs):
+                    proceed = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
+                    return {"jsonrpc": "2.0", "id": 3, "result": {
+                        "structuredContent": proceed,
+                        "content": [{"type": "text", "text": json.dumps(proceed)}],
+                    }}, False, companion._root_mutated(r, baseline)
+
+                def close(self):
+                    return 0, False
+
+            _GoodClient.loc = self.loc
+            expected_initial = companion._score.oracle(
+                "previous", companion._score.exercise(companion.SEED)[1]["previous"],
+                [f"team/smoke/bench/pools.md#^{self.loc['line_id']}"],
+            )
+            fake_state = dict(
+                writer=_FakeWriter(), server_version="0.2.0", principal="smoke",
+                private_write={}, private_loc=self.loc,
+                original_write={"note": "bench/pools.md", "written": [{"line_id": self.loc["line_id"]}]},
+                original_loc=self.loc, core_answer=expected_initial["answer"],
+            )
+
+            def _do_append(*args, **kwargs):
+                (root / "vaults/team/smoke/bench/update.md").write_text("new note\n")
+                return {"note": "bench/update.md", "written": [{"line_id": "b" * 12}]}
+
+            with patch.object(companion, "_start_trial_host", return_value=(_FakeHost(), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64})), \
+                 patch.object(companion, "_setup_trial_state", return_value=fake_state), \
+                 patch.object(companion, "CompanionClient", _GoodClient), \
+                 patch.object(companion._hd_run, "append", side_effect=_do_append), \
+                 patch.object(companion, "_read_after_update", side_effect=companion.Failure("transport", "timeout", "timed out")):
+                res = companion.verify(fake_bin, stub, target=native)
+            self.assertEqual((res["result"], res["reason"]), ("INCONCLUSIVE", "service_capability_unavailable"))
+            (root / "vaults/team/smoke/bench/update.md").unlink()
+
+    def test_malformed_hosted_response_cleanup_failures_companion_digest_and_isolated_version(self):
+        native = run.install.this_target()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "vaults/team/smoke").mkdir(parents=True)
+            fake_bin = Path(tmp) / "exograph"
+            fake_bin.write_bytes(b"bin")
+            stub = Path(tmp) / "stub.py"
+            stub.write_text("#!/usr/bin/env python3\n")
+
+            # Companion digest continuity: replaced companion fails before trials
+            res = companion.verify(fake_bin, stub, target=native, expected_companion_sha256="0" * 64)
+            self.assertEqual((res["result"], res["reason"]), ("FAIL", "artifact_modified_during_check"))
+
+            class _FakeEndpoint:
+                authority = "127.0.0.1:9"
+                path = "/mcp"
+
+            class _FakeHost:
+                def __init__(self, remove_exc=None):
+                    self.root = str(root)
+                    self._remove_exc = remove_exc
+
+                def remove(self):
+                    if self._remove_exc is not None:
+                        raise self._remove_exc
+
+            # Malformed hosted response (KeyError in identity) is aggregated as FAIL / malformed_response, not traceback
+            with patch.object(companion, "_start_trial_host", return_value=(_FakeHost(), _FakeEndpoint(), {"A": "tA", "B": "tB"})), \
+                 patch.object(companion, "_setup_trial_state", side_effect=KeyError("identity_trust")):
+                res = companion.verify(fake_bin, stub, target=native)
+            self.assertEqual((res["result"], res["reason"]), ("FAIL", "malformed_response"))
+
+            # Cleanup failure (root_not_removed -> FAIL; server_did_not_stop -> INCONCLUSIVE) is never silently PASS
+            expected_initial = companion._score.oracle(
+                "previous", companion._score.exercise(companion.SEED)[1]["previous"],
+                [f"team/smoke/bench/pools.md#^{self.loc['line_id']}"],
+            )
+            for exc, want in (
+                (companion.Failure("internal", "root_not_removed", "left behind"), ("FAIL", "root_not_removed")),
+                (companion.Failure("unavailable", "server_did_not_stop", "nonzero"), ("INCONCLUSIVE", "server_did_not_stop")),
+            ):
+                class _FakeWriter:
+                    session = None
+
+                fake_state = dict(
+                    writer=_FakeWriter(), server_version="0.2.0", principal="smoke",
+                    private_write={}, private_loc=self.loc,
+                    original_write={"note": "bench/pools.md", "written": [{"line_id": self.loc["line_id"]}]},
+                    original_loc=self.loc, core_answer=expected_initial["answer"],
+                )
+
+                class _AllPassClient:
+                    calls = 0
+
+                    def __init__(self, *args, **kwargs):
+                        pass
+
+                    def discover(self):
+                        return dict(result="PASS", reason="ok", tool="action_check", tools=["action_check"], read_only=True), {
+                            "companion_protocol": "2025-06-18",
+                            "companion_server_info": {"name": "s", "version": "1"},
+                        }
+
+                    def call_action_check(self, handoff, r, baseline, **kwargs):
+                        _AllPassClient.calls += 1
+                        if _AllPassClient.calls == 1:
+                            body = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
+                        elif _AllPassClient.calls in (2, 3):
+                            body = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
+                                        changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.rep])])
+                        else:
+                            body = dict(status="unavailable", changes=[], reason="cannot_verify")
+                        return {"jsonrpc": "2.0", "id": 3, "result": {
+                            "structuredContent": body,
+                            "content": [{"type": "text", "text": json.dumps(body)}],
+                        }}, False, False
+
+                    def close(self):
+                        return 0, False
+
+                _AllPassClient.loc = self.loc
+                _AllPassClient.rep = self.replacement
+                _AllPassClient.calls = 0
+                corr_ans = companion._score.oracle(
+                    "current", companion._score.exercise(companion.SEED)[1]["current"],
+                    [f"team/smoke/bench/pools.md#^{self.loc['line_id']}", f"team/smoke/bench/update.md#^{self.replacement['line_id']}"],
+                )["answer"]
+                rev_ans = companion._score.oracle(
+                    "current", None,
+                    [f"team/smoke/bench/pools.md#^{self.loc['line_id']}", f"team/smoke/bench/update.md#^{self.replacement['line_id']}"],
+                )["answer"]
+                read_seq = [
+                    ({companion._hd_run.PATH: {"loc": {"checksum": self.loc["checksum"]}}, companion.UPDATE: {"lines": [{"loc": self.replacement}]}}, corr_ans),
+                    ({companion._hd_run.PATH: {"loc": {"checksum": self.loc["checksum"]}}, companion.UPDATE: {"lines": [{"loc": self.replacement}]}}, rev_ans),
+                ]
+                with patch.object(companion, "_start_trial_host", side_effect=[
+                         (_FakeHost(exc), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64}),
+                         (_FakeHost(), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64}),
+                     ]), \
+                     patch.object(companion, "_setup_trial_state", return_value=fake_state), \
+                     patch.object(companion, "CompanionClient", _AllPassClient), \
+                     patch.object(companion._hd_run, "append", return_value={"note": "bench/update.md", "written": [{"line_id": self.replacement["line_id"]}]}), \
+                     patch.object(companion, "_read_after_update", side_effect=read_seq), \
+                     patch.object(companion, "_revoke_credential", return_value=True), \
+                     patch.object(companion, "_verify_revoked_credential", return_value=("PASS", "ok")):
+                    res = companion.verify(fake_bin, stub, target=native)
+                self.assertEqual((res["result"], res["reason"]), want)
+
+            # Inconsistent discovery metadata across trials fails
+            class _DriftingMetaClient:
+                trial = 0
+
+                def __init__(self, *args, **kwargs):
+                    _DriftingMetaClient.trial += 1
+                    self.t = _DriftingMetaClient.trial
+
+                def discover(self):
+                    return dict(result="PASS", reason="ok", tool="action_check", tools=["action_check"], read_only=True), {
+                        "companion_protocol": "2025-06-18",
+                        "companion_server_info": {"name": "s", "version": str(self.t)},
+                    }
+
+                def call_action_check(self, handoff, r, baseline, **kwargs):
+                    body = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
+                    if handoff["evidence"] == [self.loc] and getattr(self, "_n", 0) >= 1:
+                        body = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
+                                    changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.rep])])
+                    self._n = getattr(self, "_n", 0) + 1
+                    return {"jsonrpc": "2.0", "id": 3, "result": {
+                        "structuredContent": body,
+                        "content": [{"type": "text", "text": json.dumps(body)}],
+                    }}, False, False
+
+                def close(self):
+                    return 0, False
+
+            _DriftingMetaClient.loc = self.loc
+            _DriftingMetaClient.rep = self.replacement
+            _DriftingMetaClient.trial = 0
+            corr_ans = companion._score.oracle(
+                "current", companion._score.exercise(companion.SEED)[1]["current"],
+                [f"team/smoke/bench/pools.md#^{self.loc['line_id']}", f"team/smoke/bench/update.md#^{self.replacement['line_id']}"],
+            )["answer"]
+            with patch.object(companion, "_start_trial_host", return_value=(_FakeHost(), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64})), \
+                 patch.object(companion, "_setup_trial_state", return_value=fake_state), \
+                 patch.object(companion, "CompanionClient", _DriftingMetaClient), \
+                 patch.object(companion._hd_run, "append", return_value={"note": "bench/update.md", "written": [{"line_id": self.replacement["line_id"]}]}), \
+                 patch.object(companion, "_read_after_update", return_value=({companion._hd_run.PATH: {"loc": {"checksum": self.loc["checksum"]}}, companion.UPDATE: {"lines": [{"loc": self.replacement}]}}, corr_ans)):
+                res = companion.verify(fake_bin, stub, target=native)
+            self.assertEqual((res["result"], res["reason"]), ("FAIL", "inconsistent_discovery_metadata"))
+
+            # Standalone --version runs in an isolated HOME and rejects path/secret version strings from provenance
+            ver_bin = Path(tmp) / "ver_bin"
+            ver_bin.write_text('#!/bin/sh\necho "exograph $HOME"\n')
+            ver_bin.chmod(0o700)
+            status, ver = companion._cli_version(ver_bin)
+            self.assertEqual((status, ver), ("invalid", None))
+            # Verify HOME passed to --version is NOT the caller's HOME
+            home_probe = Path(tmp) / "home_probe"
+            recorded = Path(tmp) / "recorded_home"
+            home_probe.write_text(f'#!/bin/sh\nprintf "%s" "$HOME" > "{recorded}"\necho "exograph 0.2.0"\n')
+            home_probe.chmod(0o700)
+            status, ver = companion._cli_version(home_probe)
+            self.assertEqual((status, ver), ("ok", "0.2.0"))
+            self.assertNotEqual(recorded.read_text(), str(Path.home()))
+
+    def test_integrated_runner_preserves_fail_when_binary_vanishes_during_companion_check(self):
+        native = run.install.this_target()
+        with tempfile.TemporaryDirectory(prefix="release-handoff-vanish-") as tmp:
+            base = Path(tmp).resolve()
+            made = release(base / "rel", "v0.2.0", "0.2.0")
+            stub = base / "stub.py"
+            stub.write_text("#!/usr/bin/env python3\n")
+            fake_orig = base / "orig"
+            fake_orig.mkdir()
+
+            def _vanish_verify(binary, companion_path, **kwargs):
+                Path(binary).unlink()
+                return dict(result="FAIL", reason="artifact_modified_during_check", provenance={})
+
+            class _FakeOrig:
+                pass
+
+            def _fake_exercise(machine, story, new, old=None):
+                machine.bin.parent.mkdir(parents=True, exist_ok=True)
+                if not machine.bin.exists():
+                    with tarfile.open(new.files / new.archive, "r:gz") as arc:
+                        data = arc.extractfile(f"{new.archive[:-len('.tar.gz')]}/exograph").read()
+                    machine.bin.write_bytes(data)
+                    machine.bin.chmod(0o700)
+
+            args = run.argparse.Namespace(
+                release=made.files,
+                original=fake_orig,
+                name="v0.2.0",
+                target=native,
+                check_action=True,
+                companion=stub,
+            )
+            with patch.object(run.install, "original_release", return_value=_FakeOrig()), \
+                 patch.object(run, "exercise", side_effect=_fake_exercise), \
+                 patch.object(run, "check_target", return_value=None), \
+                 patch.object(run, "demo", return_value=None), \
+                 patch.object(run, "observe", side_effect=["FAIL", "PASS"]), \
+                 patch.object(companion, "verify", side_effect=_vanish_verify):
+                out = run.handoff(args)
+            self.assertEqual(out["result"], "FAIL")
+            self.assertEqual(out["actions"], {"changed": "FAIL", "revoked": "PASS"})
+            self.assertEqual(out["companion"]["result"], "FAIL")
+            self.assertEqual(out["companion"]["reason"], "artifact_modified_during_check")
 
     def test_revocation_verification_and_missing_server_version_and_digest_continuity(self):
         # Independent credential-revocation check fails when B can still initialize

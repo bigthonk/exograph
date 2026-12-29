@@ -539,6 +539,11 @@ def handoff(args):
     # The producing job supplies its release name. Check the installed
     # executable against that version, independent of the workspace layout.
     version = version_of(args.name)
+    companion_sha = (
+        hashlib.sha256(args.companion.read_bytes()).hexdigest()
+        if args.companion is not None
+        else None
+    )
     with tempfile.TemporaryDirectory(prefix="release-handoff-") as tmp:
         base = Path(tmp).resolve()
         old = install.original_release(base / "old", args.original)
@@ -568,7 +573,10 @@ def handoff(args):
         if args.companion is not None:
             import companion
             digest = new.binary()
-            require(result["binary_sha256"] == digest, "installed executable changed before companion check")
+            try:
+                pre_ok = result["binary_sha256"] == digest and fresh.digest() == digest
+            except OSError:
+                pre_ok = False
             comp = companion.verify(
                 fresh.bin,
                 args.companion,
@@ -576,11 +584,19 @@ def handoff(args):
                 release_name=args.name,
                 expected_version=version,
                 expected_binary_sha256=digest,
+                expected_companion_sha256=companion_sha,
                 archive_name=new.archive,
                 archive_sha256=companion.sha256_file(new.files / new.archive),
                 cli_version=version,
             )
-            require(fresh.digest() == digest, "installed executable changed during companion check")
+            try:
+                post_ok = fresh.digest() == digest
+            except OSError:
+                post_ok = False
+            if not pre_ok or not post_ok:
+                verdicts.append("FAIL")
+                if comp["result"] != "FAIL":
+                    comp = dict(comp, result="FAIL", reason="artifact_modified_during_check")
             verdicts.append(comp["result"])
             result["companion"] = comp
         if args.check_action or args.companion is not None:
