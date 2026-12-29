@@ -8,8 +8,9 @@ because packaging/resolve pins the bytes of server.py.
 
 import json
 
-import server
-from current_answer import cut_short, key_of, note_of
+import server   # first: it says where the resolver is
+import current_answer as resolver
+from current_answer import cut_short, key_of, line_id, links_of, note_of
 
 SETTLES = ("supersedes", "endorses")   # the pointers that the resolver follows to see what holds
 TOOL = dict(server.TOOL, description=server.TOOL["description"]
@@ -41,11 +42,18 @@ class Watched(server.Session):
 
     def __init__(self, *launch):
         Watched.latest = self   # first: the server may not start
+        self.begin()
+        super().__init__(*launch)
+
+    def begin(self):
+        """Forgets all that was seen. The resolver reads the record more than once, and its answer is that of
+        the last time: a note can have changed since an earlier one, and a line seen then be gone."""
         self.examined = set()   # each line that bears on the answer is, whatever led to it: its links are asked for
         self.astray = set()   # point at something that was not found, or do not say what they settle
         self.ahead = {}   # what each line replaces or endorses, by the links: a copy in another note is another line
+        self.passages = {}   # the lines that each line cites, by its text: the server names their notes only
+        self.cited = {}   # and those that its links lead to, which leave out a line that its note does not hold
         self.failed = False
-        super().__init__(*launch)
 
     def call(self, tool, args):
         ok, body = super().call(tool, args)
@@ -64,9 +72,22 @@ class Watched(server.Session):
                     or not all(x["drift"] in ("none", "changed", "gone") for x in line["anchors"])
                     or line["category"] in ("supersedes", "contradiction", "endorsed") and not line["pointers"])
             (self.astray.add if lost else self.astray.discard)(key_of(line["loc"]))
+        if "text" in body:   # of a note, from the first of its lines that were read
+            rows, first = body["text"].split("\n"), (body["loc"].get("lines") or [1])[0]
+            for line in body.get("lines") or []:
+                at = line["loc"]["lines"][0] - first
+                if 0 <= at < len(rows) and line_id(rows[at]) == line["loc"]["line_id"]:
+                    self.passages[key_of(line["loc"])] = {to for _, to, cites, _ in links_of(rows[at]) if cites and to}
         for edge in body.get("edges") or []:
             if edge["name"] in SETTLES and "line_id" in edge["from"] and "line_id" in edge["to"]:
                 self.ahead.setdefault(key_of(edge["from"]), set()).add(key_of(edge["to"]))
+            if edge["name"] == "src" and "line_id" in edge["from"] and "line_id" in edge["to"]:
+                self.cited.setdefault(key_of(edge["from"]), set()).add(edge["to"]["line_id"])
+
+    def uncited(self):
+        """The lines examined that cite a line which their links do not lead to. Of such a citation the server
+        says only that its note is there."""
+        return {line for line in self.examined if self.passages.get(line, set()) - self.cited.get(line, set())}
 
     def circle(self):
         """The lines that replace or endorse each other in a circle. A line id is a digest of its line, pointers
@@ -95,7 +116,7 @@ def decide(answer, session):
         if circle:
             doubts["cycle"] = circle
         doubts[CODES.get(reason, reason)] = [note_of(x) for x in answer.get("projects", [])] or listed
-    unresolved = session.astray & session.examined | {
+    unresolved = session.astray & session.examined | session.uncited() | {
         x["id"] for x in lines if any(s["file"] is None for s in x["sources"])}
     if unresolved:
         doubts["unresolved_pointer"] = sorted(unresolved)
@@ -130,6 +151,13 @@ def decide(answer, session):
 
 
 plain = server.resolve
+read_once = resolver._answer
+
+
+def reading(client, *asked):
+    """One reading of the record from its start. Only the last counts, as for the resolver."""
+    client.begin()
+    return read_once(client, *asked)
 
 
 def resolve(launch, args):
@@ -146,7 +174,7 @@ def resolve(launch, args):
 
 
 def main():
-    server.Session, server.resolve, server.TOOL = Watched, resolve, TOOL
+    server.Session, server.resolve, server.TOOL, resolver._answer = Watched, resolve, TOOL, reading
     server.main()
 
 

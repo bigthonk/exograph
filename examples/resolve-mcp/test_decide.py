@@ -30,6 +30,43 @@ BINARY = str(Path(shutil.which(test_resolve.BINARY) or test_resolve.BINARY).reso
 DEE = ("--as", "agent:reader", "--for", "person:dee")
 OWNER = ("--as", "person:dee")   # whom PAGED can stand in for
 NOVEMBER = "2026-11-04"
+# Stands in for `exograph serve`, on a copy of the root that it was given. When it has answered what the links of
+# one line are, it takes the row of that line out of its note: an edit between two readings of the record.
+EDITOR = """#!%s
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+binary, note, row, line_id, log = json.loads(%r)
+events = []
+with tempfile.TemporaryDirectory() as work:
+    root = shutil.copytree(sys.argv[3], Path(work, "root"))
+    proc = subprocess.Popen([binary, "serve", "--root", root, *sys.argv[4:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    for line in sys.stdin.buffer:
+        proc.stdin.write(line)
+        proc.stdin.flush()
+        message = json.loads(line)
+        if "id" not in message:
+            continue
+        answer = proc.stdout.readline()
+        while answer and json.loads(answer).get("id") != message["id"]:
+            answer = proc.stdout.readline()
+        sys.stdout.buffer.write(answer)
+        sys.stdout.buffer.flush()
+        asked = message["params"].get("arguments", {})
+        text = (root / note).read_text(encoding="utf-8")
+        there = row + "\\n" in text
+        events.append([message["params"].get("name"), asked.get("line_id"), there])
+        if there and events[-1][:2] == ["links", line_id]:
+            (root / note).write_text(text.replace(row + "\\n", ""), encoding="utf-8")
+    proc.stdin.close()
+    proc.wait()
+with open(log, "a", encoding="utf-8") as f:
+    f.write(json.dumps(events) + "\\n")
+"""
 
 
 def ask(script, asked, root, who, binary=BINARY):
@@ -449,6 +486,66 @@ class Decide(unittest.TestCase):
                                  ("uncertain", {"unresolved_pointer": ["org:pier.md#^" + line[8:20]]}))
         answer, decision = self.one(root, query="Acorn", day=NOVEMBER)
         self.assertEqual((len(answer["unconfirmed"]), decision["status"]), (1, "supported"))
+
+    def test_an_edit_between_two_readings(self):
+        """A change to come that cites nothing is taken out while the resolver reads. It reads again, and the
+        decision is about the record as it is then: a line that is gone keeps nothing back, and is not named."""
+        tail, by = "src:[[Radio]] @m1 (2026-11-01)", "(by:ana 2026-11-01)"
+        now = f"- [decision] Acacia leaves at 05:00. #stated {by} {tail}"
+        late = (f"- [supersedes] @effective[2026-11-10,) Acacia leaves at 07:00. [[Pier#^{id_of(now)}]] #stated {by} "
+                "src:[[Nowhere]] @m1 (2026-11-01)")
+        root, _, _ = self.ferries([("decision", "Acorn leaves at 05:00.", 1, "src:[[Radio]] @m1")])
+        with (root / "vaults/org/pier.md").open("a", encoding="utf-8") as note:
+            note.write(now + "\n" + late + "\n")
+        held, gone = ("org:pier.md#^" + id_of(row) for row in (now, late))
+        answer, decision = self.one(root, query="Acacia 05:00", day=NOVEMBER)
+        self.assertEqual(([x["id"] for x in answer["current"]], [x["id"] for x in answer["upcoming"]]), ([held], [gone]))
+        self.assertEqual((decision["status"], self.codes(decision)), ("uncertain", {"unresolved_pointer": [gone]}))
+
+        editor, log = root.parent / "editor.py", root.parent / "edits.json"
+        editor.write_text(EDITOR % (sys.executable, json.dumps([BINARY, "vaults/org/pier.md", late, id_of(late), str(log)])),
+                          encoding="utf-8")
+        editor.chmod(0o700)
+        answer, decision = self.one(root, binary=str(editor), query="Acacia 05:00", day=NOVEMBER)
+        runs = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(runs), 2)   # of decide.py and of server.py, each with a copy of its own
+        for events in runs:
+            edit = events.index(["links", id_of(late), True])   # the line was read and examined, and then taken out
+            self.assertEqual([there for _, _, there in events], [True] * (edit + 1) + [False] * (len(events) - edit - 1))
+            # and the record was read again without it, twice at least: the line that holds is examined each time
+            again = [line for tool, line, _ in events[edit + 1:] if tool == "links"]
+            self.assertEqual((again[:2], set(again)), ([id_of(now)] * 2, {id_of(now)}))
+        self.assertEqual((answer["state"], [x["id"] for x in answer["current"]], answer["upcoming"]), ("current", [held], []))
+        self.assertEqual((decision["status"], decision["answer"], decision["uncertainty"]), ("supported", held, []))
+        self.assertEqual(decision["references"], [held, "org:sources/radio.md"])
+        self.assertNotIn(id_of(late), json.dumps(answer))
+        self.assertIn(late, (root / "vaults/org/pier.md").read_text(encoding="utf-8"))   # the root itself is as it was
+
+    def test_an_endorsement_cites_a_line_that_is_not_there(self):
+        """Of a citation of a line the server says that its note is there. Only the links tell whether the line is.
+        An inference counts because of its endorsement, so that is examined, and what it cites has to be found."""
+        guess = "- [decision] %s leaves at 05:00. #inferred (by:ana 2026-11-01) src:[[Radio]] @m1 (2026-11-01)"
+        fact = "- [decision] Sorrel leaves at 05:00. #stated (by:ana 2026-11-01) src:[[Radio]] @m1 (2026-11-01)"
+        there, lost = f"src:[[Pier#^{id_of(fact)}]]", "src:[[Radio#^0123456789ab]]"
+        cited = {"Rowan": lost, "Tansy": f"src:[[Radio]] @m1 {lost}", "Umbel": f"{there} src:[[Pier#^0123456789ab]]",
+                 "Vetch": f"src:[[Radio#^{id_of(fact)}]]",   # a line of another note than the one named
+                 "Willow": there, "Yarrow": f"src:[[Radio]] @m1 {there}"}
+        root, _, ids = self.ferries([("endorsed", f"Checked {tree}. [[Pier#^{id_of(guess % tree)}]]", 2, source)
+                                     for tree, source in cited.items()])
+        with (root / "vaults/org/pier.md").open("a", encoding="utf-8") as note:
+            note.write("".join(guess % tree + "\n" for tree in cited) + fact + "\n")
+        answers = self.decisions([{"query": tree + " 05:00", "day": NOVEMBER} for tree in cited], root)
+        for tree, endorsement, answer in zip(cited, ids, answers):
+            with self.subTest(tree=tree):
+                line, decision = "org:pier.md#^" + id_of(guess % tree), answer["decision"]
+                self.assertEqual((answer["state"], [x["id"] for x in answer["current"]]), ("current", [line]))
+                self.assertEqual([x["id"] for x in answer["current"][0]["endorsed_by"]], [endorsement])
+                if tree in ("Willow", "Yarrow"):
+                    self.assertEqual((decision["status"], decision["answer"], decision["references"]),
+                                     ("supported", line, [line, endorsement, "org:sources/radio.md"]))
+                else:
+                    self.assertEqual((decision["status"], decision["answer"], self.codes(decision)),
+                                     ("uncertain", None, {"unresolved_pointer": [endorsement]}))
 
     def test_nothing_found_is_not_nothing_readable(self):
         cls = test_resolve.Resolve

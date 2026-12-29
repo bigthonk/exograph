@@ -98,7 +98,7 @@ Each entry of `uncertainty` has a `code` and the `references` it is about:
 | `code` | Means |
 | --- | --- |
 | `partial_coverage` | Something could not be read or checked: a cut page, a limit, a failed server, or damaged text or answers. What did arrive is in `leads` and proves nothing. |
-| `unresolved_pointer` | A line that was examined for the answer replaces, contradicts or endorses something that was not found or that it does not name, or cites a source or code that could not be identified. |
+| `unresolved_pointer` | A line that was examined for the answer replaces, contradicts or endorses something that was not found or that it does not name, or cites a source, a line of a note or code that could not be identified. |
 | `cycle` | Lines replace or endorse each other in a circle. |
 | `missing_evidence` | No source file or code was confirmed for the line that holds. |
 | `no_vault`, `no_such_project` | Nothing was searched, for this identity can read no such vault or note. |
@@ -119,6 +119,13 @@ so there are limits:
 - `unresolved_pointer` is strict. Every line that leads to the answer counts, also one that was
   replaced, starts later or is an endorsement without effect. The broken pointer has to be repaired
   before a program can go on.
+- For a citation of one line, `src:[[Note#^id]]`, the server says `resolved` when just the note is
+  there. On an examined line that the answer does not list, such as an endorsement, it counts as
+  found only if the links of the citing line lead to the cited line. On a listed line its `file`
+  is null, and it keeps the answer back even if the cited line is there.
+- The resolver reads the record at least twice, and again when a note changes meanwhile. The
+  decision goes by the last reading only, as the answer does. A line that was removed during
+  an earlier one keeps nothing back and is not named.
 - A withdrawal in words, such as “The stand is cancelled”, is itself the line that holds. It gives
   `supported`, with the withdrawal as the `answer` and what it withdrew in `previous`. Read the
   quote. An ID that you acted on before is out of force once it is listed there.
