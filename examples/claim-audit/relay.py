@@ -56,8 +56,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.as_of is not None and args.compare is None:
         parser.error("--as-of requires --compare")
-    if args.incident is not None and args.as_of is None:
-        parser.error("--incident requires --as-of")
+    if args.incident is not None and (args.as_of is None or args.incident[0] > args.incident[1]):
+        parser.error("--incident requires --as-of and FROM no later than THROUGH")
     with tempfile.TemporaryDirectory() as directory:
         env = {"HOME": directory, "PATH": os.environ["PATH"]}
         seed(args.binary, Path(directory), env)

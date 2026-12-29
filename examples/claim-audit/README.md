@@ -271,24 +271,30 @@ python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
    picked up the new run.
 4. Read `incident.decisions` from oldest to newest. Each entry cites the
    dated rows in `citations`, the decision in `record` and, in `via`,
-   the nearest assertion or observation that cites the target.
+   the citation of the target nearest the decision. Reports are tried
+   from the decision back. On one report the dated observations come
+   first, latest first, then the record's own run.
    `incident.review` repeats the explicit reliance entries by day,
    decision and target. Reopen every source before acting.
 
 | `reliance` | What the records show |
 | --- | --- |
-| explicit reliance | The ancestry under the decision's `derived_from` cites the target, and held no surviving pass before the decision's day |
-| independent replacement | The ancestry cites the target and also a passing run under another ID that is not withdrawn. `replaced_by` cites it |
-| mention | A dated row names the run. The complete ancestry never cites it |
-| unknown | The decision or an older link is unavailable. Reliance cannot be told from a mention |
+| explicit reliance | The ancestry under the decision's `derived_from` cites the target, and holds no placed pass that survives |
+| independent replacement | The ancestry cites the target and also a placed, passing run under another ID that is not withdrawn by `--as-of`. `replaced_by` cites it |
+| mention | A dated row names the run. The complete ancestry does not cite it by the decision's day |
+| unknown | The decision or an older link is unavailable, or only an unplaced observation cites the target |
 
-The ancestry is every record from the decision back to the origin,
-with the observations the history dates on the two compared reports up
-to the decision's day. `timing` places that day `before withdrawal`,
-on the `withdrawal day` or `after withdrawal`. The log has no order
-within a day, so a run observed on the decision's own day replaces
-nothing. Claim records carry no date, so a run cited in one counts from
-the first day.
+The ancestry is every record from the decision back to the origin.
+Claim records carry no date, so a run cited in one counts from the
+first day. An observation that the history dates on a compared report
+is placed when its day is before the decision's day and before the day
+of every decision between the two. An observation on one of those days
+is not placed, because the log has no order within a day. Nor is any
+observation behind a decision that the history does not date by
+`--as-of`. An unplaced observation replaces nothing. It supports an
+explicit reliance only when one of the decision's own dated rows names
+the run. `timing` places the decision's day `before withdrawal`, on the
+`withdrawal day` or `after withdrawal`.
 
 | `incident.status` | Meaning |
 | --- | --- |
@@ -305,9 +311,13 @@ Only the three complete answers are negative or positive results.
   days before or after the declared coverage and the days after
   `--as-of`. The audit says nothing about them.
 - `incomplete decision basis`. An entry has its own `gaps`: a record or
-  source out of reach, an unresolved receipt, or a dated row that does
-  not lead to a decision on this claim.
+  source out of reach, an unresolved receipt, an observation that is
+  not placed before the decision, or a dated row that does not lead to
+  a decision on this claim.
 - `unavailable decision log` or `no decision log selected`.
+- `decision log outside selection`. `unselected_logs` lists each log
+  that a dated row names, on any day, and `--decisions` leaves out. The
+  audit does not open it, so it may hold more decisions.
 - `undated decision`. `undated` lists each decision on this claim in a
   selected log that has no dated row, when its ancestry cites a target
   or cannot be followed. Without a day it is neither inside nor outside

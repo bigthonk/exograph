@@ -351,12 +351,28 @@ def surviving(source, withdrawn):
                 and receipt["record"]["result"] == "pass")
 
 
-def basis(path, observations, on):
-    """What a decision's recorded ancestry cited, with each report's dated additions."""
-    refs = {reference(step) for step in path}
-    cites = [step for step in reversed(path) if "run" in step]
-    cites += [o for o in observations if tuple(o["report"]) in refs and o["on"] <= on]
-    return refs, cites
+def basis(path, observations, on, days):
+    """Each citation under a decision, nearest first, and whether the log places it.
+
+    A claim record carries no date and always counts. A dated observation on a
+    report counts as placed only on a day before every decision that leads to
+    that report. The same day, or a decision in between that nobody dated, leaves
+    it unplaced: it may have come after the decision took the report up.
+    """
+    possible = certain = on
+    cites = []
+    for step in reversed(path[:-1]):
+        if "decided_by" in step:
+            made = days.get(reference(step))
+            possible = min(possible, made or possible)
+            certain = min(certain, made) if made else ""
+            continue
+        ref = list(reference(step))
+        cites += [(o, o["on"] < certain) for o in reversed(observations)
+                  if o["report"] == ref and o["on"] <= possible]
+        if "run" in step:
+            cites.append((step, True))
+    return cites
 
 
 def incident_review(interval, support, events, walk, logs, ledger):
@@ -376,17 +392,24 @@ def incident_review(interval, support, events, walk, logs, ledger):
     def shown(target):
         return list(target) if target == origin else target
 
-    def reach(path, on):
-        refs, cites = basis(path, observations, on)
-        reached = {origin: premise} if origin in refs else {}
-        for cite in cites:
-            reached.setdefault(cite["run"], cite)
-        return reached, cites
-
     dated = {}
     for event in events:
         if "decision" in event:
             dated.setdefault(tuple(event["decision"]), []).append(event)
+    days = {key: rows[0]["on"] for key, rows in dated.items() if rows[0]["on"] <= as_of}
+
+    def reach(path, on, named=()):
+        """Targets the ancestry cites for certain, those it may cite, and standing passes."""
+        cites = basis(path, observations, on, days)
+        sure = {origin: premise} if origin in map(reference, path) else {}
+        loose, fresh = {}, {}
+        for cite, placed in cites:
+            # A run the decision's own dated row names needs no order within the day.
+            (sure if placed or cite["run"] in named else loose).setdefault(cite["run"], cite)
+            if placed and surviving(cite, withdrawn):
+                fresh.setdefault(cite["run"], cite)
+        return sure, loose, fresh
+
     entries, outside, gaps = [], [], []
     for key, rows in sorted(dated.items()):
         on = rows[0]["on"]
@@ -403,18 +426,16 @@ def incident_review(interval, support, events, walk, logs, ledger):
             # Say nothing more about a record this review was not asked to judge.
             path, hidden = [], "not a decision on this claim"
             missing = [hidden]
-        reached, cites = reach(path, on)
-        # The log has no order within a day, so a same-day run replaces nothing.
-        fresh = {}
-        for cite in cites:
-            if surviving(cite, withdrawn) and cite.get("on", "") < on:
-                fresh.setdefault(cite["run"], cite)
+        named = {row["run"] for row in rows}
+        sure, loose, fresh = reach(path, on, named)
         for target, withdrawal in affected.items():
-            if target in reached:
+            unplaced = []
+            if target in sure:
                 reliance = REPLACED if fresh else RELIES
-            elif hidden:
+            elif hidden or target in loose:
                 reliance = "unknown"
-            elif target in {r["run"] for r in rows}:
+                unplaced = ["observation not placed before the decision"] * (target in loose)
+            elif target in named:
                 reliance = MENTION
             else:
                 continue
@@ -423,8 +444,8 @@ def incident_review(interval, support, events, walk, logs, ledger):
             entries.append(dict(
                 on=on, decision=list(key), target=shown(target), reliance=reliance,
                 timing=timing, record=path[-1] if path else None, citations=rows,
-                via=reached.get(target), gaps=missing,
-                replaced_by=list(fresh.values()) if target in reached else []))
+                via=sure.get(target, loose.get(target)), gaps=missing + unplaced,
+                replaced_by=list(fresh.values()) if target in sure else []))
             if missing or reliance == "unknown":
                 gaps.append("incomplete decision basis")
 
@@ -432,6 +453,10 @@ def incident_review(interval, support, events, walk, logs, ledger):
     undated = []
     if affected and not logs:
         gaps.append("no decision log selected")
+    # The history itself names these logs. Unopened, they may hold more decisions.
+    stray = sorted({key[:2] for key in dated} - set(logs)) if affected else []
+    if stray:
+        gaps.append("decision log outside selection")
     for log in sorted(logs) if affected else ():
         records = ledger(log)
         if records is None:
@@ -442,8 +467,8 @@ def incident_review(interval, support, events, walk, logs, ledger):
             if key in dated or record["claim"] != premise["claim"]:
                 continue
             reviewed, hidden = walk(key)
-            reached, _ = reach(reviewed["path"], as_of)
-            targets = [t for t in affected if t in reached]
+            sure, loose, _ = reach(reviewed["path"], as_of)
+            targets = [t for t in affected if t in sure or t in loose]
             if targets or hidden:
                 undated.append(dict(decision=list(key), record=reviewed["path"][-1],
                                     targets=list(map(shown, targets)), gaps=reviewed["gaps"]))
@@ -453,6 +478,7 @@ def incident_review(interval, support, events, walk, logs, ledger):
     if spans:
         gaps.append("incident outside the dated record")
     targets = list(map(shown, order))
+    outside.sort(key=lambda row: (row["on"], row["decision"]))
     entries.sort(key=lambda e: (e["on"], e["decision"], targets.index(e["target"])))
     listed = []
     for target, withdrawal in zip(targets, affected.values()):
@@ -471,7 +497,7 @@ def incident_review(interval, support, events, walk, logs, ledger):
     return {"from": start, "through": end, "as_of": as_of, "status": status,
             "gaps": sorted(set(gaps)), "unknown_intervals": spans, "affected": listed,
             "decisions": entries, "review": flagged, "outside_interval": outside,
-            "undated": undated}
+            "undated": undated, "unselected_logs": list(map(list, stray))}
 
 
 def compare(server, tip, other, claims, decisions, runs, as_of=None, history=None,
