@@ -127,6 +127,9 @@ with his own name: `exograph serve --root <folder> --as person:bob`, or
 
 ### When someone leaves
 
+Before you remove them, you can [check that the next person can still open the evidence
+behind shared decisions](../../scripts/handoff-coverage/README.md).
+
 1. Remove their `[people.<name>]` table. To take them out of the team only, remove the team
    from their `teams` instead: they then keep their own notes and lose the team's.
 2. **Close every server that is still running, and start again those you need.** A local
