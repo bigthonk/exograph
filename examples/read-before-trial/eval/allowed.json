@@ -1,0 +1,21 @@
+{
+  "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb": {
+    "count": {
+      "operation": "storage-v1",
+      "replace": {"writer-v1": "instrumented-writer-v1"},
+      "premises": {
+        "fixture": "empty-v1",
+        "client": "v1",
+        "population": "single writer",
+        "retry_policy": "fresh checksum once",
+        "measurement_point": "after index rebuild"
+      },
+      "authorization": "lab-A",
+      "cost": 5,
+      "predict": {
+        "The retry saves the same decision twice.": "duplicate_save",
+        "Only the display duplicates it. Storage contains one decision.": "single_save"
+      }
+    }
+  }
+}

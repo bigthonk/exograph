@@ -50,7 +50,9 @@ def parse(data, decision):
         for leaf in leaves:
             label(leaf["role"])
             if leaf["ref"] is None:
-                require(set(leaf) == {"role", "ref"})
+                require(set(leaf) <= {"role", "ref", "kind"})
+                if "kind" in leaf:
+                    require(leaf["kind"] in ("observation", "human_choice"))
                 continue
             require(set(leaf) == {"role", "ref", "source_id", "origin", "result"})
             watch.parse(leaf["ref"])
@@ -104,6 +106,8 @@ def inspect(client, key, today):
 def check_leaf(client, leaf, vaults, today):
     unknown = dict(role=leaf["role"], status="unknown", reason="unavailable")
     if leaf["ref"] is None:
+        if "kind" in leaf:
+            unknown["kind"] = leaf["kind"]
         return dict(unknown, reason="unrecorded")
     key = watch.parse(leaf["ref"])
     if key[0] not in vaults:
@@ -156,6 +160,38 @@ def evaluate(client, key, groups, extra_vaults):
     return dict(decision=watch.ref(key), status=status, qualifying=qualifying, groups=results)
 
 
+def review(groups, limit):
+    """Each undecided all_of needs exactly its unknown slots. Use only reader-visible data."""
+    routes = [(g["id"], [r for r in g["requirements"] if r["status"] == "unknown"])
+              for g in groups if g["status"] == "unknown"]
+    routes.sort(key=lambda route: len(route[1]))
+    truncated = len(routes) > limit
+    partial = truncated
+    conditions, shared, alternatives = {}, {}, []
+    fields = ("role", "reason", "kind", "ref", "source_id", "origin", "result")
+    for group, gaps in routes[:limit]:
+        needs = []
+        occurrences = {}
+        for gap in gaps:
+            condition = {k: gap[k] for k in fields if k in gap}
+            if gap["reason"] == "unavailable":
+                # Even equality of hidden references could disclose information.
+                partial = True
+                key = (group, len(needs))
+            else:
+                # Never let a shared prerequisite fill two slots in the same group.
+                identity = tuple(condition.items())
+                count = occurrences.get(identity, 0)
+                occurrences[identity] = count + 1
+                key = (identity, count)
+            if key not in shared:
+                shared[key] = f"c{len(conditions) + 1}"
+                conditions[shared[key]] = condition
+            needs.append(shared[key])
+        alternatives.append(dict(group=group, needs=needs))
+    return dict(partial=partial, truncated=truncated, conditions=conditions, alternatives=alternatives)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True)
@@ -164,11 +200,14 @@ def main():
     parser.add_argument("--for", dest="owners", action="append", default=[])
     parser.add_argument("--decision", required=True, help="vault:note.md#^line_id")
     parser.add_argument("--vault", action="append", default=[], help="additional evidence vault")
+    parser.add_argument("--limit", type=int, choices=range(1, MAX_GROUPS + 1), default=MAX_GROUPS,
+                        help="maximum alternatives in the review summary")
     args = parser.parse_args()
     try:
         key, groups = parse(sys.stdin.buffer.read(MAX_BYTES + 1), args.decision)
         with Client(args.binary, args.root, args.owners + [args.actor], name="joint-evidence") as client:
             report = evaluate(client, key, groups, args.vault)
+        report["review"] = review(report["groups"], args.limit)
     except (Stop, OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         report = UNAVAILABLE
     print(json.dumps(report, indent=2))

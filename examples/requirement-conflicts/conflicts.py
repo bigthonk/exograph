@@ -1,4 +1,4 @@
-"""Find a smallest conflict among explicitly selected joint-evidence rules."""
+"""Find a smallest conflict or preview minimum permitted assignment changes."""
 
 import argparse
 from itertools import combinations, product
@@ -12,6 +12,7 @@ from joint import require  # noqa: E402
 
 MAX_DECISIONS = 8
 MAX_GROUPS = 24
+MAX_PROPOSALS = 32
 
 
 def parse(data, decisions):
@@ -62,9 +63,8 @@ def options(report, slots):
     return routes
 
 
-def witness(routes, decisions):
-    """Prefer a verified assignment. A possible one only prevents a negative."""
-    possible = None
+def assignments(routes, decisions):
+    """Check every selected decision and every occupied slot together."""
     for choice in product(*(routes[d] for d in decisions)):
         used = set()
         for _, _, slots in choice:
@@ -72,10 +72,17 @@ def witness(routes, decisions):
                 break
             used.update(slots)
         else:
-            if all(status == "qualifies" for _, status, _ in choice):
-                plan = {d: name for d, (name, _, _) in zip(decisions, choice)}
-                return dict(status="compatible", for_review=plan)
-            possible = dict(status="unresolved")
+            plan = {d: name for d, (name, _, _) in zip(decisions, choice)}
+            yield plan, all(status == "qualifies" for _, status, _ in choice)
+
+
+def witness(routes, decisions):
+    """Prefer a verified assignment. A possible one only prevents a negative."""
+    possible = None
+    for plan, verified in assignments(routes, decisions):
+        if verified:
+            return dict(status="compatible", for_review=plan)
+        possible = dict(status="unresolved")
     return possible
 
 
@@ -120,6 +127,89 @@ def compare(reports, slots):
                             collisions=list(collisions(reports, subset)), without=omissions)
 
 
+def permissions(paths, decisions):
+    require(len(paths) == 1)
+    with open(paths[0], "rb") as file:
+        data = file.read(joint.MAX_BYTES + 1)
+    require(len(data) <= joint.MAX_BYTES)
+    policy = json.loads(data, object_pairs_hook=joint.unique_object)
+    require(isinstance(policy, dict) and set(policy) == set(decisions))
+    return policy
+
+
+def authorized(report, slots, policy):
+    """Return whole routes and the visible role changes for each permitted switch."""
+    decision = report["decision"]
+    routes = options(report, slots)
+    groups = {g["id"]: {r["role"]: r for r in g["requirements"]} for g in report["groups"]}
+    require(isinstance(policy, dict) and set(policy) == {"current", "allowed", "protected"})
+    current = policy["current"]
+    before = groups[current]
+    for field, valid in (("allowed", groups), ("protected", before)):
+        values = policy[field]
+        require(isinstance(values, list) and len(set(values)) == len(values))
+        require(set(values) <= valid.keys())
+    require(current not in policy["allowed"])
+    permitted, changes = [], {}
+    for name, status, occupied in routes:
+        if name == current:
+            permitted.append((name, status, occupied))
+            continue
+        if name not in policy["allowed"]:
+            continue
+        after = groups[name]
+        for role in policy["protected"]:
+            if role not in after or (slots.get((decision, current, role))
+                                     != slots.get((decision, name, role))):
+                break
+            old, new = before[role], after[role]
+            if "ref" not in old or "ref" not in new:
+                status = "unknown"
+            elif any(old[k] != new[k] for k in ("ref", "source_id", "origin", "result")):
+                break
+            elif old != new:
+                # Two reads of the same requirement can disagree, for
+                # example if a dispute arrived between the reads.
+                status = "unknown"
+        else:
+            permitted.append((name, status, occupied))
+            roles = [dict(role=r, before=before.get(r), after=after.get(r))
+                     for r in before | after if before.get(r) != after.get(r)]
+            changes[name] = {"decision": decision, "from": current, "to": name, "roles": roles}
+    return permitted, changes
+
+
+def preview(reports, slots, policy):
+    routes, changes, baseline = {}, {}, []
+    for report in reports:
+        d = report["decision"]
+        routes[d], changes[d] = authorized(report, slots, policy[d])
+        current = [g for g in report["groups"] if g["id"] == policy[d]["current"]]
+        baseline.append(dict(decision=d, groups=current))
+    result = dict(decisions=reports, collisions=list(collisions(baseline, routes)), proposals=[])
+    # At most 3**8 complete assignments. Track possible minima too, so
+    # unknown evidence cannot hide a cheaper repair or another tie.
+    best = len(routes) + 1
+    tied = []
+    uncertain = False
+    for plan, verified in assignments(routes, routes):
+        moves = [changes[d][name] for d, name in plan.items() if name in changes[d]]
+        if len(moves) < best:
+            best, tied, uncertain = len(moves), [], False
+        if len(moves) == best:
+            uncertain |= not verified
+            if len(tied) <= MAX_PROPOSALS:
+                tied.append(dict(for_review=plan, changes=moves))
+    if uncertain:
+        return dict(result, status="unresolved", reason="incomplete_evidence")
+    if len(tied) > MAX_PROPOSALS:
+        return dict(result, status="unresolved", reason="too_many_ties")
+    if not tied:
+        return dict(result, status="no_repair")
+    return dict(result, status="repairable" if best else "unchanged",
+                minimum_changes=best, proposals=tied)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True)
@@ -128,20 +218,26 @@ def main():
     parser.add_argument("--for", dest="owners", action="append", default=[])
     parser.add_argument("--decision", action="append", required=True, help="in rules order")
     parser.add_argument("--vault", action="append", default=[], help="additional evidence vault")
+    parser.add_argument("--repair", action="append", metavar="FILE",
+                        help="preview minimum changes under explicit assignment permissions")
     args = parser.parse_args()
     try:
         parsed, slots = parse(sys.stdin.buffer.read(joint.MAX_BYTES + 1), args.decision)
+        if args.repair:
+            policy = permissions(args.repair, args.decision)
         with joint.Client(args.binary, args.root, args.owners + [args.actor],
                           name="requirement-conflicts") as client:
             visible = set(joint.watch.readable_vaults(client))
             reports = [joint.evaluate(client, key, groups, args.vault) for key, groups in parsed]
             require(visible == set(joint.watch.readable_vaults(client)))
-        result = compare(reports, slots)
+        result = preview(reports, slots, policy) if args.repair else compare(reports, slots)
     except (joint.Stop, OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError,
             AttributeError):
-        result = dict(status="unresolved", decisions=[], conflict=[])
+        result = dict(status="unresolved", decisions=[])
+        result["proposals" if args.repair else "conflict"] = []
     print(json.dumps(result, indent=2))
-    return {"compatible": 0, "impossible": 1, "unresolved": 2}[result["status"]]
+    return {"compatible": 0, "impossible": 1, "unresolved": 2,
+            "repairable": 0, "unchanged": 0, "no_repair": 1}[result["status"]]
 
 
 if __name__ == "__main__":

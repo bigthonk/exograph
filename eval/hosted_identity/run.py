@@ -4,7 +4,7 @@
     python3 eval/hosted_identity/run.py --binary rattle/rust/target/debug/exograph
                                         [--rounds 5] [--out report.json] [--keep DIR]
 
-Starts four servers of its own on loopback ports, each over a synthetic root in a temporary
+Starts five servers of its own on loopback ports, each over a synthetic root in a temporary
 directory, and drives them with the credential commands and over HTTP. README.md says what
 is checked. Python standard library, git and an Exograph binary; no network, no account.
 
@@ -58,6 +58,7 @@ class Run:
     def __init__(self, host, rounds):
         self.host, self.rounds = host, rounds
         self.credentials, self.sessions = {}, {}
+        self.identifiers = {}  # line ids and checksums of the paginated evidence, by vault
         self.problems, self.checks, self.cells = [], {}, {}
         self.times, self.seen = {}, {}
         self.lock = threading.Lock()
@@ -255,6 +256,145 @@ def walked(run, caller):
                 raise RuntimeError("%s for %s has no end" % (name, caller))
             pages.append(ask(1, pages[-1]["cursor"]))
         yield name, [entry for page in pages for entry in page[key]], json.dumps(pages), whole[key]
+
+
+# A handoff cites everything the assistant read. The code walks have the same two
+# entries for every live credential, whatever happens to its vaults.
+WALKS = {
+    "search": ("hits", "loc", {"query": fixture.SHARED_WORD, "scope": ["notes"]}),
+    "links": ("edges", "to", {"vault": "org", "note": fixture.HANDOFF, "kind": ["evidence"], "direction": "out"}),
+    "symbol": ("symbols", None, {"op": "outline", "repo": [fixture.REPO], "path": "walk.py"}),
+    "history": ("commits", None, {"op": "log", "repo": [fixture.REPO]}),
+}
+
+
+def walk_notes(run, caller):
+    """One shared note, then enough of each other kind to leave some past page one."""
+    notes = []
+    writer = run.sessions[caller]
+    for vault, count in (("org", 1), ("person/alice", 2), ("team/platform", 3)):
+        for i in range(count):
+            word = VAULTS[vault][0] + str(i)
+            note = fixture.path_of(word)
+            receipt = must(writer, "note_append", {
+                "vault": vault, "note": note, "title": fixture.title_of(word),
+                "observations": [line(fixture.SHARED_WORD + " " + word)]})
+            run.identifiers.setdefault(vault, []).extend([receipt["written"][0]["line_id"], receipt["checksum"]])
+            notes.append((vault, note))
+    reader = run.open(run.credentials[caller])
+    for vault, note in notes:
+        must(reader, "read", {"vault": vault, "note": note})
+    must(reader, "note_append", {"vault": "org", "note": fixture.HANDOFF, "title": "Handoff",
+                                 "observations": [line("The handoff is complete")]})
+    until("all handoff edges", lambda: len(must(reader, "links", WALKS["links"][2])["edges"]) == len(notes))
+    return notes
+
+
+def walk_page(run, label, session, tool, want, more=False, **args):
+    key, _, query = WALKS[tool]
+    ok, body = session.call(tool, dict(query, verbosity="detailed", **args))
+    problems = judge.page_problems(label, key, ok, body, want, more, session.token.reach, run.identifiers)
+    run.check("pagination", problems)
+    if problems:
+        raise RuntimeError(label + ": could not verify page")
+    return body.get("cursor")
+
+
+def first_pages(run, caller, notes):
+    """Check the fixture independently before saving each cursor and the ordered list."""
+    session = run.sessions[caller]
+    pages = {}
+    for tool, (key, loc, query) in WALKS.items():
+        label = caller + " " + tool
+        whole = must(session, tool, dict(query, limit=200, verbosity="detailed"))
+        entries = whole[key]
+        if whole.get("more") is not False or "cursor" in whole or len(entries) < 2:
+            raise RuntimeError(label + ": incomplete list before the change")
+        if loc:
+            found = [(e[loc]["vault"], e[loc]["note"]) for e in entries]
+            expected = [note for note in notes if note[0] in session.token.reach]
+            if sorted(found) != sorted(expected) or found[0][0] != "org":
+                raise RuntimeError(label + ": missing or unexpected evidence before the change")
+            if tool == "search" and any(VAULTS[e["loc"]["vault"]][0] not in " ".join(e["text"]) for e in entries):
+                raise RuntimeError(label + ": missing canary text")
+            if tool == "links" and any(e["kind"] != "evidence" for e in entries):
+                raise RuntimeError(label + ": wrong edge kind")
+        elif len(entries) != 2:
+            raise RuntimeError(label + ": missing code control")
+        cursor = walk_page(run, label, session, tool, entries[:1], True, limit=1)
+        pages[tool] = (cursor, entries)
+    return pages
+
+
+def continue_pages(run, label, session, pages, changed):
+    """Follow each saved cursor to the end, then ask from scratch on the same session."""
+    results = {}
+    run.seen["pagination " + label] = results
+    for tool, (cursor, entries) in pages.items():
+        where = label + " " + tool
+        _, loc, _ = WALKS[tool]
+        if loc:
+            entries = [e for e in entries if e[loc]["vault"] in session.token.reach]
+        # links binds the cursor to the visible vault index. search keeps the offset.
+        if changed and tool == "links":
+            walk_page(run, where, session, tool, None, cursor=cursor, limit=1)
+            results[tool] = "cursor_expired"
+        else:
+            tail = entries[1:]
+            for i in range(max(1, len(tail))):
+                cursor = walk_page(run, where, session, tool, tail[i:i + 1], i + 1 < len(tail), cursor=cursor, limit=1)
+            results[tool] = len(tail) if tail else "empty page"
+        walk_page(run, where + " restart", session, tool, entries, limit=200)
+
+
+def revoked_pages(run, label, credential, session, pages):
+    """After revocation even initialize must fail, before a new session can try a cursor."""
+    results = {}
+    run.seen["pagination " + label + " open"] = results
+    for tool, (cursor, _) in pages.items():
+        args = dict(WALKS[tool][2], limit=1, verbosity="detailed", cursor=cursor)
+        answer = session.raw(tool, args)
+        run.check("pagination", judge.unauthorized_problems(label + " " + tool, answer))
+        results[tool] = "HTTP %d" % answer.status
+    try:
+        run.open(credential)
+    except client.Refused as refusal:
+        run.check("pagination", judge.unauthorized_problems(label + " new", refusal.answer))
+        run.seen["pagination " + label + " new initialize"] = "HTTP %d" % refusal.answer.status
+    else:
+        run.check("pagination", [label + ": opened a new session"])
+
+
+def paginated(run):
+    """Change only the policy between page one and the continuation, never the data."""
+    caller, control = "assistant for alice", "builder"
+    notes = walk_notes(run, caller)
+    host, credential = run.host, run.credentials[caller]
+    for change in ("removed", "narrowed", "revoked"):
+        saved = {who: first_pages(run, who, notes) for who in (caller, control)}
+        if change == "removed":
+            host.configure(people=dict(fixture.PEOPLE, alice=[]))
+            credential.token.reach = fixture.readable(caller) - {"team/platform"}
+        elif change == "narrowed":
+            assistant = dict(fixture.AGENTS["assistant"], ceiling=["org"])
+            host.configure(agents=dict(fixture.AGENTS, assistant=assistant))
+            credential.token.reach = {"org"}
+        else:
+            host.revoke(credential)
+            credential.token.reach = set()
+        for who, pages in saved.items():
+            label = change + " " + who
+            session = run.sessions[who]
+            if change == "revoked" and who == caller:
+                revoked_pages(run, label, credential, session, pages)
+                continue
+            continue_pages(run, label + " open", session, pages, who == caller)
+            fresh = run.open(run.credentials[who])
+            run.expect("pagination", label + " new session id", fresh.id != session.id, True)
+            continue_pages(run, label + " new", fresh, pages, who == caller)
+        if change != "revoked":
+            host.configure()
+            credential.token.reach = fixture.readable(caller)
 
 
 def activity(run, caller, readable):
@@ -1192,6 +1332,7 @@ def serve(run):
 # refused tokens on its count.
 GROUPS = {
     "access": (seed, reported, surface, unchanged, indexed_code, leave_team, by_name, writes, pointers),
+    "pagination": (paginated,),
     "revocation": (revocation, held, replacement),
     "expiry": (expiry, descendants, person_leaves, reconnects),
     "refusals": (invalid, retries, sessions_left_open),
@@ -1202,7 +1343,7 @@ def play(binary, work, scenes, rounds):
     """The scenes in order, on a service made for them. One that breaks down is a
     problem and the next still runs, but nothing can without the first of them."""
     os.mkdir(work)
-    run = Run(Host(binary, work), rounds)
+    run = Run(Host(binary, work, paged=paginated in scenes), rounds)
     try:
         for scene in (serve, connect) + scenes:
             try:

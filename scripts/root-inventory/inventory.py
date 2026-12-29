@@ -455,12 +455,12 @@ def preview(args):
                 live.append(data)
         except INVALID:
             return dict(state="unknown", plan=False), True
-    state, plan = recovery.compare(*live, args.attempt)
+    report, plan = recovery.compare(*live, args.attempt)
     if plan:
         plan.update(vault=args.vault, capture=snapshot["capture"], old=args.old,
                     current=args.current, attempt=args.attempt, evidence=current["evidence"])
         save_plan(args.plan, snapshot["groups"], plan)
-    return dict(state=state, plan=bool(plan)), state in ("unknown", "incomplete_provenance")
+    return dict(report, plan=bool(plan)), report["state"] in ("unknown", "incomplete_provenance")
 
 
 class Parser(argparse.ArgumentParser):

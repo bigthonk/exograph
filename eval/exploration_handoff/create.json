@@ -1,0 +1,20 @@
+{
+  "protocol": {
+    "operation": "exclusive file create",
+    "retry_policy": "retry same create once",
+    "measurement_point": "after closing and reopening the file",
+    "revision": "c0e29db99a7f069e18e5e861bbd71a3461c5d09d"
+  },
+  "source": {
+    "result_ref": "https://github.com/bigthonk/factory/pull/256",
+    "limitations": ["One disposable file, reopened without an index rebuild."],
+    "request_id": "explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb",
+    "executor_id": "exclusive-save-v1",
+    "sources": [
+      {"ref": "a1", "project": "Quill", "revision": "r1"},
+      {"ref": "b1", "project": "Atlas", "revision": "r1"},
+      {"ref": "c1", "project": "Loft", "revision": "r1"}
+    ],
+    "saved_ids": ["explore-c6594bc137e06ed4cb49ab5a83be90ce1f51b145e3d30bc32a025f676123adfb"]
+  }
+}

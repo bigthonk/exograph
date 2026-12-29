@@ -331,13 +331,29 @@ def check_code(command, entry):
         return dict(address=address, support="incomplete")
 
 
-def comparison(entries, candidates):
-    """Only the trusted CLI supplies the reviewed location. One predicate for both."""
-    if len(entries) != 1 or len(candidates) != 1 or not pinned(candidates[0]):
-        return False
-    entry = entries[0]
-    return (isinstance(entry, dict) and literal(entry.get("condition"))
+def comparison(entry, candidate):
+    """Apply one original predicate to both pins."""
+    return (pinned(candidate) and isinstance(entry, dict) and literal(entry.get("condition"))
             and predicate({k: v for k, v in entry.items() if k != "condition"}))
+
+
+def manifest(entries):
+    """Validate the entire batch before issuing reads. One reviewed revision per repo."""
+    revisions = {}
+    for item in entries:
+        if not isinstance(item, dict) or item.keys() != {"repo", "original", "reviewed_candidate"}:
+            return False
+        repo, original, candidate = item["repo"], item["original"], item["reviewed_candidate"]
+        if not isinstance(repo, str) or not repo or not comparison(original, candidate):
+            return False
+        for anchor in (original["anchor"], candidate):
+            place = unquote(PIN.fullmatch(anchor)[1], errors="strict")
+            if not place.startswith(repo + "/"):
+                return False
+        commit = PIN.fullmatch(candidate)[3]
+        if revisions.setdefault(repo, commit) != commit:
+            return False
+    return True
 
 
 def was_cut(value):
@@ -346,13 +362,16 @@ def was_cut(value):
     return isinstance(value, list) and any(map(was_cut, value))
 
 
-def context(command, anchor):
+def context(command, anchor, repo=None):
     """Check the exact pin first. A symbol pin alone can hide a second definition."""
     def fetch(pin):
         body = call(command, "read", dict(anchor=pin, verbosity="detailed", max_lines=2000))
         if was_cut(body):
             raise Incomplete
         first, lines = code_span(body, pin)
+        # Only Exograph can resolve overlapping configured repository IDs.
+        if repo is not None and body["loc"]["repo"] != repo:
+            raise Incomplete
         return body, first, lines
 
     body, first, lines = fetch(anchor)
@@ -379,10 +398,10 @@ def unique_span(spans):
     return dict(status="matched", lines=list(spans[0]))
 
 
-def compare_at(command, anchor, entry):
+def compare_at(command, anchor, entry, repo=None):
     unknown = dict(status="incomplete")
     try:
-        file, whole, loc, lines = context(command, anchor)
+        file, whole, loc, lines = context(command, anchor, repo)
     except (Invalid, *UNAVAILABLE):
         return dict(address="incomplete", support="incomplete", symbol=unknown,
                     quote=unknown, condition=unknown)
@@ -411,6 +430,22 @@ def compare_at(command, anchor, entry):
     return dict(result, support="matched")
 
 
+def compare(command, entry, candidate, repo=None):
+    before = compare_at(command, entry["anchor"], entry, repo)
+    after = compare_at(command, candidate, entry, repo)
+    return dict(ok=before["support"] == after["support"] == "matched", before=before, after=after)
+
+
+def compare_batch(command, entries):
+    results = []
+    for number, item in enumerate(entries, 1):
+        result = compare(command, item["original"], item["reviewed_candidate"], item["repo"])
+        results.append(dict(premise=number, **result))
+    matched = sum(result["ok"] for result in results)
+    return dict(ok=matched == len(results), matched=matched, partial=0 < matched < len(results),
+                results=results)
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError
@@ -427,11 +462,15 @@ def main():
                       help="check exact symbol and quoted lines at each code anchor")
     mode.add_argument("--reviewed-candidate", action="append", metavar="PIN",
                       help="compare one original predicate with a manually reviewed code pin")
+    mode.add_argument("--reviewed-batch", action="store_true",
+                      help="compare every original and reviewed pin in a trusted local manifest")
     mode.add_argument("--on", default=datetime.now(timezone.utc).date().isoformat(),
                       help="effective day YYYY-MM-DD (default today UTC)")
     check = "predicates" if "--support" in sys.argv[1:] else "structure"
     if any(arg.split("=", 1)[0] == "--reviewed-candidate" for arg in sys.argv[1:]):
         check = "comparison"
+    if "--reviewed-batch" in sys.argv[1:]:
+        check = "reviewed_batch"
     try:
         args = parser.parse_args()
         on = day(args.on)
@@ -443,8 +482,12 @@ def main():
         citations = decode(raw)
         if not isinstance(citations, list) or not 1 <= len(citations) <= MAX_CITATIONS:
             raise ValueError
-        if args.reviewed_candidate:
-            if not comparison(citations, args.reviewed_candidate):
+        if args.reviewed_batch:
+            if not manifest(citations):
+                raise ValueError
+        elif args.reviewed_candidate:
+            if (len(citations) != 1 or len(args.reviewed_candidate) != 1
+                    or not comparison(citations[0], args.reviewed_candidate[0])):
                 raise ValueError
         elif not all(map(predicate if args.support else location, citations)):
             raise ValueError
@@ -455,13 +498,13 @@ def main():
     command = [args.binary, "call", "--root", args.root, "--as", args.actor]
     for owner in args.owners:
         command.extend(["--for", owner])
-    if args.reviewed_candidate:
-        entry = citations[0]
-        before = compare_at(command, entry["anchor"], entry)
-        after = compare_at(command, args.reviewed_candidate[0], entry)
-        ok = before["support"] == after["support"] == "matched"
-        print(json.dumps(dict(ok=ok, check=check, semantic_support="not_checked",
-                              before=before, after=after)))
+    if args.reviewed_batch or args.reviewed_candidate:
+        if args.reviewed_batch:
+            report = compare_batch(command, citations)
+        else:
+            report = compare(command, citations[0], args.reviewed_candidate[0])
+        ok = report.pop("ok")
+        print(json.dumps(dict(ok=ok, check=check, semantic_support="not_checked", **report)))
         return 0 if ok else 1
     if args.support:
         results = [check_code(command, entry) for entry in citations]
