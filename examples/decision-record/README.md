@@ -16,6 +16,7 @@ writing, and plays one through two assistants and a correction.
 cargo build --release
 python3 examples/decision-record/run.py         # a few seconds; ends in PASS
 python3 examples/decision-record/run_test.py    # checks the run, and breaks its rules one by one
+python3 examples/decision-record/alternative_test.py  # asks about proposals in fresh sessions
 python3 examples/decision-record/preflight_test.py -v  # checks the reader during joint updates
 ```
 
@@ -162,6 +163,85 @@ for the reason, the old reason taken for the new decision's, a summary taken for
 reason, session context taken or shown for evidence, a correction that is not followed, a
 check that does not look at sources, a check that lets the assistant supply the reason, a
 preview that leaves out a line, a preview that writes.
+
+## When someone proposes the same option again
+
+Before drafting a proposal, give the reader the project and the option's words. For
+example, in a fresh session after the Juniper team wrote its launch record, Bob can run
+
+```sh
+python3 examples/decision-record/decision_record.py alternative --root "$ROOT" \
+    --for person:bob --as agent:claude-code --vault team/juniper --project decisions \
+    "one region after another"
+```
+
+In the example this finds the rejection and **"Support covers one region at a time"**
+at message `m4` of `Juniper sync 2026-12-01`. The team's question, the choice of
+Thursday, its replacement by Friday and the rollback task are under `decisions`.
+Use the returned `note` with `show --vault team/juniper --note PATH` for the full record.
+To exercise this without a memory of your own, run `alternative_test.py` above. It writes
+the scenario in a temporary root and runs the lookup as a new process. `run.py --seed`
+alone creates only the sources and configuration.
+
+- A project here is one directory tree in one vault. Keep separate projects in separate
+  directories, for example `decisions/juniper` and `decisions/spruce`. Use letters, digits,
+  underscores, hyphens and dots in directory names. Dots cannot start a name.
+  Use `--project=-name` for a leading hyphen. Omit spaces, globs and
+  the trailing slash. For notes at the vault root use `show --find`. The vault
+  controls access. The directory narrows the results
+  within it. The command calls only `search`, `read` and `links` as the named caller.
+  The server still indexes and logs those reads.
+- All the words must occur together in one version of an option or decision, in any
+  order, ignoring case and sentence punctuation. Record a change with a `[supersedes]`
+  pointer to the old version. Either name then finds its history. There is no synonym
+  or intent matching.
+- `recorded_as` describes the original entry. A stated `[rejected]` is `rejected`,
+  other rejections are `unconfirmed`, and an `[alternative]` is only `discussed`.
+  A `[decision]` is `decision`. In the Juniper example, searching for either "Thursday"
+  or "Friday" returns both versions under `option`, with `latest` true only for Friday.
+  The reason stays with Thursday. The rejected option appears under `related_options`.
+  Read the later versions too. Record a reopening or changed premise by correcting the
+  affected line, or a condition for reconsidering it as a `[next]` pointing at the
+  decision. `latest` means nothing replaced that line. Check `valid` for its recorded
+  period and `written` for the writer's stamp. A correction with only a stamp can
+  end the previous line even when it has no observation date of its own. Before
+  acting on an endorsement, use [preflight](#before-acting-on-a-decision-and-an-endorsement).
+  A `[contradiction]` pointing at a displayed line appears under `contradictions`,
+  including corrections of that objection. It disputes the line without replacing it.
+  The lookup stops there, without following objections to objections.
+- Only pointers connect the option to a decision. Questions and next steps can also
+  point directly to the option. Check `related_options` for a directly linked option,
+  such as a later rejection of a proposal that was originally just discussed. The
+  lookup follows these links one hop and keeps each option's classification separate.
+- A reason must point at the version it explains. A pointer the other way gives
+  that version no reason.
+  `cited` requires the stated words at every cited message. `direct` gives the owner's
+  unsourced statement and where it was given. `guess` and `unverified` withhold the
+  explanation, including when a source cannot be read. For other lines, `sources` lists
+  readable message references without checking the wording. `unsourced` gives the
+  place of a direct statement. `missing_source` flags a citation without a readable,
+  unique numbered message (including day or page citations), or a line with neither
+  a citation nor a direct statement marker. This view omits code pins, so a pin on
+  its own also gets that flag. Older inline explanations stay in the option text.
+- Empty lists mean no qualifying item **within this project**. `incomplete_links`
+  flags a pointer written on a displayed line that could not be followed inside
+  the project. A correction with such a pointer makes its history unavailable.
+  Incoming links from other projects are omitted. Use `show` on a note you can
+  read to check for broken pointers.
+- JSON `found` (exit 0) returns up to five matches, stated rejections first, then in
+  path and line order. `more` means narrow the words. `no_match` (exit 1) means no
+  single version of a visible option or decision in the project holds all the words.
+  Words found only in a reason, question or next step still give `no_match`. Use
+  `show --find` for those. `unavailable` (exit 2) covers missing or inaccessible
+  records, incomplete searches, ambiguous source titles and exceeded limits. It also
+  covers a history in the answer that crosses the project boundary or a correction
+  of two distinct parts. Unrelated histories can still be read. The same response
+  for hidden and absent data avoids revealing which records exist. Check the
+  identity, vault and directory or try a smaller project. The lookup is for small
+  projects with up to 200 record search hits, 100 lines shown and 64 KiB of output.
+- If a note was written to disk outside the server since the last index run, the
+  original 0.1.0 build can miss it on the first lookup and find it on the second,
+  while the portable build finds it immediately.
 
 ## On a memory of your own: reading and previewing
 
@@ -360,7 +440,8 @@ reason needs another home: the user's words filed under `sources/`, and cited.
 | [CONVENTION.md](CONVENTION.md) | The convention: the lines, and what to do when reading and writing them. Copy it into a project's `AGENTS.md` |
 | [record.py](record.py) | Reads the records of a note with `read` and `links`; prints one; hands one back as a draft |
 | [draft.py](draft.py) | Checks a draft, plans and previews its lines, and writes them when asked |
-| [decision_record.py](decision_record.py) | The command line: `show` and `draft` |
+| [alternative.py](alternative.py), [alternative_test.py](alternative_test.py) | Finds proposals by their words and checks the answers in fresh sessions |
+| [decision_record.py](decision_record.py) | The command line for `show`, `alternative` and `draft` |
 | [preflight.py](preflight.py), [preflight_test.py](preflight_test.py) | Check a submitted pair and replay both update orders |
 | [scenario.json](scenario.json), [expected.json](expected.json) | The story, and its answer key |
 | [run.py](run.py), [run_test.py](run_test.py) | The run, and the checks on the run |
