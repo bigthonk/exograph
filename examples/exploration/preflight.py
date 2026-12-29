@@ -207,6 +207,9 @@ def main():
         except OSError:
             print("Cannot start Exograph. Check --binary.", file=sys.stderr)
             raise
+        except subprocess.SubprocessError:
+            print("Exograph call failed. Check the root and caller.", file=sys.stderr)
+            raise
         return parse(run.stdout)
 
     try:

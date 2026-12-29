@@ -19,7 +19,13 @@ from test_explore import HERE, sample
 
 @unittest.skipUnless("EXOGRAPH" in os.environ or shutil.which(str(BINARY)),
                      "build the portable binary or set EXOGRAPH")
-class Preflight(unittest.TestCase):
+class RetryFixture(unittest.TestCase):
+    destination = "org"
+
+    def add(self, *args):
+        ref = self.vault.add(*args)
+        return ref.replace("org/", self.destination + "/", 1)
+
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
@@ -27,12 +33,17 @@ class Preflight(unittest.TestCase):
         self.projects = data["policy"]["projects"]
         self.vault = Vault(Path(home.name), self.projects)
         self.notes = self.vault.directory
+        if self.destination != "org":
+            private = self.vault.root / "vaults" / self.destination / "exploration"
+            private.parent.mkdir(parents=True)
+            self.notes.rename(private)
+            self.notes = self.vault.directory = private
         self.scope = self.line_ref("history")
         self.request = explore.propose(data)["candidates"][0]["request"]
         self.request["evidence_refs"] = [
-            self.vault.add(row["project"], "finding", "{seq} {trigger} {symptom}".format(**row))
+            self.add(row["project"], "finding", "{seq} {trigger} {symptom}".format(**row))
             for row in data["records"][:3]]
-        self.request_ref = self.vault.add("history", "request", self.request)
+        self.request_ref = self.add("history", "request", self.request)
         self.reservation = dict(scope_ref=self.scope, request_id=self.request["id"],
                                 request_ref=self.request_ref,
                                 project="Atlas", attempt_id="a" * 32, result_ref="b" * 32)
@@ -41,10 +52,10 @@ class Preflight(unittest.TestCase):
 
     def line_ref(self, name):
         line = (self.notes / (name + ".md")).read_text().splitlines()[-1]
-        return f"org/exploration/{name}.md#^{sha256(line[2:].encode()).hexdigest()[:12]}"
+        return f"{self.destination}/exploration/{name}.md#^{sha256(line[2:].encode()).hexdigest()[:12]}"
 
     def reserve(self, **changes):
-        return self.vault.add("_reservations", "reservation", dict(self.reservation, **changes))
+        return self.add("_reservations", "reservation", dict(self.reservation, **changes))
 
     def prepare(self, project="Atlas", counts=(1, 2, 2), outcome="supported", **changes):
         attempt = dict(id="a" * 32, ref="b" * 32, error=None,
@@ -54,6 +65,7 @@ class Preflight(unittest.TestCase):
         # Compute the proposed line in a disposable sender's home.
         with tempfile.TemporaryDirectory() as first:
             ref = Vault(Path(first), self.projects).add(project, "receipt", receipt)
+            ref = ref.replace("org/", self.destination + "/", 1)
         result = dict(version=1, request_id=self.request["id"], attempt_id=attempt["id"],
                       result_refs=[attempt["ref"]], outcome=outcome,
                       limitations=["Synthetic local note and discarded reply only."])
@@ -69,7 +81,7 @@ class Preflight(unittest.TestCase):
         self.vault.sync()
         before = self.checksums()
         cmd = [sys.executable, "-IB", str(HERE / "preflight.py"), "--binary", str(BINARY),
-               "--root", str(self.vault.root), "--as", actor, "--vault", "org",
+               "--root", str(self.vault.root), "--as", actor, "--vault", self.destination,
                "--request-id", self.request["id"], "--allow-cross-project", *extra]
         for project in self.projects:
             cmd.extend(["--project", project])
@@ -92,10 +104,25 @@ class Preflight(unittest.TestCase):
 
     def record(self):
         p = self.proposal
-        ref = self.vault.add(p["project"], "receipt", p["receipt"])
+        ref = self.add(p["project"], "receipt", p["receipt"])
         self.assertEqual(ref, p["closed"]["receipt_ref"])
-        return self.vault.add("history", "closed", p["closed"])
+        return self.add("history", "closed", p["closed"])
 
+
+class PrivateRegister(RetryFixture):
+    destination = "person/alex"
+
+    def test_only_owner_can_verify_private_receipt(self):
+        self.check("insufficient visibility")
+        self.check("ready", actor="person:alex")
+        line = self.record()
+        after = self.check("already recorded", actor="person:alex")
+        self.assertIn(line, after["citations"])
+        self.assertTrue(all(ref.startswith("person/alex/") for ref in after["citations"]))
+        self.check("insufficient visibility")
+
+
+class Preflight(RetryFixture):
     def test_public_retry_before_and_after_copy_and_rebuild(self):
         guide = (HERE / "PREFLIGHT.md").read_text()
         self.assertIn(f"- [reservation] {json.dumps(self.reservation)} #stated (2026-03-20)", guide)
@@ -189,9 +216,17 @@ class Preflight(unittest.TestCase):
                 obj = proposal["closed"]["result"] if key == "result" else proposal[key]
                 obj[field] = value
                 self.assertNotIn("PRIVATE", json.dumps(self.check("conflict", proposal)))
-        self.check("conflict", dict(self.proposal, scope_ref="PRIVATE"))
+        scope = self.check("conflict", dict(self.proposal, scope_ref="PRIVATE"))
+        self.assertNotIn("PRIVATE", json.dumps(scope))
         self.check("conflict", self.prepare(id="d" * 32))
         self.check("conflict", self.prepare(ref="c" * 32))
+
+    def test_same_request_manually_closed(self):
+        output = self.add("Quill", "context", "One save")
+        result = dict(self.proposal["closed"]["result"], attempt_id="manual", outcome="refuted",
+                      result_refs=[output], limitations=["One writer"])
+        line = self.add("history", "closed", dict(closed_seq=9, result=result))
+        self.assertIn(line, self.check("conflict")["citations"])
 
     def test_other_manual_closure_and_duplicate_reservation(self):
         self.vault.add("history", "request", dict(self.request, id="another"))
@@ -224,6 +259,13 @@ class Preflight(unittest.TestCase):
             result["outcome"] = "refuted"
             self.check("conflict", proposal)
 
+    def test_failed_trial_replay(self):
+        self.proposal = self.prepare(outcome="failed", counts=None, error="Interrupted")
+        self.proposal["closed"]["result"]["limitations"].append("Interrupted")
+        self.check("ready")
+        line = self.record()
+        self.assertIn(line, self.check("already recorded")["citations"])
+
     def test_missing_request_disputed_reservation_and_duplicate_keys(self):
         self.check("conflict", raw='{"project":"Atlas","project":"Quill"}')
         self.check("conflict", raw=json.dumps(self.proposal).ljust(65537))
@@ -235,16 +277,18 @@ class Preflight(unittest.TestCase):
         path.write_text("\n".join(path.read_text().splitlines()[:-1]) + "\n")
         self.check("insufficient visibility")
 
-    def test_missing_binary_has_safe_diagnostic(self):
-        run = subprocess.run([sys.executable, "-IB", str(HERE / "preflight.py"),
-                              "--binary", str(self.vault.root / "missing"),
-                              "--root", str(self.vault.root), "--as", "person:bob",
-                              "--vault", "org", "--request-id", self.request["id"],
-                              "--project", "Atlas"], input=json.dumps(self.proposal),
-                             env=self.vault.env, text=True, capture_output=True, timeout=10)
-        self.assertEqual(run.returncode, 1)
-        self.assertEqual(json.loads(run.stdout), preflight.UNAVAILABLE)
-        self.assertEqual(run.stderr, "Cannot start Exograph. Check --binary.\n")
+    def test_unavailable_binary_has_safe_diagnostic(self):
+        missing = str(self.vault.root / "missing")
+        for binary, message in [(missing, "Cannot start Exograph. Check --binary."),
+                                ("false", "Exograph call failed. Check the root and caller.")]:
+            cmd = [sys.executable, "-IB", str(HERE / "preflight.py"), "--binary", binary,
+                   "--root", str(self.vault.root), "--as", "person:bob",
+                   "--vault", "org", "--request-id", self.request["id"], "--project", "Atlas"]
+            run = subprocess.run(cmd, input=json.dumps(self.proposal), env=self.vault.env,
+                                 text=True, capture_output=True, timeout=10)
+            self.assertEqual(run.returncode, 1)
+            self.assertEqual(json.loads(run.stdout), preflight.UNAVAILABLE)
+            self.assertEqual(run.stderr, message + "\n")
 
     def test_unreadable_copy_and_stale_event(self):
         pointer = "[[exploration/Quill.md]]"
