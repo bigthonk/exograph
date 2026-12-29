@@ -1,10 +1,15 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { CHECKSUM, LINES, NOTE_TEXT } from '../../provenance/testing';
+import { AtlasStore } from '../data';
 import { answerFromWorld, makeFixtureWorld } from '../fixture';
+import { noteKey } from '../layout';
+import { buildScene, buildWorld, NO_FILTERS } from '../model';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
+import { PathFinder } from './PathFinder';
 
 beforeEach(quietCanvas);
 
@@ -82,7 +87,7 @@ it('includes the selected writer’s served record across vaults only at Now', a
   const served = within(route).getAllByRole('listitem')[1];
   expect(served).toHaveTextContent('Served to writer');
   expect(served).toHaveTextContent('This record was returned to the previous record’s writer.');
-  expect(served).not.toHaveTextContent('From the previous record to this one');
+  expect(served).not.toHaveTextContent(/From (this|the previous) record/);
   expect(route).not.toHaveTextContent('Citation');
   expect(route).not.toHaveTextContent('evidence');
   expect(within(route).getByRole('link', { name: /Venue plan/ })).toHaveAttribute(
@@ -96,6 +101,50 @@ it('includes the selected writer’s served record across vaults only at Now', a
   expect(screen.getByRole('combobox', { name: 'Destination' })).toBe(target);
   expect(target).toHaveDisplayValue(/Venue plan/);
   expect(screen.queryByRole('list', { name: 'Connection path' })).toBeNull();
+});
+
+// Atlas only passes records served to the starting note's own line, so a route never
+// walks one backwards. The finder itself must still name the right writer if it does.
+it('names this record’s writer when a served step is walked from the served record', async () => {
+  const user = userEvent.setup();
+  const world = fair();
+  const store = new AtlasStore(
+    { graph: (query) => Promise.resolve(answerFromWorld(world, query)) },
+    ['eng'],
+  );
+  await store.load();
+  store.ensureVault('eng');
+  await vi.waitFor(() => expect(store.getSnapshot().drawn).toHaveLength(1), { interval: 1 });
+  const snapshot = store.getSnapshot();
+  const scene = buildScene(buildWorld(snapshot.overview?.vaults ?? [], []), snapshot.drawn);
+  const tickets = scene.notes.get(noteKey('eng', 'tickets.md'));
+  const lunch = scene.notes.get(noteKey('eng', 'lunch.md'));
+  if (!tickets || !lunch) throw new Error('Missing fair fixture');
+  render(
+    <MemoryRouter>
+      <PathFinder
+        start={lunch}
+        scene={scene}
+        snapshot={snapshot}
+        filters={NO_FILTERS}
+        evidence={[{ kind: 'evidence', from: tickets, toNote: lunch }]}
+        evidencePartial={false}
+        checkingLine={false}
+        line={null}
+      />
+    </MemoryRouter>,
+  );
+  await user.click(screen.getByRole('button', { name: 'Find a path' }));
+  const target = screen.getByRole('combobox', { name: 'Destination' });
+  await user.selectOptions(target, within(target).getByRole('option', { name: /Tickets/ }));
+  const steps = within(screen.getByRole('list', { name: 'Connection path' })).getAllByRole(
+    'listitem',
+  );
+  expect(steps).toHaveLength(2);
+  expect(steps[1]).toHaveTextContent('Served to writer');
+  expect(steps[1]).toHaveTextContent('The previous record was returned to this record’s writer.');
+  expect(steps[1]).not.toHaveTextContent('This record was returned');
+  expect(steps[1]).not.toHaveTextContent(/From (this|the previous) record/);
 });
 
 // The two explicit steps from Tickets to Capacity in eval/impact.

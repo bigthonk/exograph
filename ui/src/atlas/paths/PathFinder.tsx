@@ -176,7 +176,9 @@ const Connections = memo(function Connections({
                     )}
                     <br />
                     {step.kind === 'served'
-                      ? 'This record was returned to the previous record’s writer.'
+                      ? step.reverse
+                        ? 'The previous record was returned to this record’s writer.'
+                        : 'This record was returned to the previous record’s writer.'
                       : step.reverse
                         ? 'From this record to the previous one'
                         : 'From the previous record to this one'}
