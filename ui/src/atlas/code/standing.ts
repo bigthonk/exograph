@@ -6,7 +6,7 @@
 
 import type { ApiClient, ApiError } from '../../api/client';
 import type { NoteLoc, ObsLine, ReadArgs, ReadResult } from '../../api/generated';
-import { currentDay, rawLine, standing, type Standing } from '../../provenance';
+import { firstReplacementStart, rawLine, standing, type Standing } from '../../provenance';
 import { lineKey, type Compared } from './anchors';
 
 /** Lines that replace one line, read with it. */
@@ -63,8 +63,9 @@ export interface RowReading {
 
 /**
  * Reads the line at `loc`, then the first `REPLACEMENTS` lines its record says replace it,
- * each as the caller. Never rejects: a failed read is an answer of its own, so that one
- * line that cannot be read hides nothing but itself.
+ * each as the caller. A failed read is an answer of its own and never a rejection, so that
+ * one line that cannot be read hides nothing but itself. `loc` must be a place that can be
+ * asked for (`lineRead`): for another, nothing is read and the call throws.
  */
 export async function readRow(
   api: Pick<ApiClient, 'call'>,
@@ -88,6 +89,16 @@ export async function readRow(
     }),
   );
   return { line, by };
+}
+
+/**
+ * The days the server dated the lines of a reading with. They tell its day where that is
+ * ahead of the reader's (`currentDay`): one day for the whole row, and for the rows beside it.
+ */
+export function writtenIn(reading: RowReading): string[] {
+  return [reading.line, ...reading.by.map((b) => b.answer)].flatMap((a) =>
+    (a?.data?.lines ?? []).flatMap((l) => l.written ?? []),
+  );
 }
 
 /** Every failure in a reading, the line's first. */
@@ -116,22 +127,22 @@ export interface LineStanding {
   shortened: boolean;
 }
 
+/** Said in place of a day, when a shortened record may have lost the first replacement. */
+const REPLACED_SOME_DAY =
+  'A newer line replaces this one. The day it was first replaced is not known here.';
+
 /**
- * `startOf` gives the day a replacing line starts, where its own record was read. Without
- * it, the end of `line` tells, unless that end is its own (`standing`).
+ * What the record of `line` says on `day`. `startOf` gives the day a replacing line starts,
+ * where its own record was read. Without it, the end of `line` tells, unless that end is
+ * its own (`standing`).
  */
 export function standingOf(
   line: ObsLine,
   raw: string | undefined,
   read: ReadResult,
-  startOf: (loc: NoteLoc) => string | undefined = () => undefined,
-  now = new Date(),
+  startOf: (loc: NoteLoc) => string | undefined,
+  day: string,
 ): LineStanding {
-  const lines = read.lines ?? [];
-  const day = currentDay(
-    lines.map((l) => l.written),
-    now,
-  );
   // A line that replaces it in the same span says itself when it starts.
   const start = (loc: NoteLoc) => startOf(loc) ?? lineIn(read, loc)?.line.valid?.from;
   const { state, text } = standing(line, day, { raw, startOf: start });
@@ -140,7 +151,16 @@ export function standingOf(
   if (shortened && state !== 'replaced') {
     return { state: 'unknown', text: null, replaced: false, by, shortened };
   }
-  return { state, text, replaced: state === 'replaced', by, shortened };
+  // The day comes from the server (the end it set on the line), or from the replacements
+  // listed. Of a shortened list the earliest may be missing, so that day is not said.
+  const dated = !shortened || firstReplacementStart(line, raw) !== undefined;
+  return {
+    state,
+    text: dated ? text : REPLACED_SOME_DAY,
+    replaced: state === 'replaced',
+    by,
+    shortened,
+  };
 }
 
 /** A line that replaces the row's line, as far as it could be read. */
@@ -166,20 +186,21 @@ export type RowView =
     };
 
 /**
- * What a reading shows of the line at `loc`. The day a replacement starts is taken from
- * its own record where that was read, so a line is not called replaced before the line
- * that replaces it has started.
+ * What a reading shows of the line at `loc` on `day`, one day for the line and the lines
+ * that replace it. The day a replacement starts is taken from its own record where that was
+ * read, so no line is called replaced before the line that replaces it has started.
  */
-export function rowView(reading: RowReading, loc: NoteLoc, now = new Date()): RowView {
+export function rowView(reading: RowReading, loc: NoteLoc, day: string): RowView {
   if (reading.line.error) return { kind: 'failed', error: reading.line.error };
   const read = reading.line.data;
   const found = lineIn(read, loc);
   if (!found) return { kind: 'absent', inPart: readInPart(read) };
-  const lineOf = (to: NoteLoc) => {
+  // Of the lines read with it: one of them may replace another of them too.
+  const startOf = (to: NoteLoc) => {
     const answer = reading.by.find((b) => lineKey(b.loc) === lineKey(to))?.answer;
-    return answer?.data ? lineIn(answer.data, to) : undefined;
+    return answer?.data ? lineIn(answer.data, to)?.line.valid?.from : undefined;
   };
-  const view = standingOf(found.line, found.raw, read, (to) => lineOf(to)?.line.valid?.from, now);
+  const view = standingOf(found.line, found.raw, read, startOf, day);
   const by = reading.by.map(({ loc: to, answer }): ReplacementView => {
     if (answer === null) return { kind: 'unasked' };
     if (answer.error) return { kind: 'failed', error: answer.error };
@@ -189,7 +210,7 @@ export function rowView(reading: RowReading, loc: NoteLoc, now = new Date()): Ro
       kind: 'line',
       loc: to,
       raw: line.raw,
-      standing: standingOf(line.line, line.raw, answer.data, undefined, now),
+      standing: standingOf(line.line, line.raw, answer.data, startOf, day),
     };
   });
   return { kind: 'line', standing: view, by, more: Math.max(0, view.by.length - by.length) };
@@ -212,7 +233,8 @@ const CHANGED = {
  * What the comparison of the cited code with the newest indexed version allows one to
  * say, and what it does not. It names what was compared (`basis`): for a symbol the server
  * could not parse, and for an anchor to a whole file, that is the file, not the symbol.
- * Null when the chip says it all: the bytes are the same and the line is not replaced.
+ * Null when the chip says it all: the symbol or the cited lines are the same, and the line
+ * is not replaced.
  */
 export function codeText(compared: Compared, replaced: boolean): string | null {
   if (compared === undefined) {
@@ -225,8 +247,11 @@ export function codeText(compared: Compared, replaced: boolean): string | null {
   const cited = `${replaced ? 'the replaced line' : 'this line'} cited ${what}`;
   switch (compared.drift) {
     case 'none':
-      return replaced
-        ? `${AS_IT_WAS[compared.basis]} when ${cited}. Nothing here shows that the code follows the replacement.`
+      if (replaced) {
+        return `${AS_IT_WAS[compared.basis]} when ${cited}. Nothing here shows that the code follows the replacement.`;
+      }
+      return compared.basis === 'blob'
+        ? `${AS_IT_WAS.blob} when ${cited}: the whole file was compared, not this symbol alone.`
         : null;
     case 'changed': {
       const whole =

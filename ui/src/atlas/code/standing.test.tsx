@@ -4,11 +4,12 @@
 
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import type { Drift, Link, NoteLoc, ReadArgs, ReadResult } from '../../api/generated';
 import { publishMemoryChange } from '../../live/changes';
+import { currentDay, today } from '../../provenance';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 import type { Graph } from '../types';
 import type { Compared } from './anchors';
@@ -21,6 +22,7 @@ import {
   readRow,
   rowView,
   standingOf,
+  writtenIn,
   type RowReading,
 } from './standing';
 import {
@@ -697,6 +699,48 @@ describe('a line whose replacement says itself when it starts', () => {
   });
 });
 
+describe('the day the rows count from', () => {
+  it('is one for all of them: the server\u2019s, where a line it dated shows it is ahead', async () => {
+    // Noon on June 1 for the reader. The server has dated a line June 2 already.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 1, 12) });
+    try {
+      const server = codeServer();
+      const starting = anchor('starting.md', DISCOUNT, 'bulk_discount');
+      const dated = anchor('dated.md', DISCOUNT, 'bulk_discount');
+      server.links = [starting, dated];
+      server.notes = [
+        // Nothing in its own note tells that the server's day is June 2.
+        lineOf(starting, { valid: { from: '2026-06-02' }, written: '2026-06-01' }),
+        lineOf(dated, { written: '2026-06-02' }),
+      ];
+      open(server);
+      expect(await within(await row('dated')).findByText(/Current since 2026-03-01/)).toBeVisible();
+      const first = await row('starting');
+      await waitFor(() => expect(first).toHaveTextContent('Current since 2026-06-02.'));
+      expect(first).not.toHaveTextContent('Not current yet');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is the reader\u2019s own where no line says otherwise', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 1, 12) });
+    try {
+      const server = codeServer();
+      const starting = anchor('starting.md', DISCOUNT, 'bulk_discount');
+      server.links = [starting, anchor('dated.md', DISCOUNT, 'bulk_discount')];
+      server.notes = [lineOf(starting, { valid: { from: '2026-06-02' }, written: '2026-06-01' })];
+      open(server);
+      expect(await within(await row('dated')).findByText(/Current since 2026-03-01/)).toBeVisible();
+      expect(
+        await within(await row('starting')).findByText('Not current yet. It starts on 2026-06-02.'),
+      ).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('what the comparison of the code is of', () => {
   const based = (link: Link, drift: Drift['drift'], basis: Drift['basis']): Link => {
     if (link.drift) Object.assign(link.drift, { drift, basis });
@@ -712,6 +756,15 @@ describe('what the comparison of the code is of', () => {
       'The file has changed since this line cited it. Only the whole file was compared, so this symbol may be as it was. Whether the code does what the line says is not shown here.',
     );
     expect(line).not.toHaveTextContent('The symbol has changed');
+  });
+
+  it('says so too when that file is unchanged', async () => {
+    const server = codeServer();
+    server.links = [based(anchor('parsed.md', DISCOUNT, 'bulk_discount'), 'none', 'blob')];
+    open(server);
+    expect(await row('parsed')).toHaveTextContent(
+      'The file is as it was when this line cited it: the whole file was compared, not this symbol alone.',
+    );
   });
 
   it('shows no single comparison for a line that cites the symbol twice with two results', async () => {
@@ -775,6 +828,8 @@ describe('what a record says of a line', () => {
     };
   };
   const NOW = new Date(2026, 5, 1);
+  const DAY = today(NOW);
+  const none = () => undefined;
 
   it('asks for a line by its vault, note and span, and not for one it cannot name', () => {
     expect(lineRead(loc)).toEqual({
@@ -817,7 +872,7 @@ describe('what a record says of a line', () => {
       valid: { from: '2026-03-01', to: '2026-03-10' },
       superseded_by: [by],
     });
-    const on = (now: Date) => standingOf(line.line, line.raw, read(line), undefined, now);
+    const on = (now: Date) => standingOf(line.line, line.raw, read(line), none, today(now));
     expect(on(NOW)).toEqual({
       state: 'replaced',
       text: 'Replaced on 2026-03-10. It was current from 2026-03-01 until then.',
@@ -842,14 +897,14 @@ describe('what a record says of a line', () => {
   };
 
   it('takes the start of a replacement from that line, in the same span or read apart', () => {
-    expect(standingOf(ownEnd.line, ownEnd.raw, read(ownEnd, later), undefined, NOW)).toMatchObject(
+    expect(standingOf(ownEnd.line, ownEnd.raw, read(ownEnd, later), none, DAY)).toMatchObject(
       notYet,
     );
     expect(
-      standingOf(ownEnd.line, ownEnd.raw, read(ownEnd), () => '2026-08-01', NOW),
+      standingOf(ownEnd.line, ownEnd.raw, read(ownEnd), () => '2026-08-01', DAY),
     ).toMatchObject(notYet);
     // With nothing read of it, a replacement of unknown start counts as started.
-    expect(standingOf(ownEnd.line, ownEnd.raw, read(ownEnd), undefined, NOW)).toMatchObject({
+    expect(standingOf(ownEnd.line, ownEnd.raw, read(ownEnd), none, DAY)).toMatchObject({
       state: 'replaced',
       replaced: true,
     });
@@ -857,7 +912,7 @@ describe('what a record says of a line', () => {
 
   it('is not replaced by an end of its own', () => {
     const ended = noteLine(loc, 'Old', { valid: { from: '2026-03-01', to: '2026-04-01' } });
-    expect(standingOf(ended.line, ended.raw, read(ended), undefined, NOW)).toMatchObject({
+    expect(standingOf(ended.line, ended.raw, read(ended), none, DAY)).toMatchObject({
       state: 'ended',
       replaced: false,
       by: [],
@@ -867,7 +922,7 @@ describe('what a record says of a line', () => {
 
   it('says of a shortened record only that it was replaced, when it shows that', () => {
     const cut = noteLine(loc, 'Old', { cut: true });
-    expect(standingOf(cut.line, cut.raw, read(cut), undefined, NOW)).toEqual({
+    expect(standingOf(cut.line, cut.raw, read(cut), none, DAY)).toEqual({
       state: 'unknown',
       text: null,
       replaced: false,
@@ -876,17 +931,47 @@ describe('what a record says of a line', () => {
     });
     // A replacement dated later is listed: an earlier one may have been cut off.
     const cutLater = noteLine(loc, ownEnd.raw, { ...ownEnd.line, cut: true });
-    expect(
-      standingOf(cutLater.line, ownEnd.raw, read(cutLater, later), undefined, NOW),
-    ).toMatchObject({ state: 'unknown', text: null, replaced: false, by: [by] });
+    expect(standingOf(cutLater.line, ownEnd.raw, read(cutLater, later), none, DAY)).toMatchObject({
+      state: 'unknown',
+      text: null,
+      replaced: false,
+      by: [by],
+    });
+    // The end is the server's: the day its first replacement starts, whatever was cut.
     const cutReplaced = noteLine(loc, 'Old', {
       valid: { from: '2026-03-01', to: '2026-03-10' },
       superseded_by: [by],
       cut: true,
     });
-    expect(
-      standingOf(cutReplaced.line, cutReplaced.raw, read(cutReplaced), undefined, NOW),
-    ).toMatchObject({ state: 'replaced', replaced: true, shortened: true });
+    expect(standingOf(cutReplaced.line, cutReplaced.raw, read(cutReplaced), none, DAY)).toEqual({
+      state: 'replaced',
+      text: 'Replaced on 2026-03-10. It was current from 2026-03-01 until then.',
+      replaced: true,
+      by: [by],
+      shortened: true,
+    });
+  });
+
+  it('names no day for a shortened record whose first replacement may be missing', () => {
+    // The end is the line's own, so the day would come from the replacements listed, and
+    // one that started sooner than this one may have been cut off.
+    const started = noteLine(by, 'New', { valid: { from: '2026-04-01' } });
+    const cutOwn = noteLine(loc, ownEnd.raw, { ...ownEnd.line, cut: true });
+    const whole = standingOf(ownEnd.line, ownEnd.raw, read(ownEnd, started), none, DAY);
+    expect(whole).toMatchObject({ state: 'replaced', text: 'Replaced on 2026-04-01.' });
+    const cut = standingOf(cutOwn.line, ownEnd.raw, read(cutOwn, started), none, DAY);
+    expect(cut).toEqual({
+      state: 'replaced',
+      text: 'A newer line replaces this one. The day it was first replaced is not known here.',
+      replaced: true,
+      by: [by],
+      shortened: true,
+    });
+    expect(cut.text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    // The same when the replacement was read apart.
+    expect(standingOf(cutOwn.line, ownEnd.raw, read(cutOwn), () => '2026-04-01', DAY).text).toBe(
+      cut.text,
+    );
   });
 
   describe('read as one row', () => {
@@ -926,7 +1011,7 @@ describe('what a record says of a line', () => {
         'not_found',
       ]);
       expect(failuresOf(reading)).toEqual([failure, gone]);
-      const view = rowView(reading, loc, NOW);
+      const view = rowView(reading, loc, DAY);
       expect(view).toMatchObject({
         kind: 'line',
         more: 1,
@@ -939,7 +1024,7 @@ describe('what a record says of a line', () => {
       const reading = await readRow(api, loc);
       expect(reading).toEqual({ line: { error: failure }, by: [] });
       expect(asked).toHaveLength(1);
-      expect(rowView(reading, loc, NOW)).toEqual({ kind: 'failed', error: failure });
+      expect(rowView(reading, loc, DAY)).toEqual({ kind: 'failed', error: failure });
       expect(failuresOf(reading)).toEqual([failure]);
     });
 
@@ -956,12 +1041,82 @@ describe('what a record says of a line', () => {
       });
       const reading = await readRow(api, loc);
       expect(asked.map((a) => a.note)).toEqual(['pricing.md', 'other-2.md']);
-      expect(rowView(reading, loc, NOW)).toMatchObject({
+      expect(rowView(reading, loc, DAY)).toMatchObject({
         by: [{ kind: 'unasked' }, { kind: 'absent', inPart: true }],
         more: 0,
       });
       const absent: RowReading = { line: { data: read() }, by: [] };
-      expect(rowView(absent, loc, NOW)).toEqual({ kind: 'absent', inPart: false });
+      expect(rowView(absent, loc, DAY)).toEqual({ kind: 'absent', inPart: false });
+    });
+
+    it('reads nothing for a place it cannot ask for', async () => {
+      const { api, asked } = client({ 'pricing.md': read(noteLine(loc, 'Old')) });
+      await expect(readRow(api, { ...loc, cut: true })).rejects.toThrow('cannot be asked for');
+      expect(asked).toHaveLength(0);
+    });
+
+    it('does not call a replacement replaced before the line read beside it has started', async () => {
+      // B and C replace A. B has an end of its own in 2100, and C replaces B too, from 2099.
+      const [b, c] = [elsewhere(1), elsewhere(2)];
+      const a = noteLine(loc, 'A', {
+        valid: { from: '2026-03-01', to: '2026-04-01' },
+        superseded_by: [b, c],
+      });
+      const lineB = noteLine(b, 'B @effective[2026-04-01,2100-01-01)', {
+        valid: { from: '2026-04-01', to: '2100-01-01' },
+        superseded_by: [c],
+      });
+      const lineC = noteLine(c, 'C', { valid: { from: '2099-01-01' } });
+      const { api } = client({
+        'pricing.md': read(a),
+        'other-1.md': read(lineB),
+        'other-2.md': read(lineC),
+      });
+      const view = rowView(await readRow(api, loc), loc, DAY);
+      if (view.kind !== 'line') throw new Error('a line');
+      expect(view.standing.text).toMatch(/^Replaced on 2026-04-01\./);
+      expect(view).toMatchObject({
+        kind: 'line',
+        standing: { state: 'replaced', replaced: true },
+        by: [
+          {
+            kind: 'line',
+            standing: {
+              state: 'current',
+              replaced: false,
+              text: 'Current since 2026-04-01. A newer line replaces it from 2099-01-01.',
+            },
+          },
+          { kind: 'line', standing: { state: 'later', replaced: false } },
+        ],
+      });
+    });
+
+    it('counts the line and what replaces it from one day, the server\u2019s where that is ahead', async () => {
+      // The reader's day is June 1. The server has dated the replacement June 2 already,
+      // and it starts that day. Nothing the read of the line itself holds tells so.
+      const next = elsewhere(1);
+      const old = noteLine(loc, 'Old', {
+        valid: { from: '2026-03-01', to: '2026-06-02' },
+        superseded_by: [next],
+        written: '2026-03-01',
+      });
+      const fresh = noteLine(next, 'New', { valid: { from: '2026-06-02' }, written: '2026-06-02' });
+      const { api } = client({ 'pricing.md': read(old), 'other-1.md': read(fresh) });
+      const reading = await readRow(api, loc);
+      expect(writtenIn(reading)).toEqual(['2026-03-01', '2026-06-02']);
+      const day = currentDay(writtenIn(reading), NOW);
+      expect(day).toBe('2026-06-02');
+      expect(rowView(reading, loc, day)).toMatchObject({
+        standing: { state: 'replaced', replaced: true },
+        by: [{ kind: 'line', standing: { state: 'current', text: 'Current since 2026-06-02.' } }],
+      });
+      // On the reader's own day neither has happened yet: never one of each.
+      expect(rowView(reading, loc, DAY)).toMatchObject({
+        standing: { state: 'current', replaced: false },
+        by: [{ kind: 'line', standing: { state: 'later' } }],
+      });
+      expect(writtenIn({ line: { error: failure }, by: [] })).toEqual([]);
     });
 
     it('does not call a line replaced before the line that replaces it has started', async () => {
@@ -971,14 +1126,14 @@ describe('what a record says of a line', () => {
         superseded_by: [apart.line.loc],
       });
       const known = client({ 'pricing.md': read(line), 'apart.md': read(apart) });
-      expect(rowView(await readRow(known.api, loc), loc, NOW)).toMatchObject({
+      expect(rowView(await readRow(known.api, loc), loc, DAY)).toMatchObject({
         kind: 'line',
         standing: notYet,
         by: [{ kind: 'line', standing: { state: 'later' } }],
       });
       // When the replacement could not be read, its start is not known: it counts as started.
       const unknown = client({ 'pricing.md': read(line), 'apart.md': failure });
-      expect(rowView(await readRow(unknown.api, loc), loc, NOW)).toMatchObject({
+      expect(rowView(await readRow(unknown.api, loc), loc, DAY)).toMatchObject({
         standing: { state: 'replaced', replaced: true },
         by: [{ kind: 'failed' }],
       });
@@ -1000,11 +1155,15 @@ describe('what a record says of a line', () => {
       ),
     ];
     const said = all.flatMap((c) => [codeText(c, false), codeText(c, true)]);
-    // Silent only where the chip says it all: unchanged, under a line that is not replaced.
-    expect(said.filter((text) => text === null)).toHaveLength(3);
-    for (const basis of ['symbol', 'lines', 'blob'] as const) {
+    // Silent only where the chip says it all: the symbol or the cited lines are unchanged,
+    // under a line that is not replaced.
+    expect(said.filter((text) => text === null)).toHaveLength(2);
+    for (const basis of ['symbol', 'lines'] as const) {
       expect(codeText(drift('none', basis), false)).toBeNull();
     }
+    expect(codeText(drift('none', 'blob'), false)).toBe(
+      'The file is as it was when this line cited it: the whole file was compared, not this symbol alone.',
+    );
     for (const text of said) expect(text ?? '').not.toMatch(COMPLIANCE);
 
     expect(codeText(drift('none'), true)).toBe(

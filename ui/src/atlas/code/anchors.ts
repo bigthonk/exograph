@@ -94,7 +94,8 @@ function elsewhere({ to, link }: Anchor, loc: CodeLoc): boolean {
  * The lines linked to a symbol: those whose anchor points at it, then those the server
  * says cite its lines (`cited_by` of `read`, for the lines that were read: an anchor to a
  * range that moved, or to the whole file). A line that cites the symbol more than once is
- * one row, and its comparisons count together.
+ * one row, and all its anchors that can be why it is there count together: one that
+ * points at the symbol, and for a line the server lists, also one that may be to its lines.
  */
 export function linesOfSymbol(
   anchors: readonly Anchor[],
@@ -102,28 +103,30 @@ export function linesOfSymbol(
   citedBy: readonly NoteLoc[],
 ): LinkedLine[] {
   const here = anchors.filter((a) => a.to.repo === loc.repo && a.to.path === loc.path);
-  const pointing = new Map<string, Anchor[]>();
+  const cited = new Set(citedBy.map(lineKey));
+  // What may be why the server lists a line: not an anchor that names another symbol, and
+  // not one to lines that have not moved and are outside this symbol.
+  const may = (a: Anchor) =>
+    cited.has(lineKey(a.from)) && a.to.symbol === undefined && !elsewhere(a, loc);
+  const lines = new Map<string, { loc: NoteLoc; pointing: Anchor | null; group: Anchor[] }>();
   for (const anchor of here) {
-    if (!pointsAt(anchor, loc)) continue;
-    const key = lineKey(anchor.from);
-    pointing.set(key, [...(pointing.get(key) ?? []), anchor]);
-  }
-  const lines = new Map<string, LinkedLine>();
-  for (const [key, group] of pointing) {
-    const first = group[0];
-    if (first) lines.set(key, { loc: first.from, anchor: first, compared: comparedBy(group) });
+    if (pointsAt(anchor, loc) && !lines.has(lineKey(anchor.from))) {
+      lines.set(lineKey(anchor.from), { loc: anchor.from, pointing: anchor, group: [] });
+    }
   }
   for (const citing of citedBy) {
-    const key = lineKey(citing);
-    if (lines.has(key)) continue;
-    // What may be why the server lists the line: not an anchor that names another symbol,
-    // and not one to lines that have not moved and are outside this symbol.
-    const may = here.filter(
-      (a) => lineKey(a.from) === key && a.to.symbol === undefined && !elsewhere(a, loc),
-    );
-    lines.set(key, { loc: citing, anchor: may[0] ?? null, compared: comparedBy(may) });
+    if (!lines.has(lineKey(citing))) {
+      lines.set(lineKey(citing), { loc: citing, pointing: null, group: [] });
+    }
   }
-  return [...lines.values()];
+  for (const anchor of here) {
+    if (pointsAt(anchor, loc) || may(anchor)) lines.get(lineKey(anchor.from))?.group.push(anchor);
+  }
+  return [...lines.values()].map(({ loc: from, pointing, group }) => ({
+    loc: from,
+    anchor: pointing ?? group[0] ?? null,
+    compared: comparedBy(group),
+  }));
 }
 
 /** Whether some anchor outside `lines` does not itself say which symbol it is to. */

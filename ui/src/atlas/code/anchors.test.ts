@@ -106,6 +106,32 @@ describe('the notes of a symbol', () => {
     expect(of()).toEqual([{ loc: cited, anchor: null, compared: undefined }]);
   });
 
+  it('count a range that moved beside a name that did not, for a line the server lists', () => {
+    // The line names `run`, unchanged, and cites lines that changed and are placed outside
+    // it now. The server says the line cites lines of `run`: the range may be why.
+    const named = anchor('n.md', 'src/a.rs', 'run');
+    const moved = drifted(anchor('n.md', 'src/a.rs', [50, 55]));
+    const still = anchor('n.md', 'src/a.rs', [50, 55]);
+    const other = drifted(anchor('n.md', 'src/a.rs', 'build'));
+    if (!('note' in named.from)) throw new Error('a note line');
+    const cited = named.from;
+    const of = (edges: ReturnType<typeof anchor>[], citedBy = [cited]) =>
+      linesOfSymbol(anchorsOf(edges), run, citedBy).map((l) => [l.anchor?.link, l.compared]);
+    for (const edges of [
+      [named, moved],
+      [moved, named],
+    ]) {
+      // The words come from the anchor that points at it, in either order.
+      expect(of(edges)).toEqual([[named, 'mixed']]);
+      // Not listed by the server: only the name is why the line is here.
+      expect(of(edges, [])).toEqual([[named, named.drift]]);
+    }
+    // A range that has not moved and is outside the symbol is not about it, nor is the
+    // name of another symbol.
+    expect(of([named, still, other])).toEqual([[named, named.drift]]);
+    expect(of([still, other, named])).toEqual([[named, named.drift]]);
+  });
+
   it('are one row with no single comparison when they cite it twice with two results', () => {
     const then = anchor('n.md', 'src/a.rs', 'run');
     const since = drifted(anchor('n.md', 'src/a.rs', 'run'));

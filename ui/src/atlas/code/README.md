@@ -35,6 +35,8 @@ may never have followed.
 
 - **Replaced.** The `superseded` mark, the day (`Replaced on 2026-03-10.`), and the lines
   that replace it under **Replacement**, each with its note, vault, words and its own dates.
+  The day is the one the server set as the line's end. For a line with an end of its own it
+  is the earliest start among the replacements that were read.
   When a replacement was replaced too, its row says so: open it to follow the chain.
 - **Replaced later.** A replacement that starts after today is listed, and the line is not
   marked: it holds until then. The day comes from the replacement's own record where that
@@ -45,7 +47,9 @@ may never have followed.
 - **Not known.** The note could not be read, the line is not where the index placed it,
   the answer was cut short, or the server shortened the line's record. The row says which,
   and says neither that nothing replaces the line nor that it is current. A shortened
-  record that shows a replacement still says `Replaced`.
+  record that shows a replacement that has started still says that the line was replaced.
+  It names the day only where the server set it as the line's end: of a shortened list, the
+  earliest replacement may be missing.
 - **Not checked yet.** Past the first eight rows, **Check this line** asks.
 - **A replacement that cannot be read.** The row says that one is recorded. It shows no
   name, no words and no link of it. When a replacement that was shown can no longer be
@@ -53,13 +57,17 @@ may never have followed.
 - **The code.** One sentence when what the line cited changed, is gone, could not be
   compared, or when the line was replaced. It names what the server compared: the symbol,
   the cited lines, or the whole file. Only the file is compared for an anchor to a file, and
-  for a symbol the server could not parse. When the file changed, the row then says that
-  the symbol may be as it was. A line that cites the place more than once with different results gets no chip,
-  and the row says that the comparisons differ. When no anchor tells, the row says that the
-  comparison is not known.
+  for a symbol the server could not parse. The row then says so, also when the file is
+  unchanged, and when the file changed it says that the symbol may be as it was. A line
+  that cites the place more than once gets one row. All its anchors that can be why it is
+  listed count: those that point at the symbol and, for a line the server lists as citing
+  its lines, those to the file or to lines that have moved. When their results differ the
+  row shows no chip and says that the comparisons differ. When no anchor tells, the row says
+  that the comparison is not known.
 
 The sentences about dates are the Inspector's (`standing` in `../../provenance`), so both
-views say the same of one line.
+views say the same of one line. All rows count from one day: the reader's, or the next one
+where a line the server dated in any row shows that its day is ahead.
 
 ## Limits
 
@@ -68,8 +76,16 @@ views say the same of one line.
 - One `read` for each row, eight rows at once, and one for each of the first three lines
   that replace a row's line. A row is read again when the memory changes, and its last
   answer stays until the new one arrives. The new one then replaces it whole, also when it
-  is a failure. When reading the line itself failed, the row waits for **Try again**, which reads the
-  whole row again. No failed read hides the definition, its text or the references.
+  is a failure. A change that comes while a row is being read is not lost: the row is read
+  once more when that reading has landed. When reading the line itself failed, the row
+  waits for **Try again**, which reads the whole row again. When the server refused a
+  replacement and asked for time, no view on the page reads again by itself before that
+  time is over, or an hour at the most. No failed read hides the definition, its text or
+  the references.
+- The part of a row that asks is fetched when a symbol with linked lines is first shown, so
+  that the map does not carry it (`RowStanding.tsx`). If it cannot be fetched, each row says
+  so, and that it is not known whether a newer line replaces its line. The rest of the
+  panel does not wait for it.
 - Only direct replacements are read. The panel does not follow a chain to its end.
 - A line is found by its vault, note and line id. Two notes of one path in two vaults are
   two rows, and every link carries the vault.
