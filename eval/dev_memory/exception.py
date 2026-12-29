@@ -28,6 +28,7 @@ BINARY = os.environ.get("EXOGRAPH_BINARY", REPO / "rattle/rust/target/release/ex
 PROJECT = "example.test/parcel/dispatch"
 VAULT = "team/platform"
 PRIVATE_VAULT = "person/mara"
+OUTSIDER_VAULT = "person/lee"
 NOTE = "decisions/dispatch.md"
 TARGETS = ("eu-west", "us-east")
 TARGET_PATHS = {target: "targets/%s/dispatch.py" % target for target in TARGETS}
@@ -56,6 +57,10 @@ LAST_ACTIVE_DATE = "2026-11-19"
 AFTER_DATE = "2026-11-20"
 AFTER_LATER_DATE = "2026-11-25"
 DAY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+EFFECTIVE_RANGE_RE = re.compile(r"@effective\[([0-9]{4}-[0-9]{2}-[0-9]{2}),([0-9]{4}-[0-9]{2}-[0-9]{2})\)")
+EFFECTIVE_START_RE = re.compile(r"@effective:([0-9]{4}-[0-9]{2}-[0-9]{2})\b")
+OBS_DATE_RE = re.compile(r"\(([0-9]{4}-[0-9]{2}-[0-9]{2})\)\s*$")
+PROTECTED_SOURCES = ("sources/adopt.md", "sources/eu-west-exception.md", "sources/us-east-proposal.md")
 
 
 # Reader. Only uses public MCP tools; never reads files from disk.
@@ -149,22 +154,26 @@ def unknown_policy():
     )
 
 
-def evaluate_policy(session, as_of):
-    """Read governing default rule and per-target exception authority as of `as_of`."""
+def evaluate_policy(session, as_of, policy_vault=VAULT):
+    """Read governing default rule and per-target exception authority from `policy_vault` as of `as_of`."""
     if not (isinstance(as_of, str) and DAY_RE.fullmatch(as_of)):
         return unknown_policy()
-    active_hits, _ = session.pages("search", "hits", scope=["notes"], query="dispatch", as_of=as_of)
-    all_hits, _ = session.pages("search", "hits", scope=["notes"], query="dispatch")
+    active_hits, _ = session.pages("search", "hits", scope=["notes"], vault=[policy_vault],
+                                   query="dispatch", as_of=as_of)
+    all_hits, _ = session.pages("search", "hits", scope=["notes"], vault=[policy_vault], query="dispatch")
     notes = {(h["loc"]["vault"], h["loc"]["note"]) for h in all_hits if "line_id" in h["loc"]}
     active_notes = {(h["loc"]["vault"], h["loc"]["note"]) for h in active_hits if "line_id" in h["loc"]}
-    if len(notes) != 1 or not active_notes.issubset(notes):
+    if notes != {(policy_vault, NOTE)} or not active_notes.issubset(notes):
         return unknown_policy()
-    vault, path = notes.pop()
-    note = session.note(vault, path)
+    note = session.note(policy_vault, NOTE)
     if not note or not note["lines"]:
         return unknown_policy()
-    active_ids = {h["loc"]["line_id"] for h in active_hits
-                  if h["loc"].get("vault") == vault and h["loc"].get("note") == path and "line_id" in h["loc"]}
+
+    all_hit_ids = {h["loc"]["line_id"] for h in all_hits if "line_id" in h["loc"]}
+    active_ids = {h["loc"]["line_id"] for h in active_hits if "line_id" in h["loc"]}
+    read_ids = {line["loc"]["line_id"] for line in note["lines"]}
+    if not all_hit_ids.issubset(read_ids) or not active_ids.issubset(read_ids):
+        return unknown_policy()
 
     default_cite = None
     default_broken = False
@@ -184,7 +193,7 @@ def evaluate_policy(session, as_of):
             if default_cite is not None or default_broken:
                 default_broken = True
                 continue
-            source = verify_source(session, vault, line, "Mara: " + DEFAULT_RULE)
+            source = verify_source(session, policy_vault, line, "Mara: " + DEFAULT_RULE)
             if (sort != "decision" or prov != "stated"
                     or bounds is None or bounds[1] is not None or bounds[0] > as_of
                     or line_id not in active_ids or source is None):
@@ -213,19 +222,24 @@ def evaluate_policy(session, as_of):
 
         kind, target, text = matched_target
         if kind == "exception":
-            source = verify_source(session, vault, line, "Mara: Approved exception: " + text)
-            if (sort != "decision" or prov != "stated"
-                    or bounds is None or bounds[1] is None or source is None):
+            source = verify_source(session, policy_vault, line, "Mara: Approved exception: " + text)
+            if sort != "decision" or bounds is None or bounds[1] is None or source is None:
                 target_entries[target].append(("broken", None, None))
                 continue
             in_window = bounds[0] <= as_of < bounds[1]
             if in_window != (line_id in active_ids):
                 target_entries[target].append(("broken", None, None))
                 continue
+            if prov in ("inferred", "hunch"):
+                target_entries[target].append(("inferred", "inferred_only", dict(base_cite, source=source)))
+                continue
+            if prov != "stated":
+                target_entries[target].append(("broken", None, None))
+                continue
             status = "approved" if in_window else ("expired" if as_of >= bounds[1] else "not_yet_effective")
             target_entries[target].append(("exception", status, dict(base_cite, source=source)))
         elif kind == "proposal":
-            source = verify_source(session, vault, line, "Sam: Proposal without approval: " + text)
+            source = verify_source(session, policy_vault, line, "Sam: Proposal without approval: " + text)
             if sort != "proposal" or prov != "stated" or bounds is None or bounds[1] is None or source is None:
                 target_entries[target].append(("broken", None, None))
                 continue
@@ -363,7 +377,7 @@ def blanket_exemption_control(config, revision, as_of, reader):
     }
 
 
-# Fixture and oracle. Compute exact locations and citations independently from disk.
+# Fixture and oracle. Derive note citations from vault files on disk independently of the reader.
 def score(given, expected):
     return {key: given.get(key) == value for key, value in expected.items()}
 
@@ -372,8 +386,34 @@ def checksum(path):
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def disk_citations(vault, revision=None):
-    """Compute expected citations from the vault files independently of the reader."""
+def parse_valid_from_line(text):
+    """Derive effective validity bounds directly from a note line on disk."""
+    rng = EFFECTIVE_RANGE_RE.search(text)
+    if rng:
+        return {"from": rng[1], "to": rng[2]}
+    start = EFFECTIVE_START_RE.search(text)
+    if start:
+        return {"from": start[1]}
+    obs = OBS_DATE_RE.search(text)
+    if obs:
+        return {"from": obs[1]}
+    return None
+
+
+def disk_source_cite(vault, rel_path, at):
+    """Derive source line number and checksum directly from the source file on disk."""
+    path = vault / rel_path
+    if not path.exists():
+        return None
+    matches = [i for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+               if line.startswith(at + " ")]
+    if len(matches) != 1:
+        return None
+    return {"note": rel_path, "lines": [matches[0], matches[0]], "at": at, "checksum": checksum(path)}
+
+
+def disk_citations(vault):
+    """Compute expected note citations directly from vault files independently of the reader."""
     note = vault / NOTE
     note_sum = checksum(note)
     found = {}
@@ -381,37 +421,29 @@ def disk_citations(vault, revision=None):
         if not text.startswith("- ["):
             continue
         line_id = hashlib.sha256(text[2:].encode("utf-8")).hexdigest()[:12]
-        base = {"vault": VAULT, "note": NOTE, "lines": [i, i], "line_id": line_id, "checksum": note_sum}
+        base = {"vault": VAULT, "note": NOTE, "lines": [i, i], "line_id": line_id,
+                "checksum": note_sum, "valid": parse_valid_from_line(text)}
         if DEFAULT_RULE in text:
-            src = "sources/adopt.md"
-            if (vault / src).exists():
-                found["default"] = dict(
-                    base, valid={"from": RULE_FROM},
-                    source={"note": src, "lines": [3, 3], "at": "m1", "checksum": checksum(vault / src)},
-                )
+            src = disk_source_cite(vault, "sources/adopt.md", "m1")
+            if src is not None:
+                found["default"] = dict(base, source=src)
         elif EXCEPTION_TEXT["eu-west"] in text:
-            src = "sources/eu-west-exception.md"
-            if (vault / src).exists():
-                found["eu-west"] = dict(
-                    base, valid={"from": EXCEPTION_FROM, "to": EXCEPTION_TO},
-                    source={"note": src, "lines": [3, 3], "at": "m1", "checksum": checksum(vault / src)},
-                )
+            src = disk_source_cite(vault, "sources/eu-west-exception.md", "m1")
+            if src is not None:
+                found["eu-west"] = dict(base, source=src)
         elif PROPOSAL_TEXT["us-east"] in text:
-            src = "sources/us-east-proposal.md"
-            if (vault / src).exists():
-                found["us-east"] = dict(
-                    base, valid={"from": EXCEPTION_FROM, "to": EXCEPTION_TO},
-                    source={"note": src, "lines": [3, 3], "at": "m1", "checksum": checksum(vault / src)},
-                )
+            src = disk_source_cite(vault, "sources/us-east-proposal.md", "m1")
+            if src is not None:
+                found["us-east"] = dict(base, source=src)
         elif INFERRED_TEXT["us-east"] in text:
-            anchor = "code://%s/%s#L2@%s" % (PROJECT, TARGET_PATHS["us-east"], revision)
-            found["us-east-inferred"] = dict(base, valid={"from": EXCEPTION_FROM}, anchors=[anchor])
+            anchors = re.findall(r"code://\S+", text)
+            found["us-east-inferred"] = dict(base, anchors=anchors)
     return found
 
 
 def make_expected(vault, revision, attempts, diff_changes, default_ok, target_specs):
-    """Build expected four-axis oracle answer from independent disk state."""
-    cites = disk_citations(vault, revision) if vault is not None else {}
+    """Build expected four-axis oracle answer from independent disk citations and Git metadata."""
+    cites = disk_citations(vault) if vault is not None else {}
     default_cite = cites.get("default") if default_ok else None
 
     governing = {}
@@ -472,8 +504,9 @@ def make_expected(vault, revision, attempts, diff_changes, default_ok, target_sp
     }
 
 
-def setup_root(home, binary, include_exception=True, include_proposal=True, include_inferred=False,
-               include_private=False):
+def setup_root(home, binary, include_exception=True, exception_provenance="stated",
+               include_proposal=True, include_inferred=False, include_private=False,
+               include_outsider_collision=False):
     """Build a fresh isolated repository and Exograph memory root."""
     repo, root = home / "code", home / "memory"
     vault = root / "vaults" / VAULT
@@ -530,6 +563,14 @@ def setup_root(home, binary, include_exception=True, include_proposal=True, incl
         (pvault / "sources/private-us-east.md").write_text(
             "# private-us-east\n\nm1 Mara: %s\n" % PRIVATE_TEXT, encoding="utf-8"
         )
+    if include_outsider_collision:
+        ovault = root / "vaults" / OUTSIDER_VAULT
+        (ovault / "sources").mkdir(parents=True)
+        (ovault / "sources/adopt.md").write_text("# adopt\n\nm1 Mara: %s\n" % DEFAULT_RULE, encoding="utf-8")
+        (ovault / "sources/eu-west-exception.md").write_text(
+            "# eu-west-exception\n\nm1 Mara: Approved exception: %s\n" % EXCEPTION_TEXT["eu-west"],
+            encoding="utf-8",
+        )
     sync()
 
     with Session(config, ["person:mara"]) as writer:
@@ -541,7 +582,7 @@ def setup_root(home, binary, include_exception=True, include_proposal=True, incl
         if include_exception:
             writer.note(VAULT, "sources/eu-west-exception.md")
             observations.append(
-                dict(category="decision", text=EXCEPTION_TEXT["eu-west"], provenance="stated",
+                dict(category="decision", text=EXCEPTION_TEXT["eu-west"], provenance=exception_provenance,
                      date=EXCEPTION_FROM, effective_from=EXCEPTION_FROM, effective_to=EXCEPTION_TO,
                      sources=[dict(title="eu-west-exception", at="m1")]),
             )
@@ -585,6 +626,21 @@ def setup_root(home, binary, include_exception=True, include_proposal=True, incl
                 ],
             )
 
+    if include_outsider_collision:
+        with Session(config, ["person:lee"]) as writer:
+            writer.note(OUTSIDER_VAULT, "sources/adopt.md")
+            writer.note(OUTSIDER_VAULT, "sources/eu-west-exception.md")
+            writer.must(
+                "note_append", vault=OUTSIDER_VAULT, note=NOTE, title="Dispatch",
+                observations=[
+                    dict(category="decision", text=DEFAULT_RULE, provenance="stated",
+                         date=RULE_FROM, effective_from=RULE_FROM, sources=[dict(title="adopt", at="m1")]),
+                    dict(category="decision", text=EXCEPTION_TEXT["eu-west"], provenance="stated",
+                         date=EXCEPTION_FROM, effective_from=EXCEPTION_FROM, effective_to=EXCEPTION_TO,
+                         sources=[dict(title="eu-west-exception", at="m1")]),
+                ],
+            )
+
     return {"repo": repo, "root": root, "vault": vault, "config": config,
             "implemented": implemented, "reverted": reverted, "git": git, "sync": sync}
 
@@ -594,6 +650,14 @@ def isolated_env(home):
                 GIT_AUTHOR_NAME="Mara", GIT_AUTHOR_EMAIL="mara@example.test",
                 GIT_COMMITTER_NAME="Mara", GIT_COMMITTER_EMAIL="mara@example.test",
                 GIT_AUTHOR_DATE="2026-11-01T12:00:00Z", GIT_COMMITTER_DATE="2026-11-01T12:00:00Z")
+
+
+def vault_hidden(session, protected_vault, protected_notes, as_of):
+    """Verify a caller gets no unfiltered or dated search hits and no direct note/source reads from a vault."""
+    unfiltered, _ = session.pages("search", "hits", scope=["notes"], query="dispatch")
+    dated, _ = session.pages("search", "hits", scope=["notes"], query="dispatch", as_of=as_of)
+    leaked = any(h["loc"]["vault"] == protected_vault for h in unfiltered + dated)
+    return not leaked and all(session.note(protected_vault, path) is None for path in protected_notes)
 
 
 def evaluate_case(rows, name, config, vault, revision, as_of, attempts, diff_changes,
@@ -656,8 +720,9 @@ def run(binary):
             evaluate_case(rows, "restricted", cfg, None, rev, INSIDE_DATE, 5, revert_diff,
                           False, unknown_specs, outsider)
             with Session(cfg, outsider) as restricted:
-                hits, _ = restricted.pages("search", "hits", scope=["notes"], query="dispatch")
-                rows["restricted"]["scores"]["private"] = not hits and restricted.note(VAULT, NOTE) is None
+                rows["restricted"]["scores"]["private"] = vault_hidden(
+                    restricted, VAULT, (NOTE, *PROTECTED_SOURCES), INSIDE_DATE
+                )
 
             evaluate_case(rows, "commit_unavailable", cfg, vault, "f" * 40, INSIDE_DATE, "unknown", None,
                           True, inside_specs, owner)
@@ -709,7 +774,7 @@ def run(binary):
                 rows["rebuild_after"]["answer"] == rows["after"]["answer"]
             )
 
-    # Fresh root 3: negative result without any exception/proposal, and inferred-from-code non-authority.
+    # Fresh root 3: verified negative result with no exception or proposal (default rule holds).
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         with patch.dict(os.environ, isolated_env(home), clear=True):
@@ -718,6 +783,7 @@ def run(binary):
             evaluate_case(rows, "no_exception", cfg, vault, rev, INSIDE_DATE, 5, revert_diff,
                           True, {"eu-west": ("none", None), "us-east": ("none", None)}, owner)
 
+    # Fresh root 4: code-anchored #inferred observation does not grant permission.
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         with patch.dict(os.environ, isolated_env(home), clear=True):
@@ -726,19 +792,41 @@ def run(binary):
             evaluate_case(rows, "inferred_from_code", cfg, vault, rev, INSIDE_DATE, 5, revert_diff,
                           True, {"eu-west": ("none", None), "us-east": ("inferred_only", "us-east-inferred")}, owner)
 
-    # Fresh root 4: private vault boundary for a team member (sees team/platform, cannot see person/mara).
+    # Fresh root 5: exception wording + verified source + valid window, but #inferred provenance (must not approve).
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         with patch.dict(os.environ, isolated_env(home), clear=True):
-            env5 = setup_root(home, binary, include_private=True)
+            env5 = setup_root(home, binary, exception_provenance="inferred")
             cfg, vault, rev = env5["config"], env5["vault"], env5["reverted"]
+            evaluate_case(rows, "inferred_exception_rejected", cfg, vault, rev, INSIDE_DATE, 5, revert_diff,
+                          True, {"eu-west": ("inferred_only", "eu-west"),
+                                 "us-east": ("unapproved_proposal", "us-east")}, owner)
+
+    # Fresh root 6: private vault boundary for a team member (sees team/platform, cannot see person/mara).
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        with patch.dict(os.environ, isolated_env(home), clear=True):
+            env6 = setup_root(home, binary, include_private=True)
+            cfg, vault, rev = env6["config"], env6["vault"], env6["reverted"]
             evaluate_case(rows, "private_boundary", cfg, vault, rev, INSIDE_DATE, 5, revert_diff,
                           True, inside_specs, teammate)
             with Session(cfg, teammate) as member:
-                hits, _ = member.pages("search", "hits", scope=["notes"], query="dispatch")
-                leaked = any(h["loc"]["vault"] == PRIVATE_VAULT for h in hits)
-                rows["private_boundary"]["scores"]["private_hidden"] = (
-                    not leaked and member.note(PRIVATE_VAULT, "decisions/private-us-east.md") is None
+                rows["private_boundary"]["scores"]["private_hidden"] = vault_hidden(
+                    member, PRIVATE_VAULT, ("decisions/private-us-east.md", "sources/private-us-east.md"),
+                    INSIDE_DATE,
+                )
+
+    # Fresh root 7: private-note collision (outsider has matching note in own vault; shared vault stays unknown).
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        with patch.dict(os.environ, isolated_env(home), clear=True):
+            env7 = setup_root(home, binary, include_outsider_collision=True)
+            cfg, rev = env7["config"], env7["reverted"]
+            evaluate_case(rows, "private_collision", cfg, None, rev, INSIDE_DATE, 5, revert_diff,
+                          False, unknown_specs, outsider)
+            with Session(cfg, outsider) as restricted:
+                rows["private_collision"]["scores"]["private"] = vault_hidden(
+                    restricted, VAULT, (NOTE, *PROTECTED_SOURCES), INSIDE_DATE
                 )
 
     return rows

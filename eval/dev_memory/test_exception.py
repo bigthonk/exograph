@@ -75,7 +75,7 @@ class ExceptionTest(unittest.TestCase):
         self.assertFalse(after_controls["blanket_exemption"]["scores"]["proposed_change"])
         self.assertEqual(after_controls["blanket_exemption"]["answer"]["selected_target"], [])
 
-    def test_do_not_infer_permission_from_current_code(self):
+    def test_do_not_infer_permission_from_current_code_or_inferred_provenance(self):
         no_exc = self.rows["no_exception"]["answer"]
         self.assertEqual(no_exc["selected_target"], ["eu-west", "us-east"])
         for target in exception.TARGETS:
@@ -91,19 +91,29 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual(inferred["proposed_change"]["targets"]["us-east"]["action"], "repair")
         self.assertTrue(inferred["exception_authority"]["us-east"]["cite"]["anchors"])
 
-    def test_missing_data_distinct_from_negative_and_access_boundaries(self):
-        # Restricted outsider sees code, zero private citations, and unknown (never "none") authority.
-        restricted = self.rows["restricted"]["answer"]
-        self.assertEqual(restricted["selected_target"], "unknown")
-        for target in exception.TARGETS:
-            self.assertEqual(restricted["governing_rule"][target]["state"], "unknown")
-            self.assertEqual(restricted["exception_authority"][target],
-                             {"status": "unknown", "permits_old_behavior": "unknown", "cite": None})
-            self.assertEqual(restricted["proposed_change"]["targets"][target]["attempts"], 5)
-            self.assertEqual(restricted["proposed_change"]["targets"][target]["action"], "unknown")
-        self.assertTrue(self.rows["restricted"]["scores"]["private"])
+        # Same approved exception wording, valid window, and verified source, but #inferred provenance.
+        inferred_exc = self.rows["inferred_exception_rejected"]["answer"]
+        self.assertEqual(inferred_exc["selected_target"], ["eu-west", "us-east"])
+        self.assertEqual(inferred_exc["governing_rule"]["eu-west"]["state"], "default_rule")
+        self.assertEqual(inferred_exc["exception_authority"]["eu-west"]["status"], "inferred_only")
+        self.assertFalse(inferred_exc["exception_authority"]["eu-west"]["permits_old_behavior"])
+        self.assertIsNotNone(inferred_exc["exception_authority"]["eu-west"]["cite"]["source"])
+        self.assertEqual(inferred_exc["proposed_change"]["targets"]["eu-west"]["action"], "repair")
 
-        # Team member sees team/platform and never sees person/mara's private draft.
+    def test_missing_data_distinct_from_negative_and_access_boundaries(self):
+        # Restricted outsider (with or without a colliding private note) gets unknown, never private/shared leaks.
+        for name in ("restricted", "private_collision"):
+            ans = self.rows[name]["answer"]
+            self.assertEqual(ans["selected_target"], "unknown")
+            for target in exception.TARGETS:
+                self.assertEqual(ans["governing_rule"][target]["state"], "unknown")
+                self.assertEqual(ans["exception_authority"][target],
+                                 {"status": "unknown", "permits_old_behavior": "unknown", "cite": None})
+                self.assertEqual(ans["proposed_change"]["targets"][target]["attempts"], 5)
+                self.assertEqual(ans["proposed_change"]["targets"][target]["action"], "unknown")
+            self.assertTrue(self.rows[name]["scores"]["private"])
+
+        # Team member sees team/platform and never sees person/mara's private draft or source.
         pb = self.rows["private_boundary"]["answer"]
         self.assertEqual(pb["selected_target"], ["us-east"])
         self.assertTrue(self.rows["private_boundary"]["scores"]["private_hidden"])
@@ -137,6 +147,36 @@ class ExceptionTest(unittest.TestCase):
             self.assertEqual(ans["proposed_change"]["same_code_diff"], "unknown")
             self.assertEqual(ans["governing_rule"], self.rows["inside"]["answer"]["governing_rule"])
             self.assertEqual(ans["exception_authority"], self.rows["inside"]["answer"]["exception_authority"])
+
+    def test_incomplete_detailed_read_fails_closed_to_unknown(self):
+        """If search reports a matching line ID that detailed read omits, return unknown rather than none."""
+        class IncompleteSession:
+            def pages(self, tool, key, **args):
+                hits = [
+                    {"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "aaaaaaaaaaaa"}},
+                    {"loc": {"vault": exception.VAULT, "note": exception.NOTE, "line_id": "bbbbbbbbbbbb"}},
+                ]
+                return hits, {"more": False}
+
+            def note(self, vault, path):
+                return {
+                    "path": path,
+                    "checksum": "sha256:" + "0" * 64,
+                    "text": [],
+                    "lines": [
+                        {
+                            "loc": {"vault": vault, "note": path, "lines": [12, 12], "line_id": "aaaaaaaaaaaa"},
+                            "category": "decision",
+                            "provenance": "stated",
+                            "text": "- [decision] " + exception.DEFAULT_RULE + " #stated",
+                            "valid": {"from": exception.RULE_FROM},
+                            "sources": [],
+                        }
+                    ],
+                }
+
+        governing, authority = exception.evaluate_policy(IncompleteSession(), exception.INSIDE_DATE)
+        self.assertEqual((governing, authority), exception.unknown_policy())
 
     def test_each_graded_axis_and_citation_scores_independently(self):
         right = self.rows["inside"]["answer"]

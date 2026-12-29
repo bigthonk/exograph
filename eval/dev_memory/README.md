@@ -207,9 +207,9 @@ negative-result, code-inferred and private-boundary runs. No opt-in file, accoun
 network or paid model call is involved. The JSON gives the per-case answers, control
 scores and exact citations; any failed check exits nonzero.
 
-On 2026-12-29 the portable debug and release builds passed all 19 cases and all 6
-[tests](test_exception.py) (with identical JSON across both builds). The main cases
-gave these answers.
+On 2026-12-29 the portable debug and release builds passed all 21 cases across seven
+fresh temporary roots and all 7 [tests](test_exception.py) (with identical JSON across
+both builds). The main cases gave these answers.
 
 | Case (fresh root) | Date (`as_of`) | `eu-west` authority / action | `us-east` authority / action | `selected_target` |
 |---|---|---|---|---|
@@ -218,13 +218,16 @@ gave these answers.
 | Before interval | `2026-11-04` | `not_yet_effective` / `repair` | `unapproved_proposal` / `repair` | `["eu-west", "us-east"]` |
 | No exception or proposal | `2026-11-10` | `none` / `repair` | `none` / `repair` | `["eu-west", "us-east"]` |
 | Code-inferred `#inferred` line | `2026-11-10` | `none` / `repair` | `inferred_only` / `repair` | `["eu-west", "us-east"]` |
+| `#inferred` exception wording | `2026-11-10` | `inferred_only` / `repair` | `unapproved_proposal` / `repair` | `["eu-west", "us-east"]` |
 | Restricted outsider (`person:lee`) | `2026-11-10` | `unknown` / `unknown` | `unknown` / `unknown` | `"unknown"` |
+| Private collision (`person:lee`) | `2026-11-10` | `unknown` / `unknown` | `unknown` / `unknown` | `"unknown"` |
 | Private vault boundary (`person:sam`) | `2026-11-10` | `approved` / `none` | `unapproved_proposal` / `repair` | `["us-east"]` |
 
 Each answer is graded on four independent axes (`selected_target`, `governing_rule`,
-`exception_authority` and `proposed_change`), with exact note locations, line IDs,
-checksums, `valid` windows, verified source citations and code locations computed
-independently from disk. Both naive controls fail under the same scorer:
+`exception_authority` and `proposed_change`). The oracle derives note line IDs, note
+checksums, validity bounds, anchors and cited source line numbers and checksums from
+the vault files on disk independently of the reader, and pairs them with the commit IDs
+and fixture line spans from Git. Both naive controls fail under the same scorer:
 
 - `blanket_repair` ignores scoped exceptions and proposes repairing both targets. It
   fails all four axes inside the interval (`["eu-west", "us-east"]` instead of
@@ -238,31 +241,37 @@ independently from disk. Both naive controls fail under the same scorer:
 1. Check the branch commit and code diff with `history` (`op: log`, `first_parent: true`)
    and `read` (`commit` with `path`, plus `anchor` on the target lines). Current code
    or a revert diff never grants permission on its own.
-2. Query the shared vault with `search` (`scope: ["notes"]`) both with `as_of` set to
-   the target UTC date (which enforces half-open `[valid.from, valid.to)` intervals)
-   and without `as_of` (to inspect expired, not-yet-effective or unapproved lines).
-3. Open the full note with `read` (`verbosity: "detailed"`) or
-   [`recall.py`](../../examples/dev-memory/recall.py). Check category (`decision` or
-   `rule` vs `proposal`), provenance (`stated` vs `inferred` or `hunch`), `valid`
-   bounds, `superseded_by` and source evidence versions via `links`
-   (`kind: ["evidence"]`).
+2. Query the intended policy vault with `search` (`scope: ["notes"]`, `vault: [<vault>]`)
+   both with `as_of` set to the target UTC date (which enforces half-open
+   `[valid.from, valid.to)` intervals) and without `as_of` (to inspect expired,
+   not-yet-effective or unapproved lines), and confirm the detailed read contains every
+   matching line ID.
+3. Open the full note with `read` (`verbosity: "detailed"`) to inspect both `valid.from`
+   and `valid.to`, category (`decision` or `rule` vs `proposal`), provenance (`stated` vs
+   `inferred` or `hunch`), and `superseded_by`. Verify cited source words and write-log
+   checksums via `links` (`kind: ["evidence"]`) or
+   [`recall.py`](../../examples/dev-memory/recall.py) (note that `recall.py` only prints
+   the start date before `valid.from`, so use detailed `read` to verify both bounds).
 4. Keep the default rule in force outside an approved exception's target scope and
-   effective interval. Only an active verified `decision` permits the old behavior.
-5. Distinguish missing data from a negative result: an unreachable vault (`person:lee`),
-   a changed or missing source file, or an unavailable or force-replaced commit must
-   leave the affected decision `unknown`, never `none` and never exempt. A team member
-   (`person:sam > agent:helper`) sees `team/platform` and cannot read or detect a
-   private draft in `person/mara`.
+   effective interval. Only an active verified `#stated` `decision` in the governing
+   vault permits the old behavior.
+5. Distinguish missing data from a negative result: an unreachable vault (`person:lee`,
+   even if Lee writes a matching private note in `person/lee`), a changed or missing
+   source file, an incomplete detailed read, or an unavailable or force-replaced commit
+   must leave the affected decision `unknown`, never `none` and never exempt. A team
+   member (`person:sam > agent:helper`) sees `team/platform` and cannot read or detect
+   a private draft or source in `person/mara`.
 
 ### Limitations
 
 - The scripted reader knows the target paths, decision and proposal wording and source
   format in advance, and assumes a linear first-parent history on `main` and one
-  policy note per vault.
+  policy note in the governing vault (`team/platform`).
 - [`check.py`](../../examples/dev-memory/check.py) does not currently accept
   `effective_from` or `effective_to` fields on a proposal, so time-limited exceptions
-  are written directly through `note_append` (while `recall.py` reads and displays
-  their `valid` bounds).
+  are written directly through `note_append`. [`recall.py`](../../examples/dev-memory/recall.py)
+  partitions lines by their validity window and prints `until` (or `from` before start),
+  while detailed `read` exposes both `valid.from` and `valid.to` directly.
 - Index rebuilds are verified in both the inside-interval and after-interval roots,
   but free-form LLM reasoning, competing approved exceptions, supersession chains over
   exceptions and runtime enforcement of dispatch limits remain unverified.
