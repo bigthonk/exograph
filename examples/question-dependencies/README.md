@@ -93,6 +93,11 @@ line with its `day`, any `disputes` of that answer and any objection to
 the dependency under `contested`. An entry also lists every disputed
 dependency of its own under `contested`, whatever its status.
 
+`objections` at the top lists every objection the read met, with the
+lines it points at under `against` and any lines that replaced it under
+`replaced_by`. An objection to another objection is there too. It
+settles nothing and changes no status.
+
 A recorded answer counts only while every dependency of its question is
 met by answers that count. `found` is then `yes` or `no`. Otherwise it
 says why not. `open` has no answer. `awaiting` has one that waits on a
@@ -166,9 +171,11 @@ A dependency is a line of its own, in any note of the same vault.
 - Dates have day precision. A decision dated the same day as the answer
   it rests on counts as current. A future answer waits until its date.
 - In a cycle each member is judged once. The members count together
-  once every one has the answer the others need. Until then they wait
-  on each other, whatever is recorded. To end such a wait, record the
-  answers the members need or withdraw one of the dependencies.
+  once every one has a current, undisputed answer that the others need.
+  Decisions that need each other must therefore carry the same date.
+  Until then the members wait on each other, whatever is recorded. To
+  end such a wait, record the answers they need or withdraw one of the
+  dependencies.
 - Sourced or anchored lines, `@effective` periods, aliases, repeated
   lines, branching replacements, unresolved pointers, future-dated
   questions, dependencies or objections and a dependency that names
@@ -176,16 +183,18 @@ A dependency is a line of its own, in any note of the same vault.
   This holds for every question,
   answer, dependency, replacement and objection the walk reads. The far
   end of a dependency of a question you only asked about is checked as
-  a stated, current `[question]` line and not followed further. Two
+  a stated, current `[question]` line and not followed further. Another
+  line that an objection also points at is listed and not read. Two
   ends that disagree about a dependency also give exit 1.
 - The command uses one-shot `status`, detailed `read` and `links` calls
   through the [decision watch helpers](../decision-watch/watch.py) under
   one asserted local identity. Use a trusted machine. Separate calls
   have no atomic snapshot. The principal, caller chain and readable
   vaults must be the same at the start and end of both passes. Each
-  pass allows `--limit` distinct lines
-  (1–256, default 128) for questions, answers, dependencies and
-  objections, 1,024 returned relations, eight pages of 100 relations
-  per line and 2,000 lines per note. Each call has a ten-second timeout.
+  pass allows `--limit` distinct lines (1–256, default 128) for
+  questions, answers, dependencies, objections, their replacements and
+  the lines an objection points at. It also allows 1,024 returned
+  relations, eight pages of 100 relations per line and 2,000 lines per
+  note. Each call has a ten-second timeout.
 - Nothing is scheduled, commissioned, cancelled, approved or written.
   A status is a proposal for review and never permission.

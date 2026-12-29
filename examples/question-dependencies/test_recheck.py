@@ -288,6 +288,18 @@ class Judgement(unittest.TestCase):
                                ("missing", "missing", ("awaiting", "awaiting", "awaiting"))):
             judged = recheck.evaluate(dict(a=question(a), b=question(b), c=question("missing")), edges)
             self.assertEqual(tuple(judged[name]["status"] for name in "abc"), expected, (a, b))
+        # Two decisions that need each other count only when neither is older than the other.
+        for first, second, expected in (("2026-04-02", "2026-04-02", ("answered", "answered")),
+                                        ("2026-04-02", "2026-04-03", ("awaiting", "awaiting"))):
+            decided = {name: dict(question("yes"), measurable=False, day=day)
+                       for name, day in (("a", first), ("b", second))}
+            judged = recheck.evaluate(decided, edges[:2])
+            self.assertEqual((judged["a"]["status"], judged["b"]["status"]), expected)
+            self.assertEqual(["outdated_by" in judged[name] for name in "ab"],
+                             [first != second, False])
+            if first != second:
+                self.assertEqual([step["found"] for name in "ab" for step in judged[name]["reasons"]],
+                                 ["awaiting", "outdated"])
         own = [dict(ref="e4", dependent="a", premise="a", needs="yes", contested=[])]
         self.assertEqual([recheck.evaluate(dict(a=question(state)), own)["a"]["status"]
                           for state in ("yes", "no", "missing")], ["answered", "awaiting", "awaiting"])
@@ -348,6 +360,12 @@ class Bridge(unittest.TestCase):
             d.SIGNS: ("awaiting", "awaiting"), d.ROUTE: ("awaiting", "awaiting"),
             d.PARK: ("independent", "independent")})
         self.assertEqual([entry["ref"] for entry in held["questions"]][0], d.name("Checks", d.LOAD))
+        self.assertEqual(sorted(held), ["adopted", "coverage", "objections", "premises", "questions",
+                                        "retired"])
+        common = {"ref", "question", "measurable", "state", "answer", "day", "disputes", "was",
+                  "status", "reasons", "contested"}
+        self.assertEqual({entry["status"]: set(entry) - common for entry in held["questions"]}, {
+            "answered": set(), "answerable": {"needs"}, "awaiting": set(), "independent": set()})
         first = self.entries(held)
         load, rails, cycles, ramps, signs, route, park = (
             first[d.name("Checks", line)] for line in d.QUESTIONS)
@@ -607,6 +625,82 @@ class Bridge(unittest.TestCase):
         self.assertEqual((cycles["contested"], cycles["reasons"][0]["contested"]),
                          ({d.name("Depends", d.CYCLES_LOAD): both}, both))
 
+    def test_every_objection_read_is_listed_with_what_it_points_at(self):
+        walking, tied = d.name("Objections", d.WALKING), d.name("Depends", d.CYCLES_LOAD)
+        self.assertEqual(self.read()["objections"],
+                         [dict(ref=walking, against=[tied], replaced_by=[])])
+
+        # An answer to the objection, later reworded, and a doubt about two lines at once.
+        reply = d.objection("Objections", d.WALKING, "The council prohibits dismounting", 2)
+        reworded = d.observation("supersedes", "The bylaw prohibits it " + d.pointer("Objections", reply), 3)
+        again = d.observation("supersedes", "Bylaw 12 prohibits it " + d.pointer("Objections", reworded), 3)
+        wide = d.observation("contradiction", "Neither was agreed with the council "
+                             + d.pointer("Depends", d.RAILS_LOAD) + " " + d.pointer("Checks", d.HELD))
+        last = d.objection("Objections", again, "Bylaw 12 was repealed", 3)
+        d.note(self.root, "Objections", d.WALKING, reply, reworded, again, wide, last)
+        report = self.read()
+        listed = {item["ref"]: item for item in report["objections"]}
+        self.assertEqual([item["ref"] for item in report["objections"]], sorted(listed))
+        self.assertEqual(listed, {
+            walking: dict(ref=walking, against=[tied], replaced_by=[]),
+            d.name("Objections", reply): dict(
+                ref=d.name("Objections", reply), against=[walking],
+                replaced_by=[d.name("Objections", reworded), d.name("Objections", again)]),
+            d.name("Objections", last): dict(
+                ref=d.name("Objections", last), against=[d.name("Objections", again)], replaced_by=[]),
+            d.name("Objections", wide): dict(
+                ref=d.name("Objections", wide), replaced_by=[],
+                against=sorted([d.name("Checks", d.HELD), d.name("Depends", d.RAILS_LOAD)]))})
+        # The reply settles nothing. The cyclists' dependency stays in doubt as before.
+        found = self.entries(report)
+        cycles, rails = found[d.name("Checks", d.CYCLES)], found[d.name("Checks", d.RAILS)]
+        self.assertEqual(cycles["contested"], {tied: [walking]})
+        self.assertEqual((report["adopted"]["state"], report["adopted"]["disputes"], rails["contested"]),
+                         ("disputed", [d.name("Objections", wide)],
+                          {d.name("Depends", d.RAILS_LOAD): [d.name("Objections", wide)]}))
+
+        # A line that replaces an objection is held to the same checks, however far along.
+        for case, (old, new) in dict(first=(reworded, reworded.replace("#stated", "#hunch")),
+                                     second=(again, again.replace("#stated", "#hunch")),
+                                     pointer=(again, again.replace(" [[", " [[Checks#^" + "0" * 12
+                                                                   + "]] [["))).items():
+            with self.subTest(case):
+                lines = [d.WALKING, reply, reworded, again]
+                d.note(self.root, "Objections", *(new if line == old else line for line in lines))
+                self.read(code=1)
+        d.note(self.root, "Objections", d.WALKING, reply, reworded, again)
+        self.assertEqual(self.read()["coverage"], "complete")
+
+    def test_an_agent_reads_for_the_person_it_acts_for(self):
+        with (self.root / "exograph.toml").open("a") as config:
+            config.write('[agents.helper]\nowner = "person:warden"\n'
+                         '[agents.clerk]\nowner = "person:warden"\n')
+        secret = d.observation("question", "Is the private mooring leased?")
+        leased = d.answer(secret)
+        d.note(self.root, "Checks", secret, leased, vault="person/warden")
+        d.sync(BINARY, self.root)
+
+        def ask(actor, *parents):
+            chain = [flag for parent in parents for flag in ("--for", parent)]
+            done = subprocess.run(
+                [sys.executable, "-IB", d.HERE / "recheck.py", "--binary", BINARY, "--root", self.root,
+                 "--as", actor, *chain, "--adopted", d.name("Checks", leased, "person/warden")],
+                env=d.environment(self.root), capture_output=True, text=True)
+            return done.returncode, done.stdout, done.stderr
+
+        owner = ask("person:warden")
+        self.assertEqual((owner[0], json.loads(owner[1])["coverage"]), (0, "complete"))
+        # The agent sees the warden's vault only through the warden, in chain order.
+        self.assertEqual(ask("agent:helper", "person:warden"), owner)
+        self.assertEqual(ask("agent:clerk", "person:warden", "agent:helper"), owner)
+        hidden = ask("person:reader")
+        self.assertEqual((hidden[0], json.loads(hidden[1])),
+                         (1, {"coverage": "incomplete", "adopted": None, "questions": None}))
+        for actor, *parents in (("agent:helper",), ("agent:helper", "person:reader"),
+                                ("agent:clerk", "agent:helper", "person:warden"),
+                                ("agent:clerk", "agent:helper")):
+            self.assertEqual(ask(actor, *parents), hidden, (actor, parents))
+
     def test_cycles_end_and_count_together_or_wait(self):
         # The adopted question joins a cycle. Its answer waits like the other members.
         back = d.needs(d.LOAD, d.ROUTE)
@@ -807,6 +901,17 @@ class Bridge(unittest.TestCase):
         d.note(self.root, "Depends", *d.DEPENDS, d.RAILS_LOAD)
         self.read(code=1)
         d.note(self.root, "Depends", *d.DEPENDS)
+        # Nobody asked about the car park. A dependency of it on a line of the walk that is
+        # no question still needs review.
+        for case, (title, line) in dict(dependency=("Depends", d.RAILS_LOAD),
+                                        objection=("Objections", d.WALKING),
+                                        answer=("Checks", d.HELD)).items():
+            with self.subTest(case):
+                d.note(self.root, "Depends", *d.DEPENDS, d.observation(
+                    "dependency", f"{d.pointer('Checks', d.PARK)} needs yes {d.pointer(title, line)}"))
+                self.read(asked=(), code=1)
+        d.note(self.root, "Depends", *d.DEPENDS)
+        self.assertEqual(self.read(asked=())["coverage"], "complete")
         self.assertEqual(self.read()["coverage"], "complete")
 
     def test_ordinary_mentions_take_no_place_and_usage_errors(self):

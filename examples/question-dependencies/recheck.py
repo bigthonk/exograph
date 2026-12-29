@@ -109,11 +109,17 @@ class Graph:
         require(len(updates) <= 1 and bool(updates) == bool(end))
         if end and date.fromisoformat(end) > self.today:
             updates.clear()
+        # Only a question can be an end of a dependency.
+        require(not mentions or obs["category"] == "question")
         shape = " ".join(record.POINTER.sub("\0", record.body_of(text)).split())
-        self.lines[key] = dict(category=obs["category"], words=record.words_of(text), shape=shape,
-                               pointers=pointers, outgoing=outgoing, updates=updates,
-                               disputes=disputes, mentions=mentions, day=obs["valid"]["from"])
-        return self.lines[key]
+        line = dict(category=obs["category"], words=record.words_of(text), shape=shape,
+                    pointers=pointers, outgoing=outgoing, updates=updates,
+                    disputes=disputes, mentions=mentions, day=obs["valid"]["from"])
+        self.lines[key] = line
+        if obs["category"] == "contradiction":
+            # An objection stands whatever replaced it. Those lines are read all the same.
+            line["replaced"] = [ref(later) for later in self.replacements(key, line)]
+        return line
 
     def replacements(self, key, line):
         """Follow the single chain of lines that replace this one, oldest first."""
@@ -168,8 +174,6 @@ class Graph:
         for replacement in self.replacements(key, line):
             answer = self.node(replacement)
             require(replacement[:2] == key[:2] and answer["words"] in ("yes", "no"))
-            # A dependency names the question. One that names an answer has no place here.
-            require(not answer["mentions"])
             state, day = answer["words"], answer["day"]
             disputes |= answer["disputes"]
             history.append(ref(replacement))
@@ -389,7 +393,13 @@ def inspect(reader, adopted, asked, limit):
         retired=sorted((dict(dependency=edge["ref"], by=edge["retired"],
                              objections=edge["objections"])
                         for edge in graph.edges.values() if edge["retired"]),
-                       key=lambda item: item["dependency"]))
+                       key=lambda item: item["dependency"]),
+        # Every objection that was read, also one to another objection or to a retired line.
+        objections=sorted((dict(ref=ref(key), against=sorted(map(ref, line["outgoing"])),
+                                replaced_by=line["replaced"])
+                           for key, line in graph.lines.items()
+                           if line["category"] == "contradiction"),
+                          key=lambda item: item["ref"]))
     # The same principal, chain and vaults must answer from the first call to the last.
     require(server_scope(reader) == scope)
     return result, graph.locations, scope
