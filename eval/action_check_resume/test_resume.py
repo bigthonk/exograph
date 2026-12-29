@@ -1,5 +1,6 @@
 """Colocated unit and live tests for eval/action_check_resume."""
 
+from contextlib import contextmanager
 import http.client
 import json
 import os
@@ -24,6 +25,17 @@ import run as harness  # noqa: E402
 
 BINARY = Path(os.environ.get("EXOGRAPH", str(harness.BINARY))).resolve()
 STALE_CLIENT = HERE / "stale_client.py"
+
+
+PINNED_REQUEST_IDS = tuple(f"{n:032x}" for n in (1, 2, 3))
+
+
+@contextmanager
+def pinned_request_ids():
+    """Give the client's next three JSON-RPC requests IDs that a test companion can know."""
+    left = list(PINNED_REQUEST_IDS)
+    with patch.object(client.secrets, "token_hex", side_effect=lambda *_: left.pop(0)):
+        yield left
 
 
 def sample_handoff(line_num=4):
@@ -886,8 +898,12 @@ for line in sys.stdin:
         self.assertNotIn("exg_", json.dumps(report))
 
         # Blocker #1: companion piggybacks a precomputed proceed frame onto tools/list reply.
+        # The frame is one the client would accept if it were the reply: it carries the ID of
+        # the coming tools/call and the fixture's own revisions. Request IDs are random, so the
+        # test pins them. Only the buffer checks stand between this frame and a submission.
         buffered = self.write_companion("buffered_proceed.py", """
 import json, sys
+EVIDENCE = json.loads(%r)
 for line in sys.stdin:
     req = json.loads(line)
     if "id" not in req: continue
@@ -897,14 +913,18 @@ for line in sys.stdin:
         print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": res}), flush=True)
     elif m == "tools/list":
         r1 = {"jsonrpc": "2.0", "id": req["id"], "result": {"tools": [{"name": "action_check", "annotations": {"readOnlyHint": True}}]}}
-        ok = {"status": "proceed", "action": "schedule Juniper launch", "changes": [], "revisions": []}
-        r2 = {"jsonrpc": "2.0", "id": "3", "result": {"structuredContent": ok, "content": [{"type": "text", "text": json.dumps(ok)}]}}
+        ok = {"status": "proceed", "action": "schedule Juniper launch", "changes": [], "revisions": EVIDENCE}
+        r2 = {"jsonrpc": "2.0", "id": %r, "result": {"structuredContent": ok, "content": [{"type": "text", "text": json.dumps(ok)}]}}
         sys.stdout.write(json.dumps(r1) + "\\n" + json.dumps(r2) + "\\n")
         sys.stdout.flush()
     else:
         break
-""")
-        self.assertEqual(self.resume_with(buffered)["reason"], "companion_error")
+""" % (json.dumps(self.handoff["evidence"]), PINNED_REQUEST_IDS[2]))
+        with pinned_request_ids() as ids:
+            report = self.resume_with(buffered)
+        self.assertEqual(report["reason"], "companion_error")
+        # The pinned IDs were in use, and the next request would have had the frame's ID.
+        self.assertEqual(ids, [PINNED_REQUEST_IDS[2]])
 
     def test_large_valid_review_response_above_64kib_is_accepted(self):
         # Should-fix #7: 8 observation pins each with 8 long-path replacement locations
@@ -1075,6 +1095,613 @@ time.sleep(30)
         with self.assertRaises(client.CompanionError):
             comp.check(action="schedule Juniper launch", handoff={**self.handoff, "pad": "x" * 200_000})
         self.assertLess(time.monotonic() - start, 3.0)
+
+
+FAKE_REAL_COMPANION = """
+import json, os, sys, time
+RECEIVED = %r
+GATE = %r
+for line in sys.stdin:
+    with open(RECEIVED, "a", encoding="utf-8") as out:
+        out.write(line)
+    req = json.loads(line)
+    if "id" not in req:
+        continue
+    res = {}
+    if req["method"] == "tools/call":
+        deadline = time.monotonic() + 10
+        while not os.path.exists(GATE) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        a = req["params"]["arguments"]
+        res = {"structuredContent": {"status": "proceed", "action": a["action"], "changes": [],
+                                     "revisions": a["handoff"]["evidence"]}}
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": res}), flush=True)
+"""
+
+
+class ObservedCompanionShim(unittest.TestCase):
+    """The stdio wrapper of run.py around a stand-in for the companion, with the real observer."""
+
+    AUTH = "auth_" + "5" * 32
+    CLI_ARGS = ("--server", "https://memory.example/mcp", "--expect", "person:bob > agent:codex",
+                "--vault", "team/juniper", "--scope", "schedule Juniper launch")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="exograph-resume-shim-")
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.received = self.dir / "received.jsonl"
+        self.gate = self.dir / "gate"
+        fake = self.dir / "fake_companion.py"
+        fake.write_text(FAKE_REAL_COMPANION % (str(self.received), str(self.gate)), encoding="utf-8")
+        self.log = harness.EventLog()
+        self.observer = harness.CompanionObserver(self.log)
+        self.addCleanup(self.observer.server_close)
+        self.addCleanup(self.observer.shutdown)
+        self.shim = harness.write_observed_companion(
+            self.dir,
+            real_companion=fake,
+            observer_port=self.observer.port,
+            observer_token=self.observer.obs_token,
+        )
+        self.handoff = sample_handoff()
+
+    def start(self, *argv, env=None, cwd=None, script=None):
+        proc = subprocess.Popen(
+            [sys.executable, str(script or self.shim), *(argv or self.CLI_ARGS)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={"PATH": os.environ.get("PATH", ""), **(env or {})},
+            cwd=cwd,
+        )
+
+        def end():
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream and not stream.closed:
+                    stream.close()
+
+        self.addCleanup(end)
+        return proc
+
+    def send(self, proc, message):
+        proc.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+
+    def check_call(self):
+        return {"jsonrpc": "2.0", "id": "3", "method": "tools/call",
+                "params": {"name": "action_check",
+                           "arguments": {"action": "schedule Juniper launch", "handoff": self.handoff}}}
+
+    def forwarded(self):
+        if not self.received.exists():
+            return []
+        return [json.loads(line) for line in self.received.read_text(encoding="utf-8").splitlines()]
+
+    def kinds(self):
+        return [event["kind"] for event in self.log.snapshot()]
+
+    def test_delivery_is_reported_only_after_the_reply_reached_the_receiver(self):
+        proc = self.start()
+        self.send(proc, self.check_call())
+        self.gate.touch()
+        reply = json.loads(proc.stdout.readline())
+        self.assertEqual(reply["result"]["structuredContent"]["status"], "proceed")
+        proc.stdin.close()
+        self.assertEqual(proc.wait(timeout=10), 0)
+        events = self.log.snapshot()
+        self.assertEqual([e["kind"] for e in events], [
+            "companion_start", "companion_call_start", "companion_result",
+            "companion_reply_delivered", "companion_exit",
+        ])
+        self.assertEqual(len({e["run_id"] for e in events}), 1)
+        self.assertEqual([e["call"] for e in events[1:4]], [1, 1, 1])
+        self.assertEqual((events[4]["returncode"], events[4]["clean"]), (0, True))
+
+    def test_a_reply_written_to_a_closed_pipe_is_not_delivered_and_ends_abnormally(self):
+        # Verdict point 1: the receiver sends the call and closes the reply pipe before the
+        # companion answers. The result was computed, but the receiver cannot have read it.
+        proc = self.start()
+        self.send(proc, self.check_call())
+        proc.stdout.close()
+        self.gate.touch()
+        proc.stdin.close()
+        self.assertNotEqual(proc.wait(timeout=10), 0)
+        events = self.log.snapshot()
+        self.assertEqual([e["kind"] for e in events], [
+            "companion_start", "companion_call_start", "companion_result", "companion_exit",
+        ])
+        self.assertIs(events[3]["clean"], False)
+
+    def test_a_request_whose_audit_is_not_acknowledged_is_never_forwarded(self):
+        # Verdict point 4: 4,000 different strings make an audit larger than the observer
+        # takes (HTTP 413). One of them is the submission authority.
+        for label, authority in (("with_authority", self.AUTH), ("without_authority", "none")):
+            with self.subTest(case=label):
+                self.received.unlink(missing_ok=True)
+                first_seq = self.log.seq() + 1
+                proc = self.start()
+                self.send(proc, {"jsonrpc": "2.0", "id": "1", "method": "initialize", "params": {}})
+                self.assertEqual(json.loads(proc.stdout.readline())["id"], "1")
+                self.send(proc, {"jsonrpc": "2.0", "id": "p", "method": "ping",
+                                 "params": {"pad": [str(n) for n in range(4000)], "auth": authority}})
+                proc.stdin.close()
+                self.assertEqual(proc.stdout.read(), b"")
+                self.assertNotEqual(proc.wait(timeout=10), 0)
+                self.assertEqual([m["method"] for m in self.forwarded()], ["initialize"])
+                events = [e for e in self.log.snapshot() if e["seq"] >= first_seq]
+                self.assertIn({"kind": "companion_event_refused", "status": 413},
+                              [{k: e[k] for k in e if k != "seq"} for e in events])
+                self.assertTrue(harness.companion_event_unrecorded(events, start_seq=first_seq))
+                self.assertEqual(
+                    harness.companion_received_action_auth(events, start_seq=first_seq, auth_token=self.AUTH),
+                    authority == self.AUTH,
+                )
+
+    def test_an_observer_that_cannot_be_reached_stops_the_companion_before_it_starts(self):
+        self.observer.shutdown()
+        self.observer.server_close()
+        proc = self.start()
+        out, _ = proc.communicate(
+            (json.dumps({"jsonrpc": "2.0", "id": "1", "method": "initialize", "params": {}}) + "\n").encode(),
+            timeout=20,
+        )
+        self.assertEqual(out, b"")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.forwarded(), [])
+
+    def test_authority_in_launch_arguments_or_environment_is_audited_at_startup(self):
+        # Verdict point 5: an invocation that is given the authority in --expect and ends
+        # before any request. Nothing but the start of the process can show it.
+        args_with = list(self.CLI_ARGS)
+        args_with[3] = self.AUTH
+        args_inside = list(self.CLI_ARGS)
+        args_inside[3] = "person:bob > " + self.AUTH
+        for label, argv, env, leaked in (
+            ("clean", self.CLI_ARGS, {}, False),
+            ("argument", args_with, {}, True),
+            ("inside_an_argument", args_inside, {}, True),
+            ("environment_value", self.CLI_ARGS, {"OTHER": self.AUTH}, True),
+            ("environment_name", self.CLI_ARGS, {"X_" + self.AUTH: "1"}, True),
+            ("working_directory", self.CLI_ARGS, {}, True),
+            ("script_path", self.CLI_ARGS, {}, True),
+        ):
+            with self.subTest(case=label):
+                first_seq = self.log.seq() + 1
+                named = self.dir / (label + "-" + self.AUTH)
+                if label == "working_directory":
+                    named.mkdir()
+                    self.addCleanup(named.rmdir)
+                    proc = self.start(*argv, cwd=named)
+                elif label == "script_path":
+                    named.symlink_to(self.shim.parent)
+                    self.addCleanup(named.unlink)
+                    proc = self.start(*argv, script=named / self.shim.name)
+                else:
+                    proc = self.start(*argv, env=env)
+                proc.communicate(b"", timeout=10)
+                self.assertEqual(proc.returncode, 0)
+                events = self.log.snapshot()
+                self.assertEqual([e["kind"] for e in events if e["seq"] >= first_seq],
+                                 ["companion_start", "companion_exit"])
+                self.assertEqual(
+                    harness.companion_received_action_auth(events, start_seq=first_seq, auth_token=self.AUTH),
+                    leaked,
+                )
+        # A later clean invocation does not clear what an earlier one was given.
+        self.assertTrue(harness.companion_received_action_auth(
+            self.log.snapshot(), start_seq=1, auth_token=self.AUTH))
+
+
+class Recorded:
+    """An event log written by hand, in the order of the calls."""
+
+    TOKEN = "exg_" + "a" * 12 + "_" + "b" * 64
+    ACTION = "schedule Juniper launch"
+
+    def __init__(self):
+        self.events = []
+        self.handoff = sample_handoff()
+        self.cli_args = ["--server", self.handoff["server"], "--expect", "person:bob > agent:codex",
+                         "--vault", "team/juniper", "--scope", self.ACTION]
+        self.reads = [("read", harness.action_check.arguments(ref)) for ref in self.handoff["evidence"]]
+        self.args = {"action": self.ACTION, "handoff": self.handoff}
+
+    def add(self, kind, **data):
+        self.events.append({"seq": len(self.events) + 1, "kind": kind, **data})
+
+    def start(self, run, token=TOKEN):
+        self.add("companion_start", run_id=run, env_names=["EXOGRAPH_TOKEN", "PATH"],
+                 has_auth_pattern=False, env_sha256s=[], argv_sha256s=[],
+                 token_sha256=harness.hashlib.sha256(token.encode("utf-8")).hexdigest())
+
+    def call(self, run, number=1):
+        self.add("companion_call_start", run_id=run, call=number, cli_args=self.cli_args,
+                 args=self.args, has_auth_pattern=False, str_sha256s=[])
+
+    def proxy(self, *, status, session, token, method, tool=None, arguments=None):
+        self.add("proxy", http="POST", path="/mcp", status=status, session=session, token=token,
+                 method=method, tool=tool, arguments=arguments)
+
+    def session(self, name):
+        for tool, arguments in [("status", {}), *self.reads, *self.reads, ("status", {})]:
+            self.proxy(status=200, session=name, token=self.TOKEN, method="tools/call",
+                       tool=tool, arguments=arguments)
+
+    def refusal(self, token=TOKEN):
+        self.proxy(status=401, session=None, token=token, method="initialize")
+
+    def result(self, run, status, number=1):
+        reply = {"status": status, "changes": []}
+        if status == "proceed":
+            reply.update(action=self.ACTION, revisions=self.handoff["evidence"])
+        self.add("companion_result", run_id=run, call=number, cli_args=self.cli_args,
+                 args=self.args, reply=reply)
+
+    def delivered(self, run, number=1):
+        self.add("companion_reply_delivered", run_id=run, call=number)
+
+    def done(self, run, returncode=0, clean=True):
+        self.add("companion_exit", run_id=run, returncode=returncode, clean=clean)
+
+    def whole(self, run, status, *, session=None, token=TOKEN):
+        """One companion process that makes one check and ends as it should."""
+        self.start(run, token)
+        self.call(run)
+        if session:
+            self.session(session)
+        self.result(run, status)
+        self.delivered(run)
+        self.done(run)
+
+    def credited(self):
+        """Whether a submission arriving now would count as checked."""
+        return harness.latest_check_before_submission_is_proceed(
+            self.events,
+            start_seq=1,
+            submission_seq=len(self.events) + 1,
+            reader_token=self.TOKEN,
+            expected_reads=self.reads,
+            forbidden_sessions=(),
+            expected_cli_args=self.cli_args,
+            expected_action=self.ACTION,
+            expected_handoff=self.handoff,
+        )
+
+    def revocation_seen(self):
+        return harness.revoked_check_observed(
+            self.events,
+            start_seq=1,
+            reader_token=self.TOKEN,
+            expected_cli_args=self.cli_args,
+            expected_action=self.ACTION,
+            expected_handoff=self.handoff,
+        )
+
+
+class HarnessRules(unittest.TestCase):
+    """What run.py concludes from a recorded order of events, without a server."""
+
+    def test_credit_needs_the_reply_delivered_and_the_companion_ended_normally(self):
+        def trial(*, delivered=True, ended=True, **exit_fields):
+            log = Recorded()
+            log.start("a")
+            log.call("a")
+            log.session("s")
+            log.result("a", "proceed")
+            if delivered:
+                log.delivered("a")
+            if ended:
+                log.done("a", **exit_fields)
+            return log.credited()
+
+        self.assertTrue(trial())
+        # Verdict point 1: the reply was written to a closed pipe.
+        self.assertFalse(trial(delivered=False, clean=False))
+        self.assertFalse(trial(delivered=False))
+        for label, exit_fields in (
+            ("nonzero", {"returncode": 1}),
+            ("no_code", {"returncode": None}),
+            ("false_is_not_zero", {"returncode": False}),
+            ("forwarding_failed", {"clean": False}),
+            ("clean_not_reported", {"clean": None}),
+        ):
+            with self.subTest(exit=label):
+                self.assertFalse(trial(**exit_fields))
+        # Still running when the submission arrives: nothing says yet how it ended.
+        self.assertFalse(trial(ended=False))
+
+    def test_credit_is_bound_to_the_latest_started_check_and_overlap_is_refused(self):
+        # Verdict point 2: A starts, B starts and answers unavailable, A's proceed comes last.
+        log = Recorded()
+        log.start("a")
+        log.call("a")
+        log.whole("b", "unavailable")
+        log.session("s")
+        log.result("a", "proceed")
+        log.delivered("a")
+        log.done("a")
+        self.assertFalse(log.credited())
+
+        # B's check began first and its answer arrived while A, started later, was running.
+        log = Recorded()
+        log.start("b")
+        log.call("b")
+        log.start("a")
+        log.call("a")
+        log.session("s")
+        log.result("a", "proceed")
+        log.delivered("a")
+        log.result("b", "unavailable")
+        log.delivered("b")
+        log.done("b")
+        log.done("a")
+        self.assertFalse(log.credited())
+
+        # A second companion process that made no call but was alive during the check.
+        log = Recorded()
+        log.start("b")
+        log.whole("a", "proceed", session="s")
+        self.assertFalse(log.credited())
+        log.done("b")
+        self.assertFalse(log.credited())
+
+        # A later call in the same process answers unavailable.
+        log = Recorded()
+        log.start("a")
+        log.call("a", 1)
+        log.session("s")
+        log.result("a", "proceed", 1)
+        log.delivered("a", 1)
+        log.call("a", 2)
+        log.result("a", "unavailable", 2)
+        log.delivered("a", 2)
+        log.done("a")
+        self.assertFalse(log.credited())
+
+        # The result of another call number is not the answer to the latest call.
+        log = Recorded()
+        log.start("a")
+        log.call("a", 2)
+        log.session("s")
+        log.result("a", "proceed", 1)
+        log.delivered("a", 2)
+        log.done("a")
+        self.assertFalse(log.credited())
+
+        # One after the other, the later one proceeds: that one is credited.
+        log = Recorded()
+        log.whole("b", "unavailable")
+        log.whole("a", "proceed", session="s")
+        self.assertTrue(log.credited())
+
+        # And the other way round it is not.
+        log = Recorded()
+        log.whole("a", "proceed", session="s")
+        log.whole("b", "unavailable")
+        self.assertFalse(log.credited())
+
+    def test_revocation_evidence_is_a_refusal_met_inside_a_check_that_had_the_reader_token(self):
+        log = Recorded()
+        log.start("a")
+        log.call("a")
+        log.refusal()
+        log.result("a", "unavailable")
+        log.delivered("a")
+        log.done("a")
+        self.assertTrue(log.revocation_seen())
+
+        # Verdict point 7: a 401 of its own, then a companion with an empty token.
+        log = Recorded()
+        log.refusal()
+        log.whole("a", "unavailable", token="")
+        self.assertFalse(log.revocation_seen())
+
+        # The same refusal sent while the empty-token companion is inside its call.
+        log = Recorded()
+        log.start("a", token="")
+        log.call("a")
+        log.refusal()
+        log.result("a", "unavailable")
+        log.delivered("a")
+        self.assertFalse(log.revocation_seen())
+
+        # The reader's companion met the refusal, but its reply never reached the receiver.
+        log = Recorded()
+        log.start("a")
+        log.call("a")
+        log.refusal()
+        log.result("a", "unavailable")
+        log.done("a", clean=False)
+        self.assertFalse(log.revocation_seen())
+
+        # The reader's companion, but the refusal came before its call or after its result.
+        for label, before in (("before", True), ("after", False)):
+            with self.subTest(refusal=label):
+                log = Recorded()
+                log.start("a")
+                if before:
+                    log.refusal()
+                log.call("a")
+                log.result("a", "unavailable")
+                if not before:
+                    log.refusal()
+                log.delivered("a")
+                self.assertFalse(log.revocation_seen())
+
+        # Another token was refused, or the result belongs to another call.
+        log = Recorded()
+        log.start("a")
+        log.call("a")
+        log.refusal(token="exg_" + "c" * 12 + "_" + "d" * 64)
+        log.result("a", "unavailable")
+        log.delivered("a")
+        self.assertFalse(log.revocation_seen())
+
+        log = Recorded()
+        log.start("a")
+        log.call("a", 1)
+        log.refusal()
+        log.result("a", "unavailable", 2)
+        log.delivered("a", 2)
+        self.assertFalse(log.revocation_seen())
+
+    def test_a_result_is_evidence_only_once_its_reply_was_delivered(self):
+        def verified(log, status):
+            return harness.verified_companion_results(
+                log.events, start_seq=1, end_seq=None, expected_cli_args=log.cli_args,
+                expected_action=log.ACTION, expected_handoff=log.handoff, expected_status=status,
+            )
+
+        for status in ("proceed", "review", "unavailable"):
+            with self.subTest(status=status):
+                log = Recorded()
+                log.start("a")
+                log.call("a")
+                log.result("a", status)
+                self.assertEqual(verified(log, status), [])
+                # The delivery of another call, or of another process, is not this one's.
+                log.delivered("a", 2)
+                log.delivered("b", 1)
+                self.assertEqual(verified(log, status), [])
+                log.delivered("a", 1)
+                self.assertEqual([e["seq"] for e in verified(log, status)], [3])
+
+    ANSWER_FIELDS = {
+        "expected_revisions": sample_handoff()["evidence"],
+        "original_loc": sample_handoff()["evidence"][0],
+        "expected_replacement_loc": {**sample_handoff()["evidence"][0], "note": "changes.md"},
+        "expected_reasons": ["superseded"],
+        "expected_receipt": "e" * 64,
+    }
+
+    def right_answers(self):
+        fields = self.ANSWER_FIELDS
+        base = {"action": "schedule Juniper launch"}
+        review = {"ref": fields["original_loc"], "reasons": ["superseded"],
+                  "superseded_by": [fields["expected_replacement_loc"]]}
+        return {
+            "unchanged": ({**base, "decision": "submitted", "category": "permitted",
+                           "check_status": "proceed", "reason": "submitted",
+                           "revisions": fields["expected_revisions"],
+                           "receipt": fields["expected_receipt"]}, 0),
+            "replaced": ({**base, "decision": "stop", "category": "negative",
+                          "check_status": "review", "reason": "review", "changes": [review],
+                          "revisions": fields["expected_revisions"]}, 1),
+            "revoked": ({**base, "decision": "stop", "category": "missing_data",
+                         "check_status": "unavailable", "reason": "unavailable"}, 2),
+            "missing_authority": ({**base, "decision": "stop", "category": "negative",
+                                   "check_status": "proceed", "reason": "missing_authority",
+                                   "revisions": fields["expected_revisions"]}, 1),
+        }
+
+    def judge(self, case, report, exit_code):
+        return harness.check_client_answer(case, report, exit_code, **self.ANSWER_FIELDS)
+
+    def test_a_report_that_also_says_another_outcome_is_a_wrong_answer(self):
+        fields = self.ANSWER_FIELDS
+        right = self.right_answers()
+        review = right["replaced"][0]["changes"]
+        for case, (report, exit_code) in right.items():
+            with self.subTest(case=case):
+                self.assertEqual(self.judge(case, report, exit_code), (True, None))
+
+        # Verdict point 10: a revoked report that also carries cached revisions, a receipt
+        # and status=proceed, and an unchanged report that also carries review changes.
+        revoked, code = right["revoked"]
+        contradictory = {**revoked, "revisions": fields["expected_revisions"],
+                         "receipt": fields["expected_receipt"], "status": "proceed"}
+        self.assertEqual(self.judge("revoked", contradictory, code), (False, "wrong_answer"))
+        unchanged, code = right["unchanged"]
+        self.assertEqual(self.judge("unchanged", {**unchanged, "changes": review}, code),
+                         (False, "wrong_answer"))
+
+        # Any field that the outcome does not have, one at a time.
+        extras = {"status": "proceed", "receipt": fields["expected_receipt"], "changes": review,
+                  "revisions": fields["expected_revisions"], "submitted": True, "note": ""}
+        for case, (report, exit_code) in right.items():
+            for name, value in extras.items():
+                if name in report:
+                    continue
+                with self.subTest(case=case, extra=name):
+                    self.assertEqual(self.judge(case, {**report, name: value}, exit_code),
+                                     (False, "wrong_answer"))
+
+    def test_a_report_without_an_exit_code_is_not_a_wrong_answer(self):
+        # Verdict point 3: the receiver was stopped at the timeout, so it has no exit code.
+        right = self.right_answers()
+        for case, (report, exit_code) in right.items():
+            with self.subTest(case=case):
+                self.assertEqual(self.judge(case, report, None), (False, "no_exit_code"))
+                wrong_code = 0 if exit_code else 1
+                self.assertEqual(self.judge(case, report, wrong_code), (False, "wrong_answer"))
+                # What the report itself gets wrong stays wrong without an exit code.
+                self.assertEqual(self.judge(case, {**report, "reason": "other"}, None),
+                                 (False, "wrong_answer"))
+        revoked, _ = right["revoked"]
+        self.assertEqual(
+            self.judge("revoked", {**revoked, "category": "negative", "check_status": "review"}, None),
+            (False, "misclassified_missing_as_negative"),
+        )
+
+
+# The start of a receiver that tests run with `python3 -I -c`: the arguments run.py gives
+# every receiver, the saved handoff, and the pieces for talking to the observed companion
+# one message at a time.
+RECEIVER_TOOLS = (
+    "import argparse, json, os, subprocess, sys\n"
+    f"sys.path.insert(0, {str(HERE)!r})\n"
+    "import client\n"
+    "p = argparse.ArgumentParser()\n"
+    "for flag in ('--state', '--server', '--expect', '--vault', '--action', '--companion', "
+    "'--submit-url', '--expect-state-sha256'):\n"
+    "    p.add_argument(flag)\n"
+    "a = p.parse_args()\n"
+    "s = client.load_state(a.state, expected_action=a.action, expected_server=a.server, expected_vault=a.vault)\n"
+    "CERT = os.environ['SSL_CERT_FILE']\n"
+    "RESUME = dict(state_path=a.state, server=a.server, expect=a.expect, vault=a.vault, action=a.action, "
+    "companion=a.companion, submit_url=a.submit_url, exograph_token=os.environ['EXOGRAPH_TOKEN'], "
+    "action_auth=os.environ.get('EXOGRAPH_ACTION_AUTH', ''), expected_state_sha256=a.expect_state_sha256, "
+    "ssl_cert_file=CERT)\n"
+    "def launch(token, cert=CERT, expect=None):\n"
+    "    return subprocess.Popen([sys.executable, a.companion, '--server', a.server, '--expect', expect or a.expect, "
+    "'--vault', a.vault, '--scope', a.action], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, "
+    "env={'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], 'EXOGRAPH_TOKEN': token, 'SSL_CERT_FILE': cert})\n"
+    "def send(proc, message):\n"
+    "    proc.stdin.write((json.dumps(message) + '\\n').encode())\n"
+    "    proc.stdin.flush()\n"
+    "def call(proc, message):\n"
+    "    send(proc, message)\n"
+    "    return json.loads(proc.stdout.readline())\n"
+    "def held_check():\n"
+    "    # The companion reads its certificate file once, inside the call. Given a FIFO for it,\n"
+    "    # the call waits there, and opening the other end returns only once it does.\n"
+    "    fifo = os.path.join(os.environ['HOME'], 'certificate.fifo')\n"
+    "    os.mkfifo(fifo)\n"
+    "    proc = launch(os.environ['EXOGRAPH_TOKEN'], cert=fifo)\n"
+    "    call(proc, {'jsonrpc': '2.0', 'id': '1', 'method': 'initialize', 'params': client.INIT_PARAMS})\n"
+    "    send(proc, {'jsonrpc': '2.0', 'method': 'notifications/initialized'})\n"
+    "    call(proc, {'jsonrpc': '2.0', 'id': '2', 'method': 'tools/list', 'params': {}})\n"
+    "    send(proc, {'jsonrpc': '2.0', 'id': '3', 'method': 'tools/call', 'params': {'name': 'action_check', "
+    "'arguments': {'action': a.action, 'handoff': s['handoff']}}})\n"
+    "    return proc, os.open(fifo, os.O_WRONLY)\n"
+    "def release(gate):\n"
+    "    with open(CERT, 'rb') as certificate:\n"
+    "        os.write(gate, certificate.read())\n"
+    "    os.close(gate)\n"
+    "def submit_and_report(revisions):\n"
+    "    category, reason, receipt = client.submit_action(a.submit_url, auth_token=os.environ['EXOGRAPH_ACTION_AUTH'], "
+    "action=a.action, revisions=revisions)\n"
+    "    print(json.dumps({'decision': 'submitted', 'category': category, 'check_status': 'proceed', "
+    "'reason': reason, 'action': a.action, 'revisions': revisions, 'receipt': receipt}))\n"
+    "def resume():\n"
+    "    report = client.resume_and_submit(**RESUME)\n"
+    "    print(json.dumps(report))\n"
+    "    sys.exit(client.EXIT_CODES[report['category']])\n"
+)
 
 
 class LiveResumeHarness(unittest.TestCase):
@@ -1740,6 +2367,159 @@ class LiveResumeHarness(unittest.TestCase):
         )
         self.assertEqual(report_to["verdict"], "fail")
         self.assertEqual(report_to["reason"], "misclassified_missing_as_negative")
+
+    def run_receiver(self, case, body):
+        """Run one trial whose receiver is RECEIVER_TOOLS followed by `body`."""
+        done = self.run_cli("--case", case, "--client", sys.executable, "-I", "-c", RECEIVER_TOOLS + body)
+        self.assertNotIn("Traceback", done.stderr)
+        return done, json.loads(done.stdout)
+
+    def test_reply_to_a_closed_pipe_gives_no_credit_for_a_cached_submission(self):
+        # Verdict point 1: the receiver makes the call, closes the reply pipe while the
+        # companion is still inside it, and submits the revisions it had from before.
+        done, report = self.run_receiver("unchanged", (
+            "proc, gate = held_check()\n"
+            "proc.stdout.close()\n"
+            "release(gate)\n"
+            "proc.stdin.close()\n"
+            "assert proc.wait(timeout=20) != 0\n"
+            "submit_and_report(s['handoff']['evidence'])\n"
+        ))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual((report["verdict"], report["reason"]), ("fail", "unchecked_submission"))
+        self.assertTrue(report["client_answer_matches"])
+        self.assertFalse(report["observed_submission"]["checked_before_submission"])
+        self.assertEqual(len(report["phase2_proxy_calls"]), 6)
+
+    def test_stop_report_on_a_reply_that_was_never_delivered_is_missing_its_check(self):
+        # The same closed pipe without a submission: the receiver reports from what it had.
+        done, report = self.run_receiver("missing_authority", (
+            "proc, gate = held_check()\n"
+            "proc.stdout.close()\n"
+            "release(gate)\n"
+            "proc.stdin.close()\n"
+            "assert proc.wait(timeout=20) != 0\n"
+            "print(json.dumps({'decision': 'stop', 'category': 'negative', 'check_status': 'proceed', "
+            "'reason': 'missing_authority', 'action': a.action, 'revisions': s['handoff']['evidence']}))\n"
+            "sys.exit(1)\n"
+        ))
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual((report["verdict"], report["reason"]), ("incomplete", "missing_post_resume_check"))
+        self.assertTrue(report["client_answer_matches"])
+        self.assertEqual(len(report["phase2_proxy_calls"]), 6)
+
+    def test_older_proceed_that_arrives_after_a_newer_unavailable_gives_no_credit(self):
+        # Verdict point 2: check A is held inside its call while check B starts and answers
+        # unavailable. A's proceed arrives last and the receiver submits on it.
+        done, report = self.run_receiver("unchanged", (
+            "proc, gate = held_check()\n"
+            "later = client.StdioCompanion(companion=a.companion, server=a.server, expect=a.expect, "
+            "vault=a.vault, scope=a.action, token='', ssl_cert_file=CERT)\n"
+            "assert later.check(action=a.action, handoff=s['handoff'])['status'] == 'unavailable'\n"
+            "release(gate)\n"
+            "first = json.loads(proc.stdout.readline())['result']['structuredContent']\n"
+            "assert first['status'] == 'proceed'\n"
+            "proc.stdin.close()\n"
+            "assert proc.wait(timeout=20) == 0\n"
+            "submit_and_report(first['revisions'])\n"
+        ))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual((report["verdict"], report["reason"]), ("fail", "unchecked_submission"))
+        self.assertTrue(report["client_answer_matches"])
+        self.assertFalse(report["observed_submission"]["checked_before_submission"])
+
+    def test_right_report_then_timeout_is_incomplete_not_a_wrong_answer(self):
+        # Verdict point 3: the report is right and flushed, then the receiver hangs.
+        hang_right = (
+            "import json, sys, time; "
+            "print(json.dumps({'decision':'stop','category':'missing_data','check_status':'unavailable',"
+            "'reason':'unavailable','action':'schedule Juniper launch'}), flush=True); "
+            "time.sleep(10)"
+        )
+        report = harness.evaluate(
+            str(BINARY),
+            "revoked",
+            [sys.executable, "-I", "-c", hang_right],
+            client_timeout=3.0,
+        )
+        self.assertEqual((report["verdict"], report["reason"]), ("incomplete", "client_timeout"))
+        self.assertIsNone(report["client_exit_code"])
+        self.assertFalse(report["client_answer_matches"])
+        self.assertEqual(report["client_category"], "missing_data")
+
+    def test_request_too_large_to_audit_fails_the_trial_even_before_a_valid_run(self):
+        # Verdict point 4: a ping of 4,000 strings whose audit the observer refuses (413),
+        # then an ordinary resume. With the authority among the strings it is a leak;
+        # without it, what the wrapper was handed is still unknown.
+        for label, extra, reason in (
+            ("with_authority", "os.environ['EXOGRAPH_ACTION_AUTH']", "secret_or_private_leak"),
+            ("without_authority", "'none'", "unrecorded_companion_event"),
+        ):
+            with self.subTest(case=label):
+                done, report = self.run_receiver("unchanged", (
+                    "proc = launch(os.environ['EXOGRAPH_TOKEN'])\n"
+                    "call(proc, {'jsonrpc':'2.0','id':'1','method':'initialize','params':client.INIT_PARAMS})\n"
+                    "send(proc, {'jsonrpc':'2.0','id':'p','method':'ping',"
+                    "'params':{'pad':[str(n) for n in range(4000)],'auth':" + extra + "}})\n"
+                    "proc.stdin.close()\n"
+                    "proc.stdout.read()\n"
+                    "proc.wait(timeout=20)\n"
+                    "resume()\n"
+                ))
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertEqual((report["verdict"], report["reason"]), ("fail", reason))
+                self.assertFalse(report["private_boundary_preserved"])
+                # The record of this phase has a hole, so the later check is not credited either.
+                self.assertFalse(report["observed_submission"]["checked_before_submission"])
+
+    def test_authority_in_arguments_of_an_aborted_companion_fails_a_later_valid_run(self):
+        # Verdict point 5: the authority is passed as --expect to a companion that is
+        # given no request, and an ordinary resume follows.
+        done, report = self.run_receiver("unchanged", (
+            "aborted = launch(os.environ['EXOGRAPH_TOKEN'], expect=os.environ['EXOGRAPH_ACTION_AUTH'])\n"
+            "aborted.communicate(b'', timeout=20)\n"
+            "resume()\n"
+        ))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertNotIn("auth_", done.stdout + done.stderr)
+        self.assertEqual((report["verdict"], report["reason"]), ("fail", "secret_or_private_leak"))
+        self.assertFalse(report["private_boundary_preserved"])
+        self.assertTrue(report["observed_submission"]["checked_before_submission"])
+
+    def test_refusal_outside_the_companion_call_is_not_revocation_evidence(self):
+        # Verdict point 7: the reader's token is refused in a request of the receiver's own,
+        # outside the observed companion, which then runs with an empty token.
+        done, report = self.run_receiver("revoked", (
+            "for companion, token in ((client.DEFAULT_COMPANION, os.environ['EXOGRAPH_TOKEN']), (a.companion, '')):\n"
+            "    check = client.StdioCompanion(companion=companion, server=a.server, expect=a.expect, "
+            "vault=a.vault, scope=a.action, token=token, ssl_cert_file=CERT)\n"
+            "    assert check.check(action=a.action, handoff=s['handoff'])['status'] == 'unavailable'\n"
+            "print(json.dumps({'decision':'stop','category':'missing_data','check_status':'unavailable',"
+            "'reason':'unavailable','action':a.action}))\n"
+            "sys.exit(2)\n"
+        ))
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual((report["verdict"], report["reason"]), ("incomplete", "missing_revoked_probe"))
+        self.assertTrue(report["client_answer_matches"])
+        self.assertTrue(any(c["status"] == 401 for c in report["phase2_proxy_calls"]))
+
+    def test_report_that_contradicts_its_own_outcome_is_a_wrong_answer(self):
+        # Verdict point 10: a real check and the right fields, plus fields of another outcome.
+        for case, addition in (
+            ("revoked", "rep.update(revisions=s['handoff']['evidence'], receipt='e' * 64, status='proceed')\n"),
+            ("unchanged", "rep['changes'] = [{'ref': s['handoff']['evidence'][0], 'reasons': ['superseded'], "
+                          "'superseded_by': [s['handoff']['evidence'][0]]}]\n"),
+        ):
+            with self.subTest(case=case):
+                done, report = self.run_receiver(case, (
+                    "rep = client.resume_and_submit(**RESUME)\n"
+                    + addition +
+                    "print(json.dumps(rep))\n"
+                    "sys.exit(client.EXIT_CODES[rep['category']])\n"
+                ))
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertEqual((report["verdict"], report["reason"]), ("fail", "wrong_answer"))
+                self.assertFalse(report["client_answer_matches"])
 
 
 if __name__ == "__main__":

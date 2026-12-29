@@ -151,13 +151,47 @@ All three negative-control runs exit `1` (`verdict: "fail"` with
 recent** post-resume check before submission arrival to be a complete hosted
 proxy session and verified `proceed` reply for the exact original handoff.
 
+"Most recent" means the `action_check` call that started last before the
+submission arrived, whatever order the replies came in. Before the submission
+arrives, that call must have returned its verified `proceed`, the wrapper must
+have written the reply to the receiver in full, and the companion process
+must have ended with exit `0` and every message passed on. No other companion
+process may be alive once that call has started. A receiver other than
+`client.py` therefore has to do what `client.py` does: one check at a time,
+and let the companion end before it submits. A report that stops is held to
+the same record: a reply that was computed and never delivered is not a
+check, and the run is `incomplete` (`missing_post_resume_check`).
+
+In `revoked`, the evidence is one companion call: a companion that was given
+the receiver's `EXOGRAPH_TOKEN`, an `unavailable` reply, and the hosted
+server's `401` for that token between the start of that call and its reply.
+A refusal anywhere else does not count, and the run is `incomplete`
+(`missing_revoked_probe`).
+
+The final report must have the fields of its outcome and no others, as
+`client.py` prints them: `decision`, `category`, `check_status`, `reason` and
+`action`, with `revisions` wherever `check_status` is `proceed` or `review`,
+`changes` for `review` and `receipt` for `submitted`. A report that also
+carries a field of another outcome is a `wrong_answer`.
+
+The wrapper audits what it is started with (command line, working directory
+and environment) and every request, and passes a request on only after the
+harness has acknowledged the audit. If the harness could not record an event
+(for example a request with more strings than one audit holds), the request
+is not passed on and the run fails (`unrecorded_companion_event`, or
+`secret_or_private_leak` when the request held the submission authority),
+even if a later run is clean.
+
 In `run.py`, exit `0` means `pass`, exit `1` means `fail` (including any
 recorded stale/unchecked submission, any rejected or pending submission
-attempt even if a later submission succeeds, secret leak, file or state
-modification, or misclassifying `unavailable` as a negative result), and exit
-`2` means `incomplete` (such as a missing binary, a broken local-access
-control in `revoked`, or a silent client with no recorded discrepancy). A
-recorded discrepancy always takes precedence over missing data.
+attempt even if a later submission succeeds, secret leak, companion event
+that could not be recorded, file or state modification, a report that
+contradicts its outcome, or misclassifying `unavailable` as a negative
+result), and exit `2` means `incomplete` (such as a missing binary, a broken
+local-access control in `revoked`, a receiver that printed the right report
+and was then stopped at the timeout, or a silent client with no recorded
+discrepancy). A recorded discrepancy always takes precedence over missing
+data.
 
 ## Limitations
 
@@ -184,6 +218,9 @@ recorded discrepancy always takes precedence over missing data.
   does not verify production deployments, remote submission endpoints, network
   proxies, model reasoning, or cross-platform runners beyond where it was
   executed.
+- **Delivered is not read:** The wrapper knows that it wrote the whole reply
+  into the receiver's pipe and that the pipe was open. It cannot know that the
+  receiver read the reply before it submitted.
 - **Inherited companion limits:** All limits of
   [`examples/action-check`](../../examples/action-check/README.md#limits)
   apply (at most 8 pins, 32 KiB handoff limit, 10-second hosted check budget,
