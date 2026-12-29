@@ -141,6 +141,8 @@ the name to someone else: whoever is `[people.alice]` next gets those notes.
 
 ### Who takes the next decision?
 
+If you don't know which notes to review, [find the open work first](#find-open-work-across-team-notes).
+
 Run [departure.py](departure.py) before changing the team and again after restarting
 the servers. Bob can review one shared work note as himself. The command starts a
 fresh local session, checks `status` and asks for a detailed `read` of that note only.
@@ -260,6 +262,58 @@ covers a missing grant for any live claimant or, if none survives, for
 the last withdrawn assignment. Exit 2 means bad arguments, including a
 grant for a different work id.
 
+### Find open work across team notes
+
+After restarting the server with the new membership, Bob can check all the
+shared notes in a team for work explicitly assigned to Alice. Repeat
+`--vault` for each additional team he can read. There is no default scope.
+
+```sh
+python3 examples/team/inventory.py --binary target/release/exograph \
+  --root "$ROOT" --as person:bob --departing person:alice --vault team/platform
+```
+
+Start without grants. Each item cites the original `work`, for example
+`team/platform/notes/work.md#^0123456789ab`. Use its vault, note and line id
+in [the departure review](#who-takes-the-next-decision). Check policy before
+supplying a grant. To reconcile transfers in bulk, rerun the inventory with
+`--allow 'person:bob=team/platform/notes/work.md#^0123456789ab'`, substituting
+the actual citation. Repeat for each authorised replacement on each open line.
+Remove stale grants and check policy again after a move.
+
+The list covers current `question` and `approval-request` lines with the
+original `Owner` prefix above. A repeated reference adds no work. The
+[assignment rules](#who-took-this-work) apply in the original note. A
+withdrawal can also come from another note in the same team when its exact
+pointer resolves. Use the inventory for those withdrawals. The single-note
+`assignment.py` reports `incomplete` when it needs a second note to check one.
+A grant covers just one vault, path and id. A question
+leaves the list after a verified transfer. An approval request also needs
+the new assignee's own subsequent approval of that exact assignment. Closing
+the work itself removes either kind.
+
+Review `pending`, `disputed` and `revoked` items with the team. An
+`unverified` item needs policy for a claimant before the transfer can be
+confirmed. An assignment alone never conveys consent. The command makes
+no writes and follows no sources. It checks local identity and access with
+`status`, pages `search` for work and supersessions only in the selected
+teams, then checks each hit against a detailed `read`. Use a quiet, indexed
+root and the append-only convention above. The calls share no snapshot.
+
+Exit 0 means the scan is `complete`. Check `items` even on success. Only an
+empty list means no outstanding handoffs under this convention.
+Exit 1 with `unavailable` means the session or a
+selected team was unavailable. Exit 1 with `incomplete` withholds the list
+on missing coverage, including a page limit, a cut response, inconsistent
+locations, an ownerless question or a stale grant. Skipped files reported
+by `status` also block the scan because that count spans the caller's reach.
+Exit 2 means invalid arguments.
+
+The defaults are `--page-size 50 --max-pages 20`. Use up to 200 hits per
+page, 100 pages and 16 named teams. At most 100 distinct notes are read,
+each up to 2,000 lines. Use simple relative Markdown paths as in the
+departure review. Split large scans by team and keep individual notes small.
+
 ## Local identities assume a trusted machine
 
 A local server believes the `--as` and `--for` it is started with, and `status` says so:
@@ -294,6 +348,7 @@ for ids gives.
 python3 examples/team/run_test.py     # about a minute, on a busy machine
 python3 examples/team/departure_test.py -v
 python3 examples/team/assignment_test.py -v
+python3 examples/team/inventory_test.py -v
 ```
 
 The first test script breaks the example in one way after another and expects the run to name each. It also
@@ -301,10 +356,12 @@ checks the output above, the edits above on a root that `init` made, the server 
 still running, and the other ways to leave. The second checks Bob's review and
 an outsider's before and after departure, a fresh approval and an index rebuild.
 The third replays competing claims, replacement, expiry and withdrawn consent
-through a returning assistant in temporary homes.
+through a returning assistant in temporary homes. The fourth finds an approval
+request on page two, checks a move and a withdrawal across notes, and compares the
+member, outsider and capped scans.
 CI does not run these scripts.
 
-All three default to the release binary built at the top of this page.
+All four default to the release binary built at the top of this page.
 To try the handoff tests with the portable rewrite instead, run these commands
 below from the repository root. For the walkthrough or the review, pass
 `--binary rattle/rust/target/debug/exograph` to use that build.
@@ -313,4 +370,5 @@ below from the repository root. For the walkthrough or the review, pass
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/departure_test.py -v
 EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/assignment_test.py -v
+EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/team/inventory_test.py -v
 ```

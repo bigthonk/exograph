@@ -111,16 +111,64 @@ never changes an adopted decision without human review.
 1. Start from the [memory workflow](../../examples/memory-workflow/WORKFLOW.md) and the
    [investigation example](../../examples/investigations/README.md) to confirm competing
    claims, scope, and human approval before commissioning an experiment.
-2. When an executor returns a v1 result (and its receipt or export directory), run
-   `run.py check` or `run.py adapt` **before** proposing any decision update.
+2. When an executor returns a v1 result, check it before proposing any decision update.
+   For the local records example, run `adapt --format exograph` between `run` (or `retry`)
+   and `accept`, using the latest result and the same private state directory. For Factory,
+   use `adapt --format factory` on the returned export. Use `check` for standalone receipts,
+   in attempt order, with one result and one receipt per attempt.
 3. Pass `--allowed-scope` matching the vault or project the reader is permitted to inspect,
    and pass `--request` with the caller's original approved request file (never rely solely
    on a request embedded inside an untrusted export).
-4. If conformance reports `missing_data`, treat the question as still open (or authorize a
-   bounded retry within `max_attempts`); do not record a negative conclusion.
+4. Stop on a nonzero exit or `conformant: false`. A rejected exchange has no usable
+   observation or hypothesis mapping. Resolve the finding or request a fresh export.
+   For a conforming `missing_data` result, treat the question as still open (or authorize a
+   bounded retry within `max_attempts`). It gives no negative conclusion.
 5. If conformance reports `decisive_support` or `decisive_refutation`, present both the
    original competing claims and the verified observation to a person for explicit review
    and a separate `supersedes` write if they decide to change the adopted choice.
+
+### Direct Python checks
+
+From the repository root, the following checks the same standalone retry as the CLI example.
+
+```python
+from pathlib import Path
+from eval.investigation_interop import AttemptRecord, check_exchange, load_json_file, parse_standalone_receipt
+from eval.investigation_interop.schema import MAX_RECEIPT_BYTES, read_safe_file
+
+root = Path("eval/investigation_interop/fixtures/valid_retry")
+request, _ = load_json_file(root / "request.json")
+scopes = {"team/dock"}
+history = []
+for number in (1, 2):
+    result, _ = load_json_file(root / f"attempt{number}_result.json")
+    raw = read_safe_file(root / f"attempt{number}_receipt.json", limit=MAX_RECEIPT_BYTES)
+    receipt = parse_standalone_receipt(raw, result["result_refs"][0], allowed_scopes=scopes)
+    history.append(AttemptRecord(result, receipt))
+report = check_exchange(request, history, expected_test_digest="a" * 64, allowed_scopes=scopes)
+assert report["conformant"], report["findings"]
+print(report["hypothesis_mapping"]["evidence_class"])
+```
+
+For exported files, use `adapt_exograph_export` or `adapt_factory_export` from the same
+package and inspect `["report"]`. Catch `ValueError` for unreadable or malformed inputs.
+Keep the original bytes when passing parsed receipts to `check_exchange`. Constructing
+an opaque standalone receipt without bytes checks the supplied fields only. It cannot
+establish what an earlier file contained. A digest, ledger or sealed export always
+requires the original bytes. Omitting the scope allowlist disables scope filtering.
+
+## Disposition of [#1099](https://github.com/bigthonk/exograph/pull/1099) round 5
+
+| Finding | Rule enforced by the checker |
+| --- | --- |
+| 1. Conflicting or stale Exograph rows | Every receipt must use the same ledger bytes. Supply all rows in order through the latest one. Every earlier row must be accepted. Mixing receipt formats is rejected. |
+| 2. Factory retries | Each seal must validate against the project, queue item, request and test settings, including timeout. The approval digest and ID must stay fixed. This also rejects a replacement approval with identical content but a new ID. |
+| 3. Scope and disclosure | Check the scope in the original evidence as well as the supplied receipt. A denial returns one redacted placeholder. Any failed integrity check withholds observations for the entire exchange. |
+| 4. Opaque receipts | Decode the original bytes again and compare fields with exact types, including nested lists and flags. Apply the same field checks to direct objects. |
+| 5. Malformed delivery status | A delivered event needs a string status. Arrays and objects yield `invalid_receipt` even for failed runs. |
+| 6. Ledger errors | `cycle()` in [investigate.py](../../examples/investigations/investigate.py) writes only `Attempt interrupted.` or `Local test failed or timed out.` with null counts. Completed attempts have a null error. |
+| 7. Opaque record IDs | `assess()` accepts nonblank IDs including an escaped `\u0000`. The local ledger path permits this in `evidence_refs` only. Generic validation, scope and receipt handle restrictions remain in force. |
+| 8. Mixed controls | The spoofed ledger vector lacks only its bytes. The tests restore them as a positive control. Negative reads, boolean delivery numbers, missing records, digest changes and source changes are tested separately. |
 
 ## Compatibility summary (#915 vs. factory#110)
 
@@ -146,8 +194,8 @@ Six divergences prevent direct cross-consumption without an adapter (also availa
 5. **Implicit hypothesis target:** the v1 request has no explicit `target_hypothesis` field,
    so receipts must preserve the exact ordered `hypotheses` array to prevent silent inversion.
 6. **Reference array and length limits:** `#915` accepts arbitrary non-empty opaque
-   `evidence_refs` strings with no item-count or 256-character cap (bounded only by the
-   64 KiB envelope byte limit; never opened as paths), whereas `factory#110` caps
+   `evidence_refs` strings with no item-count or 256-character cap. The checker limits
+   local envelope files to 64 KiB and never opens those IDs as paths. In contrast, `factory#110` caps
    `decision_refs`, `evidence_refs`, `hypotheses`, and `outcome_rules` at 32 entries and
    individual refs at 256 characters.
 
@@ -157,7 +205,9 @@ Six divergences prevent direct cross-consumption without an adapter (also availa
   to a live Exograph server, network transport, or Factory dispatcher.
 - Content digests prove internal consistency between a result and its receipt, not who
   produced the export. Receive exports over a trusted channel.
-- An Exograph `#915` ledger records counts rather than a raw event trace, and the adapter
+- The Exograph adapter covers the `#915` local records workflow only. Imported exploration
+  requests use a different ledger with additional approval fields. The local ledger
+  records counts without a raw event trace, and the adapter
   cannot independently recompute `request.id` (which hashes the live scoped snapshot and
   executable binary) or verify live snapshot/binary freshness from the exported JSON files
   alone; verifying the discarded-reply precondition for `#915` still depends on trusting the

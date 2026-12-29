@@ -39,8 +39,9 @@ homes and each check starts a new reader.
 2. Inspect that source yourself. Copy its full `loc.checksum` into
    `source_id`. Give every copy or paraphrase of one event the same
    stable `origin` label, even across vaults. Record the assessment as
-   `met` or `unmet`. For a condition with no evidence yet use just
-   `{"role":"approval","ref":null}`. Never omit a prerequisite.
+   `met` or `unmet`. For a condition with no evidence yet use a null
+   reference, as in `{"role":"approval","ref":null,"kind":"human_choice"}`.
+   Copy a shared condition exactly into each route. Never omit a prerequisite.
 3. Save the JSON outside the vault in a location private to its intended
    readers. Each named alternative in `any_of` must include **all** its
    requirements in `all_of`. Repeat shared conditions in every route
@@ -112,6 +113,69 @@ current observation with an incoming contradiction is `unknown` with reason
 check passes. A pending replacement gives `unavailable`. Review changes and
 renew the record explicitly. A missing, disputed or inactive decision, a
 malformed record or a failed session yields no groups.
+
+## Which one item would help?
+
+Read `review.alternatives` in the same command's output. For each undecided
+group, `needs` lists exactly its unknown requirements in rule order. Each
+one is necessary because the group requires all of them. The shortest
+lists come first, with ties in input order. Failed groups stay in `groups`
+for diagnosis. A known failure blocks the entire route even when another
+requirement lacks evidence. Qualifying groups need no review entry.
+
+When preparing the rule, mark a missing measurement with
+`{"role":"capacity","ref":null,"kind":"observation"}` and a pending choice
+with `{"role":"Maya extended approval","ref":null,"kind":"human_choice"}`.
+If you leave out `kind`, ask the owner what the role requires. Only the
+authorized person can make a choice. More measurements cannot replace it.
+
+For example, suppose the normal route has approval and passing tests,
+the extended route still needs a separate approval and an inspection
+the reader cannot verify, and both need the same capacity measurement.
+A third route failed a mandatory test.
+The `review` object looks like this.
+
+```json
+{
+  "partial": true,
+  "truncated": false,
+  "conditions": {
+    "c1": {"role": "capacity", "reason": "unrecorded", "kind": "observation"},
+    "c2": {"role": "Maya extended approval", "reason": "unrecorded", "kind": "human_choice"},
+    "c3": {"role": "inspection", "reason": "unavailable"}
+  },
+  "alternatives": [
+    {"group": "normal", "needs": ["c1"]},
+    {"group": "extended", "needs": ["c1", "c2", "c3"]}
+  ]
+}
+```
+
+Record a verified positive measurement in both slots, sync and rerun.
+Only `normal` qualifies. The extended route still needs a human choice
+and verification of the inspection.
+The [Kestrel follow-up question](../../eval/reasoning_gate/#ask-for-one-missing-record)
+tests the same distinction between asking for an inspection and asking
+for an endorsement.
+
+- IDs like `c1` apply only to this report. For unrecorded conditions,
+  matching roles and kinds across groups mean the same prerequisite.
+  An omitted kind matches only another omitted kind. A matching role
+  alone cannot tell you whether an unclassified slot needs a human choice.
+  Include the build, subject or other scope in the role when it differs.
+  Repeated slots within one group always need independent witnesses.
+- A `disputed` item calls for resolving a contradiction. Check its exact
+  reference and source revision. Only matching roles, references, revisions,
+  origins and assessments share a dispute. The recorded `result` is the
+  assessment under dispute. An `unavailable` item needs
+  verification by an authorized reader. These slots stay separate even
+  when the hidden records coincide. A one-item list alone guarantees
+  neither access nor a positive, independent result.
+- `--limit 1` shows only the shortest route in the summary. The default
+  is all 16 possible routes. `partial` is true if a viable route has
+  unavailable evidence or the limit omitted routes (`truncated`).
+  The full group checks and exit status are unchanged. No `review`
+  means the check itself was unavailable.
 
 ## Limits
 
