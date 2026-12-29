@@ -1,0 +1,159 @@
+# Which questions should be looked at again?
+
+The footbridge has seven open questions. Do the railings fit? May cyclists
+cross? Both make sense only if the deck holds the test load. Then the
+load test gets its answer. Which questions can go ahead now, which have
+lost their point, and which are still waiting for something else?
+The [gap ranking](../gap-priority/) alone keeps recommending the railing
+check after the deck has failed.
+
+## Try both answers
+
+From the checkout on Linux with Python 3.9+, Git and Cargo, run
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
+python3 -IB examples/question-dependencies/demo.py --binary "$EXOGRAPH"
+python3 -B -m unittest discover -s examples/question-dependencies -v
+```
+
+The [demo](demo.py) writes synthetic notes to a temporary home, runs
+`sync --no-fetch` and rechecks twice. First the deck held. Then a
+correction says it failed. No account, remote or model is needed.
+
+| Question | Depends on | After yes | After the reversal to no |
+| --- | --- | --- | --- |
+| Do the railings fit? | Load test | answerable by measurement | invalidated |
+| May cyclists cross? | Load test, with an objection to that line | answerable by a decision | awaiting, objection cited |
+| Do the ramps line up? | Railings and cyclists | awaiting both | invalidated through the railings |
+| Order the signs? | Cyclists and the route | awaiting both | unchanged |
+| Is the route confirmed? | Signs, which need the route | awaiting | unchanged |
+| Is the car park on budget? | Nothing here | independent | unchanged |
+
+The tests compare the two reports entry by entry. Only the load test,
+railings, cyclists and ramps differ. They also repeat the read as another
+reader and after deleting and rebuilding the index.
+
+## Use it between tasks
+
+1. Follow the [memory workflow](../memory-workflow/WORKFLOW.md) to check
+   identity, scope, current lines and sources. Its approval and correction
+   steps record the adopted answer. This command reads and never writes.
+2. Collect the open questions that are being recommended in one vault.
+   For example, take each `ranked[].ref` from the
+   [gap ranking](../gap-priority/README.md#use-it-between-tasks). Use
+   the full path and 12-digit line ID of the adopted answer from detailed
+   `read`. On the same stable, synced local root use the caller's `--as`
+   and repeat `--for` in chain order for acting parents. On a root with
+   the demo notes, run
+
+```sh
+python3 -IB examples/question-dependencies/recheck.py --binary "$EXOGRAPH" \
+  --root "$ROOT" --as person:reader \
+  --adopted 'org:checks.md#^46aa4438a3c3' \
+  --question 'org:checks.md#^fe86888de708' --question 'org:checks.md#^f7ed4c26072d'
+```
+
+3. Read `adopted.state` first. `current` means the line is today's
+   answer. `replaced` names the line that holds now under `current`.
+   `disputed` lists the objections. The questions are always judged from
+   the records as they stand today.
+4. Read each entry of `questions`. It lists the adopted question, every
+   question that depends on it, nearest first, and the questions you
+   asked about. `was` is the status the same records would give with the
+   adopted question still open. Open each reference under `reasons` with
+   detailed `read`.
+
+   | `status` | Meaning | `reasons` |
+   | --- | --- | --- |
+   | `answerable` | Every dependency is met | Each dependency and the answer that meets it |
+   | `invalidated` | A dependency found the opposite answer | One shortest chain, ending at that answer |
+   | `awaiting` | Something it needs is still unsettled | Each dependency that is not met |
+   | `independent` | No dependency leads here from the adopted question | None |
+   | `answered` | It has a current answer of its own | None. See `answer` and any `unmet` |
+
+5. Take the entries to the people who own the work. Whether to start,
+   hold or stop an investigation is theirs to decide. Run again after an
+   answer, objection or dependency changes. For a measurable `answerable`
+   question, [review one test](../gap-priority/README.md#review-a-blocking-inspection).
+   To trace a finished result into policies, use the
+   [impact reader](../result-impact/).
+
+`needs` says what could settle an answerable question. `measurement` is
+for a question with the literal prefix `measurable: `. `decision` is for
+every other question. A permission or a judgment needs a current decision
+by a person, whatever was measured. `dispute review` means its own answer
+has an objection.
+
+A recorded yes or no on an unmarked question counts as a current
+decision only if it is dated no earlier than the current answer to
+each question it depends on. It must also rest on no decision that is
+itself out of date. Otherwise the entry keeps `state` and `answer`, names
+the dependencies under `outdated_by` and asks for a decision again.
+An earlier measurement stands.
+
+## Local note convention
+
+Questions and answers follow the
+[gap ranking's convention](../gap-priority/README.md#local-note-convention-and-limits).
+Use dated, `#stated` observations with ordinary [line pointers](../../docs/CONTRACT.md#44-line-ids-and-pointers).
+A dependency is a line of its own, in any note of the same vault.
+
+```md
+- [question] measurable: Does the deck hold the test load? #stated (unsourced - owner fiat, bridge log) (2026-04-01)
+- [supersedes] yes [[Checks#^1bd1041bc784]] #stated (unsourced - owner fiat, bridge log) (2026-04-02)
+- [dependency] [[Checks#^fe86888de708]] needs yes [[Checks#^1bd1041bc784]] #stated (unsourced - owner fiat, bridge log) (2026-04-01)
+- [contradiction] Riders may walk their bikes whatever the test says [[Depends#^d87db0a9302d]] #stated (unsourced - owner fiat, bridge log) (2026-04-01)
+```
+
+- A `[dependency]` says exactly `[[dependent]] needs yes [[premise]]` or
+  `needs no`. Both pointers name `[question]` lines. The dependent is
+  worth asking only while the premise has that answer.
+- A `[contradiction]` that points at a dependency keeps it in doubt.
+  A disputed dependency can hold a question back. It can never
+  invalidate one. The objection is cited under `contested`.
+- To withdraw a dependency, add a `[supersedes]` line that points at it.
+  The report lists it under `retired` and no longer follows it. An
+  objection to the withdrawal puts the dependency back in doubt.
+- A `[contradiction]` on a question or on any answer in its chain makes
+  its state `disputed`, even if the objection was later withdrawn. Its
+  dependents wait. Neither side wins here.
+- An invalidated question keeps its recorded `state` and `answer`. So
+  does a decision that is out of date. Nothing is hidden or removed.
+
+## Limits
+
+- Exit 0 means the whole walk was read twice with the same result.
+  `independent` is then a finding about the dependencies in that vault.
+  Exit 1 prints only `coverage: incomplete` with null `adopted` and
+  `questions`. That means missing data and never a negative result.
+  A vault the caller cannot read, an absent line, a cut or changed
+  answer, an unsupported record and an exhausted limit all look the
+  same. Usage errors exit 2.
+- All references share one vault, where pointers resolve. The report
+  quotes only lines that this caller's `read` returned. Keep it within
+  that audience. A dependency recorded in another vault is invisible.
+- Dependencies are human assertions, and so is the `measurable: `
+  marker. The command cannot tell a measured answer from a stated one,
+  authenticate an author or find a dependency nobody wrote down.
+  Ordinary mentions, keywords and citations supply no dependency.
+- Dates have day precision. A decision dated the same day as the answer
+  it rests on counts as current. A future answer waits until its date.
+- In a cycle each member is judged once. Open members wait on each
+  other until a person answers one directly. A no can void the question
+  it came from when that question needs a yes further round the cycle.
+  The entry then shows both the chain and the recorded answer.
+- Sourced or anchored lines, `@effective` periods, aliases, repeated
+  lines, branching replacements, future-dated questions or dependencies
+  and a dependency that names an answer need review first. Each gives
+  exit 1.
+- The command uses one-shot `status`, detailed `read` and `links` calls
+  through the [decision watch helpers](../decision-watch/watch.py) under
+  one asserted local identity. Use a trusted machine. Separate calls
+  have no atomic snapshot. Each pass allows `--limit` distinct lines
+  (1–256, default 128) for questions, answers, dependencies and
+  objections, 1,024 returned relations, eight pages of 100 relations
+  per line and 2,000 lines per note. Each call has a ten-second timeout.
+- Nothing is scheduled, commissioned, cancelled, approved or written.
+  A status is a proposal for review and never permission.

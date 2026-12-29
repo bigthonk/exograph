@@ -1,0 +1,396 @@
+"""Recheck the questions that depend on one newly adopted yes/no answer. See README.md."""
+
+import argparse
+from collections import Counter, deque
+from datetime import date
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision-watch"))
+from watch import parse, read_line, readable_vaults, record, ref, relations, require  # noqa: E402
+
+MARKER = "measurable: "
+MAX_ROWS = 1024
+OPPOSITE = {"yes": "no", "no": "yes"}
+INCOMPLETE = dict(coverage="incomplete", adopted=None, questions=None)
+
+
+class Reader:
+    """One-shot tool calls avoid starting an indexer. Never retry as another reader."""
+
+    def __init__(self, args):
+        self.chain = args.parents + [args.actor]
+        self.command = [args.binary, "call", "--root", args.root, "--as", args.actor]
+        for parent in args.parents:
+            self.command.extend(["--for", parent])
+
+    def must(self, tool, **args):
+        require(tool in ("status", "read", "links"))
+        reply = subprocess.run([*self.command, tool, json.dumps(args)], check=True,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        return json.loads(reply.stdout)
+
+
+class Graph:
+    """Questions, their answers and the dependency lines that name them, each read once."""
+
+    def __init__(self, reader, vault, limit):
+        self.reader, self.vault, self.limit = reader, vault, limit
+        self.today = date.today()
+        self.notes = {}
+        self.locations = {}
+        self.lines = {}
+        self.questions = {}
+        self.edges = {}
+        self.rows = 0
+
+    def remember(self, loc):
+        key = record.key_of(loc)
+        require(key[0] == self.vault and self.locations.setdefault(key, loc) == loc)
+        require(len(self.locations) <= self.limit)
+        return key
+
+    def read(self, key):
+        require(key[0] == self.vault)
+        require(key in self.locations or len(self.locations) < self.limit)
+        obs, text = read_line(self.reader, key, self.notes)
+        require(self.remember(obs["loc"]) == key)
+        require(sum(record.key_of(o["loc"]) == key for o in self.notes[key[1]]["lines"]) == 1)
+        return obs, text
+
+    def node(self, key):
+        """One directly stated line with every relation at either end."""
+        if key in self.lines:
+            return self.lines[key]
+        obs, text = self.read(key)
+        require(obs["provenance"] == "stated" and not obs["anchors"] and not obs["sources"])
+        require(not record.EFFECTIVE.match(text))
+        require(date.fromisoformat(obs["valid"]["from"]) <= self.today)
+        outgoing, updates, disputes, mentions = set(), set(), set(), set()
+        for edge in relations(self.reader, key):
+            self.rows += 1
+            require(self.rows <= MAX_ROWS and edge["depth"] == 1 and edge["kind"] == "relation")
+            source, target = edge["from"], edge["to"]
+            require(obs["loc"] in (source, target))
+            if source == obs["loc"]:
+                expected = "supersedes" if obs["category"] == "supersedes" else "mentions"
+                require(edge["name"] == expected)
+                outgoing.add(self.remember(target))
+            elif edge["name"] == "supersedes":
+                updates.add(self.remember(source))
+            elif edge["name"] == "contradicts":
+                dispute = self.remember(source)
+                require(self.read(dispute)[0]["category"] == "contradiction")
+                disputes.add(ref(dispute))
+            elif edge["name"] == "mentions":
+                # Most mentions are no dependency. Only a dependency line takes a place.
+                other = record.key_of(source)
+                require(other[0] == self.vault)
+                seen, _ = read_line(self.reader, other, self.notes)
+                require(seen["loc"] == source)
+                if seen["category"] == "dependency":
+                    mentions.add(self.remember(source))
+
+        # Unresolved pointers disappear from links. Reconcile them by ID, so that
+        # two titles with one line ID still need two targets.
+        pointers = record.POINTER.findall(text)
+        rest = record.POINTER.sub("\0", text)
+        require("[[" not in rest and "]]" not in rest)
+        require(Counter(i for _, i in set(pointers)) == Counter(k[2] for k in outgoing))
+        require(updates == {self.remember(loc) for loc in obs.get("superseded_by", [])})
+        end = obs["valid"].get("to")
+        require(len(updates) <= 1 and bool(updates) == bool(end))
+        if end and date.fromisoformat(end) > self.today:
+            updates.clear()
+        shape = " ".join(record.POINTER.sub("\0", record.body_of(text)).split())
+        self.lines[key] = dict(category=obs["category"], words=record.words_of(text), shape=shape,
+                               pointers=pointers, outgoing=outgoing, updates=updates,
+                               disputes=disputes, mentions=mentions, day=obs["valid"]["from"])
+        return self.lines[key]
+
+    def replacements(self, key, line):
+        """Follow the single chain of lines that replace this one, oldest first."""
+        current, chain = key, []
+        updates = line["updates"]
+        while updates:
+            replacement, = updates
+            require(replacement[0] == key[0] and replacement != key and replacement not in chain)
+            later = self.node(replacement)
+            require(later["category"] == "supersedes" and later["outgoing"] == {current})
+            chain.append(replacement)
+            current, updates = replacement, later["updates"]
+        return chain
+
+    def dependency(self, key):
+        """`[[dependent]] needs yes [[premise]]`, with its objections and any withdrawal."""
+        if ref(key) in self.edges:
+            return self.edges[ref(key)]
+        line = self.node(key)
+        require(line["category"] == "dependency" and len(line["pointers"]) == 2)
+        require(line["shape"] in ("\0 needs yes \0", "\0 needs no \0"))
+        by_id = {target[2]: target for target in line["outgoing"]}
+        require(len(by_id) == len(line["outgoing"]))
+        dependent, premise = (by_id[ident] for _, ident in line["pointers"])
+        chain = self.replacements(key, line)
+        # An objection to a line that was since withdrawn has nothing left to dispute.
+        # One to the withdrawal leaves the dependency in doubt.
+        disputes = set(line["disputes"]) if not chain else set()
+        for replacement in chain:
+            disputes |= self.node(replacement)["disputes"]
+        edge = dict(ref=ref(key), dependent=ref(dependent), premise=ref(premise),
+                    needs=line["shape"].split()[2], contested=sorted(disputes),
+                    retired=ref(chain[-1]) if chain and not disputes else None)
+        self.edges[ref(key)] = edge
+        return edge
+
+    def question(self, key):
+        """A question keeps its identity through a single chain of dated yes/no answers."""
+        if ref(key) in self.questions:
+            return self.questions[ref(key)]
+        line = self.node(key)
+        require(line["category"] == "question" and line["words"] and not line["outgoing"])
+        state, day = "missing", None
+        disputes = set(line["disputes"])
+        history = []
+        for replacement in self.replacements(key, line):
+            answer = self.node(replacement)
+            require(replacement[:2] == key[:2] and answer["words"] in ("yes", "no"))
+            # A dependency names the question. One that names an answer has no place here.
+            require(not answer["mentions"])
+            state, day = answer["words"], answer["day"]
+            disputes |= answer["disputes"]
+            history.append(ref(replacement))
+        found = dict(ref=ref(key), question=line["words"],
+                     measurable=line["words"].startswith(MARKER),
+                     state="disputed" if disputes else state, day=day,
+                     answer=history[-1] if history else None, history=history,
+                     disputes=sorted(disputes))
+        self.questions[ref(key)] = found
+        found["named"] = [self.dependency(edge)["ref"] for edge in sorted(line["mentions"])]
+        return found
+
+    def survey(self, start, asked):
+        """Dependents of the start, nearest first, then every premise they rest on."""
+        order = {ref(start): 0}
+        queue = deque([start])
+        while queue:
+            key = queue.popleft()
+            for name in self.question(key)["named"]:
+                edge = self.edges[name]
+                if edge["premise"] == ref(key) and not edge["retired"] \
+                        and edge["dependent"] not in order:
+                    order[edge["dependent"]] = order[ref(key)] + 1
+                    queue.append(parse(edge["dependent"]))
+        todo = [parse(name) for name in order]
+        while todo:
+            key = todo.pop()
+            for name in self.question(key)["named"]:
+                edge = self.edges[name]
+                if edge["dependent"] == ref(key) and not edge["retired"] \
+                        and edge["premise"] not in self.questions:
+                    todo.append(parse(edge["premise"]))
+        for key in asked:
+            self.question(key)
+        return order
+
+
+def evaluate(questions, edges):
+    """Judge each question from the records alone. Nothing here reads or writes.
+
+    `questions` maps a reference to its state, marker and answer day. `edges` are the
+    dependencies in force. The result maps each reference to a status and its reasons.
+    """
+    above = {name: [] for name in questions}
+    for edge in sorted(edges, key=lambda e: e["ref"]):
+        above[edge["dependent"]].append(edge)
+
+    def recorded(name):
+        return questions[name]["state"] in ("yes", "no")
+
+    def later(edge, name):
+        premise = edge["premise"]
+        return recorded(premise) and (premise in outdated
+                                      or questions[premise]["day"] > questions[name]["day"])
+
+    # A decision made before the current answer to one of its premises is not a
+    # current decision, and neither is one that rests on such a decision.
+    outdated = set()
+    grew = True
+    while grew:
+        grew = False
+        for name in sorted(questions):
+            if name not in outdated and recorded(name) and not questions[name]["measurable"] \
+                    and any(later(edge, name) for edge in above[name]):
+                outdated.add(name)
+                grew = True
+
+    def base(name):
+        return questions[name]["state"] if recorded(name) and name not in outdated else "open"
+
+    # A question is void once an undisputed dependency finds the opposite answer, or a
+    # void premise. Spread by distance, so that each keeps one shortest explanation.
+    cause = {}
+    for name in sorted(questions):
+        for edge in above[name]:
+            if not edge["contested"] and base(edge["premise"]) == OPPOSITE[edge["needs"]]:
+                cause[name] = edge
+                break
+    frontier = set(cause)
+    while frontier:
+        reached = set()
+        for name in sorted(questions):
+            if name in cause:
+                continue
+            for edge in above[name]:
+                if not edge["contested"] and edge["premise"] in frontier:
+                    cause[name] = edge
+                    reached.add(name)
+                    break
+        frontier = reached
+
+    def value(name):
+        return "void" if name in cause else base(name)
+
+    def step(edge, found=None):
+        premise = questions[edge["premise"]]
+        if found is None:
+            found = ("invalidated" if edge["premise"] in cause
+                     else "disputed" if premise["state"] == "disputed"
+                     else "outdated" if edge["premise"] in outdated
+                     else base(edge["premise"]))
+        said = dict(dependency=edge["ref"], premise=edge["premise"], needs=edge["needs"],
+                    found=found)
+        if found in ("yes", "no", "outdated"):
+            said["answer"] = premise["answer"]
+        if found == "disputed":
+            said["disputes"] = premise["disputes"]
+        if edge["contested"]:
+            said["contested"] = edge["contested"]
+        return said
+
+    def chain(name):
+        steps = []
+        while True:
+            edge = cause[name]
+            found = base(edge["premise"])
+            if found == OPPOSITE[edge["needs"]]:
+                return steps + [step(edge, found)]
+            steps.append(step(edge, "invalidated"))
+            name = edge["premise"]
+
+    result = {}
+    for name in questions:
+        unmet = [edge for edge in above[name] if value(edge["premise"]) != edge["needs"]]
+        if name in cause:
+            judged = dict(status="invalidated", reasons=chain(name))
+        elif base(name) != "open":
+            judged = dict(status="answered", reasons=[])
+            if unmet:
+                judged["unmet"] = [step(edge) for edge in unmet]
+        elif unmet:
+            judged = dict(status="awaiting", reasons=[step(edge) for edge in unmet])
+        else:
+            needs = ("dispute review" if questions[name]["state"] == "disputed"
+                     else "measurement" if questions[name]["measurable"] else "decision")
+            judged = dict(status="answerable", needs=needs,
+                          reasons=[step(edge) for edge in above[name]])
+        if name in outdated:
+            judged["outdated_by"] = [edge["ref"] for edge in above[name] if later(edge, name)]
+        result[name] = judged
+    return result
+
+
+def report(questions, edges, start, order, asked):
+    """What holds now, beside what would hold with the adopted question still open."""
+    edges = [edge for edge in edges if not edge["retired"]
+             and edge["dependent"] in questions and edge["premise"] in questions]
+    now = evaluate(questions, edges)
+    unanswered = dict(questions, **{start: dict(questions[start], state="missing", day=None)})
+    before = evaluate(unanswered, edges)
+
+    def entry(name, judged, was):
+        found = questions[name]
+        return dict(ref=name, question=found["question"], measurable=found["measurable"],
+                    state=found["state"], answer=found["answer"], disputes=found["disputes"],
+                    was=was, **judged)
+
+    listed = [entry(name, now[name], before[name]["status"])
+              for name in sorted(order, key=lambda n: (order[n], n))]
+    listed += [entry(name, dict(status="independent", reasons=[]), "independent")
+               for name in sorted(set(asked) - set(order))]
+    return listed
+
+
+def inspect(reader, adopted, asked, limit):
+    require(1 <= limit <= 256 and len(asked) <= 64 and len(set(asked)) == len(asked))
+    given = parse(adopted)
+    vault = given[0]
+    require(vault in readable_vaults(reader))
+    graph = Graph(reader, vault, limit)
+    asked = [parse(name) for name in asked]
+    require(all(key[0] == vault for key in asked))
+
+    # Walk back from the adopted line to its question, then forward to today's answer.
+    start, line = given, graph.node(given)
+    require(line["category"] == "supersedes" and line["words"] in ("yes", "no"))
+    visited = {given}
+    while line["category"] == "supersedes":
+        start, = line["outgoing"]
+        require(start not in visited)
+        visited.add(start)
+        line = graph.node(start)
+    order = graph.survey(start, asked)
+    found = graph.questions[ref(start)]
+    require(adopted in found["history"])
+    state = ("replaced" if found["answer"] != adopted
+             else "disputed" if found["disputes"] else "current")
+    result = dict(
+        coverage="complete",
+        adopted=dict(ref=adopted, question=ref(start), answer=graph.node(given)["words"],
+                     state=state, current=found["answer"], disputes=found["disputes"]),
+        questions=report(graph.questions, graph.edges.values(), ref(start), order,
+                         [ref(key) for key in asked]),
+        retired=sorted((dict(dependency=edge["ref"], by=edge["retired"])
+                        for edge in graph.edges.values() if edge["retired"]),
+                       key=lambda item: item["dependency"]))
+    require(vault in readable_vaults(reader))
+    return result, graph.locations
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--as", dest="actor", required=True)
+    parser.add_argument("--for", dest="parents", action="append", default=[])
+    parser.add_argument("--limit", type=int, default=128)
+    parser.add_argument("--adopted", required=True, metavar="REF",
+                        help="the answer line that was adopted")
+    parser.add_argument("--question", dest="asked", action="append", default=[], metavar="REF",
+                        help="a question to place even if nothing ties it to the answer")
+    args = parser.parse_args()
+    names = [args.adopted, *args.asked]
+    try:
+        require(1 <= args.limit <= 256 and len(args.asked) <= 64)
+        require(len({parse(name)[0] for name in names}) == 1)
+        require(len(set(args.asked)) == len(args.asked))
+    except record.Stop:
+        parser.error("expected a limit from 1 to 256, one adopted answer and at most 64 "
+                     "distinct questions, all as full references in one vault")
+    try:
+        reader = Reader(args)
+        inputs = reader, args.adopted, args.asked, args.limit
+        result = inspect(*inputs)
+        require(inspect(*inputs) == result)
+    except (record.Stop, OSError, subprocess.SubprocessError, ValueError, LookupError,
+            TypeError, AttributeError, RecursionError):
+        print(json.dumps(INCOMPLETE))
+        return 1
+    print(json.dumps(result[0], sort_keys=True, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
