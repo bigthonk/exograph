@@ -139,6 +139,7 @@ def _make_synthetic_bundle(
                         "recorded_at": rev_time,
                         "amendment_count": 0,
                         "verifies_reviewer_id": rev_a,
+                        "verification_active": True,
                     },
                 ],
                 "history_length": 2,
@@ -172,6 +173,7 @@ def _make_synthetic_bundle(
                         "recorded_at": rev_time,
                         "amendment_count": 0,
                         "verifies_reviewer_id": rev_a,
+                        "verification_active": True,
                     },
                 ],
                 "history_length": 2,
@@ -487,10 +489,18 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
         with self.assertRaises(benchmark.LeakageError):
             benchmark.validate_replay_bundle(m_dig, now=TEST_NOW)
 
-        # Round 3 Should-fix 12: CLI enforces live wall-clock expiry (no --now override).
+        # Round 3 Should-fix 12 + Round 4 Nit 1: CLI enforces live wall-clock expiry (no --now override),
+        # constructed relative to current UTC clock so it stays expired on any date.
+        now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+        cli_expired = _make_synthetic_bundle(
+            tag="cli-exp",
+            recorded_at=(now_utc - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            exported_at=(now_utc - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            expires_at=(now_utc - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
         with tempfile.TemporaryDirectory() as tmp:
             expired_path = Path(tmp) / "expired.replay.json"
-            expired_path.write_text(json.dumps(base), encoding="utf-8")
+            expired_path.write_text(json.dumps(cli_expired), encoding="utf-8")
             proc = subprocess.run(
                 [sys.executable, str(HERE / "benchmark.py"), "--input", str(expired_path)],
                 capture_output=True,
@@ -500,6 +510,121 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 1)
             self.assertIn("expired", proc.stderr)
+
+    def test_round4_cross_case_future_correction_bindings_evidence_kind_expiry_and_report_mode(self):
+        # Round 4 Blocker 3: Same-project two-event mutation: commit 9's correction revision
+        # injected into commit 5's unlinked candidate must be rejected by both export and benchmark.
+        b5 = _make_synthetic_bundle(tag="p-ev5", recorded_at="2026-06-04T09:00:00Z", project_hex="1" * 16)
+        b9 = _make_synthetic_bundle(tag="p-ev9", recorded_at="2026-06-05T09:00:00Z", project_hex="1" * 16)
+        b5["cases"][0]["timeline"]["commit_order"] = 5
+        b5["cases"][0]["timeline"]["before_through"] = 4
+        b9["cases"][0]["timeline"]["commit_order"] = 9
+        b9["cases"][0]["timeline"]["before_through"] = 8
+        b9["cases"][0]["scope_id"] = b5["cases"][0]["scope_id"]
+
+        b5_mut = deepcopy(b5)
+        unlinked = next(c for c in b5_mut["cases"][0]["pre_correction"]["candidates"] if not c["paths"])
+        unlinked["node_id"] = b9["cases"][0]["timeline"]["correction_node_id"]
+        unlinked["doc_rev_id"] = b9["cases"][0]["timeline"]["correction_doc_rev_id"]
+        with self.assertRaises(export.ExportProtocolError):
+            export._check_cross_case_future_corrections([b5_mut["cases"][0], b9["cases"][0]])
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.run_benchmark([b5_mut, b9], now=TEST_NOW)
+
+        # Round 4 Should-fix 4: Verified retain pair pointing evidence_id to candidate's line node_id
+        # with evidence_kind='note' conflicts with common node-kind registry -> rejected!
+        m_evkind = deepcopy(b5)
+        cand_line_nid = m_evkind["cases"][0]["pre_correction"]["candidates"][0]["node_id"]
+        ret_out = next(
+            o for o in m_evkind["cases"][0]["outcomes"]["candidates"].values() if o["status"] == "verified_retain"
+        )
+        for v in ret_out["current_verdicts"]:
+            v["evidence_id"] = cand_line_nid
+            v["evidence_kind"] = "note"
+            v["evidence_is_correction"] = False
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(m_evkind, now=TEST_NOW)
+
+        # Round 4 Should-fix 7: Two cases in same namespace binding same node_id to different
+        # doc_id/doc_rev_id -> rejected across cases!
+        b_other = _make_synthetic_bundle(tag="p-ev-other", recorded_at="2026-06-06T09:00:00Z")
+        b_other_conflict = deepcopy(b_other)
+        c_first = next(c for c in b5["cases"][0]["pre_correction"]["candidates"] if not c["paths"])
+        c_second = next(c for c in b_other_conflict["cases"][0]["pre_correction"]["candidates"] if not c["paths"])
+        c_second["node_id"] = c_first["node_id"]
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.run_benchmark([b5, b_other_conflict], now=TEST_NOW)
+
+        # Round 4 Should-fix 8: External scorer mid-run expiry aborts BEFORE sending case 2!
+        b_tr = _make_synthetic_bundle(tag="exp-tr", recorded_at="2026-06-04T09:00:00Z")
+        b_e1 = _make_synthetic_bundle(tag="exp-e1", recorded_at="2026-06-05T09:00:00Z")
+        b_e2 = _make_synthetic_bundle(tag="exp-e2", recorded_at="2026-06-06T09:00:00Z")
+        # Clock starts before expiry (12:00Z < 2026-06-16T00:00:00Z), and advances past expiry
+        # once the first external scorer subprocess has run!
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "calls.log"
+            plugin = Path(tmp) / "tick_scorer.py"
+            plugin.write_text(
+                "import json, sys\n"
+                f"open({str(log_path)!r}, 'a', encoding='utf-8').write('called\\n')\n"
+                "inp = json.load(sys.stdin)\n"
+                "pre = inp['eval_case']['pre_correction']\n"
+                "scores = {c['candidate_id']: float(len(c['paths'])) for c in pre['candidates']}\n"
+                "print(json.dumps({'format': 'exograph-scorer-output-v1', 'version': 1, 'candidates': scores}))\n",
+                encoding="utf-8",
+            )
+
+            def ticking_clock() -> datetime:
+                if log_path.exists() and len(log_path.read_text(encoding="utf-8").splitlines()) >= 1:
+                    return datetime(2026, 6, 17, 0, 0, 0, tzinfo=timezone.utc)
+                return TEST_NOW
+
+            with self.assertRaises(benchmark.LeakageError):
+                benchmark.run_benchmark(
+                    [b_tr, b_e1, b_e2],
+                    explicit_split={
+                        "train": [b_tr["cases"][0]["case_id"]],
+                        "eval": [b_e1["cases"][0]["case_id"], b_e2["cases"][0]["case_id"]],
+                    },
+                    external_scorers={"ticking": f"{sys.executable} {plugin}"},
+                    now_fn=ticking_clock,
+                )
+            # Crucially, eval case 2 was never sent after expiry!
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 1)
+
+        # Round 4 Should-fix 9: benchmark.py --out writes owner-only 0600 report even under umask 022.
+        now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+        b_live = _make_synthetic_bundle(
+            tag="mode-check",
+            recorded_at=(now_utc - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            exported_at=(now_utc - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            expires_at=(now_utc + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            in_path = Path(tmp) / "in.replay.json"
+            out_path = Path(tmp) / "report.json"
+            in_path.write_text(json.dumps(b_live), encoding="utf-8")
+            old_umask = os.umask(0o022)
+            try:
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(HERE / "benchmark.py"),
+                        "--input",
+                        str(in_path),
+                        "--out",
+                        str(out_path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+            finally:
+                os.umask(old_umask)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(out_path.exists())
+            self.assertEqual(stat.S_IMODE(out_path.stat().st_mode), 0o600)
 
     def test_correction_metadata_invariance_validity_bounds_and_chronological_external_scorer(self):
         b_train = _make_synthetic_bundle(tag="inv-train", recorded_at="2026-06-04T09:00:00Z")
@@ -649,6 +774,71 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
             export._sanitize_case(pseudo, "org", meta, bad_date, "complete", [], [])
         self.assertNotIn("The board approved the acquisition", str(ctx2.exception))
 
+        # Round 4 Should-fix 3: Same handle with conflicting line/line_id between candidate and path origin -> rejected!
+        bad_occ = deepcopy(items)
+        bad_from = deepcopy(items[0]["candidate"]["revision"])
+        bad_from["line"] = 7
+        bad_from["line_id"] = "999999999999"
+        bad_occ[0]["paths"] = [[{"from": bad_from, "kind": "src", "to": meta["before"]["prior"]}]]
+        with self.assertRaises(export.ExportProtocolError):
+            export._sanitize_case(pseudo, "org", meta, bad_occ, "complete", [], [])
+
+        # Round 4 Should-fix 5: Verifier must be a person: actor and have a disjoint identity chain!
+        orig_rev = {
+            "id": "1" * 64,
+            "event": meta["case"]["event"],
+            "candidate": cand_h,
+            "verdict": "revise",
+            "evidence": ev_obj,
+            "reviewer": "person:alex",
+            "identity_trust": "credential",
+            "provenance": "human",
+            "recorded_at": "2026-06-04T09:01:00Z",
+        }
+        for bad_verifier in ("agent:bot", "person:alex > agent:helper", "agent:helper > person:alex"):
+            bad_ver_reviews = [
+                orig_rev,
+                {
+                    "id": "2" * 64,
+                    "event": meta["case"]["event"],
+                    "candidate": cand_h,
+                    "verdict": "revise",
+                    "evidence": ev_obj,
+                    "reviewer": bad_verifier,
+                    "identity_trust": "credential",
+                    "provenance": "independently_verified",
+                    "recorded_at": "2026-06-04T09:02:00Z",
+                    "verifies": "1" * 64,
+                },
+            ]
+            with self.assertRaises(export.ExportProtocolError):
+                export._sanitize_case(pseudo, "org", meta, items, "complete", [], bad_ver_reviews)
+
+        # Round 4 Should-fix 6: Later detail page with before.through=True (vs 1) rejected by exact JSON type checks!
+        p1 = {
+            "version": 1,
+            "status": "partial",
+            "case": meta["case"],
+            "before": {**meta["before"], "through": 1},
+            "correction": meta["correction"],
+            "items": items,
+            "more": True,
+            "cursor": "c1",
+        }
+        p2 = {
+            "version": 1,
+            "status": "complete",
+            "case": meta["case"],
+            "before": {**meta["before"], "through": True},
+            "correction": meta["correction"],
+            "items": [],
+            "more": False,
+        }
+        export._validate_detail_page(p1, "fair", "org", "person:bea", meta["case"]["event"], False)
+        with self.assertRaises(export.ExportProtocolError):
+            export._validate_detail_page(p2, "fair", "org", "person:bea", meta["case"]["event"], False)
+        self.assertFalse(export.exact_json_equal({"through": 1}, {"through": True}))
+
 
 class ReplayLiveServiceTest(unittest.TestCase):
     def test_end_to_end_two_client_export_replay_and_external_scorer(self):
@@ -660,7 +850,16 @@ class ReplayLiveServiceTest(unittest.TestCase):
             self.assertTrue(result["deterministic"])
             self.assertTrue(result["rebuilt_after_later_edit"])
             self.assertTrue(result["pre_edit_matches_post_rebuild"])
-            self.assertTrue(all(result["revocation_checks"].values()))
+            self.assertEqual(
+                result["revocation_checks"],
+                {
+                    "unlisted_exporter_denied": True,
+                    "outsider_service_denied": True,
+                    "mid_export_grant_revocation_blocked": True,
+                    "mid_export_reader_revocation_blocked": True,
+                    "revoked_credential_blocked": True,
+                },
+            )
             self.assertEqual(
                 set(result["rejected_mutations"].keys()),
                 {
@@ -793,15 +992,6 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 )
 
             writes_dir = root / "vaults" / vault / ".exograph/writes"
-            (next(writes_dir.glob("*/*.jsonl")).parent / "torn.jsonl").write_bytes(b'{"torn"')
-            with probe.client(binary, root, "alex") as writer:
-                fixture._append_row(
-                    writer,
-                    vault,
-                    {"id": "s3", "note": "source.md", "title": "Source", "category": "supersedes", "replaces": "s2", "text": "Limit is 2.", "date": "2026-06-03"},
-                    revs,
-                )
-
             alex_cred = live_read.issue_credential(binary, root, "person:alex")
             bea_cred = live_read.issue_credential(binary, root, "person:bea")
             tok_file = work / "bea.token"
@@ -813,6 +1003,42 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 scope=vault,
                 exporters=["person:bea"],
             )
+
+            # Round 4 Should-fix 1: Store starts complete; introducing a store gap during write_stage_hook
+            # before os.replace aborts commit so a stale store_complete=true bundle is never written.
+            with live_read.api_server(binary, root) as addr:
+                gap_out = work / "gap-before-commit.replay.json"
+
+                def introduce_store_gap():
+                    (next(writes_dir.glob("*/*.jsonl")).parent / "torn.jsonl").write_bytes(b'{"torn"')
+                    with probe.client(binary, root, "alex") as writer:
+                        fixture._append_row(
+                            writer,
+                            vault,
+                            {
+                                "id": "s3",
+                                "note": "source.md",
+                                "title": "Source",
+                                "category": "supersedes",
+                                "replaces": "s2",
+                                "text": "Limit is 2.",
+                                "date": "2026-06-03",
+                            },
+                            revs,
+                        )
+
+                with self.assertRaises(export.ExportProtocolError) as gap_ctx:
+                    export.export_to_file(
+                        out_path=gap_out,
+                        base_url=f"http://{addr}",
+                        auth_file=auth_file,
+                        token=bea_cred["token"],
+                        salt=TEST_SALT,
+                        write_stage_hook=introduce_store_gap,
+                    )
+                self.assertIn("store completeness changed", str(gap_ctx.exception))
+                self.assertFalse(gap_out.exists())
+                self.assertEqual(list(work.glob(".replay-export-*")), [])
 
             with live_read.api_server(binary, root) as addr:
                 listed = live_read.paginate_list(addr, bea_cred["token"], limit=10)
@@ -874,7 +1100,66 @@ class ReplayLiveServiceTest(unittest.TestCase):
                     )
                 self.assertFalse(amended_out.exists())
 
-                # Now restore a clean current judgment by bea (amending her obsolete verification) so subsequent exports succeed cleanly.
+                # Round 4 Blocker 2: A fresh export AFTER Alex amended R1 to `retain` (and BEFORE Bea amends)
+                # must succeed cleanly, preserving the disagreement as `disputed`, marking Bea's obsolete
+                # verification `verification_active: False`, and excluding the affected case from scoring!
+                post_amend_bundle = export.export_cases(
+                    base_url=f"http://{addr}",
+                    auth_file=auth_file,
+                    token=bea_cred["token"],
+                    salt=TEST_SALT,
+                    synthetic=True,
+                )
+                self.assertEqual(len(post_amend_bundle["cases"]), 2)
+                e1_case = next(
+                    c for c in post_amend_bundle["cases"] if c["outcomes"]["review_count"] == 3
+                )
+                e1_cand_out = next(iter(e1_case["outcomes"]["candidates"].values()))
+                self.assertEqual(e1_cand_out["status"], "disputed")
+                self.assertFalse(e1_cand_out["has_independent_verification"])
+                self.assertIsNone(e1_cand_out["verified_verdict"])
+                bea_entry = next(
+                    e for e in e1_cand_out["current_verdicts"] if e["provenance"] == "independently_verified"
+                )
+                self.assertIs(bea_entry["verification_active"], False)
+                post_amend_report = benchmark.run_benchmark([post_amend_bundle], budget=3)
+                self.assertEqual(post_amend_report["review_coverage"]["disputed"], 1)
+                self.assertIn(
+                    "disputed_reviews",
+                    {r for ex in post_amend_report["exclusions"] for r in ex["reasons"]},
+                )
+
+                # Round 4 Blocker 1: Revoking local export authorization AFTER the final HTTP requests finish
+                # (immediately before deadline check and os.replace) must still abort commit!
+                after_net_out = work / "after-net-revoked.replay.json"
+
+                def revoke_after_network():
+                    fixture._write_auth_file(
+                        auth_file,
+                        project="dock",
+                        scope=vault,
+                        exporters=["person:bea"],
+                        allow_export=False,
+                    )
+
+                try:
+                    with self.assertRaises(export.ExportAuthorizationError):
+                        export.export_to_file(
+                            out_path=after_net_out,
+                            base_url=f"http://{addr}",
+                            auth_file=auth_file,
+                            token=bea_cred["token"],
+                            salt=TEST_SALT,
+                            after_network_recheck_hook=revoke_after_network,
+                        )
+                    self.assertFalse(after_net_out.exists())
+                    self.assertEqual(list(work.glob(".replay-export-*")), [])
+                finally:
+                    fixture._write_auth_file(
+                        auth_file, project="dock", scope=vault, exporters=["person:bea"]
+                    )
+
+                # Now restore a clean current judgment by bea (amending her obsolete verification) so subsequent exports test unverified consensus.
                 e1_hist = live_read.reviews(addr, bea_cred["token"], events[0])
                 bea_prev = [r for r in e1_hist if r["reviewer"] == "person:bea"][-1]
                 live_read.submit(

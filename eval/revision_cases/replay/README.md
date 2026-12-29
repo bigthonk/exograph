@@ -54,8 +54,14 @@ file separately from vault read and case read grants:
   "scope": "org",
   "authorized_exporters": ["person:bea"],
   "retention_seconds": 3600,
-  "expires_at": "2026-12-30T00:00:00Z"
+  "expires_at": "<RFC3339_UTC_FUTURE_EXPIRY>"
 }
+```
+
+Generate a 1-hour future UTC timestamp with Python's standard library:
+
+```sh
+python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))'
 ```
 
 **Trust boundary:** Because this tool makes no production service changes, the
@@ -93,18 +99,30 @@ atomic `os.replace` commitment**:
   categories only and never echo rejected service prose.
 - Review histories (`GET /api/cases/reviews?event=<id>`) validate closed
   schemas, matching `event` IDs, unique review IDs, strict linear per-actor
-  amendment chains, in-scope evidence, and acyclic same-candidate independent
-  verification rooted in an eligible original (`human` or `agent_reported`)
-  judgment across both historical and current records.
+  amendment chains, in-scope evidence bound consistently to complete revision
+  occurrences across graph and evidence, and per-commit historical
+  `independently_verified` proofs (requiring a credentialed `person:` verifier
+  with a caller chain disjoint from the verified reviewer, rooted acyclically
+  in an eligible `human` or `agent_reported` judgment). Organization-config
+  delegation checks (`may_act_for` in `exograph.toml`) remain enforced by the
+  live service (`reviews.rs`). If an original verified reviewer later amends
+  their judgment, the export succeeds cleanly while marking the obsolete
+  verification `verification_active: false` so it never counts as an active
+  verified label.
 - After serializing, writing, flushing, and `fsync`ing the `0600` temporary
-  file—immediately before `os.replace`—the exporter re-reads the authorization
-  file, re-verifies `GET /api/session`, re-lists `GET /api/cases` and re-fetches
-  `GET /api/cases/reviews` for every exported event to confirm no purge,
-  boundary change, expiry shortening, or review amendment occurred, and checks
-  the UTC clock against effective expiry. Any failure removes the temporary
-  file and commits nothing. (A remote server-side revocation occurring *after*
-  the final HTTP response returns and during the microsecond of `os.replace`
-  remains an unavoidable client-side race without server-side atomic export.)
+  file—immediately before `os.replace`—the exporter re-verifies `GET /api/session`,
+  re-lists `GET /api/cases` (aborting if store completeness regresses or a case
+  boundary or expiry changes), re-fetches `GET /api/cases/reviews` sequentially
+  for every exported event to detect amendments, and then **re-reads the local
+  authorization file and checks the UTC clock after all network calls finish**,
+  immediately before `os.replace`. Any failure removes the temporary file and
+  commits nothing. Because `GET /api/cases/reviews` is rechecked sequentially
+  per event without a server-side multi-event snapshot, a review amendment on
+  an earlier event *A* occurring after *A*'s recheck response returns while a
+  later event *B*'s request is still in flight—or a remote server revocation
+  after the final HTTP response—remains a client-side observation window;
+  globally atomic multi-event commitment would require additional service
+  support.
 
 ### 2. Run preview and confirmed export
 
@@ -155,19 +173,25 @@ checksum, handle, event ID, reviewer chain, or token collected from the service.
   `export_start + retention_seconds`, and the earliest `expires_at` of any
   exported case. An export never extends a case's retention lifetime. The
   [benchmark.py](benchmark.py) CLI always enforces `expires_at > now` against
-  the live UTC clock and rejects expired bundles.
-- **Deletion:** Exports are local `0600` files owned by the operator. Delete
-  expired bundles, temporary directories, and any private `--salt-file` when
-  the retention window ends or when underlying notes or cases are purged:
-  `rm -f /path/to/*.replay.json /path/to/study.salt`.
+  the live UTC clock at startup, before every external scorer invocation, and
+  before committing any `--out` report.
+- **Deletion:** Replay bundles and benchmark reports written via
+  `benchmark.py --out` are atomic owner-only (`0600`) files (refusing symlinks).
+  Delete expired bundles, derived benchmark reports, temporary directories, and
+  any private `--salt-file` when the retention window ends or when underlying
+  notes or cases are purged:
+  `rm -f /path/to/*.replay.json /path/to/*report*.json /path/to/study.salt`.
 - **Revoked access:**
-  - Before or during export (including during the write stage before
-    `os.replace`): removing the caller from `authorized_exporters`, setting
-    `allow_export: false`, expiring the authorization file, removing the caller
-    from `revision-cases.json` `readers`, removing the caller's vault
-    membership in `exograph.toml`, purging an exported case, amending an
-    exported review, or revoking the caller's credential causes
-    [export.py](export.py) to abort with a non-zero exit and commit nothing.
+  - Before or during export (including during the write stage and after final
+    network rechecks, right before `os.replace`): removing the caller from
+    `authorized_exporters`, setting `allow_export: false`, expiring the
+    authorization file, removing the caller from `revision-cases.json`
+    `readers`, removing the caller's vault membership in `exograph.toml`,
+    purging an exported case, introducing a store gap, or revoking the caller's
+    credential causes [export.py](export.py) to abort with a non-zero exit and
+    commit nothing. Review amendments observed during the sequential per-event
+    recheck also abort export (subject to the sequential multi-event
+    observation window described above).
   - After export: the server cannot recall a file already written to local
     disk. If a caller's access is revoked or underlying records are deleted,
     the operator holding the local replay bundle must delete that bundle (and

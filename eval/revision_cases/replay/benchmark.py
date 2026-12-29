@@ -34,12 +34,14 @@ from export import (  # noqa: E402
     ALLOWED_TRUST,
     ALLOWED_VERDICTS,
     CHECKSUM_RE,
+    ExportError,
     FORMAT_NAME,
     FORMAT_VERSION,
     PrivacyViolationError,
     parse_json_unique,
     parse_utc,
     verify_export_privacy,
+    write_private_json,
 )
 
 SCORER_INPUT_FORMAT = "exograph-scorer-input-v1"
@@ -280,7 +282,14 @@ def _require_exact_types_and_equal(actual: dict, expected: dict, where: str) -> 
             )
 
 
-def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> dict:
+def validate_replay_bundle(
+    bundle: object,
+    *,
+    now: datetime | None = None,
+    shared_node_bindings: dict[str, tuple[str, str, str, str]] | None = None,
+    shared_drev_bindings: dict[str, tuple[str, str]] | None = None,
+    shared_kind_bindings: dict[str, str] | None = None,
+) -> dict:
     """Strictly validate bundle schema, expiry, privacy invariants, graph integrity, and leakage."""
     eval_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     doc = _require_keys(bundle, BUNDLE_KEYS, "bundle")
@@ -335,6 +344,16 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
         raise LeakageError("cases length does not match export_metadata.case_count")
     declared_projects = set(meta["projects"])
 
+    node_bindings: dict[str, tuple[str, str, str, str]] = (
+        shared_node_bindings if shared_node_bindings is not None else {}
+    )
+    drev_bindings: dict[str, tuple[str, str]] = (
+        shared_drev_bindings if shared_drev_bindings is not None else {}
+    )
+    kind_bindings: dict[str, str] = (
+        shared_kind_bindings if shared_kind_bindings is not None else {}
+    )
+
     seen_case_ids: set[str] = set()
     for idx, raw_case in enumerate(cases):
         prefix = f"cases[{idx}]"
@@ -373,6 +392,10 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
         corr_doc_rev_id = _require_id(
             timeline["correction_doc_rev_id"], "doc_rev_id", f"{prefix}.timeline.correction_doc_rev_id"
         )
+        if corr_node_id in kind_bindings and kind_bindings[corr_node_id] != "line":
+            raise LeakageError(f"{prefix}.timeline.correction_node_id conflicts with non-line node binding")
+        kind_bindings[corr_node_id] = "line"
+
         recorded_day = recorded_dt.date()
         corr_obs = _parse_optional_date(timeline["correction_observed"], f"{prefix}.timeline.correction_observed")
         if corr_obs is not None and corr_obs > recorded_day:
@@ -411,10 +434,6 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
         if prior_node_id == corr_node_id or prior_doc_rev_id == corr_doc_rev_id:
             raise LeakageError(f"{prefix}.prior_node cannot equal correction node or correction note revision")
 
-        # Track consistent mappings across the entire graph of this case (including node kind).
-        node_bindings: dict[str, tuple[str, str, str, str]] = {}
-        drev_bindings: dict[str, tuple[str, str]] = {}
-
         def bind_entity(nid: str, kind: str, did: str, drev: str, crev: str, where: str) -> None:
             if nid == corr_node_id or drev == corr_doc_rev_id:
                 raise LeakageError(
@@ -423,7 +442,10 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
             binding = (kind, did, drev, crev)
             if nid in node_bindings and node_bindings[nid] != binding:
                 raise LeakageError(f"{where} inconsistent node-to-kind/document/revision binding for {nid}")
+            if nid in kind_bindings and kind_bindings[nid] != kind:
+                raise LeakageError(f"{where} inconsistent node kind binding for {nid}")
             node_bindings[nid] = binding
+            kind_bindings[nid] = kind
             if drev in drev_bindings and drev_bindings[drev] != (did, crev):
                 raise LeakageError(f"{where} inconsistent doc_rev_id-to-doc binding for {drev}")
             drev_bindings[drev] = (did, crev)
@@ -590,7 +612,7 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                 vprefix = f"{oprefix}.current_verdicts[{vidx}]"
                 if not isinstance(entry, dict):
                     raise LeakageError(f"{vprefix} must be an object")
-                allowed_vkeys = {
+                req_vkeys = {
                     "reviewer_id",
                     "identity_trust",
                     "provenance",
@@ -600,10 +622,9 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                     "evidence_is_correction",
                     "recorded_at",
                     "amendment_count",
-                    "verifies_reviewer_id",
                 }
-                req_vkeys = allowed_vkeys - {"verifies_reviewer_id"}
-                if not (req_vkeys <= set(entry.keys()) <= allowed_vkeys):
+                opt_vkeys = {"verifies_reviewer_id", "verification_active"}
+                if not (req_vkeys <= set(entry.keys()) <= (req_vkeys | opt_vkeys)):
                     raise LeakageError(f"{vprefix} invalid fields")
                 rev_id = _require_id(entry["reviewer_id"], "reviewer_id", f"{vprefix}.reviewer_id")
                 ev_id = _require_id(entry["evidence_id"], "node_id", f"{vprefix}.evidence_id")
@@ -620,7 +641,12 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                     or entry["amendment_count"] < 0
                 ):
                     raise LeakageError(f"{vprefix} invalid field value")
-                # Reconcile evidence_id, evidence_kind, and evidence_is_correction against timeline.correction_node_id.
+                # Common node-kind registry across graph entities and review evidence.
+                if ev_id in kind_bindings and kind_bindings[ev_id] != entry["evidence_kind"]:
+                    raise LeakageError(
+                        f"{vprefix} evidence_kind {entry['evidence_kind']!r} conflicts with node binding for {ev_id}"
+                    )
+                kind_bindings[ev_id] = entry["evidence_kind"]
                 if entry["evidence_is_correction"] != (ev_id == corr_node_id):
                     raise LeakageError(
                         f"{vprefix} evidence_is_correction disagrees with timeline.correction_node_id"
@@ -648,52 +674,71 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
                     f"{oprefix}.history_length ({cout['history_length']}) != sum(1 + amendment_count) ({accounted_history})"
                 )
 
-            # Validate acyclic same-candidate independent verification rooted in an eligible original judgment.
+            # Validate independent verification links: active verifications must be acyclic and rooted
+            # in an eligible original current judgment; superseded verifications stay inactive.
             for vidx, entry in enumerate(current):
                 vprefix = f"{oprefix}.current_verdicts[{vidx}]"
                 if entry["provenance"] == "independently_verified":
-                    if "verifies_reviewer_id" not in entry or entry["identity_trust"] != "credential":
+                    if (
+                        "verifies_reviewer_id" not in entry
+                        or "verification_active" not in entry
+                        or type(entry["verification_active"]) is not bool
+                        or entry["identity_trust"] != "credential"
+                    ):
                         raise LeakageError(
-                            f"{vprefix} independently_verified requires credential trust and verifies_reviewer_id"
+                            f"{vprefix} independently_verified requires credential trust, verifies_reviewer_id, and verification_active"
                         )
-                    visited: set[str] = set()
-                    cur_entry = entry
-                    while True:
-                        cur_rev = cur_entry["reviewer_id"]
-                        if cur_rev in visited:
-                            raise LeakageError(f"{vprefix} circular independent verification cycle detected")
-                        visited.add(cur_rev)
-                        if cur_entry["provenance"] in ALLOWED_ORIGINAL_PROVENANCE:
-                            break
-                        vrev = _require_id(
-                            cur_entry.get("verifies_reviewer_id"),
-                            "reviewer_id",
-                            f"{vprefix}.verifies_reviewer_id",
-                        )
-                        if vrev == cur_rev:
-                            raise LeakageError(f"{vprefix} reviewer cannot independently verify themselves")
-                        orig = by_reviewer.get(vrev)
-                        if orig is None:
-                            raise LeakageError(
-                                f"{vprefix} verifies_reviewer_id {vrev} has no current judgment on this candidate"
+                    vrev_first = _require_id(
+                        entry["verifies_reviewer_id"], "reviewer_id", f"{vprefix}.verifies_reviewer_id"
+                    )
+                    if vrev_first == entry["reviewer_id"]:
+                        raise LeakageError(f"{vprefix} reviewer cannot independently verify themselves")
+                    if entry["verification_active"]:
+                        visited: set[str] = set()
+                        cur_entry = entry
+                        while True:
+                            cur_rev = cur_entry["reviewer_id"]
+                            if cur_rev in visited:
+                                raise LeakageError(f"{vprefix} circular independent verification cycle detected")
+                            visited.add(cur_rev)
+                            if cur_entry["provenance"] in ALLOWED_ORIGINAL_PROVENANCE:
+                                break
+                            if cur_entry.get("verification_active") is not True:
+                                raise LeakageError(f"{vprefix} active verification chain depends on inactive verifier")
+                            vrev = _require_id(
+                                cur_entry.get("verifies_reviewer_id"),
+                                "reviewer_id",
+                                f"{vprefix}.verifies_reviewer_id",
                             )
-                        if (
-                            orig["identity_trust"] != "credential"
-                            or orig["verdict"] != cur_entry["verdict"]
-                            or orig["evidence_id"] != cur_entry["evidence_id"]
-                            or orig["evidence_kind"] != cur_entry["evidence_kind"]
-                            or orig["evidence_is_correction"] != cur_entry["evidence_is_correction"]
-                            or parse_utc(orig["recorded_at"]) > parse_utc(cur_entry["recorded_at"])
-                        ):
-                            raise LeakageError(
-                                f"{vprefix} independent verification does not match referenced same-candidate judgment"
-                            )
-                        cur_entry = orig
-                elif "verifies_reviewer_id" in entry:
-                    raise LeakageError(f"{vprefix} verifies_reviewer_id only allowed on independently_verified")
+                            if vrev == cur_rev:
+                                raise LeakageError(f"{vprefix} reviewer cannot independently verify themselves")
+                            orig = by_reviewer.get(vrev)
+                            if orig is None:
+                                raise LeakageError(
+                                    f"{vprefix} verifies_reviewer_id {vrev} has no current judgment on this candidate"
+                                )
+                            if (
+                                orig["identity_trust"] != "credential"
+                                or orig["verdict"] != cur_entry["verdict"]
+                                or orig["evidence_id"] != cur_entry["evidence_id"]
+                                or orig["evidence_kind"] != cur_entry["evidence_kind"]
+                                or orig["evidence_is_correction"] != cur_entry["evidence_is_correction"]
+                                or parse_utc(orig["recorded_at"]) > parse_utc(cur_entry["recorded_at"])
+                            ):
+                                raise LeakageError(
+                                    f"{vprefix} independent verification does not match referenced same-candidate judgment"
+                                )
+                            cur_entry = orig
+                elif "verifies_reviewer_id" in entry or "verification_active" in entry:
+                    raise LeakageError(
+                        f"{vprefix} verifies_reviewer_id/verification_active only allowed on independently_verified"
+                    )
 
             distinct_verdicts = {e["verdict"] for e in current}
-            has_verified = any(e["provenance"] == "independently_verified" for e in current)
+            has_verified = any(
+                e["provenance"] == "independently_verified" and e.get("verification_active") is True
+                for e in current
+            )
             has_dispute = len(distinct_verdicts) > 1
             if (
                 type(cout["has_dispute"]) is not bool
@@ -748,6 +793,49 @@ def validate_replay_bundle(bundle: object, *, now: datetime | None = None) -> di
         _require_exact_types_and_equal(cov, recomputed, f"{prefix}.outcomes.coverage")
 
     return doc
+
+
+def _validate_cross_case_future_corrections(all_cases: list[dict]) -> None:
+    """Reject any earlier pre_correction graph referencing a known later correction in the same scope."""
+    for idx_a, case_a in enumerate(all_cases):
+        key_a = (case_a["project_id"], case_a["scope_id"])
+        before_a = case_a["timeline"]["before_through"]
+        future_nodes: set[str] = set()
+        future_drevs: set[str] = set()
+        for idx_b, case_b in enumerate(all_cases):
+            if idx_a == idx_b:
+                continue
+            if (case_b["project_id"], case_b["scope_id"]) != key_a:
+                continue
+            if case_b["timeline"]["commit_order"] > before_a:
+                future_nodes.add(case_b["timeline"]["correction_node_id"])
+                future_drevs.add(case_b["timeline"]["correction_doc_rev_id"])
+        if not future_nodes:
+            continue
+        pre = case_a["pre_correction"]
+        if (
+            pre["prior_node"]["node_id"] in future_nodes
+            or pre["prior_node"]["doc_rev_id"] in future_drevs
+        ):
+            raise LeakageError(
+                f"case {case_a['case_id']} prior_node exposes a known future correction revision"
+            )
+        for cand in pre["candidates"]:
+            if cand["node_id"] in future_nodes or cand["doc_rev_id"] in future_drevs:
+                raise LeakageError(
+                    f"case {case_a['case_id']} candidate exposes a known future correction revision"
+                )
+            for path in cand["paths"]:
+                for hop in path:
+                    if (
+                        hop["from_id"] in future_nodes
+                        or hop["to_id"] in future_nodes
+                        or hop["from_doc_rev_id"] in future_drevs
+                        or hop["to_doc_rev_id"] in future_drevs
+                    ):
+                        raise LeakageError(
+                            f"case {case_a['case_id']} path hop exposes a known future correction revision"
+                        )
 
 
 def case_exclusion_reasons(case: dict) -> list[str]:
@@ -922,7 +1010,6 @@ def split_forward_disjoint(scorable_cases: list[dict]) -> tuple[list[dict], list
     if len(distinct_projects) < 2:
         return [], list(scorable_cases), None, "single_project"
 
-    # Union-find groups cases sharing project, lineage, candidate_id, or any graph revision identity.
     parent = list(range(len(scorable_cases)))
 
     def find(i: int) -> int:
@@ -1228,15 +1315,15 @@ class NonNeuralRanker:
 
 
 def run_external_scorer(
-    command: str, train_cases: list[dict], eval_cases: list[dict], timeout: float = 60.0
+    command: str,
+    train_cases: list[dict],
+    eval_cases: list[dict],
+    *,
+    timeout: float = 60.0,
+    expires_at: datetime | None = None,
+    now_fn=None,
 ) -> list[dict[str, float]]:
-    """Invoke a trusted external scorer in chronological eval order with per-case payload separation.
-
-    Each invocation receives ONLY `train` (pre_correction + verified labels) and
-    ONE `eval_case` (`pre_correction`). Note that this provides payload
-    separation rather than OS sandboxing; see README.md for running untrusted
-    scorers in an external sandbox.
-    """
+    """Invoke a trusted external scorer in chronological eval order, rechecking expiry before each call."""
     argv = shlex.split(command)
     if not argv:
         raise ExternalScorerError("empty external scorer command")
@@ -1253,7 +1340,6 @@ def run_external_scorer(
         for idx, case in enumerate(train_cases)
     ]
 
-    # Always score eval cases in chronological order so stateful scorers never see later cases first.
     order = sorted(
         range(len(eval_cases)),
         key=lambda i: (
@@ -1265,6 +1351,10 @@ def run_external_scorer(
 
     scores_by_pos: dict[int, dict[str, float]] = {}
     for eval_pos in order:
+        if expires_at is not None:
+            cur_dt = (now_fn() if now_fn is not None else datetime.now(timezone.utc)).astimezone(timezone.utc)
+            if expires_at <= cur_dt:
+                raise LeakageError("replay bundle expired before external scorer invocation; aborting")
         eval_case = eval_cases[eval_pos]
         payload = {
             "format": SCORER_INPUT_FORMAT,
@@ -1457,24 +1547,46 @@ def run_benchmark(
     external_scorers: dict[str, str] | None = None,
     synthetic_fixture: bool = False,
     now: datetime | None = None,
+    now_fn=None,
 ) -> dict:
-    """Validate bundles, enforce shared namespace and expiry, split without leakage, and score."""
+    """Validate bundles, enforce shared namespace, expiry, cross-case graph integrity, and score."""
     if not bundles:
         raise BenchmarkError("at least one replay bundle is required")
-    eval_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+
+    def current_utc() -> datetime:
+        if now_fn is not None:
+            return now_fn().astimezone(timezone.utc)
+        if now is not None:
+            return now.astimezone(timezone.utc)
+        return datetime.now(timezone.utc)
+
+    eval_now = current_utc()
 
     all_cases: list[dict] = []
     seen_case_ids: set[str] = set()
     cand_to_node: dict[str, str] = {}
+    shared_node_bindings: dict[str, tuple[str, str, str, str]] = {}
+    shared_drev_bindings: dict[str, tuple[str, str]] = {}
+    shared_kind_bindings: dict[str, str] = {}
     namespaces: set[str] = set()
     store_complete = True
     store_reasons: set[str] = set()
     any_synthetic = bool(synthetic_fixture)
+    earliest_expiry: datetime | None = None
 
     for bundle in bundles:
-        validated = validate_replay_bundle(bundle, now=eval_now)
+        validated = validate_replay_bundle(
+            bundle,
+            now=eval_now,
+            shared_node_bindings=shared_node_bindings,
+            shared_drev_bindings=shared_drev_bindings,
+            shared_kind_bindings=shared_kind_bindings,
+        )
         meta = validated["export_metadata"]
         namespaces.add(meta["identity_namespace"])
+        b_exp = parse_utc(meta["expires_at"])
+        if earliest_expiry is None or b_exp < earliest_expiry:
+            earliest_expiry = b_exp
         if not meta["store_complete"]:
             store_complete = False
         store_reasons.update(meta["store_incomplete_reasons"])
@@ -1496,6 +1608,8 @@ def run_benchmark(
             "input bundles have different identity_namespace values; export all bundles in a study "
             "with a shared --salt-file so project, lineage, and graph disjointness can be verified"
         )
+
+    _validate_cross_case_future_corrections(all_cases)
 
     all_cases.sort(
         key=lambda c: (c["timeline"]["recorded_at"], c["timeline"]["commit_order"], c["case_id"])
@@ -1589,8 +1703,17 @@ def run_benchmark(
                 "budget": budget,
             }
             continue
-        ext_scores = run_external_scorer(cmd, train_cases, eval_cases)
+        ext_scores = run_external_scorer(
+            cmd,
+            train_cases,
+            eval_cases,
+            expires_at=earliest_expiry,
+            now_fn=current_utc,
+        )
         strategies[name] = evaluate_strategy(eval_cases, ext_scores, budget)
+
+    if earliest_expiry is not None and earliest_expiry <= current_utc():
+        raise LeakageError("replay bundle expired before benchmark completion; aborting")
 
     sufficiency = assess_sufficiency(
         all_cases,
@@ -1606,6 +1729,7 @@ def run_benchmark(
         "budget": budget,
         "dataset": {
             "identity_namespace": next(iter(namespaces)),
+            "earliest_expires_at": earliest_expiry.strftime("%Y-%m-%dT%H:%M:%SZ") if earliest_expiry else None,
             "synthetic": any_synthetic,
             "store_complete": store_complete,
             "store_incomplete_reasons": sorted(store_reasons),
@@ -1673,7 +1797,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Mark input as constructed synthetic fixture data in sufficiency reporting",
     )
-    parser.add_argument("--out", type=Path, help="Optional path to write canonical JSON report")
+    parser.add_argument("--out", type=Path, help="Optional path to write private 0600 JSON report")
     args = parser.parse_args(argv)
 
     try:
@@ -1685,7 +1809,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.split_file is not None:
             explicit_split = parse_json_unique(args.split_file.read_text(encoding="utf-8"))
         external = dict(_parse_external_arg(spec) for spec in args.external_scorer)
-        # CLI always enforces the live wall-clock expiry (no backdating flag on CLI).
         report = run_benchmark(
             bundles,
             budget=args.budget,
@@ -1693,14 +1816,14 @@ def main(argv: list[str] | None = None) -> int:
             external_scorers=external,
             synthetic_fixture=args.synthetic,
         )
-        rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
         if args.out is not None:
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            args.out.write_text(rendered, encoding="utf-8")
+            exp_raw = report["dataset"].get("earliest_expires_at")
+            deadline = parse_utc(exp_raw) if exp_raw else None
+            write_private_json(args.out, report, commit_deadline=deadline)
         else:
-            sys.stdout.write(rendered)
+            sys.stdout.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
         return 0
-    except (OSError, ValueError, BenchmarkError) as exc:
+    except (OSError, ValueError, BenchmarkError, ExportError) as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1
 

@@ -135,6 +135,21 @@ class PrivacyViolationError(ExportError):
     """Raised when exported output fails strict privacy verification."""
 
 
+def exact_json_equal(a: object, b: object) -> bool:
+    """Recursive JSON equality distinguishing bool from int (True != 1, False != 0)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return False
+        return all(exact_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return False
+        return all(exact_json_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def parse_json_unique(raw: bytes | str) -> object:
     """Parse JSON while rejecting duplicate object keys (without echoing values)."""
 
@@ -441,10 +456,29 @@ def _check_status_or_raise(status: int, body: object, context: str) -> dict:
     return body
 
 
+def _revision_tuple(rev: dict) -> tuple:
+    if rev["kind"] == "line":
+        return (
+            "line",
+            rev["handle"],
+            rev["vault"],
+            rev["note"],
+            rev["checksum"],
+            rev["line"],
+            rev["line_id"],
+        )
+    return ("note", rev["handle"], rev["vault"], rev["note"], rev["checksum"])
+
+
 def _validate_in_scope_revision(
-    rev: object, scope: str, label: str, *, require_kind: str | None = None
+    rev: object,
+    scope: str,
+    label: str,
+    *,
+    require_kind: str | None = None,
+    handle_bindings: dict[str, tuple] | None = None,
 ) -> dict:
-    """Validate closed cases-v1 Revision schema and exact vault scope before pseudonymization."""
+    """Validate closed cases-v1 Revision schema, exact vault scope, and complete handle binding."""
     if not isinstance(rev, dict):
         raise ExportProtocolError(f"{label}: expected revision object")
     kind = rev.get("kind")
@@ -471,7 +505,19 @@ def _validate_in_scope_revision(
         line_id = rev["line_id"]
         if type(line_no) is not int or line_no < 1 or (line_id is not None and not isinstance(line_id, str)):
             raise ExportProtocolError(f"{label}: malformed line revision metadata")
+    if handle_bindings is not None:
+        occ = _revision_tuple(rev)
+        if handle in handle_bindings and handle_bindings[handle] != occ:
+            raise ExportProtocolError(f"{label}: handle bound to conflicting revision occurrence")
+        handle_bindings[handle] = occ
     return rev
+
+
+def _chain_identities(chain: str) -> list[str]:
+    parts = [p.strip() for p in chain.split(" > ")]
+    if not parts or any(not p or ":" not in p for p in parts):
+        raise ExportProtocolError("malformed reviewer identity chain")
+    return parts
 
 
 def verify_live_session(
@@ -630,7 +676,7 @@ def _fetch_all_case_list(
 def _validate_detail_page(
     page: dict, project: str, scope: str, caller_chain: str, event_id: str, saw_incomplete: bool
 ) -> tuple[dict, list[dict], list[str], str]:
-    """Validate one CaseDetailPage against closed cases-v1.json invariants."""
+    """Validate one CaseDetailPage (including nested boundary exact types) against cases-v1.json."""
     _require_closed_object(page, DETAIL_PAGE_REQ_KEYS, "detail_page", optional=DETAIL_PAGE_OPT_KEYS)
     if type(page["version"]) is not int or page["version"] != 1:
         raise ExportProtocolError("unsupported case detail version")
@@ -644,8 +690,25 @@ def _validate_detail_page(
         or case_meta["reader"] != caller_chain
     ):
         raise ExportAuthorizationError("case detail scope, event, or reader mismatch")
-    if type(before["complete"]) is not bool or type(page["more"]) is not bool:
-        raise ExportProtocolError("malformed before.complete or more flag in case detail")
+    if (
+        type(before["complete"]) is not bool
+        or type(before["through"]) is not int
+        or before["through"] < 0
+        or type(correction["commit"]) is not int
+        or correction["commit"] < 1
+        or before["through"] >= correction["commit"]
+        or type(page["more"]) is not bool
+    ):
+        raise ExportProtocolError("malformed boundary integer/bool types in case detail")
+    _parse_service_utc(case_meta["expires_at"], "detail_page.case.expires_at")
+    _parse_service_utc(correction["recorded_at"], "detail_page.correction.recorded_at")
+    _validate_in_scope_revision(before["prior"], scope, "detail_page.before.prior", require_kind="line")
+    _validate_in_scope_revision(
+        correction["revision"], scope, "detail_page.correction.revision", require_kind="line"
+    )
+    parse_optional_iso_date(correction["observed"], "detail_page.correction.observed")
+    validate_valid_interval(correction["valid"], "detail_page.correction.valid")
+
     status = page["status"]
     if status not in ("partial", "complete", "incomplete"):
         raise ExportProtocolError("invalid detail page status")
@@ -726,7 +789,7 @@ def _fetch_case_detail(
         reasons.update(page_reasons)
         if first_meta is None:
             first_meta = page_meta
-        elif page_meta != first_meta:
+        elif not exact_json_equal(page_meta, first_meta):
             raise ExportProtocolError("inconsistent case boundary metadata across pages")
         items.extend(page_items)
         if not page["more"]:
@@ -740,20 +803,20 @@ def _fetch_case_detail(
 
 
 def _reconcile_list_and_detail(summary: dict, meta: dict) -> datetime:
-    """Verify exact agreement of shared immutable fields between list summary and detail."""
+    """Verify exact type-sensitive agreement of shared immutable fields between list and detail."""
     before = meta["before"]
     corr = meta["correction"]
     case_meta = meta["case"]
     if (
-        summary["event"] != case_meta["event"]
-        or summary["commit"] != corr["commit"]
-        or summary["through"] != before["through"]
-        or summary["recorded_at"] != corr["recorded_at"]
-        or summary["complete"] != before["complete"]
-        or summary["prior"] != before["prior"]
-        or summary["correction"]["revision"] != corr["revision"]
-        or summary["correction"]["observed"] != corr["observed"]
-        or summary["correction"]["valid"] != corr["valid"]
+        not exact_json_equal(summary["event"], case_meta["event"])
+        or not exact_json_equal(summary["commit"], corr["commit"])
+        or not exact_json_equal(summary["through"], before["through"])
+        or not exact_json_equal(summary["recorded_at"], corr["recorded_at"])
+        or not exact_json_equal(summary["complete"], before["complete"])
+        or not exact_json_equal(summary["prior"], before["prior"])
+        or not exact_json_equal(summary["correction"]["revision"], corr["revision"])
+        or not exact_json_equal(summary["correction"]["observed"], corr["observed"])
+        or not exact_json_equal(summary["correction"]["valid"], corr["valid"])
     ):
         raise ExportProtocolError("case list summary disagreed with case detail boundary")
     return min(
@@ -781,13 +844,16 @@ def _sanitize_outcomes(
     correction_handle: str,
     case_complete: bool,
     page_status: str,
+    handle_bindings: dict[str, tuple],
 ) -> dict:
     """Summarize review history into privacy-scoped per-candidate outcomes and coverage.
 
-    Validates every review record (including superseded historical records) for
-    closed cases-v1 schema, exact scope, unique review IDs, strict linear
-    per-actor amendment chains, and acyclic same-candidate independent
-    verification rooted in an eligible original judgment.
+    Matches Rust service (`reviews.rs`) amendment and verification semantics:
+    - Validates every historical record at its commit position (including person
+      actor requirement and identity-chain disjointness on `independently_verified`).
+    - When an originally verified judgment is later amended by its author, the
+      history remains valid to export; the verifier's stale verification is marked
+      `verification_active: false` and does NOT count as active verification.
     """
     handle_to_cand = {
         item["candidate"]["revision"]["handle"]: pseudo.candidate_id(item["candidate"]["revision"]["handle"])
@@ -810,7 +876,9 @@ def _sanitize_outcomes(
         trust = rec["identity_trust"]
         reviewer = rec["reviewer"]
         rec_id = rec["id"]
-        _validate_in_scope_revision(rec["evidence"], scope, "review.evidence")
+        _validate_in_scope_revision(
+            rec["evidence"], scope, "review.evidence", handle_bindings=handle_bindings
+        )
         if (
             verdict not in ALLOWED_VERDICTS
             or prov not in ALLOWED_PROVENANCE
@@ -821,6 +889,7 @@ def _sanitize_outcomes(
             or not HEX64.fullmatch(rec_id)
         ):
             raise ExportProtocolError("malformed review record fields")
+        _chain_identities(reviewer)
         if "amends" in rec and (not isinstance(rec["amends"], str) or not HEX64.fullmatch(rec["amends"])):
             raise ExportProtocolError("review.amends must be a 64-hex review ID when present")
         if "verifies" in rec and (not isinstance(rec["verifies"], str) or not HEX64.fullmatch(rec["verifies"])):
@@ -852,9 +921,10 @@ def _sanitize_outcomes(
         recs = by_cand_all[cid]
         latest_by_actor: dict[tuple[str, str], list[dict]] = {}
         active_by_id: dict[str, dict] = {}
+        all_by_id: dict[str, dict] = {}
         index_by_id: dict[str, int] = {}
 
-        # Validate every historical record in commit order (including superseded records).
+        # Validate every historical record in commit order (matching reviews.rs check_proof).
         for pos, rec in enumerate(recs):
             actor_key = (rec["reviewer"], rec["identity_trust"])
             chain_recs = latest_by_actor.setdefault(actor_key, [])
@@ -869,30 +939,33 @@ def _sanitize_outcomes(
                     prev["recorded_at"], "review.recorded_at"
                 ):
                     raise ExportProtocolError("amendment timestamp precedes prior review timestamp")
-                # Supersede prior active record of this actor before validating this record's `verifies`.
                 active_by_id.pop(prev["id"], None)
 
             if rec["provenance"] == "independently_verified":
                 verifies_id = rec.get("verifies")
+                verifier_chain = _chain_identities(rec["reviewer"])
+                # Rust reviews.rs requires credential trust, person actor, and disjoint identity chains.
                 if (
                     rec["identity_trust"] != "credential"
+                    or not verifier_chain[-1].startswith("person:")
                     or not isinstance(verifies_id, str)
                     or verifies_id not in active_by_id
                 ):
                     raise ExportProtocolError(
-                        "independently_verified review must reference an earlier active same-candidate review"
+                        "independently_verified review must be a credentialed person referencing an active review"
                     )
                 target = active_by_id[verifies_id]
+                target_chain = _chain_identities(target["reviewer"])
                 if (
                     target["identity_trust"] != "credential"
-                    or target["reviewer"] == rec["reviewer"]
+                    or bool(set(verifier_chain) & set(target_chain))
                     or target["verdict"] != rec["verdict"]
-                    or target["evidence"] != rec["evidence"]
+                    or not exact_json_equal(target["evidence"], rec["evidence"])
                     or _parse_service_utc(target["recorded_at"], "review.recorded_at")
                     > _parse_service_utc(rec["recorded_at"], "review.recorded_at")
                 ):
                     raise ExportProtocolError("invalid historical independent verification proof")
-                # Walk active_by_id strictly backward to confirm acyclic root in original provenance.
+                # Walk strictly backward in history to confirm acyclic root in original provenance.
                 visited: set[str] = {rec["id"]}
                 cur = target
                 while True:
@@ -902,19 +975,34 @@ def _sanitize_outcomes(
                     if cur["provenance"] in ALLOWED_ORIGINAL_PROVENANCE:
                         break
                     nxt_id = cur.get("verifies")
-                    if not isinstance(nxt_id, str) or nxt_id not in active_by_id:
-                        raise ExportProtocolError("verification chain does not terminate at an active original judgment")
+                    if not isinstance(nxt_id, str) or nxt_id not in all_by_id:
+                        raise ExportProtocolError("verification chain does not terminate at an original judgment")
                     if index_by_id[nxt_id] >= index_by_id[cur["id"]]:
                         raise ExportProtocolError("verification must reference an earlier commit-order judgment")
-                    cur = active_by_id[nxt_id]
+                    cur = all_by_id[nxt_id]
             elif "verifies" in rec:
                 raise ExportProtocolError("non-verified review unexpectedly included 'verifies'")
 
             chain_recs.append(rec)
             active_by_id[rec["id"]] = rec
+            all_by_id[rec["id"]] = rec
             index_by_id[rec["id"]] = pos
 
-        # Check final current judgments: a current verifier's target must STILL be active (unamended).
+        def has_active_original_root(start_id: str) -> bool:
+            visited: set[str] = set()
+            cur_id = start_id
+            while True:
+                if cur_id in visited or cur_id not in active_by_id:
+                    return False
+                visited.add(cur_id)
+                cur = active_by_id[cur_id]
+                if cur["provenance"] in ALLOWED_ORIGINAL_PROVENANCE:
+                    return True
+                nxt = cur.get("verifies")
+                if not isinstance(nxt, str) or nxt not in active_by_id:
+                    return False
+                cur_id = nxt
+
         current_entries = []
         for actor_key in sorted(latest_by_actor):
             chain_recs = latest_by_actor[actor_key]
@@ -934,21 +1022,19 @@ def _sanitize_outcomes(
             }
             if latest["provenance"] == "independently_verified":
                 verifies_id = latest["verifies"]
-                if verifies_id not in active_by_id:
-                    # The verified original review was subsequently amended; downgrade current verification
-                    # check by rejecting uncorroborated current verification state.
-                    raise ExportProtocolError(
-                        "current independently_verified review references a superseded judgment"
-                    )
-                target = active_by_id[verifies_id]
+                target = all_by_id[verifies_id]
                 entry["verifies_reviewer_id"] = pseudo.reviewer_id(
                     target["reviewer"], target["identity_trust"]
                 )
+                entry["verification_active"] = has_active_original_root(latest["id"])
             current_entries.append(entry)
         current_entries.sort(key=lambda e: (e["recorded_at"], e["reviewer_id"]))
 
         distinct_verdicts = {e["verdict"] for e in current_entries}
-        has_verified = any(e["provenance"] == "independently_verified" for e in current_entries)
+        has_verified = any(
+            e["provenance"] == "independently_verified" and e.get("verification_active") is True
+            for e in current_entries
+        )
         has_dispute = len(distinct_verdicts) > 1
         verified_verdict: str | None = None
 
@@ -1010,6 +1096,8 @@ def _sanitize_case(
     page_status: str,
     incomplete_reasons: list[str],
     raw_reviews: list[dict],
+    *,
+    handle_bindings: dict[str, tuple] | None = None,
 ) -> tuple[dict, datetime, set[str]]:
     case_meta = _require_closed_object(meta.get("case"), DETAIL_CASE_KEYS, "meta.case")
     before = _require_closed_object(meta.get("before"), DETAIL_BEFORE_KEYS, "meta.before")
@@ -1017,9 +1105,19 @@ def _sanitize_case(
     event_id = case_meta["event"]
     if not isinstance(event_id, str) or not HEX64.fullmatch(event_id):
         raise ExportProtocolError("invalid event ID")
-    prior = _validate_in_scope_revision(before["prior"], scope, "before.prior", require_kind="line")
+
+    # Bind every revision handle to its complete validated occurrence across graph and evidence.
+    if handle_bindings is None:
+        handle_bindings = {}
+    prior = _validate_in_scope_revision(
+        before["prior"], scope, "before.prior", require_kind="line", handle_bindings=handle_bindings
+    )
     corr_rev = _validate_in_scope_revision(
-        correction["revision"], scope, "correction.revision", require_kind="line"
+        correction["revision"],
+        scope,
+        "correction.revision",
+        require_kind="line",
+        handle_bindings=handle_bindings,
     )
     if corr_rev["handle"] == prior["handle"]:
         raise ExportProtocolError("correction revision handle cannot equal prior revision handle")
@@ -1076,7 +1174,13 @@ def _sanitize_case(
         cand = _require_closed_object(item["candidate"], CAND_OBJ_KEYS, "candidate_item.candidate")
         if cand["reason"] != "decision":
             raise ExportProtocolError("candidate.reason: unsupported value")
-        rev = _validate_in_scope_revision(cand["revision"], scope, "candidate.revision", require_kind="line")
+        rev = _validate_in_scope_revision(
+            cand["revision"],
+            scope,
+            "candidate.revision",
+            require_kind="line",
+            handle_bindings=handle_bindings,
+        )
         handle = rev["handle"]
         if handle == prior["handle"] or handle == corr_handle or (rev["note"], rev["checksum"]) == corr_note_rev:
             raise ExportProtocolError(
@@ -1109,8 +1213,12 @@ def _sanitize_case(
                 edge_kind = hop["kind"]
                 if edge_kind not in ALLOWED_EDGE_KINDS:
                     raise ExportProtocolError("unsupported pre-correction edge kind")
-                src_rev = _validate_in_scope_revision(hop["from"], scope, "hop.from", require_kind="line")
-                dst_rev = _validate_in_scope_revision(hop["to"], scope, "hop.to")
+                src_rev = _validate_in_scope_revision(
+                    hop["from"], scope, "hop.from", require_kind="line", handle_bindings=handle_bindings
+                )
+                dst_rev = _validate_in_scope_revision(
+                    hop["to"], scope, "hop.to", handle_bindings=handle_bindings
+                )
                 if (
                     src_rev["handle"] == corr_handle
                     or dst_rev["handle"] == corr_handle
@@ -1119,19 +1227,12 @@ def _sanitize_case(
                 ):
                     raise ExportProtocolError("correction or sibling write revision leaked into pre-correction path")
 
-                # Enforce exact path origin, adjacent-hop continuity, and revision binding during export.
                 if prev_dst is None:
-                    if (
-                        src_rev["handle"] != handle
-                        or (src_rev["note"], src_rev["checksum"]) != (rev["note"], rev["checksum"])
-                    ):
+                    if _revision_tuple(src_rev) != _revision_tuple(rev):
                         raise ExportProtocolError("path must originate at exact candidate revision")
                 else:
                     if prev_dst["kind"] == "line":
-                        if (
-                            src_rev["handle"] != prev_dst["handle"]
-                            or (src_rev["note"], src_rev["checksum"]) != (prev_dst["note"], prev_dst["checksum"])
-                        ):
+                        if _revision_tuple(src_rev) != _revision_tuple(prev_dst):
                             raise ExportProtocolError("disconnected line-to-line path hop")
                     else:
                         if (src_rev["note"], src_rev["checksum"]) != (prev_dst["note"], prev_dst["checksum"]):
@@ -1163,10 +1264,9 @@ def _sanitize_case(
                         "to_kind": dst_rev["kind"],
                     }
                 )
-            # Final hop must terminate at exact prior line or exact prior note revision.
             assert prev_dst is not None
             if prev_dst["kind"] == "line":
-                if prev_dst["handle"] != prior["handle"] or (prev_dst["note"], prev_dst["checksum"]) != prior_note_rev:
+                if _revision_tuple(prev_dst) != _revision_tuple(prior):
                     raise ExportProtocolError("final line hop must target exact prior revision")
             elif (prev_dst["note"], prev_dst["checksum"]) != prior_note_rev:
                 raise ExportProtocolError("final note hop must target exact prior note revision")
@@ -1211,6 +1311,7 @@ def _sanitize_case(
         corr_handle,
         before["complete"],
         page_status,
+        handle_bindings,
     )
 
     exported_case = {
@@ -1247,6 +1348,43 @@ def _sanitize_case(
         "outcomes": outcomes,
     }
     return exported_case, expires_dt, raw_secrets
+
+
+def _check_cross_case_future_corrections(exported_cases: list[dict]) -> None:
+    """Reject any earlier pre_correction graph referencing a later case's correction revision."""
+    for idx_a, case_a in enumerate(exported_cases):
+        key_a = (case_a["project_id"], case_a["scope_id"])
+        before_a = case_a["timeline"]["before_through"]
+        future_nodes: set[str] = set()
+        future_drevs: set[str] = set()
+        for idx_b, case_b in enumerate(exported_cases):
+            if idx_a == idx_b:
+                continue
+            if (case_b["project_id"], case_b["scope_id"]) != key_a:
+                continue
+            if case_b["timeline"]["commit_order"] > before_a:
+                future_nodes.add(case_b["timeline"]["correction_node_id"])
+                future_drevs.add(case_b["timeline"]["correction_doc_rev_id"])
+        if not future_nodes:
+            continue
+        pre = case_a["pre_correction"]
+        if (
+            pre["prior_node"]["node_id"] in future_nodes
+            or pre["prior_node"]["doc_rev_id"] in future_drevs
+        ):
+            raise ExportProtocolError("earlier case prior_node references a future correction revision")
+        for cand in pre["candidates"]:
+            if cand["node_id"] in future_nodes or cand["doc_rev_id"] in future_drevs:
+                raise ExportProtocolError("earlier case candidate references a future correction revision")
+            for path in cand["paths"]:
+                for hop in path:
+                    if (
+                        hop["from_id"] in future_nodes
+                        or hop["to_id"] in future_nodes
+                        or hop["from_doc_rev_id"] in future_drevs
+                        or hop["to_doc_rev_id"] in future_drevs
+                    ):
+                        raise ExportProtocolError("earlier case hop references a future correction revision")
 
 
 def verify_export_privacy(bundle: dict, forbidden_substrings: tuple[str, ...] = ()) -> None:
@@ -1288,8 +1426,9 @@ def _perform_recheck(
     fetched_reviews: dict[str, list[dict]],
     expiry_candidates: list[datetime],
     current_utc,
+    after_network_hook=None,
 ) -> tuple[bool, list[str], datetime]:
-    """Recheck local export auth, live session, case availability, and review stability."""
+    """Recheck local auth, live session, case availability, reviews, and re-verify local auth after HTTP."""
     recheck_now = current_utc()
     rechecked_doc, rechecked_digest = load_export_authorization(auth_file, recheck_now)
     if (
@@ -1314,16 +1453,29 @@ def _perform_recheck(
             )
         cur_summary = rechecked_by_event[event_id]
         for field in ("commit", "through", "recorded_at", "complete", "prior", "correction"):
-            if cur_summary[field] != orig_summary[field]:
+            if not exact_json_equal(cur_summary[field], orig_summary[field]):
                 raise ExportProtocolError("exported case boundary changed during export; aborting")
         updated_expiries.append(_parse_service_utc(cur_summary["expires_at"], "recheck.expires_at"))
         cur_reviews = _fetch_reviews(client, event_id)
-        if cur_reviews != fetched_reviews[event_id]:
+        if not exact_json_equal(cur_reviews, fetched_reviews[event_id]):
             raise ExportProtocolError("review history changed during export; retry export")
 
-    effective_expiry = min(updated_expiries)
+    if after_network_hook is not None:
+        after_network_hook()
+
+    # Revalidate the local authorization file AFTER all network requests complete,
+    # immediately before deadline check and atomic file commitment.
     now_after = current_utc()
-    if effective_expiry <= now_after or parse_utc(rechecked_doc["expires_at"]) <= now_after:
+    final_doc, final_digest = load_export_authorization(auth_file, now_after)
+    if (
+        final_doc["project"] != project
+        or final_doc["scope"] != scope
+        or final_digest != auth_digest
+    ):
+        raise ExportAuthorizationError("local export authorization revoked or changed during recheck; aborting")
+
+    effective_expiry = min(updated_expiries)
+    if effective_expiry <= now_after or parse_utc(final_doc["expires_at"]) <= now_after:
         raise ExportProtocolError("effective export expiry elapsed before commit")
     return recheck_store_complete, recheck_store_reasons, effective_expiry
 
@@ -1339,6 +1491,7 @@ def _prepare_export(
     synthetic: bool = False,
     now_fn=None,
     recheck_hook=None,
+    after_network_recheck_hook=None,
 ) -> tuple[dict, object]:
     """Fetch, validate, recheck, and return (bundle, final_commit_recheck_fn)."""
     if not (1 <= page_limit <= MAX_PAGE_LIMIT):
@@ -1364,6 +1517,7 @@ def _prepare_export(
     exported_cases = []
     fetched_summaries: dict[str, dict] = {}
     fetched_reviews: dict[str, list[dict]] = {}
+    shared_handle_bindings: dict[str, tuple] = {}
     raw_secrets: set[str] = {token, caller_chain}
     expiry_candidates = [
         parse_utc(auth_doc["expires_at"]),
@@ -1378,13 +1532,22 @@ def _prepare_export(
         reconciled_exp = _reconcile_list_and_detail(summary, meta)
         raw_reviews = _fetch_reviews(client, event_id)
         exported_case, case_exp, case_secrets = _sanitize_case(
-            pseudo, scope, meta, items, page_status, detail_reasons, raw_reviews
+            pseudo,
+            scope,
+            meta,
+            items,
+            page_status,
+            detail_reasons,
+            raw_reviews,
+            handle_bindings=shared_handle_bindings,
         )
         exported_cases.append(exported_case)
         fetched_summaries[event_id] = summary
         fetched_reviews[event_id] = raw_reviews
         raw_secrets.update(case_secrets)
         expiry_candidates.append(min(reconciled_exp, case_exp))
+
+    _check_cross_case_future_corrections(exported_cases)
 
     if recheck_hook is not None:
         recheck_hook()
@@ -1402,6 +1565,7 @@ def _prepare_export(
         fetched_reviews=fetched_reviews,
         expiry_candidates=expiry_candidates,
         current_utc=current_utc,
+        after_network_hook=after_network_recheck_hook,
     )
     if not rc_complete:
         store_complete = False
@@ -1447,8 +1611,11 @@ def _prepare_export(
         forbidden_substrings=tuple(sorted(raw_secrets)),
     )
 
+    serialized_store_complete = store_complete
+    serialized_store_reasons = set(store_reasons)
+
     def commit_recheck() -> None:
-        _, _, latest_exp = _perform_recheck(
+        final_complete, final_reasons, latest_exp = _perform_recheck(
             client=client,
             auth_file=auth_file,
             auth_digest=auth_digest,
@@ -1461,7 +1628,12 @@ def _prepare_export(
             fetched_reviews=fetched_reviews,
             expiry_candidates=[effective_expiry],
             current_utc=current_utc,
+            after_network_hook=after_network_recheck_hook,
         )
+        if (not final_complete and serialized_store_complete) or (
+            set(final_reasons) - serialized_store_reasons
+        ):
+            raise ExportProtocolError("store completeness changed before atomic commit; retry export")
         if latest_exp < effective_expiry:
             raise ExportProtocolError("case expiry shortened before atomic commit; retry export")
 
@@ -1479,6 +1651,7 @@ def export_cases(
     synthetic: bool = False,
     now_fn=None,
     recheck_hook=None,
+    after_network_recheck_hook=None,
 ) -> dict:
     """Export privacy-scoped replay cases from one authorized Exograph service."""
     bundle, _ = _prepare_export(
@@ -1491,6 +1664,7 @@ def export_cases(
         synthetic=synthetic,
         now_fn=now_fn,
         recheck_hook=recheck_hook,
+        after_network_recheck_hook=after_network_recheck_hook,
     )
     return bundle
 
@@ -1545,6 +1719,7 @@ def export_to_file(
     now_fn=None,
     recheck_hook=None,
     write_stage_hook=None,
+    after_network_recheck_hook=None,
 ) -> dict:
     """Export cases and commit atomically only after a final pre-replace auth/scope/review/expiry check."""
     bundle, commit_recheck = _prepare_export(
@@ -1557,6 +1732,7 @@ def export_to_file(
         synthetic=synthetic,
         now_fn=now_fn,
         recheck_hook=recheck_hook,
+        after_network_recheck_hook=after_network_recheck_hook,
     )
     deadline = parse_utc(bundle["export_metadata"]["expires_at"])
 

@@ -585,19 +585,30 @@ def _run_project_service(
             except export.ExportAuthorizationError:
                 revocation_checks["unlisted_exporter_denied"] = True
 
-            # 2. Denied outsider (cora has hidden vault only).
+            # 2. Denied outsider (cora has hidden vault only): give cora a separate local
+            # export-auth file so rejection isolates the live service's vault/scope boundary.
+            cora_auth_file = _write_auth_file(
+                work / f"export-auth-{project}-cora.json",
+                project=project,
+                scope=scope,
+                exporters=["person:cora"],
+            )
             try:
                 export.export_cases(
                     base_url=base_url,
-                    auth_file=auth_file,
+                    auth_file=cora_auth_file,
                     token=cora_cred["token"],
                     salt=FIXED_SALT,
                     synthetic=True,
                     now_fn=lambda: export_now,
                 )
-                raise RuntimeError("expected cora to be denied")
-            except export.ExportAuthorizationError:
-                revocation_checks["outsider_denied"] = True
+                raise RuntimeError("expected cora to be denied by service scope enforcement")
+            except export.ExportAuthorizationError as exc:
+                if "authorized_exporters" in str(exc):
+                    raise RuntimeError(
+                        f"expected service scope denial for cora, got local auth denial: {exc}"
+                    ) from None
+                revocation_checks["outsider_service_denied"] = True
 
             # 3. Mid-export export-grant revocation (caught by final recheck).
             def revoke_export_grant():
