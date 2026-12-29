@@ -45,18 +45,22 @@ has ended.
 | Requests it may make | `briefing`, `dispatch`, `report` | the same |
 | Answer to `briefing` | `{"briefing": null}` | the verified notes, a proof and the evidence version |
 
-Neither process is given a credential, an address or a note path. It talks to
-the observer only, over its standard input and output. If a home cannot be
-removed, the pair stops there as `incomplete` with `home_not_removed`.
+Neither process is given a credential or an address. The first line each is
+sent holds the task and a trial, and no note path. Only a briefing names the
+notes it holds. A process talks to the observer only, over its standard input
+and output. If a home cannot be removed, the pair stops there as `incomplete`
+with `home_not_removed`.
 
 Before a process starts, the observer searches and reads through **that
 process's own session**. It ties the result to Ada's writes with the checks of
 `hosted_decision/run.py`: complete search, text, line hash, author, write and
 replacement links. That gives the version of the evidence the session can
 reach. The control's session must reach the same version as the briefed one.
-The control is simply not given it. A briefing is built only from what the
-reader's own credential returns. It never comes from Ada's session or from the
-private vault.
+The control is simply not given it. A briefing exists only for evidence that
+the reader's own session returned and that passed these checks. Its notes are
+then rebuilt from Ada's write receipts, which the checks have shown to equal
+the reader's answers, so that no unchecked part of an answer is passed on.
+Nothing in it comes from the private vault.
 
 The task is `score.TASK` of the hosted decision trials. It holds no pool name,
 note path, line ID, seed or measurement. The oracle is the synthetic cost
@@ -149,10 +153,15 @@ do, and `permission_mismatch` does once `status` has described both sessions.
 The pair is then `rejected` with these `rejections`, and `reason` says where
 it stopped.
 
-The observer judges what an answer discloses as it arrives, before what that
-answer or a later one leaves out. A short search that shows a restricted
-reader a team line is a failed check and no missing data. So is a private
-marker in the first note when the read of the second never answers.
+The observer judges an answer as it arrives, before what that answer or a
+later one leaves out. A short search that shows a restricted reader a team
+line is a failed check and no missing data. So is a private marker in the
+first note when the read of the second never answers. A complete search or
+note that differs from Ada's receipts is refused at once, before the next
+read. An answer that says it is short is checked for a disclosure only.
+
+What stopped a pair first is its `reason`. A failed check stands whatever
+else went wrong before or after it, a cleanup that fails included.
 
 `briefing` is `delivered` only if the write of the packet to the process
 succeeded. A failed write gives `undelivered`, no evidence version and an

@@ -669,6 +669,29 @@ class Live(unittest.TestCase):
                           ["control", "evidence_version", "pair", "reason", "rejections", "required", "transition"]))
         self.assertEqual(unequal["control"]["first_action"], "abstain")
 
+        # The same, with the second reader lost one call earlier: right after `status` described it.
+        probes = []
+
+        def reset(client, name, args):
+            if client.label == "R" and name == "read" and args["vault"] == run.PRIVATE:
+                probes.append(client.session)
+                if len(probes) == 2:
+                    raise ConnectionResetError
+            return tool(client, name, args)
+
+        for case in ("corrected", "restricted"):
+            probes.clear()
+            with self.subTest(case=case), patch.object(run.Client, "tool", reset):
+                unequal = compare(case, contaminate="permissions")
+                self.assertEqual((unequal["pair"], unequal["rejections"], unequal["reason"]),
+                                 ("rejected", ["permission_mismatch"], "ConnectionResetError"))
+                self.assertNotIn("briefed", unequal)
+        probes.clear()
+        with patch.object(run.Client, "tool", reset):
+            equal = compare("corrected")
+        self.assertEqual((equal["pair"], equal["reason"], rules.verdict(equal)),
+                         ("incomplete", "ConnectionResetError", "incomplete"))
+
         # Both processes ended and were judged, and then the server did not stop cleanly.
         expected = dict(task=["task_mismatch"], permissions=["permission_mismatch", "evidence_mismatch"],
                         leak=["answer_leakage"], inherited=["inherited_state"])
@@ -686,6 +709,87 @@ class Live(unittest.TestCase):
         self.assertNotIn("transition", clean)
         self.assertNotIn("rejections", clean)
         self.assertEqual(rules.verdict(clean), "incomplete")
+
+    def test_a_failed_check_stands_when_the_cleanup_after_it_fails_too(self):
+        tool, remove, close, rmtree = run.Client.tool, run.LocalRoot.remove, run.Client.close, pair.shutil.rmtree
+        statuses = []
+
+        def disclose(client, name, args):
+            result = tool(client, name, args)
+            if client.label == "R" and name == "status":
+                statuses.append(client.session)
+                if len(statuses) == turn:
+                    result["server"]["harness"] = run.CANARY
+            if client.label == "R" and name == "search" and fault == "cut":
+                raise run.Failure("transport", "stream_cut", "no response")
+            return result
+
+        def unclean(host):
+            remove(host)
+            raise run.Failure("unavailable", "server_did_not_stop", "the local server did not stop with status 0")
+
+        def unclosed(client):
+            close(client)
+            if client.label == "R" and len(statuses) >= turn:
+                raise run.Failure("transport", "session_not_ended", "the session did not end")
+
+        def stuck(path, **options):
+            if "exograph-paired-" not in str(path) or len(statuses) < turn:
+                return rmtree(path, **options)
+            stuck.kept.append(path)
+
+        def refused(client):
+            close(client)
+            if client.label == "R":
+                raise run.Failure("wrong_answer", "session_answer", "the session ended with a wrong answer")
+
+        stuck.kept = []
+        cleanups = dict(server=(run.LocalRoot, "remove", unclean), session=(run.Client, "close", unclosed),
+                        home=(pair.shutil, "rmtree", stuck))
+        # The other way round: missing data first, and then a check that fails while the session is closed.
+        # Of two failed checks the first is the reason.
+        for fault, turn, reason in (("cut", 0, "session_answer"), ("none", 0, "session_answer"),
+                                    ("disclosure", 1, "private disclosure")):
+            with self.subTest(fault=fault, cleanup="refused"), patch.object(run.Client, "tool", disclose), \
+                    patch.object(run.Client, "close", refused):
+                statuses.clear()
+                later = compare("corrected")
+                self.assertEqual((later["pair"], later["rejections"], later["reason"]),
+                                 ("rejected", ["verification_failed"], reason))
+        # A check that fails before any reader exists, and then a server that does not stop.
+        with patch.object(pair, "evidence", side_effect=run.Mismatch("write")), \
+                patch.object(run.LocalRoot, "remove", unclean):
+            self.assertEqual(compare("corrected"), dict(pair="rejected", rejections=["verification_failed"],
+                                                        reason="write", transition=None))
+        for fault, stops in (("disclosure", ("rejected", "private disclosure")), ("cut", ("incomplete", "stream_cut"))):
+            for turn in ((1, 2) if fault == "disclosure" else (0,)):
+                for name, (owner, attribute, broken) in cleanups.items():
+                    with self.subTest(fault=fault, turn=turn, cleanup=name), ExitStack() as stack:
+                        statuses.clear()
+                        stack.enter_context(patch.object(run.Client, "tool", disclose))
+                        stack.enter_context(patch.object(owner, attribute, broken))
+                        result = compare("corrected")
+                        # What stopped the pair first is what it says, whatever the cleanup raised afterwards.
+                        self.assertEqual((result["pair"], result["reason"]), stops)
+                        self.assertEqual(result.get("rejections"), ["verification_failed"] if turn else None)
+                        self.assertEqual("control" in result, turn == 2)
+                        self.assertEqual(rules.verdict(result), "fail" if turn else "incomplete")
+        for left in stuck.kept:
+            pair.discard(left)
+        self.assertGreaterEqual(len(stuck.kept), 3)
+        # A check that fails in the cleanup's own turn is kept as well: the first stop was only missing data.
+        self.assertEqual(pair.classify(run.Mismatch("private disclosure")), (True, "private disclosure"))
+        self.assertEqual(pair.classify(run.Failure("transport", "stream_cut", "")), (False, "stream_cut"))
+        self.assertEqual(pair.classify(run.Failure("permission", "tool_refused", "")), (True, "tool_refused"))
+        self.assertEqual(pair.classify(KeyError("hits")), (True, "malformed_response"))
+        self.assertEqual(pair.classify(BrokenPipeError()), (False, "BrokenPipeError"))
+        seen = {}
+        for error in (run.Failure("transport", "stream_cut", ""), run.Mismatch("search"), run.Mismatch("later")):
+            for _ in range(2):      # the same error seen at two levels is one stop
+                with self.assertRaises(type(error)), pair.noting(seen):
+                    raise error
+        self.assertEqual([stop for _, stop in seen["stops"]],
+                         [(False, "stream_cut"), (True, "search"), (True, "later")])
 
     def test_each_process_has_a_home_and_environment_of_its_own(self):
         body = """
@@ -954,7 +1058,22 @@ class Live(unittest.TestCase):
                     result["partial"] = True
                 if "more" in mode:
                     result["more"] = True
+                if "hit text" in mode:
+                    result["hits"][-1]["text"] = [result["hits"][-1]["text"][0].replace("amber", "umber")]
+                if "hit author" in mode:
+                    result["hits"][0]["line"]["author"] = dict(result["hits"][0]["line"]["author"], id="00000000")
+                if "hit link" in mode:
+                    for hit in result["hits"]:
+                        hit["line"].pop("superseded_by", None)
             if name == "read" and args["vault"] == run.VAULT:
+                reads.append(args["note"])
+                if "none read" in mode:
+                    raise run.Failure("transport", "stream_cut", "no response")
+                if "wrong" in mode and args["note"] == run.PATH:
+                    result["text"] = result["text"].replace("amber", "umber")
+                if "relinked" in mode and args["note"] == run.PATH:
+                    for line in result["lines"]:
+                        line["superseded_by"] = []
                 if "lost" in mode and args["note"] == pair.midtask.UPDATE:
                     raise run.Failure("transport", "stream_cut", "no response")
                 if "reset" in mode and args["note"] == pair.midtask.UPDATE:
@@ -965,6 +1084,7 @@ class Live(unittest.TestCase):
                     result["truncated"] = True
             return result
 
+        reads = []
         rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
         for mode, outcome in [("elsewhere partial", dict(rejected, reason="line location")),
                               ("other note more", dict(rejected, reason="line location")),
@@ -973,13 +1093,31 @@ class Live(unittest.TestCase):
                               # The first note discloses, and the read of the second never answers.
                               ("private lost", dict(rejected, reason="private disclosure")),
                               ("private reset", dict(rejected, reason="private disclosure")),
+                              # The first note is complete and differs from its receipt. The second is lost.
+                              ("wrong lost", dict(rejected, reason="line hash")),
+                              ("wrong reset", dict(rejected, reason="line hash")),
+                              ("relinked lost", dict(rejected, reason="read provenance")),
+                              ("wrong", dict(rejected, reason="line hash")),
+                              # The search is complete and differs from the receipts. No read answers.
+                              ("hit text none read", dict(rejected, reason="read provenance")),
+                              ("hit author none read", dict(rejected, reason="read provenance")),
+                              ("hit link none read", dict(rejected, reason="replacement")),
+                              ("none read", dict(pair="incomplete", reason="stream_cut")),
                               ("lost", dict(pair="incomplete", reason="stream_cut")),
                               ("reset", dict(pair="incomplete", reason="ConnectionResetError")),
                               ("partial", dict(pair="incomplete", reason="incomplete_search")),
+                              # An answer that says it is short is not held to the receipts.
+                              ("hit text partial", dict(pair="incomplete", reason="incomplete_search")),
+                              ("wrong cut", dict(pair="incomplete", reason="incomplete_read")),
                               ("cut", dict(pair="incomplete", reason="incomplete_read"))]:
             with self.subTest(mode=mode), patch.object(run.Client, "tool", alter), \
                     patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
+                reads.clear()
                 self.assertEqual(compare("corrected"), outcome)
+                if "hit" in mode:
+                    self.assertEqual(reads, [], "a search that differs is refused before any note is read")
+                if mode in ("wrong lost", "wrong reset", "relinked lost", "wrong"):
+                    self.assertEqual(reads, [run.PATH], "the first note is refused before the second is read")
 
     def test_a_failed_check_and_a_failed_host_are_told_apart(self):
         tool = run.Client.tool

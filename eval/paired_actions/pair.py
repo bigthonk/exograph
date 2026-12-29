@@ -1,7 +1,7 @@
 """Compare one client's first action with and without the same verified briefing."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -28,6 +28,8 @@ CASES = ("unchanged", "corrected", "withdrawn", "missing")
 CONTAMINATIONS = ("task", "permissions", "leak", "inherited")
 CLIENT = [sys.executable, "-I", str(HERE / "client.py")]
 BUDGET = 120        # seconds for one process, as in execute.launch
+MALFORMED = (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError)
+STOPS = (Mismatch, Failure, *MALFORMED, OSError, subprocess.SubprocessError)
 
 
 class Counted(execute.Pool):
@@ -137,15 +139,20 @@ def verified(reader, writes, member):
         raise Failure("stale_index", "incomplete_search", "cannot check all of the evidence")
     if not member:
         return None, []
-    run.check_search(search, writes, paths)
-    notes = {}
+    # A complete answer is held to the receipts when it arrives, so that a later one that fails cannot
+    # hide what it showed. Until a note is read, the receipts and the search's own lines stand in for it.
+    wanted = {note["loc"]["note"]: note for note in permitted(writes)}
+    notes = {path: dict(wanted[path], truncated=False,
+                        lines=[hit["line"] for hit in search["hits"] if hit["loc"]["note"] == path])
+             for path in paths}
+    _, rows = run.checked_sources(search, notes, writes)
     for path in paths:
         notes[path] = reader.tool("read", dict(vault=run.VAULT, note=path, verbosity="detailed"))
         run.shared(notes[path])
-    if any(note["truncated"] for note in notes.values()):
-        raise Failure("stale_index", "incomplete_read", "cannot check a truncated note")
+        if notes[path]["truncated"]:
+            raise Failure("stale_index", "incomplete_read", "cannot check a truncated note")
+        _, rows = run.checked_sources(search, notes, writes)
     # The reader's answers are equal to the receipts from here on, so the receipts are what is passed on.
-    _, rows = run.checked_sources(search, notes, writes)
     return permitted(writes), rows
 
 
@@ -168,8 +175,8 @@ class Arm(execute.Observer):
         require(server["identity_trust"] == "credential" and server["chain"] == chain.split(" > "), "identity")
         # Membership is what the root's configuration says, not what the server reports.
         require((run.VAULT in server["vaults"]) == member, "vault access")
+        self.permissions = server       # known from here on, whatever fails later
         replacement.hidden(self.reader, run.PRIVATE, run.PATH)
-        self.permissions = server
         self.notes, self.rows = verified(self.reader, self.writes, member)
         if self.notes is not None:
             # Kept apart from the notes themselves, for the judge to hold the channel against.
@@ -271,6 +278,29 @@ def observe(command, arm, home):
     return incomplete, discrepancy
 
 
+def classify(error):
+    """Whether a check failed, and its reason. Anything else that stops a pair is missing data."""
+    if isinstance(error, Mismatch):
+        return True, str(error)
+    if isinstance(error, Failure):
+        return error.kind in ("wrong_answer", "permission"), error.reason
+    if isinstance(error, MALFORMED):
+        return True, "malformed_response"
+    return False, type(error).__name__
+
+
+@contextmanager
+def noting(seen):
+    """Record why the work inside stopped, before the cleanup around it can raise something else."""
+    try:
+        yield
+    except STOPS as error:
+        stops = seen.setdefault("stops", [])
+        if not any(known is error for known, _ in stops):
+            stops.append((error, classify(error)))
+        raise
+
+
 def discard(home):
     """Remove one process's home before anything else runs, or stop the pair."""
     shutil.rmtree(home, ignore_errors=True)
@@ -305,7 +335,7 @@ def pair(host, stack, seed, case, command, contaminate, seen):
     facts, homes, sessions = {}, [], []
     reader = home = None
     for arm_name in ARMS:
-        with ExitStack() as own:
+        with ExitStack() as own, noting(seen):
             if not (contaminate == "inherited" and reader):
                 # A credential, session and home of its own, all gone before the next process.
                 reader = run.Client("R", endpoint, host.issue(chains[arm_name]), 40)
@@ -337,18 +367,16 @@ def compare(binary, seed, case, command, contaminate=None):
     """One pair in one disposable root. The harness's own failed check rejects the pair."""
     seen = {}
     try:
-        with ExitStack() as stack:
+        # The inner note is taken before the root is removed, the outer one if that removal fails.
+        with noting(seen), ExitStack() as stack, noting(seen):
             host = run.LocalRoot(str(binary))
             stack.callback(host.remove)
             return pair(host, stack, seed, case, command, contaminate, seen)
-    except Mismatch as error:
-        failed, reason = True, str(error)
-    except Failure as error:
-        failed, reason = error.kind in ("wrong_answer", "permission"), error.reason
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError):
-        failed, reason = True, "malformed_response"
-    except (OSError, subprocess.SubprocessError) as error:
-        failed, reason = False, type(error).__name__
+    except STOPS:
+        pass
+    stops = [stop for _, stop in seen.pop("stops")]
+    # A failed check stands whatever else went wrong before or after it. Else the first stop is the reason.
+    failed, reason = next((stop for stop in stops if stop[0]), stops[0])
     return rules.unfinished(failed, reason, **seen)
 
 
