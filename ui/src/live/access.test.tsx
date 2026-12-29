@@ -22,7 +22,13 @@ import {
 } from '../atlas/liveOverlay/testing';
 import type { Scene } from '../atlas/model';
 import { Mount } from '../atlas/onboarding/example/Mount';
-import { LocalMemory, NOTE, SESSION as NEW_MEMORY, WRITTEN } from '../atlas/onboarding/testing';
+import {
+  EMPTY,
+  LocalMemory,
+  NOTE,
+  SESSION as NEW_MEMORY,
+  WRITTEN,
+} from '../atlas/onboarding/testing';
 import { subscribeActivity } from '../atlas/presentation/stream';
 import { quietCanvas, recordingContext, withPath2D } from '../atlas/test-helpers';
 import { KeyboardContext } from '../keyboard/context';
@@ -487,6 +493,130 @@ describe('the trace access boundary', () => {
       expect(screen.getByRole('heading', empty)).toBeVisible();
     },
   );
+
+  it.each([null, 'a narrower answer', 'a refusal'])(
+    'in the smaller host, after %s, the first note is pointed out only as a call still names it',
+    async (reason) => {
+      quietCanvas();
+      const memory = new LocalMemory();
+      const answers = memory.graph;
+      let list = () => {};
+      const listed = new Promise<void>((resolve) => {
+        list = resolve;
+      });
+      let asked = false;
+      // The listing that has the note is still on its way when access is withdrawn.
+      vi.spyOn(memory, 'graph').mockImplementation(async (query, ...rest) => {
+        const answer = await answers(query, ...rest);
+        if (query.vault === undefined || answer === EMPTY) return answer;
+        asked = true;
+        await listed;
+        return answer;
+      });
+      const streams: StreamHandlers[] = [];
+      const { session } = host(
+        {
+          start(handlers) {
+            streams.push(handlers);
+            handlers.onOpen();
+          },
+        },
+        <Mount source={memory} session={NEW_MEMORY} />,
+        fakeClient({}, NEW_MEMORY),
+        NEW_MEMORY,
+      );
+      const stream = streams[0];
+      if (!stream) throw new Error('No live stream');
+      await screen.findByRole('heading', { name: 'No notes on the map yet' });
+      memory.indexed = Date.now();
+      act(() => stream.onEvent({ ...WRITTEN, t: new Date().toISOString() }));
+      const named = `The first note is on the map: ${NOTE}, in person/alice.`;
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(named), {
+        timeout: 5000,
+      });
+      await waitFor(() => expect(asked).toBe(true));
+      if (reason !== null) {
+        const pending = deferred<Session>();
+        session.mockReturnValueOnce(pending.promise);
+        await act(async () => {
+          if (reason === 'a refusal') stream.onLost('Access refused', true);
+          else fireEvent(window, new Event('focus'));
+          await Promise.resolve();
+        });
+        expect(screen.getByRole('status')).not.toHaveTextContent(NOTE);
+        if (reason === 'a narrower answer') {
+          await pending.settle({ ...NEW_MEMORY, vaults: { read: ['org'], write: [] } });
+        }
+      }
+      await act(async () => {
+        list();
+        await listed;
+      });
+      // The map lists the note as its own answer has it, whoever may read the trace.
+      const note = await screen.findByText('Fernhill picnic, in person/alice');
+      await act(() => new Promise((done) => setTimeout(done, 60)));
+      if (reason === null) {
+        expect(note).toHaveAttribute('aria-current', 'true');
+        expect(screen.getByRole('status')).toHaveTextContent(named);
+        return;
+      }
+      expect(note).not.toHaveAttribute('aria-current');
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'The first note is on the map, in person/alice.',
+      );
+    },
+  );
+
+  it('hands on no name of a first write when the trace is refused between a render and its effects', async () => {
+    quietCanvas();
+    const memory = new LocalMemory();
+    const streams: StreamHandlers[] = [];
+    const onFirstMemory = vi.fn();
+    host(
+      {
+        start(handlers) {
+          streams.push(handlers);
+          handlers.onOpen();
+        },
+      },
+      <Mount source={memory} session={NEW_MEMORY} onFirstMemory={onFirstMemory} />,
+      fakeClient({}, NEW_MEMORY),
+      NEW_MEMORY,
+    );
+    const stream = streams[0];
+    if (!stream) throw new Error('No live stream');
+    await screen.findByRole('heading', { name: 'No notes on the map yet' });
+    // The map has the note before its call comes: only the vault is told.
+    memory.indexed = 0;
+    click('Check again');
+    await screen.findByText('Fernhill picnic, in person/alice');
+    await waitFor(() => expect(onFirstMemory.mock.calls).toEqual([[{ vault: 'person/alice' }]]));
+    // As in a browser, where nothing waits for the effects of a render: the call comes, the
+    // name is rendered, and the refusal arrives before the effects of that render have run.
+    const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const status = screen.getByRole('status');
+    let rendered = false;
+    const watch = new MutationObserver(() => {
+      if (rendered || !status.textContent.includes(NOTE)) return;
+      rendered = true;
+      stream.onLost('Access refused', true);
+    });
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    react.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      stream.onEvent({ ...WRITTEN, t: new Date().toISOString() });
+      await new Promise((done) => setTimeout(done, 100));
+    } finally {
+      react.IS_REACT_ACT_ENVIRONMENT = true;
+      watch.disconnect();
+    }
+    expect(rendered).toBe(true);
+    expect(onFirstMemory.mock.calls).toEqual([[{ vault: 'person/alice' }]]);
+    expect(status).not.toHaveTextContent(NOTE);
+    expect(screen.getByText('Fernhill picnic, in person/alice')).not.toHaveAttribute(
+      'aria-current',
+    );
+  });
 
   it.each([
     { reason: 'a narrower answer', when: 'before the map has the note', early: true },
