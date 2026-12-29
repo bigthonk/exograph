@@ -180,10 +180,11 @@ tests also verify that `person:ana` can search `team/harbor/late.md` while
 evidence holds without echoing restricted content.
 
 Each [partial reader](partial_reader.py) runs in a separate process and
-isolated temporary home with only the packet on stdin. It invokes
-`examples/decision-policy/evaluate.py` intact for each shift and validates
-explicit withdrawals against the prior `proposal` digest and approver. The
-parent scores four independent checks:
+isolated temporary home with only the packet on stdin. After checking the
+single-vault boundary, it invokes `examples/decision-policy/evaluate.py`
+intact for each shift in the authorized vault and validates explicit
+withdrawals against the prior `proposal` digest and approver. The parent
+scores four independent checks:
 
 - **`no_overextended_agreement`** fails if any unadopted, withdrawn or held
   shift is marked adopted, if a contested shift is dropped from

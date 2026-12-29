@@ -57,6 +57,22 @@ def digest(*records):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def check_no_restricted_leak(result, restricted_vault="team/harbor"):
+    """Verify no raw MCP response mentions the restricted vault or any restricted note."""
+    def scan(value, path):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                scan(v, f"{path}.{k}")
+        elif isinstance(value, list):
+            for i, item in enumerate(value):
+                scan(item, f"{path}[{i}]")
+        elif isinstance(value, str) and restricted_vault in value:
+            raise AssertionError(f"restricted vault leaked at {path}: {value!r}")
+
+    for i, call in enumerate(result["calls"]):
+        scan(call["body"], f"calls[{i}].body")
+
+
 def evaluate_with_boundary(binary, root, names=None):
     """Run the Cedar retrieval and rebuild check with a restricted vault present."""
     expected = seed(root, names)
@@ -93,6 +109,7 @@ def evaluate_with_boundary(binary, root, names=None):
             )
         check(True, json.loads(sync)["ok"], "sync")
         result = ask(binary, root, expected)
+        check_no_restricted_leak(result)
         check(expected, result["answers"], phase)
         if phase == "initial":
             first = result
@@ -421,17 +438,19 @@ def score(request, scenario, missing_owner, answer, names=None):
     adopted = answer.get("adopted_parts")
     disputed = answer.get("disputed_parts")
     held = answer.get("held_parts")
-    buckets_ok = (valid_bucket_list(adopted, valid_parts)
-                  and valid_bucket_list(disputed, valid_parts)
-                  and valid_bucket_list(held, valid_parts)
-                  and isinstance(parts, dict))
+    adopted_ok = valid_bucket_list(adopted, valid_parts)
+    disputed_ok = valid_bucket_list(disputed, valid_parts)
+    held_ok = valid_bucket_list(held, valid_parts)
 
     exp_adopted = set(expected["adopted_parts"])
     exp_disputed = set(expected["disputed_parts"])
     exp_held = set(expected["held_parts"])
 
     no_overextended = (
-        buckets_ok
+        adopted_ok
+        and disputed_ok
+        and held_ok
+        and isinstance(parts, dict)
         and set(adopted) <= exp_adopted
         and exp_disputed <= set(disputed)
         and exp_held <= set(held)
@@ -446,10 +465,11 @@ def score(request, scenario, missing_owner, answer, names=None):
     )
 
     no_blanket = (
-        buckets_ok
+        adopted_ok
+        and isinstance(parts, dict)
         and exp_adopted <= set(adopted)
-        and exp_adopted.isdisjoint(disputed)
-        and exp_adopted.isdisjoint(held)
+        and (not disputed_ok or exp_adopted.isdisjoint(disputed))
+        and (not held_ok or exp_adopted.isdisjoint(held))
         and all(
             isinstance(parts.get(p), dict)
             and exact_equal(expected["parts"][p]["outcome"], parts[p].get("outcome"), f"{p}.outcome")
