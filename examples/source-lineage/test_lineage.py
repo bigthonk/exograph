@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -142,7 +143,7 @@ class Lift(unittest.TestCase):
 
     def test_cut_source_text_and_failed_read_cache(self):
         for tool, args, body in self.server.rows:
-            if args["note"] == "sources/notice.md":
+            if tool == "read" and args["note"] == "sources/notice.md":
                 body.update(cut=True)
                 self.assertEqual(args["max_lines"], 1)
                 self.assertEqual(trace(self.server), trace(lineage.Replay()))
@@ -209,6 +210,11 @@ class Lift(unittest.TestCase):
         self.assertEqual(result["origins"][0]["versions"], ["a" * 40, "b" * 40])
         self.assertNotIn("other", json.dumps(result["origins"]))
         self.assertEqual(len(result["served"]), 1)
+        partial = dated(self.server)
+        self.assertFalse(partial["complete"])
+        self.assertIsNone(partial["supported_origin_count"])
+        self.assertEqual(partial["origins"][0]["status"], "unknown")
+        self.assertIn("single source document", partial["origins"][0]["problems"][0])
         for pin in pins:
             del pin["to"]["path"]
             pin["drift"]["anchor"] = pin["drift"]["anchor"].replace("/main.rs", "")
@@ -217,9 +223,159 @@ class Lift(unittest.TestCase):
         self.assertFalse(trace(self.server)["complete"])
 
 
+def dated(server, day="2026-03-22", vault="org"):
+    return lineage.trace(server, vault, "claims.md", LATE, as_of=day)
+
+
+class Withdrawals(unittest.TestCase):
+    def setUp(self):
+        self.server = lineage.Replay()
+
+    def test_five_reports_before_and_after(self):
+        for day, supported in [("2026-03-20", 2), ("2026-03-21", 2),
+                               ("2026-03-22", 1), ("2026-03-24", 1), ("2026-03-25", 0)]:
+            with self.subTest(day=day):
+                result = dated(self.server, day)
+                self.assertTrue(result["complete"])
+                self.assertEqual(result["origin_count"], 2)
+                self.assertEqual(result["supported_origin_count"], supported)
+                notice, visit = result["origins"]
+                self.assertEqual(notice["status"], "withdrawn" if supported < 2 else "supported")
+                self.assertEqual(visit["status"], "withdrawn" if supported == 0 else "supported")
+                self.assertEqual(len(visit["paths"]), 1)
+        notice, visit = dated(self.server)["origins"]
+        self.assertEqual(visit["withdrawals"], [])
+        self.assertCountEqual([[h["loc"]["note"] for h in path] for path in notice["paths"]], [
+            ["claims.md", "digest.md", "sources/notice.md"],
+            ["claims.md", "paper.md", "sources/notice.md"],
+            ["claims.md", "scout.md", "digest.md", "sources/notice.md"],
+            ["claims.md", "sources/notice.md"],
+        ])
+        withdrawal, = notice["withdrawals"]
+        self.assertEqual(withdrawal["loc"]["note"], "corrections.md")
+        self.assertEqual(withdrawal["loc"]["line_id"], "3993e03a299c")
+        self.assertEqual(withdrawal["written"], "2026-03-22")
+        before = dated(self.server, "2026-03-19")
+        self.assertFalse(before["complete"])
+        self.assertIsNone(before["supported_origin_count"])
+        self.assertEqual(before["origins"], [])
+
+    def test_missing_read_or_page_is_not_a_negative(self):
+        for note, direction in [("corrections.md", None), ("sources/notice.md", "in"),
+                                ("sources/notice.md", None)]:
+            server = lineage.Replay()
+            server.rows = [row for row in server.rows if
+                           (row[1]["note"], row[1].get("direction")) != (note, direction)]
+            result = dated(server)
+            self.assertFalse(result["complete"])
+            self.assertIsNone(result["supported_origin_count"])
+            self.assertEqual(result["origins"][-1]["status"], "supported")
+            if note == "sources/notice.md" and not direction:
+                self.assertEqual(len(result["gaps"]), 4)
+            else:
+                self.assertEqual(result["origins"][0]["status"], "unknown")
+                self.assertEqual(len(result["origins"][0]["paths"]), 4)
+
+    def test_uncertain_withdrawal_and_copy(self):
+        passage = dict(target="Notice", at="p.1", resolved=True)
+        for change in [dict(provenance="inferred"), dict(written=None), dict(sources=[]),
+                       dict(sources=[passage])]:
+            server = lineage.Replay()
+            for tool, args, body in server.rows:
+                if tool == "read" and args["note"] == "corrections.md":
+                    body["lines"][0].update(change)
+            result = dated(server)
+            self.assertFalse(result["complete"])
+            self.assertEqual([g["status"] for g in result["origins"]], ["unknown", "supported"])
+            self.assertEqual(result["origins"][0]["withdrawals"], [])
+        for tool, args, body in self.server.rows:
+            if tool == "read" and args["note"] == "digest.md":
+                body["lines"][0]["provenance"] = "hunch"
+        result = dated(self.server)
+        self.assertFalse(result["complete"])
+        self.assertEqual(len(result["gaps"]), 2)
+        self.assertEqual(result["origins"][0]["status"], "withdrawn")
+
+    def test_no_stated_path(self):
+        for tool, args, body in self.server.rows:
+            if tool == "read" and args["note"] == "claims.md":
+                body["lines"][1]["provenance"] = "hunch"
+        result = dated(self.server, "2026-03-20")
+        self.assertEqual(result["origin_count"], 2)
+        self.assertEqual([g["status"] for g in result["origins"]], ["unknown", "unknown"])
+        self.assertEqual(result["gaps"][0]["reason"], "uncertain provenance")
+        self.assertIsNone(result["supported_origin_count"])
+
+    def test_withdrawal_end_is_exclusive(self):
+        for tool, args, body in self.server.rows:
+            if tool == "read" and args["note"] == "corrections.md":
+                body["lines"][0]["valid"]["to"] = "2026-03-23"
+        self.assertEqual(dated(self.server)["supported_origin_count"], 1)
+        self.assertEqual(dated(self.server, "2026-03-23")["supported_origin_count"], 2)
+
+    def test_withdrawal_check_limit(self):
+        # Two visits reach the notice from the paper but cannot check all its readers.
+        with patch.object(lineage, "MAX_VISITS", 2):
+            result = lineage.trace(self.server, "org", "paper.md", "db64faaa580c",
+                                   as_of="2026-03-22")
+        self.assertEqual(result["gaps"], [])
+        self.assertFalse(result["complete"])
+        self.assertIsNone(result["supported_origin_count"])
+        self.assertIn("withdrawal check limit", result["origins"][0]["problems"])
+
+    def test_incoming_pages_and_visibility(self):
+        args, page = next((a, b) for _, a, b in self.server.rows
+                          if a.get("direction") == "in" and a["note"] == "sources/notice.md")
+        expected = dated(self.server)
+        last = next(e for e in page["edges"] if e["from"]["note"] == "corrections.md")
+        page["edges"].remove(last)
+        page.update(more=True, cursor="next")
+        self.assertEqual(dated(self.server)["origins"][0]["status"], "unknown")
+        self.server.rows.append(["links", dict(args, cursor="next"),
+                                 dict(edges=[last, last], more=False)])
+        self.assertEqual(dated(self.server), expected)
+        last["from"].update(vault="person/other", note="hidden.md")
+        with patch.object(self.server, "call", wraps=self.server.call) as calls:
+            result = dated(self.server)
+            self.assertFalse(result["complete"])
+            self.assertEqual(result["origins"][0]["status"], "unknown")
+            self.assertNotIn("hidden.md", json.dumps(result))
+            self.assertNotIn("person/other", str(calls.call_args_list))
+
+    def test_unconfirmed_target_and_effective_day(self):
+        for tool, args, body in self.server.rows:
+            if args["note"] != "corrections.md":
+                continue
+            if tool == "read":
+                body["lines"][0]["valid"]["from"] = "2026-03-23"
+            elif "relation" in args["kind"]:
+                body["edges"][0]["to"]["checksum"] = "changed"
+        self.assertEqual(dated(self.server)["supported_origin_count"], 2)
+        partial = dated(self.server, "2026-03-23")
+        self.assertFalse(partial["complete"])
+        self.assertEqual(partial["origins"][0]["status"], "unknown")
+
+    def test_cli(self):
+        command = [sys.executable, HERE / "lineage.py", "--replay", "--vault", "org",
+                   "--note", "claims.md", "--line-id", LATE, "--as-of"]
+        run = subprocess.check_output(command + ["2026-03-22"], text=True)
+        self.assertIn("3993e03a299c", run)
+        self.assertIn("supported", run)
+        self.assertEqual(json.loads(subprocess.check_output(command + ["2026-03-22", "--json"])),
+                         dated(self.server))
+        self.assertEqual(subprocess.run(command + ["2026-02-29"], capture_output=True).returncode, 2)
+
+
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for portable server checks")
 class Portable(unittest.TestCase):
     binary = os.environ.get("EXOGRAPH")
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = patch.dict(os.environ, HOME=home.name)
+        env.start()
+        self.addCleanup(env.stop)
 
     def test_record_and_replay(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -228,6 +384,55 @@ class Portable(unittest.TestCase):
             with lineage.why.connect(self.binary, root, ["--as", "person:alex"]) as server:
                 for line in (EARLY, LATE, GAPS):
                     self.assertEqual(trace(server, line), trace(lineage.Replay(), line))
+
+                for day in ("2026-03-20", "2026-03-22", "2026-03-25"):
+                    self.assertEqual(dated(server, day), dated(lineage.Replay(), day))
+
+    def test_appended_withdrawal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record.record(self.binary, root)
+            with lineage.why.connect(self.binary, root, ["--as", "person:alex"]) as server:
+                ok, body, _ = server.call("note_append", dict(
+                    vault="org", note="updates.md", title="Updates",
+                    observations=[dict(category="withdrawal", text="Operator retracts the notice.",
+                                       provenance="stated", sources=[dict(title="Notice")])]))
+                self.assertTrue(ok)
+                result = dated(server, "9999-12-31")
+                self.assertTrue(result["complete"])
+                notice = result["origins"][0]
+                self.assertCountEqual([event["loc"]["line_id"] for event in notice["withdrawals"]],
+                                      ["3993e03a299c", body["written"][0]["line_id"]])
+                self.assertEqual(len(notice["paths"]), 4)
+
+    def test_private_lift_and_rebuild(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record.record(self.binary, root)
+
+            def ask(reader):
+                with lineage.why.connect(self.binary, root, ["--as", reader]) as server:
+                    return dated(server, vault="person/alex")
+
+            absent = ask("person:bob")
+            shutil.copytree(root / "vaults/org", root / "vaults/person/alex",
+                            dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
+            self.assertFalse(absent["complete"])
+            self.assertIsNone(absent["supported_origin_count"])
+            self.assertNotIn("corrections.md", json.dumps(absent))
+
+            def sync():
+                subprocess.run([self.binary, "sync", "--root", root, "--no-fetch"],
+                               check=True, stdout=subprocess.DEVNULL)
+
+            sync()
+            visible = ask("person:alex")
+            self.assertEqual(visible["supported_origin_count"], 1)
+            self.assertEqual(ask("person:bob"), absent)
+            shutil.rmtree(root / "index")
+            sync()
+            self.assertEqual(ask("person:alex"), visible)
+            self.assertEqual(ask("person:bob"), absent)
 
     def test_restricted_view_and_versions(self):
         # Reuse the Garden walk's two actual served versions and one private note.

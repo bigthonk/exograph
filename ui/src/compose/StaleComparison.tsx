@@ -3,6 +3,7 @@
 
 import { useId } from 'react';
 
+import { Button } from '../components/Button';
 import { LineText, parseLine } from '../provenance';
 import { kindName, placeText, plainText } from './plain';
 import { replaces, saysTheSame } from './note-change';
@@ -73,12 +74,14 @@ function Changes({
 }
 
 export function StaleComparison({
+  confirm,
   change,
   category,
   text,
   lineId,
   plain = false,
 }: {
+  confirm?: (() => void) | undefined;
   change: DraftChange;
   /** The draft: its category, and its text as it would be sent. */
   category: string;
@@ -141,6 +144,11 @@ export function StaleComparison({
           </p>
         </div>
       </div>
+      {confirm ? (
+        <div>
+          <Button onClick={confirm}>Keep this destination</Button>
+        </div>
+      ) : null}
     </section>
   );
 }

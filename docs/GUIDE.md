@@ -34,6 +34,12 @@ release's `SHA256SUMS`, puts the binary in `~/.local/bin` and changes no shell p
 [install.sh](../install.sh) lists its settings. Exograph runs `git`, so that must be
 installed. Windows is not supported yet.
 
+To try 0.2.0 before setup, run `exograph demo` (or
+`~/.local/bin/exograph demo` if you used the installer). Two simulated assistants
+share a temporary memory offline. The second finds Alice’s Friday launch date
+and shows Thursday as history. The demo needs no account, registers no clients
+and removes its temporary files. [Try the other demo options](../demo/README.md#try-a-handoff-offline).
+
 With Rust 1.100 or later and a C compiler, `cargo install exograph` builds 0.1.0 instead,
 and `cargo binstall exograph` fetches its prebuilt binary. crates.io has no other version
 yet. The `init` of 0.1.0 replaces a server named `exograph` that Codex already has, so
@@ -85,6 +91,12 @@ Claude Code, Claude Desktop, Cursor and Codex, whichever are installed, each as 
 agent acting for you. Restart the client and name Exograph when you ask it to remember
 something ("Remember in Exograph: ..."): some clients have a memory of their own and may
 use that instead. The line is stamped with the client's agent and with you.
+
+For Codex CLI, try `exograph codex-workflow --help` to see if your installed
+binary includes the separate
+[workflow check and policy choice](../examples/memory-workflow/clients/codex.md).
+Registration alone leaves guidance unchanged. Choose ask-before-saving or
+private project capture explicitly, then test recall in a fresh session.
 
 ### Add your code
 
@@ -394,6 +406,10 @@ exograph call --root myroot --as person:alice note_append \
 
 To add to a note that exists, leave out `title` and give the note's checksum as
 `expected_checksum`: `read` returns it, and it is `sha256:` and the SHA-256 of the file.
+If the reply disappears, pause writes and
+[check whether the append landed](guides/append-recovery.md).
+The local check needs a baseline from **before** the write. Hosted writers
+can check the note through the same service.
 
 **Editing a note by hand is not supported.** The server cannot tell who typed a line.
 A line with no stamp is given to the author in the note's frontmatter: in a note an
