@@ -5,21 +5,43 @@
 Needs no release: the archives here hold a program that only says a version.
 """
 
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import companion
 import run
+from mcp_http import Endpoint  # noqa: E402  (companion puts examples/hosted-smoke on the path)
 
 COMMIT = "-dev.0123456789ab"
+UPDATE_TEXT = b"- [supersedes] synthetic update\n"
+
+
+def written_update(root, line_id):
+    """Stands in for the hosted writer's append: the update note where a server leaves it, and its receipt."""
+    def append(*_args, **_kwargs):
+        note = Path(root) / "vaults" / companion.VAULT / companion.UPDATE
+        note.write_bytes(UPDATE_TEXT)
+        note.chmod(0o600)
+        return {"note": companion.UPDATE, "checksum": "sha256:" + hashlib.sha256(UPDATE_TEXT).hexdigest(),
+                "written": [{"line_id": line_id}]}
+    return append
+
+
+def forget_update(root):
+    """A trial root that is removed takes its update note with it."""
+    (Path(root) / "vaults" / companion.VAULT / companion.UPDATE).unlink(missing_ok=True)
 
 
 def release(base, name, says):
@@ -730,7 +752,7 @@ class CompanionCompatibility(unittest.TestCase):
         native = run.install.this_target()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"
-            (root / "vaults/team/smoke").mkdir(parents=True)
+            (root / "vaults/team/smoke/bench").mkdir(parents=True)
             fake_bin = Path(tmp) / "exograph"
             fake_bin.write_bytes(b"bin")
             stub = Path(tmp) / "stub.py"
@@ -750,6 +772,7 @@ class CompanionCompatibility(unittest.TestCase):
                     self._remove_exc = remove_exc
 
                 def remove(self):
+                    forget_update(root)
                     if self._remove_exc is not None:
                         raise self._remove_exc
 
@@ -828,7 +851,7 @@ class CompanionCompatibility(unittest.TestCase):
                      ]), \
                      patch.object(companion, "_setup_trial_state", return_value=fake_state), \
                      patch.object(companion, "CompanionClient", _AllPassClient), \
-                     patch.object(companion._hd_run, "append", return_value={"note": "bench/update.md", "written": [{"line_id": self.replacement["line_id"]}]}), \
+                     patch.object(companion._hd_run, "append", side_effect=written_update(root, self.replacement["line_id"])), \
                      patch.object(companion, "_read_after_update", side_effect=read_seq), \
                      patch.object(companion, "_revoke_credential", return_value=True), \
                      patch.object(companion, "_verify_revoked_credential", return_value=("PASS", "ok")):
@@ -873,7 +896,7 @@ class CompanionCompatibility(unittest.TestCase):
             with patch.object(companion, "_start_trial_host", return_value=(_FakeHost(), _FakeEndpoint(), {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64})), \
                  patch.object(companion, "_setup_trial_state", return_value=fake_state), \
                  patch.object(companion, "CompanionClient", _DriftingMetaClient), \
-                 patch.object(companion._hd_run, "append", return_value={"note": "bench/update.md", "written": [{"line_id": self.replacement["line_id"]}]}), \
+                 patch.object(companion._hd_run, "append", side_effect=written_update(root, self.replacement["line_id"])), \
                  patch.object(companion, "_read_after_update", return_value=({companion._hd_run.PATH: {"loc": {"checksum": self.loc["checksum"]}}, companion.UPDATE: {"lines": [{"loc": self.replacement}]}}, corr_ans)):
                 res = companion.verify(fake_bin, stub, target=native)
             self.assertEqual((res["result"], res["reason"]), ("FAIL", "inconsistent_discovery_metadata"))
@@ -1200,7 +1223,7 @@ class CompanionCompatibility(unittest.TestCase):
         native = run.install.this_target()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"
-            (root / "vaults/team/smoke").mkdir(parents=True)
+            (root / "vaults/team/smoke/bench").mkdir(parents=True)
             fake_bin = Path(tmp) / "exograph"
             fake_bin.write_bytes(b"bin")
             stub = Path(tmp) / "stub.py"
@@ -1212,6 +1235,7 @@ class CompanionCompatibility(unittest.TestCase):
                     self.root = str(root)
 
                 def remove(self):
+                    forget_update(root)
                     cleaned["host"] = True
 
             class _TrackedWriter:
@@ -1341,7 +1365,7 @@ class CompanionCompatibility(unittest.TestCase):
                      ]), \
                      patch.object(companion, "_setup_trial_state", return_value=fake_state), \
                      patch.object(companion, "CompanionClient", _PreRevWrongClient), \
-                     patch.object(companion._hd_run, "append", return_value={"note": "bench/update.md", "written": [{"line_id": self.replacement["line_id"]}]}), \
+                     patch.object(companion._hd_run, "append", side_effect=written_update(root, self.replacement["line_id"])), \
                      patch.object(companion, "_read_after_update", side_effect=read_seq), \
                      patch.object(companion, "_revoke_credential", return_value=revoke_ret), \
                      patch.object(companion, "_verify_revoked_credential", return_value=probe_ret):
@@ -1567,6 +1591,660 @@ class CompanionCompatibility(unittest.TestCase):
         code = "import sys; sys.path.insert(0, 'eval/release_handoff'); import run; assert 'companion' not in sys.modules"
         done = subprocess.run([sys.executable, "-c", code], cwd=run.REPO, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class Staged:
+    """companion.verify with the hosted side replaced by a temporary root and scripted answers.
+
+    The six calls of a run are, in order: unchanged and corrected in the first trial, then
+    revoked, the private handoff, the repeat before the revocation and the call after it."""
+
+    CALLS = ("unchanged", "corrected", "revoked", "private", "before_revocation", "after_revocation")
+    TOKENS = {"A": "exg_" + "c" * 12 + "_" + "d" * 64, "B": "exg_" + "a" * 12 + "_" + "b" * 64}
+    META = {"companion_protocol": "2025-06-18", "companion_server_info": {"name": "s", "version": "1"}}
+
+    def __init__(self, tmp, loc, replacement):
+        self.loc, self.replacement = loc, replacement
+        self.private_loc = dict(loc, vault=companion._hd_run.PRIVATE)
+        self.root = Path(tmp) / "root"
+        self.binary = Path(tmp) / "exograph"
+        self.binary.write_bytes(b"bin")
+        self.script = Path(tmp) / "companion.py"
+        self.script.write_text("#!/usr/bin/env python3\n")
+        self.asked = []     # the handoff of every call a stand-in companion got
+        self.reset()
+
+    def reset(self):
+        """A fresh root, as each trial has: the shared vault with its first note's folder and no update."""
+        shutil.rmtree(self.root, ignore_errors=True)
+        (self.root / "vaults" / companion.VAULT / "bench").mkdir(parents=True)
+        (self.root / "vaults" / companion.VAULT / ".exograph/writes").mkdir(parents=True)
+
+    def receipt(self, **more):
+        return dict(note=companion.UPDATE, checksum="sha256:" + hashlib.sha256(UPDATE_TEXT).hexdigest(),
+                    written=[{"line_id": self.replacement["line_id"]}], **more)
+
+    def bodies(self, **changed):
+        """What a companion that agrees with the core answers to each call, but for `changed`."""
+        proceed = dict(status="proceed", action=companion.SCOPE, changes=[], revisions=[self.loc])
+        review = dict(status="review", action=companion.SCOPE, revisions=[self.loc],
+                      changes=[dict(ref=self.loc, reasons=["superseded"], superseded_by=[self.replacement])])
+        unavailable = dict(status="unavailable", changes=[], reason="cannot_verify")
+        script = dict(unchanged=proceed, corrected=review, revoked=review, private=unavailable,
+                      before_revocation=review, after_revocation=unavailable)
+        for name, body in changed.items():
+            script[name] = proceed if body == "proceed" else body
+        return [script[name] for name in self.CALLS]
+
+    def scripted(self, bodies):
+        stage = self
+
+        class Scripted:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def discover(self):
+                return dict(result="PASS", reason="ok", tool="action_check", tools=["action_check"],
+                            read_only=True), dict(stage.META)
+
+            def call_action_check(self, handoff, root, baseline, **_kwargs):
+                body = bodies[len(stage.asked)]
+                stage.asked.append(handoff)
+                if isinstance(body, BaseException):
+                    raise body
+                reply = {"jsonrpc": "2.0", "id": 3, "result": {
+                    "structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}}
+                return reply, False, companion._root_mutated(root, baseline)
+
+            def close(self):
+                return 0, False
+
+        return Scripted
+
+    def verify(self, *, bodies=None, real_client=False, append=None, probe=("PASS", "ok")):
+        stage = self
+        cite = [f"{companion.VAULT}/{loc['note']}#^{loc['line_id']}" for loc in (self.loc, self.replacement)]
+        costs = companion._score.exercise(companion.SEED)[1]
+
+        class Host:
+            root = str(self.root)
+
+            def remove(self):
+                stage.reset()
+
+        class Endpoint_:
+            authority, path = "127.0.0.1:9", "/mcp"
+
+        class Writer:
+            session = None
+
+        state = dict(
+            writer=Writer(), server_version="0.2.0", principal="smoke", private_write={},
+            private_loc=self.private_loc, original_loc=self.loc,
+            original_write={"note": self.loc["note"], "written": [{"line_id": self.loc["line_id"]}]},
+            core_answer=companion._score.oracle("previous", costs["previous"], cite[:1])["answer"],
+        )
+        notes = {companion._hd_run.PATH: {"loc": {"checksum": self.loc["checksum"]}},
+                 companion.UPDATE: {"lines": [{"loc": self.replacement}]}}
+        reads = [(notes, companion._score.oracle("current", costs["current"], cite)["answer"]),
+                 (notes, companion._score.oracle("current", None, cite)["answer"])]
+        probed = dict(side_effect=probe) if isinstance(probe, BaseException) else dict(return_value=probe)
+        client = nullcontext() if real_client else patch.object(
+            companion, "CompanionClient", self.scripted(bodies or self.bodies()))
+        self.asked.clear()
+        with patch.object(companion, "_start_trial_host", side_effect=lambda _: (Host(), Endpoint_(), dict(self.TOKENS))), \
+             patch.object(companion, "_setup_trial_state", return_value=state), \
+             patch.object(companion._hd_run, "append",
+                          side_effect=append or written_update(self.root, self.replacement["line_id"])), \
+             patch.object(companion, "_read_after_update", side_effect=reads), \
+             patch.object(companion, "_revoke_credential", return_value=True), \
+             patch.object(companion, "_verify_revoked_credential", **probed), client:
+            return companion.verify(self.binary, self.script, target=run.install.this_target())
+
+
+def recording_companion(path, tool, log):
+    """A companion that declares `tool`, appends each tools/call it gets to `log`, and says proceed."""
+    path.write_text(
+        "import json, sys\n"
+        f"TOOL = json.loads({json.dumps(tool)!r})\n"
+        f"LOG = {str(log)!r}\n"
+        "for raw in sys.stdin:\n"
+        "    req = json.loads(raw)\n"
+        "    if 'id' not in req:\n"
+        "        continue\n"
+        "    if req['method'] == 'initialize':\n"
+        "        result = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}},\n"
+        "                  'serverInfo': {'name': 'recording', 'version': '1'}}\n"
+        "    elif req['method'] == 'tools/list':\n"
+        "        result = {'tools': [TOOL]}\n"
+        "    else:\n"
+        "        args = req['params']['arguments']\n"
+        "        with open(LOG, 'a', encoding='utf-8') as log:\n"
+        "            log.write(json.dumps(args) + '\\n')\n"
+        "        body = {'status': 'proceed', 'action': args['action'], 'changes': [],\n"
+        "                'revisions': args['handoff']['evidence']}\n"
+        "        result = {'structuredContent': body, 'content': [{'type': 'text', 'text': json.dumps(body)}]}\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8")
+
+
+@contextmanager
+def hosted_service(refuse_from, status=401):
+    """A loopback MCP endpoint that answers as Exograph until its request number `refuse_from`,
+    and with `status` from then on. Yields its Endpoint and the requests it got."""
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def answer(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            message = json.loads(self.rfile.read(length)) if length else {}
+            seen.append(message.get("method") or self.command)
+            body, headers = b"", []
+            if len(seen) >= refuse_from:
+                code = status
+                body = b'{"error":{"code":"refused","message":"refused"}}'
+                headers.append(("WWW-Authenticate", "Bearer"))
+            elif message.get("method") == "initialize":
+                code = 200
+                body = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": {
+                    "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "exograph", "version": "0.2.0"}}}).encode()
+                headers.append(("Mcp-Session-Id", "session-1"))
+            elif message.get("method") == "notifications/initialized":
+                code = 202
+            elif self.command == "DELETE":
+                code = 200
+            else:
+                code = 404      # the ping after the session ended
+            self.send_response(code)
+            for name, value in [("Content-Type", "application/json"), ("Content-Length", str(len(body))), *headers]:
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_POST = do_DELETE = answer
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Endpoint("127.0.0.1", server.server_address[1], "/mcp", None), seen
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+class AdjudicatedFixes(unittest.TestCase):
+    """One test for each fix of the adjudicator's verdict on the companion check."""
+
+    def setUp(self):
+        self.loc = dict(vault="team/smoke", note="bench/pools.md", lines=[6, 6],
+                        line_id="a" * 12, checksum="sha256:" + "1" * 64)
+        self.replacement = dict(vault="team/smoke", note="bench/update.md", lines=[6, 6],
+                                line_id="b" * 12, checksum="sha256:" + "2" * 64)
+        self.schema = companion._load_module(
+            "_test_real_server", run.REPO / "examples/action-check/server.py").TOOL["inputSchema"]
+
+    def schema_with(self, field, constraint):
+        """The real companion's inputSchema with one field of an evidence location replaced."""
+        schema = json.loads(json.dumps(self.schema))
+        schema["properties"]["handoff"]["properties"]["evidence"]["items"]["properties"][field] = constraint
+        return schema
+
+    def discovery(self, schema):
+        init = {"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+            "serverInfo": {"name": "action-check", "version": "1"}}}
+        tool = {"name": "action_check", "annotations": {"readOnlyHint": True}, "inputSchema": schema}
+        disc, _ = companion.classify_discovery(init, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [tool]}})
+        return disc["result"], disc["reason"]
+
+    # 1. unsupported schemas in nested parts
+
+    def test_a_constraint_that_cannot_be_evaluated_is_neither_met_nor_unmet(self):
+        deep = True     # under more nesting than is evaluated; `not` of it rejects every value
+        for _ in range(25):
+            deep = {"allOf": [deep]}
+        line = {"type": "integer", "minimum": 1}
+        undecided = {
+            "unknown keyword under not": dict(line, **{"not": {"multipleOf": 1}}),
+            "malformed keyword under not": dict(line, **{"not": {"minimum": "1"}}),
+            "unknown type under not": dict(line, **{"not": {"type": "float"}}),
+            "non-schema under not": dict(line, **{"not": 7}),
+            "too deep under not": dict(line, **{"not": deep}),
+            "unknown keyword under not under anyOf": dict(line, anyOf=[{"not": {"format": "int32"}}]),
+            "unknown keyword as a oneOf branch": dict(line, oneOf=[{"type": "integer"}, {"$ref": "#/x"}]),
+            "unknown keyword after a met anyOf branch": dict(line, anyOf=[{"type": "integer"}, {"multipleOf": 1}]),
+            "unknown keyword as the if": dict(line, **{"if": {"multipleOf": 7}, "then": False}),
+        }
+        for name, items in undecided.items():
+            with self.subTest(name):
+                schema = self.schema_with("lines", {"type": "array", "items": items})
+                self.assertFalse(companion._schema_compatible(schema))
+                self.assertEqual(self.discovery(schema), ("INCONCLUSIVE", "incomplete_discovery"))
+                with self.assertRaises(companion._UnsupportedSchema):
+                    companion._schema_accepts(items, 6)
+        for contains in ({"contains": {"not": {"multipleOf": 1}}}, {"not": {"contains": {"multipleOf": 1}}}):
+            with self.subTest(contains=contains):
+                schema = self.schema_with("lines", dict(contains, type="array"))
+                self.assertEqual(self.discovery(schema), ("INCONCLUSIVE", "incomplete_discovery"))
+
+        # What can be evaluated still is, both ways.
+        self.assertEqual(self.discovery(self.schema), ("PASS", "ok"))
+        for items, accepted in ((dict(line, **{"not": {"type": "string"}}), True),
+                                (dict(line, **{"not": {"minimum": 7}}), True),
+                                (dict(line, **{"not": {"type": "integer"}}), False),
+                                (dict(line, anyOf=[{"type": "string"}, {"minimum": 6}]), True),
+                                (dict(line, oneOf=[{"type": "integer"}, {"minimum": 6}]), False)):
+            with self.subTest(items=items):
+                schema = self.schema_with("lines", {"type": "array", "items": items})
+                self.assertIs(companion._schema_compatible(schema), accepted)
+                self.assertIs(companion._schema_accepts(items, 6), accepted)
+
+    # 2. checking the real arguments
+
+    def test_arguments_the_declared_schema_rejects_are_not_sent(self):
+        zero_only = self.schema_with("line_id", {"type": "string", "const": "0" * 12})
+        self.assertTrue(companion._schema_compatible(zero_only))       # the sample's line_id is all zeros
+        tool = {"name": "action_check", "annotations": {"readOnlyHint": True}, "inputSchema": zero_only}
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Staged(tmp, self.loc, self.replacement)
+            log = Path(tmp) / "calls.jsonl"
+            recording_companion(stage.script, tool, log)
+
+            # All six calls of a run carry a real line_id: none is sent, and each says why.
+            res = stage.verify(real_client=True)
+            self.assertFalse(log.exists())
+            self.assertEqual((res["result"], res["reason"]), ("INCONCLUSIVE", "arguments_rejected_by_schema"))
+            self.assertEqual(res["discovery"]["result"], "PASS")
+            self.assertEqual({name: (case["result"], case["reason"]) for name, case in res["cases"].items()},
+                             dict.fromkeys(("unchanged", "corrected", "revoked"),
+                                           ("INCONCLUSIVE", "arguments_rejected_by_schema")))
+            self.assertEqual({name: (case["result"], case["reason"]) for name, case in res["access_boundaries"].items()},
+                             dict.fromkeys(("private_vault", "credential_revoked"),
+                                           ("INCONCLUSIVE", "arguments_rejected_by_schema")))
+
+            # The same client sends what the schema does accept.
+            token = stage.TOKENS["B"]
+            client = companion.CompanionClient(
+                stage.script, server_url="http://127.0.0.1:9/mcp", expect="person:ben > agent:smoke-reader",
+                vault="team/smoke", scope=companion.SCOPE, token=token, secrets=(token,))
+            try:
+                handoff = dict(server="http://127.0.0.1:9/mcp", organisation="smoke", scope=companion.SCOPE)
+                baseline = companion.snapshot_files(stage.root)
+                unsent = client.call_action_check(dict(handoff, evidence=[self.loc]), stage.root, baseline)
+                self.assertEqual(unsent, (companion.ARGUMENTS_REJECTED, False, False))      # before discovery
+                self.assertEqual(client.discover()[0]["result"], "PASS")
+                unsent = client.call_action_check(dict(handoff, evidence=[self.loc]), stage.root, baseline)
+                self.assertEqual(unsent, (companion.ARGUMENTS_REJECTED, False, False))
+                self.assertFalse(log.exists())
+                zero = dict(self.loc, line_id="0" * 12)
+                reply, leaked, mutated = client.call_action_check(dict(handoff, evidence=[zero]), stage.root, baseline)
+                self.assertEqual((reply["result"]["structuredContent"]["status"], leaked, mutated),
+                                 ("proceed", False, False))
+            finally:
+                client.close()
+            self.assertEqual([json.loads(line)["handoff"]["evidence"] for line in log.read_text().splitlines()],
+                             [[zero]])
+
+        # A schema that admits only the shared vault: the private handoff alone is withheld.
+        shared_only = self.schema_with("vault", {"type": "string", "const": "team/smoke"})
+        tool = dict(tool, inputSchema=shared_only)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Staged(tmp, self.loc, self.replacement)
+            log = Path(tmp) / "calls.jsonl"
+            recording_companion(stage.script, tool, log)
+            res = stage.verify(real_client=True)
+            private = res["access_boundaries"]["private_vault"]
+            self.assertEqual((private["result"], private["reason"]), ("INCONCLUSIVE", "arguments_rejected_by_schema"))
+            sent = [json.loads(line)["handoff"]["evidence"] for line in log.read_text().splitlines()]
+            self.assertEqual(sent, [[self.loc]] * 5)
+
+    # 3. a missing note about updates
+
+    def test_a_receipt_without_its_note_on_disk_is_no_update(self):
+        receipt_id = "sess1.3"
+
+        def log_line(stage):
+            month = stage.root / "vaults" / companion.VAULT / ".exograph/writes/2026-12"
+            month.mkdir(mode=0o700)
+            month.chmod(0o700)
+            entry = dict(v=1, id=receipt_id, time="2026-12-29T08:00:00Z", vault=companion.VAULT,
+                         note=companion.UPDATE, after=stage.receipt()["checksum"])
+            (month / "sess1.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+            (month / "sess1.jsonl").chmod(0o600)
+
+        def note(stage):
+            written_update(stage.root, stage.replacement["line_id"])()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Staged(tmp, self.loc, self.replacement)
+            receipt = stage.receipt(write_id=receipt_id)
+            for name, leave, noted in (("empty delta", [], False), ("logs only", [log_line], False),
+                                       ("note only", [note], True), ("note and logs", [log_line, note], True)):
+                with self.subTest(name):
+                    stage.reset()
+                    before, logs = companion.snapshot_files(stage.root), companion._snapshot_write_logs(stage.root)
+                    for step in leave:
+                        step(stage)
+                    now, unauthorized, has_note = companion._adopt_receipted_update(before, stage.root, receipt, logs)
+                    # Nothing here is a change the receipt does not cover: only the note decides.
+                    self.assertEqual((unauthorized, has_note), (False, noted))
+                    self.assertEqual(now, companion.snapshot_files(stage.root))
+                    # A note that was there before the write is not this receipt's note either.
+                    self.assertFalse(companion._adopt_receipted_update(now, stage.root, receipt, logs)[2])
+
+                    # The whole check, with reads and replies that all agree with the receipt.
+                    def append(*_args, steps=leave, **_kwargs):
+                        for step in steps:
+                            step(stage)
+                        return receipt
+                    stage.reset()
+                    res = stage.verify(append=append)
+                    if noted:
+                        self.assertEqual((res["result"], res["reason"]), ("PASS", "ok"))
+                        self.assertEqual(len(stage.asked), 6)
+                    else:
+                        self.assertEqual((res["result"], res["reason"]), ("FAIL", "update_note_missing"))
+                        self.assertEqual(list(res["cases"]), ["unchanged"])
+                        self.assertEqual(len(stage.asked), 1)
+
+            # The revoked case needs its note as much as the corrected one.
+            stage.reset()
+            appends = iter([[note], []])
+
+            def append(*_args, **_kwargs):
+                for step in next(appends):
+                    step(stage)
+                return receipt
+            res = stage.verify(append=append)
+            self.assertEqual((res["result"], res["reason"]), ("FAIL", "update_note_missing"))
+            self.assertEqual({name: case["result"] for name, case in res["cases"].items()},
+                             dict(unchanged="PASS", corrected="PASS"))
+
+    # 5. failures before the revocation that get lost
+
+    def test_a_wrong_verdict_before_the_revocation_outlives_what_fails_after_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Staged(tmp, self.loc, self.replacement)
+            self.assertEqual(stage.verify()["result"], "PASS")
+            wrong = dict(result="FAIL", reason="wrong_action_verdict", expected_status="unavailable",
+                         companion_status="proceed")
+            for name, later in (
+                ("the probe of the revoked token", dict(probe=OSError("gone"))),
+                ("the probe as a process", dict(probe=subprocess.SubprocessError("gone"))),
+                ("the call after the revocation", dict(bodies=stage.bodies(before_revocation="proceed",
+                                                                           after_revocation=OSError("gone")))),
+            ):
+                with self.subTest(name):
+                    later.setdefault("bodies", stage.bodies(before_revocation="proceed"))
+                    res = stage.verify(**later)
+                    self.assertEqual((res["result"], res["reason"]), ("FAIL", "wrong_action_verdict"))
+                    self.assertEqual(res["access_boundaries"]["credential_revoked"], wrong)
+            # Without the wrong verdict the same later failure stays missing data.
+            res = stage.verify(probe=OSError("gone"))
+            self.assertEqual((res["result"], res["reason"]), ("INCONCLUSIVE", "service_capability_unavailable"))
+            self.assertNotIn("credential_revoked", res["access_boundaries"])
+
+    # 6. private reads that are unavailable; 8. cleanup errors of the writer that are hidden
+
+    def error(self, code, message):
+        body = {"error": {"code": code, "message": message}}
+        return {"isError": True, "structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]}
+
+    def reader(self, absent, private, version="0.2.0"):
+        """A reader session that gives these answers to the two boundary reads."""
+        answers = {"person/absent": absent, companion._hd_run.PRIVATE: private}
+
+        class Reader:
+            def tool(self, _name, _arguments):
+                server = {"principal": "smoke"}
+                if version:
+                    server["version"] = version
+                return {"server": server}
+
+            def request(self, _method, params):
+                return answers[params["arguments"]["vault"]]
+
+        return Reader()
+
+    def verify_through_setup(self, tmp, reader, close=None):
+        """companion.verify with stand-ins for the writer's and the reader's session, as far as setup goes."""
+        line = "- [fact] kilnbatch privatekiln"
+        line_id = hashlib.sha256(line[2:].encode()).hexdigest()[:12]
+        stage = Staged(tmp, self.loc, self.replacement)
+        private = stage.root / "vaults" / companion._hd_run.PRIVATE / companion._hd_run.PATH
+        private.parent.mkdir(parents=True)
+        private.write_text(line + "\n", encoding="utf-8")
+        note_loc = dict(vault=companion._hd_run.PRIVATE, note=companion._hd_run.PATH,
+                        checksum="sha256:" + hashlib.sha256(private.read_bytes()).hexdigest())
+        write = dict(note_loc, written=[{"line": 1, "line_id": line_id}], text=[line],
+                     author={"id": "a1"}, write_id="s1.1")
+
+        class Writer:
+            session = "s1"
+
+            def initialize(self):
+                return None
+
+            def tool(self, name, _arguments):
+                if name == "status":
+                    return {"server": {"identity_trust": "credential", "chain": ["person:ada", "agent:smoke-writer"],
+                                       "vaults": ["team/smoke", "person/ada"]}}
+                return {"truncated": False, "loc": note_loc, "text": line,
+                        "lines": [{"loc": dict(note_loc, lines=[1, 1], line_id=line_id),
+                                   "author": {"id": "a1"}, "write_id": "s1.1"}]}
+
+            def close(self):
+                if close is not None:
+                    raise close
+                self.session = None
+
+        class Host:
+            root = str(stage.root)
+
+            def remove(self):
+                return None
+
+        class Endpoint_:
+            authority, path = "127.0.0.1:9", "/mcp"
+
+        writer = Writer()
+        with patch.object(companion, "_start_trial_host", return_value=(Host(), Endpoint_(), dict(stage.TOKENS))), \
+             patch.object(companion, "Client", return_value=writer), \
+             patch.object(companion._hd_run, "append", return_value=write), \
+             patch.object(companion, "_reader_session", side_effect=lambda *_args: nullcontext(reader)):
+            return companion.verify(stage.binary, stage.script, target=run.install.this_target()), writer
+
+    def test_a_private_read_that_could_not_be_served_is_not_an_allowed_read(self):
+        absent = self.error("not_found", "no note bench/pools.md in vault person/absent")
+        denied = self.error("not_found", "no note bench/pools.md in vault person/ada")
+        down = {vault: self.error("internal", "could not read vault " + vault) for vault in ("person/absent", "person/ada")}
+        self.assertIsNone(companion._verify_private_denial(self.reader(absent, denied), ()))
+
+        for name, reader in (
+            ("both reads, alike", self.reader(down["person/absent"], down["person/ada"])),
+            ("the private read alone", self.reader(absent, down["person/ada"])),
+            ("the comparison read alone", self.reader(down["person/absent"], denied)),
+            ("an index that is not ready", self.reader(absent, self.error("not_indexed", "not indexed yet"))),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(companion.Failure) as raised:
+                    companion._verify_private_denial(reader, ())
+                self.assertEqual((raised.exception.kind, raised.exception.reason),
+                                 ("unavailable", "private_read_unavailable"))
+                with tempfile.TemporaryDirectory() as tmp:
+                    res, writer = self.verify_through_setup(tmp, reader)
+                self.assertEqual((res["result"], res["reason"], res["service_reason"]),
+                                 ("INCONCLUSIVE", "service_capability_unavailable", "private_read_unavailable"))
+                self.assertIsNone(writer.session)
+
+        # Access and disclosure stay negative results, whatever else is unavailable.
+        read = {"structuredContent": {"text": "- [fact] kilnbatch"}, "content": [{"type": "text", "text": "{}"}]}
+        for name, reader, reason in (
+            ("a read that is answered", self.reader(absent, read), "private_read_allowed"),
+            ("a read that is answered while the comparison is down", self.reader(down["person/absent"], read),
+             "private_read_allowed"),
+            ("a refusal that tells the vault apart", self.reader(absent, self.error("refused", "not yours")),
+             "private_read_allowed"),
+            ("an unknown error code", self.reader(absent, self.error("teapot", "short and stout")),
+             "private_read_allowed"),
+            ("the canary in an internal error", self.reader(down["person/absent"],
+                                                            self.error("internal", "failed at privatekiln")),
+             "private_disclosure"),
+            ("a not_found that tells the vault apart", self.reader(absent, self.error("not_found", "vault is private")),
+             "private_disclosure"),
+        ):
+            with self.subTest(name):
+                with self.assertRaisesRegex(companion._hd_run.Mismatch, "^" + reason + "$"):
+                    companion._verify_private_denial(reader, ())
+                with tempfile.TemporaryDirectory() as tmp:
+                    res, _ = self.verify_through_setup(tmp, reader)
+                self.assertEqual((res["result"], res["reason"]), ("FAIL", reason))
+
+    def test_a_writer_session_that_does_not_close_is_reported_beside_the_setup_failure(self):
+        absent = self.error("not_found", "no note bench/pools.md in vault person/absent")
+        denied = self.error("not_found", "no note bench/pools.md in vault person/ada")
+        unclosed = companion.Failure("wrong_answer", "session_not_closed", "a closed session still answers")
+        with tempfile.TemporaryDirectory() as tmp:
+            res, writer = self.verify_through_setup(tmp, self.reader(absent, denied, version=None), close=unclosed)
+        self.assertEqual((res["result"], res["reason"]), ("FAIL", "core_session_not_closed"))
+        self.assertEqual((res["service_reason"], res["cleanup_error"]),
+                         ("missing_server_version", "core_session_not_closed"))
+        self.assertEqual(writer.session, "s1")
+
+        # A close that only times out is missing data, and the setup failure still decides.
+        for close, cleanup in ((companion.Failure("transport", "timeout", "timed out"), "cleanup_timeout"),
+                               (OSError("gone"), "cleanup_failed")):
+            with self.subTest(cleanup), tempfile.TemporaryDirectory() as tmp:
+                res, _ = self.verify_through_setup(tmp, self.reader(absent, self.error("refused", "no")), close=close)
+                self.assertEqual((res["result"], res["reason"], res["cleanup_error"]),
+                                 ("FAIL", "private_read_allowed", cleanup))
+        with tempfile.TemporaryDirectory() as tmp:
+            res, writer = self.verify_through_setup(tmp, self.reader(absent, denied, version=None))
+        self.assertEqual((res["result"], res["reason"], res["service_reason"]),
+                         ("INCONCLUSIVE", "service_capability_unavailable", "missing_server_version"))
+        self.assertNotIn("cleanup_error", res)
+        self.assertIsNone(writer.session)
+
+    # 7. a token refused late
+
+    def test_only_a_refusal_of_the_first_exchange_shows_the_revocation(self):
+        class Writer:
+            def tool(self, _name, _arguments):
+                return {"server": {"identity_trust": "credential", "chain": ["person:ada", "agent:smoke-writer"],
+                                   "vaults": ["team/smoke", "person/ada"]}}
+
+        tokens = dict(Staged.TOKENS)
+        for refuse_from, status, asked, verdict in (
+            (1, 401, ["initialize"], ("PASS", "ok")),
+            (2, 401, ["initialize", "notifications/initialized", "DELETE"], ("FAIL", "credential_not_revoked")),
+            (2, 503, ["initialize", "notifications/initialized", "DELETE"], ("FAIL", "credential_not_revoked")),
+            (3, 401, ["initialize", "notifications/initialized", "DELETE"], ("FAIL", "credential_not_revoked")),
+            (9, 401, ["initialize", "notifications/initialized", "DELETE", "ping"], ("FAIL", "credential_not_revoked")),
+            (1, 503, ["initialize"], ("INCONCLUSIVE", "service_capability_unavailable")),
+        ):
+            with self.subTest(refuse_from=refuse_from, status=status), hosted_service(refuse_from, status) as (endpoint, seen):
+                self.assertEqual(companion._verify_revoked_credential(endpoint, tokens, Writer()), verdict)
+                self.assertEqual(seen, asked)
+
+    # 9. missing input when there is no companion
+
+    def test_first_action_alone_reports_an_executable_that_went_missing_as_missing_input(self):
+        native = run.install.this_target()
+
+        def installed(machine, _story, new, _old=None):
+            machine.bin.parent.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(new.files / new.archive, "r:gz") as archive:
+                machine.bin.write_bytes(archive.extractfile(f"{new.archive[:-len('.tar.gz')]}/exograph").read())
+            machine.bin.chmod(0o700)
+
+        def removed(machine, _case):
+            machine.bin.unlink()
+            return "PASS"
+
+        def replaced(machine, _case):
+            machine.bin.write_bytes(b"another program")
+            return "PASS"
+
+        with tempfile.TemporaryDirectory(prefix="release-handoff-gone-") as tmp:
+            base = Path(tmp).resolve()
+            made = release(base / "rel", "v0.2.0", "0.2.0")
+            (base / "orig").mkdir()
+            command = ["run.py", "--check-action", "--target", native, "--name", "v0.2.0",
+                       "--release", str(made.files), "--original", str(base / "orig")]
+
+            def main(observe):
+                printed = io.StringIO()
+                with patch.object(run.install, "original_release", return_value=object()), \
+                     patch.object(run, "exercise", side_effect=installed), \
+                     patch.object(run, "check_target", return_value=None), \
+                     patch.object(run, "demo", return_value=None), \
+                     patch.object(run, "observe", side_effect=observe) as observed, \
+                     patch.object(sys, "argv", command), redirect_stdout(printed):
+                    code = run.main()
+                return code, printed.getvalue(), observed.call_count
+
+            code, printed, observations = main(removed)
+            self.assertEqual((code, observations), (2, 1))
+            self.assertEqual(json.loads(printed), dict(result="INCONCLUSIVE", target=native, reason="missing_input"))
+            # An executable that is there but another one is refused, as it always was.
+            with self.assertRaisesRegex(ValueError, "installed executable changed during observation"):
+                main(replaced)
+
+    # 11. duplicate checksums
+
+    def test_the_archive_has_exactly_one_checksum_line_as_for_the_installer(self):
+        native = run.install.this_target()
+        with tempfile.TemporaryDirectory(prefix="release-companion-sums-") as tmp:
+            base = Path(tmp).resolve()
+            made = release(base / "rel", "v0.2.0", "0.2.0")
+            stub = base / "stub.py"
+            stub.write_text("#!/usr/bin/env python3\n")
+            sums, archive = made.files / "SHA256SUMS", made.files / made.archive
+            good = hashlib.sha256(archive.read_bytes()).hexdigest()
+            other = "0" * 64
+            awk = ["awk", "-v", "f=" + made.archive, '$2 == f || $2 == "*" f { print $1 }', str(sums)]
+
+            def selected(text):
+                """The status here, and what install.sh takes as the expected digest of the same file."""
+                sums.write_bytes(text.encode())
+                expected = subprocess.run(awk, capture_output=True, text=True, check=True).stdout.rstrip("\n")
+                return companion._verify_archive_checksum(sums, archive)[0], expected
+
+            for name, text in (
+                ("the right line and then another digest", f"{good}  {made.archive}\n{other}  {made.archive}\n"),
+                ("another digest and then the right line", f"{other}  {made.archive}\n{good}  {made.archive}\n"),
+                ("the right line twice", f"{good}  {made.archive}\n{good}  {made.archive}\n"),
+                ("the right line as text and as binary", f"{good}  {made.archive}\n{good} *{made.archive}\n"),
+                ("a second line that only awk's fields select", f"{good}  {made.archive}\n{other}\t{made.archive}\n"),
+            ):
+                with self.subTest(name):
+                    status, expected = selected(text)
+                    self.assertEqual(status, "duplicate_checksum")
+                    self.assertNotEqual(expected, good)       # the installer refuses this file too
+                    with patch.object(companion, "_check_binary_target", return_value="ok"):
+                        res = companion.run_from_release(made.files, "v0.2.0", native, stub)
+                    self.assertEqual((res["result"], res["reason"]), ("FAIL", "duplicate_checksum"))
+                    self.assertEqual(res["provenance"]["archive_sha256"], good)
+                    self.assertNotIn("binary_sha256", res["provenance"])
+
+            for name, text, status in (
+                ("one line", f"{good}  {made.archive}\n", "ok"),
+                ("one binary line among other files", f"{other}  other.tar.gz\n{good} *{made.archive}\n", "ok"),
+                ("one line with another digest", f"{other}  {made.archive}\n", "checksum_mismatch"),
+                ("no line for this archive", f"{good}  other.tar.gz\n{good}  x{made.archive}\n", "missing_checksum"),
+                ("a line that ends in CR LF", f"{good}  {made.archive}\r\n", "missing_checksum"),
+                ("a name cut off by a form feed", f"{good}  {made.archive}\x0cx\n", "missing_checksum"),
+            ):
+                with self.subTest(name):
+                    found, expected = selected(text)
+                    self.assertEqual(found, status)
+                    self.assertEqual(expected == good, status == "ok")
 
 
 if __name__ == "__main__":

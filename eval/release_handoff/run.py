@@ -570,13 +570,16 @@ def handoff(args):
             actions = {}
             for case in ("changed", "revoked"):
                 actions[case] = observe(fresh, case)
+                if args.companion is None:
+                    # As before --companion existed: an executable that is gone is missing input
+                    # for main(), and one that changed is refused.
+                    require(fresh.digest() == digest, "installed executable changed during observation")
+                    continue
                 try:
                     still_same = fresh.digest() == digest
                 except OSError:
                     still_same = False
                 if not still_same:
-                    if args.companion is None:
-                        require(False, "installed executable changed during observation")
                     verdicts.append("FAIL")
                     result["reason"] = "artifact_modified_during_check"
                     break

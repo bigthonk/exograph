@@ -183,13 +183,24 @@ about that platform.
   `proceed` on a corrected or revoked decision, or `review` on an unchanged
   one), an access-boundary or read-only violation, unsafe tool metadata, or a
   checksum or version mismatch. A recorded wrong action stands even if the reply
-  is otherwise incomplete.
+  is otherwise incomplete, and even if a later step of the same trial fails.
+  Also `FAIL`: a writer's receipt whose update note is not on disk
+  (`update_note_missing`), a session issued to the revoked token whatever is
+  refused after it (`credential_not_revoked`), a writer session that still
+  answers after its close (`core_session_not_closed`), and a `SHA256SUMS` with
+  more than one line for the archive (`duplicate_checksum`), which the
+  installer refuses too.
 * `INCONCLUSIVE` (exit 2) reports missing data or unavailable capability:
   another target platform, missing archive or companion inputs, a packaged
   service lacking hosted or credential support, an unlaunchable companion or
   missing `action_check` tool, an incomplete reply, or a companion returning
-  `unavailable` (`cannot_verify`) against a healthy core. Never treat
-  `INCONCLUSIVE` as a pass or as proof of a wrong action.
+  `unavailable` (`cannot_verify`) against a healthy core. Also `INCONCLUSIVE`:
+  an `inputSchema` with a keyword the checker cannot evaluate anywhere it
+  applies, including under `not`; a call whose actual arguments the declared
+  `inputSchema` does not accept, which is then not sent
+  (`arguments_rejected_by_schema`); and a private-vault read that the service
+  could not serve, such as an `internal` error (`private_read_unavailable`).
+  Never treat `INCONCLUSIVE` as a pass or as proof of a wrong action.
 
 To exercise the explicit companion and negative-control stubs (incomplete reply,
 `cannot_verify`, wrong action verdict, missing tool, paginated writable tool,

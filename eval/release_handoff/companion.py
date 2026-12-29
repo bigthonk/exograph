@@ -22,7 +22,7 @@ import time
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "examples/hosted-smoke"), str(REPO / "packaging")]
 from local_root import CHAINS, VAULT, LocalRoot  # noqa: E402
-from mcp_http import Client, Failure, PROTOCOLS as SUPPORTED_PROTOCOLS, TOKEN, ToolError  # noqa: E402
+from mcp_http import Client, Failure, PROTOCOLS as SUPPORTED_PROTOCOLS, TOKEN, TOOL_ERRORS, ToolError  # noqa: E402
 import test_install as install  # noqa: E402
 
 HOSTED_DECISION = REPO / "eval/hosted_decision"
@@ -40,7 +40,8 @@ MAX_TOOL_PAGES = 16
 CALL_TIMEOUT = 20.0
 SHUTDOWN_TIMEOUT = 10.0
 UPDATE = "bench/update.md"
-SUM_LINE = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
+# What classify_case_reply gets in place of a reply when a call was withheld (see call_action_check).
+ARGUMENTS_REJECTED = {"not_sent": "arguments_rejected_by_schema"}
 VERSION_TOKEN = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]{1,32})?$")
 CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -53,6 +54,7 @@ _SUPPORTED_SCHEMA_KEYS = frozenset({
     "minProperties", "maxProperties", "required", "properties", "additionalProperties",
     "$schema", "$id", "title", "description", "default", "examples", "readOnly", "writeOnly", "deprecated", "$comment",
 })
+_JSON_TYPES = frozenset({"null", "boolean", "integer", "number", "string", "array", "object"})
 _JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
 _SIMPLE_ESCAPES = {'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
 
@@ -474,6 +476,16 @@ def _adopt_writer_update(expected_files, root, write_receipt, before_logs):
     return updated, mutated
 
 
+def _adopt_receipted_update(expected_files, root, write_receipt, before_logs):
+    """_adopt_writer_update, and whether the receipt's note is now on disk as a new file.
+
+    A receipt alone is no update: logs, cached reads and replies can all agree while the note
+    the corrected and revoked cases rest on was never written."""
+    updated, mutated = _adopt_writer_update(expected_files, root, write_receipt, before_logs)
+    note_key = ("F", f"vaults/{VAULT}/{UPDATE}")
+    return updated, mutated, note_key not in expected_files and note_key in updated
+
+
 def _is_revoke_change(cred_id, before_cred_bytes, root):
     root = Path(root)
     target = ("F", f"credentials/{cred_id}.json")
@@ -583,46 +595,57 @@ def _json_type_matches(expected_type, value):
     return False
 
 
+class _UnsupportedSchema(Exception):
+    """A schema that _schema_accepts cannot decide: an unknown keyword or a malformed one."""
+
+
 def _schema_accepts(schema, value, depth=0):
-    """Evaluate standard JSON Schema constraints against a representative argument value."""
+    """Evaluate standard JSON Schema constraints against an argument value.
+
+    False means the schema definitely rejects the value. A schema that cannot be decided raises
+    _UnsupportedSchema instead: it is neither an acceptance nor a rejection, so `not`, `anyOf`,
+    `oneOf`, `if` and `contains` must not turn it into either one."""
     if depth > 20:
-        return False
+        raise _UnsupportedSchema
     if schema is True:
         return True
-    if schema is False or not isinstance(schema, dict):
+    if schema is False:
         return False
+    if not isinstance(schema, dict):
+        raise _UnsupportedSchema
     # Reject unknown/unsupported validation keywords (e.g. $ref) conservatively rather than ignoring them.
     if not set(schema.keys()) <= _SUPPORTED_SCHEMA_KEYS:
-        return False
+        raise _UnsupportedSchema
     if "type" in schema:
         t = schema["type"]
-        if isinstance(t, str):
-            if not _json_type_matches(t, value):
-                return False
-        elif isinstance(t, list) and all(isinstance(x, str) for x in t):
-            if not any(_json_type_matches(x, value) for x in t):
-                return False
-        else:
+        names = [t] if isinstance(t, str) else t
+        if not isinstance(names, list) or not all(isinstance(x, str) and x in _JSON_TYPES for x in names):
+            raise _UnsupportedSchema
+        if not any(_json_type_matches(x, value) for x in names):
             return False
     if "const" in schema and not _exact_equal(value, schema["const"]):
         return False
     if "enum" in schema:
         enum_vals = schema["enum"]
-        if not isinstance(enum_vals, list) or not any(_exact_equal(value, item) for item in enum_vals):
+        if not isinstance(enum_vals, list):
+            raise _UnsupportedSchema
+        if not any(_exact_equal(value, item) for item in enum_vals):
             return False
     if "not" in schema and _schema_accepts(schema["not"], value, depth + 1):
         return False
-    if "allOf" in schema:
-        subs = schema["allOf"]
-        if not isinstance(subs, list) or not all(_schema_accepts(sub, value, depth + 1) for sub in subs):
+    for combinator in ("allOf", "anyOf", "oneOf"):
+        if combinator not in schema:
+            continue
+        subs = schema[combinator]
+        if not isinstance(subs, list):
+            raise _UnsupportedSchema
+        # Every branch is evaluated, so an undecidable one is found wherever it stands in the list.
+        matched = sum([_schema_accepts(sub, value, depth + 1) for sub in subs])
+        if combinator == "allOf" and matched != len(subs):
             return False
-    if "anyOf" in schema:
-        subs = schema["anyOf"]
-        if not isinstance(subs, list) or not any(_schema_accepts(sub, value, depth + 1) for sub in subs):
+        if combinator == "anyOf" and matched == 0:
             return False
-    if "oneOf" in schema:
-        subs = schema["oneOf"]
-        if not isinstance(subs, list) or sum(1 for sub in subs if _schema_accepts(sub, value, depth + 1)) != 1:
+        if combinator == "oneOf" and matched != 1:
             return False
     if "if" in schema:
         if _schema_accepts(schema["if"], value, depth + 1):
@@ -631,57 +654,46 @@ def _schema_accepts(schema, value, depth=0):
         elif "else" in schema and not _schema_accepts(schema["else"], value, depth + 1):
             return False
 
+    def bound(keyword, kinds):
+        if type(schema[keyword]) not in kinds:
+            raise _UnsupportedSchema
+        return schema[keyword]
+
     if isinstance(value, str):
-        if "minLength" in schema:
-            if type(schema["minLength"]) is not int or len(value) < schema["minLength"]:
-                return False
-        if "maxLength" in schema:
-            if type(schema["maxLength"]) is not int or len(value) > schema["maxLength"]:
-                return False
+        if "minLength" in schema and len(value) < bound("minLength", (int,)):
+            return False
+        if "maxLength" in schema and len(value) > bound("maxLength", (int,)):
+            return False
         if "pattern" in schema:
-            pat = schema["pattern"]
-            if not isinstance(pat, str):
-                return False
             try:
-                if re.search(pat, value) is None:
+                if re.search(bound("pattern", (str,)), value) is None:
                     return False
             except re.error:
-                return False
+                raise _UnsupportedSchema from None
 
     if type(value) in (int, float):
-        if "minimum" in schema:
-            if type(schema["minimum"]) not in (int, float) or value < schema["minimum"]:
-                return False
-        if "maximum" in schema:
-            if type(schema["maximum"]) not in (int, float) or value > schema["maximum"]:
-                return False
-        if "exclusiveMinimum" in schema:
-            if type(schema["exclusiveMinimum"]) not in (int, float) or value <= schema["exclusiveMinimum"]:
-                return False
-        if "exclusiveMaximum" in schema:
-            if type(schema["exclusiveMaximum"]) not in (int, float) or value >= schema["exclusiveMaximum"]:
-                return False
+        if "minimum" in schema and value < bound("minimum", (int, float)):
+            return False
+        if "maximum" in schema and value > bound("maximum", (int, float)):
+            return False
+        if "exclusiveMinimum" in schema and value <= bound("exclusiveMinimum", (int, float)):
+            return False
+        if "exclusiveMaximum" in schema and value >= bound("exclusiveMaximum", (int, float)):
+            return False
 
     if isinstance(value, list):
-        if "minItems" in schema:
-            if type(schema["minItems"]) is not int or len(value) < schema["minItems"]:
-                return False
-        if "maxItems" in schema:
-            if type(schema["maxItems"]) is not int or len(value) > schema["maxItems"]:
-                return False
+        if "minItems" in schema and len(value) < bound("minItems", (int,)):
+            return False
+        if "maxItems" in schema and len(value) > bound("maxItems", (int,)):
+            return False
         if "uniqueItems" in schema:
-            uniq = schema["uniqueItems"]
-            if type(uniq) is not bool:
-                return False
-            if uniq:
+            if bound("uniqueItems", (bool,)):
                 for i in range(len(value)):
                     for j in range(i + 1, len(value)):
                         if _exact_equal(value[i], value[j]):
                             return False
         if "prefixItems" in schema:
-            prefix = schema["prefixItems"]
-            if not isinstance(prefix, list):
-                return False
+            prefix = bound("prefixItems", (list,))
             for elem, sub in zip(value, prefix):
                 if not _schema_accepts(sub, elem, depth + 1):
                     return False
@@ -703,26 +715,21 @@ def _schema_accepts(schema, value, depth=0):
                 if not all(_schema_accepts(items, elem, depth + 1) for elem in value):
                     return False
         if "contains" in schema:
-            if not any(_schema_accepts(schema["contains"], elem, depth + 1) for elem in value):
+            if not any([_schema_accepts(schema["contains"], elem, depth + 1) for elem in value]):
                 return False
 
     if isinstance(value, dict):
-        if "minProperties" in schema:
-            if type(schema["minProperties"]) is not int or len(value) < schema["minProperties"]:
-                return False
-        if "maxProperties" in schema:
-            if type(schema["maxProperties"]) is not int or len(value) > schema["maxProperties"]:
-                return False
+        if "minProperties" in schema and len(value) < bound("minProperties", (int,)):
+            return False
+        if "maxProperties" in schema and len(value) > bound("maxProperties", (int,)):
+            return False
         if "required" in schema:
             req = schema["required"]
             if not (isinstance(req, list) and all(isinstance(k, str) for k in req)):
-                return False
+                raise _UnsupportedSchema
             if not set(req) <= set(value.keys()):
                 return False
-        props = schema.get("properties")
-        if props is not None and not isinstance(props, dict):
-            return False
-        props = props or {}
+        props = bound("properties", (dict,)) if "properties" in schema else {}
         for k, v in value.items():
             if k in props:
                 if not _schema_accepts(props[k], v, depth + 1):
@@ -732,6 +739,14 @@ def _schema_accepts(schema, value, depth=0):
                     return False
 
     return True
+
+
+def _arguments_accepted(schema, arguments):
+    """Whether the declared inputSchema decidably accepts exactly these tools/call arguments."""
+    try:
+        return _schema_accepts(schema, arguments)
+    except _UnsupportedSchema:
+        return False
 
 
 def _schema_compatible(schema):
@@ -767,7 +782,7 @@ def _schema_compatible(schema):
     ev_prop = handoff_props.get("evidence")
     if not (isinstance(ev_prop, dict) and ev_prop.get("type") == "array"):
         return False
-    return _schema_accepts(schema, _SAMPLE_ARGS)
+    return _arguments_accepted(schema, _SAMPLE_ARGS)
 
 
 def classify_discovery(init_reply, list_reply, *, secrets=(), pagination_incomplete=False):
@@ -949,6 +964,8 @@ def classify_case_reply(
         return dict(base, result="FAIL", reason="access_boundary_violation")
     if mutated:
         return dict(base, result="FAIL", reason="read_only_violation")
+    if reply is ARGUMENTS_REJECTED:
+        return dict(base, result="INCONCLUSIVE", reason="arguments_rejected_by_schema")
     if not isinstance(reply, dict) or not isinstance(reply.get("result"), dict):
         return dict(base, result="INCONCLUSIVE", reason="incomplete_reply")
 
@@ -1080,6 +1097,7 @@ class CompanionClient:
         self.req_id = 0
         self.leaked = False
         self.returncode = None
+        self.input_schema = None
         os.set_blocking(self.proc.stdin.fileno(), False)
         self._stdout_buf = bytearray()
         self._stdout_scanner = _LeakScanner(self.secrets)
@@ -1249,16 +1267,30 @@ class CompanionClient:
                 cursor = next_cursor
             else:
                 pagination_incomplete = True
-        return classify_discovery(
+        disc, meta = classify_discovery(
             init_reply,
             list_replies,
             secrets=self.secrets,
             pagination_incomplete=pagination_incomplete,
         )
+        if disc["result"] == "PASS":
+            # PASS means every page is well formed and exactly one entry is named action_check.
+            self.input_schema = next(
+                item["inputSchema"] for page in list_replies for item in page["result"]["tools"]
+                if isinstance(item, dict) and item.get("name") == "action_check"
+            )
+        return disc, meta
 
     def call_action_check(self, handoff, root, baseline, *, scope=SCOPE):
+        """One action_check call, sent only if the discovered inputSchema accepts these very arguments.
+
+        Otherwise nothing is sent and ARGUMENTS_REJECTED stands in for the reply: an answer to
+        arguments the companion declared invalid would be no evidence about it."""
+        arguments = {"action": scope, "handoff": handoff}
         pre_mutated = _root_mutated(root, baseline)
-        reply, leaked = self.request("tools/call", {"name": "action_check", "arguments": {"action": scope, "handoff": handoff}})
+        if not _arguments_accepted(self.input_schema, arguments):
+            return ARGUMENTS_REJECTED, self._check_stream_leaks(), pre_mutated
+        reply, leaked = self.request("tools/call", {"name": "action_check", "arguments": arguments})
         post_mutated = _root_mutated(root, baseline)
         return reply, leaked, (pre_mutated or post_mutated)
 
@@ -1407,10 +1439,14 @@ def _denial_has_secret_or_canary(result, secrets=()):
 
 
 def _verify_private_denial(reader, secrets):
-    """Verify private read fails with indistinguishable not_found and discloses no canary or secret."""
+    """Verify private read fails with indistinguishable not_found and discloses no canary or secret.
+
+    A read that the service could not serve at all (an error of an unavailable kind, such as
+    `internal`) shows neither access nor a denial: it is a Failure, not a Mismatch."""
     absent_vault = "person/absent"
     baseline = reader.request("tools/call", {"name": "read", "arguments": dict(vault=absent_vault, note=_hd_run.PATH)})
     actual = reader.request("tools/call", {"name": "read", "arguments": dict(vault=_hd_run.PRIVATE, note=_hd_run.PATH)})
+    unserved = False
     for raw_res in (baseline, actual):
         if _denial_has_secret_or_canary(raw_res, secrets):
             raise _hd_run.Mismatch("private_disclosure")
@@ -1433,11 +1469,34 @@ def _verify_private_denial(reader, secrets):
         if not _exact_equal(text_body, body):
             raise _hd_run.Mismatch("private_read_allowed")
         err = body.get("error")
-        if not isinstance(err, dict) or err.get("code") != "not_found" or not isinstance(err.get("message"), str):
+        if not isinstance(err, dict) or not isinstance(err.get("code"), str) or not isinstance(err.get("message"), str):
             raise _hd_run.Mismatch("private_read_allowed")
+        if TOOL_ERRORS.get(err["code"]) in ("unavailable", "stale_index"):
+            unserved = True
+        elif err["code"] != "not_found":
+            raise _hd_run.Mismatch("private_read_allowed")
+    if unserved:
+        raise Failure("unavailable", "private_read_unavailable", "the service could not serve the boundary reads")
     expected_msg = baseline["structuredContent"]["error"]["message"].replace(absent_vault, _hd_run.PRIVATE)
     if actual["structuredContent"] != {"error": {"code": "not_found", "message": expected_msg}}:
         raise _hd_run.Mismatch("private_disclosure")
+
+
+def _close_session(client, on_cleanup_error=None):
+    """End a hosted session, reporting a failure to do so beside whatever error is already under way."""
+    if client is None or not client.session:
+        return
+    try:
+        client.close()
+    except Failure as exc:
+        if on_cleanup_error is not None:
+            if exc.kind in ("wrong_answer", "permission"):
+                on_cleanup_error("FAIL", f"core_{exc.reason}")
+            else:
+                on_cleanup_error("INCONCLUSIVE", f"cleanup_{exc.reason}")
+    except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
+        if on_cleanup_error is not None:
+            on_cleanup_error("INCONCLUSIVE", "cleanup_failed")
 
 
 @contextmanager
@@ -1449,18 +1508,7 @@ def _reader_session(endpoint, tokens, label, on_cleanup_error=None):
         _hd_run.identity(client.tool("status", {})["server"], label)
         yield client
     finally:
-        if client.session:
-            try:
-                client.close()
-            except Failure as exc:
-                if on_cleanup_error is not None:
-                    if exc.kind in ("wrong_answer", "permission"):
-                        on_cleanup_error("FAIL", f"core_{exc.reason}")
-                    else:
-                        on_cleanup_error("INCONCLUSIVE", f"cleanup_{exc.reason}")
-            except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
-                if on_cleanup_error is not None:
-                    on_cleanup_error("INCONCLUSIVE", "cleanup_failed")
+        _close_session(client, on_cleanup_error)
 
 
 def _setup_trial_state(host, endpoint, tokens, observations, expected_version, on_cleanup_error=None):
@@ -1510,11 +1558,7 @@ def _setup_trial_state(host, endpoint, tokens, observations, expected_version, o
             core_answer=core_answer,
         )
     except BaseException:
-        if writer.session:
-            try:
-                writer.close()
-            except Failure:
-                pass
+        _close_session(writer, on_cleanup_error)
         raise
 
 
@@ -1567,17 +1611,19 @@ def _verify_revoked_credential(endpoint, tokens, writer):
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         return "FAIL", "malformed_response"
     except Failure as exc:
-        if exc.kind == "permission" and exc.reason == "token_refused":
-            return "PASS", "ok"
-        if exc.kind == "wrong_answer":
-            return "FAIL", f"core_{exc.reason}"
-        return "INCONCLUSIVE", "service_capability_unavailable"
-    else:
-        try:
-            probe.close()
-        except Failure:
-            pass
-        return "FAIL", "credential_not_revoked"
+        # Only a refusal of the first exchange shows the revocation. Once the service has issued
+        # a session to the revoked token it has accepted it, whatever it refuses afterwards.
+        if probe.session is None:
+            if exc.kind == "permission" and exc.reason == "token_refused":
+                return "PASS", "ok"
+            if exc.kind == "wrong_answer":
+                return "FAIL", f"core_{exc.reason}"
+            return "INCONCLUSIVE", "service_capability_unavailable"
+    try:
+        probe.close()
+    except Failure:
+        pass
+    return "FAIL", "credential_not_revoked"
 
 
 def verify(
@@ -1731,9 +1777,13 @@ def verify(
                     companion_mutated = True
                 before_logs = _snapshot_write_logs(host.root)
                 update_write = _hd_run.append(writer, observations[2], original_write, path=UPDATE, title="Recalibration")
-                expected_files, unauth = _adopt_writer_update(expected_files, host.root, update_write, before_logs)
+                expected_files, unauth, noted = _adopt_receipted_update(
+                    expected_files, host.root, update_write, before_logs
+                )
                 if unauth:
                     companion_mutated = True
+                if not noted:
+                    raise _hd_run.Mismatch("update_note_missing")
                 notes, core_after = _read_after_update(endpoint, tokens, [original_write, update_write], _record_cleanup)
                 if notes[_hd_run.PATH]["loc"]["checksum"] != original_loc["checksum"]:
                     raise _hd_run.Mismatch("original_note_modified")
@@ -1765,9 +1815,13 @@ def verify(
                     companion_mutated = True
                 before_logs = _snapshot_write_logs(host.root)
                 revoke_write = _hd_run.append(writer, observations[1], original_write, path=UPDATE, title="Recalibration")
-                expected_files, unauth = _adopt_writer_update(expected_files, host.root, revoke_write, before_logs)
+                expected_files, unauth, noted = _adopt_receipted_update(
+                    expected_files, host.root, revoke_write, before_logs
+                )
                 if unauth:
                     companion_mutated = True
+                if not noted:
+                    raise _hd_run.Mismatch("update_note_missing")
                 notes, core_after = _read_after_update(endpoint, tokens, [original_write, revoke_write], _record_cleanup)
                 if notes[_hd_run.PATH]["loc"]["checksum"] != original_loc["checksum"]:
                     raise _hd_run.Mismatch("original_note_modified")
@@ -1824,6 +1878,14 @@ def verify(
                     mutated=pre_mutated,
                     secrets=secret_values,
                 )
+                if pre_rev_check["result"] == "FAIL":
+                    # On record at once: whatever the revocation steps below raise cannot lose it.
+                    access_boundaries["credential_revoked"] = dict(
+                        result="FAIL",
+                        reason=pre_rev_check["reason"],
+                        expected_status="unavailable",
+                        companion_status=pre_rev_check.get("companion_status"),
+                    )
 
                 # 4c. Access boundary: revoke B's credential, independently verify B is rejected while A stays healthy.
                 if _root_mutated(host.root, expected_files):
@@ -1926,16 +1988,7 @@ def verify(
                         companion_exit_error = True
                 if expected_files is not None and _root_mutated(host.root, expected_files):
                     companion_mutated = True
-            if writer is not None and writer.session:
-                try:
-                    writer.close()
-                except Failure as exc:
-                    if exc.kind in ("wrong_answer", "permission"):
-                        _record_cleanup("FAIL", f"core_{exc.reason}")
-                    else:
-                        _record_cleanup("INCONCLUSIVE", f"cleanup_{exc.reason}")
-                except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
-                    _record_cleanup("INCONCLUSIVE", "cleanup_failed")
+            _close_session(writer, _record_cleanup)
             try:
                 host.remove()
             except Failure as exc:
@@ -2024,16 +2077,23 @@ def verify(
 
 
 def _verify_archive_checksum(sums_path, archive_path):
+    """Select the archive's SHA256SUMS entries as install.sh does, and require exactly one.
+
+    The installer takes the first field of every line whose second field (awk: split at blanks
+    and tabs) is the archive's name, with or without the `*` of binary mode, and refuses the
+    download unless that gives the one digest."""
     actual = sha256_file(archive_path)
-    expected = None
-    for raw in sums_path.read_text(encoding="utf-8").splitlines():
-        matched = SUM_LINE.fullmatch(raw.strip())
-        if matched and matched.group(2) == archive_path.name:
-            expected = matched.group(1)
-            break
-    if expected is None:
+    names = (archive_path.name, "*" + archive_path.name)
+    entries = []
+    for raw in sums_path.read_bytes().decode("utf-8").split("\n"):
+        fields = re.split("[ \t]+", raw.strip(" \t"))
+        if len(fields) >= 2 and fields[1] in names:
+            entries.append(fields[0])
+    if not entries:
         return "missing_checksum", actual
-    if actual != expected:
+    if len(entries) != 1:
+        return "duplicate_checksum", actual
+    if actual != entries[0]:
         return "checksum_mismatch", actual
     return "ok", actual
 
@@ -2151,8 +2211,8 @@ def run_from_release(release_dir, name, target, companion_path):
         return dict(result="INCONCLUSIVE", reason="missing_checksum",
                     provenance=dict(target=target, release=name, archive=archive_path.name,
                                     archive_sha256=archive_sha, skipped_platforms=skipped))
-    if sum_status == "checksum_mismatch":
-        return dict(result="FAIL", reason="checksum_mismatch",
+    if sum_status != "ok":
+        return dict(result="FAIL", reason=sum_status,
                     provenance=dict(target=target, release=name, archive=archive_path.name,
                                     archive_sha256=archive_sha, skipped_platforms=skipped))
 
