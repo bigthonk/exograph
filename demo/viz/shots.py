@@ -190,7 +190,7 @@ def main():
     ap.add_argument("--session-as", help="for $replay: record a session as this identity first (not with --url)")
     ap.add_argument("--session-for", action="append", default=[], help="the identities --session-as acts for")
     ap.add_argument("--exograph", "--binary", dest="exograph", default=os.environ.get("EXOGRAPH_BINARY") or
-                    os.path.join(REPO, "target", "release", "exograph"))
+                    os.path.join(REPO, "rattle", "rust", "target", "release", "exograph"))
     ap.add_argument("--chrome")
     ap.add_argument("--budget", type=int, default=6000, help="virtual milliseconds Chrome gives each page")
     a = ap.parse_args()

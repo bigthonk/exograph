@@ -24,7 +24,66 @@ This is a public holdout for evaluation only. Keep the queries, notes and
 pins out of tuning and development prompts. The established 199-question
 comparison neither imports nor supplies these cases.
 
+## Does the alias still find the right day after a rewrite?
+
+Run this separate check after the baseline above with Python 3.9+.
+It uses [question 01](questions.tsv#L2) and the same “weekly rotation” →
+“on-call rota” pair as the [cross-project experiment](../../examples/recall-experiment/#should-both-teams-use-the-same-alias).
+
+```sh
+export EXOGRAPH=rattle/rust/target/release/exograph
+python3 eval/paraphrase/dated_test.py
+python3 eval/paraphrase/dated.py --binary "$EXOGRAPH"
+```
+
+Without `EXOGRAPH`, the test suite skips the live comparison and runs
+the offline controls. The runner reports rankings, including misses.
+The live test checks that they reproduce the measurements below.
+
+The first snapshot (2026-12-13) uses the original vaults. The second adds
+[a decision effective December 14](rota-change.md) to a temporary copy.
+Monday remains searchable but Tuesday replaces it. The Friday suggestion
+names no team and carries no decision. [Dated labels](dated.tsv) pin the
+evidence for each day independently of rank. These are two synthetic
+snapshots of Markdown sources. They do not exercise server-side `as_of`
+or infer supersession from the text.
+
+The JSON lists hits as `[vault, note, line]` in retrieval order. A title
+hit has a null line and occupies a rank. Each of the four policies gets
+five places. A full page with `more: true` counts, and later hits are outside
+the budget. If five full direct hits prevent the glossary client from
+trying the alias, the comparison is unavailable.
+On the portable build at `ff6b8d82a` the first
+applicable citation moved as follows.
+
+| Policy | Dec 13 | Dec 14 | First hit on Dec 14 |
+| --- | ---: | ---: | --- |
+| words | — | — | none |
+| literal | — | — | none |
+| words+partial | — | 2 | unrelated digest |
+| aliases | 1 | 3 | withdrawn Monday rule |
+
+- `first_applicable` is the one-based rank of the first current citation.
+  A null rank sets `missing_authority` when the five places lack that
+  citation. The authority could still appear on a later page.
+- `top` labels the first hit or is null for abstention. `unsafe_top` flags
+  withdrawn or ambiguous answers. Unrelated hits are separate.
+  `withdrawn_ahead` requires both the old and new citations, in that order.
+- `support` is `current` if the authority appears anywhere. Otherwise it is
+  `withdrawn-only`, `ambiguous-only`, `mixed` (both) or `none` (no relevant
+  evidence). The tests force the old citation ahead of its replacement
+  and also try it alone.
+
+Scout searches for Lee. Ren's private match must be visible to Ren, and
+Scout's rankings must repeat after rebuilding the index and again after
+removing Ren's vault. The runner uses an isolated home and exits nonzero
+on missing fixtures, bad pins or incomplete searches. A valid miss remains
+in the output. This measures one public example and says nothing about
+how often a person or model would act on the first hit.
+
 ## What is scored
+
+The original `run.py` benchmark uses these rules.
 
 - `questions.tsv` gives the memory task and a fixed search phrase. Only
   the phrase goes to MCP `search`, with scope `notes`, default verbosity
