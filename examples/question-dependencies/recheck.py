@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision-watch"))
 from watch import parse, read_line, record, ref, relations, require, server_scope  # noqa: E402
 
 MARKER = "measurable: "
+WITHDRAWN = "withdrawn:"
 MAX_ROWS = 1024
 OPPOSITE = {"yes": "no", "no": "yes"}
 OUTGOING = {"supersedes": "supersedes", "contradiction": "contradicts"}
@@ -90,9 +91,12 @@ class Graph:
                 require(self.node(dispute)["category"] == "contradiction")
                 disputes.add(ref(dispute))
             elif edge["name"] == "mentions":
-                # Most mentions are no dependency. Only a dependency line takes a place.
+                # Most mentions are no dependency. Only a dependency line takes a place,
+                # and a pointer in the prose of a note has no line behind it at all.
+                require(source["vault"] == self.vault)
+                if source.get("line_id") is None:
+                    continue
                 other = record.key_of(source)
-                require(other[0] == self.vault)
                 seen, _ = read_line(self.reader, other, self.notes)
                 require(seen["loc"] == source)
                 if seen["category"] == "dependency":
@@ -147,18 +151,22 @@ class Graph:
         for end in (dependent, premise):
             require(self.stated(end)[0]["category"] == "question")
         chain = self.replacements(key, line)
+        # Each line of the chain withdraws the line it points at, so a withdrawn
+        # withdrawal puts the dependency back. Any other replacement needs review.
         # An undisputed withdrawal retires the line, and the objections made to it go
-        # with it. An objection to the withdrawal leaves the dependency in doubt, with
-        # every objection to either line beside it.
+        # with it. An objection to any line of the chain leaves the dependency in doubt,
+        # with every objection beside it.
         objections = set(line["disputes"])
         doubted = set()
         for replacement in chain:
+            require(self.node(replacement)["words"].casefold().startswith(WITHDRAWN))
             doubted |= self.node(replacement)["disputes"]
-        retired = bool(chain) and not doubted
+        retired = len(chain) % 2 == 1 and not doubted
         edge = dict(ref=ref(key), dependent=ref(dependent), premise=ref(premise),
                     needs=line["shape"].split()[2],
                     contested=[] if retired else sorted(objections | doubted),
-                    retired=ref(chain[-1]) if retired else None, objections=sorted(objections))
+                    retired=ref(chain[-1]) if retired else None, objections=sorted(objections),
+                    restored=ref(chain[-1]) if chain and len(chain) % 2 == 0 else None)
         self.edges[ref(key)] = edge
         return edge
 
@@ -394,6 +402,9 @@ def inspect(reader, adopted, asked, limit):
                              objections=edge["objections"])
                         for edge in graph.edges.values() if edge["retired"]),
                        key=lambda item: item["dependency"]),
+        restored=sorted((dict(dependency=edge["ref"], by=edge["restored"])
+                         for edge in graph.edges.values() if edge["restored"]),
+                        key=lambda item: item["dependency"]),
         # Every objection that was read, also one to another objection or to a retired line.
         objections=sorted((dict(ref=ref(key), against=sorted(map(ref, line["outgoing"])),
                                 replaced_by=line["replaced"])

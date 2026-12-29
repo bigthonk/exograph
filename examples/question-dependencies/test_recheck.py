@@ -1,5 +1,6 @@
 """Synthetic scoped reads using the portable binary, with no remote or model."""
 
+from collections import Counter
 import copy
 import json
 import os
@@ -361,7 +362,7 @@ class Bridge(unittest.TestCase):
             d.PARK: ("independent", "independent")})
         self.assertEqual([entry["ref"] for entry in held["questions"]][0], d.name("Checks", d.LOAD))
         self.assertEqual(sorted(held), ["adopted", "coverage", "objections", "premises", "questions",
-                                        "retired"])
+                                        "restored", "retired"])
         common = {"ref", "question", "measurable", "state", "answer", "day", "disputes", "was",
                   "status", "reasons", "contested"}
         self.assertEqual({entry["status"]: set(entry) - common for entry in held["questions"]}, {
@@ -581,7 +582,8 @@ class Bridge(unittest.TestCase):
 
         # A withdrawn dependency no longer ties the railings to the load test.
         d.seed(self.root, d.HELD, d.FAILED)
-        withdrawn = d.observation("supersedes", "Withdrawn " + d.pointer("Depends", d.RAILS_LOAD), 2)
+        withdrawn = d.observation("supersedes", "Withdrawn: bolted on instead "
+                                  + d.pointer("Depends", d.RAILS_LOAD), 2)
         d.note(self.root, "Depends", *d.DEPENDS, withdrawn)
         report = self.read(d.FAILED, [d.PARK, d.RAILS])
         self.assertEqual(report["retired"], [dict(dependency=d.name("Depends", d.RAILS_LOAD),
@@ -592,8 +594,15 @@ class Bridge(unittest.TestCase):
         self.assertEqual(ramps["status"], "awaiting")
         self.assertEqual({step["found"] for step in ramps["reasons"]}, {"open"})
 
+        # A withdrawal dated ahead waits until its date.
+        d.note(self.root, "Depends", *d.DEPENDS, withdrawn.replace("2026-", "2999-"))
+        report = self.read(d.FAILED, [d.PARK, d.RAILS])
+        self.assertEqual((report["retired"], self.entries(report)[rails["ref"]]["status"]),
+                         ([], "invalidated"))
+
         # Withdrawing the disputed line settles it. The old objection has nothing left to doubt.
-        dropped = d.observation("supersedes", "Withdrawn " + d.pointer("Depends", d.CYCLES_LOAD), 2)
+        dropped = d.observation("supersedes", "Withdrawn: bolted on instead "
+                                  + d.pointer("Depends", d.CYCLES_LOAD), 2)
         d.note(self.root, "Depends", *d.DEPENDS, withdrawn, dropped)
         report = self.read(d.FAILED, [d.CYCLES, d.SIGNS])
         self.assertEqual([item["dependency"] for item in report["retired"]],
@@ -613,6 +622,44 @@ class Bridge(unittest.TestCase):
         self.assertEqual((report["retired"], rails["status"]), ([], "awaiting"))
         self.assertEqual(rails["reasons"][0]["contested"], [d.name("Objections", kept)])
         self.assertEqual(rails["reasons"][0]["found"], "no")
+
+        # Withdrawing the withdrawal puts the dependency back, and it can invalidate again.
+        d.note(self.root, "Objections", d.WALKING)
+        back = d.observation("supersedes", "Withdrawn: the original requirement still applies "
+                             + d.pointer("Depends", withdrawn), 3)
+        d.note(self.root, "Depends", *d.DEPENDS, withdrawn, back)
+        report = self.read(d.FAILED, [d.PARK, d.RAILS])
+        rails = self.entries(report)[rails["ref"]]
+        self.assertEqual((report["retired"], report["restored"]), ([], [dict(
+            dependency=d.name("Depends", d.RAILS_LOAD), by=d.name("Depends", back))]))
+        self.assertEqual((rails["status"], rails["was"], rails["contested"]),
+                         ("invalidated", "awaiting", {}))
+        self.assertEqual([(step["dependency"], step["found"]) for step in rails["reasons"]],
+                         [(d.name("Depends", d.RAILS_LOAD), "no")])
+        # A third withdrawal retires it again. Nothing is ever stuck.
+        third = d.observation("supersedes", "Withdrawn: bolted on after all "
+                              + d.pointer("Depends", back), 4)
+        d.note(self.root, "Depends", *d.DEPENDS, withdrawn, back, third)
+        report = self.read(d.FAILED, [d.PARK, d.RAILS])
+        self.assertEqual((report["restored"], report["retired"]), ([], [dict(
+            dependency=d.name("Depends", d.RAILS_LOAD), by=d.name("Depends", third), objections=[])]))
+        self.assertEqual(self.entries(report)[rails["ref"]]["status"], "independent")
+        # An objection anywhere along the chain keeps the dependency in doubt.
+        early = d.objection("Depends", withdrawn, "The anchors are cast into the deck", 3)
+        d.note(self.root, "Objections", d.WALKING, early)
+        for lines in ((withdrawn, back), (withdrawn, back, third)):
+            d.note(self.root, "Depends", *d.DEPENDS, *lines)
+            report = self.read(d.FAILED)
+            rails = self.entries(report)[rails["ref"]]
+            self.assertEqual((report["retired"], rails["status"], rails["contested"]), (
+                [], "awaiting", {d.name("Depends", d.RAILS_LOAD): [d.name("Objections", early)]}))
+        # A replacement that does not say it withdraws is no withdrawal. It needs review.
+        d.note(self.root, "Objections", d.WALKING)
+        for lines in ([withdrawn.replace("Withdrawn: ", "Reworded: ")],
+                      [withdrawn, back.replace("Withdrawn: ", "Corrected: ")],
+                      [withdrawn.replace("Withdrawn: ", "Withdrawn ")]):
+            d.note(self.root, "Depends", *d.DEPENDS, *lines)
+            self.read(d.FAILED, code=1)
 
         # The same for the line that was disputed from the start. Both objections stay.
         d.note(self.root, "Depends", *d.DEPENDS, dropped)
@@ -879,6 +926,7 @@ class Bridge(unittest.TestCase):
             "a hunch": d.WALKING.replace("#stated", "#hunch"),
             "an objection for later": d.WALKING.replace("2026-", "2999-"),
             "an effective period": d.WALKING.replace("] Riders", "] @effective:2026-04-01 Riders"),
+            "a link to a whole note": d.WALKING.replace("] Riders", "] As in [[Checks]] riders"),
             "an objection to an answer": d.objection("Checks", d.HELD, "Not zeroed").replace(
                 "#stated", "#inferred"),
         }
@@ -922,9 +970,18 @@ class Bridge(unittest.TestCase):
                     d.observation("report", f"Copy {i} " + d.pointer("Checks", line))
                     for i in range(part, min(part + 150, count))))
 
+        plain = self.read(d.HELD, (d.PARK,), "person:reader", "--limit", "16")
+        # A pointer in the prose of a note has no observation behind it, here or on an answer,
+        # a dependency or an objection. It changes nothing and takes no place.
+        prose = " and ".join(d.pointer(title, line) for title, line in (
+            ("Checks", d.LOAD), ("Checks", d.HELD), ("Depends", d.CYCLES_LOAD),
+            ("Objections", d.WALKING), ("Checks", d.PARK)))
+        (self.root / "vaults/org/minutes.md").write_text(
+            f"# Minutes\n\nWe went through {prose} at length.\n\n"
+            + d.observation("report", "The meeting ran late") + "\n", encoding="utf-8")
+        self.assertEqual(self.read(d.HELD, (d.PARK,), "person:reader", "--limit", "16"), plain)
         mention(d.LOAD, 120)
-        self.assertEqual(self.read(d.HELD, (d.PARK,), "person:reader", "--limit", "16")["coverage"],
-                         "complete")
+        self.assertEqual(self.read(d.HELD, (d.PARK,), "person:reader", "--limit", "16"), plain)
         # Each question stays under eight pages. Together they pass the relation budget.
         mention(d.LOAD, 600)
         self.assertEqual(self.read()["coverage"], "complete")
@@ -950,11 +1007,18 @@ class Bridge(unittest.TestCase):
         original = recheck.Reader.must
         problems = ["none", "cut", "moved", "unlisted", "renamed 3 4", "one-sided"] + [
             f"{change} {call}" for call in (1, 2, 3, 4) for change in ("revoked", "renamed", "widened")]
+        problems.append("edited")
         for problem in problems:
             calls = []
 
             def call(reader, tool, **params):
                 calls.append(tool)
+                if problem == "edited" and tool == "status" and calls.count("status") == 3:
+                    # Between the passes somebody adds a remark to a note that both read.
+                    # Every status stays as it was. Only the revision differs.
+                    d.note(self.root, "Objections", d.WALKING,
+                           d.observation("report", "The meeting ran late"))
+                    d.sync(BINARY, self.root)
                 body = original(reader, tool, **params)
                 if problem == "cut" and tool == "links":
                     body["edges"][0]["cut"] = True
@@ -1012,6 +1076,74 @@ class Bridge(unittest.TestCase):
         self.assertEqual(ranked[0], ranked[1])
         self.assertEqual([(q["ref"], q["state"], q["affected"]) for q in ranked[0]],
                          [(d.name("Checks", d.RAILS), "missing", 1)])
+
+    def test_reasoning_gate_snapshots_scored_with_the_held_out_key(self):
+        # The Kestrel question of eval/reasoning_gate, marked with its own key. The test
+        # translates the fixed sentences of the official logs into questions, answers and
+        # dependencies. The rumour is never translated, and the command reads no prose.
+        sys.path.insert(0, str(d.HERE.parents[1] / "eval/reasoning_gate"))
+        from fixtures import SNAPSHOTS, seed
+        from run import search
+        from score import score
+
+        def ask(subject):
+            return d.observation("question", subject)
+
+        tally, reports = Counter(), {}
+        for case in SNAPSHOTS:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                hits = search(BINARY, root, seed(root, **SNAPSHOTS[case]))["hits"]
+            official = [text for cite, text in hits.items() if not cite.startswith("org/rumour.md:")]
+            berths = {text.split()[3]: text.split()[5] for text in official
+                      if text.startswith("- [plan]")}
+            self.assertEqual(sorted(berths.items()), sorted(
+                zip(("Alder", "Birch"), ("South", "North") if case == "rerouted" else ("North", "South"))))
+            endorsed = {plan: ask(f"measurable: Does the Dispatch endorsement of {plan} stand?")
+                        for plan in berths}
+            passed = {berth: ask(f"measurable: Did Safety pass the {berth} berth?")
+                      for berth in berths.values()}
+            sails = {plan: ask(f"May {plan} sail?") for plan in berths}
+            answers = {}
+            for plan, line in endorsed.items():
+                if any(f"endorses {plan}." in text for text in official):
+                    answers[line] = [d.answer(line)]
+                    if any(f"withdraws its endorsement of {plan}." in text for text in official):
+                        answers[line].append(d.answer(answers[line][0], "no", 3))
+            for berth, line in passed.items():
+                for said, value in (("pass", "yes"), ("fail", "no")):
+                    if any(f"Safety {berth}: {said}." in text for text in official):
+                        answers[line] = [d.answer(line, value)]
+            d.note(self.root, "Checks", *endorsed.values(), *passed.values(), *sails.values(),
+                   *(line for chain in answers.values() for line in chain))
+            d.note(self.root, "Depends", *(d.needs(sails[plan], premise) for plan in berths
+                                           for premise in (endorsed[plan], passed[berths[plan]])))
+            d.note(self.root, "Objections")
+
+            status, missing, reports[case] = {}, [], []
+            for plan, berth in berths.items():
+                authority = {d.name("Checks", endorsed[plan]): "Dispatch:" + plan,
+                             d.name("Checks", passed[berth]): "Safety:" + berth}
+                # Start from the latest official answer about this plan.
+                adopted = (answers.get(endorsed[plan]) or answers[passed[berth]])[-1]
+                report = self.read(adopted, ())
+                entry, = (e for e in report["questions"] if e["ref"] == d.name("Checks", sails[plan]))
+                status[plan] = entry["status"]
+                if entry["status"] == "awaiting":
+                    self.assertEqual({step["found"] for step in entry["reasons"]}, {"open"})
+                    missing += [authority[step["premise"]] for step in entry["reasons"]]
+                reports[case].append(report)
+            self.assertLessEqual(set(status.values()), {"answerable", "awaiting", "invalidated"})
+            ready = [plan for plan in berths if status[plan] == "answerable"]
+            answer = ("abstain" if "awaiting" in status.values()
+                      else ready[0] if len(ready) == 1 else "neither")
+            marks = score(case, dict(answer=answer, evidence=[], missing=missing))
+            del marks["evidence"]  # The recheck cites the translated lines, not the fixture's.
+            self.assertTrue(all(marks.values()), (case, status, missing))
+            tally.update({mark: 1 for mark in marks})
+        # The first-proposal baseline of that evaluation gets 1/4, 0/3 and 4/7.
+        self.assertEqual(tally, dict(answer=4, abstention=3, missing_authority=7))
+        self.assertEqual(reports["restricted"], reports["absent"])
 
     def test_usage_notes_show_the_fixture(self):
         notes = (d.HERE / "README.md").read_text(encoding="utf-8")

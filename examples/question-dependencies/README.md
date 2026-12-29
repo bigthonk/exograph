@@ -35,6 +35,17 @@ The tests compare the two reports entry by entry. Only the load test,
 railings, cyclists and ramps differ. They also repeat the read as another
 reader and after deleting and rebuilding the index.
 
+They also mark the command with the held-out key of the
+[Kestrel evaluation](../../eval/reasoning_gate/README.md). The test
+translates the fixed sentences of the official Dispatch and Safety logs
+of all seven snapshots into questions, answers and dependencies. It
+never translates the rumour. The recheck then gives the keyed plan in
+4 of 4 snapshots, waits in 3 of 3 where a record is missing and names
+the missing authority in 7 of 7. The first-proposal baseline there gets
+1 of 4, 0 of 3 and 4 of 7. The absent and restricted snapshots give
+identical reports. The command itself extracts nothing from prose, and
+the evaluation's evidence mark is not attempted.
+
 ## Use it between tasks
 
 1. Follow the [memory workflow](../memory-workflow/WORKFLOW.md) to check
@@ -140,14 +151,25 @@ A dependency is a line of its own, in any note of the same vault.
 - A `[contradiction]` that points at a dependency keeps it in doubt.
   A disputed dependency can hold a question back. It can never
   invalidate one. The objection is cited under `contested`.
-- To withdraw a dependency, add a `[supersedes]` line that points at it.
-  The report lists it under `retired`, with any earlier objections to
-  it, and no longer follows it. An objection to the withdrawal puts the
-  dependency back in doubt. It is then cited beside every earlier
+- To withdraw a dependency, add a `[supersedes]` line that points at it
+  and begins `Withdrawn:`, as in the
+  [decision watch](../decision-watch/README.md). The report lists it
+  under `retired`, with any earlier objections to it, and no longer
+  follows it.
+- Each such line withdraws the line it points at. So a withdrawn
+  withdrawal puts the dependency back in force, and the report lists it
+  under `restored`. Any other replacement of a dependency or of a
+  withdrawal needs review first and gives exit 1. To change a
+  dependency, withdraw it and write a new line.
+- An objection to any line of that chain keeps the dependency in doubt,
+  whatever the chain says. It is then cited beside every earlier
   objection.
 - A `[contradiction]` on a question or on any answer in its chain makes
   its state `disputed`, even if the objection was later withdrawn. Its
   dependents wait, answered or not. Neither side wins here.
+- A question's chain holds only `yes` and `no` lines. An answer cannot
+  be withdrawn to leave the question open. Answer it again or object
+  to it.
 - An objection never moves another question forward. It can hold one
   back or keep one from being invalidated. By putting a withdrawn
   dependency back it can also leave a decision out of date.
@@ -168,25 +190,33 @@ A dependency is a line of its own, in any note of the same vault.
 - Dependencies are human assertions, and so is the `measurable: `
   marker. The command cannot tell a measured answer from a stated one,
   authenticate an author or find a dependency nobody wrote down.
-  Ordinary mentions, keywords and citations supply no dependency.
+  Ordinary mentions, pointers in the prose of a note, keywords and
+  citations supply no dependency.
+- A pointer that no longer resolves is caught only on a line the walk
+  reads. A dependency or objection whose pointer stopped resolving, for
+  example after its target's note was renamed, is not found at all. The
+  report cannot show what it leaves out.
 - Dates have day precision. A decision dated the same day as the answer
-  it rests on counts as current. A future answer waits until its date.
+  it rests on counts as current. A future answer or withdrawal waits
+  until its date.
 - In a cycle each member is judged once. The members count together
   once every one has a current, undisputed answer that the others need.
   Decisions that need each other must therefore carry the same date.
   Until then the members wait on each other, whatever is recorded. To
   end such a wait, record the answers they need or withdraw one of the
-  dependencies.
-- Sourced or anchored lines, `@effective` periods, aliases, repeated
-  lines, branching replacements, unresolved pointers, future-dated
-  questions, dependencies or objections and a dependency that names
-  anything but two questions need review first. Each gives exit 1.
-  This holds for every question,
-  answer, dependency, replacement and objection the walk reads. The far
-  end of a dependency of a question you only asked about is checked as
-  a stated, current `[question]` line and not followed further. Another
-  line that an objection also points at is listed and not read. Two
-  ends that disagree about a dependency also give exit 1.
+  dependencies. A member is still invalidated when an undisputed
+  dependency finds the opposite answer, and the others then follow.
+- Sourced or anchored lines, `@effective` periods, aliases, links to
+  whole notes, repeated lines, branching replacements, unresolved
+  pointers, future-dated questions, dependencies or objections and a
+  dependency that names anything but two questions need review first.
+  Each gives exit 1. This holds for every question, answer, dependency,
+  replacement and objection the walk reads. Two ends that disagree
+  about a dependency also give exit 1.
+- Two kinds of line are named and not read in full. A question at the
+  far end of a dependency that is not judged here is checked as a
+  stated, current `[question]` line and not followed further. Another
+  line that an objection also points at is listed and not read.
 - The command uses one-shot `status`, detailed `read` and `links` calls
   through the [decision watch helpers](../decision-watch/watch.py) under
   one asserted local identity. Use a trusted machine. Separate calls
