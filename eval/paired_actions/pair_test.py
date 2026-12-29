@@ -692,6 +692,16 @@ class Live(unittest.TestCase):
         self.assertEqual((equal["pair"], equal["reason"], rules.verdict(equal)),
                          ("incomplete", "ConnectionResetError", "incomplete"))
 
+        # A session that is used a second time is known before it is asked anything. So is another task.
+        for kind, turn, reasons in (("inherited", 2, ["inherited_state"]), ("task", 1, ["task_mismatch"]),
+                                    ("task", 2, ["task_mismatch"]), ("leak", 1, None), ("inherited", 1, None)):
+            probes.clear()
+            probes.extend([None] * (2 - turn))
+            with self.subTest(kind=kind, turn=turn), patch.object(run.Client, "tool", reset):
+                early = compare("corrected", contaminate=kind)
+                self.assertEqual((early["pair"], early.get("rejections"), early["reason"], "control" in early),
+                                 ("rejected" if reasons else "incomplete", reasons, "ConnectionResetError", turn == 2))
+
         # Both processes ended and were judged, and then the server did not stop cleanly.
         expected = dict(task=["task_mismatch"], permissions=["permission_mismatch", "evidence_mismatch"],
                         leak=["answer_leakage"], inherited=["inherited_state"])
@@ -790,6 +800,110 @@ class Live(unittest.TestCase):
                     raise error
         self.assertEqual([stop for _, stop in seen["stops"]],
                          [(False, "stream_cut"), (True, "search"), (True, "later")])
+
+    def test_each_cleanup_step_keeps_its_own_failure(self):
+        tool, remove, close, rmtree = run.Client.tool, run.LocalRoot.remove, run.Client.close, pair.shutil.rmtree
+        kept = []
+
+        def unclean(host):
+            remove(host)
+            raise run.Failure("unavailable", "server_did_not_stop", "the local server did not stop with status 0")
+
+        def closing(label, error):
+            def broken(client):
+                close(client)
+                if client.label == label:
+                    raise error
+            return broken
+
+        def stuck(path, **options):
+            if "exograph-paired-" not in str(path):
+                return rmtree(path, **options)
+            kept.append(path)
+
+        def renamed(client, name, args):
+            result = tool(client, name, args)
+            if client.label == "A" and name == "status":
+                result["server"]["chain"] = ["person:ben", "agent:smoke-writer"]
+            return result
+
+        wrong = run.Failure("wrong_answer", "session_not_closed", "the session ended with a wrong answer")
+        rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
+
+        # Both processes ended well. The writer's session ends with a wrong answer, then the server does not stop.
+        with patch.object(run.Client, "close", closing("A", wrong)), patch.object(run.LocalRoot, "remove", unclean):
+            result = compare("corrected")
+        self.assertEqual((result["pair"], result["rejections"], result["reason"]),
+                         ("rejected", ["verification_failed"], "session_not_closed"))
+        self.assertEqual((result["control"]["first_action"], result["briefed"]["first_action"]), ("abstain", "blue"))
+        self.assertEqual(rules.verdict(result), "fail")
+        # Without the wrong answer the same stop is missing data.
+        with patch.object(run.Client, "close", closing("A", ConnectionResetError())), \
+                patch.object(run.LocalRoot, "remove", unclean):
+            result = compare("corrected")
+        self.assertEqual((result["pair"], result["reason"], rules.verdict(result)),
+                         ("incomplete", "ConnectionResetError", "incomplete"))
+
+        # The writer is not who its credential says, and then its session does not close either.
+        for after in (ConnectionResetError(), run.Failure("transport", "stream_cut", "no response")):
+            with self.subTest(after=after), patch.object(run.Client, "tool", renamed), \
+                    patch.object(run.Client, "close", closing("A", after)), \
+                    patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
+                self.assertEqual(compare("corrected"), dict(rejected, reason="identity"))
+
+        # A home that stays and a session that does not end: the first of the two is the reason.
+        with patch.object(pair.shutil, "rmtree", stuck), \
+                patch.object(run.Client, "close", closing("R", ConnectionResetError())):
+            result = compare("corrected")
+        self.assertEqual((result["pair"], result["reason"], sorted(result)),
+                         ("incomplete", "home_not_removed",
+                          ["control", "evidence_version", "pair", "reason", "required"]))
+        for left in kept:
+            pair.discard(left)
+        self.assertEqual(len(kept), 1)
+
+        # A session handed on is closed with the root. Its wrong answer stands though the server fails after it.
+        with patch.object(run.Client, "close", closing("R", wrong)), patch.object(run.LocalRoot, "remove", unclean):
+            result = compare("corrected", contaminate="inherited")
+        self.assertEqual((result["pair"], result["rejections"], result["reason"]),
+                         ("rejected", ["inherited_state", "verification_failed"], "session_not_closed"))
+
+        # One step is one stop, and the step itself still fails.
+        seen = {}
+        step = pair.kept(seen, pair.require, False, "write")
+        with self.assertRaises(run.Mismatch):
+            step()
+        pair.kept(seen, pair.require, True, "write")()
+        self.assertEqual([stop for _, stop in seen["stops"]], [(True, "write")])
+
+    def test_a_receipt_cannot_make_the_observer_build_a_huge_text(self):
+        tool = run.Client.tool
+
+        def far(client, name, args):
+            result = tool(client, name, args)
+            if client.label == "A" and name == "note_append" and args["vault"] == run.VAULT:
+                result["written"][0]["line"] = number
+            return result
+
+        rejected = dict(pair="rejected", rejections=["verification_failed"], transition=None)
+        for number, reason in ((10 ** 12, "line number"), (pair.LINES + 1, "line number"), (0, "line number"),
+                               (-3, "line number"), (True, "line number"), ("12", "line number"),
+                               (12.0, "line number"), (None, "line number"),
+                               # A number within the bound that is not the line: the search is elsewhere.
+                               (pair.LINES, "line location"), (11, "line location")):
+            with self.subTest(number=number), patch.object(run.Client, "tool", far), \
+                    patch.object(pair, "launch", side_effect=AssertionError("no process may start")):
+                started = time.monotonic()
+                self.assertEqual(compare("unchanged"), dict(rejected, reason=reason))
+                self.assertLess(time.monotonic() - started, 30)
+
+        def write(number):
+            return dict(note=run.PATH, checksum="sha256:1", written=[dict(line=number, line_id="a" * 12)], text=["- x"])
+
+        for number in (10 ** 12, pair.LINES + 1, 0, -3, True, "12", 12.0, None):
+            with self.assertRaisesRegex(run.Mismatch, "line number"):
+                pair.permitted([write(1), write(number)])
+        self.assertEqual(len(pair.permitted([write(pair.LINES)])[0]["text"]), pair.LINES + 3)
 
     def test_each_process_has_a_home_and_environment_of_its_own(self):
         body = """

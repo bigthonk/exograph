@@ -94,17 +94,23 @@ def consistent(arm):
             and version(packet.get("notes")) == packet.get("evidence_version") == available)
 
 
+def early(setup, task):
+    """What was wrong with what a process was set up with, before anything ran in it."""
+    reasons = set()
+    if setup["task"] != task:
+        reasons.add("task_mismatch")
+    if not (setup["home_new"] and setup["home_empty"] and setup["session_new"]):
+        reasons.add("inherited_state")
+    return reasons
+
+
 def alone(name, arm, task, recorded):
     """What one process's record shows by itself, whether or not the other one ran."""
-    briefed, reasons = name == "briefed", set()
-    if arm["task"] != task:
-        reasons.add("task_mismatch")
+    briefed, reasons = name == "briefed", early(arm, task)
     if arm["available"] not in (None, recorded) or (briefed and not consistent(arm)):
         reasons.add("evidence_mismatch")
     if not sent(arm, briefed) or not briefed and (arm["delivered"] is not None or crossed(arm, arm["withheld"])):
         reasons.add("answer_leakage")
-    if not (arm["home_new"] and arm["home_empty"] and arm["session_new"]):
-        reasons.add("inherited_state")
     return reasons
 
 
@@ -166,14 +172,19 @@ def judge(required, control, briefed, task, recorded):
                 transition=None if rejections else transition(arms["control"], arms["briefed"]))
 
 
-def unfinished(failed, reason, task=None, required=None, recorded=None, permissions=None, **observed):
-    """A pair that stopped early. What a process had already done is kept and still counts."""
+def unfinished(failed, reason, task=None, required=None, recorded=None, started=None, **observed):
+    """A pair that stopped early. What was set up or done by then is kept and still counts."""
+    started = started or {}
     if len(observed) == 2:
         shown = set(validate(observed["control"], observed["briefed"], task, recorded))
     else:
         shown = set().union(*(alone(name, arm, task, recorded) for name, arm in observed.items()))
+    # A process that never ran: what it was set up with was known before its session was asked anything.
+    for name, setup in started.items():
+        if name not in observed:
+            shown |= early(setup, task)
     # Both sessions had been described by then, though one process never ran.
-    described = [(permissions or {}).get(name) for name in ("control", "briefed")]
+    described = [started.get(name, {}).get("permissions") for name in ("control", "briefed")]
     if None not in described and described[0] != described[1]:
         shown.add("permission_mismatch")
     reasons = [each for each in REJECTIONS if each in shown]

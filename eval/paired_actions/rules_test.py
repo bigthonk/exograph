@@ -482,22 +482,43 @@ class Verdict(unittest.TestCase):
                               "incomplete"))
         # The second session was described and its process never ran: the two descriptions are compared.
         ben, cam = honest_control["permissions"], {"chain": ["person:cam", "agent:replacement"], "vaults": ["org"]}
-        for described, reasons in ((dict(control=cam, briefed=ben), ["permission_mismatch"]),
-                                   (dict(control=ben, briefed=cam), ["permission_mismatch"]),
-                                   (dict(control=ben, briefed=dict(ben)), None), (dict(control=cam), None),
-                                   (dict(control=cam, briefed=None), None), (dict(control=None, briefed=None), None),
-                                   (dict(briefed=cam), None), ({}, None), (None, None)):
-            pair = rules.unfinished(False, "stream_cut", TASK, "blue", VERSION, described, control=honest_control)
+
+        def setup(permissions, **changes):
+            return dict(dict(task=dict(TASK), home_new=True, home_empty=True, session_new=True,
+                             permissions=permissions), **changes)
+
+        for started, reasons in (
+                (dict(control=setup(cam), briefed=setup(ben)), ["permission_mismatch"]),
+                (dict(control=setup(ben), briefed=setup(cam)), ["permission_mismatch"]),
+                (dict(control=setup(ben), briefed=setup(dict(ben))), None),
+                (dict(control=setup(cam)), None), (dict(control=setup(cam), briefed=setup(None)), None),
+                (dict(control=setup(None), briefed=setup(None)), None), ({}, None), (None, None),
+                # What the second process was set up with was wrong before its session was asked anything.
+                (dict(control=setup(ben), briefed=setup(None, session_new=False)), ["inherited_state"]),
+                (dict(control=setup(ben), briefed=setup(None, home_new=False)), ["inherited_state"]),
+                (dict(control=setup(ben), briefed=setup(ben, home_empty=False)), ["inherited_state"]),
+                (dict(control=setup(ben), briefed=setup(None, task=dict(TASK, jobs=7))), ["task_mismatch"]),
+                (dict(control=setup(cam), briefed=setup(ben, task=None, session_new=False)),
+                 ["task_mismatch", "permission_mismatch", "inherited_state"]),
+                # The setup of a process that ran is judged by its record, not a second time from here.
+                (dict(control=setup(ben, task=None, home_new=False), briefed=setup(None)), None)):
+            pair = rules.unfinished(False, "stream_cut", TASK, "blue", VERSION, started, control=honest_control)
             self.assertEqual((pair["pair"], pair.get("rejections")),
-                             ("rejected" if reasons else "incomplete", reasons), described)
+                             ("rejected" if reasons else "incomplete", reasons), started)
             self.assertEqual(pair["control"], rules.record(honest_control, "blue"))
         leaked = arm("control", "blue", delivered=VERSION)
-        pair = rules.unfinished(True, "search", TASK, "blue", VERSION, dict(control=cam, briefed=ben), control=leaked)
+        pair = rules.unfinished(True, "search", TASK, "blue", VERSION, dict(control=setup(cam), briefed=setup(ben)),
+                                control=leaked)
         self.assertEqual(pair["rejections"], ["permission_mismatch", "answer_leakage", "verification_failed"])
-        pair = rules.unfinished(False, "stream_cut", permissions=dict(control=cam, briefed=ben))
+        # No process ran at all: the first one's setup and both descriptions still count.
+        pair = rules.unfinished(False, "stream_cut", TASK, started=dict(control=setup(cam), briefed=setup(ben)))
         self.assertEqual(pair, dict(pair="rejected", rejections=["permission_mismatch"], reason="stream_cut",
                                     transition=None))
-        both = rules.unfinished(False, "server_did_not_stop", TASK, "blue", VERSION, dict(control=ben, briefed=ben),
+        pair = rules.unfinished(False, "stream_cut", TASK, started=dict(control=setup(None, task=dict(TASK, jobs=7))))
+        self.assertEqual(pair, dict(pair="rejected", rejections=["task_mismatch"], reason="stream_cut",
+                                    transition=None))
+        both = rules.unfinished(False, "server_did_not_stop", TASK, "blue", VERSION,
+                                dict(control=setup(ben), briefed=setup(ben, session_new=False)),
                                 control=honest_control, briefed=arm("briefed", "blue", permissions=cam))
         self.assertEqual(both["rejections"], ["permission_mismatch"])
         # Both processes ended and only the cleanup failed: a wrong briefed action is still a failure.

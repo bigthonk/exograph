@@ -149,9 +149,11 @@ a `reason` and no transition. The record of each process that had already
 ended stays in it and still counts: a discrepancy there exits 1. The rules
 under [Rejected pairs](#rejected-pairs) still apply to it. If both processes
 had ended, all of them do. If one had, those that its record shows by itself
-do, and `permission_mismatch` does once `status` has described both sessions.
-The pair is then `rejected` with these `rejections`, and `reason` says where
-it stopped.
+do. A process that never ran still counts for what it was set up with before
+its session was asked anything: another task, or a home or session that was
+not new. `permission_mismatch` applies once `status` has described both
+sessions. The pair is then `rejected` with these `rejections`, and `reason`
+says where it stopped.
 
 The observer judges an answer as it arrives, before what that answer or a
 later one leaves out. A short search that shows a restricted reader a team
@@ -160,8 +162,10 @@ first note when the read of the second never answers. A complete search or
 note that differs from Ada's receipts is refused at once, before the next
 read. An answer that says it is short is checked for a disclosure only.
 
-What stopped a pair first is its `reason`. A failed check stands whatever
-else went wrong before or after it, a cleanup that fails included.
+Every stop is recorded where it happens, each cleanup step by itself: closing
+a session, removing a home, stopping the server. What stopped a pair first is
+its `reason`. A failed check stands whatever else went wrong before or after
+it, a cleanup that fails included.
 
 `briefing` is `delivered` only if the write of the packet to the process
 succeeded. A failed write gives `undelivered`, no evidence version and an
@@ -300,6 +304,9 @@ and `matrix` as counts for this client command on these synthetic cases.
   Server rules that `status` does not show are not compared.
 - A delivered briefing is a packet written to the process's stdin without an
   error. Whether the process read it is not observed.
+- A write receipt whose line number is not between 1 and 4096 is refused as
+  `line number` before any text is built from it. The synthetic notes have a
+  dozen lines.
 - A briefing passes on no byte of a reader's answer. A reader whose answers
   differ from the writer's receipts in a checked value gets no briefing and
   the pair is rejected. Members of an answer that `run.checked_sources` does

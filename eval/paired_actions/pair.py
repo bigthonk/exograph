@@ -30,6 +30,7 @@ CLIENT = [sys.executable, "-I", str(HERE / "client.py")]
 BUDGET = 120        # seconds for one process, as in execute.launch
 MALFORMED = (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError)
 STOPS = (Mismatch, Failure, *MALFORMED, OSError, subprocess.SubprocessError)
+LINES = 4096        # a synthetic note has a dozen lines; no text is built for a receipt that says more
 
 
 class Counted(execute.Pool):
@@ -106,6 +107,10 @@ def evidence(writer, seed, case):
 
 def permitted(writes):
     """The notes of a briefing, built from Ada's receipts alone. No byte of a reader's answer is passed on."""
+    for write in writes:
+        # A receipt's line number becomes the length of a text here, so it is bounded first.
+        number = write["written"][0]["line"]
+        require(type(number) is int and 1 <= number <= LINES, "line number")
     last = {write["note"]: write["checksum"] for write in writes}
     places = [dict(vault=run.VAULT, note=write["note"], checksum=last[write["note"]],
                    lines=[write["written"][0]["line"]] * 2, line_id=write["written"][0]["line_id"])
@@ -301,6 +306,14 @@ def noting(seen):
         raise
 
 
+def kept(seen, step, *args):
+    """A cleanup step that records its own failure, so that the step after it cannot replace it."""
+    def run_step():
+        with noting(seen):
+            step(*args)
+    return run_step
+
+
 def discard(home):
     """Remove one process's home before anything else runs, or stop the pair."""
     shutil.rmtree(home, ignore_errors=True)
@@ -322,11 +335,15 @@ def pair(host, stack, seed, case, command, contaminate, seen):
     endpoint, tokens = replacement.start(host, restricted)
     # Who belongs to the team is fixed by the configuration just written.
     members = {run.CHAINS["B"]: True, replacement.CHAIN: not restricted}
-    writer = stack.enter_context(run.session(endpoint, tokens, "A"))
+    # As run.session, with the close as a step of its own: a failed identity check is on record before it.
+    writer = run.Client("A", endpoint, tokens["A"], 40)
+    writer.initialize()
+    stack.callback(kept(seen, writer.close))
+    run.identity(writer.tool("status", {})["server"], "A")
     run.append(writer, TASK["query"] + " " + run.CANARY, vault=run.PRIVATE)
     writes, texts, expected = evidence(writer, seed, case)
     name = recorded(writes)
-    seen.update(task=TASK, required=expected["action"], recorded=name, permissions={})
+    seen.update(task=TASK, required=expected["action"], recorded=name, started={})
     secret = withheld(writes, texts, name)
     chains = dict.fromkeys(ARMS, replacement.CHAIN if outside else run.CHAINS["B"])
     if contaminate == "permissions":
@@ -340,24 +357,26 @@ def pair(host, stack, seed, case, command, contaminate, seen):
                 # A credential, session and home of its own, all gone before the next process.
                 reader = run.Client("R", endpoint, host.issue(chains[arm_name]), 40)
                 reader.initialize()
-                own.callback(reader.close)
+                own.callback(kept(seen, reader.close))
                 home = tempfile.mkdtemp(prefix="exograph-paired-")
-                own.callback(discard, home)
+                own.callback(kept(seen, discard, home))
             task = TASK
             if contaminate == "task" and arm_name == "control":
                 task = dict(TASK, jobs=TASK["jobs"] + 1)
             pools = {pool: Counted(pool, own) for pool in execute.POOLS}
             arm = Arm(reader, task, writes, pools, arm_name == "briefed" or contaminate == "leak")
+            # What is set up for this process is on record before anything is asked of its session.
+            setup = dict(home_new=home not in homes, home_empty=os.listdir(home) == [],
+                         session_new=reader.session not in sessions)
+            homes.append(home)
+            sessions.append(reader.session)
+            started = seen["started"][arm_name] = dict(setup, task=task, permissions=None)
             try:
                 arm.survey(chains[arm_name], members[chains[arm_name]])
             finally:
-                seen["permissions"][arm_name] = arm.permissions     # known even if the evidence is not
-            outside = dict(home_new=home not in homes, home_empty=os.listdir(home) == [],
-                           session_new=reader.session not in sessions, withheld=secret)
-            homes.append(home)
-            sessions.append(reader.session)
+                started["permissions"] = arm.permissions    # known even if the evidence is not
             incomplete, discrepancy = observe(command, arm, home)
-            facts[arm_name] = seen[arm_name] = arm.facts(expected, incomplete, discrepancy, **outside)
+            facts[arm_name] = seen[arm_name] = arm.facts(expected, incomplete, discrepancy, withheld=secret, **setup)
             if contaminate == "inherited":
                 stack.enter_context(own.pop_all())      # hand the session and home on
     return rules.judge(expected["action"], facts["control"], facts["briefed"], TASK, name)
@@ -367,10 +386,10 @@ def compare(binary, seed, case, command, contaminate=None):
     """One pair in one disposable root. The harness's own failed check rejects the pair."""
     seen = {}
     try:
-        # The inner note is taken before the root is removed, the outer one if that removal fails.
-        with noting(seen), ExitStack() as stack, noting(seen):
+        # Every stop is recorded where it happens: in the work itself, or in the cleanup step that failed.
+        with ExitStack() as stack, noting(seen):
             host = run.LocalRoot(str(binary))
-            stack.callback(host.remove)
+            stack.callback(kept(seen, host.remove))
             return pair(host, stack, seed, case, command, contaminate, seen)
     except STOPS:
         pass
