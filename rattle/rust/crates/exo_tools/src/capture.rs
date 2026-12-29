@@ -34,6 +34,25 @@ const INVALID: &str = "revision case gap: invalid project policy";
 const MISSING: &str = "revision case gap: missing or damaged boundary";
 const EXTERNAL: &str = "revision case gap: external change or missed write";
 const LIMIT: &str = "revision case gap: capture limit exceeded";
+const INTERRUPTED: &str = "revision case gap: interrupted or abandoned write";
+const NO_TARGET: &str = "revision case gap: supersession without a line target";
+const PENDING_PUB: &str = "revision case gap: publication pending recovery";
+const LOCK_SKIPPED: &str = "revision case gap: maintenance skipped, write lock unavailable";
+pub(super) const UNRESOLVED: &str = "revision case gap: unresolved supersession";
+
+pub(crate) const KNOWN_GAPS: &[&str] = &[
+    IO,
+    VAULT,
+    INVALID,
+    MISSING,
+    EXTERNAL,
+    LIMIT,
+    INTERRUPTED,
+    NO_TARGET,
+    PENDING_PUB,
+    LOCK_SKIPPED,
+    UNRESOLVED,
+];
 pub(crate) const MAX_BYTES: u64 = 8 << 20;
 pub(crate) const MAX_PINS: usize = 128;
 pub(crate) const MAX_RETAINED: u64 = 32 << 20;
@@ -350,7 +369,7 @@ fn recover(
         {
             publish(dir)?;
         } else {
-            gap(root, "revision case gap: interrupted or abandoned write");
+            gap(root, INTERRUPTED);
         }
     }
     let mut pins = Vec::new();
@@ -460,10 +479,7 @@ fn prepare(
         .iter()
         .any(|o| exo_vault::parse::canonical_category(&o.category) == "supersedes");
     if request.relations.iter().any(|r| r.type_ == "supersedes") {
-        gap(
-            root,
-            "revision case gap: supersession without a line target",
-        );
+        gap(root, NO_TARGET);
     }
     if correction {
         let mut left = MAX_RETAINED;
@@ -527,9 +543,56 @@ impl Observer for Capture {
 
     fn committed(&mut self, root: &Root<'_>) {
         if self.staged && publish(&root.dir().join(STORE)).is_err() {
-            gap(root, "revision case gap: publication pending recovery");
+            gap(root, PENDING_PUB);
         }
     }
+}
+
+/// Durably clamps any pin's stored `expires` in `head.json` and `next.json` down to
+/// `at + seconds` under the root write lock so that once a shorter retention policy
+/// is observed, effective expiration can never be reversed by raising retention later.
+pub(crate) fn clamp_expiries(
+    root_dir: &Path,
+    config: &exo_config::Config,
+    seconds: i64,
+) -> Result<()> {
+    let state = RootState::new();
+    let wcfg = config.write_config();
+    let root = Root::open(root_dir, &wcfg, &state).map_err(|_| IO)?;
+    let _lock = WriteLock::acquire_within(&root, Duration::from_secs(2)).map_err(|_| IO)?;
+    let dir = root_dir.join(STORE);
+    for file in [HEAD, NEXT] {
+        let path = dir.join(file);
+        let Some(bytes) = read(&path, 65536)? else {
+            continue;
+        };
+        let Ok(mut v) = parse_bytes(&bytes) else {
+            continue;
+        };
+        let Some(pins) = v.get_mut("pins").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let mut changed = false;
+        let mut updated = Vec::with_capacity(pins.len());
+        for pin in pins.iter() {
+            let (Some(id), Ok((at, stored_expires, size))) =
+                (pin["id"].as_str(), lifetime(pin, None))
+            else {
+                updated.push(pin.clone());
+                continue;
+            };
+            let clamped = stored_expires.min(at.saturating_add(seconds));
+            if clamped < stored_expires {
+                changed = true;
+            }
+            updated.push(pin_ref(id, at, clamped, size));
+        }
+        if changed {
+            *pins = updated;
+            save(&path, &to_vec(&v))?;
+        }
+    }
+    Ok(())
 }
 
 // Maintenance cannot race a writer or block the indexer waiting on one.
@@ -557,7 +620,7 @@ pub(super) fn maintain(dir: &Path, config: &exo_config::Config, foreground: bool
     let root = Root::open(dir, &config, &state).map_err(|_| IO)?;
     let Ok(_lock) = WriteLock::acquire_within(&root, Duration::ZERO) else {
         if foreground {
-            return Err("revision case gap: maintenance skipped, write lock unavailable");
+            return Err(LOCK_SKIPPED);
         }
         return Ok(());
     };

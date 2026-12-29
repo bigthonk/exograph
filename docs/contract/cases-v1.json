@@ -5,7 +5,7 @@
   "extends": "api-v1.json",
   "auth": {
     "header": "Authorization: Bearer <token>, identical to api-v1.json",
-    "grant": "Requires BOTH an explicit canonical caller chain entry in revision-cases.json `readers` AND current read access to the configured `scope` vault. Callers failing either check (or when capture is not enabled) receive 404 not_found with message 'no revision case found' BEFORE query-parameter validation or store inspection, revealing no store state, counts, identifiers, or query errors."
+    "grant": "Requires BOTH an explicit canonical caller chain entry in revision-cases.json `readers` AND current read access to the configured `scope` vault. Callers failing either check (or when capture is not enabled) receive 404 not_found with message 'no revision case found' BEFORE reporting query-parameter errors or inspecting the store, revealing no store state, counts, identifiers, or query errors."
   },
   "pagination": {
     "cursors": "Opaque base64url-encoded JSON carrying version, 32-hex request binding (route, project, scope, event, limit, caller chain), 32-hex state digest (snapshot digest, effective expiry, caller permissions digest, offset, and prior cut/truncation flags), offset, optional detail expiry timestamp, and optional prior cut/truncation flags. Changing limit or replaying another caller's cursor returns 400 invalid_argument on field 'cursor'; tampering with offset or flags, or changing snapshot, retention policy, or caller permissions, returns 410 cursor_expired.",
@@ -151,10 +151,39 @@
         "gap": {"type": "string"},
         "incomplete_reasons": {
           "type": "array",
+          "minItems": 1,
           "items": {"type": "string", "enum": ["store_gap", "missing_or_damaged_boundary"]}
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"more": {"const": true}}},
+          "then": {"required": ["cursor"]},
+          "else": {"not": {"required": ["cursor"]}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "complete"}}},
+          "then": {
+            "properties": {"more": {"const": false}, "complete": {"const": true}},
+            "not": {"required": ["incomplete_reasons"]}
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "partial"}}},
+          "then": {
+            "properties": {"more": {"const": true}, "complete": {"const": true}},
+            "not": {"required": ["incomplete_reasons"]}
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "incomplete"}}},
+          "then": {
+            "properties": {"complete": {"const": false}},
+            "required": ["incomplete_reasons"]
+          }
+        }
+      ]
     },
     "PathHop": {
       "type": "object",
@@ -235,10 +264,49 @@
         "cut": {"const": true},
         "incomplete_reasons": {
           "type": "array",
+          "minItems": 1,
           "items": {"type": "string", "enum": ["incomplete_capture", "graph_limit", "path_limit", "response_cut"]}
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"more": {"const": true}}},
+          "then": {"required": ["cursor"]},
+          "else": {"not": {"required": ["cursor"]}}
+        },
+        {
+          "if": {"required": ["cut"]},
+          "then": {
+            "properties": {"status": {"const": "incomplete"}},
+            "required": ["incomplete_reasons"]
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "complete"}}},
+          "then": {
+            "properties": {
+              "more": {"const": false},
+              "before": {"properties": {"complete": {"const": true}}}
+            },
+            "not": {"anyOf": [{"required": ["cut"]}, {"required": ["incomplete_reasons"]}]}
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "partial"}}},
+          "then": {
+            "properties": {
+              "more": {"const": true},
+              "before": {"properties": {"complete": {"const": true}}}
+            },
+            "not": {"anyOf": [{"required": ["cut"]}, {"required": ["incomplete_reasons"]}]}
+          }
+        },
+        {
+          "if": {"properties": {"status": {"const": "incomplete"}}},
+          "then": {"required": ["incomplete_reasons"]}
+        }
+      ]
     },
     "CasesErrorCode": {
       "type": "string",

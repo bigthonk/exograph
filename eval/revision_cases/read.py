@@ -4,7 +4,7 @@
 import argparse
 import base64
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 import http.client
 import json
 import os
@@ -241,20 +241,142 @@ def write_policy(root, project, scope, retention_seconds, readers):
     os.replace(tmp, root / POLICY)
 
 
-def captured_event_recorded_at(root, event_id):
-    """Read the captured batch's recorded_at directly from the private store for independent verification."""
+CASES_SCHEMA = json.loads(
+    (Path(__file__).resolve().parents[2] / "docs/contract/cases-v1.json").read_text(encoding="utf-8")
+)
+
+
+def _match_schema(doc, schema, val, path="$"):
+    """Validate `val` against the subset of JSON Schema Draft 2020-12 used in cases-v1.json."""
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        assert ref.startswith("#/$defs/"), f"unsupported ref {ref}"
+        return _match_schema(doc, doc["$defs"][ref.split("/", 2)[2]], val, path)
+    if "const" in schema:
+        if val != schema["const"] or type(val) is not type(schema["const"]):
+            return [f"{path}: expected const {schema['const']!r}, got {val!r}"]
+    if "enum" in schema:
+        if not any(val == e and type(val) is type(e) for e in schema["enum"]):
+            return [f"{path}: {val!r} not in enum {schema['enum']!r}"]
+    if "type" in schema:
+        types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        py_ok = False
+        for t in types:
+            if t == "object" and isinstance(val, dict):
+                py_ok = True
+            elif t == "array" and isinstance(val, list):
+                py_ok = True
+            elif t == "string" and isinstance(val, str):
+                py_ok = True
+            elif t == "boolean" and isinstance(val, bool):
+                py_ok = True
+            elif t == "integer" and type(val) is int:
+                py_ok = True
+            elif t == "null" and val is None:
+                py_ok = True
+        if not py_ok:
+            return [f"{path}: expected type {types}, got {type(val).__name__}"]
+    if "pattern" in schema and isinstance(val, str):
+        if not re.match(schema["pattern"], val):
+            return [f"{path}: {val!r} does not match {schema['pattern']}"]
+    if "minimum" in schema and type(val) is int:
+        if val < schema["minimum"]:
+            return [f"{path}: {val} < minimum {schema['minimum']}"]
+    if "minItems" in schema and isinstance(val, list):
+        if len(val) < schema["minItems"]:
+            return [f"{path}: len {len(val)} < minItems {schema['minItems']}"]
+    if "maxItems" in schema and isinstance(val, list):
+        if len(val) > schema["maxItems"]:
+            return [f"{path}: len {len(val)} > maxItems {schema['maxItems']}"]
+    errs = []
+    if isinstance(val, dict):
+        for req in schema.get("required", []):
+            if req not in val:
+                errs.append(f"{path}: missing required field {req!r}")
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            extra = set(val.keys()) - set(props.keys())
+            if extra:
+                errs.append(f"{path}: unexpected fields {sorted(extra)}")
+        for k, sub in props.items():
+            if k in val:
+                errs.extend(_match_schema(doc, sub, val[k], f"{path}.{k}"))
+    if isinstance(val, list):
+        if "prefixItems" in schema:
+            for i, sub in enumerate(schema["prefixItems"]):
+                if i < len(val):
+                    errs.extend(_match_schema(doc, sub, val[i], f"{path}[{i}]"))
+        if "items" in schema:
+            for i, item in enumerate(val):
+                errs.extend(_match_schema(doc, schema["items"], item, f"{path}[{i}]"))
+    if "oneOf" in schema:
+        matches = sum(1 for sub in schema["oneOf"] if not _match_schema(doc, sub, val, path))
+        if matches != 1:
+            errs.append(f"{path}: expected exactly 1 oneOf match, got {matches}")
+    if "anyOf" in schema:
+        if not any(not _match_schema(doc, sub, val, path) for sub in schema["anyOf"]):
+            errs.append(f"{path}: matched no anyOf branch")
+    if "not" in schema:
+        if not _match_schema(doc, schema["not"], val, path):
+            errs.append(f"{path}: matched forbidden 'not' schema")
+    if "if" in schema:
+        if not _match_schema(doc, schema["if"], val, path):
+            if "then" in schema:
+                errs.extend(_match_schema(doc, schema["then"], val, path))
+        elif "else" in schema:
+            errs.extend(_match_schema(doc, schema["else"], val, path))
+    for sub in schema.get("allOf", []):
+        errs.extend(_match_schema(doc, sub, val, path))
+    return errs
+
+
+def assert_matches_cases_schema(def_name, val):
+    errs = _match_schema(CASES_SCHEMA, {"$ref": f"#/$defs/{def_name}"}, val)
+    assert not errs, f"{def_name} schema mismatch: {errs}"
+
+
+def check_cases_schema_rejects_contradictions(sample_list_page, sample_detail_page):
+    """Negative tests confirming cases-v1.json rejects contradictory pagination states."""
+    assert_matches_cases_schema("CaseListPage", sample_list_page)
+    assert_matches_cases_schema("CaseDetailPage", sample_detail_page)
+
+    bad_detail = json.loads(json.dumps(sample_detail_page))
+    bad_detail["status"] = "complete"
+    bad_detail["more"] = True
+    bad_detail["cut"] = True
+    bad_detail.pop("cursor", None)
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseDetailPage"}, bad_detail), (
+        "schema accepted contradictory detail page (complete + more + cut + no cursor)"
+    )
+
+    bad_list = json.loads(json.dumps(sample_list_page))
+    bad_list["status"] = "complete"
+    bad_list["more"] = True
+    bad_list.pop("cursor", None)
+    assert _match_schema(CASES_SCHEMA, {"$ref": "#/$defs/CaseListPage"}, bad_list), (
+        "schema accepted contradictory list page (complete + more + no cursor)"
+    )
+
+
+def captured_event_metadata(root, event_id):
+    """Read captured recorded_at and effective expires_at directly from the private store."""
+    policy = json.loads((root / POLICY).read_bytes())
     store = root / STORE
     head = json.loads((store / "head.json").read_bytes())
     for pin in head["pins"]:
         batch = json.loads((store / pin["id"]).read_bytes())
         for ev in batch["events"]:
             if ev["event"] == event_id:
-                return batch["recorded_at"]
+                eff_exp = min(pin["expires"], pin["at"] + policy["retention_seconds"])
+                exp_iso = datetime.fromtimestamp(eff_exp, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                return batch["recorded_at"], exp_iso
     raise AssertionError(f"event {event_id} not found in store")
 
 
-def normalize_for_oracle(pages, revisions, case, expected_event_id, expected_recorded_at):
-    """Verify exact event ID, occurrence lines, handles and recorded_at, then normalize for check.py."""
+def normalize_for_oracle(
+    pages, revisions, case, expected_event_id, expected_recorded_at, expected_expires_at
+):
+    """Verify exact event ID, expires_at, correction metadata, lines, handles and recorded_at."""
     line_aliases = {}
     note_aliases = {}
     for row in case["before"]:
@@ -308,6 +430,7 @@ def normalize_for_oracle(pages, revisions, case, expected_event_id, expected_rec
     cursor_map = {None: None}
     norm_pages = []
     for idx, (cur_in, body) in enumerate(pages):
+        assert_matches_cases_schema("CaseDetailPage", body)
         assert body["version"] == 1
         is_last = idx == len(pages) - 1
         assert body["status"] == ("complete" if is_last else "partial")
@@ -315,9 +438,14 @@ def normalize_for_oracle(pages, revisions, case, expected_event_id, expected_rec
         assert body["case"]["scope"] == case["scope"]
         assert body["case"]["event"] == expected_event_id
         assert body["case"]["reader"] == f'person:{case["reader"]}'
+        assert body["case"]["expires_at"] == expected_expires_at
         assert body["before"]["through"] == through
         assert body["before"]["complete"] is True
+        assert body["before"]["prior"] == first["before"]["prior"]
         assert alias_rev(body["before"]["prior"]) == "hall-1"
+        assert body["correction"] == first["correction"], (
+            f"inconsistent correction metadata on page {idx}: {body['correction']} != {first['correction']}"
+        )
         assert body["correction"]["commit"] == commit
         assert body["correction"]["recorded_at"] == recorded_at
         assert alias_rev(body["correction"]["revision"]) == "hall-2"
@@ -412,10 +540,11 @@ def check_hall_lifecycle(binary, work):
         )
         assert len(listed["cases"]) == 1
         e1 = listed["cases"][0]["event"]
-        e1_recorded_at = captured_event_recorded_at(root, e1)
+        e1_recorded_at, e1_expires_at = captured_event_metadata(root, e1)
         before_pages = paginate_case(addr, bea_cred["token"], e1, limit=1)
         assert len(before_pages) == 4
-        normalize_for_oracle(before_pages, revisions, case, e1, e1_recorded_at)
+        check_cases_schema_rejects_contradictions(listed, before_pages[0][1])
+        normalize_for_oracle(before_pages, revisions, case, e1, e1_recorded_at, e1_expires_at)
 
         # Changing `limit` mid-page on detail endpoint is rejected with 400 invalid_argument on cursor.
         bea_p2_cursor = before_pages[0][1]["cursor"]
@@ -462,6 +591,8 @@ def check_hall_lifecycle(binary, work):
         # Multi-page list traversal (`limit=1` across 2 events) + list `limit` mismatch check.
         list_pages = paginate_list(addr, fresh_bea["token"], limit=1)
         assert len(list_pages) == 2
+        for _, lp in list_pages:
+            assert_matches_cases_schema("CaseListPage", lp)
         assert list_pages[0][1]["status"] == "partial" and list_pages[0][1]["complete"] is True
         assert list_pages[1][1]["status"] == "complete" and list_pages[1][1]["complete"] is True
         assert [p[1]["cases"][0]["event"] for p in list_pages] == [e1, e2]
@@ -476,7 +607,7 @@ def check_hall_lifecycle(binary, work):
             assert b["before"] == a["before"]
             assert b["correction"] == a["correction"]
             assert b["items"] == a["items"]
-        normalize_for_oracle(after_pages, revisions, case, e1, e1_recorded_at)
+        normalize_for_oracle(after_pages, revisions, case, e1, e1_recorded_at, e1_expires_at)
 
         # Unrelated eligible decisions remain available in e2, while corrected decision seats-1 is excluded.
         e2_pages = paginate_case(addr, fresh_bea["token"], e2, limit=10)

@@ -18,8 +18,8 @@ use exo_write::{Clock, UtcClock};
 
 use crate::Ctx;
 use crate::capture::{
-    FORMAT, GAP, HEAD, MAX_BYTES, MAX_PINS, MAX_RETAINED, Policy, STORE, lifetime, pin_name,
-    read_policy, read_private,
+    FORMAT, GAP, HEAD, KNOWN_GAPS, MAX_BYTES, MAX_PINS, MAX_RETAINED, Policy, STORE,
+    clamp_expiries, lifetime, pin_name, read_policy, read_private,
 };
 use crate::cursor::{base64url_decode, base64url_encode};
 use crate::err::{Result, cursor_expired, internal, invalid, not_found};
@@ -71,6 +71,7 @@ enum GapState {
 struct StoreState {
     pins: Vec<LoadedPin>,
     gap: GapState,
+    needs_clamp: bool,
 }
 
 fn open_store_dir(root_dir: &Path) -> std::result::Result<PathBuf, &'static str> {
@@ -95,15 +96,12 @@ fn parse_gap_bytes(bytes: Vec<u8>) -> GapState {
     let Ok(text) = String::from_utf8(bytes) else {
         return GapState::Damaged;
     };
-    let trimmed = text.trim();
-    let Some(rest) = trimmed.strip_prefix("revision case gap:") else {
-        return GapState::Damaged;
-    };
-    let detail = rest.trim();
-    if detail.is_empty() || detail.chars().any(|c| c.is_control()) {
-        return GapState::Damaged;
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    if KNOWN_GAPS.contains(&text) {
+        GapState::Present(text.to_string())
+    } else {
+        GapState::Damaged
     }
-    GapState::Present(trimmed.to_string())
 }
 
 fn read_gap(dir: &Path) -> GapState {
@@ -156,9 +154,19 @@ where
         let gap = read_gap_fn();
 
         let head = parse_bytes(&head_bytes).map_err(|_| "missing or damaged boundary")?;
+        let head_obj = head.as_object().ok_or("missing or damaged boundary")?;
+        let has_write = head_obj.get("write").is_some();
+        if head_obj.len() != 6 + usize::from(has_write) {
+            return Err("missing or damaged boundary");
+        }
+        if has_write && head["write"].as_str().is_none_or(|w| w.is_empty()) {
+            return Err("missing or damaged boundary");
+        }
+        let vault_head = head["head"].as_str().ok_or("missing or damaged boundary")?;
         if head["version"].as_u64() != Some(1)
             || head["project"].as_str() != Some(project)
             || head["scope"].as_str() != Some(scope_text.as_str())
+            || !(vault_head.len() == 64 && is_lower_hex(vault_head))
             || head["order"].as_u64().is_none()
         {
             return Err("missing or damaged boundary");
@@ -171,7 +179,9 @@ where
         }
 
         let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
+        let mut seen_events: BTreeSet<String> = BTreeSet::new();
         let mut total_retained: u64 = 0;
+        let mut needs_clamp = false;
         let mut pins = Vec::with_capacity(raw_pins.len());
 
         for pin in raw_pins {
@@ -182,10 +192,17 @@ where
             if !seen_ids.insert(id) {
                 return Err("missing or damaged boundary");
             }
-            let Ok((_, expires, size)) = lifetime(pin, Some(policy.seconds)) else {
+            let Ok((_, stored_expires, size)) = lifetime(pin, None) else {
                 pins.push(LoadedPin::Damaged);
                 continue;
             };
+            let Ok((_, expires, _)) = lifetime(pin, Some(policy.seconds)) else {
+                pins.push(LoadedPin::Damaged);
+                continue;
+            };
+            if expires < stored_expires {
+                needs_clamp = true;
+            }
             if size > MAX_BYTES {
                 pins.push(LoadedPin::Damaged);
                 continue;
@@ -201,28 +218,30 @@ where
             let bytes = match read_pin(id) {
                 Some(b) if (b.len() as u64) == size && sha256_hex(&b) == id => b,
                 _ => {
-                    if now >= expires {
-                        pins.push(LoadedPin::Expired { events: Vec::new() });
-                    } else {
-                        pins.push(LoadedPin::Damaged);
-                    }
+                    pins.push(LoadedPin::Damaged);
                     continue;
                 }
             };
-            if now >= expires {
-                let events = match parse_batch(&bytes, project, &scope_text) {
-                    Ok(batch) => batch.events.into_iter().map(|e| e.event).collect(),
-                    Err(()) => Vec::new(),
-                };
-                pins.push(LoadedPin::Expired { events });
-                continue;
+            let batch = match parse_batch(&bytes, project, &scope_text) {
+                Ok(batch) => batch,
+                Err(()) => {
+                    pins.push(LoadedPin::Damaged);
+                    continue;
+                }
+            };
+            for ev in &batch.events {
+                if !seen_events.insert(ev.event.clone()) {
+                    return Err("missing or damaged boundary");
+                }
             }
-            match parse_batch(&bytes, project, &scope_text) {
-                Ok(batch) => pins.push(LoadedPin::Active {
+            if now >= expires {
+                let events = batch.events.into_iter().map(|e| e.event).collect();
+                pins.push(LoadedPin::Expired { events });
+            } else {
+                pins.push(LoadedPin::Active {
                     meta,
                     batch: Box::new(batch),
-                }),
-                Err(()) => pins.push(LoadedPin::Damaged),
+                });
             }
         }
 
@@ -231,7 +250,11 @@ where
         let head_after = read_head()?;
         let gap_after = read_gap_fn();
         if head_after == head_bytes && gap_after == gap {
-            return Ok(StoreState { pins, gap });
+            return Ok(StoreState {
+                pins,
+                gap,
+                needs_clamp,
+            });
         }
     }
 
@@ -275,6 +298,8 @@ fn perms_digest(policy: &Policy, reach: &Reach) -> String {
     let mut buf = Vec::new();
     buf.extend_from_slice(b"exograph-case-perms/1\0");
     buf.extend_from_slice(policy.scope.to_string().as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(policy.seconds.to_string().as_bytes());
     buf.push(0);
     for v in reach.read() {
         buf.extend_from_slice(v.to_string().as_bytes());
@@ -457,6 +482,11 @@ pub(crate) fn answer_at(ctx: &mut Ctx<'_>, args: &Map, now: i64) -> ToolResult {
         Ok(store) => store,
         Err(reason) => return Err(case_unavailable(reason)),
     };
+    if store.needs_clamp {
+        // Persist shortened expiries durably under the write lock so raising
+        // retention_seconds later can never revive an expired or shortened pin.
+        let _ = clamp_expiries(ctx.root_dir, ctx.config, policy.seconds);
+    }
 
     let perms = perms_digest(&policy, &reach);
     match event {
@@ -835,38 +865,171 @@ fn format_case_page(
     prior_truncated: bool,
     max_bytes: usize,
 ) -> ToolResult {
-    let mut take = projected_items.len();
+    // Measure the empty-items envelope size once (using only currently active reasons, no
+    // speculative `cut`) so healthy items near `max_bytes` are never prematurely cut, while
+    // still stopping candidate and path formatting as soon as serialized bytes cross `max_bytes`.
+    let probe_more = start < total_candidates;
+    let probe_cursor = probe_more.then(|| {
+        let probe_state = cursor_chain_state(
+            snapshot_digest,
+            perms,
+            total_candidates.max(1),
+            prior_cut,
+            prior_truncated,
+        );
+        encode_cursor(
+            binding,
+            &probe_state,
+            total_candidates.max(1),
+            Some(meta.expires),
+            prior_cut,
+            prior_truncated,
+        )
+    });
+    let probe_reasons = collect_reasons(
+        batch.before.complete,
+        edge_limit_hit,
+        prior_truncated,
+        prior_cut,
+    );
+    let probe_envelope = json_len(&build_case_page(
+        project,
+        scope_text,
+        caller,
+        meta,
+        batch,
+        event,
+        Vec::new(),
+        probe_more,
+        probe_cursor,
+        &probe_reasons,
+        false,
+    ));
+    let mut running_bytes = probe_envelope;
+    let mut items: Vec<Value> = Vec::new();
+    let mut first_item_cut: Option<(CandidateParts, Vec<Value>)> = None;
+
+    for cand in projected_items {
+        let parts = candidate_header(project, scope_text, batch, cand);
+        let header_bytes = parts.overhead_bytes;
+        if items.is_empty() {
+            let mut formatted_paths: Vec<Value> = Vec::new();
+            let mut paths_bytes = 0usize;
+            let mut hit_cap = false;
+            for path in &cand.paths {
+                let pval = path_json(project, scope_text, batch, path);
+                let plen = json_len(&pval) + usize::from(!formatted_paths.is_empty());
+                if running_bytes.saturating_add(header_bytes + paths_bytes + plen) > max_bytes {
+                    hit_cap = true;
+                    break;
+                }
+                paths_bytes += plen;
+                formatted_paths.push(pval);
+            }
+            if hit_cap {
+                first_item_cut = Some((parts, formatted_paths));
+                break;
+            }
+            let item = parts.into_value(formatted_paths, cand.paths_truncated);
+            running_bytes = running_bytes.saturating_add(json_len(&item) + 1);
+            items.push(item);
+        } else {
+            let mut formatted_paths: Vec<Value> = Vec::new();
+            let mut paths_bytes = 0usize;
+            let mut fits = running_bytes.saturating_add(header_bytes + 1) <= max_bytes;
+            if fits {
+                for path in &cand.paths {
+                    let pval = path_json(project, scope_text, batch, path);
+                    let plen = json_len(&pval) + usize::from(!formatted_paths.is_empty());
+                    if running_bytes.saturating_add(header_bytes + paths_bytes + plen + 1)
+                        > max_bytes
+                    {
+                        fits = false;
+                        break;
+                    }
+                    paths_bytes += plen;
+                    formatted_paths.push(pval);
+                }
+            }
+            if !fits {
+                break;
+            }
+            let item = parts.into_value(formatted_paths, cand.paths_truncated);
+            let item_len = json_len(&item) + 1;
+            if running_bytes.saturating_add(item_len) > max_bytes {
+                break;
+            }
+            running_bytes += item_len;
+            items.push(item);
+        }
+    }
+
+    if let Some((parts, mut kept_paths)) = first_item_cut {
+        let cand = &projected_items[0];
+        let delivered_path_truncated = prior_truncated || cand.path_limit_hit;
+        let end = start.saturating_add(1);
+        let more = end < total_candidates;
+        let mut cut_reasons = collect_reasons(
+            batch.before.complete,
+            edge_limit_hit,
+            delivered_path_truncated,
+            true,
+        );
+        if !cut_reasons.contains(&"response_cut") {
+            cut_reasons.push("response_cut");
+        }
+        let next_cursor = more.then(|| {
+            let next_state =
+                cursor_chain_state(snapshot_digest, perms, end, true, delivered_path_truncated);
+            encode_cursor(
+                binding,
+                &next_state,
+                end,
+                Some(meta.expires),
+                true,
+                delivered_path_truncated,
+            )
+        });
+        loop {
+            let item = parts.clone().into_value(kept_paths.clone(), true);
+            let answer = build_case_page(
+                project,
+                scope_text,
+                caller,
+                meta,
+                batch,
+                event,
+                vec![item],
+                more,
+                next_cursor.clone(),
+                &cut_reasons,
+                true,
+            );
+            if json_len(&answer) <= max_bytes {
+                return Ok(answer);
+            }
+            if kept_paths.is_empty() {
+                return Err(internal(
+                    "the revision case page exceeds the response size limit",
+                ));
+            }
+            kept_paths.pop();
+        }
+    }
+
+    let mut take = items.len();
     loop {
         let end = start.saturating_add(take);
         let delivered_path_truncated =
             prior_truncated || projected_items.iter().take(take).any(|c| c.path_limit_hit);
-        let mut reasons: Vec<&'static str> = Vec::new();
-        if !batch.before.complete {
-            reasons.push("incomplete_capture");
-        }
-        if edge_limit_hit {
-            reasons.push("graph_limit");
-        }
-        if delivered_path_truncated {
-            reasons.push("path_limit");
-        }
-        if prior_cut {
-            reasons.push("response_cut");
-        }
-
-        let mut items = Vec::with_capacity(take);
-        for cand in projected_items.iter().take(take) {
-            items.push(candidate_json(
-                project,
-                scope_text,
-                batch,
-                cand,
-                cand.paths.len(),
-                cand.paths_truncated,
-            ));
-        }
+        let reasons = collect_reasons(
+            batch.before.complete,
+            edge_limit_hit,
+            delivered_path_truncated,
+            prior_cut,
+        );
         let more = end < total_candidates;
-        let next_cursor = if more {
+        let next_cursor = more.then(|| {
             let next_state = cursor_chain_state(
                 snapshot_digest,
                 perms,
@@ -874,17 +1037,15 @@ fn format_case_page(
                 prior_cut,
                 delivered_path_truncated,
             );
-            Some(encode_cursor(
+            encode_cursor(
                 binding,
                 &next_state,
                 end,
                 Some(meta.expires),
                 prior_cut,
                 delivered_path_truncated,
-            ))
-        } else {
-            None
-        };
+            )
+        });
         let answer = build_case_page(
             project,
             scope_text,
@@ -892,7 +1053,7 @@ fn format_case_page(
             meta,
             batch,
             event,
-            items,
+            items.iter().take(take).cloned().collect(),
             more,
             next_cursor,
             &reasons,
@@ -902,39 +1063,36 @@ fn format_case_page(
             return Ok(answer);
         }
         if take > 1 {
-            take /= 2;
+            take -= 1;
             continue;
         }
-        // Single item exceeds byte cap: trim paths on this item, mark cut, and propagate
-        // ONLY `response_cut` (not `path_limit`, unless path enumeration actually truncated).
+        // Single item slightly exceeded cap due to envelope margin: trim paths incrementally.
         if let Some(cand) = projected_items.first() {
-            let mut keep_paths = cand.paths.len();
-            while keep_paths > 0 {
-                keep_paths /= 2;
-                let item = candidate_json(project, scope_text, batch, cand, keep_paths, true);
-                let mut cut_reasons = reasons.clone();
-                if !cut_reasons.contains(&"response_cut") {
-                    cut_reasons.push("response_cut");
-                }
-                let next_cursor = if more {
-                    let next_state = cursor_chain_state(
-                        snapshot_digest,
-                        perms,
-                        end,
-                        true,
-                        delivered_path_truncated,
-                    );
-                    Some(encode_cursor(
-                        binding,
-                        &next_state,
-                        end,
-                        Some(meta.expires),
-                        true,
-                        delivered_path_truncated,
-                    ))
-                } else {
-                    None
-                };
+            let parts = candidate_header(project, scope_text, batch, cand);
+            let mut kept_paths: Vec<Value> = cand
+                .paths
+                .iter()
+                .map(|p| path_json(project, scope_text, batch, p))
+                .collect();
+            let mut cut_reasons = reasons;
+            if !cut_reasons.contains(&"response_cut") {
+                cut_reasons.push("response_cut");
+            }
+            let cut_cursor = more.then(|| {
+                let next_state =
+                    cursor_chain_state(snapshot_digest, perms, end, true, delivered_path_truncated);
+                encode_cursor(
+                    binding,
+                    &next_state,
+                    end,
+                    Some(meta.expires),
+                    true,
+                    delivered_path_truncated,
+                )
+            });
+            while !kept_paths.is_empty() {
+                kept_paths.pop();
+                let item = parts.clone().into_value(kept_paths.clone(), true);
                 let answer = build_case_page(
                     project,
                     scope_text,
@@ -944,7 +1102,7 @@ fn format_case_page(
                     event,
                     vec![item],
                     more,
-                    next_cursor,
+                    cut_cursor.clone(),
                     &cut_reasons,
                     true,
                 );
@@ -957,6 +1115,90 @@ fn format_case_page(
             "the revision case page exceeds the response size limit",
         ));
     }
+}
+
+fn collect_reasons(
+    before_complete: bool,
+    edge_limit_hit: bool,
+    path_limit_hit: bool,
+    response_cut: bool,
+) -> Vec<&'static str> {
+    let mut reasons = Vec::new();
+    if !before_complete {
+        reasons.push("incomplete_capture");
+    }
+    if edge_limit_hit {
+        reasons.push("graph_limit");
+    }
+    if path_limit_hit {
+        reasons.push("path_limit");
+    }
+    if response_cut {
+        reasons.push("response_cut");
+    }
+    reasons
+}
+
+#[derive(Clone)]
+struct CandidateParts {
+    candidate: Value,
+    overhead_bytes: usize,
+}
+
+impl CandidateParts {
+    fn into_value(self, paths: Vec<Value>, paths_truncated: bool) -> Value {
+        ObjectBuilder::new()
+            .field("candidate", self.candidate)
+            .field("paths", paths)
+            .field("paths_truncated", paths_truncated)
+            .build()
+    }
+}
+
+fn candidate_header(
+    project: &str,
+    scope: &str,
+    batch: &Batch,
+    cand: &CandidateItem,
+) -> CandidateParts {
+    let note = &batch.before.notes[cand.note as usize];
+    let candidate = ObjectBuilder::new()
+        .field(
+            "revision",
+            line_rev_json(
+                project,
+                scope,
+                &note.path,
+                &note.checksum,
+                cand.line,
+                Some(&cand.line_id),
+            ),
+        )
+        .field("reason", cand.reason)
+        .field("observed", cand.observed.as_deref())
+        .field(
+            "valid",
+            valid_interval_json(cand.from.as_deref(), cand.to.as_deref()),
+        )
+        .build();
+    let probe = ObjectBuilder::new()
+        .field("candidate", candidate.clone())
+        .field("paths", Value::Array(Vec::new()))
+        .field("paths_truncated", true)
+        .build();
+    let overhead_bytes = json_len(&probe);
+    CandidateParts {
+        candidate,
+        overhead_bytes,
+    }
+}
+
+fn path_json(project: &str, scope: &str, batch: &Batch, path: &[PathHop]) -> Value {
+    let mut hops = Vec::with_capacity(path.len());
+    for hop in path {
+        hops.push(hop_json(project, scope, batch, hop));
+    }
+    Value::Array(hops)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1025,49 +1267,6 @@ fn build_case_page(
     let mut value = out.build();
     value.sort_all_keys();
     value
-}
-
-fn candidate_json(
-    project: &str,
-    scope: &str,
-    batch: &Batch,
-    cand: &CandidateItem,
-    max_paths: usize,
-    paths_truncated: bool,
-) -> Value {
-    let note = &batch.before.notes[cand.note as usize];
-    let candidate = ObjectBuilder::new()
-        .field(
-            "revision",
-            line_rev_json(
-                project,
-                scope,
-                &note.path,
-                &note.checksum,
-                cand.line,
-                Some(&cand.line_id),
-            ),
-        )
-        .field("reason", cand.reason)
-        .field("observed", cand.observed.as_deref())
-        .field(
-            "valid",
-            valid_interval_json(cand.from.as_deref(), cand.to.as_deref()),
-        )
-        .build();
-    let mut paths = Vec::with_capacity(max_paths.min(cand.paths.len()));
-    for path in cand.paths.iter().take(max_paths) {
-        let mut hops = Vec::with_capacity(path.len());
-        for hop in path {
-            hops.push(hop_json(project, scope, batch, hop));
-        }
-        paths.push(Value::Array(hops));
-    }
-    ObjectBuilder::new()
-        .field("candidate", candidate)
-        .field("paths", paths)
-        .field("paths_truncated", paths_truncated)
-        .build()
 }
 
 fn hop_json(project: &str, scope: &str, batch: &Batch, hop: &PathHop) -> Value {
@@ -1472,11 +1671,13 @@ mod tests {
         let mut tools = crate::Tools::new();
         let store = root.dir.join(STORE);
 
-        // Damaged gap marker (truncated or bare prefix) makes BOTH list and detail unavailable
-        // even when an active pin exists.
+        // Damaged gap markers (truncated, bare prefix, tab/control, partial known phrase)
+        // make BOTH list and detail unavailable even when an active pin exists.
         for bad_gap in [
             b"revision case".as_slice(),
             b"revision case gap:".as_slice(),
+            b"revision case gap:\tcapture limit exceeded".as_slice(),
+            b"revision case gap: capture lim".as_slice(),
         ] {
             write_private_file(&store.join(GAP), bad_gap);
             let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
@@ -1689,8 +1890,10 @@ mod tests {
             assert!(!next_cur.prior_cut);
         }
 
-        // Duplicate manifest pins and aggregate bytes > MAX_RETAINED are rejected as unavailable.
+        // Duplicate manifest pins, missing/invalid head fingerprint, aggregate retained bytes > 32 MiB,
+        // and duplicate event IDs across distinct pins are all rejected as unavailable.
         {
+            let policy = read_policy(&root.dir, &config.principal).unwrap().unwrap();
             let mut dup_head = parse_bytes(&saved_head).unwrap();
             let first_pin = dup_head["pins"][0].clone();
             dup_head
@@ -1708,11 +1911,39 @@ mod tests {
                 "case_unavailable"
             );
 
-            // Five distinct pins each claiming 8 MiB (40 MiB > 32 MiB MAX_RETAINED).
+            // Structurally incomplete manifest missing `head` vault fingerprint -> case_unavailable.
+            let no_fp = ObjectBuilder::new()
+                .field("version", 1)
+                .field("project", &config.principal)
+                .field("scope", "org")
+                .field("order", 6)
+                .field("pins", Value::Array(Vec::new()))
+                .build();
+            write_private_file(&store.join(HEAD), &to_vec(&no_fp));
+            assert_eq!(
+                answer_at(&mut ctx, &Map::new(), 1_000_100)
+                    .unwrap_err()
+                    .code,
+                "case_unavailable"
+            );
+            let mut bad_fp = parse_bytes(&saved_head).unwrap();
+            bad_fp.as_object_mut().unwrap().insert("head", "not-hex");
+            write_private_file(&store.join(HEAD), &to_vec(&bad_fp));
+            assert_eq!(
+                answer_at(&mut ctx, &Map::new(), 1_000_100)
+                    .unwrap_err()
+                    .code,
+                "case_unavailable"
+            );
+
+            // Aggregate retained-byte bound (> MAX_RETAINED): retain a real healthy active pin
+            // PLUS 4 pins claiming MAX_BYTES (32 MiB + active pin > 32 MiB) and test load_store_with
+            // directly so the `active_pins == 0 && damaged_pins > 0` fallback cannot mask it.
             let mut over_head = parse_bytes(&saved_head).unwrap();
+            let pin0_id = over_head["pins"][0]["id"].as_str().unwrap().to_string();
+            let pin0_bytes = fs::read(store.join(&pin0_id)).unwrap();
             let pins_arr = over_head.get_mut("pins").unwrap().as_array_mut().unwrap();
-            pins_arr.clear();
-            for i in 0..5 {
+            for i in 0..4 {
                 pins_arr.push(
                     ObjectBuilder::new()
                         .field("id", hash(&format!("big-pin-{i}")))
@@ -1722,14 +1953,222 @@ mod tests {
                         .build(),
                 );
             }
-            write_private_file(&store.join(HEAD), &to_vec(&over_head));
-            assert_eq!(
-                answer_at(&mut ctx, &Map::new(), 1_000_100)
+            let over_bytes = to_vec(&over_head);
+            let res = load_store_with(
+                &config.principal,
+                &policy,
+                1_000_100,
+                || Ok(over_bytes.clone()),
+                || GapState::None,
+                |id| (id == pin0_id).then(|| pin0_bytes.clone()),
+            );
+            assert_eq!(res.err(), Some("missing or damaged boundary"));
+
+            // Duplicate event ID across two distinct valid pins -> rejected as damaged boundary.
+            let mut dup_ev_batch = parse_bytes(&pin0_bytes).unwrap();
+            dup_ev_batch.as_object_mut().unwrap().insert("commit", 9u64);
+            let dup_ev_bytes = to_vec(&dup_ev_batch);
+            let dup_ev_id = sha256_hex(&dup_ev_bytes);
+            assert_ne!(dup_ev_id, pin0_id);
+            let mut dup_ev_head = parse_bytes(&saved_head).unwrap();
+            dup_ev_head
+                .get_mut("pins")
+                .unwrap()
+                .as_array_mut()
+                .unwrap()
+                .push(
+                    ObjectBuilder::new()
+                        .field("id", &dup_ev_id)
+                        .field("at", 1_000_000i64)
+                        .field("expires", 1_003_600i64)
+                        .field("bytes", dup_ev_bytes.len() as u64)
+                        .build(),
+                );
+            let dup_ev_head_bytes = to_vec(&dup_ev_head);
+            let res_dup_ev = load_store_with(
+                &config.principal,
+                &policy,
+                1_000_100,
+                || Ok(dup_ev_head_bytes.clone()),
+                || GapState::None,
+                |id| {
+                    if id == pin0_id {
+                        Some(pin0_bytes.clone())
+                    } else if id == dup_ev_id {
+                        Some(dup_ev_bytes.clone())
+                    } else {
+                        None
+                    }
+                },
+            );
+            assert_eq!(res_dup_ev.err(), Some("missing or damaged boundary"));
+
+            // Damaged expired pins (missing, digest-invalid, or unparsable after expiry) MUST be
+            // classified as Damaged -> case_unavailable, NEVER an apparently complete empty list!
+            for mode in ["missing", "bad_digest", "unparsable"] {
+                let mut exp_head = parse_bytes(&saved_head).unwrap();
+                let (exp_id, exp_len, file_bytes) = match mode {
+                    "missing" => (pin0_id.clone(), pin0_bytes.len() as u64, None),
+                    "bad_digest" => (
+                        pin0_id.clone(),
+                        pin0_bytes.len() as u64,
+                        Some(vec![b'x'; pin0_bytes.len()]),
+                    ),
+                    _ => {
+                        let bad = b"not valid json batch".to_vec();
+                        (sha256_hex(&bad), bad.len() as u64, Some(bad))
+                    }
+                };
+                let p0 = exp_head.get_mut("pins").unwrap().as_array_mut().unwrap()[0]
+                    .as_object_mut()
+                    .unwrap();
+                p0.insert("id", &exp_id);
+                p0.insert("bytes", exp_len);
+                let exp_head_bytes = to_vec(&exp_head);
+                let loaded_exp = load_store_with(
+                    &config.principal,
+                    &policy,
+                    1_005_000, // past expires (1_003_600)
+                    || Ok(exp_head_bytes.clone()),
+                    || GapState::None,
+                    |id| (id == exp_id).then(|| file_bytes.clone()).flatten(),
+                )
+                .unwrap();
+                assert!(matches!(loaded_exp.pins.as_slice(), [LoadedPin::Damaged]));
+                let reach = exo_access::reach(&config.org, &alex.chain).unwrap();
+                let perms = perms_digest(&policy, &reach);
+                assert_eq!(
+                    list_cases(
+                        &config.principal,
+                        &policy,
+                        &alex,
+                        &perms,
+                        &loaded_exp,
+                        None,
+                        10,
+                    )
                     .unwrap_err()
                     .code,
-                "case_unavailable"
-            );
+                    "case_unavailable",
+                    "expired damaged pin ({mode}) must not return empty complete list"
+                );
+            }
+
             write_private_file(&store.join(HEAD), &saved_head);
+        }
+
+        // Irreversible expiration: shortening retention from 3600s to 60s at t=1_000_100 clamps
+        // stored expiry durably in head.json; raising retention back to 3600s at t=1_000_101
+        // MUST keep returning 410 case_expired!
+        {
+            let short_pol = ObjectBuilder::new()
+                .field("project", &config.principal)
+                .field("scope", "org")
+                .field("retention_seconds", 60)
+                .field("readers", vec!["person:alex"])
+                .build();
+            fs::write(root.dir.join("revision-cases.json"), to_vec(&short_pol)).unwrap();
+            {
+                let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+                let err = answer_at(
+                    &mut ctx,
+                    &ObjectBuilder::new().field("event", &event_id).into_map(),
+                    1_000_100,
+                )
+                .unwrap_err();
+                assert_eq!(err.code, "case_expired");
+            }
+            let restored_pol = ObjectBuilder::new()
+                .field("project", &config.principal)
+                .field("scope", "org")
+                .field("retention_seconds", 3600)
+                .field("readers", vec!["person:alex"])
+                .build();
+            fs::write(root.dir.join("revision-cases.json"), to_vec(&restored_pol)).unwrap();
+            {
+                let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+                let err = answer_at(
+                    &mut ctx,
+                    &ObjectBuilder::new().field("event", &event_id).into_map(),
+                    1_000_101,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    err.code, "case_expired",
+                    "effective expiration must be irreversible after raising retention"
+                );
+            }
+            // Restore original head.json for subsequent cursor tests.
+            write_private_file(&store.join(HEAD), &saved_head);
+        }
+
+        // Incremental formatting under 256 KiB cap: 200 candidates each with 64 8-hop paths
+        // (102,400 total hops) formats incrementally and returns a bounded prefix cleanly.
+        {
+            let policy = read_policy(&root.dir, &config.principal).unwrap().unwrap();
+            let reach = exo_access::reach(&config.org, &alex.chain).unwrap();
+            let loaded = load_store(&root.dir, &config.principal, &policy, 1_000_100).unwrap();
+            let perms = perms_digest(&policy, &reach);
+            let (meta, batch, ev) = match &loaded.pins[0] {
+                LoadedPin::Active { meta, batch } => (meta, batch.as_ref(), &batch.events[0]),
+                _ => panic!("expected active pin"),
+            };
+            let single_hop = PathHop {
+                from_note: 1,
+                from_line: 5,
+                from_line_id: Some("bbbbbbbbbbbb".to_string()),
+                kind: "mentions".to_string(),
+                target: Target::Line(0, 5),
+                to_line_id: Some("aaaaaaaaaaaa".to_string()),
+            };
+            let eight_hop_path = vec![single_hop; 8];
+            let heavy_paths = vec![eight_hop_path; 64];
+            let heavy_items: Vec<CandidateItem> = (0..200)
+                .map(|_| CandidateItem {
+                    note: 1,
+                    line: 5,
+                    line_id: "bbbbbbbbbbbb".to_string(),
+                    reason: "decision",
+                    observed: Some("2026-06-01".to_string()),
+                    from: Some("2026-06-01".to_string()),
+                    to: None,
+                    paths: heavy_paths.clone(),
+                    paths_truncated: false,
+                    path_limit_hit: false,
+                })
+                .collect();
+            let binding = cursor_binding(
+                "cases-read",
+                &config.principal,
+                "org",
+                &event_id,
+                200,
+                &alex,
+            );
+            let snap = sha256_hex_prefix(b"heavy-snap", 32);
+            let page = format_case_page(
+                &config.principal,
+                "org",
+                &alex,
+                &perms,
+                &binding,
+                &snap,
+                meta,
+                batch,
+                ev,
+                &heavy_items,
+                false,
+                0,
+                200,
+                false,
+                false,
+                ANSWER_MAX_BYTES,
+            )
+            .unwrap();
+            assert!(json_len(&page) <= ANSWER_MAX_BYTES);
+            let returned = page["items"].as_array().unwrap().len();
+            assert!((1..200).contains(&returned));
+            assert_eq!(page["more"].as_bool(), Some(true));
         }
 
         // Deterministic interleaving: maintenance writes gap and clears head.json between reads.
@@ -1841,6 +2280,28 @@ mod tests {
             );
             c
         };
+
+        // Raising retention from 3600s to 7200s ALSO invalidates the cursor (policy change).
+        let longer = ObjectBuilder::new()
+            .field("project", &config.principal)
+            .field("scope", "org")
+            .field("retention_seconds", 7200)
+            .field("readers", vec!["person:alex"])
+            .build();
+        fs::write(root.dir.join("revision-cases.json"), to_vec(&longer)).unwrap();
+        {
+            let mut ctx = test_ctx(&mut tools, &root, &config, &alex);
+            let err = answer_at(
+                &mut ctx,
+                &ObjectBuilder::new()
+                    .field("limit", "1")
+                    .field("cursor", &list_cursor)
+                    .into_map(),
+                1_000_100,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "cursor_expired");
+        }
 
         // Shorten retention from 3600s to 1800s while both cases remain active -> cursor_expired.
         let shorter = ObjectBuilder::new()

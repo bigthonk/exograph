@@ -378,6 +378,7 @@ pub(super) fn parse_batch(
         .and_then(Value::as_array)
         .ok_or(())?;
     let mut write_orders = BTreeMap::new();
+    let mut max_order: u64 = 0;
     for item in raw_writes {
         let write = req_str(item, "write")?;
         if write.is_empty() {
@@ -391,10 +392,15 @@ pub(super) fn parse_batch(
                 if ord == 0 || ord > through {
                     return Err(());
                 }
+                max_order = max_order.max(ord);
                 Some(ord)
             }
         };
         write_orders.insert(write.to_string(), order);
+    }
+    // Capture computes `through` as the maximum represented write order (0 if none).
+    if max_order != through {
+        return Err(());
     }
 
     let raw_events = v.get("events").and_then(Value::as_array).ok_or(())?;
@@ -1607,7 +1613,9 @@ mod tests {
                 .build(),
         ]);
 
-        // Reject impossible pre-change boundaries: through == commit, through > commit, write order > through.
+        // Reject impossible pre-change boundaries: through == commit, through > commit,
+        // write order > through, and through exceeding max represented write order (or non-zero
+        // through when no writes are represented).
         assert!(
             parse_batch(
                 &sample_batch_at(12, make_before(12, vec![]), events.clone()),
@@ -1635,6 +1643,48 @@ mod tests {
                 "org",
             )
             .is_err()
+        );
+        assert!(
+            parse_batch(
+                &sample_batch_at(20, make_before(19, vec![]), events.clone()),
+                "fair",
+                "org",
+            )
+            .is_err()
+        );
+        let zero_writes_bad = ObjectBuilder::new()
+            .field("complete", true)
+            .field("through", 1)
+            .field("notes", vec![note_val("n0.md", "n0")])
+            .field("lines", vec![line_val(0, 5, "l00000000000", "fact", None)])
+            .field("relations", Value::Array(Vec::new()))
+            .field("served", Value::Array(Vec::new()))
+            .field("writes", Value::Array(Vec::new()))
+            .build();
+        assert!(
+            parse_batch(
+                &sample_batch_at(2, zero_writes_bad, events.clone()),
+                "fair",
+                "org"
+            )
+            .is_err()
+        );
+        let zero_writes_ok = ObjectBuilder::new()
+            .field("complete", true)
+            .field("through", 0)
+            .field("notes", vec![note_val("n0.md", "n0")])
+            .field("lines", vec![line_val(0, 5, "l00000000000", "fact", None)])
+            .field("relations", Value::Array(Vec::new()))
+            .field("served", Value::Array(Vec::new()))
+            .field("writes", Value::Array(Vec::new()))
+            .build();
+        assert!(
+            parse_batch(
+                &sample_batch_at(1, zero_writes_ok, events.clone()),
+                "fair",
+                "org"
+            )
+            .is_ok()
         );
 
         let raw = sample_batch_at(13, make_before(12, vec![]), events);
@@ -1943,11 +1993,10 @@ mod tests {
 
         // Part B: Cross the real MAX_REQUEST_WORK (32,768) limit across a multi-candidate page
         // while keeping a single-candidate page (limit=1) untruncated!
-        // Build a 10-layer fanout note where each decision points to a whole note with 1200 lines
-        // (1199 dead-end lines + 1 line reaching S). Scanning 1200 lines across 7 depths costs ~8400
-        // work per candidate -> 1 candidate finishes within MAX_PATH_WORK? No, keep 800 lines per
-        // note so 1 candidate uses ~5600 work (< 8192) and completes untruncated, while 7 candidates
-        // in one page exceed MAX_REQUEST_WORK (32,768) and truncate the last candidate!
+        // Build one intermediate note containing 800 lines (799 dead-end lines + 1 line reaching S)
+        // and 8 decisions pointing to that whole note. Each candidate scans 800 lines across 7 depths
+        // (~5,600 work < MAX_PATH_WORK 8,192), so 1 candidate completes untruncated while all 8 in
+        // one page exhaust MAX_REQUEST_WORK (32,768) and truncate the 8th candidate.
         {
             let mut lines = vec![line_val(0, 1, "src000000000", "fact", Some("w0"))];
             let mut rels = Vec::new();
