@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 
 import type { ApiError } from '../api/client';
 import { useToolQuery } from '../api/hooks';
@@ -30,6 +30,25 @@ export function exitWalkthroughSearch(search: string): string {
   params.delete(WALKTHROUGH_PARAM);
   const next = params.toString();
   return next ? `?${next}` : '';
+}
+
+/** Whether the address asks for the walkthrough, and the way back to the project under it. */
+export function useLeaveWalkthrough(): { requested: boolean; leave: () => void } {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return {
+    requested: isWalkthroughRequested(location.search),
+    leave: () => {
+      void navigate(
+        {
+          pathname: location.pathname,
+          search: exitWalkthroughSearch(location.search),
+          hash: location.hash,
+        },
+        { replace: true },
+      );
+    },
+  };
 }
 
 /** Only consider an unfiltered Atlas at Now. A server starting on a new local

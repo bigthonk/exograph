@@ -31,8 +31,8 @@ import { currentDay, holdsOn, rawLine, replacedCount, replacedLater } from '../p
 import { OpenView, SavedViews } from '../saved-views/SavedViews';
 import type { Restored } from '../saved-views/reference';
 import type { SearchState } from '../search/grammar';
+import { LazyWelcome } from '../welcome/LazyWelcome';
 import { useFirstRun } from '../welcome/useFirstRun';
-import { Welcome } from '../welcome/Welcome';
 import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
@@ -1403,7 +1403,7 @@ function LiveAtlas({
   useEffect(selectAwaited, [selectAwaited]);
   if (firstRun.show) {
     return (
-      <Welcome
+      <LazyWelcome
         onOpenAtlas={() => {
           setBegun(true);
           firstRun.openAtlas();

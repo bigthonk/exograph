@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
@@ -9,7 +9,7 @@ import { Page } from '../components/Page';
 import { isSinglePerson } from '../inspector/gate';
 import { useOverlay } from '../keyboard/useOverlay';
 import { Sample } from './Sample';
-import { exitWalkthroughSearch, isWalkthroughRequested } from './useFirstRun';
+import { useLeaveWalkthrough } from './useFirstRun';
 
 const actions = [
   {
@@ -94,9 +94,8 @@ function BringNotes() {
 
 export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
   const session = useReadySession();
-  const location = useLocation();
   const navigate = useNavigate();
-  const reopened = isWalkthroughRequested(location.search);
+  const { requested: reopened, leave: returnToProject } = useLeaveWalkthrough();
   const [action, setAction] = useState<Action | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const samplePrimary = useRef<HTMLButtonElement>(null);
@@ -106,16 +105,6 @@ export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
   const close = () => setAction(null);
 
   if (reopened) {
-    const returnToProject = () => {
-      void navigate(
-        {
-          pathname: location.pathname,
-          search: exitWalkthroughSearch(location.search),
-          hash: location.hash,
-        },
-        { replace: true },
-      );
-    };
     return (
       <Page
         title="Sample memory"

@@ -37,6 +37,15 @@ decision relationships matter without granting access to personal history.
    the address), then append `walkthrough=1` to the address of the overview. **Clear
    search** drops `walkthrough=1` from the address, so add it afterwards.
 
+## Loading
+
+The welcome page and the walkthrough come in a chunk of their own (`LazyWelcome.tsx`),
+fetched when one of them is first shown. An Atlas that shows neither does not fetch it, and
+its own chunk stays within its size budget (`ui/e2e/shell.e2e.ts`). While the chunk loads,
+the page says so in place of the Atlas. If it cannot be loaded, the reader sees an error
+with **Try again** and the way to the Atlas: **Open Atlas** on a first run, **Return to
+current project** under `?walkthrough=1`.
+
 ## Isolation and access boundaries
 
 - **Disposable local data only**: all sample text and state live in React state inside
@@ -85,6 +94,9 @@ decision relationships matter without granting access to personal history.
 - `?walkthrough=1` applies to the Atlas overview and selection view only. It is not
   supported on Atlas search results (`?q=...`): clear the search first, as in step 5.
 - Demonstration state is discarded whenever you reset, close the dialog or leave the page.
+- **Try again** after a failed load asks the browser for the chunk once more. A browser
+  that keeps a failed module fetch for the lifetime of the page needs a reload instead; the
+  way to the Atlas works either way.
 - No model calls or write calls are made during the walkthrough; interactions inside the
   walkthrough initiate no network requests, though exiting the Welcome dialog via **Exit to
   current project** refreshes the Atlas graph and the mounted Atlas session underneath
