@@ -4539,11 +4539,29 @@ describe('addressed line visibility and narrow banner quote (issue 1526)', () =>
     expect(within(drawer).getByRole('blockquote')).toHaveTextContent(A_TEXT);
   });
 
-  it('below 1100px, hides Show in note when the line is hidden by as_of or access is denied', async () => {
+  it('below 1100px, hides Show in note when the line is hidden by as_of or access is denied, while quoting date-hidden lines during loading', async () => {
     setViewportWidth(390);
-    renderApp(makeClient({}), policyHref(LINE_A_ID, '2026-11-20'));
+    let releaseLinks: (() => void) | undefined;
+    const linksReady = new Promise<void>((resolve) => {
+      releaseLinks = resolve;
+    });
+    renderApp(
+      makeClient({
+        links: async () => {
+          await linksReady;
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_A_ID, '2026-11-20'),
+    );
 
     const archivedBanner = await screen.findByRole('region', { name: 'Line status' });
+    expect(archivedBanner).toHaveAttribute('data-current-state', 'loading');
+    expect(archivedBanner).toHaveTextContent('Bookmarked line (retained for context):');
+    expect(archivedBanner).toHaveTextContent(A_TEXT);
+    expect(within(archivedBanner).queryByRole('button', { name: 'Show in note' })).toBeNull();
+
+    releaseLinks?.();
     await waitFor(() => {
       expect(archivedBanner).toHaveAttribute('data-current-state', 'replaced');
     });

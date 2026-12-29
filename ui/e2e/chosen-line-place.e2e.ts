@@ -703,14 +703,22 @@ test.describe('choosing a line leaves it where it is', () => {
       await expect(dialog).toHaveCount(0);
       await expectInSight(successor, 'same-note successor in sight after closing drawer');
       await expect(lines(page)).toBeFocused();
+
+      // Browser Back returns to the original replaced bookmark with its warning and quote in sight.
+      await page.goBack();
+      await expect(replaced).toHaveAttribute('aria-selected', 'true', SHOWN);
+      await expectStatus(page, page.getByRole('main'), 'replaced', 'original bookmark after Back');
+      const backQuote = statuses(page).getByRole('blockquote');
+      await expect(backQuote).toContainText('Clause 10 applies to all rooms.', SHOWN);
+      await expectInSight(backQuote, 'original bookmark quote in sight after Back');
     });
 
     // Focusing Show in note while verification is in flight keeps the button focused and in sight
-    // even when a tall multi-branch replacement result expands above it in the scrollable banner.
-    await test.step('focused Show in note stays in sight across loading -> tall replaced transition at 390x844', async () => {
+    // inside the banner container, without overriding deliberate scrolling of the main page.
+    await test.step('focused Show in note stays in sight across loading -> tall replaced transition and preserves main scroll at 390x844', async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       let releaseLinks: (() => void) | undefined;
-      const linksHold = new Promise<void>((resolve) => {
+      let linksHold = new Promise<void>((resolve) => {
         releaseLinks = resolve;
       });
       await page.route('**/api/links', async (route) => {
@@ -734,6 +742,26 @@ test.describe('choosing a line leaves it where it is', () => {
         await page.keyboard.press('Enter');
         await expectInSight(line(page, MONDAY), 'selected line after Enter on Show in note');
         await expect(lines(page)).toBeFocused();
+
+        // Deliberate scrolling of `#main` while `Show in note` holds focus during delayed
+        // verification must not be overridden when verification finishes.
+        linksHold = new Promise<void>((resolve) => {
+          releaseLinks = resolve;
+        });
+        await open(page, server(), href('long.md', rule38));
+        await expect(banner).toHaveAttribute('data-current-state', 'loading', SHOWN);
+        const longShowBtn = banner.getByRole('button', { name: 'Show in note' });
+        await longShowBtn.focus();
+        await expect(longShowBtn).toBeFocused();
+        const scrolledMain = await page.getByRole('main').evaluate((main) => {
+          main.scrollTop = 1200;
+          return main.scrollTop;
+        });
+        expect(scrolledMain).toBe(1200);
+
+        releaseLinks?.();
+        await expect(banner).toHaveAttribute('data-current-state', 'replaced', SHOWN);
+        expect(await page.getByRole('main').evaluate((main) => main.scrollTop)).toBe(1200);
       } finally {
         releaseLinks?.();
         await page.unroute('**/api/links');

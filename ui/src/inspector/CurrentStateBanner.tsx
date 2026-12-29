@@ -476,6 +476,20 @@ function RetryVerificationButton({
   );
 }
 
+function scrollButtonInsideParent(button: HTMLButtonElement) {
+  // Only adjust the banner's own scrollable container (e.g. narrow bookmark box),
+  // never an outer page scroller (`#main`) that the reader may have scrolled manually.
+  const parent = button.closest('section')?.parentElement;
+  if (!parent || parent.scrollHeight <= parent.clientHeight) return;
+  const parentBox = parent.getBoundingClientRect();
+  const btnBox = button.getBoundingClientRect();
+  if (btnBox.bottom > parentBox.bottom) {
+    parent.scrollTop += btnBox.bottom - parentBox.bottom;
+  } else if (btnBox.top < parentBox.top) {
+    parent.scrollTop -= parentBox.top - btnBox.top;
+  }
+}
+
 export function CurrentStateBanner({
   line,
   raw,
@@ -503,12 +517,20 @@ export function CurrentStateBanner({
   onShowInNote?: (() => void) | undefined;
 }) {
   const showInNoteRef = useRef<HTMLButtonElement>(null);
+  const wasLoadingRef = useRef(false);
+  const isLoading = !accessDenied && query.status === 'loading';
   const readyEvaluation = !accessDenied && query.status === 'ready' ? query.evaluation : undefined;
   useLayoutEffect(() => {
-    if (readyEvaluation && document.activeElement === showInNoteRef.current) {
-      showInNoteRef.current?.scrollIntoView({ block: 'nearest' });
+    const finishedLoading = wasLoadingRef.current && readyEvaluation !== undefined;
+    wasLoadingRef.current = isLoading;
+    if (
+      finishedLoading &&
+      showInNoteRef.current &&
+      document.activeElement === showInNoteRef.current
+    ) {
+      scrollButtonInsideParent(showInNoteRef.current);
     }
-  }, [readyEvaluation]);
+  }, [isLoading, readyEvaluation]);
 
   if (accessDenied) {
     return (
@@ -610,7 +632,14 @@ export function CurrentStateBanner({
               Verifying replacements, effective dates, and contradictions before labeling this line.
             </span>
           </div>
-          {quoteLine && !hiddenByDate && lineBody ? (
+          {hiddenByDate && lineBody ? (
+            <div className="rounded-md border border-line bg-surface p-3">
+              <p className="mb-1 text-sm text-fg-muted">Bookmarked line (retained for context):</p>
+              <p className="min-w-0">
+                <LineText text={lineBody} />
+              </p>
+            </div>
+          ) : quoteLine && lineBody ? (
             <blockquote className="min-w-0 border-l-2 border-line-control pl-3">
               <p className="min-w-0">
                 <LineText text={lineBody} />
