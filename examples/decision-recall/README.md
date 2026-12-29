@@ -205,8 +205,10 @@ that changed, is an unfinished reading as anywhere else.
   what replaces it, an alias that the question may match through has a
   replacement that the scan does not show as started, or an answer changed,
   was cut or went over a limit.
-  `candidates` then holds what the scan found, unchecked, and `incomplete` is
-  true. This is missing data and not a negative result.
+  `candidates` then holds what the scan found and no note was seen to rule
+  out, unchecked. `ruled_out` holds what a note ruled out before the reading
+  stopped, and `incomplete` is true. This is missing data and not a negative
+  result.
 
 ### Reading the answer
 
@@ -241,10 +243,13 @@ count over its life.
   is longer) and one `links` call for the relations of the note, with one more
   for every further 50 relations. A note is read once, however many candidates
   it holds. A source has no frontmatter of its own and costs the `links` call
-  alone. A note that its status rules out costs no `links` call. The note that
-  declares an alias, a note named as a replacement and the note of a
-  contradicting line are read in the same way. A question without candidates
-  makes no further call.
+  alone. A candidate's note that its status rules out costs no `links` call. The note that
+  declares an alias and the note of a contradicting line are read in the same
+  way. A note named as a replacement costs the read alone. Where two lines of
+  the vault are identical, or the scan is narrowed with `--project`, the
+  `links` of a note with a pointer at the first answer are read as well, to
+  see which line it means. A question without candidates makes no further
+  call.
 - At most 16 such calls follow the scan, within the same 1 MiB of answers.
   Beyond that the outcome is `incomplete`.
 - Every answer is held to the scan and to the shape of the contract: `links`

@@ -311,7 +311,7 @@ class Search:
             if meta is not None:
                 return meta
             first = end + 1
-        raise Unsettled("frontmatter longer than the lines one question may read")
+        raise Incomplete("frontmatter longer than the lines one question may read")
 
 
 def tokens(text):
@@ -561,20 +561,19 @@ def elsewhere(loc, named):
 class Standing:
     """What the notes of the candidates say of themselves, read once for one question."""
 
-    def __init__(self, search, hits, lines, today):
+    def __init__(self, search, hits, today):
         self.search = search
-        self.lines = lines
         self.today = today
+        # Every line of the scan that has started, also one that reads as an alias.
+        self.seen = {location(hit["loc"]): hit for hit in started_hits(hits, today)}
         self.scanned = {note_of(hit["loc"]) for hit in hits}
         self.unstarted = {location(hit["loc"]) for hit in hits
                           if "lines" in hit["loc"] and start(hit) > today}
         # A line without a date is in neither set: nothing shows that it has started.
         self.started = {location(hit["loc"]) for hit in hits
                         if "lines" in hit["loc"] and "" < start(hit) <= today}
-        self.ids = defaultdict(list)
-        for key in lines:
-            if key[3]:
-                self.ids[key[0], key[3]].append(key)
+        # Identical lines share an id, whether or not they have started.
+        self.ids = Counter((hit["loc"]["vault"], hit["loc"].get("line_id")) for hit in hits)
         self.meta, self.edges, self.verdicts, self.unclear = {}, {}, {}, {}
 
     def says(self, note):
@@ -582,8 +581,13 @@ class Standing:
         if note[1].startswith("sources/"):
             return None  # Immutable text. It has no status of its own.
         if note not in self.meta:
-            self.meta[note] = self.search.frontmatter(*note)
+            try:
+                self.meta[note] = self.search.frontmatter(*note)
+            except Unsettled as unreadable:
+                self.meta[note] = unreadable  # Read once, like any other note.
         meta = self.meta[note]
+        if isinstance(meta, Unsettled):
+            raise meta
         if meta.get("status") in OUT_OF_FORCE:
             return f"status: {meta['status']}"
         if meta.get("type") in OUT_OF_FORCE_TYPES:
@@ -639,9 +643,23 @@ class Standing:
         mark = loc.get("line_id")
         if not mark:
             return []
+        # The lines of the scan with a resolved pointer at this id, and how many each has.
+        pointing = {}
+        for hit in self.seen.values():
+            aimed = sum(p.get("type") == "contradicts" and bool(p.get("resolved"))
+                        and p.get("line_id") == mark
+                        for p in hit.get("line", {}).get("pointers", ()))
+            if aimed and hit["loc"]["vault"] == loc["vault"]:
+                pointing[note_of(hit["loc"]), tuple(hit["loc"]["lines"])] = hit["loc"], aimed
+        self.links(note_of(loc))
+        # Identical lines share an id, and a scan of one directory may not hold the twin.
+        # Then the relations of the pointing note say which line its pointer means.
+        twins = self.search.project is not None or self.ids[loc["vault"], mark] > 1
+        if twins:
+            for note, _ in pointing:
+                self.links(note)
         found, unsure = {}, {}
         aimed_elsewhere = Counter()  # Pointers that `links` shows at a twin in another note.
-        self.links(note_of(loc))
         placed = set()
         # Every relation read for this question counts, also one read for another candidate.
         for edge in (edge for edges in self.edges.values() for edge in edges):
@@ -657,26 +675,17 @@ class Standing:
                 found[key] = source
             else:
                 aimed_elsewhere[key] += 1
-        # Identical lines share an id, and a scan of one directory may not hold the twin.
-        # Then only `links` says which line a pointer means, and the scan alone is a guess.
-        twins = self.search.project is not None or len(self.ids[loc["vault"], mark]) > 1
-        for hit in self.lines.values():
-            pointers = hit.get("line", {}).get("pointers", ())
-            key = note_of(hit["loc"]), tuple(hit["loc"]["lines"])
-            aimed = sum(p.get("type") == "contradicts" and bool(p.get("resolved"))
-                        and p.get("line_id") == mark for p in pointers)
-            if (key not in found and hit["loc"]["vault"] == loc["vault"]
-                    and aimed > aimed_elsewhere[key]):
-                found[key] = hit["loc"]
+        for key, (source, aimed) in pointing.items():
+            if key not in found and aimed > aimed_elsewhere[key]:
+                found[key] = source
                 if twins:
                     unsure[key] = "another line may share this id, and `links` did not say"
         standing = []
         for key, source in found.items():
-            known = self.lines.get(location(source)) if "lines" in source else None
+            known = self.seen.get(location(source)) if "lines" in source else None
             entry = {"loc": source}
             if known:
-                later = [location(x) if "lines" in x else None
-                         for x in known.get("superseded_by", ())]
+                later = [location(x) for x in known.get("superseded_by", ())]
                 if expired(known, self.today) or any(x in self.started for x in later):
                     continue
                 if later:
@@ -699,6 +708,7 @@ class Standing:
                 entry["unchecked"] = unsure[key]
             standing.append(entry)
         return sorted(standing, key=lambda e: (note_of(e["loc"]), e["loc"].get("lines", [])))
+
 
 
 def doubts(first, others, named, standing, raw, today):
@@ -771,15 +781,24 @@ def open_aliases(hits, today, started):
     return found
 
 
-def unread(plain, missing):
-    """No first answer, because a reading did not finish. This is not a negative result."""
-    listed = [candidate for _, candidate, _ in plain[:5]]
+def unread(plain, missing, standing=None):
+    """No first answer, because a reading did not finish. This is not a negative result.
+
+    What a note was seen to rule out before the reading stopped stays ruled out."""
+    listed, ruled_out = [], []
+    for rank_, candidate, _ in plain:
+        verdict = standing and standing.verdicts.get(note_of(candidate["loc"]))
+        if not verdict:
+            listed.append(candidate)
+        elif rank_ < 7:
+            ruled_out.append(dict(candidate, ruled_out=verdict))
+    listed = listed[:5]
     return {"current_answer": None, "outcome": "incomplete", "incomplete": True,
-            "ambiguous": len(plain) > 1, "first": None,
+            "ambiguous": len(listed) > 1, "first": None,
             "first_choice": {"reason": "incomplete", "missing": missing, "explanation": (
                 f"The reading was incomplete: {missing}. No first answer is given. The "
                 "candidates were found by the scan and are not checked.")},
-            "competing": listed, "ruled_out": [], "candidates": listed}
+            "competing": listed, "ruled_out": ruled_out[:5], "candidates": listed}
 
 
 def decide(search, question, *, include_context=True):
@@ -805,18 +824,7 @@ def decide(search, question, *, include_context=True):
         if not plain:
             raise Incomplete(missing)
         return unread(plain, missing)
-    standing = Standing(search, hits, lines, today)
-    unsettled = open_aliases(hits, today, standing.started)
-    if unsettled:
-        # Would the question be answered differently if these declarations still held?
-        wider = {name: aliases.get(name, []) + unsettled.get(name, [])
-                 for name in {*aliases, *unsettled}}
-        with_them, _ = rank(query, capitals, lines, wider, today, include_context)
-        if ([(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in with_them]
-                != [(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in plain]):
-            return unread(with_them, "an alias that this question may match through has a "
-                                     "replacement that this scan does not show as started")
-    retired = {}  # Notes whose vocabulary no longer counts, and why.
+    standing = Standing(search, hits, today)
 
     def walk(ordered, named):
         """The first five that stand and those ruled out, or the alias note to retire."""
@@ -841,9 +849,15 @@ def decide(search, question, *, include_context=True):
                 ruled_out.append(dict(candidate, ruled_out=verdict))
         return kept, ruled_out, None
 
-    try:
-        ordered = plain
+    def settle(vocabulary):
+        """The ranking under this vocabulary, once no alias note is left to retire."""
+        retired = {}  # Notes whose vocabulary no longer counts, and why.
         while True:
+            usable = {name: [pair for pair in pairs if note_of(pair[2]) not in retired]
+                      for name, pairs in vocabulary.items()}
+            ordered, broken = rank(query, capitals, lines, usable, today, include_context)
+            if broken:
+                raise Incomplete("a replacement chain in this scan could not be followed")
             named = named_project(query, ordered)
             # The named project moves lines only if a line of its own stands. If none
             # does, nothing is better placed than the first of the scan, and it stays.
@@ -852,16 +866,24 @@ def decide(search, question, *, include_context=True):
                 if retire or not named or any(inside(c["loc"], named) for _, c, _ in kept):
                     break
             if not retire:
-                break
+                return ordered, kept, ruled_out, named, retired
             retired.update(retire)
-            usable = {name: [pair for pair in pairs if note_of(pair[2]) not in retired]
-                      for name, pairs in aliases.items()}
-            ordered, broken = rank(query, capitals, lines, usable, today, include_context)
-            if broken:
-                raise Incomplete("a replacement chain in this scan could not be followed")
+
+    try:
+        ordered, kept, ruled_out, named, retired = settle(aliases)
+        unsettled = open_aliases(hits, today, standing.started)
+        if unsettled:
+            # `find` reads these declarations as replaced, and nothing shows that they
+            # are. Would the answer be another one if they still held?
+            if_held = settle({name: aliases.get(name, []) + unsettled.get(name, [])
+                              for name in {*aliases, *unsettled}})
+            if ([(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in if_held[1]]
+                    != [(location(c["loc"]), c["reason"]["kind"]) for _, c, _ in kept]):
+                return unread(if_held[0], "an alias that this question may match through has "
+                              "a replacement that this scan does not show as started", standing)
         found = doubts(kept[0], kept[1:], named, standing, raw, today) if kept else []
     except Incomplete as missing:
-        return unread(plain, str(missing) or "a note of a candidate could not be read")
+        return unread(plain, str(missing) or "a note of a candidate could not be read", standing)
 
     def lost_alias(candidate):
         """Why the words that `find` matched this line through no longer count, or None."""

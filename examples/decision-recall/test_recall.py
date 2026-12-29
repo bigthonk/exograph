@@ -1027,27 +1027,37 @@ class First(unittest.TestCase):
             notes[f"s4_{case}/language.md"] = note(
                 f"S4 {case} words", f'- [fact] Alias: "pallet" = "skid" {STAMP}',
                 extra=f"status: {status}\n")
+            # A second line that matches as well as the source, and sorts behind it.
+            notes[f"sources/log_{case}.md"] = (
+                f"# Log {case}\nQuay {case} pallet wrap is checked thrice.\n")
         server = self.grown(notes)
         answers = {case: self.ask(f"quay {case} pallet wrap", server=server)
                    for case in ("cited", "uncited", "standing")}
+
+        def shown(answer):
+            """Places, kinds of match, the tie and the explanation, without the case's name."""
+            tied, = answer["first_choice"]["doubts"]
+            said = [[spot(c), c["text"], c["reason"]["kind"]] for c in answer["candidates"]]
+            return json.loads(json.dumps(
+                [said, tied["kind"], [x["note"] for x in tied["with"]],
+                 answer["first_choice"]["explanation"]]).replace("uncited", "cited"))
+
         for case in ("cited", "uncited"):
             with self.subTest(case=case):
                 answer = answers[case]
-                self.assertEqual(spot(answer["first"]), f"sources/ledger_{case}.md:2")
-                self.assertEqual(answer["first_choice"]["doubts"], [])
-                self.assertEqual(answer["competing"], [])
+                self.assertEqual([spot(c) for c in answer["candidates"]],
+                                 [f"sources/ledger_{case}.md:2", f"sources/log_{case}.md:2"])
+                self.assertEqual([c["reason"]["kind"] for c in answer["candidates"]], ["phrase"] * 2)
                 self.assertEqual([f"{spot(c)} {c['ruled_out']['by']}" for c in answer["ruled_out"]],
                                  [f"s4_{case}/rules.md:12 alias status"])
-        # With or without the citation, the answer about the source is the same.
-        strip = lambda value: json.loads(json.dumps(value).replace("uncited", "cited"))
-        cited, uncited = (dict(answers[case]["first_choice"], first=answers[case]["first"]["text"])
-                          for case in ("cited", "uncited"))
-        self.assertEqual(strip(uncited)["explanation"], cited["explanation"])
-        self.assertEqual(strip(uncited)["first"], cited["first"])
-        # Control: while the alias stands, both lines are candidates, in the order of the scan.
+        # With or without the citation of the dropped line, the source keeps its place
+        # ahead of the line it ties with, and the same is said of it.
+        self.assertEqual(shown(answers["uncited"]), shown(answers["cited"]))
+        # Control: while the alias stands, all three are candidates, in the order of the scan.
         standing = answers["standing"]
         self.assertEqual([spot(c) for c in standing["candidates"]],
-                         ["sources/ledger_standing.md:2", "s4_standing/rules.md:12"])
+                         ["sources/ledger_standing.md:2", "sources/log_standing.md:2",
+                          "s4_standing/rules.md:12"])
         self.assertEqual(standing["ruled_out"], [])
 
     def test_the_command_line_says_which_kind_of_nothing(self):
@@ -1421,14 +1431,32 @@ class Reading(unittest.TestCase):
                    "from": contra["loc"], "to": twin["loc"]}
         hits = scan(first, twin, contra)
         pages = plain_page(self.PATH, 4), plain_page("q/rules.md", 4)
-        # The links of the first say nothing. Those of its twin, read for the same question,
-        # show where the pointer goes.
-        answer = self.ask(hits, pages[0], edges(), pages[1], edges(at_twin), query="overnight")
-        self.assertEqual([d["kind"] for d in answer["first_choice"]["doubts"]], ["tied"])
-        self.assertEqual(self.search.calls, 5)
+        # The links of the first say nothing. Two lines share the id, so the links of the
+        # pointing note are read, and they show where its pointer goes. So do those of the
+        # twin, read for the same question, and each of the two is enough.
+        for name, of_twin, of_review in (("both", at_twin, at_twin), ("the twin", at_twin, None),
+                                         ("the pointing note", None, at_twin)):
+            with self.subTest(placed_by=name):
+                answer = self.ask(hits, pages[0], edges(), pages[1],
+                                  edges(*[of_twin] if of_twin else []),
+                                  edges(*[of_review] if of_review else []), query="overnight")
+                self.assertEqual([d["kind"] for d in answer["first_choice"]["doubts"]], ["tied"])
+                self.assertEqual(self.search.calls, 6)
+        # A twin that has not started is a line with this id all the same.
+        coming = observation("q/rules.md", 4, mark, "Overnight kiln watch", valid={"from": "2099-01-01"})
+        answer = self.ask(scan(first, coming, contra), pages[0], edges(), edges(at_twin),
+                          query="overnight")
+        self.assertEqual((answer["outcome"], answer["first_choice"]["doubts"]), ("found", []))
+        # A scan of one directory holds neither the twin nor its note. The links of the
+        # pointing note still say that its pointer goes there.
+        near = observation("p/review.md", 5, "bbbbbbbbbbbb", "Daytime kiln watch",
+                           category="contradiction", pointers=contra["line"]["pointers"])
+        away = edges(dict(at_twin, **{"from": near["loc"]}))
+        answer = self.ask(scan(near, first), pages[0], edges(), away, query="overnight", project="p")
+        self.assertEqual((answer["outcome"], answer["first_choice"]["doubts"]), ("found", []))
         # Control: nothing places the pointer, so it may mean either line and is shown.
-        answer = self.ask(hits, pages[0], edges(), pages[1], edges(),
-                          plain_page("r/review.md", 5), edges(), query="overnight")
+        answer = self.ask(hits, pages[0], edges(), pages[1], edges(), edges(),
+                          plain_page("r/review.md", 5), query="overnight")
         self.assertEqual([d["kind"] for d in answer["first_choice"]["doubts"]], ["tied", "disputed"])
         self.assertIn("another line may share this id",
                       answer["first_choice"]["doubts"][1]["dispute_evidence"][0]["unchecked"])
@@ -1455,6 +1483,27 @@ class Reading(unittest.TestCase):
         self.assertEqual(answer["outcome"], "found")
         self.assertIn("not a plain mapping key",
                       answer["first_choice"]["doubts"][0]["dispute_evidence"][0]["unchecked"])
+        # Three contradictions in that note are three unchecked disputes, and the note
+        # is read once for all of them.
+        more = [observation("r/review.md", n, f"{n:012x}", f"Daytime kiln watch {n}",
+                            category="contradiction", pointers=contra["line"]["pointers"])
+                for n in (5, 6, 7)]
+        three = edges(*[dict(edge, **{"from": hit["loc"]}) for hit in more])
+        with patch.object(recall, "MAX_LOOKS", 3):
+            answer = self.ask(scan(target, *more), plain_page(self.PATH, 4), three,
+                              page("r/review.md", "---\n{status: archived}\n---\n" + "\n" * 4, [1, 7]),
+                              query="overnight")
+        self.assertEqual(answer["outcome"], "found")
+        self.assertEqual([("unchecked" in e, spot(e)) for e in
+                          answer["first_choice"]["doubts"][0]["dispute_evidence"]],
+                         [(True, f"r/review.md:{n}") for n in (5, 6, 7)])
+        # Frontmatter that goes on past the lines one question may read is a limit, as
+        # the limit of calls is.
+        long = [page("r/review.md", "---\n" + "k: v\n" * 19 if n == 1 else "k: v\n" * 20, [n, n + 19])
+                for n in (1, 21, 41, 61, 81)]
+        answer = self.ask(*before, *long, query="overnight")
+        self.assertEqual((answer["outcome"], answer["first"]), ("incomplete", None))
+        self.assertIn("frontmatter longer than the lines", answer["first_choice"]["missing"])
         # The reading itself fails there: no calls left, or the note changed. That is an
         # unfinished reading of the question, and no doubt beside a first answer.
         with patch.object(recall, "MAX_LOOKS", 2):
@@ -1488,17 +1537,101 @@ class Reading(unittest.TestCase):
                            ("without a date", scan(rule, replaced(words, undated["loc"]), undated))):
             with self.subTest(replacement=name):
                 self.assertEqual(recall.find(served(hits, project="p"), "tote dwell limit")["candidates"], [])
-                answer = self.ask(hits, query="tote dwell limit", project="p")
+                answer = self.ask(hits, *pages, query="tote dwell limit", project="p")
                 self.assertEqual((answer["outcome"], answer["first"]), ("incomplete", None))
                 self.assertIn("an alias that this question may match through",
                               answer["first_choice"]["missing"])
                 self.assertEqual([(spot(c), c["reason"]["kind"]) for c in answer["candidates"]],
                                  [(self.PATH + ":4", "recorded alias")])
-                self.assertEqual(self.search.calls, 1)
                 # A question that does not need the alias is answered as ever.
                 answer = self.ask(hits, plain_page(self.PATH, 4), edges(),
                                   query="crate dwell limit", project="p")
                 self.assertEqual((answer["outcome"], spot(answer["first"])), ("found", self.PATH + ":4"))
+
+    def test_an_open_alias_counts_after_an_archived_twin_of_it_is_retired(self):
+        rule = observation(self.PATH, 4, "aaaaaaaaaaaa", "Crate dwell limit is two days")
+        shelved = observation("p/a.md", 5, "bbbbbbbbbbbb", 'Alias: "tote" = "crate"', "fact")
+        open_ = observation("p/b.md", 5, "bbbbbbbbbbbb", 'Alias: "tote" = "crate"', "fact")
+        away = dict(open_["loc"], note="q/new.md", lines=[6, 6], line_id="cccccccccccc")
+        archived = page("p/a.md", "---\nstatus: archived\n---\n\n\n", [1, 5])
+        hits = scan(shelved, replaced(open_, away), rule)
+        # `find` matches through the archived declaration. Without it nothing matches,
+        # unless the other declaration still holds, and that is not shown.
+        answer = self.ask(hits, archived, plain_page("p/b.md", 5), edges(),
+                          plain_page(self.PATH, 4), edges(), query="tote dwell limit", project="p")
+        self.assertEqual((answer["outcome"], answer["first"]), ("incomplete", None))
+        self.assertIn("an alias that this question may match through",
+                      answer["first_choice"]["missing"])
+        self.assertEqual([spot(c) for c in answer["candidates"]], [self.PATH + ":4"])
+        # Control: with no second declaration the archived one is retired, and that is a no.
+        answer = self.ask(scan(shelved, rule), archived, query="tote dwell limit", project="p")
+        self.assertEqual((answer["outcome"], [spot(c) for c in answer["ruled_out"]]),
+                         ("nothing_found", [self.PATH + ":4"]))
+
+    def test_an_open_alias_that_leads_to_a_broken_chain_is_not_a_no(self):
+        words = observation("p/words.md", 5, "bbbbbbbbbbbb", 'Alias: "tote" = "crate"', "fact")
+        rule = observation(self.PATH, 4, "aaaaaaaaaaaa", "Crate storage is limited")
+        away = {"vault": "org", "note": "q/new.md", "lines": [6, 6], "line_id": "cccccccccccc",
+                "checksum": CHK}
+        hits = scan(replaced(rule, dict(away, lines=[7, 7])), replaced(words, away))
+        self.assertEqual(recall.find(served(hits, project="p"), "tote"),
+                         {"current_answer": None, "ambiguous": False, "candidates": []})
+        answer = self.ask(hits, query="tote", project="p")
+        self.assertEqual((answer["outcome"], answer["candidates"]), ("incomplete", []))
+        self.assertIn("a replacement chain", answer["first_choice"]["missing"])
+        self.assertEqual(self.search.calls, 1)
+
+    def test_an_open_alias_that_cannot_change_the_five_changes_nothing(self):
+        five = [observation(self.PATH, n, f"{n:012x}", f"Tote dwell limit is {n} days") for n in range(4, 9)]
+        sixth = observation("p/zone.md", 4, "aaaaaaaaaaaa", "Crate dwell limit is two days")
+        words = observation("p/words.md", 5, "bbbbbbbbbbbb", 'Alias: "tote" = "crate"', "fact")
+        away = dict(words["loc"], note="q/new.md", lines=[6, 6], line_id="cccccccccccc")
+        answer = self.ask(scan(*five, replaced(words, away), sixth), plain_page(self.PATH, 8), edges(),
+                          query="tote dwell limit", project="p")
+        self.assertEqual((answer["outcome"], [spot(c) for c in answer["candidates"]]),
+                         ("found", [f"{self.PATH}:{n}" for n in range(4, 9)]))
+        self.assertEqual(self.search.calls, 3)
+
+    def test_an_unfinished_reading_keeps_what_was_ruled_out_before_it_stopped(self):
+        old = observation("p/a.md", 4, "aaaaaaaaaaaa", "Kiln shelves use thin firebrick")
+        beside = observation("p/a.md", 5, "cccccccccccc", "Thin slabs crack")
+        new = observation("p/b.md", 4, "bbbbbbbbbbbb", "Kiln shelves use thin firebrick tiles")
+        also = observation("p/b.md", 5, "dddddddddddd", "Thin tiles crack")
+        hits = scan(old, beside, new, also)
+        pages = (page("p/a.md", "---\nstatus: archived\n---\n\n\n", [1, 5]),
+                 page("p/b.md", "---\n{status: archived}\n---\n\n\n", [1, 5]))
+        self.assertEqual([spot(c) for c in recall.find(served(hits), "thin firebrick")["candidates"]],
+                         ["p/a.md:4", "p/b.md:4", "p/a.md:5", "p/b.md:5"])
+        # Context of the note that was ruled out is not listed, as in a finished reading.
+        answer = self.ask(hits, *pages)
+        self.assertEqual([spot(c) for c in answer["candidates"]], ["p/b.md:4", "p/b.md:5"])
+        self.assertEqual([spot(c) for c in answer["ruled_out"]], ["p/a.md:4"])
+        # Without context, an unfinished reading lists none either.
+        answer = self.ask(hits, *pages, include_context=False)
+        self.assertEqual((answer["outcome"], answer["first"]), ("incomplete", None))
+        self.assertEqual([spot(c) for c in answer["candidates"]], ["p/b.md:4"])
+        self.assertEqual(answer["competing"], answer["candidates"])
+        self.assertFalse(answer["ambiguous"])
+        self.assertEqual([(spot(c), c["ruled_out"]["says"]) for c in answer["ruled_out"]],
+                         [("p/a.md:4", "status: archived")])
+
+    def test_a_contradiction_that_reads_as_an_alias_ends_like_any_other(self):
+        target = observation(self.PATH, 4, "aaaaaaaaaaaa", "Overnight kiln watch")
+        pointers = [{"type": "contradicts", "target": "T", "line_id": "aaaaaaaaaaaa", "resolved": True}]
+        for name, valid, doubts in (("ended", {"from": "2020", "to": "2021"}, []),
+                                    ("in force", {"from": "2020"}, ["disputed"])):
+            with self.subTest(contradiction=name):
+                contra = observation(self.PATH, 5, "bbbbbbbbbbbb", 'Alias: "tote" = "crate"',
+                                     category="contradiction", pointers=pointers, valid=valid)
+                edge = {"kind": "relation", "name": "contradicts", "depth": 1,
+                        "by": {"actor": "person:noa", "kind": "human"},
+                        "from": contra["loc"], "to": target["loc"]}
+                answer = self.ask(scan(target, contra), plain_page(self.PATH, 5), edges(edge),
+                                  query="overnight")
+                self.assertEqual([d["kind"] for d in answer["first_choice"]["doubts"]], doubts)
+                for doubt in answer["first_choice"]["doubts"]:
+                    self.assertEqual(doubt["dispute_evidence"],
+                                     [{"loc": contra["loc"], "text": 'Alias: "tote" = "crate"'}])
 
     def test_a_replacement_that_names_no_line_is_no_scan(self):
         old = observation(self.PATH, 4, "aaaaaaaaaaaa", "Kiln temperature is 900")
