@@ -91,6 +91,7 @@ fn parameters(name: &str) -> Option<&'static [&'static str]> {
     match name {
         "graph" => Some(&["as_of", "vault", "folder", "cursor"]),
         "review" => Some(&["kind", "cursor", "limit"]),
+        "cases" => Some(&["event", "cursor", "limit"]),
         "activity" => Some(&[
             "agent",
             "vault",
@@ -217,6 +218,20 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
         if let Some(keys) = parameters(name) {
             if head.method != "GET" {
                 return not_allowed("GET");
+            }
+            if name == "cases" {
+                return answer(host.api.read(name, || {
+                    let args = match query_args(head.query(), keys) {
+                        Ok(args) => args,
+                        Err(e) => {
+                            let mut deferred = Map::new();
+                            deferred.insert("_query_error_field", e.field().unwrap_or("query"));
+                            deferred.insert("_query_error_message", e.message);
+                            deferred
+                        }
+                    };
+                    run(&mut create(), name, Ok(&args), caller)
+                }));
             }
             if name != "trace" && name != "events" {
                 return answer(host.api.read(name, || {
