@@ -69,7 +69,10 @@ identities** to compare caller observations without writing any note.
 2. Paste each JSON reply into **First assistant’s identity report** and
    **Second assistant’s identity report**, or choose **Load observed writers** to
    pick from recorded assistant writes in vaults you can read on this server.
-   Never paste bearer tokens, credentials, or transcripts.
+   A chosen recorded writer is shown read-only. To replace it, choose **Paste a
+   reply for the first assistant instead** (or the second), which empties the
+   field first. Never paste bearer tokens, credentials, or transcripts. A token
+   spelled with JSON escapes (`\u005f` for `_`) is cleared like any other.
 3. Choose **Compare identities** to distinguish:
    - **Same actor**: both observations end at the same actor (either an identical
      chain, as from a copied configuration or reused credential, or the same
@@ -122,7 +125,10 @@ identities** to compare caller observations without writing any note.
   configuration (never paste tokens into Setup).
 - **Access boundaries**: **Load observed writers** inspects only the latest page
   (up to 50 entries) of `GET /api/activity` within the signed-in caller’s
-  readable vaults, skipping truncated, non-assistant, and implicit records. An
+  readable vaults, skipping truncated, non-assistant, and implicit records. A
+  writer is its chain: records of one chain count as one identity whatever
+  owners they hold, and one chain, vault and trust mode gives one entry (the
+  first record with an owner for every agent, or else the first record). An
   empty page—or a page where every inspected entry was skipped—means no eligible
   complete assistant writes appeared in that scanned window, not that two
   configurations are distinct; when `more` is set, older pages were not scanned.

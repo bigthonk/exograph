@@ -13,8 +13,37 @@ const CREDENTIAL_PATTERN =
 export const IDENTITY_PROMPT =
   'Read only with exograph MCP. No writes, shell or other tools. Do not include tokens, credentials, secrets or note text. Call status with {"verbosity":"detailed"}. If status fails or is cut short, return UNKNOWN. Otherwise return only a JSON object with "server" ("principal", "agent", "chain", "identity_trust") from status.server and "author" ("actor", "chain", "owners", "identity_trust", "kind", "origin") from status.author when present.';
 
+const JSON_ESCAPE = /\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g;
+const SIMPLE_ESCAPES: Record<string, string> = {
+  '"': '"',
+  '\\': '\\',
+  '/': '/',
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+};
+
+// One pass of JSON string decoding over the whole text, whether or not it parses.
+function decodeJsonEscapes(text: string): string {
+  return text.replace(JSON_ESCAPE, (_match, hex: string | undefined, simple: string) =>
+    hex === undefined ? (SIMPLE_ESCAPES[simple] ?? simple) : String.fromCharCode(parseInt(hex, 16)),
+  );
+}
+
+// A JSON escape can spell any character of a credential (exg\u005f… decodes to exg_…), so
+// the text is judged as written and as it decodes. Decoding repeats until nothing changes,
+// which also covers JSON kept as a string inside JSON; every pass that changes the text
+// shortens it, so this ends.
 export function looksLikeCredential(raw: string): boolean {
-  return CREDENTIAL_PATTERN.test(raw);
+  let text = raw;
+  for (;;) {
+    if (CREDENTIAL_PATTERN.test(text)) return true;
+    const decoded = decodeJsonEscapes(text);
+    if (decoded === text) return false;
+    text = decoded;
+  }
 }
 
 export type ObservationSource = 'report' | 'observed';
@@ -752,7 +781,7 @@ export function serializeAuthorObservation(author: Author): string {
 }
 
 export function distinctObservedWriters(writes: readonly ActivityWrite[]): ObservedWritersSummary {
-  const seen = new Set<string>();
+  const retained = new Map<string, { index: number; complete: boolean }>();
   const distinctIdentityKeys = new Set<string>();
   const options: ObservedWriterOption[] = [];
   let skippedTruncated = 0;
@@ -779,22 +808,30 @@ export function distinctObservedWriters(writes: readonly ActivityWrite[]): Obser
       skippedInvalid += 1;
       continue;
     }
-    const ownerEntries = Object.entries(author.owners).sort(([a], [b]) => a.localeCompare(b));
-    // Identity key excludes vault and trust so one writer across vaults or trust modes
-    // is counted once and cannot masquerade as two live client configurations.
-    const identityKey = JSON.stringify([author.actor, author.chain, ownerEntries, author.origin]);
+    // A writer identity is its chain. The key leaves out vault and trust, so one writer across
+    // vaults or trust modes is counted once and cannot masquerade as two live client
+    // configurations. It also leaves out the owners: they are recorded as they were at the time
+    // of writing (Contract 7.5), so records of one chain can differ in them or lack them.
+    const identityKey = JSON.stringify([author.actor, author.chain]);
     // Option key includes vault and trust so refresh reconciliation preserves accurate source metadata.
     const key = JSON.stringify([write.vault, author.identity_trust, identityKey]);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const option = { key, identityKey, label, payload, vault: write.vault };
+    const complete = author.chain.every(
+      (id) => !id.startsWith('agent:') || Boolean(author.owners[id]),
+    );
+    const kept = retained.get(key);
+    if (kept) {
+      // One entry per chain, vault and trust: the first record with an owner for every agent
+      // in the chain, or else the first record. Records are never merged.
+      if (!kept.complete && complete) {
+        options[kept.index] = option;
+        kept.complete = true;
+      }
+      continue;
+    }
+    retained.set(key, { index: options.length, complete });
     distinctIdentityKeys.add(identityKey);
-    options.push({
-      key,
-      identityKey,
-      label,
-      payload,
-      vault: write.vault,
-    });
+    options.push(option);
   }
   return {
     options,
@@ -805,6 +842,23 @@ export function distinctObservedWriters(writes: readonly ActivityWrite[]): Obser
     skippedImplicit,
     skippedInvalid,
   };
+}
+
+// "none" is a fact only for a person alone, who has no owners (Contract 7.5). An agent
+// without an owner in the observation is missing evidence, not an agent nobody owns.
+export function describeOwners(record: IdentityRecord): string {
+  const agents = record.chain.filter((id) => id.startsWith('agent:'));
+  if (agents.length === 0) return 'none';
+  const known = agents.flatMap((agent) => {
+    const owner = record.owners[agent];
+    return owner ? [`${agent} → ${owner}`] : [];
+  });
+  const unknown = agents.filter((agent) => !record.owners[agent]);
+  if (unknown.length === 0) return known.join(', ');
+  const missing = record.hasOwners
+    ? `not recorded for ${unknown.join(', ')} (missing evidence)`
+    : 'not reported (missing evidence)';
+  return [...known, missing].join(', ');
 }
 
 function actorOwner(record: IdentityRecord): string | undefined {
@@ -831,6 +885,14 @@ function explainTrust(first: ParsedObservation, second: ParsedObservation): stri
     return 'Local trust (local): over local stdio, the server applies --as and --for from launch settings. It enforces vault reach for answers, but does not authenticate the caller or prove which application ran.';
   }
   return 'Mixed trust (credential and local): credential trust denotes a hosted server authenticating a caller’s chain from a bearer credential checked on every request (self-reported if pasted), while local trust comes from local stdio launch settings (--as/--for). Trust in the comparison is bounded by the local side, which is not authenticated.';
+}
+
+// One historical record selected for both sides is one write, whatever its trust.
+function explainSingleRecordTrust(record: IdentityRecord): string {
+  if (record.identity_trust === 'credential') {
+    return 'Credential-backed trust (credential): the one selected historical write was recorded on this server with credential-backed trust, meaning the hosted server authenticated that write’s chain from a bearer credential checked on every request. A recorded author does not identify which credential ID was used or which app holds the token.';
+  }
+  return 'Local trust (local): the one selected historical write was recorded over local stdio, where the server applies --as and --for from launch settings. It does not authenticate the caller or prove which application ran.';
 }
 
 function explainEvidence(first: ParsedObservation, second: ParsedObservation): string {
@@ -978,7 +1040,7 @@ export function compareIdentities(
         guidance:
           'Select a second distinct recorded writer, or paste a read-only status reply from the second assistant.',
         notes: [`Selected recorded identity: ${formatChain(a.chain)} (${a.identity_trust}).`],
-        trustExplanation,
+        trustExplanation: explainSingleRecordTrust(a),
         evidenceExplanation:
           'The same historical write record from this server was selected for both assistants, so only one server-observed record is present and no second configuration was observed.',
         limitations,

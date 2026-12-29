@@ -7,6 +7,7 @@ import { ErrorState } from '../components/states';
 import {
   compareIdentities,
   credentialRejectedObservation,
+  describeOwners,
   distinctObservedWriters,
   formatChain,
   IDENTITY_PROMPT,
@@ -65,7 +66,6 @@ function ObservationSummary({
 }) {
   if (observation.status === 'ok') {
     const { record } = observation;
-    const ownerEntries = Object.entries(record.owners);
     return (
       <div className="rounded-md border border-line bg-surface-2 p-3 text-sm">
         <p className="font-medium text-fg">{label}</p>
@@ -74,14 +74,7 @@ function ObservationSummary({
           Actor: <span className="font-mono">{record.actor}</span> · Trust:{' '}
           <span className="font-mono">{record.identity_trust}</span> · Source: {record.sourceDetail}
         </p>
-        <p className="text-fg-muted">
-          Owners:{' '}
-          {ownerEntries.length > 0
-            ? ownerEntries.map(([agent, owner]) => `${agent} → ${owner}`).join(', ')
-            : record.hasOwners
-              ? 'none'
-              : 'not reported'}
-        </p>
+        <p className="text-fg-muted">Owners: {describeOwners(record)}</p>
       </div>
     );
   }
@@ -219,6 +212,26 @@ function slotFromOption(option: ObservedWriterOption): SlotState {
   };
 }
 
+function ObservedNote({
+  id,
+  button,
+  onReplace,
+}: {
+  id: string;
+  button: string;
+  onReplace: () => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <p id={id} className="text-sm text-fg-muted">
+        This is the recorded writer chosen above. It cannot be edited here, so it stays a
+        server-observed record.
+      </p>
+      <Button onClick={onReplace}>{button}</Button>
+    </div>
+  );
+}
+
 function ComparePanel({
   hasSharedCheck,
   onCancel,
@@ -240,12 +253,24 @@ function ComparePanel({
   const [observedStatus, setObservedStatus] = useState('');
   const [observedError, setObservedError] = useState<ApiError | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const firstFieldRef = useRef<HTMLTextAreaElement>(null);
+  const secondFieldRef = useRef<HTMLTextAreaElement>(null);
+  const replacedRef = useRef<'first' | 'second' | null>(null);
 
   useEffect(() => {
     return () => {
       controllerRef.current?.abort();
     };
   }, []);
+
+  // The button that replaces a recorded writer leaves the page with it, so the focus goes on
+  // to the field it made editable.
+  useEffect(() => {
+    const target = replacedRef.current;
+    if (!target) return;
+    replacedRef.current = null;
+    (target === 'first' ? firstFieldRef : secondFieldRef).current?.focus();
+  }, [first, second]);
 
   function setFirstSlot(next: SlotState) {
     slotsRef.current.first = next;
@@ -360,7 +385,18 @@ function ComparePanel({
     setComparedInputs(null);
   }
 
+  // The only way from a recorded writer to a pasted reply: the slot is emptied first, so no
+  // text of a server-observed record is ever relabelled as a self-reported paste.
+  function replaceObserved(target: 'first' | 'second') {
+    replacedRef.current = target;
+    (target === 'first' ? setFirstSlot : setSecondSlot)(EMPTY_SLOT);
+    setComparedInputs(null);
+  }
+
   function handleSlotChange(target: 'first' | 'second', value: string) {
+    // A recorded writer is shown read-only. An edit of its text, down to one space, would
+    // otherwise turn the same record into a second, self-reported observation.
+    if (slotsRef.current[target].source === 'observed') return;
     const setSlot = target === 'first' ? setFirstSlot : setSecondSlot;
     setComparedInputs(null);
     if (looksLikeCredential(value)) {
@@ -494,14 +530,26 @@ function ComparePanel({
           <label className="block">
             First assistant’s identity report
             <textarea
+              ref={firstFieldRef}
               className={FIELD}
               rows={4}
               value={first.text}
+              readOnly={first.source === 'observed'}
+              aria-describedby={first.source === 'observed' ? 'identity-first-observed' : undefined}
               onChange={(event) => {
                 handleSlotChange('first', event.target.value);
               }}
             />
           </label>
+          {first.source === 'observed' ? (
+            <ObservedNote
+              id="identity-first-observed"
+              button="Paste a reply for the first assistant instead"
+              onReplace={() => {
+                replaceObserved('first');
+              }}
+            />
+          ) : null}
           {first.rejectedCredential ? (
             <p role="status" className="text-sm text-warning">
               Looks like a credential or bearer token. Setup never asks for credentials; the value
@@ -513,14 +561,28 @@ function ComparePanel({
           <label className="block">
             Second assistant’s identity report
             <textarea
+              ref={secondFieldRef}
               className={FIELD}
               rows={4}
               value={second.text}
+              readOnly={second.source === 'observed'}
+              aria-describedby={
+                second.source === 'observed' ? 'identity-second-observed' : undefined
+              }
               onChange={(event) => {
                 handleSlotChange('second', event.target.value);
               }}
             />
           </label>
+          {second.source === 'observed' ? (
+            <ObservedNote
+              id="identity-second-observed"
+              button="Paste a reply for the second assistant instead"
+              onReplace={() => {
+                replaceObserved('second');
+              }}
+            />
+          ) : null}
           {second.rejectedCredential ? (
             <p role="status" className="text-sm text-warning">
               Looks like a credential or bearer token. Setup never asks for credentials; the value

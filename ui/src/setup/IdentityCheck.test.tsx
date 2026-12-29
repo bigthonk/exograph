@@ -1,10 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Activity, Author, IdentityTrust, Session } from '../api/generated';
+import type { Activity, ActivityWrite, Author, IdentityTrust, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
 import { fakeClient, SESSION } from '../test/fixtures';
@@ -12,9 +12,12 @@ import '../test/views';
 import { ThemeProvider } from '../theme/theme';
 import {
   compareIdentities,
+  describeOwners,
   distinctObservedWriters,
   IDENTITY_PROMPT,
+  looksLikeCredential,
   parseCallerObservation,
+  type ObservedWriterOption,
 } from './identity';
 
 const localSession: Session = {
@@ -90,6 +93,40 @@ function makeAuthor(opts: {
     origin: opts.origin ?? 'record',
     ...(opts.cut ? { cut: true as const } : {}),
   };
+}
+
+function makeWrite(author: Author, vault: string, write_id: string): ActivityWrite {
+  return { t: '2026-12-26T08:00:00Z', write_id, author, vault, note: `${write_id}.md`, lines: [] };
+}
+
+function parseObserved(option: ObservedWriterOption) {
+  return parseCallerObservation(
+    option.payload,
+    'observed',
+    `Server-observed write in ${option.vault}`,
+    option.key,
+    option.identityKey,
+  );
+}
+
+// A made-up token, and the ways JSON can spell it without the text containing it.
+const MADE_UP_TOKEN = 'exg_0123456789ab_' + 'f'.repeat(64);
+const ESCAPED_TOKENS = {
+  'first underscore': MADE_UP_TOKEN.replace('_', '\\u005f'),
+  'both underscores, upper-case hex': MADE_UP_TOKEN.replaceAll('_', '\\u005F'),
+  'first letter': MADE_UP_TOKEN.replace('e', '\\u0065'),
+  'every character': Array.from(
+    MADE_UP_TOKEN,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  ).join(''),
+  'escaped twice, as JSON kept in a string': MADE_UP_TOKEN.replace('_', '\\\\u005f'),
+};
+
+function reportWithText(field: 'harness' | 'model', place: 'top' | 'author', text: string) {
+  const chain = '["person:alice","agent:codex"]';
+  return place === 'top'
+    ? `{"chain":${chain},"identity_trust":"local","${field}":"${text}"}`
+    : `{"server":{"chain":${chain},"identity_trust":"local"},"author":{"actor":"agent:codex","chain":${chain},"owners":{"agent:codex":"person:alice"},"identity_trust":"local","kind":"ai","origin":"record","${field}":"${text}"}}`;
 }
 
 async function openSetup(
@@ -806,6 +843,232 @@ describe('identity helper', () => {
       expect(crossTrustHistorical.summary).toContain('Multiple historical writes by one identity');
     }
   });
+
+  it('describes one credential-backed record selected twice as one record, with no claim about two writes', () => {
+    for (const [trust, sessionMode, trustExplanation, visibility] of [
+      [
+        'credential',
+        'hosted',
+        'Credential-backed trust (credential): the one selected historical write was recorded on this server with credential-backed trust, meaning the hosted server authenticated that write’s chain from a bearer credential checked on every request. A recorded author does not identify which credential ID was used or which app holds the token.',
+        'confirm both clients point to the same server URL and can read the same shared vault (org or team)',
+      ],
+      [
+        'local',
+        'local',
+        'Local trust (local): the one selected historical write was recorded over local stdio, where the server applies --as and --for from launch settings. It does not authenticate the caller or prove which application ran.',
+        'compare each client’s absolute --root path and verify both can read the same shared vault (org or team)',
+      ],
+    ] as const) {
+      const author = makeAuthor({
+        actor: 'agent:codex',
+        chain: ['person:alice', 'agent:codex'],
+        owners: { 'agent:codex': 'person:alice' },
+        identity_trust: trust,
+      });
+      const [option] = distinctObservedWriters([makeWrite(author, 'org', 's1.1')]).options;
+      if (!option) throw new Error('the write was not kept');
+      const { first, second, ...result } = compareIdentities(
+        parseObserved(option),
+        parseObserved(option),
+        { sessionMode },
+      );
+      expect(result).toEqual({
+        verdict: 'missing',
+        headline: 'Missing identity evidence',
+        summary:
+          'The same server-observed writer entry was selected for both assistants. One historical writer record cannot establish what a second client configuration uses; missing second-client evidence is not a negative result.',
+        guidance:
+          'Select a second distinct recorded writer, or paste a read-only status reply from the second assistant.',
+        notes: [`Selected recorded identity: person:alice → agent:codex (${trust}).`],
+        trustExplanation,
+        evidenceExplanation:
+          'The same historical write record from this server was selected for both assistants, so only one server-observed record is present and no second configuration was observed.',
+        limitations: `This check compares reported or recorded caller identities only. It does not prove shared root visibility (${visibility}), does not block intentional shared setups, and cannot tell two separate credentials for the same chain apart from one copied token; audit issued credentials with exograph credential list on the host alongside each client’s configuration.`,
+      });
+      expect(first).toEqual(second);
+      expect(JSON.stringify(result)).not.toMatch(
+        /both (historical )?writes|each write|two (historical )?writes|writes were/i,
+      );
+    }
+
+    // Two entries of two writers are two writes, and the wording for them stays.
+    const [codex, cursor] = distinctObservedWriters(
+      ['codex', 'cursor'].map((name) =>
+        makeWrite(
+          makeAuthor({
+            actor: `agent:${name}`,
+            chain: ['person:alice', `agent:${name}`],
+            owners: { [`agent:${name}`]: 'person:alice' },
+            identity_trust: 'credential',
+          }),
+          'org',
+          `s-${name}`,
+        ),
+      ),
+    ).options;
+    if (!codex || !cursor) throw new Error('the writes were not kept');
+    expect(
+      compareIdentities(parseObserved(codex), parseObserved(cursor)).trustExplanation,
+    ).toContain('both historical writes were recorded on this server with credential-backed trust');
+  });
+
+  it('counts one chain recorded with full and with empty owners as one identity, and never as a copied configuration', () => {
+    const chain = ['person:alice', 'agent:codex'];
+    const full = makeAuthor({
+      actor: 'agent:codex',
+      chain,
+      owners: { 'agent:codex': 'person:alice' },
+    });
+    const empty = makeAuthor({ actor: 'agent:codex', chain, owners: {} });
+
+    // In one vault and trust mode, either order: one entry, which is the complete record.
+    for (const writes of [
+      [makeWrite(full, 'org', 's1.1'), makeWrite(empty, 'org', 's1.2')],
+      [makeWrite(empty, 'org', 's1.2'), makeWrite(full, 'org', 's1.1')],
+    ]) {
+      const summary = distinctObservedWriters(writes);
+      expect(summary.distinctIdentities).toBe(1);
+      expect(summary.options).toHaveLength(1);
+      expect(summary.options[0]?.payload).toContain('"owners":{"agent:codex":"person:alice"}');
+    }
+    // Only incomplete records: the writer stays selectable, with nothing made up.
+    const onlyEmpty = distinctObservedWriters([
+      makeWrite(empty, 'org', 's1.1'),
+      makeWrite(empty, 'org', 's1.2'),
+    ]);
+    expect(onlyEmpty.options).toHaveLength(1);
+    expect(onlyEmpty.options[0]?.payload).toContain('"owners":{}');
+
+    // In two vaults both entries stay, as one identity; choosing both is no second client.
+    const acrossVaults = distinctObservedWriters([
+      makeWrite(full, 'org', 's1.1'),
+      makeWrite(empty, 'team/blue', 's1.2'),
+    ]);
+    expect(acrossVaults.distinctIdentities).toBe(1);
+    expect(acrossVaults.options).toHaveLength(2);
+    const [inOrg, inTeam] = acrossVaults.options;
+    if (!inOrg || !inTeam) throw new Error('the writes were not kept');
+    expect(inOrg.identityKey).toBe(inTeam.identityKey);
+    for (const [a, b] of [
+      [inOrg, inTeam],
+      [inTeam, inOrg],
+    ] as const) {
+      const result = compareIdentities(parseObserved(a), parseObserved(b));
+      expect(result.verdict).toBe('missing');
+      expect(result.headline).toBe('Missing identity evidence');
+      expect(result.summary).toContain('record the same writer identity');
+      expect(JSON.stringify(result)).not.toMatch(/Same actor|copied configuration/i);
+    }
+
+    // Owners that differ between two records of one chain are one identity as well.
+    const reowned = makeAuthor({
+      actor: 'agent:codex',
+      chain,
+      owners: { 'agent:codex': 'team:core' },
+    });
+    expect(
+      distinctObservedWriters([makeWrite(full, 'org', 's1.1'), makeWrite(reowned, 'org', 's1.2')])
+        .distinctIdentities,
+    ).toBe(1);
+    // Another chain is still another identity.
+    const cursor = makeAuthor({
+      actor: 'agent:cursor',
+      chain: ['person:alice', 'agent:cursor'],
+      owners: {},
+    });
+    expect(
+      distinctObservedWriters([makeWrite(empty, 'org', 's1.1'), makeWrite(cursor, 'org', 's2.1')])
+        .distinctIdentities,
+    ).toBe(2);
+  });
+
+  it('rejects a token spelled with JSON escapes in harness or model, and keeps none of it in the parsed state', () => {
+    for (const [how, escaped] of Object.entries(ESCAPED_TOKENS)) {
+      expect(escaped, how).not.toContain(MADE_UP_TOKEN);
+      for (const field of ['harness', 'model'] as const) {
+        for (const place of ['top', 'author'] as const) {
+          const raw = reportWithText(field, place, escaped);
+          expect(looksLikeCredential(raw), `${how} in ${place} ${field}`).toBe(true);
+          const parsed = parseCallerObservation(raw);
+          expect(parsed, `${how} in ${place} ${field}`).toMatchObject({
+            status: 'unverified',
+            reason: 'credential_pasted',
+          });
+          const kept = JSON.stringify(parsed);
+          expect(kept).not.toContain(MADE_UP_TOKEN);
+          expect(kept).not.toContain('exg');
+          expect(kept).not.toContain('f'.repeat(8));
+        }
+      }
+    }
+    // The other credential shapes, escaped.
+    expect(looksLikeCredential('{"note":"Authorization:\\u0020Bearer abc"}')).toBe(true);
+    expect(looksLikeCredential('{"tok\\u0065n":"abc"}')).toBe(true);
+
+    // Escapes that spell no credential change nothing.
+    const plain = reportWithText('harness', 'author', 'codex\\u002dcli 1.2 \\"beta\\" C:\\\\tools');
+    expect(looksLikeCredential(plain)).toBe(false);
+    const parsed = parseCallerObservation(plain);
+    expect(parsed.status).toBe('ok');
+    if (parsed.status === 'ok')
+      expect(parsed.record.harness).toBe('codex-cli 1.2 "beta" C:\\tools');
+  });
+
+  it('says “none” for a person alone and missing evidence for an agent without an owner', () => {
+    const owners = (raw: string) => {
+      const parsed = parseCallerObservation(raw);
+      if (parsed.status !== 'ok') throw new Error(parsed.message);
+      return describeOwners(parsed.record);
+    };
+    expect(owners(makePromptReport({ chain: ['person:alice'], identity_trust: 'local' }))).toBe(
+      'none',
+    );
+    expect(
+      owners(
+        makePromptReport({
+          chain: ['person:alice'],
+          identity_trust: 'local',
+          includeAuthor: false,
+        }),
+      ),
+    ).toBe('none');
+    expect(
+      owners(
+        makePromptReport({
+          chain: ['person:alice', 'agent:codex'],
+          identity_trust: 'local',
+          owners: {},
+        }),
+      ),
+    ).toBe('not recorded for agent:codex (missing evidence)');
+    expect(
+      owners(
+        makePromptReport({
+          chain: ['person:alice', 'agent:codex'],
+          identity_trust: 'local',
+          includeAuthor: false,
+        }),
+      ),
+    ).toBe('not reported (missing evidence)');
+    expect(
+      owners(
+        makePromptReport({
+          chain: ['person:alice', 'agent:codex', 'agent:helper'],
+          identity_trust: 'local',
+          owners: { 'agent:codex': 'person:alice' },
+        }),
+      ),
+    ).toBe('agent:codex → person:alice, not recorded for agent:helper (missing evidence)');
+    expect(
+      owners(
+        makePromptReport({
+          chain: ['person:alice', 'agent:codex'],
+          identity_trust: 'local',
+          owners: { 'agent:codex': 'person:alice' },
+        }),
+      ),
+    ).toBe('agent:codex → person:alice');
+  });
 });
 
 describe('IdentityCheck workflow in Setup', () => {
@@ -1283,5 +1546,253 @@ describe('IdentityCheck workflow in Setup', () => {
     const region = screen.getByRole('region', { name: 'Identity comparison result' });
     expect(region).toHaveTextContent('Shared owner with distinct agents');
     expect(region).not.toHaveTextContent('Check two assistants');
+  });
+
+  it('keeps one recorded writer chosen twice one record: no two-write claim, and no edit makes it a second report', async () => {
+    const codex = makeAuthor({
+      actor: 'agent:codex',
+      chain: ['person:alice', 'agent:codex'],
+      owners: { 'agent:codex': 'person:alice' },
+      identity_trust: 'credential',
+    });
+    const { user } = await openSetup(
+      hostedSession,
+      { activity: { writes: [makeWrite(codex, 'org', 's1.1')], more: false } },
+      '/setup',
+    );
+    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+    await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
+    const firstSelect = await screen.findByLabelText<HTMLSelectElement>(
+      'Use observed writer for first assistant',
+    );
+    const secondSelect = screen.getByLabelText<HTMLSelectElement>(
+      'Use observed writer for second assistant',
+    );
+    await user.selectOptions(firstSelect, firstSelect.options[1]?.value ?? '');
+    await user.selectOptions(secondSelect, secondSelect.options[1]?.value ?? '');
+    const firstField = screen.getByLabelText<HTMLTextAreaElement>(
+      'First assistant’s identity report',
+    );
+    const secondField = screen.getByLabelText<HTMLTextAreaElement>(
+      'Second assistant’s identity report',
+    );
+    const payload = secondField.value;
+    expect(payload).toContain('agent:codex');
+
+    const compare = async () => {
+      await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+      return screen.getByRole('region', { name: 'Identity comparison result' });
+    };
+    const expectOneRecord = (region: HTMLElement) => {
+      expect(region).toHaveTextContent('Missing identity evidence');
+      expect(region).toHaveTextContent(
+        'same server-observed writer entry was selected for both assistants',
+      );
+      expect(region).toHaveTextContent('the one selected historical write was recorded');
+      expect(region).not.toHaveTextContent(/both (historical )?writes|each write|Same actor/i);
+      expect(region).not.toHaveTextContent('Self-reported paste');
+    };
+    expectOneRecord(await compare());
+
+    // A recorded writer is read-only, and says how to replace it.
+    for (const field of [firstField, secondField]) {
+      expect(field).toHaveAttribute('readonly');
+      expect(field).toHaveAccessibleDescription(/recorded writer chosen above/i);
+    }
+
+    // Typing, and edits that reach the handler anyway, change nothing: one space, the same
+    // JSON laid out again, and the same identity with one more field.
+    await user.type(secondField, ' ');
+    expect(secondField.value).toBe(payload);
+    expectOneRecord(await compare());
+    const sameJson: unknown = JSON.parse(payload);
+    for (const edited of [
+      `${payload} `,
+      ` ${payload}`,
+      JSON.stringify(sameJson, null, 2),
+      JSON.stringify({ ...(sameJson as object), harness: 'codex-cli' }),
+    ]) {
+      fireEvent.change(secondField, { target: { value: edited } });
+      expect(secondField.value).toBe(payload);
+      expectOneRecord(await compare());
+    }
+
+    // Replacing it is a step of its own, which empties the field and moves the focus there.
+    await user.click(
+      screen.getByRole('button', { name: 'Paste a reply for the second assistant instead' }),
+    );
+    expect(secondField.value).toBe('');
+    expect(secondField).not.toHaveAttribute('readonly');
+    expect(secondField).toHaveFocus();
+    expect(secondSelect.value).toBe('');
+    expect(screen.queryByRole('region', { name: 'Identity comparison result' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Paste a reply for the second assistant instead' }),
+    ).toBeNull();
+    expect(firstField).toHaveAttribute('readonly');
+    expect(firstField.value).toBe(payload);
+
+    // An empty second side is still missing evidence.
+    const emptyRegion = await compare();
+    expect(emptyRegion).toHaveTextContent('Missing identity evidence');
+    expect(emptyRegion).not.toHaveTextContent('Same actor');
+
+    // What is pasted after that is a self-reported paste and is named as one.
+    await user.click(secondField);
+    await user.paste(
+      makePromptReport({
+        chain: ['person:bob', 'agent:cursor'],
+        identity_trust: 'credential',
+        owners: { 'agent:cursor': 'person:bob' },
+      }),
+    );
+    const mixedRegion = await compare();
+    expect(mixedRegion).toHaveTextContent('Independent principals');
+    expect(mixedRegion).toHaveTextContent('Self-reported paste');
+    expect(mixedRegion).toHaveTextContent('Server-observed write in org');
+  });
+
+  it('shows one chain recorded with full and with empty owners as one identity and gives no copied-configuration verdict', async () => {
+    const chain = ['person:alice', 'agent:codex'];
+    const full = makeAuthor({
+      actor: 'agent:codex',
+      chain,
+      owners: { 'agent:codex': 'person:alice' },
+      identity_trust: 'credential',
+    });
+    const empty = makeAuthor({
+      actor: 'agent:codex',
+      chain,
+      owners: {},
+      identity_trust: 'credential',
+    });
+    const { user, answers } = await openSetup(
+      hostedSession,
+      {
+        activity: {
+          writes: [makeWrite(full, 'org', 's1.1'), makeWrite(empty, 'org', 's1.2')],
+          more: false,
+        },
+      },
+      '/setup',
+    );
+    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+    await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
+    expect(
+      await screen.findByText(/Loaded 1 observed writer entry \(1 distinct identity\)/),
+    ).toBeVisible();
+    expect(
+      screen.getByLabelText<HTMLSelectElement>('Use observed writer for first assistant').options,
+    ).toHaveLength(2);
+
+    answers.activity = {
+      writes: [makeWrite(full, 'org', 's1.1'), makeWrite(empty, 'team/blue', 's1.2')],
+      more: false,
+    };
+    await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
+    expect(
+      await screen.findByText(/Loaded 2 observed writer entries \(1 distinct identity\)/),
+    ).toBeVisible();
+    const firstSelect = screen.getByLabelText<HTMLSelectElement>(
+      'Use observed writer for first assistant',
+    );
+    const secondSelect = screen.getByLabelText<HTMLSelectElement>(
+      'Use observed writer for second assistant',
+    );
+    await user.selectOptions(firstSelect, firstSelect.options[1]?.value ?? '');
+    await user.selectOptions(secondSelect, secondSelect.options[2]?.value ?? '');
+    await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+    const region = screen.getByRole('region', { name: 'Identity comparison result' });
+    expect(region).toHaveTextContent('Missing identity evidence');
+    expect(region).toHaveTextContent('record the same writer identity');
+    expect(region).not.toHaveTextContent(/Same actor|copied configuration/i);
+  });
+
+  it('clears a paste whose harness or model spells a token with JSON escapes, at once', async () => {
+    const { user } = await openSetup(hostedSession, {}, '/setup');
+    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+    const firstField = screen.getByLabelText<HTMLTextAreaElement>(
+      'First assistant’s identity report',
+    );
+    const secondField = screen.getByLabelText<HTMLTextAreaElement>(
+      'Second assistant’s identity report',
+    );
+    const report = makePromptReport({
+      chain: ['person:alice', 'agent:codex'],
+      identity_trust: 'credential',
+      owners: { 'agent:codex': 'person:alice' },
+    });
+
+    for (const [how, escaped] of Object.entries(ESCAPED_TOKENS)) {
+      for (const [field, place, target] of [
+        ['harness', 'author', firstField],
+        ['model', 'top', secondField],
+      ] as const) {
+        const other = target === firstField ? secondField : firstField;
+        fireEvent.change(other, { target: { value: report } });
+        await user.click(target);
+        await user.paste(reportWithText(field, place, escaped));
+        expect(target.value, `${how} in ${field}`).toBe('');
+        expect(other.value).toBe(report);
+        expect(screen.getAllByText(/the value was cleared and not kept/i)).toHaveLength(1);
+
+        await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+        const region = screen.getByRole('region', { name: 'Identity comparison result' });
+        expect(region).toHaveTextContent('Unverified caller report');
+        expect(region).toHaveTextContent('Looks like a credential or bearer token');
+        for (const text of [document.body.textContent, firstField.value, secondField.value]) {
+          expect(text).not.toContain(MADE_UP_TOKEN);
+          expect(text).not.toContain(escaped);
+          expect(text).not.toContain('f'.repeat(8));
+        }
+        // A plain report in its place is taken again.
+        fireEvent.change(target, { target: { value: report } });
+        expect(target.value).toBe(report);
+      }
+    }
+  });
+
+  it('shows missing evidence for an agent with an empty owners mapping, and “none” only for a person alone', async () => {
+    const { user } = await openSetup();
+    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+    const compareOwners = async (first: string, second: string) => {
+      await pasteInto(user, 'First assistant’s identity report', first);
+      await pasteInto(user, 'Second assistant’s identity report', second);
+      await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+      const region = screen.getByRole('region', { name: 'Identity comparison result' });
+      return within(region)
+        .getAllByText(/^Owners:/)
+        .map((line) => line.textContent);
+    };
+    const person = makePromptReport({ chain: ['person:alice'], identity_trust: 'local' });
+
+    expect(
+      await compareOwners(
+        makePromptReport({
+          chain: ['person:alice', 'agent:codex'],
+          identity_trust: 'local',
+          owners: {},
+        }),
+        person,
+      ),
+    ).toEqual(['Owners: not recorded for agent:codex (missing evidence)', 'Owners: none']);
+    expect(screen.getByRole('region', { name: 'Identity comparison result' })).toHaveTextContent(
+      'Missing identity evidence',
+    );
+
+    expect(
+      await compareOwners(
+        makePromptReport({
+          chain: ['person:alice', 'agent:codex'],
+          identity_trust: 'local',
+          includeAuthor: false,
+        }),
+        makePromptReport({
+          chain: ['person:alice', 'agent:cursor'],
+          identity_trust: 'local',
+          owners: { 'agent:cursor': 'person:alice' },
+        }),
+      ),
+    ).toEqual(['Owners: not reported (missing evidence)', 'Owners: agent:cursor → person:alice']);
   });
 });
