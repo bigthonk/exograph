@@ -27,7 +27,7 @@ export interface FollowupInput {
   work: readonly Unfinished[];
 }
 
-interface Passage extends Reference {
+export interface Passage extends Reference {
   words: string;
   written: string;
   from: string | undefined;
@@ -53,20 +53,28 @@ export interface Followup {
 
 export const refKey = ({ vault, note, line }: Reference) => JSON.stringify([vault, note, line]);
 
-interface Entry {
+export interface Entry {
+  ref: Reference;
   line: ObsLine;
   raw: string;
 }
 
 // Gate all three clocks before pairing. In particular a backdated answer was not known
 // until its stamp. A month or year alone can't give the gap between the two writings.
-function timing(line: ObsLine, day: string, purpose: 'comparison' | 'replacement' = 'comparison') {
+// `day` is what was on record. `effective` is the day the line must apply on: the same
+// day here, and an earlier one when `./refresh` reads later writing for a fixed day.
+export function timing(
+  line: ObsLine,
+  day: string,
+  purpose: 'comparison' | 'replacement' = 'comparison',
+  effective: string = day,
+) {
   const written = line.written === undefined ? undefined : daysOf(line.written);
   const observed = line.date === undefined ? undefined : daysOf(line.date);
   if (
     (written && written.first > day) ||
     (observed && observed.first > day) ||
-    (line.valid && line.valid.from > day)
+    (line.valid && line.valid.from > effective)
   ) {
     return 'future';
   }
@@ -84,7 +92,7 @@ function timing(line: ObsLine, day: string, purpose: 'comparison' | 'replacement
   return 'visible';
 }
 
-function passage(ref: Reference, entry: Entry): Passage {
+export function passage(ref: Reference, entry: Pick<Entry, 'line' | 'raw'>): Passage {
   const { line, raw } = entry;
   // Project only these fields. A digest item may also carry current links and private text.
   return {
@@ -112,9 +120,15 @@ function caution(line: ObsLine): string | undefined {
   return undefined;
 }
 
-/** Review suggestions only. No state, writes, or choice of a winner by recency. */
-export function buildFollowups({ project, asOf, work }: FollowupInput): Followup[] {
-  if (!isDay(asOf)) return [];
+/** A reading with a gap in its notes or their listing: other lines may exist. */
+export const isIncomplete = (gaps: FollowupInput['project']['gaps']) =>
+  gaps.some(
+    (gap) =>
+      gap.kind !== 'queue' && (gap.kind !== 'cut' || gap.what === 'note' || gap.what === 'listing'),
+  );
+
+/** Every identified line of the reading that is in its scope, by `refKey`. */
+export function indexLines(project: FollowupInput['project']): Map<string, Entry> {
   const entries = new Map<string, Entry>();
   for (const note of project.notes) {
     if (!inScope(project.scope, note.vault, note.path)) continue;
@@ -125,34 +139,62 @@ export function buildFollowups({ project, asOf, work }: FollowupInput): Followup
       }
       const raw = note.text.get(loc.lines[0]);
       if (!raw) continue;
-      const key = refKey({ vault: note.vault, note: note.path, line: loc.line_id });
-      entries.set(key, { line, raw });
+      const ref = { vault: note.vault, note: note.path, line: loc.line_id };
+      entries.set(refKey(ref), { ref, line, raw });
     }
   }
+  return entries;
+}
 
-  function standing({ line, raw }: Entry) {
-    const by = line.superseded_by ?? [];
-    // valid.to can be derived from a *later writing*, even one backdated into
-    // this view. Only an explicit end on the original is independent of that writing.
-    if (line.valid?.to && line.valid.to <= asOf && (!by.length || parseLine(raw).effective?.to)) {
-      return 'withdrawn';
+/** What ends a line by `asOf`, from what was written down by `recorded`. */
+export interface Fate {
+  /** Its own end has passed. */
+  ended: boolean;
+  /** The replacements that are on record and have started. */
+  by: Entry[];
+  /** A replacement that is not in the reading, was cut, or has no day to place it by. */
+  unchecked: boolean;
+}
+
+export function fateOf(
+  entries: ReadonlyMap<string, Entry>,
+  { line, raw }: Pick<Entry, 'line' | 'raw'>,
+  asOf: string,
+  recorded: string = asOf,
+): Fate {
+  const named = line.superseded_by ?? [];
+  // valid.to can be derived from a *later writing*, even one backdated into
+  // this view. Only an explicit end on the original is independent of that writing.
+  const ended = Boolean(
+    line.valid?.to && line.valid.to <= asOf && (!named.length || parseLine(raw).effective?.to),
+  );
+  const by: Entry[] = [];
+  let unchecked = false;
+  for (const loc of named) {
+    const replacement =
+      loc.line_id && entries.get(refKey({ vault: loc.vault, note: loc.note, line: loc.line_id }));
+    if (!replacement || loc.cut || replacement.line.loc.checksum !== loc.checksum) {
+      unchecked = true;
+      continue;
     }
-    let unknown = false;
-    for (const loc of by) {
-      const replacement =
-        loc.line_id && entries.get(refKey({ vault: loc.vault, note: loc.note, line: loc.line_id }));
-      if (!replacement || loc.cut || replacement.line.loc.checksum !== loc.checksum) {
-        unknown = true;
-        continue;
-      }
-      // A replacement needs no day gap. Once the entire stamp period has
-      // passed we can tell that it was written by the cutoff.
-      const when = timing(replacement.line, asOf, 'replacement');
-      if (when === 'visible') return 'withdrawn';
-      if (when === 'unknown') unknown = true;
-    }
-    return unknown ? 'unchecked' : 'current';
+    // A replacement needs no day gap. Once the entire stamp period has
+    // passed we can tell that it was written by the cutoff.
+    const when = timing(replacement.line, recorded, 'replacement', asOf);
+    if (when === 'visible') by.push(replacement);
+    if (when === 'unknown') unchecked = true;
   }
+  return { ended, by, unchecked };
+}
+
+/** Review suggestions only. No state, writes, or choice of a winner by recency. */
+export function buildFollowups({ project, asOf, work }: FollowupInput): Followup[] {
+  if (!isDay(asOf)) return [];
+  const entries = indexLines(project);
+  const standing = (entry: Entry) => {
+    const fate = fateOf(entries, entry, asOf);
+    if (fate.ended || fate.by.length) return 'withdrawn';
+    return fate.unchecked ? 'unchecked' : 'current';
+  };
 
   const followups: Followup[] = [];
   for (const item of work) {

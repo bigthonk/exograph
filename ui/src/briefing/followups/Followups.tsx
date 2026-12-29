@@ -3,7 +3,14 @@ import { Link } from 'react-router';
 
 import { Button } from '../../components/Button';
 import { inspectHref, LINK, LineText, ProvenanceChip } from '../../provenance';
-import { buildFollowups, refKey, type Evidence, type Followup, type FollowupInput } from './model';
+import {
+  buildFollowups,
+  isIncomplete,
+  refKey,
+  type Evidence,
+  type Followup,
+  type FollowupInput,
+} from './model';
 
 export interface FollowupsProps extends FollowupInput {
   onReview: (item: Followup) => void;
@@ -40,7 +47,7 @@ const ROLE = {
   unchecked: 'A replacement could not be verified. Excluded from the answer.',
 };
 
-function Source({ line, asOf }: { line: Followup['original']; asOf: string }) {
+export function Source({ line, asOf }: { line: Followup['original']; asOf: string }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
       <ProvenanceChip provenance={line.provenance} />
@@ -128,10 +135,7 @@ export function Followups({ project, asOf, work, onReview, onDismiss, onResume }
   const [open, setOpen] = useState(false);
   const items = buildFollowups({ project, asOf, work });
   if (!items.length) return null;
-  const incomplete = project.gaps.some(
-    (gap) =>
-      gap.kind !== 'queue' && (gap.kind !== 'cut' || gap.what === 'note' || gap.what === 'listing'),
-  );
+  const incomplete = isIncomplete(project.gaps);
   return (
     <div>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>
