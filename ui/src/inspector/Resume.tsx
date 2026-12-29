@@ -141,7 +141,7 @@ function observations(note: NoteView) {
   return note.rows.filter((row) => row.kind === 'observation');
 }
 
-function repeatedLines(note: NoteView, day: string, historical: boolean) {
+function repeatedLines(note: NoteView, day: string, filter: string, historical: boolean) {
   const counts = new Map<string, number>();
   const lines = observations(note).flatMap(({ number, raw, line }) => {
     if (!raw || !line.loc.line_id) return [];
@@ -153,7 +153,7 @@ function repeatedLines(note: NoteView, day: string, historical: boolean) {
   if (!repeats.length) return [];
   // A pick can narrow a draft that would otherwise exceed the budget. Never
   // offer an expired or ineligible line just because it has the same words.
-  const { citations } = handoff(note, day, '', Infinity, historical);
+  const { citations } = handoff(note, day, filter, Infinity, historical);
   const eligible = new Set(citations.map(({ number }) => number));
   return repeats.filter(({ number }) => eligible.has(number));
 }
@@ -258,8 +258,8 @@ function Editor({
   const [filter, setFilter] = useState('');
   const [occurrence, setOccurrence] = useState('');
   const repeats = useMemo(
-    () => (ready ? repeatedLines(note, day, historical) : []),
-    [ready, note, day, historical],
+    () => (ready ? repeatedLines(note, day, filter, historical) : []),
+    [ready, note, day, filter, historical],
   );
   const [edit, setEdit] = useState<{
     text: string;
@@ -396,7 +396,7 @@ function Editor({
           />
         </label>
       </div>
-      {repeats.length ? (
+      {repeats.length || occurrence ? (
         <div className="space-y-1">
           <label className="flex flex-col gap-1">
             Repeated observation
@@ -407,6 +407,11 @@ function Editor({
               onChange={(event) => setOccurrence(event.target.value)}
             >
               <option value="">All eligible observations</option>
+              {occurrence && !repeats.some(({ number }) => number === Number(occurrence)) ? (
+                <option value={occurrence} disabled>
+                  L{occurrence} · outside this filter
+                </option>
+              ) : null}
               {repeats.map(({ number, body, line }) => (
                 <option key={number} value={number}>
                   L{number} · {line.author.actor} · {line.provenance ?? 'no provenance'}
@@ -417,9 +422,10 @@ function Editor({
             </select>
           </label>
           <p>
-            Choose one line to draft just that occurrence. The date, text filter and budget still
-            apply. Identical lines can share corrections. After a revision, copies without distinct
-            write records may need a new selection.
+            Choose one matching line to draft just that occurrence. Clear the text filter to see all
+            choices for this date. The byte budget still applies. Objections and replacements affect
+            the label but their wording stays out. Identical lines can share corrections. If a line
+            moves or its write is unclear, reload the note and choose again.
           </p>
         </div>
       ) : null}

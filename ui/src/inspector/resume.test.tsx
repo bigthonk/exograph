@@ -177,6 +177,7 @@ it.each([
     fireEvent.change(editor, { target: { value: 'Keep my edit' } });
     current = repeated(['first', 'second'], 'footer');
     await user.click(copy());
+    await screen.findByRole('button', { name: 'Confirm copy' });
     current = repeated(writes, 'changed');
     await user.click(confirm());
     expect(screen.getByText(/select again/i)).toBeVisible();
@@ -209,23 +210,56 @@ it('requires a fresh selection when the inferred twin is deleted before copy', a
     provenance: 'inferred',
     write_id: 'second',
   });
-  inspect(
-    {
-      ...read,
-      text: '- [decision] Friday #stated\n- [decision] Friday #inferred',
-      lines: [first, second],
-    },
-    () => repeated(['first'], 'changed'),
-  );
+  let current: ReadResult = {
+    ...read,
+    text: '- [decision] Friday #stated\n- [decision] Friday #inferred',
+    lines: [first, second],
+  };
+  inspect(current, () => current);
   await user.click(await screen.findByRole('button', { name: 'Resume' }));
   await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
   const preview = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
   expect(preview).toMatch(/Unconfirmed.*inferred.*Friday.*\n.*L2 #\^b/);
   expect(preview).not.toContain('L1 #^a');
   await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe(preview);
+
+  current = repeated(['first'], 'changed');
+  await navigator.clipboard.writeText('untouched');
+  await user.click(copy());
   expect(screen.getByText(/select again/i)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Confirm copy' })).toBeNull();
   expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it('filters the choices without substituting another line or promoting a disputed decision', async () => {
+  const user = userEvent.setup();
+  const project = repeated();
+  const objection = obsLine({
+    loc: { ...noteLoc(3, 'c'), checksum: 'original' },
+    category: 'contradiction',
+    valid: { from: '2026-01-01' },
+    pointers: [{ type: 'contradicts', target: NOTE, line_id: 'a', resolved: true }],
+  });
+  inspect({
+    ...project,
+    text: project.text + '\n- [contradiction] Venue closed #stated',
+    lines: [...(project.lines ?? []), objection],
+  });
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const filter = screen.getByLabelText('Limit to text (optional)');
+  fireEvent.change(filter, { target: { value: 'closed' } });
+  expect(screen.queryByLabelText('Repeated observation')).toBeNull();
+  fireEvent.change(filter, { target: { value: 'Friday' } });
+  await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
+  fireEvent.change(filter, { target: { value: 'closed' } });
+  expect(screen.getByLabelText('Repeated observation')).toHaveDisplayValue(/L2.*outside/i);
+  expect(copy()).toBeDisabled();
+  fireEvent.change(filter, { target: { value: '' } });
+  await user.click(copy());
+  const text = await navigator.clipboard.readText();
+  expect(text).toMatch(/Disputed.*Friday.*\n.*L2 #\^a/);
+  expect(text).not.toMatch(/Venue closed|L1 #\^a/);
 });
 
 it('keeps the explicit end of an objection when narrowing to one occurrence', async () => {
