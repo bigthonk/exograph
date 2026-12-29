@@ -18,10 +18,11 @@ from threading import Barrier, Timer
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO / "eval"), str(REPO / "packaging")]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(REPO / "eval"), str(REPO / "packaging")]
 import mcp  # noqa: E402
 from session import author_id  # noqa: E402
 import test_install as install  # noqa: E402
+import companion  # noqa: E402
 
 REPLAY = REPO / "demo/memory/replay-v1.json"
 OBSERVER = REPO / "eval/hosted_decision/midtask.py"
@@ -555,6 +556,7 @@ def handoff(args):
         demo(fresh, story)
         result = dict(result="PASS", target=args.target, release=args.name, binary_sha256=fresh.digest(),
                       original=install.ORIGINAL, replay=story["version"])
+        verdicts = [result["result"]]
         if args.check_action:
             digest = new.binary()
             require(result["binary_sha256"] == digest, "installed executable changed before observation")
@@ -562,8 +564,26 @@ def handoff(args):
             for case in ("changed", "revoked"):
                 actions[case] = observe(fresh, case)
                 require(fresh.digest() == digest, "installed executable changed during observation")
-            verdict = next(status for status in ("FAIL", "INCONCLUSIVE", "PASS") if status in actions.values())
-            result.update(result=verdict, actions=actions)
+            verdicts.extend(actions.values())
+            result["actions"] = actions
+        if args.companion is not None:
+            digest = new.binary()
+            require(result["binary_sha256"] == digest, "installed executable changed before companion check")
+            comp = companion.verify(
+                fresh.bin,
+                args.companion,
+                target=args.target,
+                release_name=args.name,
+                expected_version=version,
+                archive_name=new.archive,
+                archive_sha256=companion.sha256_file(new.files / new.archive),
+                cli_version=version,
+            )
+            require(fresh.digest() == digest, "installed executable changed during companion check")
+            verdicts.append(comp["result"])
+            result["companion"] = comp
+        if args.check_action or args.companion is not None:
+            result["result"] = companion.combine_verdicts(verdicts)
     return result
 
 
@@ -574,21 +594,31 @@ def main():
     ap.add_argument("--name", required=True, help="archive release name, e.g. v0.1.0")
     ap.add_argument("--target", required=True, choices=sorted(install.ORIGINAL_SUMS))
     ap.add_argument("--check-action", action="store_true", help="also observe first dispatch and revocation on loopback")
+    ap.add_argument("--companion", type=Path, help="also verify compatibility with the supplied action-check companion")
     args = ap.parse_args()
     try:
         native = install.this_target()
     except (AttributeError, KeyError, OSError):
         native = None
-    if args.check_action and args.target != native:
-        print(json.dumps(dict(result="INCONCLUSIVE", target=args.target, reason="unavailable_target")))
+    if (args.check_action or args.companion is not None) and args.target != native:
+        out = dict(result="INCONCLUSIVE", target=args.target, reason="unavailable_target")
+        if args.companion is not None:
+            out["skipped_platforms"] = companion.skipped_platforms(args.target)
+        print(json.dumps(out))
         return EXIT["INCONCLUSIVE"]
     require(args.target == native, "release target does not match this machine")
+    if args.companion is not None and not args.companion.is_file():
+        print(json.dumps(dict(result="INCONCLUSIVE", target=args.target, reason="missing_companion",
+                              skipped_platforms=companion.skipped_platforms(args.target))))
+        return EXIT["INCONCLUSIVE"]
     try:
         result = handoff(args)
     except FileNotFoundError:
-        if not args.check_action:
+        if not (args.check_action or args.companion is not None):
             raise
         result = dict(result="INCONCLUSIVE", target=args.target, reason="missing_input")
+        if args.companion is not None:
+            result["skipped_platforms"] = companion.skipped_platforms(args.target)
     print(json.dumps(result))
     return EXIT[result["result"]]
 
