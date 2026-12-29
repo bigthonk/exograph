@@ -240,8 +240,9 @@ the results, so keep it with the manifest.
 
 Exit 0 means every entry was retained, 1 means at least one changed or
 remains unverified, and 2 means unusable input. A failed check says nothing
-about whether a write landed. Inspect changes or restore access and retry
-**verify only**. It never sends a line or changes permissions.
+about whether a write landed. Inspect changes or restore access and
+[retry **verify only**](#check-again-after-a-repair). It never sends a line
+or changes permissions.
 
 This checks the selected observations, not whole notes or whether a decision
 is in force today. A link checks reachability. Selected lines in a linked
@@ -250,6 +251,84 @@ so the check cannot compare documents or confirm a passage supports the claim.
 It opens the first line of each dependency to check access. It sees only
 resolved reviews available to that identity, with no lock across requests.
 An absent or hidden review and a change after the check can go unnoticed.
+
+### Check again after a repair
+
+A row stays `unverified` while the receiver cannot open the line or something
+it depends on. Whoever runs the host repairs that, for example by putting a
+source back, correcting a file's mode or adding the receiver to the team. To
+see what a repair changed, and what else changed meanwhile, give every check
+of this import the same new file as `--receipt`, from the first check on.
+
+```sh
+python3 examples/hosted-seed/verify.py manifest.json --digest "$MANIFEST_DIGEST" \
+  --url https://memory.example.org/mcp --token env:RECEIVER_TOKEN \
+  --importer person:dana --receiver agent:builder-one --receipt receipt.json
+```
+
+The first check writes the receipt as a file that only you can read, and
+says that there was none to compare with. Each later check reads **every row
+again**, exactly as it would without a receipt. It then says how each result
+differs from the receipt and replaces the file.
+Here the host got one cited source back while somebody replaced the first line:
+
+```text
+1.1 changed (superseded), regressed
+1.2 retained, newly accessible
+1.3 unverified (citation), still missing
+1.4 retained
+2 retained, 1 changed, 1 unverified
+Since the receipt: 1 newly accessible, 1 still missing, 1 regressed
+Receipt replaced.
+```
+
+| After a result | When |
+|---|---|
+| `regressed` | An earlier check with this receipt retained the row, the last one or any before it, and this one finds it changed or unverified |
+| `retained again` | The row is retained after a regression |
+| `newly accessible` | No check retained the row, the last one found it unverified, and this one finds it retained or changed |
+| `still missing` | No check retained the row, and the last one and this one both find it unverified |
+| `was changed` | No check retained the row, the last one found it changed, and this one finds it retained or unverified |
+| nothing | The row is retained as in the last check, or changed as in the last check and was never retained, or there was no receipt yet |
+
+- **The receipt never supplies a result.** A row is retained only when this
+  check, with this credential, was shown all of it. When the service refuses
+  the credential, the connection fails or another identity's credential is
+  used, every row is `unverified`, and `regressed` if it was retained before.
+  A fresh denial is incomplete evidence, however often the row passed.
+- **Read the result before the comparison.** `unverified` means that data is
+  missing, and `changed` is a negative result. Both `newly accessible` and
+  `regressed` can stand after either. A repair can reveal a replacement.
+- **It belongs to one check.** The receipt names the manifest digest, the
+  service address, the receiver's chain and the importer's. The manifest
+  names the organisation and the vault. A check for anything else is refused
+  with exit 2 before the host is contacted, and the file stays as it is. After
+  planning again, or for another teammate, start another receipt in a new file.
+- **It holds no content.** Beside those four names it keeps two facts for
+  each row: the last result as one of the three words, and whether the row
+  was ever retained. It has no text, path, key, line id, checksum, reason,
+  date, credential or server message. Like the report, it shows the shape of
+  the selection and the results, so keep it private with the manifest. A
+  receipt that others can read is refused until you `chmod 600` it.
+
+With a receipt, exit 1 also means that the receipt could not be saved. The
+results printed above that message still stand.
+
+A receipt has these limits:
+
+- `regressed` is said in every check until the row is retained again. When
+  the team accepts a correction, start another receipt.
+- It compares rows, not references. If one dependency of a row is repaired
+  while another fails, the row is `still missing`.
+- It cannot notice more than the check does. A source replaced under the
+  same name passes both times, because keeping a checksum of a document would
+  let a holder of the receipt test a guess at it.
+- The file is not signed. Whoever can write it can change what the next check
+  is compared with, though never a result.
+- Use it for one check at a time. If the file changed while a check ran, it
+  is not replaced.
+- The service is known by its `--url`. The same service at another address
+  needs another receipt.
 
 ## Undo
 
@@ -300,4 +379,7 @@ byte and time of the private vaults before and after, change what was left out a
 manifest, look for private words and hashes in the manifest and in all files of the hosted root,
 its git objects included, and lose a write before and after it lands. They also
 check the same import as a teammate and an outsider before and after a hosted
-correction, and repeat the check after rebuilding the index. CI does not run them.
+correction, and repeat the check after rebuilding the index. With a receipt they
+check again after a repair and a replacement, and after access is granted, taken
+away and granted again. They count the writes that reach the host and look for
+hosted words in the receipt. CI does not run them.
