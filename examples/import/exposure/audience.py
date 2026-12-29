@@ -1,0 +1,764 @@
+"""Read-only destination vault identification and reader-policy resolution.
+
+Python 3.11 or later, standard library only. Mirrors Exograph's schema-2 config rules
+(`exo_config`) and reach rules (`exo_access`, Contract 7.1-7.4). Unknown, missing,
+malformed, or unrecognized reader policies are always reported as unresolved, never as
+private.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import stat
+import tomllib
+
+MAX_CONFIG_BYTES = 1024 * 1024
+
+_NAME_RE = re.compile(r"^[a-z0-9][A-Za-z0-9-]*$")
+_VAULT_KINDS = ("org", "team", "person", "agent")
+_TOP_LEVEL_KEYS = frozenset(
+    {"schema", "organisation", "index", "fetch", "hosted", "repo", "people", "agents", "legacy"}
+)
+_AGENT_KEYS = frozenset({"kind", "owner", "teams", "ceiling", "model", "harness"})
+_PERSON_KEYS = frozenset({"teams"})
+_INDEX_KEYS = frozenset({"max_text_bytes"})
+_FETCH_KEYS = frozenset({"poll_seconds"})
+_HOSTED_KEYS = frozenset({"commit_seconds"})
+_REPO_KEYS = frozenset({"url", "refs", "id"})
+_LEGACY_KINDS = frozenset({"human", "ai", "mixed", "unknown"})
+
+
+def is_name(name: str) -> bool:
+    """Contract 4.2 identity/team name rule (`exo_access::identity::is_name`)."""
+    return isinstance(name, str) and bool(_NAME_RE.fullmatch(name))
+
+
+def parse_identity(text: str) -> tuple[str, str] | None:
+    """Parse `person:<name>`, `agent:<name>`, or `team:<name>`."""
+    if not isinstance(text, str) or ":" not in text:
+        return None
+    kind, name = text.split(":", 1)
+    if kind not in ("person", "agent", "team") or not is_name(name):
+        return None
+    return kind, name
+
+
+def format_identity(identity: tuple[str, str]) -> str:
+    return f"{identity[0]}:{identity[1]}"
+
+
+def parse_chain(as_flag: str, for_flags: list[str]) -> list[tuple[str, str]]:
+    """Parse `--as` and repeatable `--for` flags into an identity chain (Contract 7.4)."""
+    parts: list[str] = []
+    for item in for_flags:
+        segments = [seg.strip() for seg in item.split(">")]
+        if not segments or any(not seg for seg in segments):
+            raise ValueError("empty identity in --for chain")
+        parts.extend(segments)
+    actor_text = as_flag.strip()
+    if not actor_text:
+        raise ValueError("--as identity cannot be empty")
+    parts.append(actor_text)
+
+    chain: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for part in parts:
+        ident = parse_identity(part)
+        if ident is None:
+            raise ValueError(f"invalid identity {part!r}; expected person:<name> or agent:<name>")
+        if ident[0] == "team":
+            raise ValueError(f"{part} is a team, and a team never acts")
+        if ident in seen:
+            raise ValueError(f"identity {part} appears twice in the caller chain")
+        seen.add(ident)
+        chain.append(ident)
+    for delegate in chain[1:]:
+        if delegate[0] != "agent":
+            raise ValueError(f"only an agent may act after the first identity, not {format_identity(delegate)}")
+    return chain
+
+
+@dataclass(frozen=True)
+class AgentEntry:
+    name: str
+    kind: str
+    owner: tuple[str, str]
+    teams: tuple[str, ...]
+    ceiling: frozenset[str]
+
+
+@dataclass(frozen=True)
+class OrgConfig:
+    organisation: str
+    people: dict[str, tuple[str, ...]]
+    agents: dict[str, AgentEntry]
+    teams: frozenset[str]
+    hosted_configured: bool
+
+    def owner_of(self, agent_name: str) -> tuple[str, str] | None:
+        """Current owner of `agent_name`, or None if unknown or suspended (Contract 7.1)."""
+        entry = self.agents.get(agent_name)
+        if entry is None:
+            return None
+        owner_kind, owner_name = entry.owner
+        if owner_kind == "person" and owner_name not in self.people:
+            if entry.teams:
+                return ("team", entry.teams[0])
+            return None
+        return entry.owner
+
+    def teams_of(self, identity: tuple[str, str]) -> tuple[str, ...]:
+        kind, name = identity
+        if kind == "person":
+            return self.people.get(name, ())
+        if kind == "agent":
+            entry = self.agents.get(name)
+            return entry.teams if entry is not None else ()
+        return ()
+
+    def is_member(self, team: str, identity: tuple[str, str]) -> bool:
+        return team in self.teams_of(identity)
+
+    def may_act_for(self, agent_name: str, first: tuple[str, str]) -> bool:
+        """Contract 7.1 and 7.3: whether `agent_name` may act after `first`."""
+        owner = self.owner_of(agent_name)
+        if owner is None:
+            return False
+        if owner[0] == "team":
+            return self.is_member(owner[1], first)
+        return first[0] == "person" and owner == first
+
+    def reach(self, chain: list[tuple[str, str]]) -> tuple[frozenset[str], frozenset[str]] | None:
+        """Return `(read_vaults, write_vaults)` for `chain`, or None if refused (Contract 7.3)."""
+        if not chain:
+            return None
+        for kind, name in chain:
+            if kind == "person":
+                if name not in self.people:
+                    return None
+            elif kind == "agent":
+                if self.owner_of(name) is None:
+                    return None
+            else:
+                return None
+
+        first = chain[0]
+        read: set[str] = {"org"}
+        write: set[str] = {"org"}
+        for team in self.teams_of(first):
+            vid = f"team/{team}"
+            read.add(vid)
+            write.add(vid)
+        if first[0] == "person":
+            vid = f"person/{first[1]}"
+            read.add(vid)
+            write.add(vid)
+            for agent in self.agents.values():
+                owner = self.owner_of(agent.name)
+                if owner is None:
+                    continue
+                if owner == first or (owner[0] == "team" and self.is_member(owner[1], first)):
+                    read.add(f"agent/{agent.name}")
+        elif first[0] == "agent":
+            vid = f"agent/{first[1]}"
+            read.add(vid)
+            write.add(vid)
+        else:
+            return None
+
+        for delegate in chain[1:]:
+            if delegate[0] != "agent" or not self.may_act_for(delegate[1], first):
+                return None
+            entry = self.agents.get(delegate[1])
+            if entry is None:
+                return None
+            ceiling = entry.ceiling
+            read = {v for v in read if _vault_kind_of(v) in ceiling}
+            write = {v for v in write if _vault_kind_of(v) in ceiling}
+
+        return frozenset(read), frozenset(write)
+
+
+def _vault_kind_of(vault_id: str) -> str:
+    if vault_id == "org":
+        return "org"
+    return vault_id.split("/", 1)[0]
+
+
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_nonempty_single_line(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and "\n" not in value
+
+
+def _check_team_list(value: object, table: str) -> tuple[tuple[str, ...] | None, str | None, str | None]:
+    if not isinstance(value, list):
+        return None, "invalid_config", f"{table}: teams must be a list of strings"
+    seen: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not is_name(item):
+            return None, "invalid_config", f"{table}: invalid team name"
+        if item in seen:
+            return None, "invalid_config", f"{table}: duplicate team name"
+        seen.append(item)
+    return tuple(seen), None, None
+
+
+def _read_config_file(path: Path) -> tuple[str | None, str | None, str | None]:
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None, "missing_config", "exograph.toml is missing"
+    except OSError:
+        return None, "unreadable_config", "exograph.toml cannot be inspected"
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return None, "unreadable_config", "exograph.toml is not a plain regular file"
+    if st.st_size > MAX_CONFIG_BYTES:
+        return None, "unreadable_config", "exograph.toml exceeds size limit"
+
+    flags = os.O_RDONLY
+    for flag_name in ("O_NOFOLLOW", "O_NONBLOCK"):
+        flags |= getattr(os, flag_name, 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None, "missing_config", "exograph.toml is missing"
+    except OSError:
+        return None, "unreadable_config", "exograph.toml cannot be opened"
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or fst.st_size > MAX_CONFIG_BYTES:
+            return None, "unreadable_config", "exograph.toml is not a readable regular file"
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(65536, MAX_CONFIG_BYTES - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_CONFIG_BYTES:
+                return None, "unreadable_config", "exograph.toml exceeds size limit"
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8"), None, None
+    except (OSError, UnicodeDecodeError):
+        return None, "unreadable_config", "exograph.toml cannot be read as UTF-8"
+    finally:
+        os.close(fd)
+
+
+def parse_org_config(text: str) -> tuple[OrgConfig | None, str | None, str | None]:
+    """Parse and validate schema-2 `exograph.toml`.
+
+    Returns `(OrgConfig, None, None)` on success or `(None, reason_code, detail)` when
+    the config is malformed, unsupported, or carries unrecognized policy keys.
+    """
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, ValueError, RecursionError):
+        return None, "invalid_config", "exograph.toml is not valid TOML"
+
+    if not isinstance(data, dict):
+        return None, "invalid_config", "exograph.toml root must be a table"
+
+    schema = data.get("schema")
+    if not _is_strict_int(schema):
+        return None, "invalid_config", "exograph.toml is missing integer schema = 2"
+    if schema != 2:
+        return None, "unsupported_schema", f"exograph.toml declares schema = {schema}; only schema = 2 is supported"
+
+    if "principal" in data or "vault" in data:
+        return None, "invalid_config", "principal and [vault] are schema-1 keys, not valid in schema = 2"
+
+    unknown_top = sorted(set(data.keys()) - _TOP_LEVEL_KEYS)
+    if unknown_top:
+        return (
+            None,
+            "unknown_policy_key",
+            f"exograph.toml contains unrecognized top-level keys: {', '.join(unknown_top)}",
+        )
+
+    org_name = data.get("organisation")
+    if not _is_nonempty_single_line(org_name):
+        return None, "invalid_config", "organisation must be a non-empty single line"
+
+    # Validate non-access sections strictly so unsupported policy settings fail closed.
+    if "index" in data:
+        idx = data["index"]
+        if not isinstance(idx, dict):
+            return None, "invalid_config", "[index] must be a table"
+        extra = sorted(set(idx.keys()) - _INDEX_KEYS)
+        if extra:
+            return None, "unknown_policy_key", f"[index] contains unrecognized keys: {', '.join(extra)}"
+        if "max_text_bytes" in idx and (not _is_strict_int(idx["max_text_bytes"]) or idx["max_text_bytes"] < 0):
+            return None, "invalid_config", "[index].max_text_bytes must be a non-negative integer"
+
+    if "fetch" in data:
+        fetch = data["fetch"]
+        if not isinstance(fetch, dict):
+            return None, "invalid_config", "[fetch] must be a table"
+        extra = sorted(set(fetch.keys()) - _FETCH_KEYS)
+        if extra:
+            return None, "unknown_policy_key", f"[fetch] contains unrecognized keys: {', '.join(extra)}"
+        if "poll_seconds" in fetch and (not _is_strict_int(fetch["poll_seconds"]) or fetch["poll_seconds"] < 0):
+            return None, "invalid_config", "[fetch].poll_seconds must be a non-negative integer"
+
+    hosted_configured = False
+    if "hosted" in data:
+        hosted = data["hosted"]
+        if not isinstance(hosted, dict):
+            return None, "invalid_config", "[hosted] must be a table"
+        extra = sorted(set(hosted.keys()) - _HOSTED_KEYS)
+        if extra:
+            return None, "unknown_policy_key", f"[hosted] contains unrecognized keys: {', '.join(extra)}"
+        if "commit_seconds" in hosted and (not _is_strict_int(hosted["commit_seconds"]) or hosted["commit_seconds"] < 1):
+            return None, "invalid_config", "[hosted].commit_seconds must be an integer >= 1"
+        hosted_configured = True
+
+    if "repo" in data:
+        repos = data["repo"]
+        if not isinstance(repos, list):
+            return None, "invalid_config", "[[repo]] must be an array of tables"
+        for repo in repos:
+            if not isinstance(repo, dict):
+                return None, "invalid_config", "[[repo]] entries must be tables"
+            extra = sorted(set(repo.keys()) - _REPO_KEYS)
+            if extra:
+                return None, "unknown_policy_key", f"[[repo]] contains unrecognized keys: {', '.join(extra)}"
+            if not isinstance(repo.get("url"), str) or not repo["url"].strip():
+                return None, "invalid_config", "[[repo]].url must be a non-empty string"
+            if "id" in repo and not isinstance(repo["id"], str):
+                return None, "invalid_config", "[[repo]].id must be a string"
+            if "refs" in repo:
+                refs = repo["refs"]
+                if not isinstance(refs, list) or not refs or not all(isinstance(r, str) and r.strip() for r in refs):
+                    return None, "invalid_config", "[[repo]].refs must be a non-empty list of strings"
+
+    if "legacy" in data:
+        legacy = data["legacy"]
+        if not isinstance(legacy, dict):
+            return None, "invalid_config", "[legacy] must be a table"
+        for legacy_name, legacy_kind in legacy.items():
+            if not isinstance(legacy_name, str) or legacy_kind not in _LEGACY_KINDS:
+                return None, "invalid_config", "[legacy] entries must map names to human, ai, mixed, or unknown"
+
+    people: dict[str, tuple[str, ...]] = {}
+    if "people" in data:
+        raw_people = data["people"]
+        if not isinstance(raw_people, dict):
+            return None, "invalid_config", "[people] must be a table"
+        for pname, pval in raw_people.items():
+            if not is_name(pname):
+                return None, "invalid_config", f"[people.{pname}]: invalid identity name"
+            if not isinstance(pval, dict):
+                return None, "invalid_config", f"[people.{pname}] must be a table"
+            extra = sorted(set(pval.keys()) - _PERSON_KEYS)
+            if extra:
+                return None, "unknown_policy_key", f"[people.{pname}] contains unrecognized keys: {', '.join(extra)}"
+            if "teams" in pval:
+                teams, err_code, err_detail = _check_team_list(pval["teams"], f"[people.{pname}]")
+                if err_code is not None:
+                    return None, err_code, err_detail
+                assert teams is not None
+            else:
+                teams = ()
+            people[pname] = teams
+
+    agents: dict[str, AgentEntry] = {}
+    if "agents" in data:
+        raw_agents = data["agents"]
+        if not isinstance(raw_agents, dict):
+            return None, "invalid_config", "[agents] must be a table"
+        for aname, aval in raw_agents.items():
+            table = f"[agents.{aname}]"
+            if not is_name(aname):
+                return None, "invalid_config", f"{table}: invalid identity name"
+            if not isinstance(aval, dict):
+                return None, "invalid_config", f"{table} must be a table"
+            extra = sorted(set(aval.keys()) - _AGENT_KEYS)
+            if extra:
+                return None, "unknown_policy_key", f"{table} contains unrecognized keys: {', '.join(extra)}"
+            kind = aval.get("kind", "ai")
+            if kind not in ("human", "ai"):
+                return None, "invalid_config", f"{table}: kind must be human or ai"
+            if "model" in aval and not _is_nonempty_single_line(aval["model"]):
+                return None, "invalid_config", f"{table}: model must be a non-empty single line"
+            if "harness" in aval and not _is_nonempty_single_line(aval["harness"]):
+                return None, "invalid_config", f"{table}: harness must be a non-empty single line"
+            raw_owner = aval.get("owner")
+            owner = parse_identity(raw_owner) if isinstance(raw_owner, str) else None
+            if owner is None or owner[0] == "agent":
+                return None, "invalid_config", f"{table}: owner must be person:<name> or team:<name>"
+            if "teams" in aval:
+                teams, err_code, err_detail = _check_team_list(aval["teams"], table)
+                if err_code is not None:
+                    return None, err_code, err_detail
+                assert teams is not None
+            else:
+                teams = ()
+            if "ceiling" in aval:
+                raw_ceiling = aval["ceiling"]
+                if not isinstance(raw_ceiling, list):
+                    return None, "invalid_config", f"{table}: ceiling must be a list"
+                seen_ceiling: set[str] = set()
+                for item in raw_ceiling:
+                    if not isinstance(item, str) or item not in _VAULT_KINDS:
+                        return None, "unknown_policy_key", f"{table}: ceiling contains unrecognized vault kind"
+                    if item in seen_ceiling:
+                        return None, "invalid_config", f"{table}: ceiling lists duplicate vault kind"
+                    seen_ceiling.add(item)
+                ceiling = frozenset(seen_ceiling)
+            else:
+                ceiling = frozenset(_VAULT_KINDS)
+            agents[aname] = AgentEntry(
+                name=aname,
+                kind=kind,
+                owner=owner,
+                teams=teams,
+                ceiling=ceiling,
+            )
+
+    # Cross-table identity rules (Contract 7.1 / `exo_access::Org::check`).
+    all_teams: set[str] = set()
+    for pteams in people.values():
+        all_teams.update(pteams)
+    for agent in agents.values():
+        all_teams.update(agent.teams)
+
+    folded: dict[str, str] = {}
+    for kind, names in (("person", sorted(people)), ("agent", sorted(agents)), ("team", sorted(all_teams))):
+        for name in names:
+            key = name.lower()
+            if key in folded:
+                return (
+                    None,
+                    "invalid_config",
+                    f"identity names must be unique across people, agents, and teams (case-insensitive): {folded[key]} vs {kind}:{name}",
+                )
+            folded[key] = f"{kind}:{name}"
+
+    for agent in agents.values():
+        okind, oname = agent.owner
+        if okind == "team" and oname not in all_teams:
+            return None, "invalid_config", f"[agents.{agent.name}]: owner team:{oname} is not named by any person or agent"
+        if okind == "person" and (oname in agents or oname in all_teams):
+            return None, "invalid_config", f"[agents.{agent.name}]: owner person:{oname} collides with an agent or team"
+
+    return (
+        OrgConfig(
+            organisation=org_name,
+            people=people,
+            agents=agents,
+            teams=frozenset(all_teams),
+            hosted_configured=hosted_configured,
+        ),
+        None,
+        None,
+    )
+
+
+def _has_exact_child(parent: Path, child_name: str) -> bool:
+    """True when `child_name` exists in `parent` with exact spelling (Contract 7.2)."""
+    try:
+        return child_name in os.listdir(parent)
+    except OSError:
+        return False
+
+
+def _locate_vault(
+    vault_dir: Path,
+    explicit_root: Path | None,
+) -> tuple[Path | None, str | None, str, str | None, str | None]:
+    """Return `(root_dir, vault_id, vault_kind, unresolved_code, unresolved_detail)`."""
+    if explicit_root is not None:
+        vaults_dir = explicit_root / "vaults"
+        if not _has_exact_child(explicit_root, "vaults") or not vaults_dir.is_dir():
+            return explicit_root, None, "unknown", "vault_outside_root", "destination vault is not under <root>/vaults/"
+        try:
+            rel = vault_dir.relative_to(vaults_dir)
+        except ValueError:
+            return explicit_root, None, "unknown", "vault_outside_root", "destination vault is outside <root>/vaults/"
+        parts = rel.parts
+        # Verify exact on-disk spelling at each segment under vaults/ (Contract 7.2).
+        cur = vaults_dir
+        for seg in parts:
+            if not _has_exact_child(cur, seg):
+                return (
+                    explicit_root,
+                    None,
+                    "unknown",
+                    "vault_case_mismatch",
+                    "destination vault path does not match exact on-disk spelling",
+                )
+            cur = cur / seg
+        if parts == ("org",):
+            return explicit_root, "org", "org", None, None
+        if len(parts) == 2 and parts[0] in ("team", "person", "agent") and is_name(parts[1]):
+            return explicit_root, f"{parts[0]}/{parts[1]}", parts[0], None, None
+        return (
+            explicit_root,
+            None,
+            "unknown",
+            "invalid_vault_layout",
+            "destination under <root>/vaults/ is not org, team/<name>, person/<name>, or agent/<name>",
+        )
+
+    # Without --root, inspect only standard schema-2 vault parent structure.
+    parent = vault_dir.parent
+    grandparent = parent.parent
+    if vault_dir.name == "org" and parent.name == "vaults" and _has_exact_child(grandparent, "vaults") and _has_exact_child(parent, "org"):
+        if (grandparent / "exograph.toml").exists() or (grandparent / "exograph.toml").is_symlink():
+            return grandparent, "org", "org", None, None
+        return None, "org", "org", "missing_config", "no exograph.toml found for destination vault"
+
+    if (
+        parent.name in ("team", "person", "agent")
+        and is_name(vault_dir.name)
+        and grandparent.name == "vaults"
+    ):
+        candidate_root = grandparent.parent
+        if (
+            _has_exact_child(candidate_root, "vaults")
+            and _has_exact_child(grandparent, parent.name)
+            and _has_exact_child(parent, vault_dir.name)
+        ):
+            vault_id = f"{parent.name}/{vault_dir.name}"
+            if (candidate_root / "exograph.toml").exists() or (candidate_root / "exograph.toml").is_symlink():
+                return candidate_root, vault_id, parent.name, None, None
+            return None, vault_id, parent.name, "missing_config", "no exograph.toml found for destination vault"
+
+    return None, None, "unknown", "missing_config", "destination vault is not inside an Exograph root with exograph.toml"
+
+
+@dataclass(frozen=True)
+class DelegatedReader:
+    agent: str
+    owner: str
+    acting_for: list[str]
+
+
+@dataclass(frozen=True)
+class KnownReaders:
+    people: list[str]
+    agents: list[str]
+    delegated_agents: list[DelegatedReader]
+
+
+@dataclass(frozen=True)
+class AudienceResult:
+    vault_id: str | None
+    vault_kind: str
+    audience_status: str  # "resolved" | "unresolved"
+    audience_kind: str  # "personal" | "shared" | "unresolved"
+    known_readers: KnownReaders | None
+    unresolved_reasons: list[str]
+    unresolved_details: list[str]
+    policy_source: str  # "exograph.toml" | "missing" | "invalid" | "unrecognized" | "denied"
+    vault_access_allowed: bool
+    hosted_mode_configured: bool
+    credentials_present: bool
+    caller_chain: list[str] | None
+
+
+def _compute_known_readers(org: OrgConfig, vault_id: str) -> KnownReaders:
+    """Compute direct and delegated readers for `vault_id` under Contract 7.3."""
+    vault_kind = _vault_kind_of(vault_id)
+    direct_people: list[str] = []
+    direct_agents: list[str] = []
+    direct_identities: list[tuple[str, str]] = []
+
+    for pname in sorted(org.people):
+        ident = ("person", pname)
+        reach = org.reach([ident])
+        if reach is not None and vault_id in reach[0]:
+            direct_people.append(format_identity(ident))
+            direct_identities.append(ident)
+
+    for aname in sorted(org.agents):
+        ident = ("agent", aname)
+        reach = org.reach([ident])
+        if reach is not None and vault_id in reach[0]:
+            direct_agents.append(format_identity(ident))
+            direct_identities.append(ident)
+
+    delegated: list[DelegatedReader] = []
+    for aname in sorted(org.agents):
+        entry = org.agents[aname]
+        owner = org.owner_of(aname)
+        if owner is None or vault_kind not in entry.ceiling:
+            continue
+        acting_for: list[str] = []
+        for first in direct_identities:
+            if first == ("agent", aname):
+                continue
+            if org.may_act_for(aname, first):
+                acting_for.append(format_identity(first))
+        if acting_for:
+            delegated.append(
+                DelegatedReader(
+                    agent=f"agent:{aname}",
+                    owner=format_identity(owner),
+                    acting_for=sorted(acting_for),
+                )
+            )
+
+    return KnownReaders(
+        people=direct_people,
+        agents=direct_agents,
+        delegated_agents=delegated,
+    )
+
+
+def resolve_audience(
+    vault_dir: Path,
+    explicit_root: Path | None = None,
+    caller_chain: list[tuple[str, str]] | None = None,
+) -> AudienceResult:
+    """Resolve destination vault identity, known readers, and access boundaries."""
+    caller_names = [format_identity(i) for i in caller_chain] if caller_chain else None
+    root_dir, vault_id, vault_kind, loc_code, loc_detail = _locate_vault(vault_dir, explicit_root)
+
+    credentials_present = bool(root_dir is not None and (root_dir / "credentials").exists())
+
+    def unresolved(
+        *,
+        code: str,
+        detail: str,
+        policy_source: str,
+        access_allowed: bool,
+        hosted: bool = False,
+        out_vault_id: str | None = vault_id,
+        out_vault_kind: str = vault_kind,
+    ) -> AudienceResult:
+        return AudienceResult(
+            vault_id=out_vault_id,
+            vault_kind=out_vault_kind,
+            audience_status="unresolved",
+            audience_kind="unresolved",
+            known_readers=None,
+            unresolved_reasons=[code],
+            unresolved_details=[detail],
+            policy_source=policy_source,
+            vault_access_allowed=access_allowed,
+            hosted_mode_configured=hosted,
+            credentials_present=credentials_present,
+            caller_chain=caller_names,
+        )
+
+    if loc_code is not None:
+        # When a caller identity is specified, do not scan a vault whose root/config cannot be verified.
+        return unresolved(
+            code=loc_code,
+            detail=loc_detail or "destination vault audience cannot be resolved",
+            policy_source="missing" if loc_code == "missing_config" else "invalid",
+            access_allowed=caller_chain is None,
+        )
+
+    assert root_dir is not None and vault_id is not None
+    raw_text, read_code, read_detail = _read_config_file(root_dir / "exograph.toml")
+    if read_code is not None:
+        return unresolved(
+            code=read_code,
+            detail=read_detail or "exograph.toml could not be read",
+            policy_source="missing" if read_code == "missing_config" else "invalid",
+            access_allowed=caller_chain is None,
+        )
+
+    assert raw_text is not None
+    org, cfg_code, cfg_detail = parse_org_config(raw_text)
+    if cfg_code is not None:
+        policy_src = "unrecognized" if cfg_code in ("unknown_policy_key", "unsupported_schema") else "invalid"
+        return unresolved(
+            code=cfg_code,
+            detail=cfg_detail or "exograph.toml could not be validated",
+            policy_source=policy_src,
+            access_allowed=caller_chain is None,
+        )
+
+    assert org is not None
+
+    # Enforce caller access boundary BEFORE inspecting vault existence/membership (Krimto's rule, Contract 7.3).
+    if caller_chain is not None:
+        caller_reach = org.reach(caller_chain)
+        if caller_reach is None:
+            return unresolved(
+                code="caller_refused",
+                detail="caller identity chain is not permitted by exograph.toml",
+                policy_source="denied",
+                access_allowed=False,
+                hosted=org.hosted_configured,
+                out_vault_id=None,
+                out_vault_kind="unknown",
+            )
+        if vault_id not in caller_reach[0]:
+            # Identical answer whether the vault is configured for others or unconfigured.
+            return unresolved(
+                code="vault_not_in_caller_reach",
+                detail="destination vault is outside the caller's read reach or does not exist in exograph.toml",
+                policy_source="denied",
+                access_allowed=False,
+                hosted=org.hosted_configured,
+                out_vault_id=None,
+                out_vault_kind="unknown",
+            )
+
+    # Check that the vault itself is configured in exograph.toml (never assume unconfigured == private).
+    if vault_kind == "team":
+        team_name = vault_id.split("/", 1)[1]
+        if team_name not in org.teams:
+            return unresolved(
+                code="unconfigured_team",
+                detail=f"team {team_name!r} is not configured by any person or agent in exograph.toml",
+                policy_source="exograph.toml",
+                access_allowed=True,
+                hosted=org.hosted_configured,
+            )
+    elif vault_kind == "person":
+        person_name = vault_id.split("/", 1)[1]
+        if person_name not in org.people:
+            return unresolved(
+                code="unconfigured_person",
+                detail=f"person {person_name!r} is not under [people] in exograph.toml",
+                policy_source="exograph.toml",
+                access_allowed=True,
+                hosted=org.hosted_configured,
+            )
+    elif vault_kind == "agent":
+        agent_name = vault_id.split("/", 1)[1]
+        if agent_name not in org.agents:
+            return unresolved(
+                code="unconfigured_agent",
+                detail=f"agent {agent_name!r} is not under [agents] in exograph.toml",
+                policy_source="exograph.toml",
+                access_allowed=True,
+                hosted=org.hosted_configured,
+            )
+        if org.owner_of(agent_name) is None:
+            return unresolved(
+                code="suspended_agent",
+                detail=f"agent:{agent_name} is suspended (owner departed and no team); vault is sealed until reassigned",
+                policy_source="exograph.toml",
+                access_allowed=True,
+                hosted=org.hosted_configured,
+            )
+
+    readers = _compute_known_readers(org, vault_id)
+    audience_kind = "personal" if vault_kind == "person" else "shared"
+    return AudienceResult(
+        vault_id=vault_id,
+        vault_kind=vault_kind,
+        audience_status="resolved",
+        audience_kind=audience_kind,
+        known_readers=readers,
+        unresolved_reasons=[],
+        unresolved_details=[],
+        policy_source="exograph.toml",
+        vault_access_allowed=True,
+        hosted_mode_configured=org.hosted_configured,
+        credentials_present=credentials_present,
+        caller_chain=caller_names,
+    )
