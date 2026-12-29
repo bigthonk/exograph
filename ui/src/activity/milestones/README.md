@@ -3,9 +3,8 @@
 **Evaluation question (#683).** What has this memory durably kept and settled, since when, and
 what does each topic rest on?
 
-No view answers it today. Activity lists the newest writes of agents, and the Atlas counts the
-notes of a folder. Neither says when a conflict was first settled or how far back the record
-goes, and a count of notes says nothing about what they rest on.
+Activity lists the newest writes of agents. A count of writes cannot tell whether a disagreement
+is still settled. The standalone view below uses the lines and links themselves.
 
 ```sh
 cd ui && npm ci && npx vitest run src/activity/milestones
@@ -48,6 +47,43 @@ function ProjectMilestones({ loaded, links, readAt }: Props) {
 `Example.tsx` renders the view on invented records. `milestonesOf` and `topicDepth` give the same
 facts as plain data, without React.
 
+## Check a past settlement
+
+Supply the detailed notes and relation links in the example above, including later objections,
+corrections and withdrawals. The Briefing’s private recap currently supplies notes alone.
+There, a missing conflict milestone means the links were not checked. This component does
+not fetch them or add a route to Activity.
+
+1. Open **History, depth and choices**, find the first resolved conflict and choose **Show**
+   or **Show again**. Its date and first three Inspector links describe the original settlement.
+2. Read the status underneath. **Open again** means a settlement ended, a stated line replaced
+   it, a stated `[withdrawal]` cited its source, or a fresh `[contradiction]` challenged the
+   outcome, its replacement or an original side. Follow the dated links to inspect those lines.
+3. To record agreement again, use the usual `[supersedes]` correction with stated provenance
+   and pointers to both sides. For a fresh objection include that objection and the line it
+   disputes. Replacing just the old settlement or its withdrawal cannot show renewed agreement.
+   Unanswered objections stay open. Topic depth counts each objection once, so a withdrawal
+   and a fresh objection can leave two open.
+4. Recompute with `now` on an earlier UTC day to compare. For example, in
+   [the regression](reopening.test.tsx), a January 3 settlement reopens on January 6 when a
+   backdated correction is written. Its January 4 effective date supplies the previous line’s
+   `valid.to`, so that derived end does not reopen the disagreement on January 4. An explicit
+   January 4 end in the line’s own text would. A January 7 objection is settled on January 10
+   when the new joint correction takes effect. The milestone stays on January 3 throughout.
+   `milestonesOf` returns the cutoff, state and later evidence in `current` on the conflict.
+
+**Status uncertain** means the records cannot establish the answer. Check for incomplete
+feeds, missing readable steps, cut lines, unconfirmed replacements or changes whose dates
+cannot be ordered. Supply fresh data with the viewer’s current access. An excluded vault
+contributes no evidence. The result covers only the visible record. A past cutoff cannot
+restore edited lines, deleted records or earlier permissions. Inspector opens the line with
+today’s access.
+
+A separate withdrawal follows the [result-impact example](../../../../examples/result-impact/README.md).
+Its single whole-source citation must match a direct `src` link from the settlement by vault and
+path. The view cannot follow indirect policy dependencies or infer intent from wording, names,
+endorsements or the amount of activity.
+
 ## What each milestone claims
 
 | Id           | Claim                                                                                                                                                                                          | Its day                                             |
@@ -80,8 +116,9 @@ Three measures side by side, each with its explanation and its lines, and no tot
 - **What it rests on.** Different sources and code files cited by the lines that still hold.
 - **Over how long.** Months in which the server recorded a line that is still here. Not known,
   rather than zero, when no record says.
-- **Still open.** Questions nothing has replaced, and objections not settled. An objection that was
-  replaced while the line it objects to was not read is listed as not checked.
+- **Still open.** Questions nothing has replaced and objections still open or reopened after
+  settlement. A fresh challenge can reopen the original objection in its topic and count in its
+  own topic too. An objection whose settlement cannot be checked is listed as not checked.
 
 ## Once for each viewer and scope
 
@@ -107,7 +144,10 @@ is off until the viewer asks, and is shown to that viewer alone.
 
 - A line edited or removed is gone from the record. A milestone can move or go when that happens.
 - A stamp is a day in the server's time zone, and an instant is shown as its UTC day. The two can
-  differ by one day. The viewer's own time zone changes nothing.
+  differ by one day. Other landmarks such as note counts allow a next-day stamp to account
+  for that difference. Disagreements use a strict UTC day cutoff for both the recorded write
+  and the start of validity. A correction stamped tomorrow or an objection taking effect
+  tomorrow waits until tomorrow, even if the server is ahead. The viewer’s time zone changes nothing.
 - A line under `## Relations` has no stamp, so a link from one cannot be placed in time.
 - An import that gives its lines no older observation date looks like new work.
 - Two things on one day are told apart by the hour only for handoffs. Stamps are days.

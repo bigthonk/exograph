@@ -33,7 +33,7 @@ class Credential:
 
 
 class Host:
-    def __init__(self, binary, work):
+    def __init__(self, binary, work, paged=False):
         self.binary, self.root = binary, os.path.join(work, "root")
         self.log_path = os.path.join(work, "server.log")
         self.upstream = os.path.join(work, "upstream")
@@ -42,7 +42,7 @@ class Host:
         # Nothing of the caller's environment or git configuration reaches the service.
         self.env = {"PATH": os.environ["PATH"], "HOME": home, "GIT_CONFIG_NOSYSTEM": "1"}
         self.tokens, self.process, self.address = [], None, None
-        self.make_root()
+        self.make_root(paged)
 
     # ---- the root ----
 
@@ -52,10 +52,16 @@ class Host:
                                "-C", folder, *args], check=True, capture_output=True, text=True,
                               env=env, timeout=60).stdout.strip()
 
-    def make_root(self):
+    def make_root(self, paged):
         os.makedirs(self.upstream)
         self.git(self.upstream, "init", "-q")
         self.git(self.upstream, "symbolic-ref", "HEAD", "refs/heads/main")
+        if paged:
+            # A second commit and two symbols for history and symbol to page over.
+            with open(os.path.join(self.upstream, "walk.py"), "w") as f:
+                f.write("def start():\n    return 1\n\ndef finish():\n    return 2\n")
+            self.git(self.upstream, "add", "walk.py")
+            self.git(self.upstream, "commit", "-qm", "Add the walk")
         with open(os.path.join(self.upstream, fixture.CODE), "w") as f:
             f.write(fixture.SOURCE)
         self.git(self.upstream, "add", "-A")

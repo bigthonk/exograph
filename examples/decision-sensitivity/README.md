@@ -14,6 +14,7 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 export EXOGRAPH="${CARGO_TARGET_DIR:-$PWD/rattle/rust/target}/debug/exograph"
 python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH"
 python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH" --joint
+python3 -B examples/decision-sensitivity/demo.py --binary "$EXOGRAPH" --discover
 python3 -B -m unittest discover -s examples/decision-sensitivity -v
 ```
 
@@ -69,8 +70,8 @@ lists locations sorted by note and line ID. Compare `remaining` with the
 path and origin counts in `single_omissions`. Each row omits just that
 observation from the original walk. **`joint_loss` is true when every
 single omission leaves a path and the group leaves none.** A smaller
-group might do the same. The command neither searches for such groups
-nor establishes which observations would fail together.
+group might do the same. Use `--discover` below to look for such groups.
+Neither mode establishes which observations would fail together.
 
 | Result | Meaning for the paths in this view |
 | --- | --- |
@@ -83,6 +84,48 @@ Exit 0 covers the first three answers, 1 means unknown and 2 means invalid
 arguments. When coverage is incomplete, `joint_loss` is null and counts
 cover only resolved paths. An empty list cannot rule out more paths.
 If any selection is unavailable, the whole comparison is unavailable.
+
+## Find the smallest losses
+
+Keep the same identity, vault and decision. Replace all the `--exclude`
+arguments with `--discover` to search the observations on the visible paths.
+
+```sh
+python3 -B examples/decision-sensitivity/what_if.py --binary "$EXOGRAPH" \
+  --root "$ROOT" --as person:alex --vault org \
+  --decision "$CHOICE_NOTE" "$CHOICE_ID" --discover
+```
+
+The demo finds **dispatch and visit** without naming either one. Losing both
+breaks all five paths to the two origins. The objection stays visible.
+This hypothetical loss of support does not reverse the adopted choice.
+
+1. Check `walk.complete` and `unknowns`. Discovery walks once. `paths` lists
+   exact routes, including separate routes to a shared origin. Only intermediate
+   observations can be excluded. The choice and the terminal source documents
+   or code pins stay fixed. A direct citation survives every such exclusion.
+2. Read `search.minimal_sets` in increasing size order. Each set breaks every
+   path and every proper subset leaves a path. Sets can differ in size. For a
+   choice citing just Digest and Paper, both copied from Dispatch, losing
+   Dispatch alone or losing Digest and Paper together would suffice.
+3. Each `excluded` list gives zero-based indexes into `search.candidates`,
+   sorted by note and line ID. Each entry in `witnesses` gives a smaller
+   exclusion (including the empty set) and the zero-based index of a surviving
+   `path` in `paths`. To inspect a set in detail, pass its candidate locations
+   back to `--exclude` on the same stable root.
+
+Exit 0 means `minimal sets found` or `no observation cut`. The latter means
+a direct citation cannot be removed this way. Exit 1 means `unknown`.
+If the walk has a gap or no resolved support, `search` is null. Paths can
+be partial, or null if the decision was unavailable.
+
+The search tries at most eight exclusions per set and 4,096 combinations
+in total, counting even supersets of known answers. `search.visited` counts
+combinations against `max_combinations`. If either that limit or `max_size`
+leaves combinations untried, `search.complete` is false and the result is
+`unknown`. Listed sets still have witnesses. An empty partial list says
+nothing about resilience. A direct citation settles the question with zero
+combinations.
 
 ## What the graph says
 
@@ -118,6 +161,8 @@ If any selection is unavailable, the whole comparison is unavailable.
   A derived note cited as a whole must have just one observation. As in
   source lineage, hand-authored notes can cite derived reports, while
   `note_append` accepts source documents as `src` targets. The walk allows
-  eight hops and 128 edge visits. Observation reads allow 2,000 lines.
+  eight hops and 128 edge visits, including incoming mentions checked for
+  stated reasons. Discovery reports both caps and the visits used in `walk`.
+  Observation reads allow 2,000 lines.
   Links allow four outgoing and twenty incoming pages of 50 per observation.
   A source needs only its location and checksum, so its text can be truncated.
