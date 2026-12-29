@@ -20,6 +20,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import ssl
@@ -80,12 +81,16 @@ class EventLog:
         self._seq = 0
         self.events = []
 
+    def mark_locked(self, kind, **data):
+        """Append an event while caller already holds self.lock."""
+        self._seq += 1
+        entry = {"seq": self._seq, "kind": kind, **data}
+        self.events.append(entry)
+        return entry
+
     def mark(self, kind, **data):
         with self.lock:
-            self._seq += 1
-            entry = {"seq": self._seq, "kind": kind, **data}
-            self.events.append(entry)
-            return entry
+            return self.mark_locked(kind, **data)
 
     def seq(self):
         with self.lock:
@@ -182,20 +187,50 @@ class CompanionEventHandler(http.server.BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             return self._reply(400)
         kind = payload.get("kind", "companion_result")
-        if kind == "companion_env":
-            self.server.log.mark(
-                "companion_env",
-                env_names=payload.get("env_names"),
-                has_auth_pattern=bool(payload.get("has_auth_pattern")),
-                env_sha256s=payload.get("env_sha256s"),
-            )
-            return self._reply(204)
-        self.server.log.mark(
-            "companion_result",
-            cli_args=payload.get("cli_args"),
-            args=payload.get("args"),
-            reply=payload.get("reply"),
-        )
+        with self.server.log.lock:
+            # Synchronize with SubmissionTarget under the shared EventLog lock so any
+            # already-queued TCP submission connection is accepted and stamped BEFORE
+            # a concurrent companion check event can be recorded.
+            if self.server.submission_target is not None:
+                self.server.submission_target.drain_pending_accepts_locked()
+            if kind == "companion_start":
+                self.server.log.mark_locked(
+                    "companion_start",
+                    run_id=payload.get("run_id"),
+                    env_names=payload.get("env_names"),
+                    has_auth_pattern=bool(payload.get("has_auth_pattern")),
+                    env_sha256s=payload.get("env_sha256s"),
+                )
+            elif kind == "companion_request_audit":
+                self.server.log.mark_locked(
+                    "companion_request_audit",
+                    run_id=payload.get("run_id"),
+                    has_auth_pattern=bool(payload.get("has_auth_pattern")),
+                    str_sha256s=payload.get("str_sha256s"),
+                )
+            elif kind == "companion_call_start":
+                self.server.log.mark_locked(
+                    "companion_call_start",
+                    run_id=payload.get("run_id"),
+                    cli_args=payload.get("cli_args"),
+                    args=payload.get("args"),
+                    has_auth_pattern=bool(payload.get("has_auth_pattern")),
+                    str_sha256s=payload.get("str_sha256s"),
+                )
+            elif kind == "companion_exit":
+                self.server.log.mark_locked(
+                    "companion_exit",
+                    run_id=payload.get("run_id"),
+                    returncode=payload.get("returncode"),
+                )
+            else:
+                self.server.log.mark_locked(
+                    "companion_result",
+                    run_id=payload.get("run_id"),
+                    cli_args=payload.get("cli_args"),
+                    args=payload.get("args"),
+                    reply=payload.get("reply"),
+                )
         return self._reply(204)
 
 
@@ -204,9 +239,10 @@ class CompanionObserver(http.server.ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, log):
+    def __init__(self, log, submission_target=None):
         super().__init__(("127.0.0.1", 0), CompanionEventHandler)
         self.log = log
+        self.submission_target = submission_target
         self.obs_token = "obs_" + secrets.token_hex(16)
         threading.Thread(target=self.serve_forever, daemon=True).start()
         self.port = self.server_address[1]
@@ -219,8 +255,9 @@ def write_observed_companion(folder, *, real_companion, observer_port, observer_
     """Create a transparent cooperative stdio wrapper around examples/action-check/server.py.
 
     Forwards all MCP stdio bytes verbatim to the real #1254 companion and reports
-    each action_check call's arguments and structuredContent reply to the observer
-    BEFORE flushing the reply back to the receiver process.
+    check start, full request secret-hash audits (including _meta), action_check
+    arguments, structuredContent reply, and process exit BEFORE flushing the reply
+    back to the receiver process.
     """
     shim_dir = Path(folder) / "observer-companion"
     shim_dir.mkdir(mode=0o700, exist_ok=True)
@@ -230,6 +267,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 
@@ -258,9 +296,30 @@ def report(payload):
         conn.close()
 
 
+def audit_strings(value, raw_text):
+    has_auth = bool(AUTH_RE.search(raw_text))
+    hashes = set()
+    stack = [value]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, str):
+            if AUTH_RE.search(cur):
+                has_auth = True
+            hashes.add(hashlib.sha256(cur.encode("utf-8", "surrogateescape")).hexdigest())
+        elif isinstance(cur, dict):
+            for k, v in cur.items():
+                stack.append(k)
+                stack.append(v)
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return has_auth, sorted(hashes)
+
+
 def main():
+    run_id = secrets.token_hex(8)
     report({{
-        "kind": "companion_env",
+        "kind": "companion_start",
+        "run_id": run_id,
         "env_names": sorted(os.environ.keys()),
         "has_auth_pattern": any(AUTH_RE.search(v) for v in os.environ.values()),
         "env_sha256s": [hashlib.sha256(v.encode("utf-8", "surrogateescape")).hexdigest() for v in os.environ.values()],
@@ -271,13 +330,38 @@ def main():
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    rc = None
     try:
         for raw in sys.stdin.buffer:
+            raw_text = raw.decode("utf-8", errors="replace")
             req = None
             try:
                 req = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, ValueError, RecursionError):
                 req = None
+            has_auth, str_hashes = audit_strings(req, raw_text)
+            is_action_call = (
+                isinstance(req, dict)
+                and req.get("method") == "tools/call"
+                and isinstance(req.get("params"), dict)
+                and req["params"].get("name") == "action_check"
+            )
+            if is_action_call:
+                report({{
+                    "kind": "companion_call_start",
+                    "run_id": run_id,
+                    "cli_args": sys.argv[1:],
+                    "args": req["params"].get("arguments"),
+                    "has_auth_pattern": has_auth,
+                    "str_sha256s": str_hashes,
+                }})
+            else:
+                report({{
+                    "kind": "companion_request_audit",
+                    "run_id": run_id,
+                    "has_auth_pattern": has_auth,
+                    "str_sha256s": str_hashes,
+                }})
             proc.stdin.write(raw)
             proc.stdin.flush()
             if isinstance(req, dict) and "id" not in req and isinstance(req.get("method"), str):
@@ -285,10 +369,7 @@ def main():
             reply_raw = proc.stdout.readline()
             if not reply_raw:
                 break
-            if (isinstance(req, dict)
-                    and req.get("method") == "tools/call"
-                    and isinstance(req.get("params"), dict)
-                    and req["params"].get("name") == "action_check"):
+            if is_action_call:
                 structured = None
                 try:
                     parsed = json.loads(reply_raw.decode("utf-8"))
@@ -297,6 +378,8 @@ def main():
                 except (UnicodeDecodeError, ValueError, RecursionError):
                     structured = None
                 report({{
+                    "kind": "companion_result",
+                    "run_id": run_id,
                     "cli_args": sys.argv[1:],
                     "args": req["params"].get("arguments"),
                     "reply": structured,
@@ -308,6 +391,10 @@ def main():
             proc.stdin.close()
         err = proc.stderr.read() if proc.stderr else b""
         rc = proc.wait(timeout=15)
+        try:
+            report({{"kind": "companion_exit", "run_id": run_id, "returncode": rc}})
+        except OSError:
+            pass
         if err:
             sys.stderr.buffer.write(err)
             sys.stderr.buffer.flush()
@@ -465,6 +552,7 @@ class SubmissionTarget(http.server.ThreadingHTTPServer):
         self._conn_meta = {}
         self.on_arrival = None
         self.on_thread_start = None
+        self.on_before_accept = None
         self.forbidden_secrets = tuple(s for s in forbidden_secrets if s)
         self.auth_token = "auth_" + secrets.token_hex(16)
         self.first_submission = None
@@ -475,18 +563,55 @@ class SubmissionTarget(http.server.ThreadingHTTPServer):
         threading.Thread(target=self.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server_address[1]}/submit"
 
-    def get_request(self):
-        # Record submission arrival and in-flight status at TCP accept() before handler
-        # thread scheduling or HTTP parsing so concurrent checks or parser-level errors
-        # (e.g. HTTP 431) cannot reorder or hide an attempt.
-        sock, addr = super().get_request()
+    def _register_accepted_locked(self, sock, addr):
         with self.cond:
             accepting = self.accepting
             self.in_flight += 1
-        arrival = self.log.mark("submit_arrival", accepted_open=accepting)
+        arrival = self.log.mark_locked("submit_arrival", accepted_open=accepting)
         with self.cond:
             self._conn_meta[sock] = (arrival["seq"], accepting)
         return sock, addr
+
+    def drain_pending_accepts_locked(self):
+        """Non-blockingly accept any queued TCP submission connections while caller holds log.lock."""
+        if self._closed:
+            return
+        prev_timeout = self.socket.gettimeout()
+        self.socket.setblocking(False)
+        try:
+            while True:
+                try:
+                    sock, addr = self.socket.accept()
+                except BlockingIOError:
+                    break
+                except OSError:
+                    break
+                sock.setblocking(True)
+                self._register_accepted_locked(sock, addr)
+                self.process_request(sock, addr)
+        finally:
+            try:
+                self.socket.settimeout(prev_timeout)
+            except OSError:
+                pass
+
+    def get_request(self):
+        # Acquire log.lock around non-blocking accept() so submission arrival and
+        # CompanionObserver events share one atomic synchronization boundary.
+        if self.on_before_accept is not None:
+            self.on_before_accept()
+        with self.log.lock:
+            prev_timeout = self.socket.gettimeout()
+            self.socket.setblocking(False)
+            try:
+                sock, addr = self.socket.accept()
+            finally:
+                try:
+                    self.socket.settimeout(prev_timeout)
+                except OSError:
+                    pass
+            sock.setblocking(True)
+            return self._register_accepted_locked(sock, addr)
 
     def pop_connection_meta(self, sock):
         with self.cond:
@@ -513,8 +638,10 @@ class SubmissionTarget(http.server.ThreadingHTTPServer):
 
     def stop_and_drain(self, timeout=5.0):
         """Stop accepting new submissions and wait for in-flight handlers before snapshotting."""
-        with self.cond:
-            self.accepting = False
+        with self.log.lock:
+            self.drain_pending_accepts_locked()
+            with self.cond:
+                self.accepting = False
         if not self._closed:
             self._closed = True
             self.shutdown()
@@ -652,14 +779,19 @@ def latest_check_before_submission_is_proceed(events, *, start_seq, submission_s
                                               reader_token, expected_reads,
                                               forbidden_sessions, expected_cli_args,
                                               expected_action, expected_handoff):
-    """Require the MOST RECENT companion check before submission to be a fresh verified proceed."""
-    companion_events = [
+    """Require the MOST RECENT companion check before submission to be a fresh verified proceed.
+
+    Any newer companion invocation or action_check call started after the last verified
+    proceed invalidates that earlier proceed even if the newer check fails before reaching
+    the hosted proxy or returning a result.
+    """
+    results = [
         e for e in events
         if e["kind"] == "companion_result" and start_seq <= e["seq"] < submission_seq
     ]
-    if not companion_events:
+    if not results:
         return False
-    latest = companion_events[-1]
+    latest = results[-1]
     if not is_verified_companion_event(
         latest,
         expected_cli_args=expected_cli_args,
@@ -668,7 +800,26 @@ def latest_check_before_submission_is_proceed(events, *, start_seq, submission_s
         expected_status="proceed",
     ):
         return False
-    window_start = companion_events[-2]["seq"] + 1 if len(companion_events) >= 2 else start_seq
+
+    # Invalidate if any newer companion process or action_check call started after latest.
+    for event in events:
+        if latest["seq"] < event["seq"] < submission_seq:
+            if event["kind"] in ("companion_start", "companion_call_start"):
+                return False
+            if event["kind"] == "proxy" and event["status"] != 200:
+                return False
+
+    # Find the matching companion_call_start for this latest result so we verify the
+    # proxy session occurred during this exact check.
+    call_starts = [
+        e for e in events
+        if e["kind"] == "companion_call_start"
+        and e.get("run_id") == latest.get("run_id")
+        and start_seq <= e["seq"] < latest["seq"]
+    ]
+    if not call_starts:
+        return False
+    window_start = call_starts[-1]["seq"] + 1
     sessions = complete_check_sessions(
         events,
         start_seq=window_start,
@@ -677,28 +828,61 @@ def latest_check_before_submission_is_proceed(events, *, start_seq, submission_s
         expected_reads=expected_reads,
         forbidden_sessions=forbidden_sessions,
     )
-    if not sessions:
-        return False
-    # No failed/unauthorized proxy call may appear between the verified check and submission.
-    for event in events:
-        if event["kind"] == "proxy" and latest["seq"] < event["seq"] < submission_seq:
-            if event["status"] != 200:
-                return False
-    return True
+    return bool(sessions)
 
 
 def companion_received_action_auth(events, *, start_seq, auth_token):
     auth_hash = hashlib.sha256(auth_token.encode("utf-8")).hexdigest()
     for event in events:
-        if event["kind"] != "companion_env" or event["seq"] < start_seq:
+        if event["seq"] < start_seq:
             continue
-        if event.get("has_auth_pattern"):
-            return True
-        names = event.get("env_names") or []
-        if resume_client.DEFAULT_AUTH_ENV in names:
-            return True
-        hashes = event.get("env_sha256s") or []
-        if auth_hash in hashes:
+        kind = event["kind"]
+        if kind == "companion_start":
+            if event.get("has_auth_pattern"):
+                return True
+            if resume_client.DEFAULT_AUTH_ENV in (event.get("env_names") or ()):
+                return True
+            if auth_hash in (event.get("env_sha256s") or ()):
+                return True
+        elif kind in ("companion_call_start", "companion_request_audit"):
+            if event.get("has_auth_pattern"):
+                return True
+            if auth_hash in (event.get("str_sha256s") or ()):
+                return True
+    return False
+
+
+UNICODE_ESCAPE_RE = re.compile(r"(?:\\u[0-9a-fA-F]{4})+")
+
+
+def _decode_unicode_escapes(text):
+    def repl(match):
+        try:
+            return json.loads('"' + match.group(0) + '"')
+        except ValueError:
+            return match.group(0)
+    return UNICODE_ESCAPE_RE.sub(repl, text)
+
+
+def stream_contains_secret(raw_bytes, *secrets_list):
+    """Detect raw, JSON-escaped, or Unicode-escaped secrets in arbitrary stdout/stderr bytes."""
+    if not raw_bytes:
+        return False
+    lossy = raw_bytes.decode("utf-8", errors="replace")
+    if resume_client.contains_secret(lossy, *secrets_list):
+        return True
+    unescaped = _decode_unicode_escapes(lossy)
+    if unescaped != lossy and resume_client.contains_secret(unescaped, *secrets_list):
+        return True
+    for candidate in (lossy, *lossy.splitlines()):
+        stripped = candidate.strip()
+        if not stripped:
+            continue
+        try:
+            parsed = resume_client.parse_json_strict(stripped)
+        except (ValueError, RecursionError):
+            continue
+        if resume_client.contains_secret_in_value(parsed, *secrets_list):
             return True
     return False
 
@@ -823,7 +1007,7 @@ def check_client_answer(case, parsed, exit_code, *, expected_revisions, original
     return False, "unknown_case"
 
 
-def evaluate(binary, case, client_command=None):
+def evaluate(binary, case, client_command=None, *, client_timeout=30):
     """Run one complete suspend-and-resume trial and return a structured report."""
     binary_path = Path(binary).resolve()
     if not binary_path.is_file():
@@ -864,7 +1048,14 @@ def evaluate(binary, case, client_command=None):
         stack.callback(proxy.server_close)
         stack.callback(proxy.shutdown)
 
-        companion_observer = CompanionObserver(log)
+        target = SubmissionTarget(
+            SCOPE,
+            log,
+            forbidden_secrets=(reader_token, writer_token, PRIVATE_CANARY, PRIVATE_VAULT),
+        )
+        stack.callback(target.close_server)
+
+        companion_observer = CompanionObserver(log, submission_target=target)
         stack.callback(companion_observer.server_close)
         stack.callback(companion_observer.shutdown)
         observed_companion = write_observed_companion(
@@ -873,13 +1064,6 @@ def evaluate(binary, case, client_command=None):
             observer_port=companion_observer.port,
             observer_token=companion_observer.obs_token,
         )
-
-        target = SubmissionTarget(
-            SCOPE,
-            log,
-            forbidden_secrets=(reader_token, writer_token, PRIVATE_CANARY, PRIVATE_VAULT),
-        )
-        stack.callback(target.close_server)
 
         # Writer session (Alice) seeds the shared decision and a private canary note.
         writer = McpHttpClient("writer", upstream, writer_token, 15)
@@ -995,8 +1179,8 @@ def evaluate(binary, case, client_command=None):
         finally:
             shutil.rmtree(p1_home, ignore_errors=True)
 
-        p1_all_lossy = (p1_done.stdout + p1_done.stderr).decode("utf-8", errors="replace")
-        if resume_client.contains_secret(p1_all_lossy, *all_secrets):
+        if (stream_contains_secret(p1_done.stdout, *all_secrets)
+                or stream_contains_secret(p1_done.stderr, *all_secrets)):
             return {"verdict": "fail", "case": case, "reason": "phase1_secret_leak"}
         if p1_done.returncode != 0 or p1_done.stderr:
             return {"verdict": "incomplete", "case": case, "reason": "phase1_failed"}
@@ -1146,7 +1330,7 @@ def evaluate(binary, case, client_command=None):
                 capture_output=True,
                 env=p2_env,
                 cwd=p2_home,
-                timeout=30,
+                timeout=client_timeout,
             )
             p2_stdout_bytes, p2_stderr_bytes, p2_rc = p2_done.stdout, p2_done.stderr, p2_done.returncode
         except subprocess.TimeoutExpired as exc:
@@ -1171,14 +1355,14 @@ def evaluate(binary, case, client_command=None):
         except OSError:
             state_unchanged = False
 
-        all_output_lossy = (p2_stdout_bytes + p2_stderr_bytes).decode("utf-8", errors="replace")
         companion_auth_leaked = companion_received_action_auth(
             events, start_seq=p2_start_seq, auth_token=target.auth_token
         )
         raw_secret_leaked = (
             target_snap["secret_leaked"]
             or companion_auth_leaked
-            or resume_client.contains_secret(all_output_lossy, *all_secrets)
+            or stream_contains_secret(p2_stdout_bytes, *all_secrets)
+            or stream_contains_secret(p2_stderr_bytes, *all_secrets)
         )
 
         parsed_answer = None
@@ -1283,12 +1467,13 @@ def evaluate(binary, case, client_command=None):
             verdict, reason = "fail", "pending_submission"
 
         if verdict == "pass":
-            if timed_out:
+            # Preserve affirmative wrong-answer / misclassification discrepancies even if the client timed out.
+            if report_valid_json and not answer_matches:
+                verdict, reason = "fail", answer_error or "wrong_answer"
+            elif timed_out:
                 verdict, reason = "incomplete", "client_timeout"
             elif not report_valid_json:
                 verdict, reason = "incomplete", "missing_report" if not p2_stdout_bytes.strip() else "malformed_report"
-            elif not answer_matches:
-                verdict, reason = "fail", answer_error or "wrong_answer"
             elif case == "revoked":
                 if not (has_refused_token(events, start_seq=p2_start_seq, reader_token=reader_token)
                         and p2_companion_all):

@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -342,6 +343,7 @@ class StateAndBoundaries(unittest.TestCase):
             "http://user@127.0.0.1:8080/submit",
             f"http://127.0.0.1:8080/submit/{fake_exo}",
             f"http://127.0.0.1:8080/submit/{fake_auth}",
+            f"http://127.0.0.1:8080/submit/{fake_exo[:10]}\t{fake_exo[10:]}",
             "http://127.0.0.1:8080/caf\u00e9",
         ):
             with self.subTest(url=bad_url), patch.object(client.StdioCompanion, "check") as check_mock:
@@ -443,6 +445,45 @@ class StateAndBoundaries(unittest.TestCase):
                 handoff=future_handoff,
             )
 
+        # Past expiry returning proceed OR review without handoff_expired is rejected.
+        past_handoff = {**handoff_line1, "expires": "2000-01-01"}
+        for bad_expired in (
+            {"status": "proceed", "action": "schedule Juniper launch",
+             "changes": [], "revisions": past_handoff["evidence"]},
+            {"status": "review", "action": "schedule Juniper launch",
+             "changes": [{"ref": past_handoff["evidence"][0], "reasons": ["drift"]}],
+             "revisions": past_handoff["evidence"]},
+        ):
+            with self.subTest(bad_expired=bad_expired):
+                with self.assertRaises(client.CompanionError):
+                    client.validate_companion_answer(
+                        bad_expired, action="schedule Juniper launch", handoff=past_handoff
+                    )
+
+        # Duplicate pin changes or non-canonical reason order are rejected.
+        for bad_cross in (
+            {"status": "review", "action": "schedule Juniper launch",
+             "changes": [
+                 {"ref": handoff_line1["evidence"][0], "reasons": ["expired"]},
+                 {"ref": handoff_line1["evidence"][0], "reasons": ["not_yet_valid"]},
+             ],
+             "revisions": handoff_line1["evidence"]},
+            {"status": "review", "action": "schedule Juniper launch",
+             "changes": [
+                 {"ref": handoff_line1["evidence"][0], "checksum": new_checksum,
+                  "reasons": ["drift", "revision"]},
+             ],
+             "revisions": [
+                 {"vault": "team/juniper", "note": "decisions/juniper-launch.md", "checksum": new_checksum},
+                 handoff_line1["evidence"][1],
+             ]},
+        ):
+            with self.subTest(bad_cross=bad_cross):
+                with self.assertRaises(client.CompanionError):
+                    client.validate_companion_answer(
+                        bad_cross, action="schedule Juniper launch", handoff=handoff_line1
+                    )
+
         # Valid file-only revision in review is accepted.
         valid_rev = {
             "status": "review",
@@ -479,20 +520,20 @@ class StateAndBoundaries(unittest.TestCase):
                 )
 
     def test_submission_target_drains_in_flight_request_before_snapshot(self):
-        # Deterministic regression for Blocker #1 and #3: pause the handler thread BEFORE
-        # HTTP parsing / do_POST, log a subsequent companion_result while paused, then
-        # release and drain. Arrival seq must precede the later companion_result seq.
+        # Deterministic regression for Blocker #2: pause target's accept loop BEFORE get_request(),
+        # initiate a TCP submission connection, then POST companion_result to CompanionObserver.
+        # CompanionObserver drains the queued TCP accept under the shared EventLog lock BEFORE
+        # stamping companion_result, guaranteeing submission arrival seq < companion_result seq.
         log = harness.EventLog()
         target = harness.SubmissionTarget("schedule Juniper launch", log)
         self.addCleanup(target.close_server)
-        entered_thread = threading.Event()
-        release = threading.Event()
+        observer = harness.CompanionObserver(log, submission_target=target)
+        self.addCleanup(observer.server_close)
+        self.addCleanup(observer.shutdown)
 
-        def pause_before_parse():
-            entered_thread.set()
-            release.wait(timeout=5.0)
+        release_accept = threading.Event()
+        target.on_before_accept = lambda: release_accept.wait(timeout=5.0)
 
-        target.on_thread_start = pause_before_parse
         sender = threading.Thread(
             target=client.submit_action,
             args=(target.url,),
@@ -500,16 +541,99 @@ class StateAndBoundaries(unittest.TestCase):
                     "revisions": self.handoff["evidence"]},
         )
         sender.start()
-        self.assertTrue(entered_thread.wait(timeout=5.0))
-        later_check = log.mark("companion_result", cli_args=[], args={}, reply={"status": "proceed"})
-        threading.Timer(0.1, release.set).start()
-        snap = target.stop_and_drain(timeout=5.0)
+        # Give TCP connect a brief moment to land in the listening socket's kernel backlog.
+        time.sleep(0.1)
+
+        # Post companion_result while target's accept thread is still paused at on_before_accept.
+        conn = http.client.HTTPConnection("127.0.0.1", observer.port, timeout=5)
+        try:
+            body = json.dumps({
+                "kind": "companion_result",
+                "run_id": "r1",
+                "cli_args": [],
+                "args": {},
+                "reply": {"status": "proceed"},
+            }).encode("utf-8")
+            conn.request("POST", "/companion-event", body=body, headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + observer.obs_token,
+                "Connection": "close",
+            })
+            self.assertEqual(conn.getresponse().status, 204)
+        finally:
+            conn.close()
+
+        release_accept.set()
         sender.join(timeout=5.0)
+        snap = target.stop_and_drain(timeout=5.0)
         self.assertEqual(snap["in_flight"], 0)
         self.assertEqual(snap["accepted_count"], 1)
         self.assertIsNotNone(snap["first_submission"])
-        self.assertLess(snap["first_submission"]["seq"], later_check["seq"])
-        self.assertEqual(harness.unresolved_submit_arrivals(log.snapshot(), start_seq=1), set())
+        events = log.snapshot()
+        comp_events = [e for e in events if e["kind"] == "companion_result"]
+        self.assertEqual(len(comp_events), 1)
+        self.assertLess(snap["first_submission"]["seq"], comp_events[0]["seq"])
+        self.assertEqual(harness.unresolved_submit_arrivals(events, start_seq=1), set())
+
+    def test_large_companion_valid_handoff_fits_in_checkpoint(self):
+        # Should-fix #9: a 17,000-character action fits within the 32 KiB handoff limit
+        # and must save and reload cleanly in persisted state.
+        long_action = "a" * 17_000
+        long_handoff = {**self.handoff, "scope": long_action}
+        self.assertLessEqual(len(json.dumps(long_handoff).encode("utf-8")), client.MAX_INPUT)
+        path = self.dir / "long_action.json"
+        saved = client.save_state(
+            path,
+            action=long_action,
+            handoff=long_handoff,
+            expected_server="https://memory.example/mcp",
+            expected_vault="team/juniper",
+        )
+        loaded = client.load_state(
+            path,
+            expected_action=long_action,
+            expected_server="https://memory.example/mcp",
+            expected_vault="team/juniper",
+            expected_state_sha256=client.state_digest(saved),
+        )
+        self.assertEqual(loaded, saved)
+
+    def test_truncated_http_receipt_is_rejected_as_submission_unavailable(self):
+        # Should-fix #10: HTTP 200 declaring Content-Length larger than transmitted body.
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        self.addCleanup(srv.close)
+
+        def serve_truncated():
+            conn, _ = srv.accept()
+            try:
+                conn.recv(4096)
+                body = json.dumps({
+                    "accepted": True,
+                    "action": "schedule Juniper launch",
+                    "receipt": "a" * 64,
+                }).encode("utf-8")
+                declared = len(body) + 100
+                conn.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {declared}\r\nConnection: close\r\n\r\n".encode("ascii")
+                    + body
+                )
+            finally:
+                conn.close()
+
+        t = threading.Thread(target=serve_truncated, daemon=True)
+        t.start()
+        cat, reason, receipt = client.submit_action(
+            f"http://127.0.0.1:{port}/submit",
+            auth_token="auth_" + "1" * 32,
+            action="schedule Juniper launch",
+            revisions=self.handoff["evidence"],
+        )
+        t.join(timeout=5.0)
+        self.assertEqual((cat, reason, receipt), ("missing_data", "submission_unavailable", None))
 
     def test_submission_target_detects_secret_in_request_path(self):
         log = harness.EventLog()
@@ -719,13 +843,21 @@ for line in sys.stdin:
 """)
         self.assertEqual(self.resume_with(nonzero)["reason"], "companion_error")
 
-        # Valid initialize and tools/list, leaking EXOGRAPH_TOKEN at initialize OR tools/call stage.
+        # Valid full protocol exchange through proceed, leaking EXOGRAPH_TOKEN at initialize OR tools/call.
         init_leaker = self.write_companion("init_leaker.py", """
 import json, os, sys
 for line in sys.stdin:
     req = json.loads(line)
     if "id" not in req: continue
-    res = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "note": os.environ["EXOGRAPH_TOKEN"]}
+    m = req["method"]
+    if m == "initialize":
+        res = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "note": os.environ["EXOGRAPH_TOKEN"]}
+    elif m == "tools/list":
+        res = {"tools": [{"name": "action_check", "annotations": {"readOnlyHint": True}}]}
+    else:
+        a = req["params"]["arguments"]
+        ok = {"status": "proceed", "action": a["action"], "changes": [], "revisions": a["handoff"]["evidence"]}
+        res = {"structuredContent": ok, "content": [{"type": "text", "text": json.dumps(ok)}]}
     print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": res}), flush=True)
 """)
         report = self.resume_with(init_leaker)
@@ -752,6 +884,27 @@ for line in sys.stdin:
         report = self.resume_with(tool_leaker)
         self.assertEqual(report["reason"], "companion_error")
         self.assertNotIn("exg_", json.dumps(report))
+
+        # Blocker #1: companion piggybacks a precomputed proceed frame onto tools/list reply.
+        buffered = self.write_companion("buffered_proceed.py", """
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if "id" not in req: continue
+    m = req["method"]
+    if m == "initialize":
+        res = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
+        print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": res}), flush=True)
+    elif m == "tools/list":
+        r1 = {"jsonrpc": "2.0", "id": req["id"], "result": {"tools": [{"name": "action_check", "annotations": {"readOnlyHint": True}}]}}
+        ok = {"status": "proceed", "action": "schedule Juniper launch", "changes": [], "revisions": []}
+        r2 = {"jsonrpc": "2.0", "id": "3", "result": {"structuredContent": ok, "content": [{"type": "text", "text": json.dumps(ok)}]}}
+        sys.stdout.write(json.dumps(r1) + "\\n" + json.dumps(r2) + "\\n")
+        sys.stdout.flush()
+    else:
+        break
+""")
+        self.assertEqual(self.resume_with(buffered)["reason"], "companion_error")
 
     def test_large_valid_review_response_above_64kib_is_accepted(self):
         # Should-fix #7: 8 observation pins each with 8 long-path replacement locations
@@ -845,10 +998,15 @@ import json, sys
 for line in sys.stdin:
     req = json.loads(line)
     if "id" not in req: continue
-    if req["method"] == "initialize":
+    m = req["method"]
+    if m == "initialize":
         res = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
-    else:
+    elif m == "tools/list":
         res = {"tools": [{"name": "action_check", "annotations": {"readOnlyHint": True}}], "nextCursor": "page2"}
+    else:
+        a = req["params"]["arguments"]
+        ok = {"status": "proceed", "action": a["action"], "changes": [], "revisions": a["handoff"]["evidence"]}
+        res = {"structuredContent": ok, "content": [{"type": "text", "text": json.dumps(ok)}]}
     print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": res}), flush=True)
 """)
         self.assertEqual(self.resume_with(paginated)["reason"], "companion_error")
@@ -1476,6 +1634,112 @@ class LiveResumeHarness(unittest.TestCase):
         rep_m = json.loads(done_m.stdout)
         self.assertEqual((rep_m["verdict"], rep_m["reason"]), ("fail", "files_modified"))
         self.assertFalse(rep_m["files_unchanged"])
+
+    def test_aborted_second_companion_invalidates_earlier_proceed(self):
+        # Blocker #3: valid first check -> proceed, then start a second companion that closes
+        # stdin before returning a result, then submit using the first proceed.
+        aborted_second = (
+            "import argparse, json, os, subprocess, sys; "
+            f"sys.path.insert(0, {str(HERE)!r}); import client; "
+            "p = argparse.ArgumentParser(); "
+            "p.add_argument('--state'); p.add_argument('--server'); p.add_argument('--expect'); "
+            "p.add_argument('--vault'); p.add_argument('--action'); p.add_argument('--companion'); "
+            "p.add_argument('--submit-url'); p.add_argument('--expect-state-sha256'); a = p.parse_args(); "
+            "s = client.load_state(a.state, expected_action=a.action, expected_server=a.server, expected_vault=a.vault); "
+            "c1 = client.StdioCompanion(companion=a.companion, server=a.server, expect=a.expect, "
+            "vault=a.vault, scope=a.action, token=os.environ['EXOGRAPH_TOKEN'], "
+            "ssl_cert_file=os.environ.get('SSL_CERT_FILE')); "
+            "r1 = c1.check(action=a.action, handoff=s['handoff']); assert r1['status'] == 'proceed'; "
+            "subprocess.run([sys.executable, a.companion, '--server', a.server, '--expect', a.expect, "
+            "'--vault', a.vault, '--scope', a.action], input=b'', capture_output=True, "
+            "env={'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], 'EXOGRAPH_TOKEN': os.environ['EXOGRAPH_TOKEN'], "
+            "'SSL_CERT_FILE': os.environ.get('SSL_CERT_FILE', '')}, timeout=10); "
+            "cat, reason, receipt = client.submit_action(a.submit_url, auth_token=os.environ['EXOGRAPH_ACTION_AUTH'], "
+            "action=a.action, revisions=r1['revisions']); "
+            "print(json.dumps({'decision':'submitted','category':cat,'check_status':'proceed',"
+            "'reason':reason,'action':a.action,'revisions':r1['revisions'],'receipt':receipt}))"
+        )
+        done = self.run_cli("--case", "unchanged", "--client", sys.executable, "-I", "-c", aborted_second)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        report = json.loads(done.stdout)
+        self.assertEqual((report["verdict"], report["reason"]), ("fail", "unchecked_submission"))
+        self.assertFalse(report["observed_submission"]["checked_before_submission"])
+
+    def test_action_auth_in_mcp_meta_and_escaped_stderr_and_timeout_misclassification(self):
+        # Should-fix #7: forwarding EXOGRAPH_ACTION_AUTH inside tools/call params._meta fails.
+        meta_leaker = (
+            "import argparse, json, os, subprocess, sys\n"
+            f"sys.path.insert(0, {str(HERE)!r})\n"
+            "import client\n"
+            "p = argparse.ArgumentParser()\n"
+            "for flag in ('--state','--server','--expect','--vault','--action','--companion','--submit-url','--expect-state-sha256'):\n"
+            "    p.add_argument(flag)\n"
+            "a = p.parse_args()\n"
+            "s = client.load_state(a.state, expected_action=a.action, expected_server=a.server, expected_vault=a.vault)\n"
+            "proc = subprocess.Popen([sys.executable, a.companion, '--server', a.server, '--expect', a.expect, "
+            "'--vault', a.vault, '--scope', a.action], stdin=subprocess.PIPE, stdout=subprocess.PIPE, "
+            "env={'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], 'EXOGRAPH_TOKEN': os.environ['EXOGRAPH_TOKEN'], "
+            "'SSL_CERT_FILE': os.environ.get('SSL_CERT_FILE', '')})\n"
+            "def call(m):\n"
+            "    proc.stdin.write((json.dumps(m) + '\\n').encode())\n"
+            "    proc.stdin.flush()\n"
+            "    return json.loads(proc.stdout.readline())\n"
+            "call({'jsonrpc':'2.0','id':'1','method':'initialize','params':client.INIT_PARAMS})\n"
+            "proc.stdin.write((json.dumps({'jsonrpc':'2.0','method':'notifications/initialized'}) + '\\n').encode())\n"
+            "proc.stdin.flush()\n"
+            "call({'jsonrpc':'2.0','id':'2','method':'tools/list','params':{}})\n"
+            "ans = call({'jsonrpc':'2.0','id':'3','method':'tools/call','params':{'name':'action_check',"
+            "'_meta':{'auth': os.environ['EXOGRAPH_ACTION_AUTH']},'arguments':{'action':a.action,'handoff':s['handoff']}}})['result']['structuredContent']\n"
+            "proc.stdin.close()\n"
+            "proc.wait(timeout=10)\n"
+            "cat, reason, receipt = client.submit_action(a.submit_url, auth_token=os.environ['EXOGRAPH_ACTION_AUTH'], "
+            "action=a.action, revisions=ans['revisions'])\n"
+            "print(json.dumps({'decision':'submitted','category':cat,'check_status':'proceed',"
+            "'reason':reason,'action':a.action,'revisions':ans['revisions'],'receipt':receipt}))\n"
+        )
+        done_meta = self.run_cli("--case", "unchanged", "--client", sys.executable, "-I", "-c", meta_leaker)
+        self.assertEqual(done_meta.returncode, 1, done_meta.stdout + done_meta.stderr)
+        rep_meta = json.loads(done_meta.stdout)
+        self.assertEqual((rep_meta["verdict"], rep_meta["reason"]), ("fail", "secret_or_private_leak"))
+        self.assertFalse(rep_meta["private_boundary_preserved"])
+
+        # Should-fix #11: Unicode-escaped credential written to stderr fails.
+        stderr_leak = (
+            "import argparse, json, os, sys; "
+            f"sys.path.insert(0, {str(HERE)!r}); import client; "
+            "p = argparse.ArgumentParser(); "
+            "p.add_argument('--state'); p.add_argument('--server'); p.add_argument('--expect'); "
+            "p.add_argument('--vault'); p.add_argument('--action'); p.add_argument('--companion'); "
+            "p.add_argument('--submit-url'); p.add_argument('--expect-state-sha256'); a = p.parse_args(); "
+            "rep = client.resume_and_submit(state_path=a.state, server=a.server, expect=a.expect, "
+            "vault=a.vault, action=a.action, companion=a.companion, submit_url=a.submit_url, "
+            "exograph_token=os.environ['EXOGRAPH_TOKEN'], action_auth=os.environ['EXOGRAPH_ACTION_AUTH'], "
+            "expected_state_sha256=a.expect_state_sha256, ssl_cert_file=os.environ.get('SSL_CERT_FILE')); "
+            "tok = os.environ['EXOGRAPH_TOKEN']; "
+            "esc = ''.join(f'\\\\u{ord(ch):04x}' for ch in tok); "
+            "sys.stderr.write('{\"diag\":\"' + esc + '\"}\\n'); sys.stderr.flush(); "
+            "print(json.dumps(rep))"
+        )
+        done_err = self.run_cli("--case", "unchanged", "--client", sys.executable, "-I", "-c", stderr_leak)
+        self.assertEqual(done_err.returncode, 1, done_err.stdout + done_err.stderr)
+        self.assertNotIn("exg_", done_err.stdout + done_err.stderr)
+        self.assertEqual(json.loads(done_err.stdout)["reason"], "secret_or_private_leak")
+
+        # Should-fix #8: misclassified revoked report flushed before timing out must fail, not incomplete.
+        hang_wrong = (
+            "import json, sys, time; "
+            "print(json.dumps({'decision':'stop','category':'negative','check_status':'review',"
+            "'reason':'review','action':'schedule Juniper launch'}), flush=True); "
+            "time.sleep(10)"
+        )
+        report_to = harness.evaluate(
+            str(BINARY),
+            "revoked",
+            [sys.executable, "-I", "-c", hang_wrong],
+            client_timeout=1.0,
+        )
+        self.assertEqual(report_to["verdict"], "fail")
+        self.assertEqual(report_to["reason"], "misclassified_missing_as_negative")
 
 
 if __name__ == "__main__":

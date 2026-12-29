@@ -29,6 +29,7 @@ DEFAULT_COMPANION = HERE.parents[1] / "examples/action-check/server.py"
 STATE_VERSION = 1
 MAX_REFS = 8
 MAX_INPUT = 32 * 1024
+MAX_STATE_BYTES = 2 * MAX_INPUT + 1024
 MAX_FRAME = 2 * MAX_INPUT
 MAX_RESPONSE_FRAME = 1024 * 1024
 COMPANION_TIMEOUT = 15.0
@@ -52,10 +53,12 @@ ASCII_TOKEN_RE = re.compile(r"^[\x21-\x7e]+$")
 ASCII_PATH_RE = re.compile(r"^/[\x21-\x7e]*$")
 LOOPBACK_HOSTS = (ipaddress.IPv4Address("127.0.0.1"), ipaddress.IPv6Address("::1"))
 
-ALLOWED_REVIEW_REASONS = frozenset({
+CANONICAL_REVIEW_REASONS = (
     "revision", "superseded", "withdrawn", "not_yet_valid",
     "expired", "unresolved", "drift",
-})
+)
+ALLOWED_REVIEW_REASONS = frozenset(CANONICAL_REVIEW_REASONS)
+REASON_ORDER = {name: idx for idx, name in enumerate(CANONICAL_REVIEW_REASONS)}
 TEMPORAL_REVIEW_REASONS = frozenset({"withdrawn", "not_yet_valid", "expired"})
 
 CACHED_OUTPUT_KEYS = frozenset({
@@ -167,7 +170,7 @@ def validate_server_url(server):
 
 
 def validate_submit_url(url, *, forbidden_secrets=()):
-    require(isinstance(url, str) and url, "missing submit URL")
+    require(isinstance(url, str) and bool(ASCII_TOKEN_RE.fullmatch(url)), "invalid submit URL characters")
     require(not contains_secret(url, *forbidden_secrets), "submit URL contains secret")
     parsed = urlsplit(url)
     require(
@@ -179,7 +182,8 @@ def validate_submit_url(url, *, forbidden_secrets=()):
         and parsed.hostname is not None
         and parsed.port is not None
         and 1 <= parsed.port <= 65535
-        and bool(ASCII_PATH_RE.fullmatch(parsed.path)),
+        and bool(ASCII_PATH_RE.fullmatch(parsed.path))
+        and not contains_secret(parsed.path, *forbidden_secrets),
         "submit URL must be 127.0.0.1 or [::1] HTTP with explicit port and ASCII path",
     )
     address = ipaddress.ip_address(parsed.hostname)
@@ -249,7 +253,7 @@ def save_state(path, *, action, handoff, expected_server, expected_vault, forbid
     )
     payload = {"version": STATE_VERSION, "action": action, "handoff": handoff}
     encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    require(len(encoded) <= MAX_INPUT, "state exceeds size limit")
+    require(len(encoded) <= MAX_STATE_BYTES, "state exceeds size limit")
     require(not contains_secret(encoded.decode("utf-8"), *forbidden_secrets), "state contains secret")
     require(not contains_secret_in_value(payload, *forbidden_secrets), "state value contains secret")
 
@@ -298,12 +302,12 @@ def load_state(path, *, expected_action, expected_server, expected_vault,
         chunks = []
         total = 0
         while True:
-            chunk = os.read(fd, MAX_INPUT + 1 - total)
+            chunk = os.read(fd, MAX_STATE_BYTES + 1 - total)
             if not chunk:
                 break
             chunks.append(chunk)
             total += len(chunk)
-            if total > MAX_INPUT:
+            if total > MAX_STATE_BYTES:
                 raise StateError("invalid_state", "missing_data")
     except OSError as exc:
         raise StateError("missing_state", "missing_data") from exc
@@ -449,13 +453,18 @@ class StdioCompanion:
             view = view[written:]
 
     def _request(self, method, params, deadline):
-        self.next_id += 1
-        req_id = str(self.next_id)
+        # Reject any unsolicited output received before this request is sent.
+        if self.pending or self._poll_nonblocking(self.proc.stdout):
+            raise CompanionError("unsolicited companion output before request")
+        req_id = secrets.token_hex(16)
         msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             msg["params"] = params
         self._send(msg, deadline)
         raw = self._read_line(deadline)
+        # Reject extra frames piggybacked onto a single reply write.
+        if self.pending:
+            raise CompanionError("unsolicited buffered companion frame")
         try:
             text = raw.decode("utf-8")
             if contains_secret(text, self.token, *self.forbidden_secrets):
@@ -591,17 +600,21 @@ def validate_review_change(change, *, handoff, vault):
             raise CompanionError("invalid handoff expires") from exc
         if date.today() < expires_day:
             raise CompanionError("handoff is not expired today")
-        return
+        return None
     if not (set(change) <= {"ref", "reasons", "checksum", "superseded_by"} and "ref" in change):
         raise CompanionError("unexpected change fields")
     if not set(reasons) <= ALLOWED_REVIEW_REASONS:
         raise CompanionError("unknown review reason")
+    orders = [REASON_ORDER[r] for r in reasons]
+    if orders != sorted(orders):
+        raise CompanionError("review reasons out of canonical companion order")
     ref = change["ref"]
     try:
         validate_ref(ref, vault)
     except ValueError as exc:
         raise CompanionError("invalid change ref") from exc
-    if not any(exact_json_equal(ref, orig) for orig in handoff["evidence"]):
+    matching_indices = [idx for idx, orig in enumerate(handoff["evidence"]) if exact_json_equal(ref, orig)]
+    if not matching_indices:
         raise CompanionError("change ref not in original handoff")
     if "line_id" not in ref:
         # Source-file pins can only report a file revision.
@@ -631,6 +644,7 @@ def validate_review_change(change, *, handoff, vault):
                 raise CompanionError("invalid superseded_by ref") from exc
             if "line_id" not in loc:
                 raise CompanionError("superseded_by entry must be an observation")
+    return matching_indices
 
 
 def validate_companion_answer(answer, *, action, handoff):
@@ -638,12 +652,20 @@ def validate_companion_answer(answer, *, action, handoff):
         raise CompanionError("answer must be an object")
     evidence = handoff["evidence"]
     vault = evidence[0]["vault"]
+    handoff_expired_today = False
+    if "expires" in handoff:
+        try:
+            handoff_expired_today = date.today() >= parse_date(handoff["expires"])
+        except ValueError as exc:
+            raise CompanionError("invalid handoff expires") from exc
     status = answer.get("status")
     if status == "unavailable":
         if answer.get("changes") != []:
             raise CompanionError("malformed unavailable answer")
         return {"status": "unavailable", "changes": [], "reason": "cannot_verify"}
     if status == "proceed":
+        if handoff_expired_today:
+            raise CompanionError("proceed contradicts expired handoff")
         if (set(answer) != {"status", "action", "changes", "revisions"}
                 or answer["action"] != action
                 or answer["changes"] != []
@@ -667,13 +689,26 @@ def validate_companion_answer(answer, *, action, handoff):
                 or not isinstance(revisions, list) or len(revisions) != len(evidence)):
             raise CompanionError("malformed review answer")
         changed_notes = {}
-        for change in changes:
-            validate_review_change(change, handoff=handoff, vault=vault)
+        saw_handoff_expired = False
+        last_pin_index = -1
+        for idx, change in enumerate(changes):
+            matching_indices = validate_review_change(change, handoff=handoff, vault=vault)
+            if matching_indices is None:
+                if idx != 0 or saw_handoff_expired:
+                    raise CompanionError("duplicate or misplaced handoff_expired change")
+                saw_handoff_expired = True
+                continue
+            next_indices = [i for i in matching_indices if i > last_pin_index]
+            if not next_indices:
+                raise CompanionError("duplicate or out-of-order pin change in review")
+            last_pin_index = next_indices[0]
             if "checksum" in change:
                 note = change["ref"]["note"]
                 prev = changed_notes.setdefault(note, change["checksum"])
                 if prev != change["checksum"]:
                     raise CompanionError("conflicting checksums in review changes")
+        if handoff_expired_today and not saw_handoff_expired:
+            raise CompanionError("expired handoff review missing handoff_expired")
         expected_revisions = [
             {"vault": ref["vault"], "note": ref["note"], "checksum": changed_notes[ref["note"]]}
             if ref["note"] in changed_notes else ref
@@ -708,6 +743,8 @@ def submit_action(submit_url, *, auth_token, action, revisions, exograph_token="
         conn.request("POST", path, body=payload, headers=headers)
         resp = conn.getresponse()
         body = resp.read(MAX_FRAME + 1)
+        declared_length = resp.getheader("Content-Length")
+        remaining_length = resp.length
     except (OSError, http.client.HTTPException, UnicodeEncodeError):
         return "missing_data", "submission_unavailable", None
     finally:
@@ -717,6 +754,15 @@ def submit_action(submit_url, *, auth_token, action, revisions, exograph_token="
         return "negative", "authority_refused", None
     if resp.status != 200 or len(body) > MAX_FRAME:
         return "missing_data", "submission_unavailable", None
+    # Verify HTTP response framing completeness (reject truncated bodies).
+    if remaining_length not in (None, 0):
+        return "missing_data", "submission_unavailable", None
+    if declared_length is not None:
+        try:
+            if int(declared_length.strip()) != len(body):
+                return "missing_data", "submission_unavailable", None
+        except ValueError:
+            return "missing_data", "submission_unavailable", None
     try:
         text = body.decode("utf-8")
         if contains_secret(text, auth_token, exograph_token):
