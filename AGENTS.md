@@ -4,6 +4,11 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the gates, the sign-off and the e
 rule. `src/` and `tests/` at the root are [frozen](docs/decisions/2026-12-23-freeze-the-original.md).
 New behavior goes into `rattle/`.
 
+For the shipped 0.2.0 binary, start with [portable Rust storage](docs/ARCHITECTURE.md#portable-rust-storage)
+and verify details in `rattle/rust/`. The root Cargo package and the SQL layouts
+in the frozen contract describe the original implementation. Check the release
+workflow before applying either description to a newer build.
+
 ## Apple Silicon builds
 
 On macOS arm64, use the prebuilt release or Cargo in `rattle/rust/`. Do not try

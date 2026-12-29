@@ -4,7 +4,8 @@ How to install Exograph, set it up for one person or a team, write to it, and br
 in. The current release is [0.2.0](https://github.com/bigthonk/exograph/releases/tag/v0.2.0),
 the first full release built from the portable Rust rewrite. The one before it,
 [0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0), is the original Rust
-program.
+program. See [portable Rust storage](ARCHITECTURE.md#portable-rust-storage)
+for the current index files and why an upgraded root can still contain SQLite files.
 
 - [Install](#install)
 - [Set up for one person](#set-up-for-one-person)
@@ -288,13 +289,12 @@ and run `exograph credential revoke --root shared <id>`. See the
 people, a team and an agent, to show what the access rules do.
 [examples/team](../examples/team/README.md) is a script that adds a person and a team to
 one person's memory, lets one of them leave, and checks what each identity sees; it also
-says what to add to a memory that `init` made. To build the original Rust
-implementation from a checkout instead of installing, you need Rust 1.100 or later,
-a C compiler (the build compiles SQLite and the tree-sitter grammars) and `git`:
+says what to add to a memory that `init` made. For a source build, follow
+[Install](#install) and put the portable binary on your path from the checkout root.
 
 ```sh
-cargo build --release          # the binary is target/release/exograph
-export PATH="$PWD/target/release:$PATH"   # so the steps below can say `exograph`
+export PATH="$PWD/rattle/rust/target/release:$PATH"
+exograph --version
 ```
 
 `demo/` and `eval/` also need Python 3.9 or later, and the optional check of the
