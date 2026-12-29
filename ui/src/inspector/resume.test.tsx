@@ -141,6 +141,12 @@ it('keeps the second identical observation through preview, shared correction an
   const preview = editor.value;
   expect(preview).toMatch(/Friday.*\n.*L2 #\^a.*cursor-ada/);
   expect(preview).not.toContain('L1 #^a');
+  expect(preview).toContain('1 not selected');
+  const budget = screen.getByLabelText('Budget in bytes');
+  fireEvent.change(budget, { target: { value: String(bytes(preview) - 1) } });
+  expect(copy()).toBeDisabled();
+  expect(screen.getByText(/1 over budget/)).toBeVisible();
+  fireEvent.change(budget, { target: { value: String(bytes(preview)) } });
   await user.click(copy());
   expect(await navigator.clipboard.readText()).toBe(preview);
 
@@ -189,6 +195,75 @@ it('never confirms the surviving twin when both copies were in the original draf
   expect(screen.queryByRole('button', { name: 'Confirm copy' })).toBeNull();
   expect(screen.getByText(/select again/i)).toBeVisible();
   expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it('requires a fresh selection when the inferred twin is deleted before copy', async () => {
+  const user = userEvent.setup();
+  await navigator.clipboard.writeText('untouched');
+  const read = repeated();
+  const first = read.lines?.[0];
+  if (!first) throw new Error('Missing decision');
+  const second = obsLine({
+    ...first,
+    loc: { ...noteLoc(2, 'b'), checksum: 'original' },
+    provenance: 'inferred',
+    write_id: 'second',
+  });
+  inspect(
+    {
+      ...read,
+      text: '- [decision] Friday #stated\n- [decision] Friday #inferred',
+      lines: [first, second],
+    },
+    () => repeated(['first'], 'changed'),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
+  const preview = screen.getByLabelText<HTMLTextAreaElement>('Handoff Markdown').value;
+  expect(preview).toMatch(/Unconfirmed.*inferred.*Friday.*\n.*L2 #\^b/);
+  expect(preview).not.toContain('L1 #^a');
+  await user.click(copy());
+  expect(screen.getByText(/select again/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Confirm copy' })).toBeNull();
+  expect(await navigator.clipboard.readText()).toBe('untouched');
+});
+
+it('keeps the explicit end of an objection when narrowing to one occurrence', async () => {
+  const user = userEvent.setup();
+  const project = repeated();
+  const loc = (n: number, id: string) => ({ ...noteLoc(n, id), checksum: 'original' });
+  const read = {
+    ...project,
+    text: [
+      project.text,
+      '- [contradiction] @effective[2026-01-01,2026-02-01) Closed #stated',
+      '- [supersedes] Maybe open #hunch',
+    ].join('\n'),
+    lines: [
+      ...(project.lines ?? []),
+      obsLine({
+        loc: loc(3, 'c'),
+        category: 'contradiction',
+        valid: { from: '2026-01-01', to: '2026-02-01' },
+        superseded_by: [loc(4, 'd')],
+        pointers: [{ type: 'contradicts', target: NOTE, line_id: 'a', resolved: true }],
+      }),
+      obsLine({
+        loc: loc(4, 'd'),
+        category: 'supersedes',
+        valid: { from: '2026-02-01' },
+        provenance: 'hunch',
+        pointers: [{ type: 'supersedes', target: NOTE, line_id: 'c', resolved: true }],
+      }),
+    ],
+  };
+  inspect(read);
+  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  await user.selectOptions(screen.getByLabelText('Repeated observation'), '2');
+  await user.click(copy());
+  const text = await navigator.clipboard.readText();
+  expect(text).toMatch(/Decision.*Friday.*\n.*L2 #\^a/);
+  expect(text).not.toMatch(/Disputed|Closed|Maybe open/);
 });
 
 it('keeps decision links when choosing between repeated questions with distinct ids', async () => {

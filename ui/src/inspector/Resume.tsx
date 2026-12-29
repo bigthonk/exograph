@@ -5,7 +5,7 @@ import { useRetryAfter } from '../api/useRetryAfter';
 import { useSession } from '../app/session-context';
 
 import { Button } from '../components/Button';
-import { lineBody, type NoteView } from '../provenance';
+import { lineBody, parseLine, type NoteView } from '../provenance';
 import { bytes, handoff, reread, review } from './resume-draft';
 
 const input = 'rounded-md border border-line-control bg-surface px-2 py-1 text-md text-fg';
@@ -158,21 +158,51 @@ function repeatedLines(note: NoteView, day: string, historical: boolean) {
   return repeats.filter(({ number }) => eligible.has(number));
 }
 
-// Only the chosen row has both the text and the ID needed for a citation.
+// Only the chosen eligible row has both the text and the ID needed for a citation.
 // Keep IDs for the dispute and replacement walk. A question also needs
 // the words of decisions that cite it, even when they won't be copied.
-function singleLine(note: NoteView, number: number): NoteView {
+function singleLine(
+  note: NoteView,
+  number: number,
+  day: string,
+  filter: string,
+  budget: number,
+  historical: boolean,
+) {
   const selected = note.rows.find((row) => row.number === number);
   const question = selected?.kind === 'observation' && selected.line.category === 'question';
   const rows = note.rows.map((row) => {
     if (row.kind !== 'observation' || row === selected) return row;
+    // Only the original words distinguish an explicit end from an
+    // inferred one. Keep expired objections out of the current set.
+    if (row.raw && row.line.superseded_by?.length) {
+      const end = parseLine(row.raw).effective?.to;
+      if (end && end <= day) return row;
+    }
     if (question && row.line.category === 'decision') {
       const { vault, note, checksum } = row.line.loc;
       return { ...row, line: { ...row.line, loc: { vault, note, checksum } } };
     }
     return { ...row, raw: undefined };
   });
-  return { ...note, rows };
+  // The context rows were deliberately left out. Account for the shorter
+  // omission label in the budget and change only the generated report.
+  const other = 'other or incomplete';
+  const omitted = 'not selected';
+  const limit = budget + bytes(other) - bytes(omitted);
+  const { markdown, report, citations } = handoff(
+    { ...note, rows },
+    day,
+    filter,
+    limit,
+    historical,
+  );
+  const summary = report.replace(other, omitted);
+  return {
+    markdown: markdown ? markdown.slice(0, -report.length) + summary : '',
+    report: summary,
+    citations,
+  };
 }
 
 // A pointer names every copy (contract 4.4), but the attribution in the
@@ -192,7 +222,11 @@ function checkOccurrences(source: NoteView, fresh: NoteView, citations: Citation
       now.raw !== old.raw ||
       now.line.write_id !== old.line.write_id ||
       now.line.provenance !== old.line.provenance ||
-      JSON.stringify(now.line.author) !== JSON.stringify(old.line.author)
+      now.line.author.id !== old.line.author.id ||
+      now.line.author.kind !== old.line.author.kind ||
+      now.line.author.origin !== old.line.author.origin ||
+      now.line.author.actor !== old.line.author.actor ||
+      JSON.stringify(now.line.author.chain) !== JSON.stringify(old.line.author.chain)
     )
       return undefined;
     const twin = (row: typeof old) => row.number !== number && row.line.loc.line_id === id;
@@ -240,8 +274,10 @@ function Editor({
   const valid = Number.isInteger(budget) && budget >= 256 && budget <= 65536;
   const { markdown, report, citations } = useMemo(() => {
     if (!ready) return { markdown: '', report: '', citations: [] };
-    const selection = occurrence ? singleLine(note, Number(occurrence)) : note;
-    return handoff(selection, day, filter, valid ? budget : 0, historical);
+    const limit = valid ? budget : 0;
+    return occurrence
+      ? singleLine(note, Number(occurrence), day, filter, limit, historical)
+      : handoff(note, day, filter, limit, historical);
   }, [note, day, filter, valid, budget, ready, historical, occurrence]);
   const text = edit?.text ?? markdown;
   const size = bytes(text);
@@ -373,7 +409,9 @@ function Editor({
               <option value="">All eligible observations</option>
               {repeats.map(({ number, body, line }) => (
                 <option key={number} value={number}>
-                  L{number} · {line.author.actor} · {line.provenance ?? 'no provenance'} · {body}
+                  L{number} · {line.author.actor} · {line.provenance ?? 'no provenance'}
+                  {line.written && ` · ${line.written}`}
+                  {line.write_id && ` · ${line.write_id}`} · {body}
                 </option>
               ))}
             </select>
