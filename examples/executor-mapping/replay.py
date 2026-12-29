@@ -1,6 +1,7 @@
 """Replay two synthetic registers, an exchanged destination, a revocation and access boundaries."""
 
 import argparse
+from contextlib import contextmanager
 import copy
 import hashlib
 import json
@@ -26,6 +27,23 @@ PRINCIPAL = "city"
 def check(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+@contextmanager
+def isolated_home(workdir):
+    """Ensure direct mcp.Server subprocesses inherit the isolated home, never the caller's."""
+    keys = ("HOME", "XDG_CONFIG_HOME")
+    saved = {key: os.environ.get(key) for key in keys}
+    try:
+        for key in keys:
+            os.environ[key] = str(workdir)
+        yield
+    finally:
+        for key, prev in saved.items():
+            if prev is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prev
 
 
 def default_binary():
@@ -99,22 +117,23 @@ class SyntheticFixture:
 
     def append_note(self, vault, note, observations, *, title=None, expected_checksum=None,
                     caller=("--as", "person:carol")):
-        server = mcp.Server(self.binary, str(self.root), list(caller))
-        try:
-            server.handshake("executor-mapping-fixture", "1")
-            args = {"vault": vault, "note": note, "observations": observations}
-            if title is not None:
-                args["title"] = title
-            if expected_checksum is not None:
-                args["expected_checksum"] = expected_checksum
-            ok, body, _ = server.call("note_append", args)
-            if not ok:
-                raise RuntimeError(f"note_append failed: {body}")
-            return body
-        finally:
-            server.close()
-            if server.proc.stdout is not None:
-                server.proc.stdout.close()
+        with isolated_home(self.workdir):
+            server = mcp.Server(self.binary, str(self.root), list(caller))
+            try:
+                server.handshake("executor-mapping-fixture", "1")
+                args = {"vault": vault, "note": note, "observations": observations}
+                if title is not None:
+                    args["title"] = title
+                if expected_checksum is not None:
+                    args["expected_checksum"] = expected_checksum
+                ok, body, _ = server.call("note_append", args)
+                if not ok:
+                    raise RuntimeError(f"note_append failed: {body}")
+                return body
+            finally:
+                server.close()
+                if server.proc.stdout is not None:
+                    server.proc.stdout.close()
 
     def build_register(self, vault, projects, *, start_seq, day, use_nbsp=False,
                        include_request=True, compact_request=False, request_id=REQUEST_ID,
@@ -159,19 +178,21 @@ class SyntheticFixture:
     def approve_mapping(self, *, mapping_id, issuer, ev_vault, ev_note, ev_title,
                         source_rel, source_title, source_text,
                         valid_from, valid_to, obs_date, operation,
-                        pairs, dest_alias, extra_dest_aliases=(),
+                        pairs, dest_alias, dest_override_by_alias=None,
                         caller=("--as", "person:carol")):
         source_id = self.add_source(ev_vault, source_rel, source_title, source_text)
         self.sync()
-        dest_set = {dest_alias, *extra_dest_aliases}
+        alias_set = ",".join(sorted(alias for alias, _, _ in pairs))
+        overrides = dest_override_by_alias or {}
         observations = []
         for alias, exec_proj, recv_proj in pairs:
-            suffix = " as destination" if alias in dest_set else ""
+            voted_dest = overrides.get(alias, dest_alias)
             text = (
-                f"Map alias {alias} "
+                f"Map mapping {mapping_id} set {alias_set} dest {voted_dest} "
+                f"alias {alias} "
                 f"from {PRINCIPAL}:{exec_proj[0]}:{exec_proj[1]} "
                 f"to {PRINCIPAL}:{recv_proj[0]}:{recv_proj[1]} "
-                f"for {operation} citing {source_id}{suffix}"
+                f"for {operation} citing {source_id}"
             )
             observations.append({
                 "category": "approval",
