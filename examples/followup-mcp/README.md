@@ -141,15 +141,23 @@ Follow [the existing memory workflow](../memory-workflow/WORKFLOW.md) first:
     provenance tags are cross-checked against structured metadata, and in query
     mode detailed `search` hit text/locations must agree with the subsequent
     `read` (a persistent `not_found` or text disagreement for a search hit fails
-    closed as `incomplete_retrieval`).
+    closed as `incomplete_retrieval`). The fixed sentences are matched on the
+    text that `line_id` stands for (the list marker and the line body, without
+    indentation or trailing whitespace), so an indented observation is
+    classified like the same line without indentation.
   - Only `org/rules.md`, `org/dispatch.md`, and `org/safety.md` are treated as
     authoritative harbour logs (matching `eval/reasoning_gate/control.py`);
     team vaults cannot override organizational Dispatch or Safety authority,
     while team-scoped alternative plans are included only for callers with live
-    access to that team vault. Endorsement-to-proposal pointers are validated
-    against included proposals, and team-vault proposals require an explicit
-    resolved proposal pointer rather than inheriting an organizational
-    endorsement by name alone.
+    access to that team vault. An endorsement with a proposal pointer counts
+    only for the proposal at the vault, note and `line_id` the pointer resolves
+    to. A `line_id` is a digest of the line body alone, so the note name of the
+    pointer is resolved with `read` in the endorsement's own vault, where
+    Exograph resolves the pointer: a verbatim copy of an endorsed proposal in
+    another vault or note does not take the endorsement
+    (`ambiguous_alternatives`), and a name that `read` cannot resolve to exactly
+    one note fails closed (`incomplete_retrieval`). An endorsement without a
+    pointer is matched by plan name, to an organizational proposal only.
   - Any caller-supplied citation or declared `src:[[...]]` source that Exograph
     confirms is absent or inaccessible is omitted (`omitted_unavailable_count`),
     without revealing whether it was restricted or nonexistent. Unexpected
@@ -195,6 +203,13 @@ execute tools or receive replies.
 - In `evidence` mode, withdrawals are validated bidirectionally against their
   superseded endorsement (`org/dispatch.md`); include both lines when supplying
   explicit evidence.
+- A proposal pointer answers with a note name and a `line_id`, not with a
+  location. The companion resolves the name with `read` (a path, then an exact
+  title, then a title ignoring case; a title that two notes share is refused).
+  Exograph's index resolves a pointer by path, then exact title, then file
+  name, and takes the first such note that holds the line. Where no note has
+  the exact title, the two rules can name different notes of one vault that
+  both hold the same line; the companion does not detect this.
 - Suggests at most **one** next prerequisite per call (deterministic order from
   the `#1253` evaluator). When several prerequisites remain open, re-run after
   obtaining the first record.

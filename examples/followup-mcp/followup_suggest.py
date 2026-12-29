@@ -105,6 +105,24 @@ def _compute_line_id(line_text):
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:12]
 
 
+def _canonical_observation_text(line_text):
+    """Return the '- ' marker plus exo_hash::line_body, the text a line_id stands for.
+
+    Exograph reads an observation at any indentation and leaves indentation and
+    trailing whitespace out of its line_id. The fixed-sentence vocabulary is
+    matched on this form, so a verified line is classified by the same text
+    that its canonical line_id was checked against.
+    """
+    body = line_text.lstrip()
+    if not body.startswith("- ["):
+        raise BackendError("observation text does not start with a list marker")
+    return "- " + body[2:].rstrip()
+
+
+def _is_dispatch_log(vault, note):
+    return vault == "org" and note == "dispatch.md"
+
+
 def _parse_wiki_target(inner):
     target = inner.split("|", 1)[0].strip()
     if "#^" in target:
@@ -543,7 +561,10 @@ def _extract_review_pointers(obs, category, textual_line_pointer_ids):
         elif ptr_type == "endorses":
             if line_id is None:
                 raise BackendError("missing endorses pointer line_id")
-            endorses_entries.append((resolved, line_id))
+            target = ptr.get("target")
+            if not _valid_text(target, MAX_NOTE_PATH_BYTES):
+                raise BackendError("malformed endorses pointer target")
+            endorses_entries.append((resolved, line_id, target))
 
     if category == "supersedes":
         structured_ids = [lid for _, lid in supersedes_entries]
@@ -551,11 +572,51 @@ def _extract_review_pointers(obs, category, textual_line_pointer_ids):
             if structured_ids.count(tid) < textual_line_pointer_ids.count(tid):
                 raise BackendError("missing structured supersedes pointer")
     elif category == "endorsed":
-        structured_ids = [lid for _, lid in endorses_entries]
+        structured_ids = [lid for _, lid, _ in endorses_entries]
         for tid in set(textual_line_pointer_ids):
             if structured_ids.count(tid) < textual_line_pointer_ids.count(tid):
                 raise BackendError("missing structured endorses pointer")
     return tuple(supersedes_entries), tuple(endorses_entries)
+
+
+def _resolve_endorsed_note(command, vault, target, note_checksums, source_resolutions, deadline):
+    """Return the canonical note path that a pointer's note name means in its own vault.
+
+    Exograph's line_id is a digest of the line body alone, so equal text has an
+    equal id in every vault and note, and a pointer answers with a note name
+    and a line_id only. Exograph resolves a pointer inside the vault of the
+    line that carries it; the same name is resolved here with `read` in that
+    vault. A name that `read` cannot resolve to exactly one note fails closed.
+    """
+    # Exograph's pointer resolver drops a leading "./" or "/" and `read` does not.
+    if target != target.strip() or target.startswith(("./", "/")):
+        raise BackendError("unsupported endorses pointer target")
+    ok, body = _call_exograph(
+        command,
+        "read",
+        {"vault": vault, "note": target, "lines": [1, 1], "verbosity": "detailed"},
+        deadline,
+    )
+    if not ok:
+        raise BackendError("endorses pointer target did not resolve")
+    loc = body.get("loc")
+    if (body.get("truncated") is not False or "next" in body
+            or body.get("vaults") != [vault] or not isinstance(loc, dict)
+            or loc.get("vault") != vault
+            or not _valid_note_path(loc.get("note"))
+            or loc.get("lines") != [1, 1]
+            or not isinstance(body.get("text"), str)
+            or not isinstance(loc.get("checksum"), str)
+            or not CHECKSUM_RE.fullmatch(loc["checksum"])):
+        raise BackendError("malformed endorses pointer target read")
+    _record_note_checksum(note_checksums, vault, loc["note"], loc["checksum"])
+    res_key = (vault, "pointer", target)
+    res_val = (loc["vault"], loc["note"], loc["checksum"])
+    prior = source_resolutions.get(res_key)
+    if prior is not None and prior != res_val:
+        raise BackendError("pointer target resolution changed during call")
+    source_resolutions[res_key] = res_val
+    return loc["note"]
 
 
 def _read_verified_ref(
@@ -683,9 +744,27 @@ def _read_verified_ref(
         return "ignored", None
 
     superseded_by = _extract_superseded_by(obs)
-    supersedes_pointers, endorses_pointers = _extract_review_pointers(
+    supersedes_pointers, endorses_entries = _extract_review_pointers(
         obs, category, textual_line_pointer_ids
     )
+
+    # Tie each resolved endorsement pointer of the Dispatch log to the note it
+    # names in this vault: (resolved, line_id, vault, note). Only a lone
+    # pointer can count for a proposal, so only that one is looked up.
+    resolve_target = (
+        category == "endorsed"
+        and _is_dispatch_log(ref["vault"], ref["note"])
+        and len(endorses_entries) == 1
+    )
+    endorses_pointers = []
+    for resolved, target_line_id, target in endorses_entries:
+        target_note = None
+        if resolve_target and resolved:
+            target_note = _resolve_endorsed_note(
+                command, ref["vault"], target, note_checksums, source_resolutions, deadline
+            )
+        endorses_pointers.append((resolved, target_line_id, ref["vault"], target_note))
+    endorses_pointers = tuple(endorses_pointers)
 
     canonical_loc = {
         "vault": obs_loc["vault"],
@@ -696,7 +775,7 @@ def _read_verified_ref(
     }
     return "ok", VerifiedLine(
         loc=canonical_loc,
-        text=line_text,
+        text=_canonical_observation_text(line_text),
         category=category,
         vault=ref["vault"],
         note=ref["note"],
@@ -1138,7 +1217,7 @@ def _validate_supersessions(official_items):
     for item in official_items:
         if any(not resolved for resolved, _ in item.supersedes_pointers):
             return False
-        if item.vault == "org" and item.note == "dispatch.md" and item.category == "endorsed":
+        if _is_dispatch_log(item.vault, item.note) and item.category == "endorsed":
             m_end = ENDORSE_RE.match(item.text)
             if m_end:
                 endorsed_by_id[item.loc["line_id"]] = (item, m_end.group(1))
@@ -1192,29 +1271,36 @@ def _validate_supersessions(official_items):
 
 
 def _validate_endorsements(plans, dispatch_lines):
-    """Validate endorsement-to-proposal pointers so endorsements cannot cross proposals."""
+    """Tie each endorsement to one proposal by vault, note and line_id.
+
+    A line_id alone is equal for equal text, so a copy of an endorsed proposal
+    in another vault or note would pass for the original. The pointer must
+    resolve, in the vault of the endorsement, to the note that holds the
+    proposal, and the proposal must be the line of that id in that note.
+    """
     plan_by_name = {plan: item for item, plan, _ in plans}
-    plan_by_id = {item.loc["line_id"]: plan for item, plan, _ in plans}
+    plan_ids = {item.loc["line_id"] for item, _, _ in plans}
 
     for row in dispatch_lines:
         m_end = ENDORSE_RE.match(row.text)
         if not m_end:
             continue
-        plan_name = m_end.group(1)
-        if plan_name in plan_by_name:
+        proposal = plan_by_name.get(m_end.group(1))
+        if proposal is not None:
             if row.endorses_pointers:
                 if len(row.endorses_pointers) != 1:
                     return "incomplete_retrieval"
-                ((resolved, target_id),) = row.endorses_pointers
-                if not resolved:
+                ((resolved, target_id, target_vault, target_note),) = row.endorses_pointers
+                if not resolved or target_note is None:
                     return "incomplete_retrieval"
-                if target_id != plan_by_name[plan_name].loc["line_id"]:
+                if ((target_vault, target_note, target_id)
+                        != (proposal.vault, proposal.note, proposal.loc["line_id"])):
                     return "ambiguous_alternatives"
-            elif plan_by_name[plan_name].vault != "org":
-                # A team-vault proposal requires an explicit resolved proposal
-                # pointer so an unpointed org endorsement cannot bleed across vaults.
+            elif proposal.vault != "org":
+                # An endorsement without a pointer names a plan and no line: it
+                # is matched by name to an organizational proposal only.
                 return "ambiguous_alternatives"
-        elif any(target_id in plan_by_id for _, target_id in row.endorses_pointers):
+        elif any(target_id in plan_ids for _, target_id, _, _ in row.endorses_pointers):
             return "ambiguous_alternatives"
     return None
 

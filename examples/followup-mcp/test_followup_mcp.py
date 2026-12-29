@@ -1195,6 +1195,9 @@ sys.exit(p.returncode)
                 self.assertEqual(snapshot_tree(root), before)
 
                 # 8. Newly added alternative appearing in second search fails closed.
+                # The first search loses Exograph's own detailed Cedar hit and the
+                # second keeps it, so every hit is valid and only the comparison of
+                # the two searches can refuse the call.
                 search_count = Path(mock_dir) / "search.count"
                 new_alt_bin = write_proxy_script(
                     mock_dir,
@@ -1209,31 +1212,54 @@ if "search" in sys.argv:
     n += 1
     state.write_text(str(n))
     data = json.loads(p.stdout.decode())
-    if n >= 2:
-        data["hits"].append({{"loc": {{"vault": "org", "note": "extra.md", "lines": [7, 7]}}}})
+    cedar = [h for h in data["hits"] if "Cedar" in h["text"][0]]
+    if len(cedar) != 1 or cedar[0]["loc"]["vault"] != "team/pilots":
+        sys.exit(3)
+    if n == 1:
+        data["hits"] = [h for h in data["hits"] if h is not cedar[0]]
     sys.stdout.write(json.dumps(data))
     sys.exit(0)
 sys.stdout.buffer.write(p.stdout)
 """,
                 )
-                with StdioClient(new_alt_bin, root) as client:
+                with StdioClient(self.binary, root, ("--as", "person:pilot")) as client:
+                    client.initialize()
+                    steady = client.call({"query": "Kestrel"})
+                    self.assertEqual(steady["status"], "suggest")
+                    self.assertIn("Cedar", [alt["name"] for alt in steady["alternatives"]])
+                with StdioClient(new_alt_bin, root, ("--as", "person:pilot")) as client:
                     client.initialize()
                     res = client.call({"query": "Kestrel"})
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertNotIn("Cedar", json.dumps(res))
+                self.assertEqual(int(search_count.read_text()), 2)
                 self.assertEqual(snapshot_tree(root), before)
 
                 # 9. Search hit outside requested vault filter fails closed.
+                leak_log = Path(mock_dir) / "leak.json"
                 vault_leak_bin = write_proxy_script(
                     mock_dir,
                     f"""
-import json, subprocess, sys
+import json, pathlib, subprocess, sys
 p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
 if p.returncode != 0:
     sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
 if "search" in sys.argv:
+    # Add Exograph's own detailed Cedar hit, taken from the same search
+    # without the vault filter, to the answer of the filtered search.
     data = json.loads(p.stdout.decode())
-    data["hits"].append({{"loc": {{"vault": "team/pilots", "note": "plans.md", "lines": [7, 7]}}}})
+    wide_args = json.loads(sys.argv[-1])
+    if wide_args.pop("vault", None) != ["org"]:
+        sys.exit(3)
+    wide = subprocess.run([{self.binary!r}, *sys.argv[1:-1], json.dumps(wide_args)], capture_output=True)
+    if wide.returncode != 0:
+        sys.exit(3)
+    leaked = [h for h in json.loads(wide.stdout.decode())["hits"] if h["loc"]["vault"] != "org"]
+    if len(leaked) != 1 or "Cedar" not in leaked[0]["text"][0]:
+        sys.exit(3)
+    data["hits"].extend(leaked)
+    pathlib.Path({str(leak_log)!r}).write_text(json.dumps(leaked[0]["loc"]))
     sys.stdout.write(json.dumps(data))
     sys.exit(0)
 sys.stdout.buffer.write(p.stdout)
@@ -1245,6 +1271,12 @@ sys.stdout.buffer.write(p.stdout)
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
                     self.assertNotIn("Cedar", json.dumps(res))
+                self.assertEqual(
+                    json.loads(leak_log.read_text(encoding="utf-8")),
+                    read_canonical_loc(
+                        self.binary, root, "team/pilots", "plans.md", 7, who=("--as", "person:pilot")
+                    ),
+                )
                 self.assertEqual(snapshot_tree(root), before)
 
                 # 10. Substituted replacement at superseded_by location fails closed.
@@ -1289,25 +1321,44 @@ sys.exit(p.returncode)
                     self.assertEqual(client.request("ping")["result"], {})
                 self.assertEqual(snapshot_tree(root), before)
 
+                # Exograph's own complete answer, its detailed hits repeated up to
+                # 33 with more:false. A repeated hit is the same record, so only
+                # the cap on the number of hits can refuse the call.
+                hit_count_log = Path(mock_dir) / "hits.count"
                 oversize_hits_bin = write_proxy_script(
                     mock_dir,
                     f"""
-import json, subprocess, sys
-if "search" in sys.argv:
-    hits = [{{"loc": {{"vault": "org", "note": "rules.md", "lines": [7, 7]}}}} for _ in range(33)]
-    sys.stdout.write(json.dumps({{"more": False, "vaults": ["org"], "hits": hits}}))
-    sys.exit(0)
+import json, pathlib, subprocess, sys
 p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+if "search" in sys.argv:
+    data = json.loads(p.stdout.decode())
+    real = list(data["hits"])
+    if data["more"] is not False or not 0 < len(real) < 33:
+        sys.exit(3)
+    while len(data["hits"]) < 33:
+        data["hits"].append(real[len(data["hits"]) % len(real)])
+    pathlib.Path({str(hit_count_log)!r}).write_text(json.dumps([len(real), len(data["hits"])]))
+    sys.stdout.write(json.dumps(data))
+    sys.exit(0)
 sys.stdout.buffer.write(p.stdout)
-sys.exit(p.returncode)
 """,
                 )
+                with StdioClient(self.binary, root) as client:
+                    client.initialize()
+                    unpadded = client.call({"query": "Kestrel"})
+                    self.assertEqual(unpadded["status"], "suggest")
+                    self.assertEqual(unpadded["suggestion"]["request"], "Safety:South")
                 with StdioClient(oversize_hits_bin, root) as client:
                     client.initialize()
                     res = client.call({"query": "Kestrel"})
                     self.assertEqual(res["status"], "unavailable")
                     self.assertEqual(res["reason"], "incomplete_retrieval")
                     self.assertEqual(client.request("ping")["result"], {})
+                real_hits, sent_hits = json.loads(hit_count_log.read_text(encoding="utf-8"))
+                self.assertGreaterEqual(real_hits, 7)
+                self.assertEqual(sent_hits, 33)
                 self.assertEqual(snapshot_tree(root), before)
 
                 # 12. Consistent caller identity substitution (--as reader proxied as pilot) fails closed.
@@ -1785,6 +1836,235 @@ sys.exit(p.returncode)
                     os.environ.pop("FOLLOWUP_OUTER_SENTINEL", None)
                 else:
                     os.environ["FOLLOWUP_OUTER_SENTINEL"] = old_sentinel
+
+    def test_endorsement_is_tied_to_the_vault_note_and_line_it_points_to(self):
+        # A line_id is a digest of the line body alone, so a verbatim copy of an
+        # endorsed proposal has the id of the original in any vault or note.
+        header = "---\ntitle: {}\ntype: decision\nauthor: pilot\n---\n## Observations\n"
+        rule_ref = {"vault": "org", "note": "rules.md", "lines": [7, 7]}
+        dispatch_ref = {"vault": "org", "note": "dispatch.md", "lines": [8, 8]}
+        safety_ref = {"vault": "org", "note": "safety.md", "lines": [8, 8]}
+        original_ref = {"vault": "org", "note": "plans.md", "lines": [8, 8]}
+        team_copy_ref = {"vault": "team/pilots", "note": "plans.md", "lines": [7, 7]}
+        org_copy_ref = {"vault": "org", "note": "other.md", "lines": [7, 7]}
+        pilot = ("--as", "person:pilot")
+
+        def evidence(plan_ref):
+            return {"evidence": [rule_ref, plan_ref, dispatch_ref, safety_ref]}
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as mock_dir:
+            root, public = make_kestrel_root(directory, "first")
+            birch = public["org/plans.md:8"]
+            self.assertIn("Kestrel Birch proposes South berth.", birch)
+            team_plans = root / "vaults" / "team" / "pilots" / "plans.md"
+            team_plans.parent.mkdir(parents=True, exist_ok=True)
+            team_plans.write_text(header.format("Plans") + birch + "\n", encoding="utf-8")
+            (root / "vaults" / "org" / "other.md").write_text(
+                header.format("Other") + birch + "\n", encoding="utf-8"
+            )
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+
+            original_loc = read_canonical_loc(self.binary, root, "org", "plans.md", 8, who=pilot)
+            for copy_ref in (team_copy_ref, org_copy_ref):
+                copy_loc = read_canonical_loc(
+                    self.binary, root, copy_ref["vault"], copy_ref["note"], 7, who=pilot
+                )
+                self.assertEqual(copy_loc["line_id"], original_loc["line_id"])
+                self.assertNotEqual(
+                    (copy_loc["vault"], copy_loc["note"]), (original_loc["vault"], original_loc["note"])
+                )
+
+            with StdioClient(self.binary, root, pilot) as client:
+                client.initialize()
+                # Neither copy takes the endorsement that org/dispatch.md:8 gives
+                # to org/plans.md:8.
+                for copy_ref in (team_copy_ref, org_copy_ref):
+                    with self.subTest(copy=copy_ref["vault"] + "/" + copy_ref["note"]):
+                        res = client.call(evidence(copy_ref))
+                        self.assertEqual(res["status"], "unavailable")
+                        self.assertEqual(res["reason"], "ambiguous_alternatives")
+                        self.assertFalse(res["settled"])
+                        self.assertIsNone(res["suggestion"])
+                        self.assertEqual(res["alternatives"], [])
+
+                # The original does.
+                res = client.call(evidence(original_ref))
+                self.assertEqual(res["status"], "no_useful_question")
+                self.assertTrue(res["settled"])
+                (alt,) = res["alternatives"]
+                self.assertEqual(
+                    (alt["name"], alt["status"], alt["unresolved_prerequisites"]),
+                    ("Birch", "prerequisites_met", []),
+                )
+                self.assertEqual(alt["ref"], original_loc)
+
+                # A copy beside the original is a second proposal of one name.
+                for copy_ref in (team_copy_ref, org_copy_ref):
+                    res = client.call(
+                        {"evidence": [rule_ref, original_ref, copy_ref, dispatch_ref, safety_ref]}
+                    )
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "ambiguous_alternatives")
+                res = client.call({"query": "Kestrel"})
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "ambiguous_alternatives")
+            self.assertEqual(snapshot_tree(root), before)
+
+            # The note the pointer names is looked up live and decides: when that
+            # lookup answers with another note, the original is not cleared, and
+            # when it finds no note or changes between the two passes, the call
+            # fails closed.
+            lookup_count = Path(mock_dir) / "lookup.count"
+            for mutation, expected_reason in (
+                ('data["loc"]["note"] = "other.md"', "ambiguous_alternatives"),
+                (
+                    'sys.stdout.write(json.dumps({"error": {"code": "not_found", "message": "gone"}})); sys.exit(1)',
+                    "incomplete_retrieval",
+                ),
+                ('data["loc"]["vault"] = "team/pilots"', "incomplete_retrieval"),
+                ('data["loc"]["note"] = "other.md" if n >= 2 else "plans.md"', "incomplete_retrieval"),
+            ):
+                lookup_count.write_text("0", encoding="utf-8")
+                lookup_bin = write_proxy_script(
+                    mock_dir,
+                    f"""
+import json, pathlib, subprocess, sys
+p = subprocess.run([{self.binary!r}, *sys.argv[1:]], capture_output=True)
+if p.returncode != 0:
+    sys.stdout.buffer.write(p.stdout); sys.exit(p.returncode)
+data = json.loads(p.stdout.decode())
+if "read" in sys.argv and json.loads(sys.argv[-1])["note"] == "Plans":
+    state = pathlib.Path({str(lookup_count)!r})
+    n = int(state.read_text()) + 1
+    state.write_text(str(n))
+    {mutation}
+sys.stdout.write(json.dumps(data))
+""",
+                )
+                with self.subTest(mutation=mutation):
+                    with StdioClient(lookup_bin, root, pilot) as client:
+                        client.initialize()
+                        res = client.call(evidence(original_ref))
+                        self.assertEqual(res["status"], "unavailable")
+                        self.assertEqual(res["reason"], expected_reason)
+                        self.assertFalse(res["settled"])
+                    self.assertGreaterEqual(int(lookup_count.read_text(encoding="utf-8")), 1)
+            self.assertEqual(snapshot_tree(root), before)
+
+        # Two org notes of one title: the name of the pointer no longer means one
+        # note, so neither the copy nor the original is cleared.
+        with tempfile.TemporaryDirectory() as directory:
+            root, public = make_kestrel_root(directory, "first")
+            archive = root / "vaults" / "org" / "archive" / "plans.md"
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            archive.write_text(header.format("Plans") + public["org/plans.md:8"] + "\n", encoding="utf-8")
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                for plan_ref in ({"vault": "org", "note": "archive/plans.md", "lines": [7, 7]}, original_ref):
+                    res = client.call(evidence(plan_ref))
+                    self.assertEqual(res["status"], "unavailable")
+                    self.assertEqual(res["reason"], "incomplete_retrieval")
+                    self.assertFalse(res["settled"])
+                    self.assertEqual(res["alternatives"], [])
+            self.assertEqual(snapshot_tree(root), before)
+
+    def test_indented_observations_are_classified_like_their_line_id(self):
+        # Exograph reads an observation at any indentation and leaves the
+        # indentation out of its line_id: an indented line has no defect and is
+        # the same record, so it must not drop out of the alternatives.
+        def indent(root, note, needle, pad):
+            path = root / "vaults" / "org" / note
+            lines = path.read_text(encoding="utf-8").splitlines()
+            (index,) = [i for i, line in enumerate(lines) if needle in line]
+            self.assertTrue(lines[index].startswith("- ["))
+            lines[index] = pad + lines[index]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return index + 1
+
+        absent_refs = [
+            {"vault": "org", "note": "rules.md", "lines": [7, 7]},
+            {"vault": "org", "note": "plans.md", "lines": [7, 7]},
+            {"vault": "org", "note": "plans.md", "lines": [8, 8]},
+            {"vault": "org", "note": "dispatch.md", "lines": [7, 7]},
+            {"vault": "org", "note": "dispatch.md", "lines": [8, 8]},
+            {"vault": "org", "note": "dispatch.md", "lines": [9, 9]},
+            {"vault": "org", "note": "safety.md", "lines": [7, 7]},
+        ]
+
+        for pad in ("  ", "\t", "      "):
+            with self.subTest(pad=pad), tempfile.TemporaryDirectory() as directory:
+                root, public = make_kestrel_root(directory, "absent")
+                self.assertEqual(indent(root, "plans.md", "Kestrel Birch proposes", pad), 8)
+                sync_root(self.binary, root)  # raises on any vault defect
+                before = snapshot_tree(root)
+                birch_loc = read_canonical_loc(self.binary, root, "org", "plans.md", 8)
+                self.assertEqual(
+                    birch_loc["line_id"], engine._compute_line_id(public["org/plans.md:8"])
+                )
+                with StdioClient(self.binary, root) as client:
+                    client.initialize()
+                    for args in ({"query": "Kestrel"}, {"evidence": absent_refs}):
+                        res = client.call(args)
+                        self.assertFalse(res["settled"])
+                        self.assertEqual(res["status"], "suggest")
+                        self.assertEqual(res["suggestion"]["request"], "Safety:South")
+                        self.assertEqual(res["suggestion"]["affected_alternatives"], ["Birch"])
+                        self.assertEqual(
+                            [(alt["name"], alt["status"]) for alt in res["alternatives"]],
+                            [("Alder", "ruled_out"), ("Birch", "unresolved")],
+                        )
+                        birch = res["alternatives"][1]
+                        self.assertEqual(birch["ref"], birch_loc)
+                        self.assertIn(birch_loc, res["suggestion"]["cited_evidence"])
+                self.assertEqual(snapshot_tree(root), before)
+
+        # The same holds for every kind of line: an indented failed inspection is
+        # still a negative result, and an indented withdrawal still withdraws.
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "failed")
+            self.assertEqual(indent(root, "safety.md", "Kestrel Safety South: fail.", "  "), 8)
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            fail_loc = read_canonical_loc(self.binary, root, "org", "safety.md", 8)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                for args in (
+                    {"query": "Kestrel"},
+                    {"evidence": [*absent_refs, {"vault": "org", "note": "safety.md", "lines": [8, 8]}]},
+                ):
+                    res = client.call(args)
+                    self.assertEqual(res["status"], "no_useful_question")
+                    self.assertTrue(res["settled"])
+                    birch = next(alt for alt in res["alternatives"] if alt["name"] == "Birch")
+                    self.assertEqual(birch["status"], "ruled_out")
+                    self.assertEqual(
+                        birch["negative_results"],
+                        [{"kind": "failed_inspection", "authority": "Safety", "subject": "South", "ref": fail_loc}],
+                    )
+            self.assertEqual(snapshot_tree(root), before)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root, _ = make_kestrel_root(directory, "absent")
+            self.assertEqual(indent(root, "dispatch.md", "Kestrel Dispatch withdraws", "  "), 9)
+            sync_root(self.binary, root)
+            before = snapshot_tree(root)
+            withdrawal_loc = read_canonical_loc(self.binary, root, "org", "dispatch.md", 9)
+            with StdioClient(self.binary, root) as client:
+                client.initialize()
+                for args in ({"query": "Kestrel"}, {"evidence": absent_refs}):
+                    res = client.call(args)
+                    self.assertEqual(res["status"], "suggest")
+                    self.assertEqual(res["suggestion"]["request"], "Safety:South")
+                    alder = next(alt for alt in res["alternatives"] if alt["name"] == "Alder")
+                    self.assertEqual(alder["status"], "ruled_out")
+                    self.assertEqual(
+                        alder["negative_results"],
+                        [{"kind": "withdrawal", "authority": "Dispatch", "subject": "Alder", "ref": withdrawal_loc}],
+                    )
+            self.assertEqual(snapshot_tree(root), before)
 
     def test_delegation_chain_and_fail_closed_conditions(self):
         with tempfile.TemporaryDirectory() as directory:
