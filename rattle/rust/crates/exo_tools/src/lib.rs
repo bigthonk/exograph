@@ -28,6 +28,7 @@
 
 pub mod activity;
 pub mod call;
+mod capture;
 pub mod commits;
 pub mod cursor;
 pub mod drift;

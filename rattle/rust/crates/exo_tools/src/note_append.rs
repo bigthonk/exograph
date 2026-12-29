@@ -68,7 +68,8 @@ fn write(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &AppendRequest) -> Result<
     };
     let mut git = exo_write::GitSkeleton;
     let mut random = exo_access::OsRandom;
-    let outcome = exo_write::append(
+    let mut capture = crate::capture::Capture::default();
+    let outcome = exo_write::append::append_observed(
         &root,
         &writer,
         request,
@@ -76,6 +77,8 @@ fn write(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &AppendRequest) -> Result<
         call.detailed(),
         &mut git,
         &mut random,
+        exo_write::fsio::LOCK_WAIT,
+        Some(&mut capture),
     );
     match outcome {
         Ok(result) => {

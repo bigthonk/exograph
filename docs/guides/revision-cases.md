@@ -1,0 +1,93 @@
+# Capture correction cases
+
+The portable Rust service can retain the note graph just before an authorized
+`note_append` supersedes a line. Capture defaults off. It works across stdio
+and hosted MCP processes sharing a root and its write lock. The eight v2 tools
+and their answers stay the same. This is the capture step of the
+[correction case design](../decisions/2026-12-27-replayable-corrections.md).
+A client reader and review history are separate work.
+
+## Enable one vault
+
+As the project administrator, use a private root. Stop writers, including
+local clients. Put a regular file named `revision-cases.json` beside
+`exograph.toml`. For example, to keep seven days of cases for one project,
+use the following file.
+
+```json
+{"project":"fair","scope":"org","retention_seconds":604800}
+```
+
+- `project` must match the configured organisation. Use a separate root
+  and a distinct name for each project.
+- `scope` is one exact vault ID. A writer must have normal write access.
+  Only that vault's decision graph and its same-vault served notes are in
+  scope, even when the writer can read more.
+- `retention_seconds` is a whole number from 1 through 31536000. Install
+  policy changes atomically. Shortening retention also shortens the lifetime
+  of existing cases. Increasing it cannot extend a recorded expiry.
+
+Run `exograph sync --root ROOT --no-fetch` with the service stopped to establish
+a baseline, then restart. Use a single authoritative root with reliable file
+locking, atomic rename and directory sync. Keep all writers on a build that
+supports capture. Protect the root, policy and service logs from other users.
+Do not include the private store in vault Git, exports or unmanaged backups.
+
+## Inspect and purge
+
+The service owns `ROOT/.revision-cases/` (0700, files 0600). Access belongs
+to the root administrator. A vault grant alone gives no case access. Stop
+writers and run the sync command before inspecting the store. Inspect only
+unexpired pins listed in `head.json` matching the project and scope. Each
+pin's `id` is the SHA-256 hex digest and filename of an immutable JSON batch.
+Verify the digest before use. A missing or damaged pin means a gap. Never
+read `next.json` as committed data.
+
+Expiry runs on the next scoped write, indexer tick or sync with the write
+lock available. A stopped root needs a sync to remove expired files.
+A case is unavailable at its expiry even if physical cleanup is delayed.
+To opt out and purge, stop all service processes, remove the policy and
+run the sync command. Check that only the `format` marker remains. For an
+immediate offline purge remove the private directory too. This leaves the
+ordinary notes and their write logs alone. Purge before changing scope or
+project and before deleting underlying material.
+
+Look for `revision case gap` on service standard error. Missing targets,
+unavailable boundaries, damaged files, capture limits and failed publication
+leave the normal append result intact. Check permissions and space, stop
+writers and sync again. A pending commit can recover only with its exact
+write log identity and expected vault state. Missing history stays missing.
+A manual edit, deletion or write that bypassed capture can invalidate the
+entire vault's retained set, since any case could depend on the changed
+material. The next check reports a gap and starts a fresh baseline. External
+edits racing service writes and independent clones merged later are
+unsupported. Edits made and undone between checks cannot be observed.
+
+## What is retained
+
+The service stages a batch under the root lock before logging the write.
+Publication follows the durable note rename. All events in a batch share
+one `before` graph. The service resolves new pointers against the planned
+note and requires a matching occurrence in that earlier graph. A pointer
+to a sibling with no prior occurrence leaves a gap. Repeating a pointer in
+one line names the same relationship. Identical lines at different line
+numbers give distinct occurrences.
+
+The private v1 batch carries project, scope, write ID, vault commit order,
+server UTC `recorded_at` and events. Each event names a prior and a replacing
+revision by note path, checksum, line ID and one-based line number. Observation
+dates and effective intervals are separate. In `before`, note numbers index
+the `notes` array from zero. Join `lines` and directed `relations` on note
+number and line number. Whole-note destinations have no target line ID.
+Join `served` to lines by write ID, keeping the served checksum. The
+`writes` array gives write order and `through` is the highest numbered landed
+write in this graph (zero if none). A failed write can spend an order.
+The snapshot retains unlinked decisions too. It contains no note bodies,
+bearer credentials or reviewer judgments.
+
+Capture scans at most 4096 vault entries and 8 MiB of notes. Corrections
+also scan up to 8192 entries and 16 MiB under the write logs and authors.
+Each batch holds at most 4096 events and 8 MiB. The store retains up to
+128 batches and 32 MiB of batch data. At capacity a new batch is skipped
+with a gap until space is available. The service also needs temporary
+space for atomic writes. See the [live check](../../eval/revision_cases/README.md#live-capture).

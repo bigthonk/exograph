@@ -407,6 +407,7 @@ impl<L: Lister> Indexer<L> {
             }
             (self.log)("took the indexer lease; this process indexes now");
         }
+        crate::capture::maintain(&self.root_dir, &self.config);
         if !self.synced {
             // A first pass that failed is tried again at the pace of the poll, not at
             // every tick: it fetches every repository. One with a very long poll does

@@ -662,7 +662,12 @@ pub struct Walk {
 /// note the walk finds can be asked for by its path. Symbolic links are not followed, so
 /// nothing outside the vault is ever read. A missing directory is an empty vault.
 pub fn walk_notes(vault: &Path) -> Walk {
-    walk_from(vault.to_path_buf(), String::new())
+    walk_notes_within(vault, usize::MAX)
+}
+
+/// As [`walk_notes`], counting a traversal cut short by the entry limit as unreadable.
+pub fn walk_notes_within(vault: &Path, entries: usize) -> Walk {
+    walk_from(vault.to_path_buf(), String::new(), entries)
 }
 
 /// The notes under `sources/` only, with the same rules and the same paths as
@@ -691,13 +696,13 @@ pub fn walk_sources(vault: &Path) -> Result<Vec<NoteFile>> {
             Err(_) => false,
         };
         if is_dir {
-            return Ok(walk_from(entry.path(), "sources/".to_string()).files);
+            return Ok(walk_from(entry.path(), "sources/".to_string(), usize::MAX).files);
         }
     }
     Ok(Vec::new())
 }
 
-fn walk_from(start: PathBuf, prefix: String) -> Walk {
+fn walk_from(start: PathBuf, prefix: String, mut left: usize) -> Walk {
     let mut walk = Walk::default();
     let mut pending: Vec<(PathBuf, String)> = vec![(start, prefix)];
     while let Some((dir, prefix)) = pending.pop() {
@@ -711,6 +716,11 @@ fn walk_from(start: PathBuf, prefix: String) -> Walk {
             }
         };
         for entry in entries {
+            if left == 0 {
+                walk.unreadable += 1;
+                return walk;
+            }
+            left -= 1;
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {

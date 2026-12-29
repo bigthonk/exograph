@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Check the capture portion of hall-before-v1 against the real portable service."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+from statistics import median
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import probe  # noqa: E402
+from evidence_scope.run import HttpSession  # noqa: E402
+
+sys.path.insert(0, str(HERE.parent / "resolve_parity"))
+from warm import HttpServer  # noqa: E402
+
+POLICY = "revision-cases.json"
+STORE = ".revision-cases"
+
+
+@contextmanager
+def hosted(binary, root, writer):
+    token = HttpServer.issue_token(binary, root, os.environ, writer)
+    server = HttpServer(binary, root, os.environ, token)
+    try:
+        client = HttpSession(server.address, token)
+        client.handshake()
+        yield client
+    finally:
+        server.close()
+        assert all(token.encode() not in p.read_bytes() for p in (root / STORE).glob("*"))
+
+
+def batches(root):
+    store = root / STORE
+    assert store.is_dir(), "missing durable pre-change boundary"
+    assert store.stat().st_mode & 0o077 == 0
+    head = json.loads((store / "head.json").read_bytes())
+    result = []
+    for pin in head["pins"]:
+        path = store / pin["id"]
+        assert path.stat().st_mode & 0o077 == 0
+        raw = path.read_bytes()
+        assert sha256(raw).hexdigest() == pin["id"]
+        for hidden in (b"garage", b"Parking", b"The hall seats", b"credential", b"lentil"):
+            assert hidden not in raw
+        batch = json.loads(raw)
+        assert batch["version"] == 1 and batch["scope"] == "org" and batch["project"] == "fair"
+        result.append(batch)
+    return result
+
+
+def check_hall(pair, revisions):
+    first, second = pair
+    assert [b["commit"] for b in pair] == [6, 7]
+    assert [b["before"]["through"] for b in pair] == [5, 6]
+    assert first["recorded_at"] <= second["recorded_at"]
+    assert first["events"][0]["event"] != second["events"][0]["event"]
+    for batch, name in zip(pair, ("hall", "seats")):
+        event, = batch["events"]
+        for key, number in (("prior", "1"), ("revision", "2")):
+            line = event[key]
+            assert (line["line_id"], line["checksum"]) == revisions[name + "-" + number]
+            assert line["to"] is None
+    new = first["events"][0]["revision"]
+    assert (new["observed"], new["from"]) == ("2026-06-03", "2026-06-02")
+    before = first["before"]
+    notes = before["notes"]
+    lines = {notes[o["note"]]["path"]: o for o in before["lines"]}
+    assert len(lines) == len(before["lines"]) == 5
+    orders = {w["write"]: w["order"] for w in before["writes"]}
+    for order, (name, path) in enumerate(zip(("hall", "seats", "tickets", "lunch", "music"),
+                                             ("capacity", "seating", "tickets", "lunch", "music")), 1):
+        line = lines[path + ".md"]
+        assert orders[line["write"]] == order
+        assert (line["line_id"], notes[line["note"]]["checksum"]) == revisions[name + "-1"]
+        assert line["category"] == ("fact" if order == 1 else "decision")
+        assert line["observed"] == line["from"] == "2026-06-01" and line["to"] is None
+    assert sorted((notes[r["note"]]["path"], notes[r["to_note"]]["path"])
+                  for r in before["relations"] if r["kind"] == "mentions") == [
+        ("seating.md", "capacity.md"), ("tickets.md", "seating.md")]
+    assert sum(r["kind"] == "src" for r in before["relations"]) == 5
+    assert before["served"] == [dict(write=lines["lunch.md"]["write"], path="capacity.md",
+                                     checksum=revisions["hall-1"][1])]
+    later = second["before"]
+    assert any(n["checksum"] == revisions["hall-2"][1] for n in later["notes"])
+    assert any(o["line_id"] == revisions["hall-1"][0] and o["to"] == "2026-06-02"
+               for o in later["lines"])
+
+
+def correction(revisions, count=1):
+    prior, checksum = revisions["hall-2"]
+    obs = dict(category="supersedes", provenance="stated", sources=[{"title": "Plan"}],
+               text=f"Revise [[Capacity#^{prior}]] and [[Capacity#^{prior}]].")
+    return dict(vault="org", note="capacity.md", expected_checksum=checksum, observations=[obs] * count)
+
+
+def race(binary, root, revisions):
+    request = correction(revisions, 2)
+    with hosted(binary, root, "alex") as http, probe.client(binary, root, "bea") as stdio:
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda c: c.call("note_append", request), [http, stdio]))
+        success, = [body for ok, body, _ in results if ok]
+        failure, = [body for ok, body, _ in results if not ok]
+        assert failure["error"]["code"] == "stale_checksum"
+        ok, body, _ = http.call("note_append", request)
+        assert not ok and body["error"]["code"] == "stale_checksum"
+        assert not http.call("note_append", dict(request, vault="team/garage"))[0]
+        batch = batches(root)
+        assert len(batch) == 3
+        last = batch[-1]
+        assert last["write"] == success["write_id"]
+        assert last["before"]["through"] == 7 and last["commit"] == 8
+        assert len({e["event"] for e in last["events"]}) == 2
+        assert [e["revision"]["line"] for e in last["events"]] == [w["line"] for w in success["written"]]
+        line_id = success["written"][0]["line_id"]
+        assert all(o["line_id"] != line_id for o in last["before"]["lines"])
+        # A pointer to identical lines replaces each occurrence.
+        request = correction({"hall-2": (line_id, success["checksum"])})
+        result = probe.call(http, "note_append", **request)
+        assert len(batches(root)[-1]["events"]) == 2
+        request = correction({"hall-2": ("000000000000", result["checksum"])})
+        unresolved = probe.call(stdio, "note_append", **request)
+        assert unresolved["unresolved"] and len(batches(root)) == 4
+        return unresolved["checksum"]
+
+
+def replay(binary, root, enabled):
+    case = probe.load_case()
+    probe.seed(root, case)
+    if enabled:
+        (root / POLICY).write_text(json.dumps(dict(project="fair", scope="org", retention_seconds=3600)))
+    probe.sync(binary, root)
+    revisions = {}
+    for row in case["before"]:
+        with probe.client(binary, root, "alex") as writer:
+            probe.append(writer, "org", row, revisions)
+    # No reader between the two commits, nor any dependency on one process.
+    with probe.client(binary, root, "alex") as writer, hosted(binary, root, "alex") as http:
+        probe.append(writer, "org", case["correction"], revisions)
+        probe.append(http, "org", case["later"], revisions)
+    if not enabled:
+        assert not (root / STORE).exists()
+        return revisions
+    pair = batches(root)
+    check_hall(pair, revisions)
+    shutil.rmtree(root / "index")
+    probe.sync(binary, root)
+    assert batches(root) == pair
+    probe.check_twin(binary, root, case)
+    return revisions
+
+
+def new_note(binary, root, revisions, prior_checksum):
+    # A newly created file sorts before the target. The two snapshot-local
+    # note indices must not be confused when resolving the legacy spelling.
+    request = correction(revisions)
+    del request["expected_checksum"]
+    request.update(note="announcement.md", title="Announcement")
+    request["observations"][0]["category"] = "superseded"
+    with probe.client(binary, root, "alex") as writer:
+        receipt = probe.call(writer, "note_append", **request)
+    batch, = batches(root)
+    event, = batch["events"]
+    assert event["prior"]["path"] == "capacity.md"
+    assert event["prior"]["checksum"] == prior_checksum
+    assert event["revision"]["checksum"] == receipt["checksum"]
+    assert all(n["path"] != "announcement.md" for n in batch["before"]["notes"])
+
+
+def maintenance(binary, root, reason):
+    run = subprocess.run([binary, "sync", "--root", root, "--no-fetch"],
+                         capture_output=True, check=True, timeout=60)
+    assert b"revision case gap: " + reason in run.stderr
+
+
+def recovery(binary, root, revisions):
+    # Recreate the on-disk cuts just before and just after the atomic rename.
+    # The very same write log entry exists in both.
+    store = root / STORE
+    head = store / "head.json"
+    pending = store / "next.json"
+    note = root / "vaults/org/capacity.md"
+    before, old = head.read_bytes(), note.read_bytes()
+    request = correction(revisions)
+    with probe.client(binary, root, "alex") as writer:
+        receipt = probe.call(writer, "note_append", **request)
+    after, landed = head.read_bytes(), batches(root)
+    assert len(landed) == 3 and landed[-1]["write"] == receipt["write_id"]
+    for _ in range(2):
+        pending.write_bytes(after)
+        head.write_bytes(before)
+        probe.sync(binary, root)
+        assert batches(root) == landed and not pending.exists()
+    pending.write_bytes(after)
+    head.write_bytes(before)
+    note.write_bytes(old)
+    maintenance(binary, root, b"interrupted")
+    assert batches(root) == landed[:2] and len(list(store.iterdir())) == 4
+    with probe.client(binary, root, "alex") as writer:
+        retry = probe.call(writer, "note_append", **request)
+    assert retry["checksum"] == receipt["checksum"] and retry["write_id"] != receipt["write_id"]
+    last = batches(root)[-1]
+    assert last["write"] == retry["write_id"] and last["before"]["through"] == 7
+    assert last["commit"] == 9
+    assert last["events"][0]["event"] != landed[-1]["events"][0]["event"]
+    # A lost pin stays missing. Neither a rebuild nor the newer note fills it in.
+    (store / json.loads(head.read_bytes())["pins"][0]["id"]).unlink()
+    maintenance(binary, root, b"missing")
+    assert batches(root) == [landed[1], last]
+    (root / POLICY).write_text(json.dumps(dict(project="fair", scope="org", retention_seconds=1)))
+    time.sleep(1.05)
+    probe.sync(binary, root)
+    assert not batches(root) and set(store.iterdir()) == {head, store / "format"}
+    # A storage fault must not fail a committed write or follow the link.
+    away = root / "private"
+    store.rename(away)
+    store.symlink_to(away, target_is_directory=True)
+    with hosted(binary, root, "alex") as writer:
+        latest = {"hall-2": (retry["written"][0]["line_id"], retry["checksum"])}
+        assert probe.call(writer, "note_append", **correction(latest))["written"]
+    assert set(away.iterdir()) == {away / "head.json", away / "format"}
+    assert "revision case gap: private storage" in (root.parent / "http-server.log").read_text()
+
+
+def measure(binary, root, revisions, enabled, count):
+    times = []
+    with probe.client(binary, root, "alex") as writer:
+        for _ in range(count):
+            ok, result, seconds = writer.call("note_append", correction(revisions))
+            assert ok and not result.get("unresolved")
+            revisions["hall-2"] = result["written"][0]["line_id"], result["checksum"]
+            times.append(seconds * 1000)
+    size = sum(p.stat().st_size for p in (root / STORE).glob("*"))
+    if enabled:
+        assert len(batches(root)) == count + 2
+    else:
+        assert size == 0
+    print(f"capture={enabled} n={count} median={median(times):.2f} ms max={max(times):.2f} ms "
+          f"retained={size} bytes after {count + 2} corrections")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--measure", type=int)
+    args = parser.parse_args()
+    binary = args.binary.resolve()
+    with tempfile.TemporaryDirectory() as work:
+        path = os.environ["PATH"]
+        os.environ.clear()
+        os.environ.update(HOME=work, PATH=path, TZ="UTC", GIT_CONFIG_NOSYSTEM="1",
+                          GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="Test",
+                          GIT_AUTHOR_EMAIL="test@example.test", GIT_COMMITTER_NAME="Test",
+                          GIT_COMMITTER_EMAIL="test@example.test")
+        for enabled in (False, True):
+            root = Path(work) / str(enabled)
+            revisions = replay(binary, root, enabled)
+            if args.measure:
+                measure(binary, root, revisions, enabled, args.measure)
+            elif enabled:
+                prior_checksum = race(binary, root, revisions)
+                (root / "vaults/org/music.md").unlink()
+                maintenance(binary, root, b"external")
+                assert not batches(root)
+                new_note(binary, root, revisions, prior_checksum)
+                (root / POLICY).unlink()
+                probe.sync(binary, root)
+                assert list((root / STORE).iterdir()) == [root / STORE / "format"]
+                other = Path(work) / "restart"
+                recovery(binary, other, replay(binary, other, True))
+    print("PASS hall-before-v1 capture")
+
+
+if __name__ == "__main__":
+    main()

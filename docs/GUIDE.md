@@ -12,6 +12,7 @@ program.
 - [Self-hosted quickstart](#self-hosted-quickstart)
 - [Teams and access, by hand](#teams-and-access-by-hand)
 - [Writing as a person](#writing-as-a-person)
+- [Capture correction cases (portable source build)](guides/revision-cases.md)
 - [Bringing existing notes in](#bringing-existing-notes-in)
 - [The eight tools](#the-eight-tools)
 - [Browse your memory](#browse-your-memory)

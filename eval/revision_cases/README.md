@@ -37,6 +37,25 @@ duplicate keys and reports the first mismatch without echoing supplied values.
 This is a single-case oracle for normalized test data. It cannot authenticate
 a producer or validate the producer's mapping from private IDs.
 
+## Live capture
+
+Run the [portable service capture](../../docs/guides/revision-cases.md)
+part of `hall-before-v1` in an isolated home with loopback HTTP and stdio.
+
+```sh
+cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --test revision_cases
+cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
+python3 eval/revision_cases/capture.py --binary rattle/rust/target/release/exograph --measure 30
+```
+
+[The check](capture.py) reads the private capture files as a test operator.
+It checks the actual scoped graph, revisions, dates and evidence across two
+commits and an index rebuild. It also exercises competing writers, duplicate
+occurrences, retries and the on-disk states on either side of the note rename.
+The measurement times individual stdio calls on a growing hall fixture,
+excluding process startup, and sums retained file lengths. Reader pagination
+and verdicts remain outside this check.
+
 ## Live baseline on main
 
 ```sh
