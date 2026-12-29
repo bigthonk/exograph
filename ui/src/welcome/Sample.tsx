@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { Button } from '../components/Button';
 import { SAMPLE_PROJECT, buildTextAlternative } from './sample-data';
@@ -49,6 +49,13 @@ export function Sample({
 
   const stepIndex = !corrected ? 0 : !followed ? 1 : 2;
   const { oldLine, correctionLine, dependentNote, missingRecordNote } = SAMPLE_PROJECT;
+  const actions = useRef<HTMLDivElement>(null);
+
+  // New evidence grows above the buttons. Keep the focused button and the next
+  // action together in view without changing where Tab goes.
+  useLayoutEffect(() => {
+    if (stepIndex > 0 || keptThursday) actions.current?.scrollIntoView({ block: 'nearest' });
+  }, [stepIndex, keptThursday]);
 
   const applyCorrection = () => {
     setCorrected(true);
@@ -280,7 +287,7 @@ export function Sample({
       </p>
 
       {/* Keyboard order: Change to Wednesday first, Reset sample immediately second (welcome-1). */}
-      <div className="flex flex-wrap gap-2">
+      <div ref={actions} className="flex scroll-my-2 flex-wrap gap-2">
         <Button
           ref={primaryRef}
           variant={corrected ? 'secondary' : 'primary'}

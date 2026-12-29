@@ -78,6 +78,38 @@ test('a clean install opens the welcome screen through the usual sign-in link', 
   }
 });
 
+test('the welcome sample keeps the next action in sight after each step', async ({ page }) => {
+  const root = tempRoot('sample');
+  let server: UiServer | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    server = await startUi(root, 'person:alice');
+    await open(page, server, '/');
+    const dialog = page.getByRole('dialog', { name: 'Sample memory' });
+    for (const viewport of [
+      { width: 1920, height: 1080 },
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.getByRole('button', { name: 'Try the sample' }).click();
+      await dialog.getByRole('button', { name: 'Change to Wednesday' }).click();
+      // Check before clicking or tabbing to the next action, which would scroll it into view.
+      const follow = dialog.getByRole('button', { name: 'Follow the correction' });
+      await expect(follow).toBeInViewport({ ratio: 1 });
+      await follow.click();
+      const inspect = dialog.getByRole('button', { name: 'Inspect why Thursday no longer holds' });
+      await expect(inspect).toBeEnabled();
+      await expect(inspect).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+    }
+  } finally {
+    await server?.stop();
+    removeRoot(root);
+  }
+});
+
 test('first run by keyboard, reset leaves real vaults alone, existing memory opens as usual', async ({
   page,
 }) => {
