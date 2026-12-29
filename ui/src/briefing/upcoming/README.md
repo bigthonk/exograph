@@ -58,7 +58,8 @@ example uses the [Harbor fixture](../../../../eval/briefing/README.md).
   range needs checking unless a visible withdrawal explains the cancellation.
   A later start already misses activation, even if that approval is cancelled.
 - **Confirmation needed** means the record needs a person to check it.
-  Examples include an inference, a future write stamp or changed code.
+  Examples include an inference, a future write stamp, changed code or an
+  endorsement whose text starts with `Dismissed`.
 
 Only direct `[endorsed]` pointers to the scheduled note and line count.
 An ID alone cannot identify the note when a line has been copied. An ordinary
@@ -67,9 +68,22 @@ with no visible pointer gives no assessment. The preview checks the start day al
 It cannot tell which people must approve, enforce a quorum or see reviews
 outside the selected project. It makes no additional requests or writes.
 
-**Dismiss** in Review also writes an `[endorsed]` line, starting with
-`Dismissed`. It sets a finding about the line aside and approves nothing, so
-the preview leaves out every endorsement whose text starts with that word.
+**Dismiss** in Review also writes an `[endorsed]` line. It sets a finding
+about the line aside and approves nothing. The server starts every dismissal
+with `Dismissed`, and **Endorse** accepts any text, so that word alone does
+not tell an approval from a dismissal.
+
+- The line Dismiss writes when you leave its text as offered is a dismissal,
+  and the preview leaves it out: `Dismissed [[Harbor shipping#^ec366db4bb10]]`,
+  followed by the `code://` anchors of the decision if it has any. An
+  endorsement typed with exactly that text reads the same and is left out too.
+- Any other endorsement whose text starts with `Dismissed` stays in the
+  preview with its link and gives **Confirmation needed**. A dismissal with a
+  comment does, and so does an approval that starts with
+  `Dismissed concerns about the schedule and approved`. The preview takes
+  neither an approval nor a gap from it. Follow the link and ask its author
+  which it is. Another endorsement that covers the start still shows as the
+  recorded approval.
 
 A pointer counts only when its name is sure to mean the scheduled note. The
 server looks a name up in the whole vault: a path first, then a title, then a

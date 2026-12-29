@@ -1,4 +1,5 @@
 import type { ObsLine } from '../../api/generated';
+import { lineBody, pointerText, textParts } from '../../provenance';
 import type { Change } from '../effective-changes/compare';
 import type { Loaded } from '../load';
 import { inScope, topFolder } from '../scope';
@@ -12,13 +13,15 @@ interface Source {
 
 export type Check =
   | { status: 'unknown'; approval?: Source; withdrawal?: Source }
-  | { status: 'confirm'; approval: Source; withdrawal?: Source }
+  | { status: 'confirm'; approval: Source; withdrawal?: Source; dismissed?: true }
   | { status: 'covered'; approval: Source }
   | { status: 'late'; approval: Source; from: string }
   | { status: 'gap'; approval: Source; end: string; withdrawal?: Source };
 
 interface Entry extends Source {
   record: ObsLine;
+  /** The line as the note has it. */
+  raw: string;
 }
 
 const key = (note: string, line: string) => JSON.stringify([note, line]);
@@ -39,8 +42,23 @@ const missingSource = ({ record }: Entry) =>
 
 // `review/dismiss` appends an `[endorsed]` line whose text starts with Dismissed: a
 // person set a review finding about the line aside. That settles the finding. It does
-// not approve the decision.
-const dismisses = (raw: string) => /^\s*- \[[^\]]*\]\s+Dismissed/.test(raw);
+// not approve the decision. The service puts the word in front of every dismissal, and
+// `review/accept` takes any text, also one that starts with that word. So the word alone
+// does not say which of the two a line is: it is no approval and no lack of one.
+const startsDismissed = (raw: string) =>
+  /^\s*- \[[^\]]*\]\s+Dismissed/.test(raw) || lineBody(raw).startsWith('Dismissed');
+
+/**
+ * Whether `raw` is the line `review/dismiss` writes for `decision` when the person gives
+ * no text: Dismissed, a pointer by the note's title, then each `code://` anchor of the
+ * line as written, and after that the marks the service adds. That line is a dismissal.
+ */
+function plainDismissal(raw: string, decision: Entry) {
+  const anchors = textParts(decision.raw).flatMap((p) => (p.kind === 'anchor' ? [p.text] : []));
+  const text = ['Dismissed', pointerText(decision.title, decision.line), ...anchors].join(' ');
+  const line = `- [endorsed] ${text}`;
+  return raw.startsWith(line + ' #stated (by:') && lineBody(raw) === lineBody(line);
+}
 
 /** Path order as the server keeps it: by code point. */
 function before(a: string, b: string) {
@@ -215,25 +233,31 @@ export function approvalChecks(project: Loaded, changes: Change[], today: string
         if (record.category === 'endorsed') incomplete = true;
         continue;
       }
-      const entry = { note: note.path, title: note.title, line: loc.line_id, record };
+      const entry = { note: note.path, title: note.title, line: loc.line_id, record, raw };
       index.set(key(note.path, loc.line_id), entry);
-      if (record.category === 'endorsed' && !dismisses(raw)) approvals.push(entry);
+      if (record.category === 'endorsed') approvals.push(entry);
     }
   }
 
   // Pointer targets are vault-local. An id alone can also occur in a copy, and so can a
   // name: a pointer counts for a start only when the name is verified to mean its note.
   for (const approval of approvals) {
+    const dismissed = startsDismissed(approval.raw);
     for (const p of approval.record.pointers) {
       if (p.type !== 'endorses') continue;
       const names = candidates(p.target);
       for (const path of names.paths) {
-        const change = index.has(key(path, p.line_id)) && starts.get(key(path, p.line_id));
-        if (!change) continue;
+        const decision = index.get(key(path, p.line_id));
+        const change = decision && starts.get(key(path, p.line_id));
+        if (!change || (dismissed && plainDismissal(approval.raw, decision))) continue;
+        // Whatever else starts with Dismissed may approve the start or set a finding
+        // aside. Neither an approval nor a gap rests on it: a person has to say which.
         const result: Check =
           !p.resolved || p.cut || names.paths.length > 1 || !names.sure(path)
             ? { status: 'unknown', approval }
-            : checkPeriod(approval, index, today, change.day);
+            : dismissed
+              ? { status: 'confirm', approval, dismissed: true }
+              : checkPeriod(approval, index, today, change.day);
         checks.set(change, combine(checks.get(change), result));
       }
     }

@@ -393,6 +393,181 @@ it('keeps the gap of an expiring approval when the decision is also dismissed', 
   expect(panel).not.toHaveTextContent(/Recorded approval|bbbbbbbbbbbb/);
 });
 
+// The service puts Dismissed in front of every text of `review/dismiss`, and `review/accept`
+// takes any text. These are lines the two routes appended for a scheduled decision, with
+// this fixture's names: the word alone does not say which of the two a line is.
+const POINTER = `[[Harbor shipping#^${LINE.scheduled}]]`;
+const UNCLEAR = [
+  [
+    'review/accept in its own words',
+    `Dismissed concerns about the schedule and approved ${POINTER}`,
+  ],
+  ['review/dismiss with a comment', `Dismissed ${POINTER} as a duplicate finding`],
+  ['review/dismiss with other words', `Dismissed Not a finding, the owner confirmed it ${POINTER}`],
+] as const;
+const stamped = (text: string) =>
+  `${text} #stated (by:alice@8f5c015b ${TODAY}) (unsourced - owner fiat, review inbox) (${TODAY})`;
+
+/** Makes `line` what a review route appended with `text`. */
+function review(line: ObsLine, rewrite: (line: ObsLine, raw: string) => void, text: string) {
+  dismissal(line, rewrite);
+  rewrite(line, `- [endorsed] ${stamped(text)}`);
+}
+
+it.each(UNCLEAR)(
+  'keeps a line that starts with Dismissed and asks which it is: %s',
+  async (_, text) => {
+    const { approval, rewrite, open } = fixture();
+    review(approval, rewrite, text);
+    open();
+    const panel = await preview();
+    expect(panel).toHaveTextContent('Confirmation needed');
+    expect(panel).toHaveTextContent('starts with “Dismissed”');
+    // Open from today, it would cover the start if it counted, and say nothing if dropped.
+    expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval|coverage unknown/);
+    expect(within(panel).getByRole('link', { name: /aaaaaaaaaaaa/ })).toHaveAttribute(
+      'href',
+      expect.stringContaining('line=aaaaaaaaaaaa'),
+    );
+  },
+);
+
+it.each(UNCLEAR)('reports no gap beside an approval that ends on the day: %s', async (_, text) => {
+  const { append, rewrite, open } = fixture();
+  review(append('bbbbbbbbbbbb', { from: TODAY }), rewrite, text);
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Confirmation needed');
+  expect(panel).not.toHaveTextContent(/Approval gap|Recorded approval|coverage unknown/);
+  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toHaveAttribute(
+    'href',
+    expect.stringContaining('line=bbbbbbbbbbbb'),
+  );
+});
+
+it('counts the line review/accept writes beside an approval that ends on the day', async () => {
+  const { append, rewrite, open } = fixture();
+  review(append('bbbbbbbbbbbb', { from: TODAY }), rewrite, `Accepted ${POINTER}`);
+  open();
+  const panel = await preview();
+  expect(panel).toHaveTextContent('Recorded approval on 2026-04-01');
+  expect(panel).not.toHaveTextContent(/Approval gap|Confirmation needed/);
+  expect(within(panel).getByRole('link', { name: /bbbbbbbbbbbb/ })).toBeVisible();
+});
+
+it('rests a recorded approval on a renewal and never on a line that starts with Dismissed', async () => {
+  const { approval, append, rewrite, api } = fixture();
+  // Both are open on the start day, and of two that cover the first in order is shown.
+  review(approval, rewrite, UNCLEAR[0][1]);
+  append('bbbbbbbbbbbb', { from: start });
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  const checks = [...approvalChecks(project, upcoming, TODAY).values()];
+  expect(checks).toMatchObject([{ status: 'covered', approval: { line: 'bbbbbbbbbbbb' } }]);
+  expect(checks).toHaveLength(1);
+});
+
+const ANCHOR =
+  'code://example.test/harbor/src/quay.rs#L1-L4@0123456789abcdef0123456789abcdef01234567';
+const OTHER =
+  'code://example.test/harbor/src/dock.rs#L1-L4@0123456789abcdef0123456789abcdef01234567';
+
+it.each([
+  // Without a text `review/dismiss` writes the word, the pointer by the note's title and
+  // each anchor of the line: `default_review_text` in the service. Only that is a dismissal.
+  ['the default text', [], `Dismissed ${POINTER}`, undefined],
+  [
+    'the default text with the anchors of the line',
+    [ANCHOR, OTHER],
+    `Dismissed ${POINTER} ${ANCHOR} ${OTHER}`,
+    undefined,
+  ],
+  ['an anchor the line does not have', [], `Dismissed ${POINTER} ${ANCHOR}`, 'confirm'],
+  ['an anchor of the line left out', [ANCHOR, OTHER], `Dismissed ${POINTER} ${ANCHOR}`, 'confirm'],
+  [
+    'the anchors in another order',
+    [ANCHOR, OTHER],
+    `Dismissed ${POINTER} ${OTHER} ${ANCHOR}`,
+    'confirm',
+  ],
+  ['no anchor where the line has one', [ANCHOR], `Dismissed ${POINTER}`, 'confirm'],
+  [
+    'a pointer by path',
+    [],
+    `Dismissed [[decisions/harbor-shipping#^${LINE.scheduled}]]`,
+    'confirm',
+  ],
+  ['a word that goes on', [], `Dismissedly ${POINTER}`, 'confirm'],
+  ['words after the pointer', [], `Dismissed ${POINTER} and approved`, 'confirm'],
+  [
+    'words between the marks',
+    [],
+    `Dismissed ${POINTER} #stated (by:alice@8f5c015b ${TODAY}) and approved`,
+    'confirm',
+  ],
+  ['a citation in the text', [], `Dismissed ${POINTER} src:[[Harbor sync 2026-03-02]]`, 'confirm'],
+  ['a period of its own', [], `@effective[2026-03-10,${start}) Dismissed ${POINTER}`, 'confirm'],
+  [
+    'a period of its own and more words',
+    [],
+    `@effective[2026-03-10,${start}) Dismissed concerns, approved ${POINTER}`,
+    'confirm',
+  ],
+  // The word later in the text says nothing: an approval as before, here one that ends on the day.
+  [
+    'the word not at the start',
+    [],
+    `@effective[2026-03-10,${start}) Not Dismissed ${POINTER}`,
+    'gap',
+  ],
+] as const)('reads %s as the service would have written it', async (_, anchors, text, status) => {
+  const { approval, rewrite, api } = fixture();
+  review(approval, rewrite, text);
+  approval.valid = { from: '2026-03-10', to: start };
+  const project = structuredClone(await loadProject(api, PROJECT));
+  const shipping = project.notes.find((n) => n.path === SHIPPING);
+  const decision = shipping?.lines.find((l) => l.loc.line_id === LINE.scheduled);
+  const number = decision?.loc.lines?.[0];
+  const raw = number === undefined ? undefined : shipping?.text.get(number);
+  if (!shipping || number === undefined || !raw?.includes(' #stated'))
+    throw new Error('Missing decision');
+  shipping.text.set(
+    number,
+    raw.replace(' #stated', [...anchors, '#stated'].map((a) => ' ' + a).join('')),
+  );
+  const { upcoming } = compare(project, TODAY, TODAY);
+  const checks = [...approvalChecks(project, upcoming, TODAY).values()];
+  expect(checks).toMatchObject(status ? [{ status, approval: { line: 'aaaaaaaaaaaa' } }] : []);
+  expect(checks).toHaveLength(status ? 1 : 0);
+});
+
+it('asks about the word after a tab too, where the line reader finds no category', async () => {
+  const { approval, rewrite, api } = fixture();
+  review(approval, rewrite, UNCLEAR[0][1]);
+  rewrite(approval, `- [endorsed]\t${stamped(UNCLEAR[0][1])}`);
+  approval.valid = { from: '2026-03-10', to: start };
+  const project = await loadProject(api, PROJECT);
+  const { upcoming } = compare(project, TODAY, TODAY);
+  expect([...approvalChecks(project, upcoming, TODAY).values()]).toMatchObject([
+    { status: 'confirm', approval: { line: 'aaaaaaaaaaaa' } },
+  ]);
+});
+
+it('keeps unknown coverage ahead of the question when the name is not verified', async () => {
+  const { approval, elsewhere, rewrite, api } = fixture();
+  elsewhere.push({ path: '', notes: 1 });
+  review(approval, rewrite, UNCLEAR[0][1]);
+  const checks = async () => {
+    const project = await loadProject(api, PROJECT);
+    const { upcoming } = compare(project, TODAY, TODAY);
+    return [...approvalChecks(project, upcoming, TODAY).values()];
+  };
+  expect(await checks()).toMatchObject([{ status: 'unknown', approval: { line: 'aaaaaaaaaaaa' } }]);
+  // The default text is a dismissal whatever its name may mean, and stays out as before.
+  dismissal(approval, rewrite);
+  expect(await checks()).toEqual([]);
+});
+
 it('withholds a renewal by title that a copy at the vault top would take', async () => {
   // The decision copied to `Harbor shipping.md` at the top of the vault: the server
   // resolves the title to that path first. The folder's reading has only its count.

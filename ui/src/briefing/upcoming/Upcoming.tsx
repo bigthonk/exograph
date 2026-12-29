@@ -37,6 +37,13 @@ function Approval({ check, vault, day }: { check: Check; vault: string; day: str
   const link = source(check.approval);
   switch (check.status) {
     case 'confirm':
+      if (check.dismissed)
+        return (
+          <p>
+            Confirmation needed. {link} starts with “Dismissed”. Check whether it approves this
+            decision or sets a review finding aside.
+          </p>
+        );
       return (
         <p>
           Confirmation needed. Check the approval in {link}.
