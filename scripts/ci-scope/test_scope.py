@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import placement
 import scope
 
 
@@ -178,6 +179,71 @@ class Required(unittest.TestCase):
             needs["scope"]["outputs"] = {}
             self.assertFalse(scope.passed(needs))
 
+
+class Placement(unittest.TestCase):
+    root = Path(__file__).resolve().parents[2]
+
+    @staticmethod
+    def job(name, status, local=False):
+        return {"name": name, "status": status, "started_at": None,
+                "labels": ["self-hosted", "linux", "x64", "rattle-builder"] if local else ["ubuntu-latest"]}
+
+    def choose(self, runs, **env):
+        env = {"SLOTS": "6", "TRUSTED": "true", "ROUTE": "full", "GH_TOKEN": "x",
+               "GITHUB_RUN_ID": "1", **env}
+        return placement.choose(env, read=lambda token, run: runs)
+
+    def test_knows_the_jobs_of_the_workflows(self):
+        ci = (self.root / ".github/workflows/ci.yml").read_text()
+        web = (self.root / ".github/workflows/web.yml").read_text()
+        matrix = web.split("        part:\n", 1)[1].split("\n    env:", 1)[0]
+        self.assertEqual([l.strip()[2:] for l in matrix.splitlines() if l.strip()], placement.WEB_PARTS)
+        for name, key in placement.NAMES.items():
+            if not key.startswith("web"):
+                self.assertIn(f"  {key}:\n    name: {name}\n", ci)
+                self.assertIn(f"contains(needs.scope.outputs.self_hosted, ',{key},')", ci)
+
+    def test_every_self_hosted_runner_choice_requires_a_trusted_run(self):
+        trusted = ("github.actor == github.repository_owner && "
+                   "github.triggering_actor == github.repository_owner && "
+                   "((github.event_name == 'push' && github.ref == 'refs/heads/main') || "
+                   "(github.event_name == 'pull_request' && "
+                   "github.event.pull_request.head.repo.full_name == github.repository && "
+                   "github.event.pull_request.user.login == github.repository_owner))")
+        found = 0
+        for path in (self.root / ".github/workflows").glob("*.yml"):
+            text = path.read_text()
+            lines = [l for l in text.splitlines()
+                     if "runs-on:" in l and ("'self-hosted'" in l or '"self-hosted"' in l
+                                             or "self-hosted," in l or ": self-hosted" in l
+                                             or "rattle-builder" in l)]
+            if lines:
+                self.assertIn(path.name, ("ci.yml", "web.yml"))
+            for line in lines:
+                found += 1
+                self.assertIn(f" && {trusted} && '[", line)
+                self.assertRegex(line, r""" \|\| '"(ubuntu-latest|ubuntu-24\.04)"'\) \}\}$""")
+        self.assertEqual(found, 6)
+
+    def test_off_untrusted_or_failing_means_hosted(self):
+        self.assertTrue(self.choose([]))
+        for env in ({"SLOTS": ""}, {"SLOTS": "0"}, {"SLOTS": "yes"}, {"TRUSTED": "false"},
+                    {"ROUTE": "other"}):
+            self.assertEqual(self.choose([], **env), [])
+
+        def broken(token, run):
+            raise OSError("down")
+        env = {"SLOTS": "6", "TRUSTED": "true", "ROUTE": "full", "GH_TOKEN": "x", "GITHUB_RUN_ID": "1"}
+        self.assertEqual(placement.choose(env, read=broken), [])
+
+    def test_follows_the_queue(self):
+        name = "Rattle rewrite (fmt, clippy, build, test)"
+        busy = [self.job("other", "queued")] * 400
+        self.assertEqual(set(self.choose([busy])), set(placement.ROUTES["full"]))
+        self.assertEqual(self.choose([[self.job(name, "in_progress", True)] * 12]), [])
+        self.assertLessEqual(set(self.choose([busy], ROUTE="ui")), set(placement.ROUTES["ui"]))
+        together = self.choose([busy + [self.job("CI scope", "in_progress")] * 3])
+        self.assertLess(len(together), len(placement.ROUTES["full"]))
 
 if __name__ == "__main__":
     unittest.main()

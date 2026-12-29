@@ -141,6 +141,30 @@ and assumes no savings from replacing the two workspace jobs with targeted
 Cargo tests. There is no estimate for the UI route, which keeps all the
 journeys. Actual savings need comparable post-change runs.
 
+## Self-hosted runners
+
+When the repository owner has self-hosted runners available, the repository
+variable `SELF_HOSTED_CI_RUNNERS` holds how many there are. The scope job then
+reads the unfinished jobs of other CI runs with [placement.py](placement.py)
+and sends each Cargo and Web job to whichever pool should finish it sooner.
+Pull requests from older branches keep using GitHub's hosted runners until
+they include this workflow.
+
+Only pushes to `main` and pull requests from branches of this repository,
+started by the repository owner, can run there. Pull requests from forks,
+manual runs, and the scope, cargo-deny, ShellCheck, comparison, demo and
+**Required checks** jobs always use GitHub's hosted runners. If reading the
+queue fails, the run stays on hosted runners too. Which checks run does not
+change.
+
+These runners give jobs no `sudo` or Docker. They come with Ubuntu's Git,
+rustup, Node.js, ShellCheck and the system libraries Chromium needs, and each
+has its own home, temporary directory and loopback network.
+
+Set `SELF_HOSTED_CI_RUNNERS` to `0` or delete it to send new jobs back to
+GitHub's hosted runners. Jobs already queued for the self-hosted runners wait
+there, so turn it off before stopping them. If a run is left waiting, cancel\nit and push again.
+
 ## Verify
 
 From the repository root, run `python3 scripts/ci-scope/test_scope.py` and
