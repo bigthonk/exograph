@@ -28,6 +28,7 @@ import {
 import { Coverage } from './Coverage';
 import { buildDigest, isPinned, isSeen, markOf, type Digest, type Item } from './digest';
 import { forgetDiscoveries } from './discover/forget';
+import { EffectiveChanges } from './effective-changes/EffectiveChanges';
 import { BriefingIcon } from './icon';
 import { ItemCard } from './ItemCard';
 import { atlasHref, evidenceHref } from './links';
@@ -299,19 +300,29 @@ export default function BriefingPage({
 
   // Read before any other note; useProject takes them as they are when a reading starts:
   // those with a pin, and that of the older line this day already has.
-  const localDay = useLocalDay();
+  const today = useLocalDay();
   const { state: offered } = useRediscoveryState(actor);
   const first = scope
     ? [
         ...vaultMemory(memory, scope.vault).pins.map((pin) => pin.note),
-        ...notesToRead(offered, scope, localDay),
+        ...notesToRead(offered, scope, today),
       ]
     : [];
   const project = useProject(scope, first);
   const { loaded } = project;
 
-  // Today is the reader's day, or the server's when a line it stamped says it is ahead.
-  const today = useMemo(
+  // On rollover, start another reading before React commits the comparison
+  // or remembers a visit based on yesterday's data.
+  const [readingDay, setReadingDay] = useState(today);
+  if (readingDay !== today) {
+    setReadingDay(today);
+    project.reload();
+  }
+
+  // Keep the Inspector's server-day convention for the existing cards,
+  // including writes already stamped tomorrow. Only the local calendar
+  // drives the comparison and advances the project checkpoint.
+  const digestDay = useMemo(
     () => currentDay(loaded?.notes.flatMap((note) => note.lines.map((line) => line.written)) ?? []),
     [loaded],
   );
@@ -327,9 +338,12 @@ export default function BriefingPage({
   const asked = location.since;
   const explicit = asked !== null && isDay(asked) && asked <= today ? asked : null;
   const since = explicit ?? auto.since;
+  // Only write time needs the hosted margin. The last visit itself is
+  // the day to compare against, including when reopening today's window.
+  const checkpoint = explicit ?? auto.visited ?? auto.since;
   const digest = useMemo(
-    () => (loaded ? buildDigest(loaded, { since, today }, memory) : null),
-    [loaded, since, today, memory],
+    () => (loaded ? buildDigest(loaded, { since, today: digestDay }, memory) : null),
+    [loaded, since, digestDay, memory],
   );
   const stale = project.error !== undefined && loaded !== undefined;
   // Whether this reading settles the window: only Changes depends on it, so a gap that
@@ -444,6 +458,18 @@ export default function BriefingPage({
         </Link>
       }
     >
+      {loaded && digest && !project.loading && !stale ? (
+        <EffectiveChanges
+          project={loaded}
+          checkpoint={checkpoint}
+          today={today}
+          incomplete={digest.incomplete.change || digest.notes.listed === 0}
+          activity={morning.reading?.window}
+          onOpen={(ref) => {
+            update((m) => rememberOpened(m, scope.vault, 'change', ref));
+          }}
+        />
+      ) : null}
       {recap}
       <LookBack
         show={show}
@@ -551,6 +577,9 @@ export default function BriefingPage({
                 : auto.visited !== null && since < auto.visited
                   ? `From ${since}, the day before your last visit on ${auto.visited}, to today, ${today}. The server’s day may be behind this browser’s, and write time is known only to the day.`
                   : `From ${since}, the day of your last visit, to today, ${today}. That day is included, because write time is known only to the day.`}
+          {digestDay > today
+            ? ` The cards below use the server’s day, ${digestDay}, to include writes it has already stamped. Effective changes uses your local day.`
+            : null}
         </p>
 
         {project.error ? (

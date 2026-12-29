@@ -309,7 +309,7 @@ def main(binary, work):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=HERE.parents[1] / "target/release/exograph")
+    parser.add_argument("--binary", type=Path, default=HERE.parents[1] / "rattle/rust/target/release/exograph")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         # The reader's own git settings must not reach the mirror.

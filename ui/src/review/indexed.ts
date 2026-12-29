@@ -5,6 +5,10 @@
 import type { ApiClient } from '../api/client';
 import type { AppendResult, ObsLine } from '../api/generated';
 
+/** Poll the queue and the comparison on the same schedule (spec 8.4). */
+export const INDEX_WAIT_MS = 15_000;
+export const INDEX_POLL_MS = 1_000;
+
 export interface IndexCheck {
   /** Where the lines were written, and their numbers and ids. */
   written: Pick<AppendResult, 'vault' | 'note' | 'written'>;

@@ -9,6 +9,7 @@ and an MCP session for every worker. No model, no account, and no network but lo
 cargo build --manifest-path rattle/rust/Cargo.toml --locked --release -p exograph
 python3 eval/hosted_writers/run.py                        # about a minute
 python3 eval/hosted_writers/run.py --only "a new note"    # the parts with this in their name
+python3 eval/hosted_writers/run.py --only disagreement --out disagreement.json
 python3 eval/hosted_writers/run.py --only latency --rounds 10
 python3 eval/hosted_writers/run.py --out report.json
 python3 eval/hosted_writers/hosted_writers_test.py        # checks the evaluation itself, no binary needed
@@ -120,6 +121,66 @@ judged, a new server reads every note back, and all is judged again.
   out of the team while the server restarts. Calls the server never takes. The marker in a line that
   is not its own. A service that never answers. A write that comes after its client gave up. More
   sessions than one credential may have.
+
+## When two workers disagree
+
+Should inspection release the Kilncheck lot? Welding says release and packing says hold.
+Both try to create the same note. In `disagreement: together` both requests reach the
+server before the write lock opens. Two more runs put both requests in flight at the
+relays and let one through first, once each way. The other worker must read again and
+append. Run all three with `--only disagreement` above or as part of the full run.
+
+| Stage | Fresh inspection session acting for Alice | Inspection acting alone |
+|---|---|---|
+| After the race | Two hits, two attributed lines, disputed | Zero hits, `not_found`, unknown |
+| After assembly explicitly adopts release | Three hits, both originals still readable, hold replaced | Zero hits, `not_found`, unknown |
+| After assembly withdraws that adoption | Four hits, disputed again | Zero hits, `not_found`, unknown |
+| After a delayed duplicate of the adoption | Same four hits, still disputed | Zero hits, `not_found`, unknown |
+| After assembly explicitly adopts hold | Five hits, both originals still readable, hold adopted | Zero hits, `not_found`, unknown |
+
+At every stage each reader opens a new session, searches notes for `Kilncheck` and reads
+the known handoff path in detail, even on a search miss. The check matches each hit
+to its line, words, author chain, credential trust and provenance. The two original
+reports have no outgoing pointers. Each decision and withdrawal must have a
+[resolved supersession](../../docs/CONTRACT.md#44-line-ids-and-pointers) with reverse
+references in both tools. In `[[Line 1#^…]]`, `Line 1` is the note title. The ID after
+`#^` identifies the cited observation in either order. The observation date stays fixed
+while the server stamps each write with its UTC day.
+
+Only assembly acting for Alice can decide this lot under the fixture's rule. Its first
+decision cites packing's hold. The withdrawal cites that decision and supplies no action.
+Both original reports remain evidence. Inspection must ask for a decision again, even
+though the index still shows the earlier supersession of hold. The later decision to
+hold cites welding's release. The offline tests also try the same words from workers
+without authority and a withdrawal while another adoption still applies. A withdrawal
+only cancels its target. This policy belongs to the reader. The server records ordinary
+`supersedes` lines and has no special withdrawal operation.
+
+After withdrawal, the original adoption request on its old checksum must get
+`stale_checksum`. Redelivering the same attempt through `Delivery` must find the
+original write without writing again. Before adoption, after withdrawal and after
+replay, picking the last of the two original reports must fail for `unsupported certainty`
+in each run, even when it predicts the later decision. Missing hits and missing lines
+have separate diagnostics. A partial or unavailable answer leaves the reader at
+`unknown`. Only a complete record can establish that the lot is disputed.
+
+Without Alice, inspection cannot see the team vault. Both replies must match the ones
+from before the note existed. That reader has no basis to say whether anyone objected.
+
+The JSON report keeps these parts' traces on failure too. Look in `parts[].facts` for
+write outcomes, hit and line counts, verified synthetic actors and line IDs, the answer
+and the last-writer control. Under `after.adoption`, compare the stamp (`written`) with
+the observation date (`date`) and the note title with the hold line number.
+Compare `withdrawn` with `replayed` and check both flags in `duplicate`. In each
+phase with a decision or withdrawal, `supersedes` gives the two IDs to look up in
+`citations`. In `replaced`, the new decision must point to the original release.
+Raw replies, exception text and credential details stay out
+of these traces. Keep any `--keep` directory private. It contains the server roots.
+
+This checks fixed sentences, one note and immediate discovery on the portable build.
+Search can lag by contract. The check reports a miss even if a later search would find
+the line. It measures neither general language understanding nor a model's choices.
+For conflicting facts in prewritten notes over stdio, see [disagreement](../disagreement/README.md).
 
 ## What is checked
 

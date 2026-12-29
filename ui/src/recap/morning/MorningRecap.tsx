@@ -13,6 +13,7 @@ import type { GraphEdge } from '../../api/generated';
 import { decisionText } from '../../atlas/decisionText';
 import { useLocalDay } from '../../briefing/rediscovery/day';
 import { noteName } from '../../briefing/scope';
+import { addDays, isDay } from '../../briefing/time';
 import { Button } from '../../components/Button';
 import { ErrorState, LoadingState } from '../../components/states';
 import {
@@ -30,6 +31,15 @@ import {
 import { useTheme } from '../../theme/theme-context';
 import { RecapPlayer } from '../player';
 import type { RecapChange, RecapWindow, WriteChange } from '../window';
+import {
+  clearReminders,
+  updateReminder,
+  useClearFailed,
+  useReminders,
+  type Reminder,
+} from './deferred';
+import { queueOf } from './queue';
+import { keyOf, type Ref } from './questions';
 import { isCut, type Reading } from './read';
 import type { Fate, Successor } from './replaced';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
@@ -306,6 +316,164 @@ const LINK_WORDS: Record<GraphEdge['kind'], string> = {
   anchor: 'points to code',
 };
 
+function Defer({
+  today,
+  loading,
+  save,
+}: {
+  today: string;
+  loading: boolean;
+  save: (until: string) => void;
+}) {
+  const [until, setUntil] = useState('');
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <label>
+        Defer until{' '}
+        <input
+          type="date"
+          value={until}
+          min={addDays(today, 1)}
+          max="9999-12-31"
+          className="rounded-md border border-line-control bg-surface px-2 py-1 text-fg"
+          onChange={(event) => setUntil(event.target.value)}
+        />
+      </label>
+      <Button disabled={loading || !isDay(until) || until <= today} onClick={() => save(until)}>
+        Defer
+      </Button>
+    </span>
+  );
+}
+
+function Questions({
+  reading,
+  queue,
+  viewer,
+  today,
+  loading,
+}: {
+  reading: Reading;
+  queue: ReturnType<typeof queueOf>;
+  viewer: string;
+  today: string;
+  loading: boolean;
+}) {
+  const { groups, incomplete, deferred, notices, revisions } = queue;
+  const [failed, setFailed] = useState(false);
+  const status = useRef<HTMLParagraphElement>(null);
+  const change = (ref: Ref, save?: { until: string; revision: string }) => {
+    setFailed(!updateReminder(viewer, ref, save));
+    status.current?.focus();
+  };
+  return (
+    <>
+      <p role="status" ref={status} tabIndex={-1} className="mt-3 text-md text-fg-muted">
+        {loading
+          ? 'Checking questions and deferrals…'
+          : incomplete
+            ? 'The list may be incomplete. Some records or citations could not be checked.'
+            : groups.length === 0 && deferred.length
+              ? 'No other open questions or disagreements. Review your deferrals below.'
+              : groups.length === 0
+                ? 'No open questions or disagreements in the agent writes in this recap.'
+                : 'Open questions and disagreements in this recap, grouped by the decisions they cite.'}
+      </p>
+      {failed ? (
+        <p role="alert">This browser could not save the change. Your deferrals are unchanged.</p>
+      ) : null}
+      {groups.length || deferred.length ? (
+        <p className="mt-2 text-sm text-fg-muted">
+          Deferrals are yours in this browser. A question comes back on the chosen local day or when
+          its evidence changes.
+        </p>
+      ) : null}
+      <Rows title="What still needs a decision" items={groups} keyOf={(group) => group.key}>
+        {({ vault, note, decision, items }) => {
+          const title = reading.titleOf({ vault, note }) ?? noteName(note);
+          const heading = decision?.words ?? `No verified decision link · ${title}`;
+          return (
+            <article aria-label={heading} className="rounded-md border border-line p-3">
+              <h4 className="text-md font-semibold text-fg">{heading}</h4>
+              <p className="text-sm text-fg-muted">
+                {title} ({vault}){' '}
+                {decision ? (
+                  <>
+                    {decision.replaced ? 'Superseded. ' : ''}
+                    {decision.support}{' '}
+                    <Source of={heading} vault={vault} note={note} line={decision.line} />
+                  </>
+                ) : null}
+              </p>
+              <ul className="mt-2 flex flex-col gap-3">
+                {[...items].map(([key, item]) => {
+                  const words = parseLine(item.activity.text).body || item.activity.text;
+                  const revision = revisions.get(key);
+                  return (
+                    <li
+                      key={key}
+                      className="flex flex-wrap items-center gap-2 text-sm text-fg-muted"
+                    >
+                      <span className="font-medium text-fg">{item.reason}</span>
+                      {notices.has(key) ? <strong>{notices.get(key)}</strong> : null}
+                      {item.late ? <span>Arrived late</span> : null}
+                      <ProvenanceChip provenance={item.activity.provenance} />
+                      {item.support}
+                      <Source of={words} vault={item.vault} note={item.note} line={item.line} />
+                      <span className="basis-full">
+                        <LineText text={words} />
+                      </span>
+                      {revision ? (
+                        <Defer
+                          key={revision}
+                          today={today}
+                          loading={loading}
+                          save={(until) => change(item, { until, revision })}
+                        />
+                      ) : !notices.has(key) ? (
+                        <span>Cannot defer until the evidence can be checked.</span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </article>
+          );
+        }}
+      </Rows>
+      <Rows title="Your deferrals" items={deferred} keyOf={({ key }) => key}>
+        {({ key, reminder, words, open }) => (
+          <article className="rounded-md border border-line p-3">
+            <p className="text-sm text-fg-muted">
+              {notices.has(key)
+                ? `Originally deferred until ${reminder.until}`
+                : `Deferred until ${reminder.until}`}
+            </p>
+            {words !== undefined ? (
+              <>
+                <LineText text={parseLine(words).body || words} />
+                <p className="text-sm text-fg-muted">
+                  {reading.titleOf(reminder) ?? noteName(reminder.note)} ({reminder.vault}){' '}
+                  <Source
+                    of={words}
+                    vault={reminder.vault}
+                    note={reminder.note}
+                    line={reminder.line}
+                  />
+                </p>
+              </>
+            ) : null}
+            {!open ? <p>{notices.get(key)}</p> : null}
+            <Button className="mt-2" onClick={() => change(reminder)}>
+              Undo defer
+            </Button>
+          </article>
+        )}
+      </Rows>
+    </>
+  );
+}
+
 function Changes({ reading }: { reading: Reading }) {
   const { window, titleOf, replaced } = reading;
   // A replacement counts from the day it starts, also when that comes while the page is open.
@@ -397,12 +565,21 @@ function Replay({ play }: { play: NonNullable<Reading['play']> }) {
   );
 }
 
-function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
+function Recap({
+  morning,
+  reading,
+  saved,
+}: {
+  morning: Morning;
+  reading: Reading;
+  saved: Reminder[] | null;
+}) {
   const { window, play } = reading;
   const { counts, coverage, candidate } = window;
   const { session } = morning;
   const viewer = viewerOf(session);
   const seen = useSeen(viewer);
+  const [unresolved, setUnresolved] = useState(false);
   const marked = candidate !== null && seen.until !== null && seen.until >= candidate.at;
   // A replay is of one reading: the next one starts with none open.
   const [openedFor, setOpenedFor] = useState<Reading | null>(null);
@@ -415,6 +592,25 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const said = useRef<HTMLParagraphElement>(null);
   const gaps = gapsOf(window);
   const unchecked = reading.replaced.gap;
+  const today = useLocalDay();
+  const available = (saved ?? []).filter(
+    ({ vault }) => session.vaults.read.includes(vault) && !reading.deniedVaults.has(vault),
+  );
+  // Another tab can add a reminder that our last reading did not yet know to check.
+  const known = new Set([...reading.checkedReminders, ...reading.questions.map(keyOf)]);
+  const checked = available.filter((ref) => morning.error || known.has(keyOf(ref)));
+  const queue = queueOf(
+    reading,
+    checked,
+    today,
+    !session.vaults.read.length ||
+      !candidate ||
+      counts.observations === null ||
+      window.late.some((write) => write.lineIds.length === 0) ||
+      coverage.baseline === 'scope-changed' ||
+      !!morning.error ||
+      !saved,
+  );
   const furtherHelps = gaps.some(({ help }) => help === 'further');
   // This button goes away once everything was read.
   const further = (
@@ -428,7 +624,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
       Read further
     </Button>
   );
-  const says = verdict(window);
+  const says = queue.notices.size || checked.length !== available.length ? '' : verdict(window);
   const first = coverage.baseline === 'first-visit';
   return (
     <>
@@ -536,7 +732,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
             Skip the replay
           </Button>
         ) : null}
-        {candidate && !marked ? (
+        {candidate && !marked && !unresolved ? (
           <Button
             onClick={() => {
               // This button goes away: the sentence that takes its place has the focus.
@@ -573,7 +769,35 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
           <Replay play={play} />
         </div>
       ) : null}
-      <Changes reading={reading} />
+      <Button
+        className="mt-4"
+        aria-pressed={unresolved}
+        variant={unresolved ? 'primary' : 'secondary'}
+        onClick={() => setUnresolved(!unresolved)}
+      >
+        Unresolved only
+      </Button>
+      {!unresolved && queue.notices.size ? (
+        <p role="status" className="mt-2 text-md text-fg">
+          Deferred items need attention. Choose Unresolved only to review them.
+        </p>
+      ) : null}
+      {reading.evidence.limited && !furtherHelps && unchecked !== 'budget' ? (
+        <div className="mt-2 text-sm text-fg-muted">
+          The recap reached its limit on checking question links. {further}
+        </div>
+      ) : null}
+      {unresolved ? (
+        <Questions
+          reading={reading}
+          queue={queue}
+          viewer={viewer}
+          today={today}
+          loading={morning.loading || checked.length !== available.length}
+        />
+      ) : (
+        <Changes reading={reading} />
+      )}
       <details className="mt-6 text-md text-fg-muted">
         <summary className="cursor-pointer text-fg">
           What the recap counts, and what it keeps
@@ -643,6 +867,9 @@ function Failure({
 
 export function MorningRecap({ morning }: { morning: Morning }) {
   const heading = useId();
+  const viewer = viewerOf(morning.session);
+  const saved = useReminders(viewer);
+  const clearFailed = useClearFailed(viewer);
   const { reading, error, loading, reload } = morning;
   const title = useRef<HTMLHeadingElement>(null);
   // The failure goes away with its buttons, so the focus goes to the heading above it.
@@ -659,6 +886,14 @@ export function MorningRecap({ morning }: { morning: Morning }) {
       <h2 ref={title} id={heading} tabIndex={-1} className="text-lg text-fg">
         While you were away
       </h2>
+      {!saved || clearFailed ? (
+        <p role="alert">
+          {clearFailed
+            ? 'This browser could not clear your deferrals.'
+            : 'This browser could not read your deferrals.'}{' '}
+          <Button onClick={() => clearReminders(viewer)}>Clear deferrals</Button>
+        </p>
+      ) : null}
       {error ? (
         <div className="mt-3">
           <Failure
@@ -679,7 +914,7 @@ export function MorningRecap({ morning }: { morning: Morning }) {
               Reading the recap again…
             </p>
           ) : null}
-          <Recap morning={morning} reading={reading} />
+          <Recap morning={morning} reading={reading} saved={saved} />
         </>
       ) : loading ? (
         <div className="mt-3">
