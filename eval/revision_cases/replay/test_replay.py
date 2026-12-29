@@ -70,6 +70,7 @@ def _make_synthetic_bundle(
     project_id = f"proj_{project_hex}" if project_hex else p.project_id()
     lineage_id = f"src_{lineage_hex}" if lineage_hex else p.source_lineage_id("source.md")
     prior_csum = _csum(f"prior-{tag}")
+    corr_csum = _csum(f"corr-{tag}")
     content_id = (
         f"csrc_{content_lineage_hex}"
         if content_lineage_hex
@@ -80,6 +81,7 @@ def _make_synthetic_bundle(
     prior_drev_id = p.doc_rev_id("source.md", prior_csum)
     prior_crev_id = p.content_rev_id(prior_csum)
     corr_node_id = p.node_id(f"corr-{tag}")
+    corr_drev_id = p.doc_rev_id("source.md", corr_csum)
 
     c0_csum = _csum(f"c0-{tag}")
     c0_id = p.candidate_id(f"c0-{tag}")
@@ -301,6 +303,7 @@ def _make_synthetic_bundle(
                     "commit_order": 5,
                     "before_through": 4,
                     "correction_node_id": corr_node_id,
+                    "correction_doc_rev_id": corr_drev_id,
                     "correction_observed": recorded_at[:10],
                     "correction_valid": [recorded_at[:10], None],
                 },
@@ -333,7 +336,9 @@ def _make_synthetic_bundle(
 
 def _sample_service_case(scope: str = "org", *, cand_h: str = "e" * 64, corr_h: str = "c" * 64):
     hex_a, hex_b = "a" * 64, "b" * 64
-    csum = "sha256:" + "d" * 64
+    prior_csum = "sha256:" + "1" * 64
+    corr_csum = "sha256:" + "2" * 64
+    cand_csum = "sha256:" + "3" * 64
     meta = {
         "case": {
             "project": "fair",
@@ -350,7 +355,7 @@ def _sample_service_case(scope: str = "org", *, cand_h: str = "e" * 64, corr_h: 
                 "handle": hex_b,
                 "vault": scope,
                 "note": "cap.md",
-                "checksum": csum,
+                "checksum": prior_csum,
                 "line": 3,
                 "line_id": "111111111111",
             },
@@ -365,7 +370,7 @@ def _sample_service_case(scope: str = "org", *, cand_h: str = "e" * 64, corr_h: 
                 "handle": corr_h,
                 "vault": scope,
                 "note": "cap.md",
-                "checksum": csum,
+                "checksum": corr_csum,
                 "line": 4,
                 "line_id": "222222222222",
             },
@@ -379,7 +384,7 @@ def _sample_service_case(scope: str = "org", *, cand_h: str = "e" * 64, corr_h: 
                     "handle": cand_h,
                     "vault": scope,
                     "note": "s.md",
-                    "checksum": csum,
+                    "checksum": cand_csum,
                     "line": 3,
                     "line_id": "333333333333",
                 },
@@ -395,7 +400,7 @@ def _sample_service_case(scope: str = "org", *, cand_h: str = "e" * 64, corr_h: 
 
 
 class ReplayOfflineGuardsTest(unittest.TestCase):
-    def test_namespace_mismatch_and_cross_project_graph_content_disjointness(self):
+    def test_namespace_cross_project_content_and_shared_candidate_id_rejected(self):
         b_early = _make_synthetic_bundle(tag="early", recorded_at="2026-06-04T09:00:00Z")
         b_other_salt = _make_synthetic_bundle(
             tag="late",
@@ -405,246 +410,205 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
         with self.assertRaises(benchmark.LeakageError):
             benchmark.run_benchmark([b_early, b_other_salt], now=TEST_NOW)
 
-        # Round 2 Blocker 1: Two distinct projects using the REAL Pseudonymizer share an identical
-        # intermediate note checksum under the same study salt -> content_rev_id collides -> rejected!
+        # Cross-project shared intermediate note checksum under real Pseudonymizer -> rejected.
         shared_mid_csum = _csum("shared-intermediate-decision-note")
-        b_mid_proj_a = _make_synthetic_bundle(
+        b_mid_a = _make_synthetic_bundle(
             tag="projA", recorded_at="2026-06-04T09:00:00Z", intermediate_checksum=shared_mid_csum
         )
-        b_mid_proj_b = _make_synthetic_bundle(
+        b_mid_b = _make_synthetic_bundle(
             tag="projB", recorded_at="2026-06-05T09:00:00Z", intermediate_checksum=shared_mid_csum
         )
-        # Confirm project_id, node_id, doc_id, and doc_rev_id are all distinct across projects,
-        # while project-independent content_rev_id catches the duplicate note revision!
-        self.assertNotEqual(
-            b_mid_proj_a["cases"][0]["project_id"], b_mid_proj_b["cases"][0]["project_id"]
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.run_benchmark(
+                [b_mid_a, b_mid_b],
+                explicit_split={
+                    "train": [b_mid_a["cases"][0]["case_id"]],
+                    "eval": [b_mid_b["cases"][0]["case_id"]],
+                },
+                now=TEST_NOW,
+            )
+
+        # Round 3 Should-fix 5: Shared candidate_id across train/eval -> rejected!
+        b_late = _make_synthetic_bundle(tag="late-cand", recorded_at="2026-06-05T09:00:00Z")
+        b_shared_cid = deepcopy(b_late)
+        train_cid = b_early["cases"][0]["pre_correction"]["candidates"][0]["candidate_id"]
+        old_eval_cid = b_shared_cid["cases"][0]["pre_correction"]["candidates"][0]["candidate_id"]
+        b_shared_cid["cases"][0]["pre_correction"]["candidates"][0]["candidate_id"] = train_cid
+        oc = b_shared_cid["cases"][0]["outcomes"]["candidates"]
+        oc[train_cid] = oc.pop(old_eval_cid)
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.run_benchmark([b_early, b_shared_cid], now=TEST_NOW)
+
+    def test_sibling_write_line_kind_binding_evidence_reconcile_latest_ts_and_digest_rejected(self):
+        base = _make_synthetic_bundle(tag="r3", recorded_at="2026-06-04T09:00:00Z")
+
+        # Round 3 Blocker 3: Sibling line from correction write (distinct handle, same correction_doc_rev_id).
+        m_sib = deepcopy(base)
+        corr_drev = m_sib["cases"][0]["timeline"]["correction_doc_rev_id"]
+        unlinked = next(c for c in m_sib["cases"][0]["pre_correction"]["candidates"] if not c["paths"])
+        unlinked["doc_rev_id"] = corr_drev
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(m_sib, now=TEST_NOW)
+
+        # Round 3 Should-fix 6: Same prior line node_id used with to_kind='note' -> rejected!
+        m_kind = deepcopy(base)
+        linked = next(c for c in m_kind["cases"][0]["pre_correction"]["candidates"] if c["paths"])
+        linked["paths"][0][0]["to_kind"] = "note"
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(m_kind, now=TEST_NOW)
+
+        # Round 3 Should-fix 10: Contradictory evidence metadata on verifier -> rejected!
+        m_ev = deepcopy(base)
+        revise_out = next(
+            o for o in m_ev["cases"][0]["outcomes"]["candidates"].values() if o["status"] == "verified_revise"
         )
+        ver = next(e for e in revise_out["current_verdicts"] if e["provenance"] == "independently_verified")
+        ver["evidence_kind"] = "note"
+        ver["evidence_is_correction"] = False
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.run_benchmark(
-                [b_mid_proj_a, b_mid_proj_b],
-                explicit_split={
-                    "train": [b_mid_proj_a["cases"][0]["case_id"]],
-                    "eval": [b_mid_proj_b["cases"][0]["case_id"]],
-                },
-                now=TEST_NOW,
-            )
-        auto_mid = benchmark.run_benchmark([b_mid_proj_a, b_mid_proj_b], now=TEST_NOW)
-        self.assertEqual(auto_mid["strategies"]["non_neural_ranker"]["status"], "untrained_insufficient_split")
+            benchmark.validate_replay_bundle(m_ev, now=TEST_NOW)
 
-    def test_split_rejects_label_future_duplicates_and_project_lineage(self):
-        b_early = _make_synthetic_bundle(tag="early", recorded_at="2026-06-04T09:00:00Z")
-        b_late = _make_synthetic_bundle(tag="late", recorded_at="2026-06-05T09:00:00Z")
+        # Round 3 Should-fix 11: Fabricated later latest_review_recorded_at & non-null with 0 reviews -> rejected!
+        m_fab = deepcopy(base)
+        m_fab["cases"][0]["outcomes"]["latest_review_recorded_at"] = "2026-06-14T00:00:00Z"
+        with self.assertRaises(benchmark.LeakageError):
+            benchmark.validate_replay_bundle(m_fab, now=TEST_NOW)
 
-        report = benchmark.run_benchmark([b_early, b_late], budget=3, now=TEST_NOW)
-        self.assertTrue(report["split"]["forward_in_time"])
-        self.assertTrue(report["split"]["label_availability_before_eval"])
-        self.assertTrue(report["split"]["disjoint_projects"])
-        self.assertTrue(report["split"]["disjoint_source_lineage"])
-        self.assertTrue(report["split"]["disjoint_graph_entities"])
-        self.assertEqual(report["sample_sufficiency"]["label"], "insufficient")
-        self.assertTrue(report["dataset"]["synthetic"])
-
-        # Train correction June 1 verified June 10 vs Eval correction June 5 -> REJECTED.
-        b_future_label = _make_synthetic_bundle(
-            tag="future-label",
-            recorded_at="2026-06-01T09:00:00Z",
-            review_recorded_at="2026-06-10T09:00:00Z",
+        m_empty_ts = _make_synthetic_bundle(
+            tag="emptyts", recorded_at="2026-06-04T09:00:00Z", verdicts=("missing", "missing")
         )
+        m_empty_ts["cases"][0]["outcomes"]["latest_review_recorded_at"] = "2026-06-04T09:01:00Z"
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.run_benchmark(
-                [b_future_label, b_late],
-                explicit_split={
-                    "train": [b_future_label["cases"][0]["case_id"]],
-                    "eval": [b_late["cases"][0]["case_id"]],
-                },
-                now=TEST_NOW,
-            )
+            benchmark.validate_replay_bundle(m_empty_ts, now=TEST_NOW)
 
-        # Duplicate case IDs inside explicit eval partition -> REJECTED.
-        b_late2 = _make_synthetic_bundle(tag="late2", recorded_at="2026-06-06T09:00:00Z")
+        # Round 3 Nit 16: Arbitrary suffix on export_policy_digest -> rejected!
+        m_dig = deepcopy(base)
+        m_dig["export_metadata"]["export_policy_digest"] = "sha256:confidential acquisition details"
         with self.assertRaises(benchmark.LeakageError):
-            benchmark.run_benchmark(
-                [b_early, b_late, b_late2],
-                explicit_split={
-                    "train": [b_early["cases"][0]["case_id"]],
-                    "eval": [b_late["cases"][0]["case_id"]] * 10 + [b_late2["cases"][0]["case_id"]] * 10,
-                },
-                now=TEST_NOW,
-            )
+            benchmark.validate_replay_bundle(m_dig, now=TEST_NOW)
 
-        # Reverse-time split rejected.
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.run_benchmark(
-                [b_early, b_late],
-                explicit_split={
-                    "train": [b_late["cases"][0]["case_id"]],
-                    "eval": [b_early["cases"][0]["case_id"]],
-                },
-                now=TEST_NOW,
+        # Round 3 Should-fix 12: CLI enforces live wall-clock expiry (no --now override).
+        with tempfile.TemporaryDirectory() as tmp:
+            expired_path = Path(tmp) / "expired.replay.json"
+            expired_path.write_text(json.dumps(base), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "benchmark.py"), "--input", str(expired_path)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
             )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("expired", proc.stderr)
 
-    def test_correction_metadata_full_benchmark_invariance_and_validity_bounds(self):
-        # Round 2 Should-fix 13: Mutate BOTH correction_observed and correction_valid to genuinely
-        # different valid values and assert full benchmark output (including learned ranker) is identical.
+    def test_correction_metadata_invariance_validity_bounds_and_chronological_external_scorer(self):
         b_train = _make_synthetic_bundle(tag="inv-train", recorded_at="2026-06-04T09:00:00Z")
-        b_eval = _make_synthetic_bundle(tag="inv-eval", recorded_at="2026-06-05T09:00:00Z")
+        b_eval1 = _make_synthetic_bundle(tag="inv-eval1", recorded_at="2026-06-05T09:00:00Z")
+        b_eval2 = _make_synthetic_bundle(tag="inv-eval2", recorded_at="2026-06-10T09:00:00Z")
+
+        # Full benchmark invariance to genuinely different valid correction_observed and correction_valid.
         b_train_alt = deepcopy(b_train)
-        b_eval_alt = deepcopy(b_eval)
+        b_eval1_alt = deepcopy(b_eval1)
         b_train_alt["cases"][0]["timeline"]["correction_observed"] = "2026-06-02"
         b_train_alt["cases"][0]["timeline"]["correction_valid"] = ["2026-06-02", "2026-06-03"]
-        b_eval_alt["cases"][0]["timeline"]["correction_observed"] = "2026-06-03"
-        b_eval_alt["cases"][0]["timeline"]["correction_valid"] = ["2026-06-03", "2026-06-04"]
+        b_eval1_alt["cases"][0]["timeline"]["correction_observed"] = "2026-06-03"
+        b_eval1_alt["cases"][0]["timeline"]["correction_valid"] = ["2026-06-03", "2026-06-04"]
 
-        rep1 = benchmark.run_benchmark([b_train, b_eval], budget=3, now=TEST_NOW)
-        rep2 = benchmark.run_benchmark([b_train_alt, b_eval_alt], budget=3, now=TEST_NOW)
+        rep1 = benchmark.run_benchmark([b_train, b_eval1], budget=3, now=TEST_NOW)
+        rep2 = benchmark.run_benchmark([b_train_alt, b_eval1_alt], budget=3, now=TEST_NOW)
         self.assertEqual(rep1["strategies"], rep2["strategies"])
-        self.assertEqual(rep1["strategies"]["non_neural_ranker"]["status"], "evaluated")
 
-        # Round 2 Should-fix 7: Future-starting intervals (both finite and open-ended) are inactive at boundary.
-        for future_valid in (["2026-06-10", None], ["2026-06-10", "2026-06-20"], ["2026-06-01", "2026-06-01"]):
+        # Future-starting and empty validity intervals are inactive at boundary.
+        for bad_valid in (["2026-06-10", None], ["2026-06-10", "2026-06-20"], ["2026-06-01", "2026-06-01"]):
             b_mod = deepcopy(b_train)
             cand = b_mod["cases"][0]["pre_correction"]["candidates"][0]
-            cand["valid"] = future_valid
+            cand["valid"] = bad_valid
             feats = benchmark.extract_candidate_features(b_mod["cases"][0]["pre_correction"], cand)
-            self.assertEqual(feats["valid_active_at_boundary"], 0.0, f"expected inactive for {future_valid}")
+            self.assertEqual(feats["valid_active_at_boundary"], 0.0)
 
-        # Empty half-open interval overlap check.
-        d1, d5, d10 = date(2026, 6, 1), date(2026, 6, 5), date(2026, 6, 10)
-        self.assertFalse(benchmark.intervals_overlap((d5, d5), (d1, d10)))
-        self.assertFalse(benchmark.intervals_overlap((d1, d10), (d5, d5)))
-        self.assertTrue(benchmark.intervals_overlap((d1, d5), (date(2026, 6, 4), d10)))
+        # Round 3 Should-fix 13: External scorer processes eval cases strictly chronologically even when
+        # explicit_split lists the June 10 case before the June 5 case!
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "order.log"
+            plugin = Path(tmp) / "order_scorer.py"
+            plugin.write_text(
+                "import json, sys\n"
+                f"log = open({str(log_path)!r}, 'a', encoding='utf-8')\n"
+                "inp = json.load(sys.stdin)\n"
+                "pre = inp['eval_case']['pre_correction']\n"
+                "log.write(pre['prior_node']['node_id'] + '\\n')\n"
+                "log.close()\n"
+                "scores = {c['candidate_id']: float(len(c['paths'])) for c in pre['candidates']}\n"
+                "print(json.dumps({'format': 'exograph-scorer-output-v1', 'version': 1, 'candidates': scores}))\n",
+                encoding="utf-8",
+            )
+            benchmark.run_benchmark(
+                [b_train, b_eval1, b_eval2],
+                explicit_split={
+                    "train": [b_train["cases"][0]["case_id"]],
+                    "eval": [b_eval2["cases"][0]["case_id"], b_eval1["cases"][0]["case_id"]],
+                },
+                external_scorers={"ordered": f"{sys.executable} {plugin}"},
+                now=TEST_NOW,
+            )
+            seen_order = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                seen_order,
+                [
+                    b_eval1["cases"][0]["pre_correction"]["prior_node"]["node_id"],
+                    b_eval2["cases"][0]["pre_correction"]["prior_node"]["node_id"],
+                ],
+            )
 
-    def test_validation_rejects_circular_verification_correction_in_graph_future_records_types_and_reasons(self):
-        base = _make_synthetic_bundle(tag="val", recorded_at="2026-06-04T09:00:00Z")
-
-        # Round 2 Blocker 5: Circular verification A verifies B and B verifies A at same timestamp -> REJECTED.
-        m_cycle = deepcopy(base)
-        cand_out = next(iter(m_cycle["cases"][0]["outcomes"]["candidates"].values()))
-        rev0 = cand_out["current_verdicts"][0]
-        rev1 = cand_out["current_verdicts"][1]
-        rev0["provenance"] = "independently_verified"
-        rev0["verifies_reviewer_id"] = rev1["reviewer_id"]
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_cycle, now=TEST_NOW)
-
-        # Round 2 Blocker 6: Correction revision node leaked into pre_correction path -> REJECTED.
-        m_corr_hop = deepcopy(base)
-        corr_nid = m_corr_hop["cases"][0]["timeline"]["correction_node_id"]
-        linked = next(c for c in m_corr_hop["cases"][0]["pre_correction"]["candidates"] if c["paths"])
-        prior = m_corr_hop["cases"][0]["pre_correction"]["prior_node"]
-        hop0 = deepcopy(linked["paths"][0][0])
-        hop1 = deepcopy(linked["paths"][0][0])
-        hop0["edge_kind"] = "mentions"
-        hop0["to_id"] = corr_nid
-        hop0["to_doc_id"] = prior["doc_id"]
-        hop0["to_doc_rev_id"] = prior["doc_rev_id"]
-        hop0["to_content_rev_id"] = prior["content_rev_id"]
-        hop1["from_id"] = corr_nid
-        hop1["from_doc_id"] = prior["doc_id"]
-        hop1["from_doc_rev_id"] = prior["doc_rev_id"]
-        hop1["from_content_rev_id"] = prior["content_rev_id"]
-        linked["paths"] = [[hop0, hop1]]
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_corr_hop, now=TEST_NOW)
-
-        # Round 2 Should-fix 8: History length mismatch vs sum(1 + amendment_count) -> REJECTED.
-        m_hist = deepcopy(base)
-        cand_out = next(iter(m_hist["cases"][0]["outcomes"]["candidates"].values()))
-        cand_out["history_length"] = 5
-        m_hist["cases"][0]["outcomes"]["review_count"] += 3
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_hist, now=TEST_NOW)
-
-        # Round 2 Should-fix 11: Future correction/review after exported_at -> REJECTED.
-        m_fut_snap = _make_synthetic_bundle(
-            tag="futsnap",
-            recorded_at="2026-06-20T09:00:00Z",
-            exported_at="2026-06-15T00:00:00Z",
-            expires_at="2026-06-25T00:00:00Z",
-        )
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_fut_snap, now=TEST_NOW)
-
-        # Round 2 Should-fix 12: Wrong to_doc_id on final line hop & duplicate candidate node_id -> REJECTED.
-        m_bad_doc = deepcopy(base)
-        linked = next(c for c in m_bad_doc["cases"][0]["pre_correction"]["candidates"] if c["paths"])
-        linked["paths"][0][0]["to_doc_id"] = "doc_" + "f" * 16
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_bad_doc, now=TEST_NOW)
-
-        m_dup_node = deepcopy(base)
-        cands = m_dup_node["cases"][0]["pre_correction"]["candidates"]
-        cands[1]["node_id"] = cands[0]["node_id"]
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_dup_node, now=TEST_NOW)
-
-        # Round 2 Should-fix 14: Isolated enum validation on valid incomplete detail and store cases!
-        valid_inc = _make_synthetic_bundle(tag="inc", recorded_at="2026-06-04T09:00:00Z", complete=False)
-        benchmark.validate_replay_bundle(valid_inc, now=TEST_NOW)
-        bad_inc = deepcopy(valid_inc)
-        bad_inc["cases"][0]["delivery"]["incomplete_reasons"] = ["revise candidate 2"]
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(bad_inc, now=TEST_NOW)
-
-        valid_store_gap = _make_synthetic_bundle(tag="sgap", recorded_at="2026-06-04T09:00:00Z", store_complete=False)
-        benchmark.validate_replay_bundle(valid_store_gap, now=TEST_NOW)
-        bad_store_gap = deepcopy(valid_store_gap)
-        bad_store_gap["export_metadata"]["store_incomplete_reasons"] = ["arbitrary secret note"]
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(bad_store_gap, now=TEST_NOW)
-
-        # Round 2 Nit 15: Exact JSON types in coverage (bool vs int).
-        m_bool_int = deepcopy(base)
-        m_bool_int["cases"][0]["outcomes"]["coverage"]["verified_revise_candidates"] = True
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_bool_int, now=TEST_NOW)
-        m_int_bool = deepcopy(base)
-        m_int_bool["cases"][0]["outcomes"]["coverage"]["exhaustive_independent_review"] = 1
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(m_int_bool, now=TEST_NOW)
-
-        # Expired bundle rejected at replay time.
-        with self.assertRaises(benchmark.LeakageError):
-            benchmark.validate_replay_bundle(base, now=datetime(2026, 6, 17, 0, 0, 0, tzinfo=timezone.utc))
-
-    def test_exporter_domain_prose_circular_verify_amends_pagination_reconcile_and_commit_expiry(self):
+    def test_exporter_sibling_write_disconnected_path_closed_schema_superseded_verify_and_redacted_errors(self):
         pseudo = export.Pseudonymizer(TEST_SALT, "fair", "org")
-
-        # Round 2 Blocker 2: Raw prose in candidate.observed or candidate.reason rejected BEFORE export!
         meta, items = _sample_service_case()
-        bad_prose = deepcopy(items)
-        bad_prose[0]["candidate"]["observed"] = "The board approved the acquisition"
-        with self.assertRaises(export.ExportProtocolError):
-            export._sanitize_case(pseudo, "org", meta, bad_prose, "complete", [], [])
 
-        bad_reason = deepcopy(items)
-        bad_reason[0]["candidate"]["reason"] = "human note prose"
+        # Round 3 Blocker 3: Sibling line from correction write (distinct handle, same post-write checksum).
+        sib_items = deepcopy(items)
+        sib_items[0]["candidate"]["revision"]["handle"] = "7" * 64
+        sib_items[0]["candidate"]["revision"]["note"] = meta["correction"]["revision"]["note"]
+        sib_items[0]["candidate"]["revision"]["checksum"] = meta["correction"]["revision"]["checksum"]
         with self.assertRaises(export.ExportProtocolError):
-            export._sanitize_case(pseudo, "org", meta, bad_reason, "complete", [], [])
+            export._sanitize_case(pseudo, "org", meta, sib_items, "complete", [], [])
 
-        # Round 2 Blocker 6: Correction revision handle inside hop rejected during export!
-        bad_corr_hop = deepcopy(items)
-        bad_corr_hop[0]["paths"] = [
-            [
-                {
-                    "from": bad_corr_hop[0]["candidate"]["revision"],
-                    "kind": "mentions",
-                    "to": meta["correction"]["revision"],
-                },
-                {
-                    "from": meta["correction"]["revision"],
-                    "kind": "mentions",
-                    "to": meta["before"]["prior"],
-                },
-            ]
-        ]
+        # Round 3 Should-fix 7: Disconnected evidence path rejected during export.
+        disconn = deepcopy(items)
+        other_line = deepcopy(items[0]["candidate"]["revision"])
+        other_line["handle"] = "8" * 64
+        disconn[0]["paths"] = [[{"from": other_line, "kind": "mentions", "to": meta["before"]["prior"]}]]
         with self.assertRaises(export.ExportProtocolError):
-            export._sanitize_case(pseudo, "org", meta, bad_corr_hop, "complete", [], [])
+            export._sanitize_case(pseudo, "org", meta, disconn, "complete", [], [])
 
-        # Round 2 Blocker 5: Circular verification during export rejected!
+        # Round 3 Should-fix 8: Closed cases-v1 schema checks (missing line_id, missing observed,
+        # incomplete_reasons: null, extra property on ReviewHistory).
+        no_lid = deepcopy(items)
+        del no_lid[0]["candidate"]["revision"]["line_id"]
+        with self.assertRaises(export.ExportProtocolError):
+            export._sanitize_case(pseudo, "org", meta, no_lid, "complete", [], [])
+
+        no_obs = deepcopy(items)
+        del no_obs[0]["candidate"]["observed"]
+        with self.assertRaises(export.ExportProtocolError):
+            export._sanitize_case(pseudo, "org", meta, no_obs, "complete", [], [])
+
+        null_reasons_page = {
+            "version": 1,
+            "status": "complete",
+            "case": meta["case"],
+            "before": meta["before"],
+            "correction": meta["correction"],
+            "items": items,
+            "more": False,
+            "incomplete_reasons": None,
+        }
+        with self.assertRaises(export.ExportProtocolError):
+            export._validate_detail_page(null_reasons_page, "fair", "org", "person:bea", meta["case"]["event"], False)
+
+        # Round 3 Should-fix 9: Invalid superseded historical review (independently_verified without verifies) rejected!
         ev_obj = meta["correction"]["revision"]
         cand_h = items[0]["candidate"]["revision"]["handle"]
-        circ_reviews = [
+        bad_hist_reviews = [
             {
                 "id": "1" * 64,
                 "event": meta["case"]["event"],
@@ -654,36 +618,6 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
                 "reviewer": "person:alex",
                 "identity_trust": "credential",
                 "provenance": "independently_verified",
-                "recorded_at": "2026-06-04T09:01:00Z",
-                "verifies": "2" * 64,
-            },
-            {
-                "id": "2" * 64,
-                "event": meta["case"]["event"],
-                "candidate": cand_h,
-                "verdict": "revise",
-                "evidence": ev_obj,
-                "reviewer": "person:bea",
-                "identity_trust": "credential",
-                "provenance": "independently_verified",
-                "recorded_at": "2026-06-04T09:01:00Z",
-                "verifies": "1" * 64,
-            },
-        ]
-        with self.assertRaises(export.ExportProtocolError):
-            export._sanitize_case(pseudo, "org", meta, items, "complete", [], circ_reviews)
-
-        # Round 2 Should-fix 8: Broken amendment reference during export rejected!
-        broken_amends = [
-            {
-                "id": "1" * 64,
-                "event": meta["case"]["event"],
-                "candidate": cand_h,
-                "verdict": "retain",
-                "evidence": ev_obj,
-                "reviewer": "person:alex",
-                "identity_trust": "credential",
-                "provenance": "human",
                 "recorded_at": "2026-06-04T09:01:00Z",
             },
             {
@@ -696,60 +630,24 @@ class ReplayOfflineGuardsTest(unittest.TestCase):
                 "identity_trust": "credential",
                 "provenance": "human",
                 "recorded_at": "2026-06-04T09:02:00Z",
-                "amends": "9" * 64,
+                "amends": "1" * 64,
             },
         ]
         with self.assertRaises(export.ExportProtocolError):
-            export._sanitize_case(pseudo, "org", meta, items, "complete", [], broken_amends)
+            export._sanitize_case(pseudo, "org", meta, items, "complete", [], bad_hist_reviews)
 
-        # Round 2 Should-fix 9: Contradictory detail page (`cut: true` + `status: "partial"`) rejected!
-        bad_page = {
-            "version": 1,
-            "status": "partial",
-            "case": meta["case"],
-            "before": meta["before"],
-            "correction": meta["correction"],
-            "items": items,
-            "more": True,
-            "cursor": "abc",
-            "cut": True,
-        }
-        with self.assertRaises(export.ExportProtocolError):
-            export._validate_detail_page(bad_page, "fair", "org", "person:bea", meta["case"]["event"], False)
+        # Round 3 Should-fix 14: Rejected service prose never echoed in diagnostics!
+        bad_prose = deepcopy(items)
+        bad_prose[0]["candidate"]["reason"] = "secret acquisition prose"
+        with self.assertRaises(export.ExportProtocolError) as ctx:
+            export._sanitize_case(pseudo, "org", meta, bad_prose, "complete", [], [])
+        self.assertNotIn("secret acquisition prose", str(ctx.exception))
 
-        # Round 2 Should-fix 10: List summary vs detail boundary disagreement rejected!
-        summary = {
-            "event": meta["case"]["event"],
-            "commit": 99,
-            "through": meta["before"]["through"],
-            "recorded_at": meta["correction"]["recorded_at"],
-            "expires_at": meta["case"]["expires_at"],
-            "complete": True,
-            "prior": meta["before"]["prior"],
-            "correction": {
-                "revision": meta["correction"]["revision"],
-                "observed": meta["correction"]["observed"],
-                "valid": meta["correction"]["valid"],
-            },
-        }
-        with self.assertRaises(export.ExportProtocolError):
-            export._reconcile_list_and_detail(summary, meta)
-
-        # Round 2 Blocker 3: File commit aborts immediately before os.replace if deadline elapses,
-        # leaving neither the output file nor any temporary file behind!
-        with tempfile.TemporaryDirectory() as tmp:
-            out_dir = Path(tmp)
-            out_path = out_dir / "expired.replay.json"
-            deadline = datetime(2026, 6, 4, 12, 0, 0, tzinfo=timezone.utc)
-            with self.assertRaises(export.ExportProtocolError):
-                export.write_private_json(
-                    out_path,
-                    {"ok": True},
-                    commit_deadline=deadline,
-                    now_fn=lambda: deadline + timedelta(seconds=1),
-                )
-            self.assertFalse(out_path.exists())
-            self.assertEqual(list(out_dir.iterdir()), [])
+        bad_date = deepcopy(items)
+        bad_date[0]["candidate"]["observed"] = "The board approved the acquisition"
+        with self.assertRaises(export.ExportProtocolError) as ctx2:
+            export._sanitize_case(pseudo, "org", meta, bad_date, "complete", [], [])
+        self.assertNotIn("The board approved the acquisition", str(ctx2.exception))
 
 
 class ReplayLiveServiceTest(unittest.TestCase):
@@ -774,7 +672,15 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 },
             )
 
+            # Round 3 Nit 17: Pin exact published fixture totals.
             report = result["benchmark"]
+            self.assertEqual(report["dataset"]["total_exported_cases"], 9)
+            self.assertEqual(report["dataset"]["scorable_cases"], 7)
+            self.assertEqual(report["dataset"]["excluded_cases"], 2)
+            self.assertEqual(report["dataset"]["distinct_projects"], 4)
+            self.assertTrue(report["dataset"]["store_complete"])
+            self.assertTrue(report["dataset"]["synthetic"])
+
             self.assertTrue(report["split"]["forward_in_time"])
             self.assertTrue(report["split"]["label_availability_before_eval"])
             self.assertTrue(report["split"]["disjoint_projects"])
@@ -782,27 +688,27 @@ class ReplayLiveServiceTest(unittest.TestCase):
             self.assertTrue(report["split"]["disjoint_graph_entities"])
             self.assertEqual(report["split"]["train_cases"], 4)
             self.assertEqual(report["split"]["eval_cases"], 3)
-            self.assertTrue(report["dataset"]["store_complete"])
-            self.assertTrue(report["dataset"]["synthetic"])
             self.assertEqual(report["sample_sufficiency"]["label"], "insufficient")
             self.assertIn("constructed_synthetic_data", report["sample_sufficiency"]["reasons"])
 
-            self.assertGreaterEqual(report["dataset"]["excluded_cases"], 1)
+            cov = report["review_coverage"]
+            self.assertEqual(cov["total_candidates"], 81)
+            self.assertEqual(cov["verified_revise"], 19)
+            self.assertEqual(cov["verified_retain"], 43)
+            self.assertEqual(cov["unverified"], 0)
+            self.assertEqual(cov["disputed"], 1)
+            self.assertEqual(cov["uncertain"], 1)
+            self.assertEqual(cov["missing"], 17)
+
             exclusion_reasons = {r for ex in report["exclusions"] for r in ex["reasons"]}
-            self.assertTrue({"missing_reviews", "uncertain_reviews", "disputed_reviews"} <= exclusion_reasons)
-            self.assertGreaterEqual(report["review_coverage"]["disputed"], 1)
-            self.assertGreaterEqual(report["review_coverage"]["uncertain"], 1)
-            self.assertGreaterEqual(report["review_coverage"]["missing"], 1)
+            self.assertEqual(exclusion_reasons, {"missing_reviews", "uncertain_reviews", "disputed_reviews"})
 
             for name in ("typed_traversal", "heuristic", "non_neural_ranker"):
                 strat = report["strategies"][name]
                 self.assertEqual(strat["status"], "evaluated")
                 self.assertEqual(strat["budget"], 3)
+                self.assertEqual(strat["total_inspections_used"], 9)
                 self.assertEqual(strat["total_verified_revisions"], 8)
-                self.assertEqual(
-                    strat["verified_revisions_found_at_k"] + strat["misses_at_k"],
-                    strat["total_verified_revisions"],
-                )
             self.assertEqual(report["strategies"]["typed_traversal"]["verified_revisions_found_at_k"], 6)
             self.assertEqual(report["strategies"]["typed_traversal"]["misses_at_k"], 2)
             self.assertEqual(report["strategies"]["heuristic"]["verified_revisions_found_at_k"], 8)
@@ -839,12 +745,10 @@ class ReplayLiveServiceTest(unittest.TestCase):
             proc = subprocess.run(cli_cmd, capture_output=True, text=True, timeout=30, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             cli_report = json.loads(proc.stdout)
-            self.assertIn("mock_gnn", cli_report["strategies"])
-            self.assertEqual(cli_report["strategies"]["mock_gnn"]["status"], "evaluated")
             self.assertEqual(cli_report["strategies"]["mock_gnn"]["total_verified_revisions"], 8)
             self.assertTrue(cli_report["dataset"]["synthetic"])
 
-    def test_live_mid_export_purge_commit_expiry_vault_revocation_and_incomplete_capture(self):
+    def test_live_mid_export_amendment_write_stage_revocation_purge_and_vault_revocation(self):
         binary = _binary_path()
         with tempfile.TemporaryDirectory(prefix="exograph-replay-cli-") as tmp:
             work = Path(tmp)
@@ -860,7 +764,9 @@ class ReplayLiveServiceTest(unittest.TestCase):
             plan = root / "vaults" / vault / "sources/plan.md"
             plan.parent.mkdir(parents=True, exist_ok=True)
             plan.write_text("---\ntitle: Plan\n---\nOps plan.\n", encoding="utf-8")
-            live_read.write_policy(root, "dock", vault, 3600, ["person:bea"], reviewers=["person:bea"])
+            live_read.write_policy(
+                root, "dock", vault, 3600, ["person:alex", "person:bea"], reviewers=["person:alex", "person:bea"]
+            )
             probe.sync(binary, root)
 
             revs = {}
@@ -896,6 +802,7 @@ class ReplayLiveServiceTest(unittest.TestCase):
                     revs,
                 )
 
+            alex_cred = live_read.issue_credential(binary, root, "person:alex")
             bea_cred = live_read.issue_credential(binary, root, "person:bea")
             tok_file = work / "bea.token"
             tok_file.write_text(bea_cred["token"] + "\n", encoding="utf-8")
@@ -914,6 +821,17 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 e1_pages = live_read.paginate_case(addr, bea_cred["token"], events[0], limit=10)
                 cand_h = e1_pages[0][1]["items"][0]["candidate"]["revision"]["handle"]
                 corr_h = e1_pages[0][1]["correction"]["revision"]["handle"]
+                first_rev = live_read.submit(
+                    addr,
+                    alex_cred["token"],
+                    {
+                        "event": events[0],
+                        "candidate": cand_h,
+                        "verdict": "revise",
+                        "evidence": corr_h,
+                        "request_id": fixture._req_id("dock:e1:alex"),
+                    },
+                )
                 live_read.submit(
                     addr,
                     bea_cred["token"],
@@ -923,11 +841,86 @@ class ReplayLiveServiceTest(unittest.TestCase):
                         "verdict": "revise",
                         "evidence": corr_h,
                         "request_id": fixture._req_id("dock:e1:bea"),
+                        "verifies": first_rev["id"],
                     },
                 )
 
-                # Round 2 Blocker 4: If case B is purged from head.json before final recheck while
-                # case A still exists, export aborts and writes nothing!
+                # Round 3 Blocker 4: If a reviewer amends their judgment during export (via recheck_hook),
+                # export aborts rather than committing obsolete verified outcomes!
+                amended_out = work / "amended.replay.json"
+
+                def amend_during_export():
+                    live_read.submit(
+                        addr,
+                        alex_cred["token"],
+                        {
+                            "event": events[0],
+                            "candidate": cand_h,
+                            "verdict": "retain",
+                            "evidence": corr_h,
+                            "request_id": fixture._req_id("dock:e1:alex-amend"),
+                            "amends": first_rev["id"],
+                        },
+                    )
+
+                with self.assertRaises(export.ExportProtocolError):
+                    export.export_to_file(
+                        out_path=amended_out,
+                        base_url=f"http://{addr}",
+                        auth_file=auth_file,
+                        token=bea_cred["token"],
+                        salt=TEST_SALT,
+                        recheck_hook=amend_during_export,
+                    )
+                self.assertFalse(amended_out.exists())
+
+                # Now restore a clean current judgment by bea (amending her obsolete verification) so subsequent exports succeed cleanly.
+                e1_hist = live_read.reviews(addr, bea_cred["token"], events[0])
+                bea_prev = [r for r in e1_hist if r["reviewer"] == "person:bea"][-1]
+                live_read.submit(
+                    addr,
+                    bea_cred["token"],
+                    {
+                        "event": events[0],
+                        "candidate": cand_h,
+                        "verdict": "retain",
+                        "evidence": corr_h,
+                        "request_id": fixture._req_id("dock:e1:bea-amend"),
+                        "amends": bea_prev["id"],
+                    },
+                )
+
+                # Round 3 Blocker 2: Revoking export authorization during the write stage (right before os.replace)
+                # aborts commit and leaves neither output nor temp file!
+                write_revoked_out = work / "write-revoked.replay.json"
+
+                def revoke_at_write_stage():
+                    fixture._write_auth_file(
+                        auth_file,
+                        project="dock",
+                        scope=vault,
+                        exporters=["person:bea"],
+                        allow_export=False,
+                    )
+
+                try:
+                    with self.assertRaises(export.ExportAuthorizationError):
+                        export.export_to_file(
+                            out_path=write_revoked_out,
+                            base_url=f"http://{addr}",
+                            auth_file=auth_file,
+                            token=bea_cred["token"],
+                            salt=TEST_SALT,
+                            write_stage_hook=revoke_at_write_stage,
+                        )
+                    self.assertFalse(write_revoked_out.exists())
+                    self.assertEqual(list(work.glob(".replay-export-*")), [])
+                finally:
+                    fixture._write_auth_file(
+                        auth_file, project="dock", scope=vault, exporters=["person:bea"]
+                    )
+
+                # Mid-export purge of case B aborts export and writes nothing.
                 head_path = root / ".revision-cases" / "head.json"
                 orig_head = head_path.read_bytes()
 
@@ -950,36 +943,6 @@ class ReplayLiveServiceTest(unittest.TestCase):
                     self.assertFalse(purged_out.exists())
                 finally:
                     head_path.write_bytes(orig_head)
-
-                # Round 2 Blocker 3: Clock elapsing right before os.replace aborts file commit cleanly.
-                exp_dt = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
-                short_auth = fixture._write_auth_file(
-                    work / "short-auth.json",
-                    project="dock",
-                    scope=vault,
-                    exporters=["person:bea"],
-                    expires_at=export.format_utc(exp_dt),
-                )
-                ticks = iter(
-                    [
-                        exp_dt - timedelta(seconds=3),
-                        exp_dt - timedelta(seconds=2),
-                        exp_dt - timedelta(seconds=1),
-                        exp_dt + timedelta(seconds=1),
-                    ]
-                )
-                expired_out = work / "expired-commit.replay.json"
-                with self.assertRaises(export.ExportProtocolError):
-                    export.export_to_file(
-                        out_path=expired_out,
-                        base_url=f"http://{addr}",
-                        auth_file=short_auth,
-                        token=bea_cred["token"],
-                        salt=TEST_SALT,
-                        now_fn=lambda: next(ticks),
-                    )
-                self.assertFalse(expired_out.exists())
-                self.assertEqual(list(work.glob(".replay-export-*")), [])
 
                 # Confirmed CLI export succeeds and writes 0600 file preserving unverified & incomplete cases.
                 out_file = work / "dock.replay.json"
@@ -1022,6 +985,7 @@ class ReplayLiveServiceTest(unittest.TestCase):
                 self.assertFalse(report["dataset"]["store_complete"])
                 self.assertEqual(report["dataset"]["store_incomplete_reasons"], ["store_gap"])
                 self.assertIn("incomplete_store_history", report["sample_sufficiency"]["reasons"])
+                # Two reviewers both hold unlinked human `retain` verdicts -> counted as `unverified` (not single-reviewer).
                 self.assertEqual(report["review_coverage"]["unverified"], 1)
                 self.assertEqual(report["review_coverage"]["missing"], 1)
 

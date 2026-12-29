@@ -41,10 +41,10 @@ Export is off by default and runs only when explicitly invoked through
 [export.py](export.py). It never reads `.revision-cases/` or `vaults/` on disk;
 it talks strictly to the service HTTP API.
 
-### 1. Explicit export authorization
+### 1. Explicit export authorization and trust boundary
 
-Create a regular (non-symlink, <= 4096 bytes) export authorization JSON file
-separately from vault read and case read grants:
+Create a regular (non-symlink, <= 4096 bytes) local export authorization JSON
+file separately from vault read and case read grants:
 
 ```json
 {
@@ -58,10 +58,20 @@ separately from vault read and case read grants:
 }
 ```
 
+**Trust boundary:** Because this tool makes no production service changes, the
+live service enforces credentialed identity, `revision-cases.json` `readers`,
+and current vault read access, while `--auth-file` + `--confirm-export`
+provides **operator-attested local opt-in, scope binding, and revocation
+checks** for cooperating operators. A standalone client cannot enforce a
+separate server-side administrative boundary against a caller who already holds
+a `readers` credential on the service; independent server-side export
+authorization requires a future service-side `exporters` grant.
+
 At export time [export.py](export.py) enforces all of the following before
-fetching, validates every individual reference against `scope`, and **rechecks
-authorization, live scope, and expiry again after fetching and immediately
-before committing output**:
+fetching, validates every service response against closed `cases-v1.json`
+schemas and field domains, and **rechecks authorization, live scope, case
+availability, review-history stability, and expiry again immediately before
+atomic `os.replace` commitment**:
 
 - The authorization file is a regular file with exact closed v1 keys,
   `allow_export: true`, finite `retention_seconds` (`1..=31536000`), and an
@@ -71,23 +81,30 @@ before committing output**:
   exact canonical caller chain is in `authorized_exporters`, and confirms
   `scope` is still in `vaults.read`.
 - Every page of `GET /api/cases` and `GET /api/cases?event=<id>` is validated
-  against `cases-v1.json` pagination/completeness invariants from `cursor=null`
-  through `more=false`, reconciled between list summary and detail boundaries,
-  checked for closed field domains (`reason == "decision"`, valid ISO dates,
-  non-inverted intervals, no correction revision in pre-change graphs), and
-  verified so every individual revision (`prior`, `correction`, candidates,
-  path hops, and review evidence) belongs strictly to `vault == scope` before
-  pseudonymization.
-- Review histories (`GET /api/cases/reviews?event=<id>`) validate matching
-  `event` IDs, unique review IDs, strict linear per-actor amendment chains,
-  in-scope evidence, and acyclic same-candidate independent verification rooted
-  in an eligible original judgment.
-- After fetching, the exporter re-reads the authorization file, re-verifies
-  `GET /api/session`, re-lists `GET /api/cases` to confirm every exported event
-  remains present with matching boundary metadata and updated expiry, runs
-  privacy checks, and checks the current UTC clock again immediately before
-  atomic `os.replace` commit. Any change, purge, revocation, or elapsed expiry
-  aborts the export and removes any temporary file.
+  against closed `cases-v1.json` schemas and pagination/completeness invariants
+  from `cursor=null` through `more=false`, reconciled between list summary and
+  detail boundaries, checked for closed value domains (`reason == "decision"`,
+  valid ISO dates, non-inverted intervals, connected pre-change paths
+  originating at each candidate and terminating at the prior revision, no
+  correction line or sibling correction-write note revision in pre-change
+  graphs), and verified so every individual revision (`prior`, `correction`,
+  candidates, path hops, and review evidence) belongs strictly to
+  `vault == scope` before pseudonymization. Validation errors report field
+  categories only and never echo rejected service prose.
+- Review histories (`GET /api/cases/reviews?event=<id>`) validate closed
+  schemas, matching `event` IDs, unique review IDs, strict linear per-actor
+  amendment chains, in-scope evidence, and acyclic same-candidate independent
+  verification rooted in an eligible original (`human` or `agent_reported`)
+  judgment across both historical and current records.
+- After serializing, writing, flushing, and `fsync`ing the `0600` temporary
+  file—immediately before `os.replace`—the exporter re-reads the authorization
+  file, re-verifies `GET /api/session`, re-lists `GET /api/cases` and re-fetches
+  `GET /api/cases/reviews` for every exported event to confirm no purge,
+  boundary change, expiry shortening, or review amendment occurred, and checks
+  the UTC clock against effective expiry. Any failure removes the temporary
+  file and commits nothing. (A remote server-side revocation occurring *after*
+  the final HTTP response returns and during the microsecond of `os.replace`
+  remains an unavoidable client-side race without server-side atomic export.)
 
 ### 2. Run preview and confirmed export
 
@@ -124,7 +141,7 @@ with differing `identity_namespace` values.
 | Included (`exograph-replay-v1`) | Excluded and rejected |
 | --- | --- |
 | Keyed HMAC-SHA256 opaque IDs (`proj_*`, `scope_*`, `src_*`, `csrc_*`, `crev_*`, `case_*`, `cand_*`, `node_*`, `doc_*`, `drev_*`, `rev_*`) and non-secret `identity_namespace` (`ns_*`) | Raw note text, observation prose, prompts, transcripts |
-| Strictly separated `pre_correction` typed graph metadata (`mentions`, `src`, `served`, `line` vs `note` targets, exact note-version continuity via `drev_*`, pre-change `observed`/`valid`) | Personal identifiers (`person:*`, `agent:*`, `team:*`), caller chains, usernames |
+| Strictly separated `pre_correction` typed graph metadata (`mentions`, `src`, `served`, `line` vs `note` targets, exact note-version continuity via `drev_*`, project-independent revision identity via `crev_*`, pre-change `observed`/`valid`) | Personal identifiers (`person:*`, `agent:*`, `team:*`), caller chains, usernames |
 | Separate `timeline`, `delivery`, and `outcomes` sections (per-candidate status, provenance, same-candidate verification links, amendment counts, coverage totals, and `synthetic` provenance flag) | Filesystem paths, vault names, note paths (`*.md`), line IDs, note checksums, bearer tokens, hidden-vault records |
 
 Every export runs `verify_export_privacy` before returning or writing, rejecting
@@ -133,22 +150,24 @@ checksum, handle, event ID, reviewer chain, or token collected from the service.
 
 ### 4. Retention, deletion, and revoked access
 
-- **Bounded retention:** `export_metadata.expires_at` is set to the earliest of
-  the authorization file's `expires_at`, `exported_at + retention_seconds`, and
-  the earliest `expires_at` of any exported case. An export never extends a
-  case's retention lifetime. [benchmark.py](benchmark.py) checks
-  `expires_at > now` at replay time and rejects expired bundles.
+- **Bounded retention:** `export_metadata.expires_at` is set conservatively to
+  the earliest of the authorization file's `expires_at`,
+  `export_start + retention_seconds`, and the earliest `expires_at` of any
+  exported case. An export never extends a case's retention lifetime. The
+  [benchmark.py](benchmark.py) CLI always enforces `expires_at > now` against
+  the live UTC clock and rejects expired bundles.
 - **Deletion:** Exports are local `0600` files owned by the operator. Delete
   expired bundles, temporary directories, and any private `--salt-file` when
   the retention window ends or when underlying notes or cases are purged:
   `rm -f /path/to/*.replay.json /path/to/study.salt`.
 - **Revoked access:**
-  - Before or during export: removing the caller from `authorized_exporters`,
-    setting `allow_export: false`, expiring the authorization file, removing
-    the caller from `revision-cases.json` `readers`, removing the caller's
-    vault membership in `exograph.toml`, or revoking the caller's credential
-    causes [export.py](export.py) to abort with a non-zero exit and write
-    nothing.
+  - Before or during export (including during the write stage before
+    `os.replace`): removing the caller from `authorized_exporters`, setting
+    `allow_export: false`, expiring the authorization file, removing the caller
+    from `revision-cases.json` `readers`, removing the caller's vault
+    membership in `exograph.toml`, purging an exported case, amending an
+    exported review, or revoking the caller's credential causes
+    [export.py](export.py) to abort with a non-zero exit and commit nothing.
   - After export: the server cannot recall a file already written to local
     disk. If a caller's access is revoked or underlying records are deleted,
     the operator holding the local replay bundle must delete that bundle (and
@@ -161,32 +180,41 @@ and exits non-zero on any `LeakageError`:
 
 - **Pre-correction vs. timeline, delivery, and outcomes separation:** Only
   `pre_correction` (`prior_node` and `candidates`) is exposed to predictors.
-  Correction-derived metadata (`timeline.correction_observed`,
+  Correction-derived metadata (`timeline.correction_node_id`,
+  `timeline.correction_doc_rev_id`, `timeline.correction_observed`,
   `timeline.correction_valid`), delivery/completeness metadata (`delivery`),
   and `outcomes` never enter predictors.
 - **Strict graph & temporal validation:** Only `mentions`, `src`, and `served`
   edges are allowed; every hop must originate from a `line` revision, chain
-  through exact target line or note revisions (`doc_rev_id`), and terminate at
-  the exact prior revision; `before_through < commit_order`; candidate and
-  correction `observed` dates cannot follow `timeline.recorded_at`; review
-  timestamps cannot precede `timeline.recorded_at`; `independently_verified`
-  entries must reference a matching same-candidate credentialed current verdict
-  from a distinct reviewer; `delivery.incomplete_reasons` and
-  `store_incomplete_reasons` are restricted to the cases-v1 enums.
+  through exact target line or note revisions (`doc_rev_id`), bind every node
+  consistently to `(kind, doc_id, doc_rev_id, content_rev_id)`, exclude the
+  correction line and any sibling line from the correction write's note
+  revision (`correction_doc_rev_id`), and terminate at the exact prior revision.
+  `before_through < commit_order`; candidate and correction `observed` dates
+  cannot follow `timeline.recorded_at`; corrections and reviews cannot exceed
+  `exported_at`; `latest_review_recorded_at` must equal the exact maximum
+  review timestamp (or `null` when `review_count == 0`); `independently_verified`
+  chains must be acyclic, rooted in an eligible original credentialed judgment
+  on the same candidate, with reconciled evidence metadata; `history_length`
+  must equal `sum(1 + amendment_count)`; `delivery.incomplete_reasons` and
+  `store_incomplete_reasons` are restricted to the cases-v1 enums; coverage
+  counters enforce exact JSON `int`/`bool` types.
 - **Missing, uncertain, disputed, unverified, and incomplete cases:** Never
   treated as negatives (`retain`). Every such case is preserved in
-  `review_coverage` and listed under `exclusions` with exact reasons
-  (`incomplete_capture`, `paths_truncated`, `missing_reviews`,
+  `review_coverage` (`verified_revise`, `verified_retain`, `unverified`,
+  `uncertain`, `disputed`, `missing`) and listed under `exclusions` with exact
+  reasons (`incomplete_capture`, `paths_truncated`, `missing_reviews`,
   `uncertain_reviews`, `disputed_reviews`, `unverified_reviews`). Store gaps
   (`store_complete: false`) propagate into `dataset` and `sample_sufficiency`.
   Only complete, exhaustively independently reviewed cases enter yield scoring.
 - **Forward-in-time disjoint splitting (including label availability):**
   Requires a shared `identity_namespace` across combined bundles, groups cases
-  by `project_id`, `source_lineage_id`, `content_lineage_id`, and all graph
-  `node_id`/`doc_id`/`doc_rev_id`/`content_rev_id` values (including
-  intermediate hops and cross-project identical note revisions), rejects
-  duplicate split IDs, and enforces BOTH `max(train.recorded_at) < min(eval.recorded_at)`
-  AND `max(train.latest_review_recorded_at) < min(eval.recorded_at)`.
+  by `project_id`, `source_lineage_id`, `content_lineage_id`, `candidate_id`,
+  and all graph `node_id`/`doc_id`/`doc_rev_id`/`content_rev_id` values
+  (including intermediate hops and cross-project identical note revisions),
+  rejects duplicate split IDs, and enforces BOTH
+  `max(train.recorded_at) < min(eval.recorded_at)` AND
+  `max(train.latest_review_recorded_at) < min(eval.recorded_at)`.
 - **Sample sufficiency:** Single-project datasets, datasets without a valid
   disjoint forward split, datasets with `store_complete: false`, small samples
   (< 20 eval cases, < 2 eval projects, or < 10 eval verified revisions), and
@@ -208,7 +236,8 @@ later edit and index rebuild, and preserving an incomplete-review case
   `harbor`) -> 3 scorable eval cases across 2 strictly later projects
   (`library`, `orchard`), with 2 excluded cases (`library` incomplete review +
   `orchard` unreviewed post-review edit), 81 total candidates across 9 exported
-  cases (62 independently verified, 1 disputed, 1 uncertain, 17 missing).
+  cases (62 independently verified: 19 revise + 43 retain; 0 unverified;
+  1 disputed; 1 uncertain; 17 missing).
 - **Strategy comparison at budget K = 3 (8 verified revisions in 3 eval cases, 9 inspections used):**
 
 | Strategy | Verified revisions found @3 | Misses @3 | Recall @3 | Precision @3 |
@@ -227,18 +256,24 @@ real-world accuracy or review-yield gains.
 ## Plugging in a future GNN scorer
 
 [benchmark.py](benchmark.py) accepts any external scorer via
-`--external-scorer NAME=COMMAND` using a per-eval-case isolated stdin/stdout
-JSON contract. Each evaluation case is scored in its own invocation so a scorer
-never sees later evaluation graphs, delivery metadata, correction metadata,
-timelines, or evaluation outcomes:
+`--external-scorer NAME=COMMAND` using a per-eval-case stdin/stdout JSON
+contract invoked strictly in chronological `eval` order.
+
+**Payload separation vs. sandboxing:** Each invocation's stdin payload contains
+only `train` and a single `eval_case` (`pre_correction` alone—no other eval
+graphs, delivery metadata, correction metadata, timelines, or eval outcomes).
+This provides **payload separation for a trusted local scorer**, not OS process
+or filesystem sandboxing (the subprocess inherits the caller's environment and
+working directory). To evaluate an untrusted scorer without shared filesystem
+state, wrap `COMMAND` in an OS container or sandbox.
 
 1. **Input on stdin (`exograph-scorer-input-v1`):**
    - `train`: list of `{case_index, pre_correction, labels}` where `labels` maps
      each `candidate_id` to `"revise"` or `"retain"`.
    - `eval_case`: `{"pre_correction": {"prior_node": ..., "candidates": [...]}}`
      for the single evaluation case being scored. Each candidate carries its
-     pre-change `node_id`, `doc_id`, `doc_rev_id`, `observed`, `valid`, and
-     directed typed `paths`.
+     pre-change `node_id`, `doc_id`, `doc_rev_id`, `content_rev_id`,
+     `observed`, `valid`, and directed typed `paths`.
 2. **Output on stdout (`exograph-scorer-output-v1`):**
    ```json
    {
