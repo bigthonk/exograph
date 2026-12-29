@@ -1,6 +1,7 @@
 """Replay a relay investigation on a disposable, offline Exograph root."""
 
 import argparse
+from datetime import date
 import os
 from pathlib import Path
 import subprocess
@@ -44,6 +45,12 @@ def command(binary, root, actor, tip, compare=None, as_of=None, incident=None):
             "--decisions", "org", "sources/choices.md", "--runs", "org", "sources/runs.md"]
 
 
+def day(value):
+    if date.fromisoformat(value).isoformat() != value:
+        raise ValueError("expected YYYY-MM-DD")
+    return value
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="exograph")
@@ -51,8 +58,8 @@ if __name__ == "__main__":
                         default="person:alex")
     parser.add_argument("--tip", default="bulletin")
     parser.add_argument("--compare")
-    parser.add_argument("--as-of", metavar="YYYY-MM-DD")
-    parser.add_argument("--incident", nargs=2, metavar=("FROM", "THROUGH"))
+    parser.add_argument("--as-of", type=day, metavar="YYYY-MM-DD")
+    parser.add_argument("--incident", nargs=2, type=day, metavar=("FROM", "THROUGH"))
     args = parser.parse_args()
     if args.as_of is not None and args.compare is None:
         parser.error("--as-of requires --compare")

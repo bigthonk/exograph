@@ -255,8 +255,8 @@ python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
 1. In the [evidence history](eval/incident.md), add one row for each
    decision and run it cited. Give `on`, the `decision` as
    `[vault, note, id]` and the `run`. A decision keeps one day in all
-   its rows. Count these rows in `events`. From that day on, a
-   withdrawal can name the run.
+   its rows. Count these rows in `events`. A withdrawal can still name
+   only the premise or a run that one of the two reports cited.
 2. With `--decisions`, select the logs those rows point to and any other
    log that may hold a decision on the claim.
 3. Read `incident.affected`. Each `target` is a withdrawn run ID, or the
@@ -286,15 +286,19 @@ python3 -B examples/claim-audit/audit.py --binary "$EXOGRAPH" --root "$ROOT" \
 
 The ancestry is every record from the decision back to the origin.
 Claim records carry no date, so a run cited in one counts from the
-first day. An observation that the history dates on a compared report
-is placed when its day is before the decision's day and before the day
-of every decision between the two. An observation on one of those days
-is not placed, because the log has no order within a day. Nor is any
-observation behind a decision that the history does not date by
-`--as-of`. An unplaced observation replaces nothing. It supports an
-explicit reliance only when one of the decision's own dated rows names
-the run. `timing` places the decision's day `before withdrawal`, on the
-`withdrawal day` or `after withdrawal`.
+first day. Every record under a dated decision must already have stood,
+with its run, when the decision was made. The audit cannot check that.
+An observation that the history dates on a compared report
+is placed only when the decision reaches that report through dated
+decisions alone, and its day is before the decision's day and each of
+theirs. An observation on one of those days is not placed, because the
+log has no order within a day. Nor is one behind a claim record, behind
+a decision that the history does not date by `--as-of`, or behind one
+dated after the decision derived from it. Nothing shows when such a
+link took the report up. An unplaced observation replaces nothing. It
+supports an explicit reliance only when one of the decision's own dated
+rows names the run. `timing` places the decision's day
+`before withdrawal`, on the `withdrawal day` or `after withdrawal`.
 
 | `incident.status` | Meaning |
 | --- | --- |
@@ -312,8 +316,8 @@ Only the three complete answers are negative or positive results.
   `--as-of`. The audit says nothing about them.
 - `incomplete decision basis`. An entry has its own `gaps`: a record or
   source out of reach, an unresolved receipt, an observation that is
-  not placed before the decision, or a dated row that does not lead to
-  a decision on this claim.
+  not placed before the decision, a decision dated before its source,
+  or a dated row that does not lead to a decision on this claim.
 - `unavailable decision log` or `no decision log selected`.
 - `decision log outside selection`. `unselected_logs` lists each log
   that a dated row names, on any day, and `--decisions` leaves out. The

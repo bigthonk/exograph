@@ -254,7 +254,7 @@ def history_events(entries, tips, common, baseline_runs):
             if days.setdefault(pair[0], event["on"]) != event["on"] or pair in pairs:
                 raise ValueError("conflicting decision citation")
             pairs.add(pair)
-        if "run" in event:
+        elif "report" in event:
             cited.add(event["run"])
         elif event["withdraw"] != header["premise"] and event["withdraw"] not in cited:
             raise ValueError("unknown withdrawal target")
@@ -355,24 +355,29 @@ def basis(path, observations, on, days):
     """Each citation under a decision, nearest first, and whether the log places it.
 
     A claim record carries no date and always counts. A dated observation on a
-    report counts as placed only on a day before every decision that leads to
-    that report. The same day, or a decision in between that nobody dated, leaves
-    it unplaced: it may have come after the decision took the report up.
+    report is placed only when the decision reaches that report through dated
+    decisions alone and the observation's day is before each of theirs. The same
+    day leaves it unplaced, and so does anything in between that carries no day:
+    a claim record, or a decision the history does not date or dates after the
+    one derived from it. The observation may then have come after the link.
     """
     possible = certain = on
-    cites = []
+    cites, inverted = [], False
     for step in reversed(path[:-1]):
         if "decided_by" in step:
             made = days.get(reference(step))
-            possible = min(possible, made or possible)
-            certain = min(certain, made) if made else ""
+            if made and made <= possible:
+                possible, certain = made, min(certain, made)
+            else:
+                certain, inverted = "", inverted or bool(made)
             continue
         ref = list(reference(step))
         cites += [(o, o["on"] < certain) for o in reversed(observations)
                   if o["report"] == ref and o["on"] <= possible]
         if "run" in step:
             cites.append((step, True))
-    return cites
+        certain = ""
+    return cites, inverted
 
 
 def incident_review(interval, support, events, walk, logs, ledger):
@@ -400,7 +405,7 @@ def incident_review(interval, support, events, walk, logs, ledger):
 
     def reach(path, on, named=()):
         """Targets the ancestry cites for certain, those it may cite, and standing passes."""
-        cites = basis(path, observations, on, days)
+        cites, inverted = basis(path, observations, on, days)
         sure = {origin: premise} if origin in map(reference, path) else {}
         loose, fresh = {}, {}
         for cite, placed in cites:
@@ -408,7 +413,7 @@ def incident_review(interval, support, events, walk, logs, ledger):
             (sure if placed or cite["run"] in named else loose).setdefault(cite["run"], cite)
             if placed and surviving(cite, withdrawn):
                 fresh.setdefault(cite["run"], cite)
-        return sure, loose, fresh
+        return sure, loose, fresh, ["decision dated before its source"] * inverted
 
     entries, outside, gaps = [], [], []
     for key, rows in sorted(dated.items()):
@@ -427,7 +432,8 @@ def incident_review(interval, support, events, walk, logs, ledger):
             path, hidden = [], "not a decision on this claim"
             missing = [hidden]
         named = {row["run"] for row in rows}
-        sure, loose, fresh = reach(path, on, named)
+        sure, loose, fresh, inverted = reach(path, on, named)
+        missing += inverted
         for target, withdrawal in affected.items():
             unplaced = []
             if target in sure:
@@ -467,11 +473,12 @@ def incident_review(interval, support, events, walk, logs, ledger):
             if key in dated or record["claim"] != premise["claim"]:
                 continue
             reviewed, hidden = walk(key)
-            sure, loose, _ = reach(reviewed["path"], as_of)
+            sure, loose, _, inverted = reach(reviewed["path"], as_of)
             targets = [t for t in affected if t in sure or t in loose]
             if targets or hidden:
                 undated.append(dict(decision=list(key), record=reviewed["path"][-1],
-                                    targets=list(map(shown, targets)), gaps=reviewed["gaps"]))
+                                    targets=list(map(shown, targets)),
+                                    gaps=reviewed["gaps"] + inverted))
                 gaps.append("undated decision")
 
     spans = unverified(start, end, coverage, as_of)

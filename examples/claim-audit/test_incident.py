@@ -31,16 +31,20 @@ ANCESTRY = {
     "dissent": (["guess", "brief", "dispatch", "counter", "revision", "dissent"], []),
     "field": (["guess", "brief", "field"], []),
     "failed": (["estimate", "failed"], []),
+    # Two reports added by the random test. Each stands between a decision and a tip.
+    "memo": (["estimate", "bench", "cautious", "reused", "lab", "memo"], []),
+    "echo": (["estimate", "bench", "cautious", "alarm", "echo"], []),
     # Its parent is in a vault outside the selection.
     "notice": (["notice"], ["source outside selection or ambiguous role"]),
     "ghost": ([], ["unavailable record"]),  # No such report.
 }
 STEP_RUN = {"bench": "job-8", "cautious": "job-8", "reused": "job-8", "field": "job-10",
-            "failed": "job-9"}
+            "failed": "job-9", "echo": "job-12"}
 RESULT = {"job-8": "pass", "job-9": "fail", "job-10": "fail", "job-11": "pass",
           "job-12": "pass"}
 DAYS = ["2026-03-0%d" % n for n in range(1, 6)]
 UNPLACED = "observation not placed before the decision"
+INVERTED = "decision dated before its source"
 
 
 def timing(on, since):
@@ -69,16 +73,17 @@ def model(rows, bases, as_of, start, end):
     """Judge every dated decision from the tables above and the raw log rows.
 
     `bases` maps a decision to the report it was derived from, or to another
-    decision. An observation is placed for a decision when every decision
-    between the two has a day on record and the observation is dated before
-    all of them. It is possible when it is dated no later than any of them.
+    decision. An observation is placed for a decision when it is on that very
+    report, every decision between the two has a day on record, no day runs
+    backwards and the observation is dated before all of them. It is possible
+    when it is dated no later than any of the days that do not run backwards.
     """
     seen = [row for row in rows if row["on"] <= as_of]
-    since = {}
-    for row in seen:
-        if "withdraw" in row:
-            run = "job-8" if isinstance(row["withdraw"], list) else row["withdraw"]
-            since[run] = min(since.get(run, row["on"]), row["on"])
+    first_rows = {}
+    for row in sorted((row for row in seen if "withdraw" in row), key=lambda row: row["on"]):
+        run = "job-8" if isinstance(row["withdraw"], list) else row["withdraw"]
+        first_rows.setdefault(run, row)
+    since = {run: row["on"] for run, row in first_rows.items()}
     added = sorted((row for row in seen if "report" in row), key=lambda row: row["on"])
     days, named = {}, {}
     for row in rows:
@@ -92,17 +97,24 @@ def model(rows, bases, as_of, start, end):
         links = [name]
         while bases[links[-1]] in bases:
             links.append(bases[links[-1]])
-        made = [on] + [known.get(link) for link in links[1:]]
+        made, backwards = [on], False
+        for link in links[1:]:
+            if known.get(link, "") > min(day for day in made if day):
+                backwards = True  # This source is dated after a decision made from it.
+                made.append(None)
+            else:
+                made.append(known.get(link))
         latest = min(day for day in made if day)
         steps, stops = ANCESTRY[bases[links[-1]]]
         found = []
         for step in reversed(steps):
-            found += [(row, row["run"], all(made) and row["on"] < latest)
+            direct = step == steps[-1]
+            found += [(row, row["run"], direct and all(made) and row["on"] < latest)
                       for row in reversed(added)
                       if row["report"][2] == step and row["on"] <= latest]
             if step in STEP_RUN:
                 found.append((step, STEP_RUN[step], True))
-        return found, stops
+        return found, stops + [INVERTED] * backwards
 
     def first(found, wanted):
         return next((source for source, run, placed in found if wanted(run, placed)), None)
@@ -114,6 +126,7 @@ def model(rows, bases, as_of, start, end):
             outside[name] = on, sorted(runs)
             continue
         found, stops = cites(name, on)
+        hidden = bool(set(stops) - {INVERTED})
         spare = []
         for source, run, placed in found:
             if (placed and RESULT[run] == "pass" and run not in since
@@ -125,7 +138,7 @@ def model(rows, bases, as_of, start, end):
             gaps = list(stops)
             if sure is not None:
                 verdict = audit.REPLACED if spare else audit.RELIES
-            elif stops or loose is not None:
+            elif hidden or loose is not None:
                 verdict = "unknown"
                 gaps += [UNPLACED] * (loose is not None)
             elif target in runs:
@@ -142,7 +155,7 @@ def model(rows, bases, as_of, start, end):
         if name not in days and since:
             found, stops = cites(name, as_of)
             reached = sorted(set(since) & {run for _, run, _ in found})
-            if reached or stops:
+            if reached or set(stops) - {INVERTED}:
                 undated[name] = reached, stops
     restored, last = {}, {}
     for run, withdrawn in since.items():
@@ -151,13 +164,13 @@ def model(rows, bases, as_of, start, end):
         restored[run] = later[0] if later else None
         relied = {name: entry["on"] for (name, target), entry in verdicts.items()
                   if target == run and entry["reliance"] == audit.RELIES}
-        last[run] = {name for name, on in relied.items() if on == max(relied.values())}
+        last[run] = {name: on for name, on in relied.items() if on == max(relied.values())}
     spans = uncovered(start, end, as_of)
     relies = any(entry["reliance"] == audit.RELIES for entry in verdicts.values())
     status = ("partial" if partial or undated or spans else "review" if relies else
               "no reliance recorded" if since else "no withdrawal recorded")
     return dict(status=status, verdicts=verdicts, outside=outside, undated=undated,
-                restored=restored, last=last, spans=spans)
+                restored=restored, last=last, spans=spans, withdrawals=list(first_rows.items()))
 
 
 def plain(source):
@@ -182,9 +195,10 @@ def observed(incident):
         undated={row["decision"][2]: (sorted(row["targets"]), row["gaps"])
                  for row in incident["undated"]},
         restored={a["target"]: plain(a["restoration"]) for a in incident["affected"]},
-        last={a["target"]: {row["decision"][2] for row in a["last_reliance"]}
+        last={a["target"]: {row["decision"][2]: row["on"] for row in a["last_reliance"]}
               for a in incident["affected"]},
-        spans=incident["unknown_intervals"])
+        spans=incident["unknown_intervals"],
+        withdrawals=[(a["target"], plain(a["withdrawal"])) for a in incident["affected"]])
 
 
 class Incident(unittest.TestCase):
@@ -599,15 +613,69 @@ class Incident(unittest.TestCase):
                      dict(on="2026-03-04", decision=[*DECISIONS, "loose"], run="job-11"))
         self.assertEqual({e["decision"][2]: e["reliance"] for e in self.review()["decisions"]}
                          ["onward"], audit.RELIES)
-        # A day for the link that the log only gives later is not on record yet.
+
+    def test_an_undated_link_stays_undated_behind_a_dated_one(self):
+        # third (5 March) <- second (no day) <- first (5 March) <- lab, probe on 4 March.
+        self.decide("first", "lab")
+        self.decide("second", "first", DECISIONS)
+        self.decide("third", "second", DECISIONS)
+        self.rewrite(dict(on="2026-03-05", decision=[*DECISIONS, "first"], run="job-11"),
+                     dict(on="2026-03-05", decision=[*DECISIONS, "third"], run="job-8"))
+        incident = self.review(incident=("2026-03-05", "2026-03-05"))
+        found = {e["decision"][2]: (e["reliance"], [c["run"] for c in e["replaced_by"]])
+                 for e in incident["decisions"]}
+        self.assertEqual((found["first"], found["third"]),
+                         ((audit.REPLACED, ["job-11"]), (audit.RELIES, [])))
+        self.assertEqual([u["decision"][2] for u in incident["undated"]], ["second"])
+        # With a day for the link in the middle, the probe is placed for all three.
+        self.rewrite(dict(on="2026-03-05", decision=[*DECISIONS, "first"], run="job-11"),
+                     dict(on="2026-03-05", decision=[*DECISIONS, "second"], run="job-11"),
+                     dict(on="2026-03-05", decision=[*DECISIONS, "third"], run="job-8"))
+        incident = self.review(incident=("2026-03-05", "2026-03-05"))
+        self.assertEqual({e["reliance"] for e in incident["decisions"]}, {audit.REPLACED})
+        self.assertEqual(incident["status"], "no reliance recorded")
+
+    def test_a_decision_dated_before_its_source_places_nothing(self):
+        self.decide("loose", "lab")
+        self.decide("onward", "loose", DECISIONS)
         self.log = self.log.replace('"through":"2026-03-05"', '"through":"2026-03-07"')
         self.rewrite(dict(on="2026-03-05", decision=[*DECISIONS, "onward"], run="job-8"),
                      dict(on="2026-03-06", decision=[*DECISIONS, "loose"], run="job-11"))
-        for day, expected in (("2026-03-05", audit.RELIES), ("2026-03-06", audit.REPLACED)):
+        # On 5 March the later day is not on record: the link is simply undated.
+        # On 6 March the two days contradict the derivation, and that is a gap.
+        for day, gaps in (("2026-03-05", []), ("2026-03-06", [INVERTED])):
             incident = self.review(day, ("2026-03-05", "2026-03-05"))
-            self.assertEqual([(e["decision"][2], e["reliance"]) for e in incident["decisions"]
-                              if e["decision"][2] != "resume"], [("onward", expected)])
-            self.assertEqual([u["decision"][2] for u in incident["undated"]], ["carry"])
+            onward, = [e for e in incident["decisions"] if e["decision"][2] == "onward"]
+            self.assertEqual((onward["reliance"], onward["replaced_by"], onward["gaps"]),
+                             (audit.RELIES, [], gaps))
+            self.assertEqual(incident["status"], "partial" if gaps else "review")
+            self.assertEqual(incident["gaps"], ["incomplete decision basis"] * bool(gaps))
+            self.assertEqual([r["decision"][2] for r in incident["review"]], ["onward"])
+
+    def test_a_report_in_between_carries_no_later_probe(self):
+        # The field report now copies the lab's. Nothing dates that copy.
+        self.reader.notes[PUBLIC] = self.reader.notes[PUBLIC].replace(
+            '"change":"inference","derived_from":["org","sources/reports.md","cautious"]}',
+            '"change":"inference","derived_from":["org","sources/reports.md","lab"]}')
+        self.decide("carry", "alarm")
+        self.rewrite(dict(on="2026-03-05", decision=[*DECISIONS, "carry"], run="job-8"))
+        result = self.compare(incident=("2026-03-05", "2026-03-05"))
+        self.assertEqual(result["support"]["right"]["status"], "unsupported")
+        incident = result["incident"]
+        found = {e["decision"][2]: (e["reliance"], [c["run"] for c in e["replaced_by"]])
+                 for e in incident["decisions"]}
+        self.assertEqual(found, {"carry": (audit.RELIES, []),
+                                 "resume": (audit.REPLACED, ["job-11"])})
+        self.assertEqual((incident["status"], [r["decision"][2] for r in incident["review"]]),
+                         ("review", ["carry"]))
+        # If the probe is withdrawn too, `carry` may or may not have had it.
+        self.rewrite(dict(on="2026-03-05", decision=[*DECISIONS, "carry"], run="job-8"),
+                     dict(on="2026-03-05", withdraw="job-11", reason="Probe disconnected."))
+        incident = self.review(incident=("2026-03-05", "2026-03-05"))
+        self.assertEqual([(e["target"], e["reliance"], e["gaps"]) for e in incident["decisions"]
+                          if e["decision"][2] == "carry"],
+                         [("job-8", audit.RELIES, []), ("job-11", "unknown", [UNPLACED])])
+        self.assertEqual(incident["status"], "partial")
 
     def test_a_log_the_history_names_must_be_selected(self):
         more = ("org", "sources/more.md")
@@ -754,17 +822,22 @@ class Incident(unittest.TestCase):
         self.assertEqual([(u["decision"][2], u["targets"]) for u in incident["undated"]],
                          [("shutdown", [origin])])
 
-    def test_a_run_cited_only_by_a_decision_can_be_withdrawn(self):
+    def test_a_decision_row_makes_no_run_withdrawable(self):
+        # Only the two reports' own citations do. A decision may be about another
+        # claim, where the same label names another execution.
         self.decide("probe", "field")
-        self.rewrite(dict(on="2026-03-03", decision=[*DECISIONS, "probe"], run="job-10"),
-                     dict(on="2026-03-04", withdraw="job-10", reason="Wrong relay."))
-        incident = self.review()
-        self.assertEqual([a["target"] for a in incident["affected"]], ["job-8", "job-10"])
-        entry, = [e for e in incident["decisions"] if e["decision"][2] == "probe"]
-        self.assertEqual((entry["target"], entry["reliance"], entry["timing"], entry["via"]["id"]),
-                         ("job-10", audit.RELIES, "before withdrawal", "field"))
-        self.rewrite(dict(on="2026-03-04", withdraw="job-10", reason="Wrong relay."))
-        self.assert_unknown(self.compare())
+        for rows in ([dict(on="2026-03-03", decision=[*DECISIONS, "probe"], run="job-10"),
+                      dict(on="2026-03-04", withdraw="job-10", reason="Wrong relay.")],
+                     [dict(on="2026-03-01", decision=[*DECISIONS, "elsewhere"], run="job-11"),
+                      dict(on="2026-03-02", withdraw="job-11", reason="Wrong relay.")]):
+            self.rewrite(*rows)
+            for day in ("2026-03-01", "2026-03-05"):
+                self.assert_unknown(self.compare(day))
+            self.rewrite(rows[0])
+            incident = self.review()
+            self.assertEqual([a["target"] for a in incident["affected"]], ["job-8"])
+            self.assertEqual([(e["decision"][2], e["reliance"]) for e in incident["decisions"]
+                              if e["decision"][2] == "resume"], [("resume", audit.REPLACED)])
 
     def test_decision_rows_leave_the_support_report_alone(self):
         plain = ("org", "sources/history.md")
@@ -804,6 +877,10 @@ class Incident(unittest.TestCase):
                  "--incident requires --as-of"),
                 ("relay.py", ["--compare", "alarm", "--as-of", WHOLE[1], "--incident",
                               *WHOLE[::-1]], "FROM no later than THROUGH"),
+                ("relay.py", ["--compare", "alarm", "--as-of", WHOLE[1], "--incident",
+                              "2026-03-01", "2026-03-32"], "invalid day value"),
+                ("relay.py", ["--compare", "alarm", "--as-of", "2026-3-5", "--incident",
+                              *WHOLE], "invalid day value"),
                 ("audit.py", ["--root", "unused", "--as", "person:alex", "--tip", *PUBLIC, LEFT,
                               "--compare", *PUBLIC, RIGHT, "--incident", *WHOLE],
                  "--incident requires --as-of"),
@@ -822,15 +899,19 @@ class Incident(unittest.TestCase):
     def test_random_logs_against_the_second_model(self):
         rng = random.Random(1368)
         pool = {"d%d" % n: base for n, base in enumerate(
-            sorted(ANCESTRY) * 2 + ["lab", "alarm"] * 3)}
+            sorted(ANCESTRY) * 2 + ["lab", "alarm", "memo", "echo"] * 3)}
         # Decisions that continue an earlier decision, up to three links deep.
         for n in range(12):
             pool["c%d" % n] = rng.choice(sorted(pool))
         self.reader.notes[RUNS] += self.reader.notes[RUNS].splitlines()[-1].replace(
             "job-11", "job-12") + "\n"
+        for name, parent, extra in (("memo", "lab", {}), ("echo", "alarm", {"run": "job-12"})):
+            self.reader.notes[PUBLIC] += json.dumps(dict(
+                id=name, claim=CLAIM, certainty="inferred", text="Copied from " + parent + ".",
+                derived_from=[*PUBLIC, parent], **extra)) + "\n"
         header = json.loads(self.log.splitlines()[2])
         seen = {"relies": 0, "replaced": 0, "mention": 0, "unknown": 0, "undated": 0, "last": 0,
-                "unplaced": 0, "linked": 0}
+                "unplaced": 0, "linked": 0, "inverted": 0, "behind": 0}
         statuses = set()
         for _ in range(600):
             rows, days = [], {}
@@ -853,17 +934,15 @@ class Incident(unittest.TestCase):
                 elif kind == 2:
                     target = rng.choice([[*PUBLIC, "bench"], *sorted(RESULT)])
                     known = {"job-8"} | {row["run"] for row in rows
-                                         if "run" in row and row["on"] <= on}
+                                         if "report" in row and row["on"] <= on}
                     if isinstance(target, list) or target in known:
                         rows.append(dict(on=on, withdraw=target, reason="Withdrawn."))
                 elif bases:
                     name = rng.choice(sorted(bases))
                     row = dict(on=days.setdefault(name, on), decision=[*DECISIONS, name],
                                run=rng.choice(sorted(RESULT)))
-                    earlier = {r["run"] for r in rows if r.get("decision") == row["decision"]}
-                    # A run cited on a later day must not make an earlier withdrawal valid.
-                    if row["run"] not in earlier and not any(
-                            r.get("withdraw") == row["run"] for r in rows):
+                    if row["run"] not in {r["run"] for r in rows
+                                          if r.get("decision") == row["decision"]}:
                         rows.append(row)
             if bases and rng.randrange(3) == 0:
                 # A copy on the very day of a decision, withdrawn then or later.
@@ -897,6 +976,11 @@ class Incident(unittest.TestCase):
                 seen["unplaced"] += any(UNPLACED in entry["gaps"]
                                         for entry in expected["verdicts"].values())
                 seen["linked"] += any(name[0] == "c" for name, _ in expected["verdicts"])
+                seen["inverted"] += any(INVERTED in entry["gaps"]
+                                        for entry in expected["verdicts"].values())
+                seen["behind"] += any(bases[name] in ("memo", "echo") and entry["via"] is not None
+                                      and "report" in entry["via"]
+                                      for (name, _), entry in expected["verdicts"].items())
                 seen["relies"] += audit.RELIES in kinds
                 seen["replaced"] += audit.REPLACED in kinds
                 seen["mention"] += audit.MENTION in kinds
