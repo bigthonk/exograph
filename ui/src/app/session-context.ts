@@ -3,10 +3,17 @@ import { createContext, useContext, type RefObject } from 'react';
 import type { ApiClient } from '../api/client';
 import type { Session } from '../api/generated';
 
+// Only a non-sensitive outcome may follow the reviewer to the sign-in screen.
+export type ReviewOutcome = 'saved' | 'refused' | 'unknown';
+export interface ActiveReview {
+  canLeave: () => boolean;
+  outcome: ReviewOutcome | null;
+}
+
 /** Where the tab stands with the server. */
 export type SessionState =
   | { status: 'loading' }
-  | { status: 'signed-out'; reason: 'none' | 'rejected' }
+  | { status: 'signed-out'; reason: 'none' | 'rejected'; review?: ReviewOutcome | undefined }
   /** No session: no answer came, or the server answered with an error. */
   | { status: 'unreachable'; error: Error }
   | { status: 'ready'; session: Session };
@@ -16,8 +23,8 @@ export interface SessionValue {
   api: ApiClient;
   /** Keeps `token` for this tab and asks the server who it names. */
   signIn: (token: string) => void;
-  /** A pending write may guard voluntary changes. Access revocation always wins. */
-  sessionChangeGuardRef?: RefObject<(() => boolean) | null>;
+  /** An incoming sign-in link may interrupt a review. Sign-out always wins. */
+  activeReviewRef?: RefObject<ActiveReview | null>;
   /** Forgets the tab's token. */
   signOut: () => void;
   /** Asks the server again, after it could not be reached or answered with an error. */

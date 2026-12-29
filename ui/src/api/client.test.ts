@@ -514,6 +514,16 @@ describe('the revision cases adapter (cases-v1)', () => {
     });
     await expect(denied.cases?.listCases()).rejects.toMatchObject({ status: 401 });
     expect(onUnauthorized).toHaveBeenCalledWith('revoked_tok');
+    await expect(
+      denied.cases?.submitReview({
+        event,
+        candidate,
+        evidence,
+        verdict: 'retain',
+        request_id: requestId,
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenLastCalledWith('revoked_tok', 'review');
   });
 
   it('validates handles, request IDs, checksums, verdicts and canonical chains', () => {

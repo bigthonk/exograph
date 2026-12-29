@@ -741,10 +741,6 @@ test.describe('Decision review from Correction Impact', () => {
           window.history.back();
         });
         await expect(panel).toBeVisible();
-        if (identityTrust() === 'credential') {
-          await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-          await expect(panel).toBeVisible();
-        }
         await page.evaluate(() => {
           location.hash = 'token=unused';
         });
@@ -755,6 +751,73 @@ test.describe('Decision review from Correction Impact', () => {
       }
       await expect(card).toContainText('Verdict: Revise');
       expect(await history()).toHaveLength(1);
+    },
+  );
+
+  hall(
+    'clears prior judgments on sign-out during a stalled save and explains a refused token',
+    async ({ page, desk }) => {
+      const saved = await desk.alice.api('cases/review', {
+        event: desk.eventId,
+        candidate: desk.seatingHandle,
+        verdict: 'retain',
+        evidence: desk.correctionHandle,
+        request_id: 'a'.repeat(32),
+      });
+      expect(saved.status).toBe(200);
+      const card = page.locator(`[data-case-candidate="${desk.seatingHandle}"]`);
+      const amend = async () => {
+        await open(page, desk.alice, `/review?event=${desk.eventId}`);
+        await expect(card).toContainText('Verdict: Retain');
+        await card.getByRole('button', { name: /^Amend judgment:/ }).click();
+        await card.getByRole('radio', { name: 'Revise' }).check();
+        await card.getByRole('radio', { name: /Correction line/ }).check();
+        await card.getByRole('button', { name: 'Review and confirm' }).click();
+        await card.getByRole('button', { name: 'Confirm and save judgment' }).click();
+      };
+      const signedOut = async () => {
+        await expect(page.getByRole('heading', { name: 'Sign in to the inspector' })).toBeVisible();
+        await expect(page.locator('body')).not.toContainText('Set out 80 chairs');
+        await expect(page.locator('body')).not.toContainText('Retain');
+        await expect(card).toHaveCount(0);
+      };
+      if (identityTrust() === 'credential') {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route(
+          '**/api/cases/review',
+          async (route) => {
+            await gate;
+            await route.abort();
+          },
+          { times: 1 },
+        );
+        try {
+          const pending = page.waitForRequest('**/api/cases/review');
+          await amend();
+          await pending;
+          writePolicy(desk.root, ['person:bob'], ['person:bob']);
+          expect((await desk.alice.get('cases/reviews', { event: desk.eventId })).status).toBe(404);
+          await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+          await signedOut();
+          await expect(page.getByText(/We do not know whether this was saved/)).toBeVisible();
+        } finally {
+          release();
+        }
+        writePolicy(desk.root, ['person:alice', 'person:bob'], ['person:alice', 'person:bob']);
+      }
+      await page.route('**/api/cases/review', (route) =>
+        route.fulfill({
+          status: 401,
+          json: { error: { code: 'refused', message: 'restricted detail' } },
+        }),
+      );
+      await amend();
+      await signedOut();
+      await expect(page.getByText(/Judgment not saved/)).toBeVisible();
+      await expect(page.locator('body')).not.toContainText('restricted detail');
     },
   );
 

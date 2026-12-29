@@ -215,6 +215,11 @@
     },
     {
       "file": "decision-review.e2e.ts",
+      "title": "Decision review from Correction Impact › clears prior judgments on sign-out during a stalled save and explains a refused token",
+      "areas": ["review", "access"]
+    },
+    {
+      "file": "decision-review.e2e.ts",
       "title": "Decision review from Correction Impact › preserves a confirmed judgment through write contention and a failed cursor restart",
       "areas": ["review", "access"]
     },

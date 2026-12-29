@@ -9,7 +9,9 @@ export function Root() {
     case 'loading':
       return <Starting />;
     case 'signed-out':
-      return <SignIn rejected={state.reason === 'rejected'} onSignIn={signIn} />;
+      return (
+        <SignIn review={state.review} rejected={state.reason === 'rejected'} onSignIn={signIn} />
+      );
     case 'unreachable':
       return <Unreachable error={state.error} onRetry={retry} />;
     case 'ready':

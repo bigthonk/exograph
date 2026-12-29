@@ -94,6 +94,33 @@ const INSPECTION_BADGE: Record<DependentStatus, { label: string; tone: string }>
 
 const PAGE_LIMIT = 50;
 
+// Keep the transport deadline separate from cancellation by navigation. A
+// timeout is an outcome the caller must handle, even if the transport hangs.
+async function bounded<T>(
+  parent: AbortSignal,
+  call: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([parent, deadline.signal]);
+  const timeout = new DOMException('Timed out', 'TimeoutError');
+  const timer = window.setTimeout(() => deadline.abort(timeout), 30_000);
+  try {
+    return await Promise.race([
+      call(signal),
+      new Promise<never>((_, reject) => {
+        signal.addEventListener(
+          'abort',
+          () =>
+            reject(deadline.signal.aborted ? timeout : new DOMException('Cancelled', 'AbortError')),
+          { once: true },
+        );
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 const EMPTY_SUMMARY: CandidateReviewSummary = {
   myReviews: [],
   myCurrent: null,
@@ -178,6 +205,12 @@ function isAmbiguousSubmissionError(err: unknown): boolean {
 }
 
 function ambiguousSubmissionMessage(err: unknown): { message: string; retryAfter?: number } {
+  if (err instanceof DOMException && err.name === 'TimeoutError') {
+    return {
+      message:
+        'We do not know whether this was saved. Retry sends the same request with the same request ID.',
+    };
+  }
   if (err instanceof ApiError) {
     return {
       message:
@@ -439,10 +472,8 @@ function JudgmentEditor({
     setLookupBusy(true);
     setLookupError(null);
     try {
-      const result = await api.call(
-        'read',
-        { vault: detail.case.scope, note: clean },
-        { signal: controller.signal },
+      const result = await bounded(controller.signal, (signal) =>
+        api.call('read', { vault: detail.case.scope, note: clean }, { signal }),
       );
       if (
         controller.signal.aborted ||
@@ -1365,6 +1396,8 @@ export function CaseDecisionReview({
     kind: 'access' | 'expired' | 'unavailable';
     message: string;
   } | null>(null);
+  const [acknowledgement, setAcknowledgement] = useState('');
+  const [refusal, setRefusal] = useState<'refused' | 'unknown' | null>(null);
   const [revalidatingAccess, setRevalidatingAccess] = useState(false);
   const [submissionNotice, setSubmissionNotice] = useState<string | null>(null);
   const [restarted, setRestarted] = useState(false);
@@ -1387,6 +1420,7 @@ export function CaseDecisionReview({
   const mountedRef = useRef(true);
   const generationRef = useRef(generation);
   const reviewsGenRef = useRef(reviewsGen);
+  const submitAbortRef = useRef<AbortController | null>(null);
   const submittingRef = useRef<string | null>(null);
   const loadingMoreRef = useRef<AbortController | null>(null);
   const reviewsSeqRef = useRef(0);
@@ -1403,7 +1437,7 @@ export function CaseDecisionReview({
 
   // Close, links, other cases and Back all navigate through the router. A new
   // session or document would also destroy the only copy of a frozen retry.
-  const { sessionChangeGuardRef } = useSession();
+  const { activeReviewRef } = useSession();
   const hasUnconfirmed = Object.keys(unconfirmedSubmissions).length > 0;
   const canLeave = useCallback(() => {
     if (submittingRef.current !== null) return false;
@@ -1420,23 +1454,30 @@ export function CaseDecisionReview({
   }, [blocker]);
 
   useLayoutEffect(() => {
-    if (submittingHandle === null && !hasUnconfirmed) return;
-    if (sessionChangeGuardRef) sessionChangeGuardRef.current = canLeave;
+    const pending = submittingHandle !== null || hasUnconfirmed;
+    if (!pending && !acknowledgement && !refusal) return;
+    if (activeReviewRef) {
+      activeReviewRef.current = {
+        canLeave,
+        outcome: hasUnconfirmed ? 'unknown' : acknowledgement ? 'saved' : refusal,
+      };
+    }
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
-    window.addEventListener('beforeunload', warn);
+    if (pending) window.addEventListener('beforeunload', warn);
     return () => {
       window.removeEventListener('beforeunload', warn);
-      if (sessionChangeGuardRef) sessionChangeGuardRef.current = null;
+      if (activeReviewRef) activeReviewRef.current = null;
     };
-  }, [canLeave, hasUnconfirmed, sessionChangeGuardRef, submittingHandle]);
+  }, [acknowledgement, canLeave, hasUnconfirmed, refusal, activeReviewRef, submittingHandle]);
 
   useEffect(() => {
     mountedRef.current = true;
     const noteAborts = noteAbortRef.current;
     return () => {
       mountedRef.current = false;
+      submitAbortRef.current?.abort();
       loadingMoreRef.current?.abort();
       loadingMoreRef.current = null;
       reviewsAbortRef.current?.abort();
@@ -1520,6 +1561,11 @@ export function CaseDecisionReview({
     setNoteReads({});
     fetchedNotesRef.current.clear();
     setOpenEditorHandle(null);
+    setSubmissionNotice(null);
+    setAnnouncement('');
+    setAcknowledgement('');
+    setReviewsError(null);
+    submitAbortRef.current?.abort();
     submittingRef.current = null;
     setSubmittingHandle(null);
     // Withhold the case on any read failure. Only access loss or expiry
@@ -1529,13 +1575,14 @@ export function CaseDecisionReview({
   }, []);
 
   const handleFatalCaseError = useCallback(
-    (err: unknown) => {
+    (err: unknown, saved = false) => {
       if (err instanceof ApiError) {
         if (err.code === 'not_found') {
           clearRestrictedData('access');
           setCaseError({
             kind: 'access',
             message:
+              (saved ? 'Judgment saved. The latest verdict is unavailable. ' : '') +
               'This revision case is unavailable with your current access. Your grant or vault access may have changed.',
           });
           onAccessLost?.();
@@ -1571,7 +1618,7 @@ export function CaseDecisionReview({
     async (
       externalSignal?: AbortSignal,
       forGeneration?: number,
-      acknowledgement = '',
+      savedNotice = '',
     ): Promise<'ok' | 'fatal' | 'error' | 'aborted'> => {
       const casesApi = api.cases;
       if (!casesApi) return 'error';
@@ -1582,9 +1629,12 @@ export function CaseDecisionReview({
       externalSignal?.addEventListener('abort', onExternalAbort);
       const seq = ++reviewsSeqRef.current;
       const activeGen = forGeneration ?? generationRef.current;
+      setAcknowledgement(savedNotice);
 
       try {
-        const history = await casesApi.readReviews(event, { signal: controller.signal });
+        const history = await bounded(controller.signal, (signal) =>
+          casesApi.readReviews(event, { signal }),
+        );
         if (
           controller.signal.aborted ||
           !mountedRef.current ||
@@ -1593,6 +1643,8 @@ export function CaseDecisionReview({
         ) {
           return 'aborted';
         }
+        setAcknowledgement('');
+        if (savedNotice) setAnnouncement(savedNotice);
         setReviews(history.reviews);
         setLastKnownReviews(history.reviews);
         setReviewsError(null);
@@ -1609,13 +1661,14 @@ export function CaseDecisionReview({
           return 'aborted';
         }
         if (err instanceof ApiError && (err.code === 'not_found' || err.code === 'case_expired')) {
-          handleFatalCaseError(err);
+          handleFatalCaseError(err, !!savedNotice);
           return 'fatal';
         }
+        setAcknowledgement('');
         setReviews(null);
         const reason = err instanceof ApiError ? ` (${err.message})` : '';
         setReviewsError(
-          `${acknowledgement}Saved verdicts could not be loaded${reason}. Do not assume this case is unreviewed.`,
+          `${savedNotice}Saved verdicts could not be loaded${reason}. Do not assume this case is unreviewed.`,
         );
         return 'error';
       } finally {
@@ -1637,7 +1690,9 @@ export function CaseDecisionReview({
     setOpenEditorHandle(null);
     setSubmittingHandle(null);
     try {
-      await casesApi.readCase(event, { limit: 1 }, { signal: controller.signal });
+      await bounded(controller.signal, (signal) =>
+        casesApi.readCase(event, { limit: 1 }, { signal }),
+      );
       if (controller.signal.aborted) return;
       const historyOutcome = await fetchReviews(controller.signal);
       if (historyOutcome === 'aborted' || historyOutcome === 'fatal') {
@@ -1653,6 +1708,7 @@ export function CaseDecisionReview({
         return;
       }
       setRevalidatingAccess(false);
+      setRefusal(null);
       setSubmissionNotice(
         'Submission refused (404): your review permission may have been revoked, or the chosen evidence is outside this capture.',
       );
@@ -1680,13 +1736,12 @@ export function CaseDecisionReview({
 
     void (async () => {
       try {
-        const page = await casesApi.readCase(
-          event,
-          { limit: PAGE_LIMIT },
-          { signal: controller.signal },
+        const page = await bounded(controller.signal, (signal) =>
+          casesApi.readCase(event, { limit: PAGE_LIMIT }, { signal }),
         );
         if (controller.signal.aborted) return;
         setCaseError(null);
+        setRefusal(null);
         setMoreFailed(null);
         setReviewsError(null);
         setSubmissionNotice(null);
@@ -1787,10 +1842,8 @@ export function CaseDecisionReview({
       const seq = (noteSeqRef.current.get(key) ?? 0) + 1;
       noteSeqRef.current.set(key, seq);
       try {
-        const result = await api.call(
-          'read',
-          { vault, note, verbosity: 'detailed', max_lines: 2000 },
-          { signal: controller.signal },
+        const result = await bounded(controller.signal, (signal) =>
+          api.call('read', { vault, note, verbosity: 'detailed', max_lines: 2000 }, { signal }),
         );
         if (
           controller.signal.aborted ||
@@ -1849,12 +1902,9 @@ export function CaseDecisionReview({
       controller.signal.addEventListener('abort', onOuterAbort);
       const seq = (noteSeq.get(key) ?? 0) + 1;
       noteSeq.set(key, seq);
-      void api
-        .call(
-          'read',
-          { vault, note, verbosity: 'detailed', max_lines: 2000 },
-          { signal: reqController.signal },
-        )
+      void bounded(reqController.signal, (signal) =>
+        api.call('read', { vault, note, verbosity: 'detailed', max_lines: 2000 }, { signal }),
+      )
         .then(
           (result) => {
             if (reqController.signal.aborted || !mountedRef.current || noteSeq.get(key) !== seq) {
@@ -1926,7 +1976,6 @@ export function CaseDecisionReview({
     });
   }, []);
 
-  const isCaseMounted = () => mountedRef.current;
   const isSubmittingNow = () => submittingRef.current !== null;
 
   const submitCandidateReview = useCallback(
@@ -1957,10 +2006,15 @@ export function CaseDecisionReview({
       setLoadingMore(false);
       reviewsAbortRef.current?.abort();
       reviewsSeqRef.current += 1;
+      setAcknowledgement('');
       submittingRef.current = handle;
       setSubmittingHandle(handle);
+      const controller = new AbortController();
+      submitAbortRef.current = controller;
       try {
-        const saved = await casesApi.submitReview(payload);
+        const saved = await bounded(controller.signal, (signal) =>
+          casesApi.submitReview(payload, { signal }),
+        );
         if (!mountedRef.current) return saved;
         clearUnconfirmed(handle);
         // If a generation change raced with settlement, reconcile the active generation.
@@ -1970,40 +2024,22 @@ export function CaseDecisionReview({
         }
         setSubmissionNotice(null);
         setSkipped(handle, false);
-        const acknowledgement = `The service saved your ${VERDICT_LABEL[saved.verdict]} judgment for ${candidateAccessibleName(rev)}. `;
+        const savedNotice = `The service saved your ${VERDICT_LABEL[saved.verdict]} judgment for ${candidateAccessibleName(rev)}. `;
         if (isRetry) {
           // An exact retry may return an older already-committed record that has since
           // been amended elsewhere. Reconcile authoritative history before claiming
           // which verdict is current.
           reviewsGenRef.current = -1;
           setReviewsGen(-1);
-          const outcome = await fetchReviews(undefined, activeGen, acknowledgement);
-          if (!isCaseMounted() || activeGen !== generationRef.current) return saved;
-          if (outcome === 'ok' || outcome === 'error') {
-            setOpenEditorHandle((cur) => {
-              if (cur === handle) {
-                pendingVerdictFocus.current = handle;
-                return null;
-              }
-              return cur;
-            });
-          }
-          if (outcome === 'ok') {
-            setAnnouncement(
-              `Acknowledged judgment for ${candidateAccessibleName(rev)}; latest verdict reconciled.`,
-            );
-          }
-          return saved;
+        } else {
+          setReviews((prev) => {
+            if (prev === null) return null;
+            return prev.some((r) => r.id === saved.id) ? prev : [...prev, saved];
+          });
+          setLastKnownReviews((prev) =>
+            prev.some((r) => r.id === saved.id) ? prev : [...prev, saved],
+          );
         }
-        // Only append optimistically when we hold an authoritative history; if history
-        // was unavailable, keep it null until fetchReviews loads the full log.
-        setReviews((prev) => {
-          if (prev === null) return null;
-          return prev.some((r) => r.id === saved.id) ? prev : [...prev, saved];
-        });
-        setLastKnownReviews((prev) =>
-          prev.some((r) => r.id === saved.id) ? prev : [...prev, saved],
-        );
         setOpenEditorHandle((cur) => {
           if (cur === handle) {
             pendingVerdictFocus.current = handle;
@@ -2011,10 +2047,8 @@ export function CaseDecisionReview({
           }
           return cur;
         });
-        setAnnouncement(
-          `Saved ${VERDICT_LABEL[saved.verdict]} judgment for ${candidateAccessibleName(rev)}.`,
-        );
-        void fetchReviews(undefined, activeGen, acknowledgement);
+        // Acknowledgement ends the write. History only determines the current verdict.
+        void fetchReviews(undefined, activeGen, savedNotice);
         return saved;
       } catch (err) {
         if (mountedRef.current && activeGen === generationRef.current) {
@@ -2028,6 +2062,9 @@ export function CaseDecisionReview({
                 ...(info.retryAfter !== undefined ? { retryAfter: info.retryAfter } : {}),
               },
             }));
+          } else if (err instanceof ApiError && err.code === 'not_found') {
+            // Refusing a retry says nothing about the earlier attempt.
+            setRefusal(isRetry ? 'unknown' : 'refused');
           } else {
             clearUnconfirmed(handle);
             if (err instanceof ApiError && err.code === 'review_conflict') {
@@ -2040,6 +2077,7 @@ export function CaseDecisionReview({
         }
         throw err;
       } finally {
+        submitAbortRef.current = null;
         if (submittingRef.current === handle) submittingRef.current = null;
         if (mountedRef.current) {
           setSubmittingHandle((cur) => (cur === handle ? null : cur));
@@ -2067,10 +2105,9 @@ export function CaseDecisionReview({
     setLoadingMore(true);
     setMoreFailed(null);
     try {
-      const nextPage = await casesApi.readCase(
-        event,
-        { cursor: last.cursor, limit: PAGE_LIMIT },
-        { signal: controller.signal },
+      const cursor = last.cursor;
+      const nextPage = await bounded(controller.signal, (signal) =>
+        casesApi.readCase(event, { cursor, limit: PAGE_LIMIT }, { signal }),
       );
       if (controller.signal.aborted || !mountedRef.current || generationRef.current !== activeGen) {
         return;
@@ -2107,8 +2144,10 @@ export function CaseDecisionReview({
     return <p role="status">Loading captured revision case…</p>;
   }
 
+  const refusalMessage =
+    refusal === 'unknown' ? 'We do not know whether this was saved.' : 'Judgment not saved.';
   if (revalidatingAccess) {
-    return <p role="status">Re-checking case access…</p>;
+    return <p role="status">{refusalMessage} Re-checking case access…</p>;
   }
 
   if (caseError) {
@@ -2118,6 +2157,9 @@ export function CaseDecisionReview({
         className="flex flex-col gap-2 rounded-md border border-danger bg-danger-soft p-3 text-sm text-danger"
       >
         <p>{caseError.message}</p>
+        {refusal ? (
+          <p>{refusalMessage} Check saved judgments when access returns before submitting again.</p>
+        ) : null}
         {hasUnconfirmed ? (
           <p>A judgment is still unconfirmed. Choose Try again to recover the same request ID.</p>
         ) : null}
@@ -2259,9 +2301,13 @@ export function CaseDecisionReview({
 
       {submittingHandle !== null ? (
         <p role="status" className="text-sm text-fg-muted">
-          Please wait for the judgment to finish saving before leaving this case.
+          Saving judgment. If there is no reply within 30 seconds, you can retry or leave.
+          {session.mode === 'hosted'
+            ? ' You can sign out now. Signing out discards the retry request.'
+            : null}
         </p>
       ) : null}
+      {acknowledgement ? <p role="status">{acknowledgement}Checking the latest verdict…</p> : null}
       {historyStatus === 'ready' &&
       Object.keys(unconfirmedSubmissions).length > unconfirmedCount ? (
         <p role="alert" className="text-sm text-warning">

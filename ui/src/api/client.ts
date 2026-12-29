@@ -103,7 +103,7 @@ export interface ClientOptions {
    * when it carried none), so the UI can ask to sign in again unless the tab has a newer
    * token by now.
    */
-  onUnauthorized?: (token: string | null) => void;
+  onUnauthorized?: (token: string | null, refusedWrite?: 'review') => void;
   /** For tests. */
   fetch?: typeof globalThis.fetch;
 }
@@ -291,7 +291,10 @@ export function createClient(options: ClientOptions): ApiClient {
       if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
       throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
     }
-    if (response.status === 401) options.onUnauthorized?.(token);
+    if (response.status === 401) {
+      if (path === CASES_ROUTES.review) options.onUnauthorized?.(token, 'review');
+      else options.onUnauthorized?.(token);
+    }
     // Only a 429 or a 503 asks the caller to wait (contract 7.4, 7.5).
     const retryAfter =
       response.status === 429 || response.status === 503

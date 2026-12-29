@@ -864,6 +864,114 @@ describe('CaseDecisionReview inside CorrectionImpact', () => {
     },
   );
 
+  it('bounds a stalled POST, keeps the exact retry and lets the reviewer leave', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const signals: (AbortSignal | undefined)[] = [];
+      const { user, submitCalls } = setupCaseUi({
+        cases: {
+          submitReview: (_, options) => {
+            signals.push(options?.signal);
+            // Even a transport that ignores cancellation must not hold the panel.
+            return new Promise(() => {});
+          },
+        },
+      });
+      await submitSeating(user);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.getByText(/We do not know whether this was saved/)).toBeVisible();
+      expect(signals[0]?.aborted).toBe(true);
+      expect(screen.getByRole('button', { name: 'Refresh case' })).toBeEnabled();
+      await user.click(screen.getByRole('button', { name: 'Retry submission' }));
+      expect(submitCalls).toHaveLength(2);
+      expect(submitCalls[1]).toEqual(submitCalls[0]);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      expect(screen.queryByText(/Set out 80 chairs/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases navigation on a saved retry and bounds a stalled history read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let attempts = 0;
+      const { user } = setupCaseUi({
+        cases: {
+          readReviews: () =>
+            attempts ? new Promise(() => {}) : Promise.resolve({ event: EVENT, reviews: [] }),
+          submitReview: () => {
+            if (++attempts === 1)
+              return Promise.reject(new ApiError(503, 'case_unavailable', 'busy'));
+            return Promise.resolve({
+              id: 'a'.repeat(64),
+              event: EVENT,
+              candidate: SEATS_H,
+              verdict: 'revise',
+              evidence: corrRev,
+              reviewer: 'person:bea',
+              identity_trust: 'credential',
+              provenance: 'human',
+              recorded_at: '2026-06-04T09:05:00Z',
+            });
+          },
+        },
+      });
+      await submitSeating(user);
+      await user.click(screen.getByRole('button', { name: 'Retry submission' }));
+      expect(screen.getByText(/The service saved your Revise judgment/)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Refresh case' })).toBeEnabled();
+      expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.getByText(/The service saved your Revise judgment/)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Retry loading verdicts' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Retry submission' })).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      expect(screen.queryByText(/Set out 80 chairs/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('explains a refused save without case details after access is revoked', async () => {
+    let revoked = false;
+    const denied = new ApiError(404, 'not_found', 'restricted detail');
+    const { user } = setupCaseUi({
+      url: '/review?event=' + EVENT,
+      cases: {
+        readCase: () => (revoked ? Promise.reject(denied) : Promise.resolve(makeDetailPage())),
+        submitReview: () => {
+          revoked = true;
+          return Promise.reject(denied);
+        },
+      },
+    });
+    await submitSeating(user);
+    expect(await screen.findByText(/unavailable with your current access/)).toBeVisible();
+    expect(screen.getByText(/Judgment not saved/)).toBeVisible();
+    expect(screen.queryByText(/Set out 80 chairs|restricted detail/)).toBeNull();
+  });
+
+  it('does not claim an earlier attempt failed when a retry loses access', async () => {
+    let attempts = 0;
+    const denied = new ApiError(404, 'not_found', 'restricted detail');
+    const { user } = setupCaseUi({
+      url: '/review?event=' + EVENT,
+      cases: {
+        readCase: () => (attempts ? Promise.reject(denied) : Promise.resolve(makeDetailPage())),
+        submitReview: () =>
+          Promise.reject(++attempts === 1 ? new ApiError(0, 'network', 'offline') : denied),
+      },
+    });
+    await submitSeating(user);
+    await user.click(screen.getByRole('button', { name: 'Retry submission' }));
+    expect(await screen.findByText(/unavailable with your current access/)).toBeVisible();
+    expect(screen.getByText(/We do not know whether this was saved/)).toBeVisible();
+    expect(screen.queryByText(/Judgment not saved|Set out 80 chairs|restricted detail/)).toBeNull();
+  });
+
   it('retains the frozen retry through cursor expiry, failed page one, Try again and history reads', async () => {
     let reads = 0;
     const { user, submitCalls } = setupCaseUi({

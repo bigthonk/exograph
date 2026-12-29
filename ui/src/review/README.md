@@ -124,11 +124,14 @@ has case read access (`readers`) and vault read access to the configured `scope`
   (network, 429, 503, 500) mark the candidate **Unconfirmed** and keep the frozen
   confirmed payload and its 32-hex `request_id` in tab memory across editor close,
   pagination restarts, transient read failures, history checks and case refreshes.
-  While a save is pending, the panel blocks navigation and voluntary session changes.
-  Leaving with an unconfirmed judgment asks for confirmation. Reloading or closing the
-  tab can discard the retry even if the browser cannot show its warning. Access loss
-  and case expiry clear it immediately. Exact retries reconcile history before reporting the current
-  verdict so a later amendment is never overwritten. `409 review_conflict` immediately
+  While a save is pending, the panel blocks navigation and incoming sign-in links
+  for up to 30 seconds. A timeout leaves the outcome unknown and permits an exact
+  retry or confirmed departure. Signing out always clears the panel and the retry
+  immediately, even during a save. Reloading or closing the tab can discard the
+  retry even if the browser cannot show its warning. Access loss and case expiry
+  clear it immediately. A successful POST ends the wait to leave. History reads
+  have their own 30-second limit and determine the current verdict, so a later
+  amendment is never overwritten. `409 review_conflict` immediately
   invalidates cached verdicts and reloads history and note freshness without silently
   retargeting or overwriting history. On submission `404 not_found`, restricted case data
   is immediately withheld until read authorization is re-verified, and failed or revoked

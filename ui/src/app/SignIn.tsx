@@ -8,6 +8,7 @@ import { tokenFromInput } from '../api/token';
 import { Button } from '../components/Button';
 import { AlertIcon, LogoMark } from '../components/icons';
 import { CONFIG_UNREADABLE, ConfigAdvice } from '../components/states';
+import type { ReviewOutcome } from './session-context';
 
 function Mark() {
   return (
@@ -20,9 +21,11 @@ function Mark() {
 
 /** Asks for a token: the tab has none, or the server refused the one it had. */
 export function SignIn({
+  review,
   rejected,
   onSignIn,
 }: {
+  review?: ReviewOutcome | undefined;
   rejected: boolean;
   onSignIn: (token: string) => void;
 }) {
@@ -40,6 +43,16 @@ export function SignIn({
         <code className="text-mono text-fg">exograph ui</code> printed, or paste your credential
         token.
       </p>
+      {review ? (
+        <p role="status" className="mt-4 text-md text-fg">
+          {review === 'saved'
+            ? 'Judgment saved. The latest verdict is unavailable.'
+            : review === 'refused'
+              ? 'Judgment not saved. The service refused this request.'
+              : 'We do not know whether this was saved.'}{' '}
+          Sign in and check saved judgments before submitting again.
+        </p>
+      ) : null}
       {showError ? (
         <p
           id={alertId}

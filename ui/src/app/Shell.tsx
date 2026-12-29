@@ -222,7 +222,7 @@ function ThemeSwitch() {
 /** Who is signed in: the actor's name, local or hosted, and how many vaults it reads. */
 function Identity() {
   const session = useReadySession();
-  const { signOut, sessionChangeGuardRef } = useSession();
+  const { signOut } = useSession();
   const name = session.caller.actor.replace(/^(person|agent):/, '');
   const vaults = session.vaults.read.length;
   return (
@@ -239,9 +239,7 @@ function Identity() {
       {session.mode === 'hosted' ? (
         <button
           type="button"
-          onClick={() => {
-            if (sessionChangeGuardRef?.current?.() !== false) signOut();
-          }}
+          onClick={signOut}
           title="Sign out of this tab"
           className="grid size-8 place-items-center rounded-md text-fg-muted hover:bg-surface-2 hover:text-fg"
         >
