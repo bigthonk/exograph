@@ -89,32 +89,21 @@ An archive alone lacks the helper scripts.
 
 A copied Python file can import a module that the list leaves out. Before a
 driver starts, [imports.py](imports.py) reads the `import` and `from` statements
-of the case's `.py` files without running them. It looks each module up in the
-folders of those files and in the folders they put on `sys.path`. A module that
-the checkout has and the list lacks gives `check_fault`. The order of the folders
-is not modelled, so every match has to be copied. A folder without `__init__.py`
-that has the name of an imported module counts as a match, and the copy then
-needs a file below it.
+of the case's `.py` files without running them. It looks for each module beside
+the importing file and in the case's `folders`, the folders that its files put
+on `sys.path`. A module that the checkout has there and the list lacks gives
+`check_fault`. The order of the folders is not modelled, so every match has to
+be copied. A module that is in none of them passes if its first name is one of
+the standard library of the running Python. Otherwise it gives `check_fault`
+too: usually a folder is missing from `folders`.
 
-The reader follows three ways to add a folder: `sys.path.insert`,
-`sys.path.append` and `sys.path[:0] = [...]`, each with a folder written from
-`__file__`. What it meets and cannot follow gives `check_fault` too:
-
-- an import that is found in none of these folders and that the standard
-  library of the running Python does not have, such as an optional package
-- `from package import *`, and a relative import in a folder without `__init__.py`
-- any other use of `sys.path`, and any use of `sys` beyond its everyday
-  attributes, such as `sys.modules` or `sys` under another name
-- a folder for `sys.path` in a file that also has a `from ... import *` or that
-  binds `str`, `Path`, `os` or `__file__` another way, a folder reached through
-  a symbolic link, and a module of the checkout named `os`, `pathlib` or
-  `unittest`
-- `importlib`, `runpy`, `pkgutil`, `site`, `zipimport`, `imp`, `builtins`,
-  `__import__`, `__builtins__`, `__path__`, `exec` and `eval`
-
-This second list is a help and cannot be complete. Code can reach the import
-system in ways that no reader of statements sees. The reader also does not see
-programs that a file starts, or files that are not named `.py`.
+Known limits. The reader does not read `sys.path`, so `folders` is kept by hand.
+A module in a folder that the case does not list is missed if its first name is
+also a standard one. Nothing is looked up in the standard library, so a
+misspelt standard submodule passes. Not seen at all: `importlib`, `__import__`,
+`exec` and other ways to load code without an import statement, a package that
+changes `__path__` or `__package__`, programs that a file starts, and files
+that are not named `.py`.
 
 ## Reading the JSON
 
@@ -129,7 +118,8 @@ The report omits paths supplied by the operator, notes and child diagnostics.
 - `check_fault` means the check could not establish that the files it copies
   for this workflow are enough to run it. Usually the list of files is out of
   date in this checkout, and the `step` is the module that the case does not
-  copy. Otherwise the `step` is the file whose imports could not be followed.
+  copy. Otherwise the `step` is the file with an import that no folder of the
+  case has, or a file that Python cannot parse.
   The driver was not started, so the row says nothing about the binary. Report
   it as a defect of the check.
 - `unavailable_command` means the first required command absent from the

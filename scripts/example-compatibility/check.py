@@ -37,6 +37,8 @@ class Case:
     tests: tuple = ()
     programs: tuple = ()
     seconds: int = 60
+    # The folders that its files put on sys.path. imports.py looks there and beside each file.
+    folders: tuple = ()
 
 
 # Copy only the inputs of these smoke cases, even in a checkout with local notes.
@@ -54,7 +56,7 @@ CASES = (
         "packaging/resolve/install.py",
         "examples/resolve-mcp/server.py", *RESOLVER, "eval/mcp.py", "docs/contract/tools-v2.json",
         "examples/dev-memory/check.py", "examples/dev-memory/save.py", "examples/dev-memory/memory.py",
-    ), programs=("git", "claude", "codex"), seconds=120),
+    ), programs=("git", "claude", "codex"), seconds=120, folders=("examples/current-answer", "eval")),
     Case("recorded-history", ("serve",), "examples/recorded-history/test_history.py", (
         "examples/recorded-history/history.py", "examples/recorded-history/snapshot.py",
         "examples/recorded-history/comparison.py", "examples/recorded-history/handoffs.py",
@@ -65,16 +67,16 @@ CASES = (
     ), (
         "History.test_known_feb_20_before_after_and_rebuild",
         "History.test_denied_and_missing_are_indistinguishable",
-    )),
+    ), folders=("examples/current-answer", "eval")),
     Case("client-freshness", ("serve",), "examples/client-freshness/test_live.py", (
         "examples/client-freshness/check.py", "examples/client-freshness/freshness.py",
         "eval/freshness/run.py", "eval/freshness/decision.py", "eval/mcp.py",
-    ), ("Live.test_running_reader",)),
+    ), ("Live.test_running_reader",), folders=("eval/freshness", "eval")),
 )
 CODEX = Case("codex-workflow", (), "scripts/example-compatibility/codex_workflow.py", (
     "eval/codex_workflow/codex.py", "eval/codex_workflow/run.py",
     "examples/memory-workflow/replay.py", "eval/mcp.py",
-), programs=("git",))
+), programs=("git",), folders=("eval/codex_workflow", "examples/memory-workflow", "eval"))
 
 
 class Stop(Exception):
@@ -196,7 +198,7 @@ def smoke(case, binary, commands):
             dest = home / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
-        for path, _ in imports.faults(REPO, (case.driver, *case.files)):
+        for path, _ in imports.faults(REPO, (case.driver, *case.files), case.folders):
             # The driver would stop at an import that the copy cannot satisfy.
             # The list above is out of date. That says nothing about the binary.
             raise Stop("check_fault", path)
